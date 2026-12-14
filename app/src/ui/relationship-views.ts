@@ -13,6 +13,7 @@ import {
   type WarmPath,
   wirePath,
 } from "./relationship-lens.ts";
+import { renderRelationshipOutcomes } from "./relationship-views-outcomes.ts";
 
 type Dom = Pick<ReturnType<typeof dom>, "el" | "svg">;
 type OwnerName = (slug: string) => string;
@@ -181,6 +182,8 @@ export function renderLens(
     expanded,
     nodeMeta,
     ownerName,
+    outcomes,
+    outcomesOpen,
   }: {
     lens: Lens;
     deals: number;
@@ -190,6 +193,8 @@ export function renderLens(
     expanded: Record<Side, boolean>;
     nodeMeta: CardMeta;
     ownerName: OwnerName;
+    outcomes?: unknown;
+    outcomesOpen?: boolean;
   },
 ) {
   const { el, svg } = dom;
@@ -262,6 +267,7 @@ export function renderLens(
             paths.map((path) => renderPath(dom, path, focus === centre.id && path.target.id === previous)),
           )
         : el("p", { class: "rel-path-empty" }, "No warm paths beyond direct connections"),
+      renderRelationshipOutcomes(dom, outcomes, outcomesOpen),
     ),
   );
 }
