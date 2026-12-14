@@ -5434,7 +5434,7 @@ async function boot() {
   state.client = live ? boardPreload.client : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   // The first board sync takes the read the page started instead of reading again.
   // That read revalidates the saved board, so only later reads retire it.
-  let firstBoard = boardPreload?.board ?? null;
+  let firstBoard = boardPreload?.board() ?? null;
   if (live) void paintBoardSnapshot().catch(error => reportDealFailure('paint the saved board', error));
   mountDock();
   mountBoardControls();
