@@ -29,7 +29,7 @@ const { IntakePrepSection } = moduleBag.exports as PrepModule;
 
 const prep: PlanIntakePrep = {
   representation: { state: "awaiting_signature", detail: "Sent and awaiting signature: Example agreement." },
-  holds: ["The representation agreement is not signed yet. Hold welcome and listing-side outreach until it is."],
+  holds: ["The ETL is not signed yet. Hold welcome and listing-side outreach until it is."],
   welcome: {
     to: "Example Dental PLLC",
     emails: ["office@example.test"],

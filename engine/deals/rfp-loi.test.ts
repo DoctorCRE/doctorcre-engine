@@ -280,6 +280,22 @@ test("an unresolved mandated clause blocks Word and email release", async () => 
 	assert.equal(email.status, 422);
 });
 
+test("a deal without a signed ETL or waiver blocks release with the ETL label", async () => {
+	const f = await fixture();
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from document where deal_id = '${f.deal}' and kind = 'signed_representation_agreement';
+		commit;`);
+	const result = await f.preview();
+	assert.ok(
+		result.blockers.some(
+			({ code, label }) =>
+				code === "representation_unconfirmed" &&
+				label === "Signed ETL or partner waiver",
+		),
+	);
+	assert.equal((await f.release(result.fingerprint)).status, 422);
+});
+
 test("a required knowledge rule awaiting approval blocks release", async () => {
 	const f = await fixture();
 	const awaiting = randomUUID();

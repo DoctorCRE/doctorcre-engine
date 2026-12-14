@@ -175,6 +175,6 @@ test("a folded row's checklist says what each part's status is, and a signed agr
   );
   assert.equal(
     proofRecordLabel({ source_kind: "signed_agreement", source_id: "example", occurred_on: "2026-11-04" }, today),
-    "Signed representation agreement · Nov 4",
+    "Signed ETL · Nov 4",
   );
 });

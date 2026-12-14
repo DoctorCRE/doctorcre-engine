@@ -160,8 +160,26 @@ test("representation reads as signed, awaiting signature, skipped with its reaso
 			...facts,
 			representation: representation({ status: "none" }),
 		}).holds.join(" "),
-		/No representation agreement/,
+		/No ETL is signed or waived/,
 	);
+});
+
+test("intake prep calls the signed representation agreement an ETL", () => {
+	const detail = (read: ReturnType<typeof representation>) =>
+		intakePrepOf(subject, { ...facts, representation: read });
+	const signed = detail(representation({ status: "executed", signed: file }));
+	assert.equal(
+		signed.representation.detail,
+		"Signed ETL on file: Example representation agreement.",
+	);
+	assert.equal(
+		detail(representation({ status: "none" })).representation.detail,
+		"No ETL on file.",
+	);
+	const held = detail(representation({ status: "sent", sent: file }));
+	assert.deepEqual(held.holds, [
+		"The ETL is not signed yet. Hold welcome and listing-side outreach until it is.",
+	]);
 });
 
 test("the welcome note goes only to the reviewed client address and is copy only without one", () => {

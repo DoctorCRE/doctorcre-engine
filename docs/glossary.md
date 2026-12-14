@@ -35,6 +35,7 @@ Use the partners' words when a record or action is named. See [business record b
 - **Deal kind.** The kind of transaction, such as leasing or purchase.
 - **Deal reason.** The business reason for the engagement, such as renewal.
 - **Deal owner.** The partner responsible for that deal. Distinct from the account owner and a step assignee.
+- **ETL.** The partners' word for the signed client representation agreement (the exclusive tenant representation letter). Say ETL on screens and in messages, never ERA or "representation agreement". Records keep the internal names `representation`, `representation_agreement` and `signed_representation_agreement`.
 - **Local deal.** A deal whose client is outside a current national account membership. Geography alone does not establish the lane.
 - **Phase.** The deal's progress through the brokerage process.
 - **Deal board, deal page.** The board compares deals by phase. The deal page is the workspace for one deal.

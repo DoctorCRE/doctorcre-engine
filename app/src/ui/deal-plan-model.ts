@@ -173,7 +173,7 @@ const proofKinds = new Map([
   ["tour_activity", "Completed tour"],
   ["introduction", "Confirmed introduction"],
   ["offer_round", "Accepted offer round"],
-  ["signed_agreement", "Signed representation agreement"],
+  ["signed_agreement", "Signed ETL"],
 ]);
 
 export function partStatus({ state, on }: PlanPart, today: string) {
