@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4, uuid5
 
 from .engine import JobError, pages, private_file
+from .intake import full_text
 from .lead_outreach import sweep_lead_outreach
 from .outlook import ADDRESS, addresses, iso
 from .state import key, locked, read, save, sync
@@ -96,16 +97,21 @@ def sent_proof(config, draft, sent, at):
     return {"sent_item_id": item["sent_item_id"], "sent_at": item.get("sent_at") or iso(item["sent_unix"])}
 
 
-def possible_recent_send(config, draft, sent, at):
+def possible_prior_send(config, draft, sent, at):
     expected = {draft["to"], draft["cc"]}
     subject = normalize_subject(draft["subject"])
-    return any(
-        (item.get("sender") or "").lower() == config.account
-        and at - DAY <= item["sent_unix"] <= at + 5
-        and normalize_subject(item.get("subject") or "") == subject
-        and set(addresses(item.get("recipients")) + addresses(item.get("cc"))) <= expected
-        for item in sent
-    )
+    body = draft["body"].split()
+    for item in sent:
+        if ((item.get("sender") or "").lower() != config.account
+                or normalize_subject(item.get("subject") or "") != subject
+                or item["sent_unix"] > at + 5):
+            continue
+        recipients = set(addresses(item.get("recipients")) + addresses(item.get("cc")))
+        if item["sent_unix"] >= at - DAY and recipients <= expected:
+            return True
+        if item.get("sent_item_id") and recipients == expected and full_text(item) and item["body"].split() == body:
+            return True
+    return False
 
 
 def submit_receipt(door, receipt):
@@ -210,7 +216,7 @@ def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, 
         return True
     if not allowed(draft):
         return True
-    if possible_recent_send(config, draft, sent(), at):
+    if possible_prior_send(config, draft, sent(), at):
         raise JobError("reply_possible_match_in_sent")
     save(claim, {"key": ident, "version": draft["version"], "at": at})
     row = {"key": ident, "kind": "send", "state": "pressing", "fingerprint": print_,
@@ -235,7 +241,7 @@ class Prepared(NamedTuple):
 SavedTransport = Callable[[dict, list[Path]], ContextManager[Prepared]]
 
 
-def dispatch_release(config, root, door, row, transport: SavedTransport, allowed, now):
+def dispatch_release(config, root, door, row, transport: SavedTransport, allowed, sent, now):
     ident, version = valid_uuid(row["draft_id"]), row["version"]
     if type(version) is not int or version < 1:
         raise ValueError("invalid_release_version")
@@ -266,6 +272,9 @@ def dispatch_release(config, root, door, row, transport: SavedTransport, allowed
     expires = datetime.fromisoformat(claim.body["claim_expires_at"])
     draft = {**manifest, "version": version, "sha256": text_digest(manifest)}
     validate(config, draft)
+    sent_items = sent()
+    if possible_prior_send(config, draft, sent_items, now().timestamp()):
+        raise JobError("reply_possible_match_in_sent")
     if not allowed(draft):
         raise JobError("reply_contact_policy_refused")
     claim_token = valid_uuid(claim.body["claim_token"])
@@ -281,6 +290,9 @@ def dispatch_release(config, root, door, row, transport: SavedTransport, allowed
         with transport(draft, documents) as prepared:
             if expires <= now() or not prepared.binding:
                 return True
+            if any(item.get("sent_item_id") and item.get("binding_id") == prepared.binding
+                   and (item.get("sender") or "").lower() == config.account for item in sent_items):
+                raise JobError("reply_binding_found_in_sent")
             path.parent.mkdir(mode=0o700, exist_ok=True)
             sync(path.parent.parent)
             if any((record.get("binding") or {}).get("binding_id") == prepared.binding
@@ -413,7 +425,7 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreac
                 if row["draft_id"] in blocked:
                     continue
                 try:
-                    retry |= dispatch_release(config, root, door, row, managed, allowed, clock)
+                    retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock)
                 except (JobError, ValueError, OSError):
                     retry = True
         if outreach is not None:
