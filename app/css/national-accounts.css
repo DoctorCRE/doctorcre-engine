@@ -41,10 +41,11 @@
 }
 .account-rollup-deal a { flex: 1 1 100%; min-width: 0; color: var(--fg-1); font-weight: var(--font-weight-medium); text-decoration: none; overflow-wrap: anywhere; }
 .account-rollup-deal a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.account-rollup-deal > span:first-of-type::after { content: "·" / ""; margin-inline-start: var(--space-2); color: var(--fg-3); }
+.account-rollup-deal > span:first-of-type::after { content: "·" / ""; margin-inline-start: var(--space-1); color: var(--fg-3); }
 .account-rollup-owner { color: var(--fg-3); }
 .account-rollup-missing { flex: 1 1 100%; margin: var(--space-1) 0 0; color: var(--fg-3); overflow-wrap: anywhere; }
 .account-rollup-draft { border-top: 1px solid var(--line-1); }
+:root[data-theme="light"] .account-rollup-deal { border-top-color: var(--line-2); }
 .account-rollup-draft summary {
   display: flex; align-items: center; gap: var(--space-2); inline-size: fit-content; min-height: var(--touch);
   margin-inline-start: calc(var(--space-2) * -1); padding-inline: var(--space-2); border-radius: var(--radius-2);
@@ -75,6 +76,7 @@
 
 /* The phases take the height of their deal cards and Locations takes the rest, each scrolling inside its own region. */
 @media (min-width: 761px) {
-  .account-rollup-host { flex: 1 1 0; min-height: min(9rem, 22vh); overflow-y: auto; border-top: 1px solid var(--line-1); }
-  #accountKanban:has(~ .account-rollup-host:not([hidden])) { flex: 0 1 auto; min-height: min(10rem, 26vh); max-height: 44vh; }
+  .account-rollup-host { flex: 1 1 0; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line-1); }
+  /* The phases never shrink below their cards, so a deal's buttons are never cut by the Locations below. */
+  #accountKanban:has(~ .account-rollup-host:not([hidden])) { flex: 0 0 auto; max-height: 44vh; padding-block-end: var(--space-3); }
 }
