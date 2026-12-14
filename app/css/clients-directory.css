@@ -418,7 +418,9 @@ body.directory-page[data-directory="clients"] .recent-clients a:active { backgro
 body.directory-page[data-directory="clients"] .recent-clients a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 body.directory-page[data-directory="clients"] #recordPanel .v2-pane-band > #recordOpen { margin-inline: calc(-1 * var(--space-2)) 0; }
 body.directory-page[data-directory="clients"] #recordPanel .v2-pane-band > #recordClose { margin-inline-start: auto; }
-body.directory-page[data-directory="clients"] #recordPanel .v2-pane-eyebrow { gap: var(--space-1) var(--space-2); margin-block-end: var(--space-1); }
+body.directory-page[data-directory="clients"] #recordPanel .v2-pane-eyebrow { gap: var(--space-1) var(--space-2); min-block-size: var(--line-height-small); margin-block-end: var(--space-1); }
+body.directory-page[data-directory="clients"] #recordPanel .client-deals-section:empty[data-deals-loading="1"] { display: block; min-block-size: 200px; }
+body.directory-page[data-directory="clients"] #recordPanel .client-deals-section:empty[data-deals-loading="2"] { display: block; min-block-size: 520px; }
 body.directory-page[data-directory="clients"] #recordPanel .v2-pane-title { margin-block: var(--space-1) var(--space-2); }
 body.directory-page[data-directory="clients"] #recordMeta > .row-fact .fact-value { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 body.directory-page[data-directory="clients"]:not([data-record-view="page"]) #recordPanel .record-panel-body { gap: var(--space-4); }

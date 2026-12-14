@@ -147,6 +147,29 @@ function clearVendorMeetings() {
 
 // A card's diagram section (a client's Deals, a vendor's Relationships) keeps its own state, such as an opened view, across card repaints.
 let cardSection = null;
+const loadedCardMounts = {};
+let prefetchedClientDeals = null;
+
+function preloadCardMount(dataset) {
+  const kind = CARD_SECTIONS[dataset];
+  if (!kind) return null;
+  if (loadedCardMounts[dataset]) return Promise.resolve(loadedCardMounts[dataset]);
+  return kind.mount().then(mount => { loadedCardMounts[dataset] = mount; return mount; });
+}
+
+function prefetchClientDealsFor(id) {
+  if (!UUID.test(id ?? "") || initialBootMode.mode === "fixture") return;
+  if (prefetchedClientDeals?.id === id && !prefetchedClientDeals.consumed) return;
+  const entry = { id, count: null, settled: false, consumed: false, promise: null };
+  entry.promise = readCardSection(CARD_SECTIONS.clients, id).then(
+    deals => { entry.count = deals.length; entry.settled = true; return deals; },
+    error => { entry.settled = true; throw error; },
+  );
+  // Prevent unhandled rejection if the user navigates away before cardSectionHost consumes the prefetch.
+  entry.promise.catch(() => {});
+  prefetchedClientDeals = entry;
+  void preloadCardMount("clients");
+}
 
 const CARD_SECTIONS = {
   clients: {
@@ -276,15 +299,30 @@ function cardSectionHost(dataset, record) {
   cardSection = section;
   section.host.className = `record-section ${kind.className}`;
   section.host.id = "recordCardSection";
+  const prefetched = dataset === "clients" && !demoWorkflow && prefetchedClientDeals?.id === id && !prefetchedClientDeals.consumed
+    ? prefetchedClientDeals
+    : null;
+  if (prefetched?.settled && prefetched.count > 0) {
+    section.host.dataset.dealsLoading = prefetched.count >= 2 ? "2" : "1";
+  }
   section.stage.className = "client-deal-stage";
   dom.listRegion.closest(".result-column").append(section.stage);
   new MutationObserver(() => followCardStage(section)).observe(section.stage, { childList: true });
-  kind.mount().then(mount => {
+  const load = signal => {
+    if (demoWorkflow) return dealroomClient().then(client => client.getFixtureClientDeals(id));
+    if (prefetched && !prefetched.consumed) {
+      prefetched.consumed = true;
+      return prefetched.promise;
+    }
+    return readCardSection(kind, id, signal);
+  };
+  const mountNow = mount => {
     if (cardSection !== section) return;
     section.handle = mount(section.host, { subject: section.subject, stage: section.stage, doors: kind.doors?.(),
-      openWorkflow: clientWorkflow ? openClientWorkflow : undefined,
-      load: signal => demoWorkflow ? dealroomClient().then(client => client.getFixtureClientDeals(id)) : readCardSection(kind, id, signal) });
-  }, () => { section.host.textContent = kind.failed; });
+      openWorkflow: clientWorkflow ? openClientWorkflow : undefined, load });
+  };
+  if (loadedCardMounts[dataset]) mountNow(loadedCardMounts[dataset]);
+  else preloadCardMount(dataset).then(mountNow, () => { section.host.textContent = kind.failed; });
   return section.host;
 }
 
@@ -2204,6 +2242,7 @@ async function loadRecord(id, { focusOnOpen = false, relationshipRuling = null }
   view.record.id = id;
   if (view.record.payload?.record?.id !== id) { view.record.status = "loading"; view.record.payload = null; }
   view.record.code = null;
+  if (view.dataset === "clients") prefetchClientDealsFor(id);
   renderRecordPanel();
   if (focusOnOpen) focusWithoutScrolling(dom.panelTitle);
   const settle = (status, code, payload = null) => {
