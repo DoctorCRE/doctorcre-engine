@@ -871,8 +871,8 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(new URL(page.url()).searchParams.get("deal"), dealId);
       await page.locator("#workspaceFacts").getByText(matchedClient.display_name).waitFor();
       assert.equal(await birchDetail.count(), 0);
-      await page.getByRole("tab", { name: "Activity" }).click();
-      const activity = page.getByRole("tabpanel", { name: "Activity" });
+      await page.getByRole("button", { name: "All activity" }).click();
+      const activity = page.getByRole("dialog", { name: "Activity" });
       await activity.getByRole("button", { name: "Notes", exact: true }).click();
       const dealNote = activity.getByText("Edited before saving", { exact: true });
       await dealNote.waitFor();

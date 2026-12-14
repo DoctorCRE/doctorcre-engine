@@ -17,7 +17,7 @@ test("the tour review shows exact conflicts and independent client replies besid
   const panel = mountDealTourPlans(host, {
     dealId,
     initialTourId: id,
-    counted() {},
+
     tourSaved() {
       assert.fail("Opening the planning review must not save.");
     },

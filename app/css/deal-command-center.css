@@ -155,8 +155,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 .dcc-issues li[data-overdue] { background: color-mix(in srgb, var(--danger) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 48%, var(--line-2)); color: var(--danger-ink); }
 .dcc-issues li::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; margin-inline: 3px; background-color: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .dcc-issues li[data-overdue]::before { background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
-/* Waiting on, ball in court and suggestions share one line; the waiting reason gives way first. */
-.dcc-stand-meta { display: flex; align-items: center; gap: 6px var(--space-2); min-width: 0; margin-block-start: 6px; }
+.dcc-stand-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); min-width: 0; margin-block-start: 6px; }
 .dcc-stand-meta:empty { display: none; }
 .dcc-stand-meta > * { flex: none; }
 .dcc-stand-meta > .dcc-court:first-child { flex: 0 1 auto; }
@@ -270,14 +269,10 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 .dcc-offer[data-tag="passed"] :is(.dcc-tag, .dcc-big) { color: var(--fg-3); font-weight: var(--font-weight-regular); }
 .dcc-big { font-size: var(--font-size-body); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; line-height: 1.1; }
 .dcc-big small { color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
-/* An empty Tours or Documents tab waits here as one quiet line, on the heading's row so it adds no height. */
 .dcc-panel-head > :is(.dcc-caption, .dcc-empty) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* A panel with nothing in it is one line: its heading, what is missing and the way to add it. */
 .dcc-compact { padding-block: var(--space-2); }
 .dcc-compact > .dcc-panel-head { margin-block-end: 0; }
-.dcc-empty-tabs { display: flex; flex: none; gap: var(--space-3); margin-inline-start: auto; }
-.dcc-empty-tabs + .dcc-link { margin-inline-start: 0; }
-.deal-empty-tab { display: flex; align-items: baseline; gap: 4px; margin: 0; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-terms { display: flex; flex-wrap: wrap; gap: 1px var(--space-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 
 .dcc-quick { container: dcc-quick / inline-size; }
@@ -412,7 +407,6 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
   .dcc-playbook .dcc-steps > li[data-state="active"] { order: 0; }
   .dcc-playbook .dcc-steps > li:has(> .dcc-step-summary) { order: 1; border-block-start: 1px solid var(--line-1); }
   .dcc-playbook .dcc-steps > li:not([data-state="active"]):not(:has(> .dcc-step-summary)) { order: 2; }
-  .dcc-empty-tabs { flex: 1 1 100%; flex-wrap: wrap; margin-inline-start: 0; }
   :is(.dcc-link, .dcc-back) { white-space: nowrap; }
   .dcc-step[data-state="active"] { grid-template-columns: 20px minmax(0, 1fr); }
   .dcc-step[data-state="active"] > .dcc-due { grid-column: 2; justify-content: flex-start; text-align: start; }
@@ -425,7 +419,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
   .dcc-stand p { display: block; }
   .dcc-issues li { align-items: flex-start; box-sizing: border-box; inline-size: 100%; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); white-space: normal; }
   .dcc-issues li::before { margin-block-start: 4px; }
-  .dcc-stand-meta { flex-wrap: wrap; }
+  .dcc-fresh { order: 1; flex-basis: 100%; white-space: normal; }
   .dcc-stand-meta > .dcc-court:first-child { flex: 1 1 100%; }
   .dcc-court { align-items: flex-start; box-sizing: border-box; inline-size: 100%; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); line-height: var(--line-height-small); white-space: normal; }
   .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 2px; }

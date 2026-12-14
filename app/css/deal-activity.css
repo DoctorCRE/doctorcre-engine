@@ -188,9 +188,7 @@
  */
 @media (min-width: 1024px) {
   #workspace-activity { --activity-ground: var(--bg-sheet); }
-  .app-layout-main:has(#workspace-activity:not([hidden]) > .deal-activity) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
-  #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
+  #workspace-activity:has(> .deal-activity) {
     flex: 1;
     grid-template: 47px auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
     align-items: stretch;
@@ -293,23 +291,8 @@
   .activity-close-wide { display: none; }
   .activity-close-narrow { display: inline; }
 }
-/* A phone tall enough docks the note box above the bottom menu; the list keeps room so its last row clears it. */
-@media (width < 1024px) and (height > 500px) {
-  #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-3) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: 0; border-radius: var(--radius-3); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
-  /* A short list still fills the screen, and the update time sits just above the docked note box. */
-  #appLayout > #appSheet:has(#workspace-activity:not([hidden]) > .deal-activity:not([data-open])) {
-    min-block-size: calc(100dvh - var(--layout-bottom, 0px));
-    padding-block-end: calc(max(44px, var(--touch)) + 4 * var(--space-2) + 2px);
-  }
-  /* A row scrolled or focused to the bottom edge stops above the docked note box, not under it. */
-  :root:has(#workspace-activity:not([hidden]) > .deal-activity:not([data-open])) {
-    scroll-padding-block-end: calc(var(--layout-bottom, 0px) + max(44px, var(--touch)) + 4 * var(--space-2) + 2px);
-  }
-}
-/* A turned phone is too short for a pinned header and a docked box: the header scrolls away and the note box sits above the list. */
-@media (width < 1024px) and (height <= 500px) {
-  #recordPanel:has(#workspace-activity:not([hidden])) > .workspace-header { position: static; }
-  #workspace-activity > .deal-activity > .activity-side > .activity-note { max-inline-size: none; margin-block-end: var(--space-2); }
+@media (width < 1024px) {
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-row: 2; max-inline-size: none; margin-block: var(--space-2); }
 }
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
   #workspace-activity .deal-freshness > button { min-inline-size: 24px; inline-size: 24px; color: var(--fg-3); }

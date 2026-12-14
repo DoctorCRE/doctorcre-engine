@@ -57,8 +57,6 @@ export function directoryTilePlaceholder(document: Document, count: number) {
 export const workspaceTabs = [
   { id: "overview", label: "Overview" },
   { id: "plan", label: "Plan" },
-  { id: "activity", label: "Activity" },
-  { id: "tours", label: "Tours" },
   { id: "documents", label: "Documents" },
   { id: "client-portal", label: "Client portal" },
 ] as const;
@@ -66,11 +64,10 @@ type WorkspaceTab = (typeof workspaceTabs)[number]["id"];
 
 export function requestedDealTab(params: URLSearchParams): WorkspaceTab {
   const tab = params.get("tab");
-  if (params.has("property") || tab === "tours") return "tours";
+  if (params.has("property")) return "overview";
+  if (tab === "tours" || tab === "client-view") return "client-portal";
   if (params.has("document") || tab === "documents") return "documents";
-  if (tab === "timeline" || tab === "correspondence") return "activity";
-  if (tab === "client-view") return "client-portal";
-  return tab === "plan" || tab === "activity" || tab === "client-portal" ? tab : "overview";
+  return tab === "plan" || tab === "client-portal" ? tab : "overview";
 }
 
 export function dealTabs(document: Document, selected: WorkspaceTab) {

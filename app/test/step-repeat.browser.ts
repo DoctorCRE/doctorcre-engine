@@ -269,15 +269,15 @@ for (const [width, height] of [
             else await panel.locator(`time[datetime="${later}"]`).waitFor();
             assert.deepEqual(writes.at(-1), [`${exact}/end`, { resolution: "done", base_version: 8 }]);
             if (screen === "deals") {
-              await page.getByRole("tab", { name: "Activity", exact: true }).click();
-              const activity = page.getByRole("tabpanel", { name: "Activity" });
+              await page.getByRole("button", { name: "All activity", exact: true }).click();
+              const activity = page.getByRole("dialog", { name: "Activity" });
               await activity.getByRole("button", { name: "Notes", exact: true }).click();
               const note = activity.getByText(`Next repeating step due ${later}: Call the sample office`, {
                 exact: true,
               });
               await note.waitFor();
               assert.equal(await note.count(), 1);
-              await page.getByRole("tab", { name: "Overview", exact: true }).click();
+              await activity.getByRole("button", { name: "Close", exact: true }).click();
             }
             await page.getByRole("button", { name: "Undo", exact: true }).click();
             if (screen === "deals") await expect.poll(() => writes.at(-1)?.[0]).toBe(`${exact}/reopen`);

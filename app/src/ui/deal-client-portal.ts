@@ -105,6 +105,7 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
         "section",
         { "aria-label": "Client tours" },
         el("h2", null, "Client tours"),
+        slot("workspace-tours"),
         el("partner-portal-tours", subject),
       ),
       el("deal-client-portal-messages", subject),
@@ -208,23 +209,6 @@ export async function copyClientLink(button: HTMLButtonElement, clipboard: Pick<
   setTimeout(() => {
     button.textContent = COPY_LABEL;
   }, 2000);
-}
-
-/** Resolve contacts at click time. The Engine rechecks enrollment when issuing the grant. */
-export async function previewContacts(deal: string) {
-  const { contacts } = await readSharing(deal);
-  return contacts
-    .filter(({ enrolled, party }) => enrolled && party)
-    .map(({ party, name, email, emails }) => ({
-      party,
-      name,
-      address: emails.find(({ id }) => id === email)?.address,
-    }));
-}
-
-export function managePortalContacts(panel: HTMLElement, deal: string) {
-  const access = panel.querySelector<HTMLElement>("deal-client-portal-access");
-  if (access) showPortalView(access, deal, "portal");
 }
 
 /** WS-7 and PV-1. The portal link to send, and one read-only preview per enrolled contact. */

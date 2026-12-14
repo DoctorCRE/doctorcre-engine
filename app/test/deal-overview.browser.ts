@@ -328,20 +328,22 @@ for (const width of [390, 1440]) {
       refuseSave = false;
       await note.fill(revised);
       await closeNoteBox(page);
-      await page.getByRole("tab", { name: "Activity" }).click();
-      const activityNote = page.getByRole("textbox", { name: "Note", exact: true });
+      await page.getByRole("button", { name: "All activity" }).click();
+      const activity = page.getByRole("dialog", { name: "Activity" });
+      const activityNote = activity.getByRole("textbox", { name: "Note", exact: true });
       const displayed = await activityNote.inputValue();
       const saved = page.waitForResponse(
         (response) =>
           new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Add note", exact: true }).click();
+      await activity.getByRole("button", { name: "Add note", exact: true }).click();
       await saved;
       assert.deepEqual(writes.at(-1), ["/api/engine/activities", revised]);
       assert.equal(displayed, revised);
       await page.getByRole("button", { name: "Notes", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(revised) }).waitFor();
       assert.equal(await activityNote.inputValue(), "");
+      await activity.getByRole("button", { name: "Close", exact: true }).click();
     });
     await page.locator("#panelClose").click();
     await page.getByRole("button", { name: "Example Maple Practice", exact: true }).click();
@@ -519,11 +521,7 @@ for (const [width, height] of laptops)
     const planned = [{ id: "00000000-0000-4000-8000-00000000c005", planned_on: "2026-12-03" }];
     for (const plans of [[], planned]) {
       const { page } = await openDeal(t, width, height, plans);
-      await page
-        .getByRole("tab", { name: "Tours", exact: true })
-        .or(page.getByRole("button", { name: "Plan a tour" }))
-        .filter({ visible: true })
-        .click();
+      await page.getByRole("tab", { name: "Client portal", exact: true }).click();
       const past = page.getByRole("region", { name: "Past tours" });
       await past.getByRole("heading", { name: "November 20, 2026", exact: true }).waitFor();
       await page.screenshot({ path: `${shots}/tours-${plans.length}-planned-${width}.png` });
@@ -539,7 +537,7 @@ for (const [width, height] of laptops)
       assert.equal(await page.getByText("No planned tours.").count(), plans.length ? 0 : 1);
       const plan = await box(page.getByRole("button", { name: "Plan tour" }));
       const heading = await box(past.getByRole("heading", { name: "Past tours" }));
-      const bar = await box(page.locator("#workspace-tours .deal-tours-bar"));
+      const bar = await box(page.locator("#dealToursContent .deal-tours-bar"));
       assert.ok(plan.y >= bar.y && plan.y + plan.height <= bar.y + bar.height, "Plan tour sits in the bar");
       assert.ok(heading.y >= bar.y + bar.height, "Past tours starts below the bar");
       if (plans.length) {
@@ -576,12 +574,12 @@ test("a saved tour link opens only the matching Engine tour", async (t) => {
     },
   );
   const toursUrl = `${origin}/deals?mode=live&deal=${dealId}&tab=tours`;
-  const tours = page.getByRole("tabpanel", { name: "Tours" });
+  const tours = page.getByRole("tabpanel", { name: "Client portal" });
   const linkedRow = tours.locator("details").filter({ hasText: "December 4, 2026" });
   const otherRow = tours.locator("details").filter({ hasText: "December 3, 2026" });
 
   await page.goto(`${toursUrl}&tour=${linkedTour.id}`);
-  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Client portal", selected: true })).toBeVisible();
   await expect(linkedRow).toHaveJSProperty("open", true);
   await expect(linkedRow.getByText("3 Example Way", { exact: true })).toBeVisible();
   await expect(otherRow).toHaveJSProperty("open", false);
@@ -614,31 +612,31 @@ for (const [width, height] of laptops)
 
     const body = await page.locator("body").evaluate((body) => getComputedStyle(body).fontSize);
     const refresh = page.getByRole("button", { name: "Refresh deal" });
-    for (const [tab, heading] of [
-      ["Activity", "Activity"],
-      ["Documents", "Documents"],
-    ] as const) {
-      await page.getByRole("tab", { name: tab }).click();
-      const title = page.getByRole("tabpanel").getByRole("heading", { name: heading, exact: true });
-      assert.equal(await title.evaluate((title) => getComputedStyle(title).fontSize), body, `${heading} is body size`);
-      const bar = tab === "Activity" ? page.getByRole("group", { name: "Activity filter" }) : title;
-      const [a, b] = [await box(bar), await box(refresh)];
-      assert.ok(a.y <= b.y + b.height / 2 && a.y + a.height >= b.y + b.height / 2, `Refresh shares ${heading}'s row`);
-      assert.equal(
-        await page.getByRole("region", { name: "Critical dates" }).isVisible(),
-        false,
-        `${tab} hides the dates`,
-      );
-    }
+    await page.getByRole("tab", { name: "Documents" }).click();
+    const documentsTitle = page
+      .getByRole("tabpanel", { name: "Documents" })
+      .getByRole("heading", { name: "Documents" });
+    assert.equal(
+      await documentsTitle.evaluate((node) => getComputedStyle(node).fontSize),
+      body,
+      "Documents is body size",
+    );
+    const [headingBox, refreshBox] = [await box(documentsTitle), await box(refresh)];
+    assert.ok(
+      headingBox.y <= refreshBox.y + refreshBox.height / 2 &&
+        headingBox.y + headingBox.height >= refreshBox.y + refreshBox.height / 2,
+    );
+    await expect(page.getByRole("region", { name: "Critical dates" })).toBeHidden();
     await page.screenshot({ path: `${shots}/documents-${width}.png` });
     await page.getByRole("group", { name: "Show documents as" }).getByRole("button", { name: "List" }).click();
     const file = await box(page.getByRole("link", { name: "Example lease.pdf, Version 1" }));
     const open = await box(page.getByRole("button", { name: "Open text for Example lease.pdf, Version 1" }));
     assert.ok(open.y < file.y + file.height && open.x > file.x + file.width, "Open text sits on the file's row");
 
-    await page.getByRole("tab", { name: "Activity" }).click();
+    await page.getByRole("tab", { name: "Overview" }).click();
+    await page.getByRole("button", { name: "All activity" }).click();
     const email = page
-      .getByRole("tabpanel", { name: "Activity" })
+      .getByRole("dialog", { name: "Activity" })
       .locator(".activity-row")
       .filter({ hasText: "Example suite floor plan" });
     const [title, meta] = [await box(email.locator(".activity-title")), await box(email.locator(".activity-meta"))];
@@ -690,8 +688,8 @@ for (const [width, height] of [
           route.fulfill({ json: { thread: [neighbor, outgoing] } }),
         );
       }
-      await page.getByRole("tab", { name: "Activity" }).click();
-      const activity = page.getByRole("tabpanel", { name: "Activity" });
+      await page.getByRole("button", { name: "All activity" }).click();
+      const activity = page.getByRole("dialog", { name: "Activity" });
       for (const { subject } of correspondence) {
         await activity.getByRole("button", { name: new RegExp(`^${subject}`) }).click();
         const pane = activity.getByRole("region", { name: subject });
@@ -751,8 +749,8 @@ for (const [width, height] of laptops)
       "Dr. Example\nClient contact",
       "Avery Sample\nLandlord's broker",
       "Example Law\nAttorney",
+      "Rae Example\nReferring agent",
     ]);
-    await people.getByRole("button", { name: "+1 more" }).click();
     await people.getByRole("link", { name: "Rae Example" }).waitFor();
     assert.equal(
       await people.getByRole("link", { name: "Avery Sample" }).getAttribute("href"),
@@ -786,11 +784,7 @@ for (const [width, height] of laptops)
     assert.equal(await touches.filter({ hasText: "Example landlord called back" }).count(), 0);
 
     await overview.getByRole("button", { name: "All activity" }).click();
-    assert.equal(
-      await page.getByRole("tabpanel", { name: "Activity" }).isVisible(),
-      true,
-      "All activity opens Activity",
-    );
+    assert.equal(await page.getByRole("dialog", { name: "Activity" }).isVisible(), true, "All activity opens Activity");
   });
 
 // Eight to-dos in the current phase, as on a real deal well into site selection.
@@ -1073,7 +1067,7 @@ for (const [width, height] of [
   });
 
 for (const height of [599, 640])
-  test(`at 1280x${height} the deal status and all six tabs fit, and Plan fits`, async (t) => {
+  test(`at 1280x${height} the deal status and all four tabs fit, and Plan fits`, async (t) => {
     const { page } = await openDeal(t, 1280, height, [], fourDates(), {
       ...sideFacts,
       checklist: longChecklist,
@@ -1081,14 +1075,7 @@ for (const height of [599, 640])
       phase_change: automaticMove,
     });
     const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
-    assert.deepEqual(await tabs.getByRole("tab").allTextContents(), [
-      "Overview",
-      "Plan",
-      "Activity",
-      "Tours",
-      "Documents",
-      "Client portal",
-    ]);
+    assert.deepEqual(await tabs.getByRole("tab").allTextContents(), ["Overview", "Plan", "Documents", "Client portal"]);
     const outer = page.locator("#appMainSlot");
     const fits = () => outer.evaluate((node) => node.scrollHeight <= node.clientHeight && node.scrollTop === 0);
     const signing = page.getByRole("button", { name: "Signing expected Dec 5" });
@@ -1098,7 +1085,7 @@ for (const height of [599, 640])
       controlHeight >= 28 && controlHeight <= 32,
       `the forecast button is ${controlHeight}px high with a mouse`,
     );
-    assert.equal(await fits(), true, "the forecast and all six tabs fit with Overview");
+    assert.equal(await fits(), true, "the forecast and all four tabs fit with Overview");
     assert.equal(await page.locator("#workspaceStatus summary").count(), 0, "automatic moves stay off the deal page");
     await signing.click();
     await page.getByRole("button", { name: "Example date 0", exact: true }).first().waitFor();
@@ -1127,7 +1114,7 @@ test("an expanded sidebar keeps the deal header on a single row at 1440px", asyn
     { theme: "light" },
   );
   const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
-  await expect(tabs.getByRole("tab")).toHaveCount(6);
+  await expect(tabs.getByRole("tab")).toHaveCount(4);
   const fill = await tabs.evaluate((node) => {
     const probe = document.createElement("span");
     probe.style.backgroundColor = "var(--bg-raised)";
@@ -1434,57 +1421,49 @@ test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", asyn
   assert.partialDeepStrictEqual(turns[0], { question: prompt, context: { kind: "deal", id: dealId, skill } });
 });
 
-for (const [tab, name] of [
-  ["client-portal", "Client portal"],
-  ["tours", "Tours"],
-] as const) {
-  test(`${name} types the client portal request into Ask Doc and reopens its chat`, async (t) => {
-    const website = docSkillFixtures[0];
-    const [skill, action, prompt, title, chat] = website;
-    const { page, origin, launches, states } = await openDealWithDocSkills(t, [website]);
-    const panel = page.getByRole("tabpanel", { name });
-    await page.getByRole("tab", { name, exact: true }).click();
-    if (tab === "tours") await expect(panel.getByRole("button", { name: "Plan tour" })).toBeVisible();
-    await panel.getByRole("link", { name: action, exact: true }).click({ timeout: 5000 });
-    const doc = page.locator("#docCompanion");
-    await expect(doc.getByLabel("Question for Doc")).toHaveValue(prompt);
+test("Client portal types the request into Ask Doc and reopens its chat", async (t) => {
+  const website = docSkillFixtures[0];
+  const name = "Client portal";
+  const [skill, action, prompt, title, chat] = website;
+  const { page, origin, launches, states } = await openDealWithDocSkills(t, [website]);
+  const panel = page.getByRole("tabpanel", { name });
+  await page.getByRole("tab", { name, exact: true }).click();
+  await panel.getByRole("link", { name: action, exact: true }).click({ timeout: 5000 });
+  const doc = page.locator("#docCompanion");
+  await expect(doc.getByLabel("Question for Doc")).toHaveValue(prompt);
+  await expect(panel).toBeVisible();
+  for (const [state, label] of [
+    ["working", "Started"],
+    ["waiting_on_you", "Needs your input"],
+    ["done", "Built Nov 25"],
+  ] as const) {
+    states.set(skill, state);
+    await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=client-portal`);
+    await panel.getByRole("link", { name: `${action} · ${label}`, exact: true }).click({ timeout: 5000 });
+    await expect(doc.getByText(`Exact ${title} chat`)).toBeVisible();
+    await expect(doc.getByRole("link", { name: "Open full Ask Doc" })).toHaveAttribute(
+      "href",
+      new RegExp(`chat=${chat}`),
+    );
     await expect(panel).toBeVisible();
-    for (const [state, label] of [
-      ["working", "Started"],
-      ["waiting_on_you", "Needs your input"],
-      ["done", "Built Nov 25"],
-    ] as const) {
-      states.set(skill, state);
-      await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=${tab}`);
-      await panel.getByRole("link", { name: `${action} · ${label}`, exact: true }).click({ timeout: 5000 });
-      await expect(doc.getByText(`Exact ${title} chat`)).toBeVisible();
-      await expect(doc.getByRole("link", { name: "Open full Ask Doc" })).toHaveAttribute(
-        "href",
-        new RegExp(`chat=${chat}`),
-      );
-      await expect(panel).toBeVisible();
-    }
-    await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
-    states.set(skill, "waiting_on_you");
-    await page.getByRole("tab", { name, exact: true }).click();
-    await expect(panel.getByRole("link", { name: `${action} · Needs your input`, exact: true })).toBeVisible();
-    assert.deepEqual(launches, []);
-  });
-}
+  }
+  await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
+  states.set(skill, "waiting_on_you");
+  await page.getByRole("tab", { name, exact: true }).click();
+  await expect(panel.getByRole("link", { name: `${action} · Needs your input`, exact: true })).toBeVisible();
+  assert.deepEqual(launches, []);
+});
 
 test("a deal with a published website offers the update only in Overview", async (t) => {
   const { page } = await openDealWithDocSkills(t, [docSkillFixtures[0]], "https://example.com/portal/cedar");
   await expect(
     page.getByRole("region", { name: "Quick actions" }).getByRole("button", { name: "Update portal" }),
   ).toBeVisible();
-  for (const name of ["Client portal", "Tours"]) {
-    await page.getByRole("tab", { name, exact: true }).click();
-    const panel = page.getByRole("tabpanel", { name });
-    await expect(
-      panel.getByRole("button", { name: name === "Tours" ? "Plan tour" : "Copy client link" }),
-    ).toBeVisible();
-    await expect(panel.getByRole("link", { name: /^(Build|Update) client portal/ })).toHaveCount(0);
-  }
+  await page.getByRole("tab", { name: "Client portal", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Client portal" });
+  await expect(panel.getByRole("button", { name: "Copy client link" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Plan tour" })).toBeVisible();
+  await expect(panel.getByRole("link", { name: /^(Build|Update) client portal/ })).toHaveCount(0);
 });
 
 for (const [width, height] of [
@@ -1500,8 +1479,8 @@ for (const [width, height] of [
     await expect(tab).toHaveAttribute("aria-selected", "true");
     assert.deepEqual(
       await strip.getByRole("tab").allTextContents(),
-      ["Overview", "Plan", "Activity", "Tours", "Documents", "Client portal"],
-      "all six tabs are offered",
+      ["Overview", "Plan", "Documents", "Client portal"],
+      "all four tabs are offered",
     );
     const [tabBox, stripBox] = [await tab.boundingBox(), await strip.boundingBox()];
     assert.ok(tabBox && stripBox);
@@ -1525,9 +1504,9 @@ for (const [width, height] of [
         }, end);
       await expect.poll(cue).toEqual({
         selected: "tab-client-portal",
-        overflows: true,
+        overflows: width < 390,
         atEndpoint: true,
-        display: end ? "none" : "grid",
+        display: end || width >= 390 ? "none" : "grid",
       });
     }
   });
@@ -1614,44 +1593,21 @@ test("a long client name fits a 360px screen", async (t) => {
 });
 
 for (const width of [360, 1280]) {
-  test(`Activity's controls align beside its heading at ${width}px`, async (t) => {
+  test(`Activity brings its Find and Refresh controls into the dialog at ${width}px`, async (t) => {
     const { page } = await openDeal(t, width, 780);
-    await page.getByRole("tab", { name: "Activity" }).click();
-    const activity = page.getByRole("tabpanel", { name: "Activity" });
-    const find = activity.getByRole("button", { name: "Find in Activity" });
-    const refresh = activity.getByRole("button", { name: "Refresh deal" });
-    await refresh.waitFor();
-    const [findBox, refreshBox, titleBox, freshnessBox, headingBox] = await Promise.all([
-      find.boundingBox(),
-      refresh.boundingBox(),
-      activity.getByRole("heading", { name: "Activity", exact: true }).boundingBox(),
-      activity.locator(".deal-freshness").boundingBox(),
-      // The heading's pieces sit in Activity's own grid, so the panel's edge is the row's edge.
-      activity.boundingBox(),
-    ]);
-    assert.ok(
-      findBox && refreshBox && titleBox && freshnessBox && headingBox,
-      "the heading, Find and Refresh all show",
-    );
-    assert.ok(titleBox.x + titleBox.width <= findBox.x, "Find stays beside the heading");
-    const gap = freshnessBox.x - (findBox.x + findBox.width);
-    assert.ok(gap >= 0 && gap <= 12, `the refresh controls sit next to Find with a small gap, measured ${gap}px`);
-    assert.ok(
-      Math.abs(findBox.y + findBox.height / 2 - (refreshBox.y + refreshBox.height / 2)) <= 1,
-      "Find and Refresh align vertically",
-    );
-    const freshnessRight = freshnessBox.x + freshnessBox.width;
-    assert.ok(freshnessRight <= width, "Refresh stays within the page");
-    const inset = headingBox.x + headingBox.width - freshnessRight;
-    assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
+    await page.getByRole("button", { name: "All activity" }).click();
+    const activity = page.getByRole("dialog", { name: "Activity" });
+    await expect(activity.getByRole("button", { name: "Find in Activity" })).toBeVisible();
+    await expect(activity.getByRole("button", { name: "Refresh deal" })).toBeVisible();
+    await expect(activity.getByRole("button", { name: "Close", exact: true })).toBeVisible();
   });
 }
 
 for (const width of [390, 1280]) {
   test(`Activity owns the visible refresh at ${width}px`, async (t) => {
     const { page } = await openDeal(t, width, width === 390 ? 844 : 640, [], fourDates(), {}, { touch: width === 390 });
-    await page.getByRole("tab", { name: "Activity" }).click();
-    const activity = page.getByRole("tabpanel", { name: "Activity" });
+    await page.getByRole("button", { name: "All activity" }).click();
+    const activity = page.getByRole("dialog", { name: "Activity" });
     const refresh = page.locator("[data-refresh-detail]:visible");
     await expect(page.locator("#appStatusLine")).toBeHidden();
     await expect(page.locator(".app-refresh-icon:visible")).toHaveCount(1);

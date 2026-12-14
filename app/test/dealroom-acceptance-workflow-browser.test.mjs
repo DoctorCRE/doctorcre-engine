@@ -434,8 +434,8 @@ for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the
     await page.getByRole('button', { name: 'Create deal' }).click();
     await page.getByRole('button', { name, exact: true }).click();
     if (outcome === 'Won') {
-      await page.getByRole('tab', { name: 'Activity' }).click();
-      await page.getByRole('tabpanel', { name: 'Activity' }).getByRole('region', { name: 'Deal notes' }).getByText('Example opening note', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'All activity' }).click();
+      await page.getByRole('dialog', { name: 'Activity' }).getByRole('region', { name: 'Deal notes' }).getByText('Example opening note', { exact: true }).waitFor();
       await page.getByRole('tab', { name: 'Overview' }).click();
     }
     const path = page.getByRole('region', { name: 'Deal path' });
@@ -900,10 +900,10 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
     return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
   });
 
-  const timeline = page.getByRole('tabpanel', { name: 'Activity' });
+  const timeline = page.getByRole('dialog', { name: 'Activity' });
   const oldHistory = timeline.getByRole('region', { name: 'History from the old system' });
   await page.goto(`${origin}/deals?deal=${deal}&mode=live`);
-  await page.getByRole('tab', { name: 'Activity' }).click();
+  await page.getByRole('button', { name: 'All activity' }).click();
   await timeline.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
   const chips = timeline.getByRole('group', { name: 'Activity filter' });
   await chips.getByRole('button', { name: 'Changes', exact: true }).click();
@@ -959,7 +959,7 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   await page.getByRole('button', { name: 'Save note', exact: true }).click();
   await page.locator('#detailUpdateStatus').getByText('Update added', { exact: true }).waitFor();
   await page.getByRole('dialog', { name: 'Log update' }).getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('tab', { name: 'Activity' }).click();
+  await page.getByRole('button', { name: 'All activity' }).click();
   await chips.getByRole('button', { name: 'Notes', exact: true }).click();
   await timeline.getByText('Tour plans confirmed', { exact: true }).first().waitFor();
   const notes = rows.filter({ hasText: 'Tour plans confirmed' });
@@ -1594,8 +1594,8 @@ for (const width of [1440, 390]) test(`the deal separates its emails and meeting
     return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
   });
 
-  const tab = page.getByRole('tab', { name: 'Activity' });
-  const panel = page.getByRole('tabpanel', { name: 'Activity' });
+  const tab = page.getByRole('button', { name: 'All activity' });
+  const panel = page.getByRole('dialog', { name: 'Activity' });
   await page.goto(`${fixtureOrigin}/deals?deal=${deal.deal_id}&mode=live`);
   await tab.click();
   const rows = panel.locator('.activity-row:not([hidden])');
@@ -1619,7 +1619,7 @@ for (const width of [1440, 390]) test(`the deal separates its emails and meeting
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await panel.screenshot({ path: join(evidence, `deal-correspondence-${width}.png`) });
 
-  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
   const overview = page.getByRole('tabpanel', { name: 'Overview', exact: true });
   await overview.getByRole('region', { name: 'Touchpoints' }).locator('.dcc-touch-text').first().waitFor();
   for (const text of [subject, title]) {
@@ -1737,8 +1737,8 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`a 
   await active.waitFor({ state: 'detached' });
   assert.equal(other.status, 'done');
 
-  await page.getByRole('tab', { name: 'Activity' }).click();
-  const timeline = page.getByRole('tabpanel', { name: 'Activity' });
+  await page.getByRole('button', { name: 'All activity' }).click();
+  const timeline = page.getByRole('dialog', { name: 'Activity' });
   await timeline.getByRole('button', { name: 'Changes', exact: true }).click();
   const doneRows = timeline.locator('.activity-row', { hasText: own.description });
   await doneRows.nth(1).waitFor();

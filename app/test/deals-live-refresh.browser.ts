@@ -493,7 +493,7 @@ test("an open deal refreshes phase, new steps and dates while keeping the select
   await page.getByRole("button", { name: "Add note", exact: true }).click();
   await notes.fill(draft);
   await page.getByRole("dialog", { name: "Log update" }).getByRole("button", { name: "Close", exact: true }).click();
-  const activity = page.getByRole("tab", { name: "Activity" });
+  const activity = page.getByRole("button", { name: "All activity" });
   await activity.click();
   const started = counts.detail;
   data.phase = "legal";
@@ -502,8 +502,9 @@ test("an open deal refreshes phase, new steps and dates while keeping the select
   await expect(page.locator("#workspaceFacts")).toContainText("Research");
   notice("deal", dealId);
   await expect(page.locator("#workspaceFacts")).toContainText("Legal", immediate);
-  await expect(activity).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("tab", { name: "Overview" }).click();
+  const drawer = page.getByRole("dialog", { name: "Activity" });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
   await expect(notes).toHaveValue(draft);
   data.step = nextStep;
   data.attention = "A next step is late.";

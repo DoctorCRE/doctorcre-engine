@@ -136,3 +136,56 @@ dialog.deal-call-review-dialog[open] { display: flex; flex-direction: column; }
 .deal-call-review-dialog > header > h2 { margin: 0; font-size: var(--font-size-title); }
 .deal-call-review-dialog > .dialog-body { display: block; flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; overscroll-behavior: contain; }
 .deal-call-review-dialog .call-review { max-inline-size: 880px; margin: 0 auto; border: 0; padding: 0; background: transparent; }
+
+.dcc > .dcc-body .dcc-contacts {
+  --contact-row: 4.25rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: min-content;
+  column-gap: var(--space-3);
+  max-block-size: calc(5 * var(--contact-row));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.dcc > .dcc-body .dcc-contacts:has(> :nth-child(11)) { grid-auto-rows: var(--contact-row); }
+.dcc > .dcc-body .dcc-contact {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: start;
+  gap: 0;
+  border-block-start: 0;
+  padding-block: 3px;
+}
+.dcc .dcc-contact .dcc-who { max-inline-size: 100%; }
+.dcc .dcc-contact .dcc-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dcc .dcc-contact .dcc-way { justify-content: start; }
+.dcc button.dcc-court { text-align: start; }
+.dcc button.dcc-court > span:not(.dcc-court-copy) { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
+.dcc button.dcc-court:hover { background: var(--bg-raised); }
+.dcc span.dcc-court { background: none; box-shadow: none; padding-inline: 0; }
+dialog:has(#workspace-activity) { inline-size: min(1100px, calc(100vw - 24px)); max-inline-size: calc(100vw - 24px); }
+#workspace-activity > .deal-activity > .activity-side > .activity-list,
+#workspace-activity > .deal-activity > .activity-pane { max-block-size: 55dvh; }
+.deal-property-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-2); }
+.deal-property-facts dt { color: var(--fg-3); }
+.deal-property-facts dd { margin: 0; overflow-wrap: anywhere; }
+.deal-overview-dialog .dialog-body > img.deal-property-photo:empty { display: block; max-inline-size: 100%; max-block-size: 40dvh; object-fit: contain; }
+.deal-source-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
+.deal-overview-reply { display: grid; gap: var(--space-2); }
+.deal-overview-reply label { display: grid; gap: var(--space-1); }
+@media (pointer: coarse) {
+  .dcc > .dcc-body .dcc-contacts { --contact-row: 5.25rem; }
+  .dcc .dcc-contact .dcc-way { inline-size: 44px; block-size: 44px; }
+}
+
+dialog.deal-overview-dialog:has(.deal-property-facts, .deal-unanswered-source, #workspace-activity) > article {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvh - 24px);
+}
+dialog.deal-overview-dialog:has(.deal-property-facts, .deal-unanswered-source, #workspace-activity) .dialog-body {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

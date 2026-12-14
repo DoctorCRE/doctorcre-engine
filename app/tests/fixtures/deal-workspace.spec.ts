@@ -77,7 +77,7 @@ for (const width of [390, 1440]) {
     await snapshot.getByRole("button", { name: next, exact: true }).click();
     await expect(page.getByRole("dialog")).toContainText(next);
     await page.keyboard.press("Escape");
-    await room.getByRole("tab", { name: "Activity", exact: true }).click();
+    await room.getByRole("button", { name: "All activity", exact: true }).click();
     await expect(room.getByText(next, { exact: false })).not.toBeVisible();
     await expect(room.locator(`time[datetime="${keyDate}"]:visible`)).toHaveCount(0);
   });
@@ -142,7 +142,7 @@ test("a filed call item is the next step when its saved action has moved to the 
   await snapshot.getByRole("button", { name: item.title, exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText(savedStep);
   await page.keyboard.press("Escape");
-  await page.getByRole("tab", { name: "Activity", exact: true }).click();
+  await page.getByRole("button", { name: "All activity", exact: true }).click();
   await expect(page.locator(`#workspace-activity time[datetime="${item.due_on}"]`)).toHaveCount(0);
 });
 
@@ -173,7 +173,7 @@ test("the other partner’s open step is listed once with its owner and date", a
   await expect(otherStep.locator("time")).toHaveAttribute("datetime", "2026-11-23");
   await expect(snapshot.getByText(/Ask about demo parking.*No due date/)).toBeVisible();
   await expect(snapshot.getByText("Finish the demo survey")).toHaveCount(0);
-  await page.getByRole("tab", { name: "Activity", exact: true }).click();
+  await page.getByRole("button", { name: "All activity", exact: true }).click();
   await expect(page.locator("#workspace-activity").getByText("Check the demo site plan", { exact: false })).toHaveCount(
     0,
   );
@@ -343,11 +343,11 @@ for (const width of [390, 1440])
         await expect(header).toContainText("Demo Long Client Name Medical Practice Associates");
         await expect(header).toContainText("Legal");
         await expect(header).toContainText("Joe");
-        await expect(page.getByRole("tab")).toHaveText(["Overview", "Activity", "Tours", "Documents"]);
-        await expect(page.getByRole("tab", { name: "Plan", exact: true })).toBeHidden();
+        await expect(page.getByRole("tab")).toHaveText(["Overview", "Plan", "Documents", "Client portal"]);
+        await expect(page.getByRole("tab", { name: "Plan", exact: true })).toBeVisible();
         const workspaceTabs = [
           { id: "overview", label: "Overview" },
-          { id: "activity", label: "Activity" },
+          { id: "documents", label: "Documents" },
         ];
         await expect(page.locator("#workspace-overview")).toBeVisible();
         await expect(page.locator(".critical-dates")).toContainText("LOI");
@@ -535,15 +535,15 @@ test("a tour link stays with its deal when returning to the board", async ({ pag
   deals.push({ ...first, id: "demo-second", name: "Demo second practice" });
   await page.route("**/data/board-seed.json", (route) => route.fulfill({ json: seed }));
   await page.goto(`${server.url}/deals?deal=d14&tab=tours`);
-  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Client portal", selected: true })).toBeVisible();
   await page.getByRole("button", { name: "Back to deals" }).click();
   await expect(page).not.toHaveURL(/tab=tours/);
   await page.locator('.kanban-card[data-id="demo-second"] .card-open').click();
   await expect(page.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
   await page.goBack();
   await page.goBack();
-  await expect(page).toHaveURL(/deal=d14.*tab=tours/);
-  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await expect(page).toHaveURL(/deal=d14.*tab=client-portal/);
+  await expect(page.getByRole("tab", { name: "Client portal", selected: true })).toBeVisible();
 });
 
 test("a board address with a stale Tours tab opens and reloads a deal on Overview", async ({ page }) => {

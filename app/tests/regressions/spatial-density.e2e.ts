@@ -152,7 +152,7 @@ const budgets: Budget[] = [
     "#workspace-plan :is(.timeline-row:has(.timeline-name):not(.timeline-group), .deal-plan-item)",
   ),
   dealTab("Activity", "activity", "#workspace-activity :is(.activity-row:not([hidden]), .workspace-events > li)", 30),
-  dealTab("Tours", "tours", "#workspace-tours :is(.tour-plan, .past-tour)"),
+  dealTab("Client tours", "client-portal", "#workspace-tours :is(.tour-plan, .past-tour)"),
   dealTab("Documents", "documents", "#workspace-documents :is(.deal-document-list li, [data-document-id])"),
   dealTab("Client portal", "client-portal", "#workspace-client-portal .deal-client-portal-preview"),
   {

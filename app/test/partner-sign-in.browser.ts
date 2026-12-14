@@ -1439,13 +1439,9 @@ test("the engine deal page makes no legacy requests", async (t) => {
   const room = page.getByRole("main", { name: "Deal Workspace" });
   await page.getByRole("heading", { name: dealName }).waitFor({ timeout: 4000 });
   await room.getByRole("region", { name: "Touchpoints" }).waitFor({ timeout: 4000 });
+  await room.getByRole("tab", { name: "Client portal", exact: true }).click();
   await room
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(room.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
-  await room
-    .getByRole("tabpanel", { name: "Tours" })
+    .getByRole("tabpanel", { name: "Client portal" })
     .getByText("Not available yet", { exact: true })
     .waitFor({ timeout: 4000 });
   assert.equal(
@@ -1675,12 +1671,9 @@ test("engine sign-in opens the linked property from Home and finishes the feedba
   });
   const page = await context.newPage();
   const evidenceRequests = await followTourFeedbackLink(page, server.origin);
-  const property = page.getByRole("region", { name: "Property from tour feedback" });
-  const address = property.getByText(clinic.address, { exact: true });
-  await address.or(property.getByText("Property details are unavailable.", { exact: true })).waitFor();
+  const property = page.getByRole("dialog", { name: clinic.name });
+  await property.getByText(clinic.address, { exact: true }).waitFor();
   assert.deepEqual(evidenceRequests, []);
-  await address.waitFor();
-  await property.getByText(clinic.name, { exact: true }).waitFor();
   assert.equal(await property.getByText(annex.address, { exact: true }).count(), 0);
 
   await page.goto(`${server.origin}/?mode=live`);
@@ -1701,19 +1694,13 @@ for (const engineTours of [true, false]) {
     const evidenceRequests = await followTourFeedbackLink(page, server.origin, engineTours);
     const room = page.getByRole("main", { name: "Deal Workspace" });
     await page.locator("#appTopbar").getByRole("heading", { name: dealName, exact: true }).waitFor();
-    const panel = room.getByRole("tabpanel", { name: "Tours" });
-    const message = "This property is no longer on this deal.";
+    const property = room.getByRole("dialog", { name: "Property" });
     assert.equal(await page.locator("html[data-deal-tours-from-engine]").count(), Number(engineTours));
-    const previousView = engineTours ? "No planned tours." : "Not available yet";
-    await panel
-      .getByText(message, { exact: true })
-      .or(panel.getByText(previousView, { exact: true }))
-      .waitFor();
-    assert.equal(await panel.textContent(), message);
+    await property.getByText("This property is no longer on this deal.", { exact: true }).waitFor();
     assert.deepEqual(evidenceRequests, []);
-
-    await room.getByRole("tab", { name: "Overview", exact: true }).click();
+    await property.getByRole("button", { name: "Close", exact: true }).click();
     await room.getByRole("tabpanel", { name: "Overview" }).waitFor();
+    await expect(page).not.toHaveURL(/[?&]property=/);
   });
 }
 
@@ -1905,11 +1892,7 @@ for (const { width, height, touch } of [
         },
       }),
     );
-    await page
-      .getByRole("tab", { name: "Tours", exact: true })
-      .or(page.getByRole("button", { name: "Plan a tour" }))
-      .filter({ visible: true })
-      .click();
+    await page.getByRole("tab", { name: "Client portal", exact: true }).click();
     await tourButton(page, "Plan tour").click();
     const cards = page.getByRole("list", { name: "On the client's website" });
     const card = cards.getByRole("button", { name: /Example Clinic/ });
@@ -1943,11 +1926,7 @@ for (const width of [390, 1440])
   test(`Tour notes continue dash bullets at ${width}px`, async (t) => {
     const fixture = tourFixture(t);
     const page = await fixture.open("joe", { width });
-    await page
-      .getByRole("tab", { name: "Tours", exact: true })
-      .or(page.getByRole("button", { name: "Plan a tour" }))
-      .filter({ visible: true })
-      .click();
+    await page.getByRole("tab", { name: "Client portal", exact: true }).click();
     await page.getByRole("button", { name: "Plan tour", exact: true }).click();
     const note = page.getByLabel("Tour notes (optional)");
     await note.fill("- Bring a floor plan");
@@ -1956,22 +1935,17 @@ for (const width of [390, 1440])
     assert.equal(await note.inputValue(), "- Bring a floor plan\n- ");
   });
 
-test("empty Tours and Documents fold into Overview, and a tour's start time saves and clears", async (t) => {
+test("the Client portal tour editor saves and clears its start time on an empty deal", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open("joe", { width: 1440, linked: [clinic] });
-  await expect(page.locator(".deal-empty-tab")).toHaveText([
-    "No files · Add a document",
-    "No tours planned · Plan a tour",
-  ]);
-  for (const name of ["Tours", "Documents"]) await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
-  await page.getByRole("button", { name: "Plan a tour" }).click();
-  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Client portal" }).click();
+  await expect(page.getByRole("region", { name: "Client tours" }).getByText("No planned tours.")).toBeVisible();
   await tourButton(page, "Plan tour").click();
   await page.getByLabel("Tour date").fill(plannedDay);
   await page.getByLabel("Start time (optional)").fill("14:30");
   await tourButton(page, "Add Example Clinic, 10 Example Way").click({ timeout: 5000 });
   await tourButton(page, "Save tour").click();
-  const row = page.locator("#workspace-tours summary", { hasText: `${plannedLabel} at 2:30 PM` });
+  const row = page.locator("#dealToursContent summary", { hasText: `${plannedLabel} at 2:30 PM` });
   await row.waitFor();
   assert.equal(fixture.writes[0]?.planned_start_time, "14:30");
   // The saved tour's row opens on its own.
@@ -1980,23 +1954,20 @@ test("empty Tours and Documents fold into Overview, and a tour's start time save
   assert.equal(await start.inputValue(), "14:30");
   await start.fill("");
   await tourButton(page, "Save tour").click();
-  await page.locator("#workspace-tours summary", { hasText: new RegExp(`^${plannedLabel}$`) }).waitFor();
+  await page.locator("#dealToursContent summary", { hasText: new RegExp(`^${plannedLabel}$`) }).waitFor();
   assert.equal(fixture.writes[1]?.planned_start_time, null);
 });
 
 for (const width of [390, 1440])
-  test(`an empty Tours or Documents tab folds back into Overview when left unsaved at ${width}px`, async (t) => {
+  test(`empty Documents and Client portal stay available when left at ${width}px`, async (t) => {
     const fixture = tourFixture(t);
     const page = await fixture.open("joe", { width, linked: [clinic] });
-    for (const [action, name] of [
-      ["Add a document", "Documents"],
-      ["Plan a tour", "Tours"],
-    ] as const) {
-      await page.getByRole("button", { name: action }).click();
-      await expect(page.getByRole("tab", { name, selected: true })).toBeVisible();
+    for (const name of ["Documents", "Client portal"]) {
+      const tab = page.getByRole("tab", { name, exact: true });
+      await tab.click();
+      await expect(tab).toHaveAttribute("aria-selected", "true");
       await page.getByRole("tab", { name: "Overview", exact: true }).click();
-      await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
-      await expect(page.getByRole("button", { name: action })).toBeVisible();
+      await expect(tab).toBeVisible();
     }
   });
 
@@ -2037,7 +2008,7 @@ test("partners plan, open, and copy a tour using a linked property at phone widt
   assert.equal(await joe.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   fixture.fail(false);
   await button("Save tour").click();
-  await joe.locator("#workspace-tours summary", { hasText: plannedLabel }).waitFor();
+  await joe.locator("#dealToursContent summary", { hasText: plannedLabel }).waitFor();
   const stops = [{ property_id: first }, { address: "30 Example Way", name: null }];
   assert.deepEqual(
     fixture.writes.map((draft) => draft.stops),
@@ -2046,19 +2017,15 @@ test("partners plan, open, and copy a tour using a linked property at phone widt
   assert.equal(fixture.writes[0]?.idempotency_key, fixture.writes[1]?.idempotency_key);
   await button("Preview stop list").click();
   assert.equal(await joe.getByLabel("Client stop list").inputValue(), preview);
-  await joe.locator("#workspace-tours").screenshot({ path: `${artifacts}/tour-plan-390.png` });
+  await joe.locator("#dealToursContent").screenshot({ path: `${artifacts}/tour-plan-390.png` });
   await button("Copy stop list").click();
   await joe.getByText("Stop list copied.").waitFor();
   assert.equal(await joe.evaluate(() => navigator.clipboard.readText()), preview);
   assert.equal(await joe.getByRole("navigation", { name: "Primary" }).getByText("Tours", { exact: true }).count(), 0);
 
   const dell = await fixture.open("dell");
-  await dell
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(dell.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
-  const listed = dell.locator("#workspace-tours summary", { hasText: plannedLabel });
+  await dell.getByRole("tab", { name: "Client portal", exact: true }).click();
+  const listed = dell.locator("#dealToursContent summary", { hasText: plannedLabel });
   await listed.waitFor();
   assert.equal(await listed.count(), 1);
   await listed.click();
@@ -2083,11 +2050,7 @@ test("tour planner keeps Search and the main actions in view on desktop and phon
   for (const width of [1440, 390]) {
     const page = await fixture.open("joe", { width, linked });
     await page.setViewportSize({ width, height: 700 });
-    await page
-      .getByRole("tab", { name: "Tours", exact: true })
-      .or(page.getByRole("button", { name: "Plan a tour" }))
-      .filter({ visible: true })
-      .click();
+    await page.getByRole("tab", { name: "Client portal", exact: true }).click();
     await tourButton(page, "Plan tour").click();
     await page.screenshot({ path: `${artifacts}/tour-planner-${width}.png` });
     for (const name of ["Add Example Clinic, 10 Example Way", ...tourActions]) await assertTourActionInView(page, name);
@@ -2146,11 +2109,7 @@ for (const { height, ...options } of [
   test(`tour actions stay in view after a no-match search at ${width} × ${height}`, async (t) => {
     const page = await tourFixture(t).open("joe", options);
     await page.setViewportSize({ width, height });
-    await page
-      .getByRole("tab", { name: "Tours", exact: true })
-      .or(page.getByRole("button", { name: "Plan a tour" }))
-      .filter({ visible: true })
-      .click();
+    await page.getByRole("tab", { name: "Client portal", exact: true }).click();
     await tourButton(page, "Plan tour").click();
     await page.getByLabel("Property name or address").fill("30 Example Way");
     await tourButton(page, "Search properties").click();
@@ -2169,11 +2128,7 @@ for (const { height, ...options } of [
 test("double-tapping a linked property and picking it in search saves one stop", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open("joe", { linked: [clinic] });
-  await page
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(page.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
+  await page.getByRole("tab", { name: "Client portal", exact: true }).click();
   await tourButton(page, "Plan tour").click();
   await page.getByLabel("Tour date").fill(plannedDay);
 
@@ -2203,11 +2158,7 @@ test("double-tapping a linked property and picking it in search saves one stop",
 test("removing and re-adding a stop preserves the other stops' order", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open("joe", { linked: [clinic, annex] });
-  await page
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(page.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
+  await page.getByRole("tab", { name: "Client portal", exact: true }).click();
   await tourButton(page, "Plan tour").click();
   await page.getByLabel("Tour date").fill(plannedDay);
   await tourButton(page, "Add Example Clinic, 10 Example Way").click();
@@ -2238,11 +2189,7 @@ test("removing and re-adding a stop preserves the other stops' order", async (t)
 test("tour planner can search and save when the deal read omits properties", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open();
-  await page
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(page.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
+  await page.getByRole("tab", { name: "Client portal", exact: true }).click();
   await tourButton(page, "Plan tour").click();
   assert.equal(await page.getByRole("list", { name: "Deal properties" }).count(), 0);
   await page.getByLabel("Property name or address").fill(annex.address);
@@ -2258,11 +2205,7 @@ test("an unavailable tour stop is named and the remaining draft can be saved", a
   const fixture = tourFixture(t);
   const page = await fixture.open();
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await page
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(page.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
+  await page.getByRole("tab", { name: "Client portal", exact: true }).click();
   await button("Plan tour").click();
   await page.getByLabel("Tour date").fill(plannedDay);
   await page.getByLabel("Tour notes (optional)").fill("Bring the floor plan");
@@ -2282,19 +2225,15 @@ test("an unavailable tour stop is named and the remaining draft can be saved", a
   assert.equal(await stops.count(), 2);
   await stops.filter({ hasText: annex.address }).getByRole("button", { name: "Remove" }).click();
   await button("Save tour").click();
-  await page.locator("#workspace-tours summary", { hasText: plannedLabel }).waitFor();
+  await page.locator("#dealToursContent summary", { hasText: plannedLabel }).waitFor();
   assert.equal(fixture.writes.length, 2);
   assert.deepEqual(fixture.writes[1]?.stops, [{ property_id: first }]);
   assert.equal(fixture.writes[1]?.notes, "Bring the floor plan");
 });
 
 async function openPlannedTour(page: Page) {
-  await page
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(page.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
-  await page.locator("#workspace-tours summary", { hasText: plannedLabel }).click({ timeout: 5000 });
+  await page.getByRole("tab", { name: "Client portal", exact: true }).click();
+  await page.locator("#dealToursContent summary", { hasText: plannedLabel }).click({ timeout: 5000 });
 }
 const tourButton = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -2329,10 +2268,10 @@ test("partners edit a tour, keep refused edits, and reload a newer plan", async 
   assert.equal(await tourButton(dell, "Save tour").isEnabled(), false);
   dell.once("dialog", (dialog) => dialog.accept());
   await tourButton(dell, "Reload tour").click();
-  await reader.locator("#workspace-tours details[open] summary").click();
+  await reader.locator("#dealToursContent details[open] summary").click();
   await openPlannedTour(reader);
   for (const page of [joe, dell, reader]) {
-    await page.locator("#workspace-tours details[open] summary", { hasText: laterLabel }).waitFor();
+    await page.locator("#dealToursContent details[open] summary", { hasText: laterLabel }).waitFor();
     await page.getByText("Bring the new floor plan", { exact: true }).waitFor();
     assert.deepEqual(await page.getByRole("list", { name: "Tour stops" }).getByRole("listitem").allTextContents(), [
       annex.address,
@@ -2385,8 +2324,9 @@ test("finishing a tour records one meeting through a lost response and a second 
   ]);
   assert.equal(fixture.writes.length, 0, "completion leaves the saved plan untouched");
   for (const page of [joe, dell]) {
-    await page.getByRole("tab", { name: "Activity" }).click();
-    const activity = page.getByRole("tabpanel", { name: "Activity" });
+    await page.getByRole("tab", { name: "Overview" }).click();
+    await page.getByRole("button", { name: "All activity" }).click();
+    const activity = page.getByRole("dialog", { name: "Activity" });
     await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
     const meeting = activity.getByRole("button", { name: /^Property tour/ });
     assert.equal(await meeting.count(), 1);
@@ -2408,8 +2348,9 @@ test("cancelling a tour requires confirmation and records a change without a mee
   page.once("dialog", (dialog) => dialog.accept());
   await cancel.tap();
   await page.getByText("No planned tours.").waitFor();
-  await page.getByRole("tab", { name: "Activity" }).click();
-  const activity = page.getByRole("tabpanel", { name: "Activity" });
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await page.getByRole("button", { name: "All activity" }).click();
+  const activity = page.getByRole("dialog", { name: "Activity" });
   await activity.getByRole("button", { name: "Changes", exact: true }).click();
   await activity.getByText("Tour cancelled", { exact: true }).waitFor();
   await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
@@ -2432,8 +2373,8 @@ test("overlapping tour cancellations both leave Planned tours and reach Activity
     ]),
   ).open();
   await openPlannedTour(page);
-  const firstRow = page.locator("#workspace-tours details", { hasText: plannedLabel });
-  const secondRow = page.locator("#workspace-tours details", { hasText: laterLabel });
+  const firstRow = page.locator("#dealToursContent details", { hasText: plannedLabel });
+  const secondRow = page.locator("#dealToursContent details", { hasText: laterLabel });
   await secondRow.locator("summary").click();
   for (const [row, id] of [
     [firstRow, tour],
@@ -2455,8 +2396,9 @@ test("overlapping tour cancellations both leave Planned tours and reach Activity
   secondCancel.resolve();
   assert.equal((await committed).ok(), true);
   await page.getByText("No planned tours.", { exact: true }).waitFor({ timeout: 5000 });
-  assert.equal(await page.locator("#workspace-tours details").count(), 0);
-  await page.getByRole("tab", { name: "Activity" }).click();
+  assert.equal(await page.locator("#dealToursContent details").count(), 0);
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await page.getByRole("button", { name: "All activity" }).click();
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await cancellations.nth(1).waitFor({ timeout: 5000 });
   assert.equal(await cancellations.count(), 2);
@@ -2481,7 +2423,7 @@ test("the deal tour switch hides visited properties and the cancellation label w
   await page.request.get(`${server.origin}/auth/callback/google?fixture=first`);
   await page.goto(server.origin + dealPage);
   assert.equal(await page.locator("html[data-deal-tours-from-engine]").count(), 0);
-  await page.getByRole("tab", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "All activity" }).click();
   await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
   await page.getByRole("button", { name: "Calls and meetings", exact: true }).click();
   await page.getByRole("button", { name: /^Property tour/ }).click();
@@ -2585,8 +2527,8 @@ test("the Vendor card shows deal-history metrics with no rating", async (t) => {
 
 // A history entry opens in Activity, where its deal attribution is offered.
 async function attributionButton(page: Page, update: string) {
-  await page.getByRole("tab", { name: "Activity", exact: true }).click();
-  const activity = page.getByRole("tabpanel", { name: "Activity" });
+  await page.getByRole("button", { name: "All activity", exact: true }).click();
+  const activity = page.getByRole("dialog", { name: "Activity" });
   const kind = update === noteSummary ? "Notes" : "Calls and meetings";
   await activity.getByRole("button", { name: kind, exact: true }).click();
   await activity.getByRole("button", { name: update }).click();
@@ -3158,9 +3100,10 @@ test("Deal Call Mode logs a meeting and checks an unconfirmed save without dupli
   page.setDefaultTimeout(5_000);
   await page.route("http://127.0.0.1:4682/api/state", (route) => route.fulfill({ json: { state: "idle" } }));
   await page.goto(`${server.origin}${dealPage}&tab=activity`);
-  const activity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+  const activity = page.getByRole("dialog", { name: "Activity", exact: true });
   await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
   await activity.getByRole("button", { name: new RegExp(callSummary) }).waitFor();
+  await activity.getByRole("button", { name: "Close", exact: true }).click();
   const dialog = await openRecorder(page);
   await dialog.getByText("Log a call or meeting", { exact: true }).click({ timeout: 3_000 });
   await dialog.getByLabel("Activity type").selectOption("meeting");
@@ -3174,6 +3117,7 @@ test("Deal Call Mode logs a meeting and checks an unconfirmed save without dupli
   await dialog.getByRole("button", { name: "Check outcome", exact: true }).click();
   await dialog.getByText("Meeting saved.", { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "Close Call Mode", exact: true }).click();
+  await page.getByRole("button", { name: "All activity", exact: true }).click();
   const row = activity.getByRole("button", { name: new RegExp(summary) });
   await row.waitFor({ timeout: 3_000 });
   assert.equal(await row.count(), 1);
@@ -3221,7 +3165,6 @@ test("Deal Call Mode refreshes Activity after a pre-save deal read finishes", as
     holdNextRead = true;
     await refresh.dispatchEvent("click");
     await staleStarted.promise;
-    await page.getByRole("tab", { name: "Activity", exact: true }).click();
     const dialog = await openRecorder(page);
     await dialog.getByText("Log a call or meeting", { exact: true }).click();
     await dialog.getByLabel("Activity type").selectOption("meeting");
@@ -3232,7 +3175,8 @@ test("Deal Call Mode refreshes Activity after a pre-save deal read finishes", as
   } finally {
     releaseStale.resolve();
   }
-  const activity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+  await page.getByRole("button", { name: "All activity", exact: true }).click();
+  const activity = page.getByRole("dialog", { name: "Activity", exact: true });
   await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
   const row = activity.getByRole("button", { name: new RegExp(summary) });
   await row.waitFor({ timeout: 3_000 });
@@ -3500,12 +3444,8 @@ for (const [signIn, width] of [
       assert.deepEqual(missingAssets, [], path);
     }
     assert.equal((await page.goto(server.origin + dealPage))?.status(), 200);
-    await page
-      .getByRole("tab", { name: "Tours", exact: true })
-      .or(page.getByRole("button", { name: "Plan a tour" }))
-      .filter({ visible: true })
-      .click();
-    const panel = page.getByRole("tabpanel", { name: "Tours", exact: true });
+    await page.getByRole("tab", { name: "Client portal", exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: "Client portal", exact: true });
     await panel.getByText("November 24, 2026", { exact: true }).waitFor();
     assert.deepEqual(errors, [], "Tours");
     assert.deepEqual(missingAssets, [], "Tours");

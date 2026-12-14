@@ -184,7 +184,7 @@ for (const width of [390, 1440]) {
             });
           });
           await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-          await page.getByRole("tab", { name: "Activity" }).click();
+          await page.getByRole("button", { name: "All activity" }).click();
         } else if (kind === "lead") {
           await pageFlags(page, "/leads", "data-home-today-from-engine data-deals-saves-from-engine");
           await page.route("**/mcp", (route) => {
@@ -234,7 +234,7 @@ for (const width of [390, 1440]) {
         if (kind === "deal") {
           await page.locator("#panelClose").click();
           await page.getByRole("button", { name: "Example Deal", exact: true }).click();
-          await page.getByRole("tab", { name: "Activity" }).click();
+          await page.getByRole("button", { name: "All activity" }).click();
           await expect(note).toHaveValue(`@${name} please check the floor plan`);
           await expect(note.locator("xpath=ancestor::form").getByRole("status")).toHaveText(
             "Note couldn’t be confirmed. Retry to check the save.",

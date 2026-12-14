@@ -92,7 +92,9 @@ export type CommandCenterInput = DealFacts & {
   can_save?: boolean;
   /** How many suggested steps wait for a decision. */
   suggested?: number;
-  proposal_ball_holders?: readonly { display_name: string }[];
+  proposal_ball_holders?: readonly { display_name: string; proposal_id?: string }[];
+  proposal_titles?: Readonly<Record<string, string>>;
+  unanswered_email?: { activity_id: string; happened_at: string; draft_id: string | null } | null;
   participants?: readonly {
     role: string;
     /** A role recorded before its party was named has no name yet. */
@@ -145,10 +147,7 @@ export type CommandCenterInput = DealFacts & {
   focus_step?: string | null;
   /** Whether the deal can be parked or revived here; an ended deal can be neither. */
   can_park?: boolean;
-  /** Tours or Documents tabs folded out of the strip because the deal has none yet. */
-  empty_tabs?: readonly EmptyTab[];
 };
-export type EmptyTab = "documents" | "tours";
 
 export type StepTarget = { kind: "step" | "todo"; id: string };
 export type StepView = {
@@ -204,6 +203,8 @@ type PropertyCard = {
 export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
 type WaitingView = { name: string; role: string; reason: string | null };
+export type StandAction = { kind: "proposal" | "step"; id: string };
+type BallView = { name: string; title: string; action: StandAction };
 type NextStepLine = { title: string; who: string | null; overdue: boolean; soon: boolean };
 type IssueView = { text: string; overdue: boolean };
 export type AskDocSkill = "compare_lois" | "client_website";
@@ -225,18 +226,18 @@ export type CommandCenter = {
     context: string | null;
     waitingOn: WaitingView | null;
     openIssues: IssueView[];
-    /** "Updated Dec 6" for the Engine brief. */
     updated: string | null;
     vitals: VitalView[];
-    ballInCourt: string | null;
+    waitingAction: StandAction | null;
+    ballInCourt: BallView[];
+    unanswered: { label: string; activityId: string; draftId: string | null } | null;
     dates: CriticalDateView[];
     suggested: number;
   };
   canSave: boolean;
   canPark: boolean;
   properties: { cards: PropertyCard[]; summary: string; canCompare: boolean };
-  emptyTabs: readonly EmptyTab[];
-  contacts: { shown: ContactView[]; rest: ContactView[] };
+  contacts: ContactView[];
   touchpoints: TouchpointView[];
   /** Imported and system notes left out of the touchpoints; Activity still lists them. */
   hiddenNotes: number;
@@ -247,7 +248,6 @@ export type CommandCenter = {
 
 const UPCOMING_SHOWN = 2;
 const NEXT_STEPS_SHOWN = 3;
-const CONTACTS_SHOWN = 4;
 const TOUCHPOINTS_SHOWN = 3;
 const DATES_SHOWN = 2;
 const SOON_DAYS = 7;
@@ -636,8 +636,7 @@ function contacts(input: CommandCenterInput) {
     client_phone: input.client_phone ?? input.deal.client_phone ?? null,
     client_email: input.client_email ?? input.deal.client_email ?? null,
   };
-  const people = dealPeople(client, parties);
-  return { shown: people.slice(0, CONTACTS_SHOWN), rest: people.slice(CONTACTS_SHOWN) };
+  return dealPeople(client, parties);
 }
 
 type Touch = TouchpointView & { at: string };
@@ -790,7 +789,6 @@ function waitingParty(waiting: DealSummaryBrief["waiting_on"] | undefined): Wait
 function stand(
   input: CommandCenterInput,
   note: Touch | undefined,
-  holders: string[],
   hasNextSteps: boolean,
   visibleOverdueTitle: string | null,
 ) {
@@ -801,7 +799,37 @@ function stand(
   const noted = note ? shorthand(note.text) : null;
   const notedLine = note && noted ? `${noted} · ${dayText(touchDayKey(note.at), input.today)}` : null;
   const waiting = waitingParty(brief?.waiting_on);
-  const ball = holders.filter((holder) => !waiting || nameKey(holder) !== nameKey(waiting.name));
+  const holders = input.proposal_ball_holders ?? [];
+  const proposal =
+    waiting?.reason === "Proposal to review"
+      ? holders.find(({ display_name }) => nameKey(display_name) === nameKey(waiting.name))
+      : null;
+  const step =
+    waiting?.reason && !proposal
+      ? input.next_actions?.find(
+          (step) =>
+            step.status === "open" &&
+            step.display_title === waiting.reason &&
+            nameKey(personName(step.owner) ?? "") === nameKey(waiting.name),
+        )
+      : null;
+  const waitingAction: StandAction | null = proposal?.proposal_id
+    ? { kind: "proposal", id: proposal.proposal_id }
+    : step?.id
+      ? { kind: "step", id: step.id }
+      : null;
+  const ballInCourt: BallView[] = holders.flatMap(({ display_name, proposal_id }) => {
+    const title = proposal_id && input.proposal_titles?.[proposal_id];
+    return display_name && proposal_id && title && proposal_id !== proposal?.proposal_id
+      ? [{ name: display_name, title, action: { kind: "proposal", id: proposal_id } }]
+      : [];
+  });
+  const mail = input.unanswered_email;
+  const unanswered = mail && {
+    label: `Email unanswered · ${Math.max(0, dayOf(input.today) - dayOf(touchDayKey(mail.happened_at)))}d`,
+    activityId: mail.activity_id,
+    draftId: mail.draft_id,
+  };
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {
     lastNote: decided ? recorded : notedLine,
@@ -812,10 +840,13 @@ function stand(
       .map((issue) => plainText(issue, 80))
       .filter(Boolean)
       .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) }))
+      .filter((issue) => !/^Email unanswered · \d+d$/.test(issue.text))
       .filter((issue) => !(issue.overdue && visibleOverdueTitle && echoes(issue.text, visibleOverdueTitle)))
       .slice(0, ISSUES_SHOWN),
-    updated: updated ? `Updated ${dayText(updated, input.today)}` : null,
-    ballInCourt: ball.join(", ") || null,
+    updated: updated ? `No new notes or events since ${dayText(updated, input.today)}` : null,
+    waitingAction,
+    ballInCourt,
+    unanswered: unanswered || null,
   };
 }
 
@@ -872,9 +903,6 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const properties = propertyCards(input);
   const touches = touchpoints(input);
   const hiddenNotes = (input.thread ?? []).filter(quietNote).length;
-  const holders = [
-    ...new Set((input.proposal_ball_holders ?? []).map((holder) => holder.display_name.trim()).filter(Boolean)),
-  ];
   const shown = new Set([playbook?.active?.id, ...(playbook?.upcoming.map((step) => step.id) ?? [])]);
   const leadShown = active !== null && shown.has(active.id);
   const lead = (leadShown ? [] : [active]).filter((step) => step !== null);
@@ -888,7 +916,6 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const { noteFromTouch, ...standing } = stand(
     input,
     latestNote,
-    holders,
     leadShown || listed.length > 0,
     leadShown && active.overdue ? active.title : null,
   );
@@ -909,7 +936,6 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     },
     canSave: input.can_save ?? true,
     canPark: input.can_park ?? true,
-    emptyTabs: input.empty_tabs ?? [],
     properties,
     contacts: contacts(input),
     touchpoints: recent,

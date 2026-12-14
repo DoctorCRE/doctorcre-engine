@@ -461,79 +461,11 @@ async function openPortal(
   };
 }
 
-for (const width of [1440, 390]) {
-  test(`Preview portal opens this deal as the sole enrolled contact directly from Overview at ${width}px`, async (t) => {
-    const { page, previews, grants } = await openPortal(t, { width, overview: true, url: null });
-    const preview = page.getByRole("button", { name: /^Preview portal/ });
-    await expect(preview).toBeInViewport();
-    await expect(page.locator("deal-client-portal-access")).toHaveCount(0);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await page.screenshot({ path: `${shots}/portal-overview-${width}.png` });
-    const exchange = `${clientPortal}/preview/exchange`;
-    const context = page.context();
-    await context.route(exchange, (route) =>
-      route.fulfill({ contentType: "text/html", body: "<title>Broker preview</title>" }),
-    );
-    const [tab, post] = await Promise.all([
-      context.waitForEvent("page"),
-      context.waitForEvent("request", (request) => request.url() === exchange),
-      preview.click(),
-    ]);
-    await tab.waitForURL(exchange);
-    assert.equal(post.method(), "POST");
-    assert.equal(await post.headerValue("origin"), new URL(page.url()).origin);
-    assert.equal(post.postData(), `grant=${previewGrant}`);
-    assert.deepEqual(previews, [{ party: contactId }]);
-    assert.deepEqual(grants, []);
-    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-  });
-}
-
-test("Preview portal lets the partner choose an enrolled contact and opens Manage when nobody is enrolled", async (t) => {
-  const { page, previews } = await openPortal(t, { width: 390, overview: true });
-  const preview = page.getByRole("button", { name: /^Preview portal/ });
-  const other = "00000000-0000-4000-8000-00000000c172";
-  let contacts = [
-    { party_id: contactId, name: "Example Contact", enrolled: true },
-    { party_id: other, name: "Second <Contact>", enrolled: true },
-    { party_id: marketId, name: "Not enrolled", enrolled: false },
-  ];
-  await page.route("**/client-portal/sharing/state", (route) => route.fulfill({ json: { contacts } }));
-  await preview.click();
-  const dialog = page.getByRole("dialog", { name: "Preview portal" });
-  await expect(dialog).toBeVisible();
-  await page.screenshot({ path: `${shots}/portal-contacts.png` });
-  await expect(dialog.getByRole("button", { name: /^View as/ })).toHaveCount(2);
-  assert.deepEqual(previews, []);
-  const context = page.context();
-  await expect.poll(() => context.pages().length).toBe(1);
-  await context.route(`${clientPortal}/preview/exchange`, (route) => route.fulfill({ body: "Preview" }));
-  const [tab] = await Promise.all([
-    context.waitForEvent("page"),
-    dialog.getByRole("button", { name: /^View as Second <Contact>/ }).click(),
-  ]);
-  await tab.waitForURL(`${clientPortal}/preview/exchange`);
-  assert.deepEqual(previews, [{ party: other }]);
-  await tab.close();
-  contacts = contacts.filter((contact) => !contact.enrolled);
-  await preview.click();
-  await expect(page.getByRole("tabpanel", { name: "Client portal" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Manage", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("Add a contact to the portal to view it as them.")).toBeVisible();
-  assert.deepEqual(previews, [{ party: other }]);
-  await expect.poll(() => context.pages().length).toBe(1);
-});
-
-test("a failed portal lookup stays on the deal and never requests a grant", async (t) => {
-  const { page, previews } = await openPortal(t, { overview: true });
-  await page.route("**/client-portal/sharing/state", (route) => route.fulfill({ status: 503, json: {} }));
-  const preview = page.getByRole("button", { name: /^Preview portal/ });
-  await preview.click();
-  await expect(page.getByRole("alert")).toContainText("Could not open the preview");
-  await expect(preview).toBeEnabled();
-  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-  await expect.poll(() => page.context().pages().length).toBe(1);
-  assert.deepEqual(previews, []);
+test("the deal header keeps portal preview in Client portal", async (t) => {
+  const { page } = await openPortal(t, { width: 390, overview: true, url: null });
+  await expect(page.getByRole("button", { name: /^Preview portal/ })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Client portal" }).click();
+  await expect(page.getByRole("button", { name: /^View as Example Contact/ })).toBeVisible();
 });
 
 test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
@@ -1052,7 +984,7 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   await page.getByRole("button", { name: "Copy client link" }).waitFor();
   await page.getByText("Example Contact · In the portal", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Request file", exact: true }).waitFor();
-  await page.getByText("No planned tours.", { exact: true }).waitFor();
+  await page.locator("partner-portal-tours").getByText("No planned tours.", { exact: true }).waitFor();
   await page.getByLabel("Send client message").waitFor();
   const review = page.getByRole("region", { name: "Review imported website" });
   const requestLabel = page.locator("partner-portal-requests article h3");

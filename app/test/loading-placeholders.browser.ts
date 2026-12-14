@@ -418,9 +418,9 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
   });
   t.after(() => server.close());
   for (const [requested, hasPlan, selected] of [
-    ["plan", false, "Overview"],
+    ["plan", false, "Plan"],
     ["plan", true, "Plan"],
-    ["activity", true, "Activity"],
+    ["activity", true, "Overview"],
   ] as const) {
     await t.test(`${requested}, ${hasPlan ? "with a plan" : "without a plan"}`, async (t) => {
       const page = await browser.newPage();
@@ -448,8 +448,7 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
       const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
       const tabLabels = () => tabs.getByRole("tab").allTextContents();
       const selection = () => tabs.getByRole("tab", { selected: true }).allTextContents();
-      // The deal has no documents: Documents waits for the deal read, then folds into Overview.
-      const always = ["Overview", "Activity", "Tours"];
+      const always = ["Overview", "Documents"];
       await page.goto(`${server.origin}/deals?mode=live&deal=${deal.id}&tab=${requested}`, { waitUntil: "commit" });
       await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint").length > 0);
       assert.deepEqual(await tabLabels(), []);
@@ -459,14 +458,15 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
       modules.resolve();
       await reading;
       assert.deepEqual(await tabLabels(), always);
-      assert.deepEqual(await selection(), [requested === "activity" ? "Activity" : "Overview"]);
+      assert.deepEqual(await selection(), ["Overview"]);
       details.resolve();
       await tabs.getByRole("tab", { name: "Client portal" }).waitFor();
-      assert.deepEqual(
-        await tabLabels(),
-        hasPlan ? ["Overview", "Plan", "Activity", "Tours", "Client portal"] : [...always, "Client portal"],
-      );
-      await page.getByRole("tabpanel", { name: selected }).waitFor();
+      assert.deepEqual(await tabLabels(), ["Overview", "Plan", "Documents", "Client portal"]);
+      if (requested === "activity") await page.getByRole("dialog", { name: "Activity" }).waitFor();
+      else {
+        await page.getByRole("tabpanel", { name: selected }).waitFor();
+        if (!hasPlan) await page.getByText("No plan has been recorded.").waitFor();
+      }
       assert.deepEqual(await selection(), [selected]);
     });
   }

@@ -49,9 +49,12 @@ test("V5 /status answers signed out and Settings shows App status", options, asy
   await expect(browser.locator("#app-status h2")).toHaveText("App status");
 });
 
-test("V5 tab=tours and tab=documents open their tabs on a deal with neither", options, async ({ app, browser }) => {
-  for (const tab of ["tours", "documents"]) {
-    await app.open(`/deals?deal=${deal}&tab=${tab}`);
+test("V5 old Tours links open Client portal and Documents links open Documents", options, async ({ app, browser }) => {
+  for (const [requested, tab] of [
+    ["tours", "client-portal"],
+    ["documents", "documents"],
+  ]) {
+    await app.open(`/deals?deal=${deal}&tab=${requested}`);
     await expect(browser.locator(`#tab-${tab}[aria-selected=true]`)).toBeVisible();
     await expect(browser.locator(`#workspace-${tab}`)).toBeVisible();
   }
