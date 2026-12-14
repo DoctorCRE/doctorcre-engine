@@ -657,6 +657,34 @@ def ground(source, quote, within=None):
     return (start, end), {"start": utf16_offset(body, start), "end": utf16_offset(body, end), "quote": quote}
 
 
+INTRODUCTION = (r"(?:I(?:['’]m| am)[ \t]+)?(?:looping in|connecting you with|introducing you to)[ \t]+"
+                r"(?:(?:my|our|your|the)[ \t]+(?:lender|attorney|broker|contractor|architect|advisor)[ \t]+)?")
+
+
+def introduction_write(config, mail):
+    if not mail.get("deal_id"):
+        return
+    source = authored_source(mail)
+    if source is None and mail.get("introduction_authored"):
+        source = authored_source({**mail, "mail_source": {
+            **mail["mail_source"], "authored": mail["introduction_authored"],
+        }})
+    names = {r["name"].strip() for r in mail["recipients"] if r.get("name") and r["name"].strip()}
+    if not source or not names:
+        return
+    names = "|".join(re.escape(name) for name in sorted(names, key=lambda name: (-len(name), name)))
+    pattern = re.compile(rf"^[ \t]*({INTRODUCTION}(?:{names})(?:[.!](?=\s|$)|(?=[ \t\r]*$)))",
+                         re.IGNORECASE | re.MULTILINE)
+    for start, end in source["authored"]:
+        if match := pattern.search(source["body"][start:end]):
+            offsets = [utf16_offset(source["body"], start + at) for at in match.span(1)]
+            ident, revision = mail["activity_id"], source["revision"]
+            return "/jobs/mail-introductions", {
+                "idempotency_key": key("mail-introduction", config.owner, ident, revision, *map(str, offsets)),
+                "activity_id": ident, "revision": revision, "start": offsets[0], "end": offsets[1],
+            }
+
+
 def mail_direction(config, mail):
     to, sender = to_addresses(mail), (mail["sender"].get("address") or "").casefold()
     if len(to) != 1:
@@ -862,8 +890,11 @@ def step_bindings(steps):
 def classified_writes(config, mail, deals, open_steps, model, now, inherited, recheck):
     today = now.astimezone(config.timezone).date()
     output = model(mail, list(deals.values()), relevant_steps(mail, deals, open_steps), today)
-    return list(proposed_writes(config, mail, deals, output, open_steps=open_steps, inherited=inherited,
-                                recheck=recheck))
+    writes = list(proposed_writes(config, mail, deals, output, open_steps=open_steps, inherited=inherited,
+                                  recheck=recheck))
+    if not inherited and (introduction := introduction_write(config, mail)):
+        writes.append(introduction)
+    return writes
 
 
 def pending_plan(config, mail, deals, filing, writes, now, bindings, thread_refused):

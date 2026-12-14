@@ -193,6 +193,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 					"find",
 					"deal_board",
 					"get_deal",
+					"list_actions",
 					"recent_activity",
 					"search_knowledge",
 					"read_knowledge_items",

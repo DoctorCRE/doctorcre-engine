@@ -10,6 +10,20 @@ type Listing = {
 	documents: { release_id: string }[];
 };
 
+async function shareClientCopy(
+	f: Awaited<ReturnType<typeof laneCFixture>>,
+	snapshot: string,
+) {
+	const {
+		rows: [release],
+	} = await f.db.query<{ id: string }>(
+		"insert into portal_release (deal_id, kind, subject_id, released_by) values ($1, 'client_copy', $2, $3) returning id",
+		[f.deal, snapshot, f.owner],
+	);
+	assert.ok(release);
+	return release.id;
+}
+
 test("V-DB-10 lists and serves the exact Client Copy until its release is withdrawn", async (t) => {
 	const f = await laneCFixture(t);
 	const copy = "Example résumé\n";
@@ -25,12 +39,7 @@ test("V-DB-10 lists and serves the exact Client Copy until its release is withdr
 		[f.deal, f.owner, copy],
 	);
 	assert.ok(snapshot);
-	const release = await f.partner("sharing/releases", {
-		method: "POST",
-		body: JSON.stringify({ kind: "client_copy", subject: snapshot.id }),
-	});
-	assert.equal(release.status, 201);
-	const { id } = await release.json<{ id: string }>();
+	const id = await shareClientCopy(f, snapshot.id);
 	const path = `/deals/${f.deal}/documents`;
 	const listing = async () =>
 		(await f.client(path)).json<{
@@ -76,6 +85,50 @@ test("V-DB-10 lists and serves the exact Client Copy until its release is withdr
 	);
 });
 
+test("a revoked contact can no longer list or download the shared client update", async (t) => {
+	const f = await laneCFixture(t);
+	const {
+		rows: [snapshot],
+	} = await f.db.query<{ id: string }>(
+		`
+		insert into playbook_snapshot
+			(deal_id, prepared_by_user_id, content, input_hash, released_by_user_id, released_at)
+		values ($1, $2, 'Completed' || chr(10) || '- Example toured three suites' || chr(10), repeat('a', 64), $2, statement_timestamp())
+		returning id
+	`,
+		[f.deal, f.owner],
+	);
+	assert.ok(snapshot);
+	const id = await shareClientCopy(f, snapshot.id);
+	const file = `/files/${id}`;
+	const documents = `/deals/${f.deal}/documents`;
+	const shared = await f.client(file);
+	assert.equal(shared.status, 200);
+	assert.match(await shared.text(), /Example toured three suites/);
+	assert.equal((await f.client(file, {}, "other")).status, 200);
+
+	await f.db.query(
+		"update portal_enrollment set revoked_at = now() where deal_id = $1 and party_id = $2",
+		[f.deal, f.other],
+	);
+	await f.db.query(
+		"update portal_contact set revoked_at = now() where party_id = $1",
+		[f.member],
+	);
+	for (const who of ["member", "other"] as const) {
+		for (const [path, method] of [
+			[documents, "GET"],
+			[file, "GET"],
+			[file, "HEAD"],
+		] as const) {
+			const refused = await f.client(path, { method }, who);
+			assert.equal(refused.status, 303);
+			assert.equal(refused.headers.get("location"), "/sign-in");
+			assert.equal(await refused.text(), "");
+		}
+	}
+});
+
 test("shared documents offer a thumbnail only for raster images", async (t) => {
 	const f = await laneCFixture(t);
 	const shared = [
@@ -118,12 +171,7 @@ test("shared documents offer a thumbnail only for raster images", async (t) => {
 		[f.deal, f.owner],
 	);
 	assert.ok(snapshot);
-	const release = await f.partner("sharing/releases", {
-		method: "POST",
-		body: JSON.stringify({ kind: "client_copy", subject: snapshot.id }),
-	});
-	assert.equal(release.status, 201);
-	const copy = (await release.json<{ id: string }>()).id;
+	const copy = await shareClientCopy(f, snapshot.id);
 	const released = new Map(rows.map((row) => [row.name, row.release_id]));
 	const file = (name: string) => `/files/${released.get(name)}`;
 

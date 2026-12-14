@@ -163,6 +163,79 @@ for (const [width, height, partial] of [
       layout.segments.every(({ box, bar }) => box.width >= 84 && box.height >= 56 && bar?.height === 6),
       report,
     );
+    const captionBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) => {
+      const textBox = (node: Element | null) => {
+        if (!node) return null;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      };
+      return buttons.map((button) => {
+        const box = button.getBoundingClientRect();
+        const label = textBox(button.querySelector(".invoice-age-label"));
+        const count = textBox(button.querySelector(".invoice-age-count"));
+        const amount = textBox(button.querySelector("strong"));
+        return {
+          gap: label && count ? count.left - label.right : 0,
+          amountGap: amount && label ? label.top - amount.bottom : 0,
+          overflowRight: count ? count.right - box.right : 0,
+          visibleText: [...button.querySelectorAll(".invoice-age-label, strong, .invoice-age-count")]
+            .map((node) => node.textContent?.trim() ?? "")
+            .filter(Boolean)
+            .join(" "),
+          accessibleName: button.getAttribute("aria-label") ?? "",
+        };
+      });
+    });
+    assert.ok(
+      captionBounds.every(({ gap, amountGap, overflowRight }) => gap >= 2 && amountGap >= 0 && overflowRight <= 0),
+      `aging labels, amounts and counts keep clean separation: ${JSON.stringify(captionBounds)}`,
+    );
+    assert.ok(
+      captionBounds.every(({ visibleText, accessibleName }) =>
+        accessibleName.replace(/,/g, "").toLowerCase().includes(visibleText.replace(/,/g, "").toLowerCase()),
+      ),
+      `aging visible text stays inside aria-label: ${JSON.stringify(captionBounds)}`,
+    );
+    if (width === 1280 && partial) {
+      for (const [narrowWidth, narrowHeight] of [
+        [1280, 640],
+        [1364, 800],
+        [1384, 800],
+      ] as const) {
+        await page.setViewportSize({ width: narrowWidth, height: narrowHeight });
+        await page.evaluate(() => {
+          document.documentElement.dataset.sidebarMode = "expanded";
+        });
+        const expandedBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) => {
+          const textBox = (node: Element | null) => {
+            if (!node) return null;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getBoundingClientRect();
+          };
+          return buttons.map((button) => {
+            const box = button.getBoundingClientRect();
+            const label = textBox(button.querySelector(".invoice-age-label"));
+            const count = textBox(button.querySelector(".invoice-age-count"));
+            const amount = textBox(button.querySelector("strong"));
+            return {
+              gap: label && count ? count.left - label.right : 0,
+              amountGap: amount && label ? label.top - amount.bottom : 0,
+              overflowRight: count ? count.right - box.right : 0,
+            };
+          });
+        });
+        assert.ok(
+          expandedBounds.every(({ gap, amountGap, overflowRight }) => gap >= 2 && amountGap >= 0 && overflowRight <= 0),
+          `expanded-sidebar ${narrowWidth}x${narrowHeight} aging cards keep clean text bounds: ${JSON.stringify(expandedBounds)}`,
+        );
+      }
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.sidebarMode;
+      });
+      await page.setViewportSize({ width, height });
+    }
     assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated \d{1,2}:\d{2}\s?[AP]M$/);
     assert.equal(await page.getByRole("button", { name: /Refresh/ }).count(), 1);
     await page.locator(".invoice-table").evaluate((node) => node.scrollTo(0, node.scrollHeight));
@@ -296,13 +369,19 @@ test("Invoice ledger aligns the square selected row and distinguishes cents", as
   const [columnBox, rowBox] = await Promise.all([head.boundingBox(), selected.boundingBox()]);
   assert.ok(columnBox && rowBox);
   assert.deepEqual([rowBox.x, rowBox.width], [columnBox.x, columnBox.width]);
-  assert.deepEqual(
-    await selected.evaluate((row) => {
-      const { borderRadius, boxShadow } = getComputedStyle(row);
-      return { borderRadius, boxShadow };
-    }),
-    { borderRadius: "0px", boxShadow: "none" },
-  );
+  assert.equal(await selected.evaluate((row) => getComputedStyle(row).borderRadius), "0px");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((name) => {
+      document.documentElement.dataset.theme = name;
+    }, theme);
+    await page.locator('[data-invoice]:not([aria-current="true"])').last().hover();
+    const [hovered, chosen] = await Promise.all([
+      page.locator("[data-invoice]:hover").evaluate((row) => getComputedStyle(row).backgroundColor),
+      selected.evaluate((row) => getComputedStyle(row).backgroundColor),
+    ]);
+    assert.notEqual(hovered, chosen, `${theme}: a hovered row never matches the selected row`);
+  }
+  await page.mouse.move(0, 0);
   assert.equal(await head.getByText("Age", { exact: true }).isVisible(), true);
   const cents = page.locator('[data-invoice]:not([aria-current="true"]) .row-cents').first();
   assert.match((await cents.textContent()) ?? "", /^\.\d\d$/);
@@ -361,8 +440,9 @@ test("The youngest aging fill reaches 5:1 contrast on the dark sheet", async (t)
       ?.slice(0, 3)
       .map(Number);
     assert.ok(channels);
+    const normalized = color.startsWith("color(srgb");
     return channels.reduce((sum, value, index) => {
-      const channel = value / 255;
+      const channel = normalized ? value : value / 255;
       const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
       return sum + linear * ([0.2126, 0.7152, 0.0722][index] ?? 0);
     }, 0);
@@ -414,6 +494,22 @@ test("Invoices filters with one owner click, a proportional aging strip, and the
     .locator(".invoice-age-bar")
     .evaluateAll((bars) => bars.map((bar) => getComputedStyle(bar, "::before").width));
   assert.ok(new Set(fills).size > 1, `bar fill widths follow the bucket totals: ${JSON.stringify(fills)}`);
+  const shares = await page.evaluate(() => {
+    const dollars = (node: Element | null) => Number(node?.textContent?.replace(/[^\d.]/g, ""));
+    const owed = dollars(document.querySelector("#invoiceOwed"));
+    return [...document.querySelectorAll("#invoiceAging button")].map((bucket) => {
+      const bar = bucket.querySelector(".invoice-age-bar");
+      if (!bar) throw new Error("aging bar missing");
+      const amount = dollars(bucket.querySelector("strong"));
+      return {
+        expected: amount > 0 ? Math.max(4, (amount * 100) / owed) : 0,
+        actual: (parseFloat(getComputedStyle(bar, "::before").width) * 100) / bar.getBoundingClientRect().width,
+      };
+    });
+  });
+  for (const { expected, actual } of shares) {
+    assert.ok(Math.abs(expected - actual) < 0.5, `each bar is its share of everything owed: ${JSON.stringify(shares)}`);
+  }
 });
 
 test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens a bottom sheet", async (t) => {
@@ -441,6 +537,25 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   }));
   assert.equal(order.height, order.line, "the order note takes one line on a phone");
   assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
+  await page.locator('#invoiceTabs [data-status="unpaid"]').click();
+  const clearBox = await page.getByRole("button", { name: "Clear", exact: true }).boundingBox();
+  const [ownerFiltered, countFiltered] = await Promise.all([
+    page.locator("#invoiceOwner").boundingBox(),
+    page.locator("#invoiceCount").boundingBox(),
+  ]);
+  assert.ok(
+    clearBox &&
+      clearBox.width >= 44 &&
+      clearBox.height >= 44 &&
+      Math.abs(clearBox.y + clearBox.height / 2 - (filter.y + filter.height / 2)) <= 2,
+    `Clear shares the search/Filter line: ${JSON.stringify(clearBox)}`,
+  );
+  assert.ok(
+    ownerFiltered && countFiltered && ownerFiltered.x + ownerFiltered.width + 8 <= countFiltered.x,
+    `Owner controls and count stay cleanly separated: ${JSON.stringify({ ownerFiltered, countFiltered })}`,
+  );
+  assert.equal((await measure(page)).firstRow.top, layout.firstRow.top, "a status filter leaves the ledger in place");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
   assert.ok(layout.segments.every(({ box }) => box.height >= 44));
@@ -508,7 +623,8 @@ test("Invoices separates Local and National accounts beside the title, as on Dea
   }
   // Status and scope read as one kind of control: the chosen segment lifts the same way in both.
   assert.equal(sizing[1]?.selectedFill, sizing[0]?.selectedFill);
-  assert.equal(sizing[1]?.selectedShadow, "none");
+  assert.equal(sizing[1]?.selectedShadow, sizing[0]?.selectedShadow);
+  assert.notEqual(sizing[1]?.selectedShadow, "none", "the chosen status keeps a crisp edge");
   const names = () =>
     rows.evaluateAll((nodes) => nodes.map((node) => node.querySelector(".v2-row-title")?.textContent));
   const localNames = await names();

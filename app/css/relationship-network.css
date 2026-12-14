@@ -467,6 +467,10 @@ body.relationships-page .app-layout button.rel-card:focus-visible {
 .rel-connections .v2-row-meta { margin-block-start: 0; white-space: normal; }
 .rel-offer-row .v2-row-meta { display: block; }
 .rel-offers { margin-inline: 0; }
+.rel-filed-introductions { gap: var(--space-2); }
+.rel-filed-introduction { display: grid; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2); border: 1px solid var(--card-edge); border-radius: var(--radius-2); }
+.rel-filed-introduction blockquote { margin: 0; padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--line-2); color: var(--fg-2); white-space: pre-wrap; }
+.rel-filed-introduction > button { justify-self: start; min-inline-size: var(--touch); min-block-size: var(--touch); }
 .rel-offer-row.v2-row {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--card-edge);

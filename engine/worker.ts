@@ -170,7 +170,10 @@ import { prospectAdd } from "./prospects/add.ts";
 import { prospectChanges } from "./prospects/changes.ts";
 import { prospectReads } from "./prospects/read.ts";
 import { recordVisitReads, recordVisitSaves } from "./record-visits.ts";
-import { relationships } from "./relationships/routes.ts";
+import {
+	relationshipMailIntroductions,
+	relationships,
+} from "./relationships/routes.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { routerQueue } from "./router-queue.ts";
 import { search } from "./search/routes.ts";
@@ -292,6 +295,7 @@ partnerApi.route("/api/engine", vendorEmailThread);
 partnerApi.route("/api/engine", playbookSnapshots);
 partnerApi.route("/api/engine", workflowPlaybook);
 partnerApi.route("/api/engine", heldInvoices);
+partnerApi.route("/api/engine", relationshipMailIntroductions);
 partnerApi.route("/api/engine", dealOutcomeLearning);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);

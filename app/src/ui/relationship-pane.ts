@@ -1,5 +1,6 @@
 import { type Child, dom } from "./dom.ts";
 import { pane, sheet } from "./primitives/index.ts";
+import { mountFiledIntroductions } from "./relationship-pane-introductions.ts";
 
 type Dated = { iso: string; text: string };
 type RelationshipConnectionView = {
@@ -20,6 +21,7 @@ type RelationshipRecordView = {
   hold: boolean;
   summary?: { short: string; full?: string };
   offers: readonly { id: string; route: string }[];
+  filedIntroductions?: boolean;
   connections: readonly RelationshipConnectionView[];
 };
 type PaneHandlers = {
@@ -27,6 +29,7 @@ type PaneHandlers = {
   onSelect(id: string): void;
   onClose(): void;
   onReviewIntroduction(id: string): void;
+  onConfirmFiledIntroduction(id: string, version: string): Promise<boolean>;
   onReadAgain(): void;
 };
 
@@ -41,10 +44,18 @@ function nearest(keys: readonly string[], anchor: { key: string; index: number }
  * The selected record beside the map, or in a bottom sheet on a phone: its facts and its connections as a list,
  * so every record on the map is reachable from the keyboard.
  */
-export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntroduction, onReadAgain }: PaneHandlers) {
+export function mountRelationshipPane({
+  host,
+  onSelect,
+  onClose,
+  onReviewIntroduction,
+  onConfirmFiledIntroduction,
+  onReadAgain,
+}: PaneHandlers) {
   const document = host.ownerDocument;
   const { el } = dom(document);
   const content = el("div", { class: "rel-detail" });
+  const filedIntroductions = mountFiledIntroductions(document, onConfirmFiledIntroduction);
   let record: RelationshipRecordView | null = null;
   let shown: HTMLElement | null = null;
   let eyebrowEl: HTMLElement | null = null;
@@ -60,6 +71,7 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     shown = null;
     eyebrowEl = null;
     titleEl = null;
+    filedIntroductions.show("");
     if (closing instanceof HTMLDialogElement && closing.open) closing.close();
     host.replaceChildren();
     host.hidden = true;
@@ -305,7 +317,13 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
       [...content.querySelectorAll<HTMLDetailsElement>("details[open]")].map((d) => d.dataset.entry),
     );
     paintBand(view, record);
-    content.replaceChildren(lead(record), offerSection(record.offers), connectionSection(record.connections));
+    filedIntroductions.show(record.filedIntroductions ? key : "");
+    content.replaceChildren(
+      lead(record),
+      filedIntroductions.element,
+      offerSection(record.offers),
+      connectionSection(record.connections),
+    );
     for (const details of content.querySelectorAll<HTMLDetailsElement>("details"))
       details.open = expanded.has(details.dataset.entry);
     if (anchor && !active?.isConnected) {
@@ -354,7 +372,10 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     update(next: RelationshipRecordView | null) {
       readFailed = false;
       record = next;
-      if (shown) paint();
+      if (shown) {
+        paint();
+        filedIntroductions.refresh();
+      }
     },
     showReadError() {
       if (readFailed) return;
