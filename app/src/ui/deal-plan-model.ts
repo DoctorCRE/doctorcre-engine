@@ -78,6 +78,7 @@ type ForecastGap =
 
 export interface Plan {
   contract_review?: import("../../../shared/deals.ts").PlanContractReview;
+  closing_room?: import("../../../shared/deals.ts").PlanClosingRoom;
   phases: PhaseSpan[];
   rows: PlanRow[];
   arrows: Arrow[];

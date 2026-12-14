@@ -275,6 +275,76 @@ export type PlanContractReview = {
 	comparison?: ContractComparison;
 };
 
+export type ClosingSignature =
+	| "signed"
+	| "unsigned"
+	| "unreadable"
+	| "unverified";
+
+export type ClosingDocument = {
+	id: string;
+	name: string;
+	kind: string | null;
+	version: number;
+	signature: ClosingSignature;
+	reason: string;
+};
+
+export type ClosingPacket = {
+	to: string;
+	emails: string[];
+	subject: string;
+	body: string;
+};
+
+/** Read-only: nothing here is sent, signed, shared or closed. A partner does each step by hand. */
+export type PlanClosingRoom = {
+	readiness: {
+		key:
+			| "entity"
+			| "attorney"
+			| "title"
+			| "conditions"
+			| "signatures"
+			| "estoppel"
+			| "critical_dates"
+			| "final_agreements"
+			| "executed_comparable"
+			| "cpa_lease_back";
+		label: string;
+		state: "ready" | "missing" | "verify" | "not_applicable";
+		detail: string;
+	}[];
+	/** Only a signed closing statement can stand as proof that the deal closed. */
+	closing_statement: {
+		state: ClosingSignature | "missing";
+		document: ClosingDocument | null;
+		blocks_won: boolean;
+		message: string;
+	};
+	final_agreements: ClosingDocument[];
+	dates: {
+		id: string;
+		label: string;
+		on: string;
+		status: "confirmed" | "proposed";
+	}[];
+	conditions: string[];
+	questions: string[];
+	payment: {
+		/** Changed or conflicting instructions; each needs a callback to a number already on file. */
+		alerts: {
+			kind: "changed" | "conflicting";
+			summary: string;
+			sources: string[];
+		}[];
+		/** Emails and filed documents that mention payment instructions at all. */
+		mentions: number;
+		unreadable: { id: string; name: string; reason: string }[];
+	};
+	packets: { closing: ClosingPacket; documents: ClosingPacket };
+};
+
 export type ContractClause =
 	| "rent"
 	| "operating_expenses"
