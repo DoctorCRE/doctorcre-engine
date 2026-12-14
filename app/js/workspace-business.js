@@ -158,7 +158,7 @@ function preloadCardMount(dataset) {
 }
 
 function prefetchClientDealsFor(id) {
-  if (!UUID.test(id ?? "") || initialBootMode.mode === "fixture") return;
+  if (!UUID.test(id ?? "")) return;
   if (prefetchedClientDeals?.id === id && !prefetchedClientDeals.consumed) return;
   const entry = { id, count: null, settled: false, consumed: false, promise: null };
   entry.promise = readCardSection(CARD_SECTIONS.clients, id).then(
