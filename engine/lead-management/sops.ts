@@ -124,7 +124,7 @@ export const leadSops: LeadSops = {
 		},
 		{
 			id: "walk_in",
-			title: "Walk-In Cold-Call Playbook",
+			title: "Office Visit Playbook",
 			entry_step_id: "plan_walk",
 			steps: [
 				{
@@ -132,7 +132,7 @@ export const leadSops: LeadSops = {
 					id: "plan_walk",
 					title: "Plan a corridor loop",
 					instructions: [
-						"Group no-email lease prospects by corridor. Check office hours and bring a card and a one-page lease timing checklist for each stop.",
+						"Open Plan office visits. Enter verified local hours for each stop and bring the lease timing checklist.",
 					],
 					script: null,
 					next_step_id: "visit",
@@ -153,7 +153,7 @@ export const leadSops: LeadSops = {
 					id: "log_visit",
 					title: "Log the outcome",
 					instructions: [
-						"Record who you spoke with and the outcome. If welcome, schedule one follow-up visit. Stop if staff decline. Promote when the doctor engages.",
+						"Record who you spoke with and the outcome. Draft a return visit if the office welcomes it. Record a wrong address for research, or a refusal to stop contact.",
 					],
 					script: null,
 					next_step_id: null,

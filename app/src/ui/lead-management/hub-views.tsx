@@ -34,7 +34,7 @@ function HubView({
       return <CampaignsView client={client} recipient={recipient} mode={mode} />;
     }
     case "sops":
-      return <SopsView client={client} />;
+      return <SopsView client={client} visitDay={params.get("walk-ins")} mode={mode} />;
     case "sources":
       return <SourcesView client={client} />;
   }

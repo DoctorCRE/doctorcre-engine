@@ -105,7 +105,23 @@ export function heldEnrollment(match: ReturnType<typeof sql>) {
 	`;
 }
 
-const classificationColumns = sql`c.play_category, c.vertical, c.action_channel, c.county, c.state, c.city`;
+export const usableCandidateEmail = sql<boolean>`c.action_channel = 'email' and coalesce(ch.status in ('verified', 'mx_ok'), false)`;
+
+export function latestWalkIn(
+	candidate: ReturnType<typeof sql>,
+	party: ReturnType<typeof sql>,
+) {
+	return sql`select w.outcome, w.next_visit_on from lead_walkin_log w
+		where w.candidate_id = ${candidate} or w.party_id = ${party}
+		order by w.visited_at desc, w.changed_at desc, w.id desc limit 1`;
+}
+
+const prospectChannel = sql<ActionChannel>`case when c.play_category = 'lease_renewal'
+	and not (${usableCandidateEmail}) then
+		case when (select outcome from (${latestWalkIn(sql.ref("c.id"), sql`null`)}) visit) = 'wrong_address'
+			then 'research' else 'walk_in' end
+	else c.action_channel end`;
+const classificationColumns = sql`c.play_category, c.vertical, ${prospectChannel} as action_channel, c.county, c.state, c.city`;
 
 const blankCounts = () => ({
 	total: 0,
@@ -157,7 +173,7 @@ export async function categories(
 		select c.play_category, c.vertical, scope.renewal_window, count(*)::int as total,
 			count(*) filter (where c.action_channel = 'email' and ch.status in ('verified', 'mx_ok'))::int as email_ready,
 			count(*) filter (where c.action_channel = 'email' and ch.status = 'verified')::int as verified_email,
-			count(*) filter (where c.action_channel = 'walk_in')::int as walk_in,
+			count(*) filter (where (${prospectChannel}) = 'walk_in')::int as walk_in,
 			count(*) filter (where ${activeSequence})::int as in_sequence,
 			count(*) filter (where ${withinRenewalWindow})::int as lease_24m
 		${reservoirRows}
@@ -225,7 +241,7 @@ export async function candidates(
 		where c.status = 'unreviewed' and restriction.block is null
 			${play ? sql`and c.play_category = ${play}` : sql``}
 			${vertical ? sql`and c.vertical = ${vertical}` : sql``}
-			${action_channel ? sql`and c.action_channel = ${action_channel}` : sql``}
+			${action_channel ? sql`and (${prospectChannel}) = ${action_channel}` : sql``}
 			${email_status ? sql`and ${reservoirEmailStatus} = ${email_status}` : sql``}
 			${county ? sql`and lower(c.county) = ${county.replace(/ county$/, "")}` : sql``}
 			${state ? sql`and c.state = ${state}` : sql``}
@@ -384,72 +400,6 @@ export async function declineCandidate(
 		throw new LeadManagementError(409, "candidate_already_reviewed");
 	await setCandidateStatus(tx, { id, status: "declined", reason });
 	return { id, status: "declined" };
-}
-
-export const walkInSchema = z
-	.strictObject({
-		candidate_id: z.uuid().optional(),
-		party_id: z.uuid().optional(),
-		visited_at: z.iso.datetime().optional(),
-		staff_contact_name: z.string().trim().min(1).nullish(),
-		outcome: z.enum([
-			"spoke_staff",
-			"met_office_mgr",
-			"met_doctor",
-			"left_materials",
-			"not_interested",
-			"wrong_address",
-		]),
-		notes: z.string().trim().min(1).nullish(),
-		next_visit_on: z.iso.date().nullish(),
-		promote: z.boolean().default(false),
-	})
-	.refine(
-		({ candidate_id, party_id, promote }) =>
-			Number(Boolean(candidate_id)) + Number(Boolean(party_id)) === 1 &&
-			(!promote || Boolean(candidate_id)),
-	);
-
-export async function logWalkIn(
-	tx: Transaction<DB>,
-	owner: string,
-	input: z.infer<typeof walkInSchema>,
-) {
-	const {
-		candidate_id,
-		visited_at,
-		staff_contact_name,
-		outcome,
-		notes,
-		next_visit_on,
-		promote,
-	} = input;
-	const candidate = candidate_id
-		? await candidateById(tx, candidate_id, promote)
-		: undefined;
-	if (candidate_id && !candidate)
-		throw new LeadManagementError(404, "not_found");
-	let partyId = input.party_id ?? candidate?.promoted_party_id ?? null;
-	if (input.party_id) {
-		const lead =
-			await sql`select party_id from party_role where party_id = ${input.party_id} and role = 'lead'`.execute(
-				tx,
-			);
-		if (!lead.rows.length) throw new LeadManagementError(404, "not_found");
-	}
-	if (promote && candidate)
-		partyId = (
-			await promoteCandidate(tx, { id: candidate.id, owner, stage: "new" })
-		).party_id;
-	return (
-		await sql<{ id: string; party_id: string | null }>`
-		insert into lead_walkin_log (candidate_id, party_id, owner_user_id, visited_at,
-			staff_contact_name, outcome, notes, next_visit_on)
-		values (${candidate_id ?? null}, ${partyId}, ${owner}, coalesce(${visited_at ?? null}::timestamptz, now()),
-			${staff_contact_name ?? null}, ${outcome}, ${notes ?? null}, ${next_visit_on ?? null})
-		returning id, party_id
-	`.execute(tx)
-	).rows[0];
 }
 
 export async function markProfileDnc(

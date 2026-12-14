@@ -42,10 +42,8 @@ import {
 	candidates,
 	categories,
 	declineCandidate,
-	logWalkIn,
 	markProfileDnc,
 	promoteCandidate,
-	walkInSchema,
 } from "./hub.ts";
 import {
 	ingestLeadRadar,
@@ -55,6 +53,12 @@ import {
 import { leadProfile } from "./profile.ts";
 import { campaignScorecard } from "./scorecard.ts";
 import { leadSops } from "./sops.ts";
+import {
+	logWalkIn,
+	officeVisitPlan,
+	officeVisitPlanSchema,
+	walkInSchema,
+} from "./walkin.ts";
 
 type LeadContext = Context<WriterEnv>;
 type PartnerOperation<Result> = (
@@ -250,6 +254,13 @@ leadManagement.post("/lead-management/profile/:id/dnc", async (c) => {
 	);
 	if (!body.success) return c.json({ error: "invalid_body" }, 400);
 	return write(c, (tx) => markProfileDnc(tx, id, body.data.reason));
+});
+leadManagement.post("/lead-management/walk-ins/plan", async (c) => {
+	const input = officeVisitPlanSchema.safeParse(
+		await c.req.json().catch(() => undefined),
+	);
+	if (!input.success) return c.json({ error: "invalid_body" }, 400);
+	return read(c, (tx) => officeVisitPlan(tx, input.data));
 });
 leadManagement.post(
 	"/lead-management/walk-ins",

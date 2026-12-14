@@ -225,3 +225,12 @@
   .lead-management-results tbody th { grid-column: 1 / -1; }
   .lead-management-results td > span { display: block; color: var(--fg-2); font-size: var(--font-size-small); }
 }
+
+.office-visit-planner legend { max-inline-size: 100%; overflow-wrap: anywhere; }
+.office-visit-planner .v2-btn { white-space: normal; }
+.office-visit-form .lead-management-check { min-block-size: 46px; }
+@media (pointer: coarse) {
+  .office-visit-planner :is(.v2-field, .v2-btn),
+  .office-visit-form :is(.v2-field, .v2-btn),
+  .office-visits-link { min-block-size: 46px; min-inline-size: 46px; }
+}

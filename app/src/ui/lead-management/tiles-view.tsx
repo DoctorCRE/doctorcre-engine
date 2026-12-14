@@ -20,6 +20,7 @@ import {
   verticalLabels,
 } from "./client.ts";
 import { EmailBadge, EnrollmentBadge, LeadActions, LeadProfileScreen, ProfileLink } from "./profile-view.tsx";
+import { officeVisitsHref } from "./walkin-view.tsx";
 
 type Counts = Pick<LeadHubCategories["categories"][number], "total" | "email_ready" | "walk_in" | "in_sequence">;
 const emptyCounts: Counts = { total: 0, email_ready: 0, walk_in: 0, in_sequence: 0 };
@@ -158,6 +159,31 @@ function ResultsProfile({
   );
 }
 
+function CandidateListHeading({
+  play,
+  mode,
+  back,
+}: {
+  play: LeadPlayCategory | undefined;
+  mode: string;
+  back: () => void;
+}) {
+  const heading = play === "lease_renewal" ? "Lease Renewals" : play ? playLabels[play] : "All Prospects";
+  return (
+    <div className="lead-management-actions">
+      <button type="button" className="v2-btn v2-btn--quiet" onClick={back}>
+        {play === "associate" ? "Associate Doctors" : "Categories"}
+      </button>
+      <h2>{heading}</h2>
+      {play === "lease_renewal" && (
+        <a className="v2-btn v2-btn--secondary office-visits-link" href={officeVisitsHref(mode)}>
+          Plan office visits
+        </a>
+      )}
+    </div>
+  );
+}
+
 function CandidateList({
   client,
   scope,
@@ -211,15 +237,9 @@ function CandidateList({
     filters.action_channel && channelLabels[filters.action_channel],
     play === "lease_renewal" && (filters.lease_window ? leaseLabels[filters.lease_window] : "All lease dates"),
   ].filter(Boolean);
-  const heading = play === "lease_renewal" ? "Lease Renewals" : play ? playLabels[play] : "All Prospects";
   const results = (
     <>
-      <div className="lead-management-actions">
-        <button type="button" className="v2-btn v2-btn--quiet" onClick={onBack}>
-          {scope.play === "associate" ? "Associate Doctors" : "Categories"}
-        </button>
-        <h2>{heading}</h2>
-      </div>
+      <CandidateListHeading play={play} mode={mode} back={onBack} />
       <form
         className="lead-management-filters"
         method="post"
@@ -353,6 +373,8 @@ function CandidateList({
                                 id: candidate.id,
                                 candidate_id: candidate.id,
                                 party_id: null,
+                                play_category: candidate.play_category,
+                                action_channel: candidate.action_channel,
                                 do_not_contact: candidate.do_not_contact !== false,
                               }}
                               onSaved={saved}

@@ -22,6 +22,7 @@ import {
 	type CandidateRow,
 	candidateById,
 	heldEnrollment,
+	latestWalkIn,
 	type StoredClassification,
 } from "./hub.ts";
 
@@ -118,6 +119,22 @@ const cityCorridors = new Map([
 	["dothan", ["dothan"]],
 ]);
 
+export function visitCorridor(place: {
+	state: string | null;
+	county: string | null;
+	city: string | null;
+}) {
+	const county = countyCorridors.get(
+		`${place.state}:${place.county?.toLowerCase()}`,
+	);
+	if (county?.length === 1) return county[0];
+	return place.state
+		? cityCorridors
+				.get(place.city?.toLowerCase() ?? "")
+				?.find((corridor) => !county || county.includes(corridor))
+		: undefined;
+}
+
 async function nearbyRadar(
 	tx: Transaction<DB>,
 	place: { state: string | null; county: string | null; city: string | null },
@@ -204,6 +221,7 @@ async function loadProfileEvidence(
 			sql<
 				Pick<LeadProfile, "emails" | "phones" | "do_not_contact"> & {
 					block: ProspectBlock | null;
+					last_visit_outcome: string | null;
 				}
 			>`
 			with addresses as (
@@ -222,7 +240,8 @@ async function loadProfileEvidence(
 					...candidateIdentity(
 						sql`(select source_row from candidate where id = ${candidateId}::uuid)`,
 					),
-				})} as block
+				})} as block,
+				(select outcome from (${latestWalkIn(sql`${candidateId}::uuid`, sql`${partyId}::uuid`)}) visit) as last_visit_outcome
 		`.execute(tx),
 			sql<LeadProfile["provenance"]["signals"][number]>`
 			select id, source_id, signal_kind, signal_date::text, summary, source_url, payload
@@ -251,11 +270,22 @@ async function loadProfileEvidence(
 }
 
 function profileChannel(
-	emailCount: number,
-	factsChannel: ProfileFacts["action_channel"],
+	reachable: Awaited<ReturnType<typeof loadProfileEvidence>>["reachable"],
+	facts: ProfileFacts,
 ) {
-	if (emailCount > 0) return "email" as const;
-	return factsChannel === "walk_in" ? "walk_in" : "research";
+	if (facts.play_category === "lease_renewal") {
+		if (
+			reachable?.emails.some(
+				({ status }) => status === "verified" || status === "mx_ok",
+			)
+		)
+			return "email";
+		return reachable?.last_visit_outcome === "wrong_address"
+			? "research"
+			: "walk_in";
+	}
+	if (reachable?.emails.length) return "email";
+	return facts.action_channel === "walk_in" ? "walk_in" : "research";
 }
 
 function normalizeNpi(value: string | null | undefined) {
@@ -375,10 +405,7 @@ export async function leadProfile(
 		estimated_lease_on,
 		lease_estimate_source:
 			party?.lease_estimate_source ?? candidate?.lease_estimate_source ?? null,
-		action_channel: profileChannel(
-			reachable?.emails.length ?? 0,
-			facts.action_channel,
-		),
+		action_channel: profileChannel(reachable, facts),
 		emails: reachable?.emails ?? [],
 		phones: reachable?.phones ?? [],
 		address: address === facts.email ? null : address,
