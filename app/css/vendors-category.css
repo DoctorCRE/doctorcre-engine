@@ -129,7 +129,6 @@ body.directory-page[data-directory="vendors"] #recordPanel .v2-pane-band > #reco
 body.directory-page[data-directory="vendors"] #recordPanel .v2-pane-band > #recordClose { margin-inline-start: auto; }
 body.directory-page[data-directory="vendors"] #recordPanel .v2-pane-eyebrow { gap: var(--space-1) var(--space-2); margin-block-end: var(--space-1); }
 body.directory-page[data-directory="vendors"] #recordPanel .v2-pane-title { margin-block: var(--space-1) var(--space-2); }
-body.directory-page[data-directory="vendors"] #recordMeta > .row-fact .fact-label { color: var(--fg-3); }
 body.directory-page[data-directory="vendors"] #recordMeta > .row-fact .fact-value { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 body.directory-page[data-directory="vendors"] #recordScroll { padding-block-end: var(--space-6); }
 body.directory-page[data-directory="vendors"]:not([data-record-view="page"]) #recordPanel .record-panel-body { gap: var(--space-4); }
