@@ -78,7 +78,7 @@ export const dueQuietSubjects = (
 			and ((r.role = 'lead' and r.stage = any(${OPEN_STAGES}::text[])
 				and ${isProspect(sql.ref("p.id"))}
 				-- A fresh inbound request already has its own callback cadence.
-				and not exists (select from marketing_inquiry i where i.party_id = p.id
+				and p.id not in (select i.party_id from marketing_inquiry i where i.party_id is not null
 					and i.received_at between now() - interval '15 days' and now())
 				and steps.has_regular_step is not true)
 			${
