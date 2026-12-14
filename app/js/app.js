@@ -618,6 +618,8 @@ let boardRows;
 // Props for the open account's rollup, or null; each queued step brings the island to the latest.
 let rollupWanted = null;
 let accountRollup = Promise.resolve(null);
+// A partner's Refresh still reading the board; the open account's copy waits for it.
+let manualBoardRead = null;
 
 async function readEngine(path, signal) {
   const response = await fetchRead(`/api/engine/${path}`, { headers: { accept: 'application/json' }, cache: 'no-store', signal });
@@ -633,12 +635,16 @@ async function settleAccountRollup(handle) {
   return rollupWanted && mountNationalAccountRollup($('#accountRollup'), rollupWanted);
 }
 
+const accountDetailShown = () => Boolean(state.accountId) && !state.query && $('#closedDealsView').hidden;
+
 // The open account's locations, deal owners, territory flags and brand update come from the engine.
-function syncAccountRollup(accountDetail) {
-  const accountId = accountDetail && state.boardFromEngine ? state.accountId : null;
+function syncAccountRollup() {
+  const accountId = accountDetailShown() && state.boardFromEngine ? state.accountId : null;
   const host = $('#accountRollup');
   host.hidden = !accountId;
-  rollupWanted = accountId && { accountId, read: readEngine, boardSnapshot: state.boardSnapshot };
+  rollupWanted = accountId && {
+    accountId, read: readEngine, boardSnapshot: state.boardSnapshot, boardReading: Boolean(manualBoardRead),
+  };
   accountRollup = accountRollup.then(settleAccountRollup)
     .catch(() => { host.textContent = "Couldn't load locations."; return null; });
 }
@@ -648,9 +654,9 @@ function renderBoardOnly() {
   // belongs to the page, not to whichever workspace or filter is showing.
   renderPendingWrites();
   const closed = !$('#closedDealsView').hidden;
-  const accountDetail = Boolean(state.accountId) && !state.query && !closed;
+  const accountDetail = accountDetailShown();
   $('#accountKanban').hidden = !accountDetail;
-  syncAccountRollup(accountDetail);
+  syncAccountRollup();
   $('#tableFrame').hidden = accountDetail || closed;
   $('.sticky-table-header').hidden = accountDetail || closed;
   if (closed) { renderNationalClosedDeals(); return; }
@@ -2203,7 +2209,15 @@ function wireEvents() {
     if (accountId) $(`[data-account="${CSS.escape(accountId)}"]`)?.focus({ preventScroll: true });
   };
   $('#stickyAddButton').onclick = addMarketDealForm;
-  $('#nationalRefresh').onclick = () => void state.boardSync.refreshBoard({ reason: 'manual' });
+  $('#nationalRefresh').onclick = async () => {
+    const read = state.boardSync.refreshBoard({ reason: 'manual' });
+    manualBoardRead = read;
+    syncAccountRollup();
+    try { await read; } finally {
+      if (manualBoardRead === read) manualBoardRead = null;
+      syncAccountRollup();
+    }
+  };
   $('#receiptsJump').onclick = goToReceipts;
   $('#ownerButton').onclick = accountOwnerForm;
   $('#callModeButton').onclick = () => state.callModeUi.open();
@@ -2256,7 +2270,8 @@ async function boot() {
     applyBoard: (board, { snapshot }) => {
       state.boardSnapshot = snapshot;
       applyBoardSnapshot(board);
-      if (!userIsEditing()) renderPreservingFocus();
+      // Editing defers the board's repaint, never the open account's locations.
+      if (userIsEditing()) syncAccountRollup(); else renderPreservingFocus();
     },
     onStatus: setSync,
   });

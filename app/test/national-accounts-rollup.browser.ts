@@ -105,6 +105,7 @@ async function open(t: TestContext, width: number, { failFirst = false } = {}) {
       return mountNationalAccountRollup(host, {
         accountId: account,
         boardSnapshot: 1,
+        boardReading: false,
         read: async (path: string) => {
           window.reads.push(path);
           await window.held;
@@ -238,11 +239,19 @@ for (const width of [320, 390]) {
 
 type BoardDeal = { id: string; name: string; phase: string };
 
+function hold() {
+  let release = () => {};
+  const until = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { until, release };
+}
+
 async function dealsPage(
   t: TestContext,
   { width, height }: { width: number; height: number },
   answer: () => NationalAccountRollup,
-  deals: BoardDeal[] = [],
+  { deals = [], clock = false }: { deals?: BoardDeal[]; clock?: boolean } = {},
 ) {
   const server = await ownedFixtureServer();
   t.after(() => server.close());
@@ -268,24 +277,28 @@ async function dealsPage(
   }));
   const board = { actor: "joe", board_from_engine: true, accounts: [account], deals: boardDeals, closed_deals: [] };
   const rollups: string[] = [];
+  const held: { board?: Promise<void>; rollup?: Promise<void> } = {};
   await page.route("https://**", (route) => route.abort());
-  await page.route("**/api/**", (route) => {
+  await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname !== `/api/engine/national-accounts/${ACCOUNT}/rollup`) return route.fulfill({ json: {} });
     rollups.push(url.search);
+    await held.rollup;
     return route.fulfill({ json: answer() });
   });
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
   );
-  await page.route("**/mcp", (route) => {
+  await page.route("**/mcp", async (route) => {
     const { name } = route.request().postDataJSON().params;
+    if (name === "deal-room-board") await held.board;
     const data = name === "deal-room-board" ? board : {};
     return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(data) }] } } });
   });
+  if (clock) await page.clock.install();
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
   const openAccount = () => page.getByRole("button", { name: new RegExp(today.name) }).click();
-  return { page, rollups, openAccount, rollup: page.locator("#accountRollup") };
+  return { page, rollups, held, openAccount, rollup: page.locator("#accountRollup") };
 }
 
 for (const viewport of [
@@ -340,6 +353,64 @@ test("a refreshed board and a reopened account copy the locations the engine hol
   assert.ok(afterReopen?.includes(bayline.name) && !afterReopen.includes(quiet.name), "the removal leaves the copy");
 });
 
+test("a board refreshed while Locations as of has focus updates the copy once focus leaves", async (t) => {
+  let answer = today;
+  const { page, openAccount, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => answer, { clock: true });
+  const [harbor, bayline, quiet] = today.locations;
+  assert.ok(harbor && bayline && quiet);
+  await openAccount();
+  await rollup.getByRole("heading", { name: harbor.name }).waitFor();
+
+  answer = { ...today, locations: [bayline, quiet], territory_overlaps: [] };
+  const day = rollup.getByLabel("Locations as of");
+  await day.focus();
+  await page.clock.fastForward("01:05");
+  await rollup.getByRole("heading", { name: harbor.name }).waitFor({ state: "detached" });
+  assert.equal(await day.evaluate((input) => input === document.activeElement), true, "the date keeps its focus");
+  await rollup.getByRole("button", { name: "Copy brand update" }).click();
+  await rollup.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
+  const [draft] = await page.evaluate(() => window.copied);
+  assert.ok(draft?.includes(quiet.name) && !draft.includes(harbor.name), "the periodic board's roster is copied");
+});
+
+test("Copy waits from Refresh until the refreshed board's locations arrive", async (t) => {
+  let answer = today;
+  const { page, openAccount, rollup, held } = await dealsPage(t, { width: 1440, height: 900 }, () => answer);
+  const [harbor, bayline, quiet] = today.locations;
+  assert.ok(harbor && bayline && quiet);
+  await openAccount();
+  await rollup.getByRole("heading", { name: harbor.name }).waitFor();
+  const copy = rollup.getByRole("button", { name: "Copy brand update" });
+  const status = rollup.locator(".account-rollup-status");
+  await copy.click();
+  await rollup.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
+
+  answer = { ...today, locations: [bayline, quiet], territory_overlaps: [] };
+  const board = hold();
+  held.board = board.until;
+  await page.locator("#nationalRefresh").click();
+  await rollup.locator("button:disabled", { hasText: "Copy brand update" }).waitFor();
+  assert.equal(await status.textContent(), "", "the earlier copy is not shown while the board is read");
+
+  const locations = hold();
+  held.rollup = locations.until;
+  const reread = page.waitForRequest((request) => request.url().includes("/rollup"));
+  board.release();
+  await reread;
+  assert.equal(await copy.isDisabled(), true, "the refreshed board's locations are still being read");
+  assert.equal(await status.textContent(), "");
+  assert.ok(await rollup.getByRole("heading", { name: harbor.name }).isVisible());
+
+  locations.release();
+  await rollup.getByRole("heading", { name: harbor.name }).waitFor({ state: "detached" });
+  assert.equal(await copy.isEnabled(), true);
+  assert.equal(await status.textContent(), "");
+  await copy.click();
+  await rollup.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
+  const [, draft] = await page.evaluate(() => window.copied);
+  assert.ok(draft?.includes(quiet.name) && !draft.includes(harbor.name), "the refreshed roster is copied");
+});
+
 test("at 1440 by 900 an account with 12 locations keeps its open deal card visible on the phase board", async (t) => {
   const [harbor] = today.locations;
   assert.ok(harbor);
@@ -353,7 +424,9 @@ test("at 1440 by 900 an account with 12 locations keeps its open deal card visib
     territory_overlaps: [],
   };
   const deal = { id: "example-legal", name: "Example Legal Lease", phase: "Legal" };
-  const { page, openAccount, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => twelve, [deal]);
+  const { page, openAccount, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => twelve, {
+    deals: [deal],
+  });
   await openAccount();
   await rollup.getByRole("heading", { name: "Example Location 12" }).waitFor({ state: "attached" });
   const card = page.locator("#accountKanban .account-deal-card", { hasText: deal.name });

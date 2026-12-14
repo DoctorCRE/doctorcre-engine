@@ -47,6 +47,8 @@ interface AccountRollupProps {
   read: (path: string, signal: AbortSignal) => Promise<unknown>;
   // Counts the board snapshots applied, so each fresh board reads the locations again.
   boardSnapshot: number;
+  // A partner's Refresh is still reading the board, so the shown draft may be out of date.
+  boardReading: boolean;
 }
 type Read = { state: "loading" } | { state: "failed" } | { state: "ready"; rollup: NationalAccountRollup };
 type Copy = "idle" | "copied" | "failed";
@@ -105,8 +107,9 @@ interface RollupProps {
 }
 
 function Rollup({ rollup, current, on, choose }: RollupProps) {
-  // Each copy outcome belongs to the answer it copied; a newer answer starts without one.
+  // Each copy outcome belongs to the answer it copied; a newer day or board being read drops it.
   const [copy, setCopy] = useState<{ of: NationalAccountRollup; status: Copy }>();
+  if (copy && !current) setCopy(undefined);
   const status = current && copy?.of === rollup ? copy.status : "idle";
   const draft = brandUpdate(rollup);
   async function copyDraft() {
@@ -167,7 +170,7 @@ function Rollup({ rollup, current, on, choose }: RollupProps) {
   );
 }
 
-function AccountRollup({ accountId, read, boardSnapshot }: AccountRollupProps) {
+function AccountRollup({ accountId, read, boardSnapshot, boardReading }: AccountRollupProps) {
   const [chosen, setChosen] = useState<Chosen>({ on: null });
   const request = useMemo(() => ({ on: chosen.on, board: boardSnapshot }), [chosen, boardSnapshot]);
   const answer = useRollup(accountId, read, request);
@@ -177,7 +180,7 @@ function AccountRollup({ accountId, read, boardSnapshot }: AccountRollupProps) {
       {answer.state === "ready" && (
         <Rollup
           rollup={answer.rollup}
-          current={answer.current}
+          current={answer.current && !boardReading}
           on={chosen.on ?? answer.rollup.on}
           choose={(on) => setChosen({ on })}
         />
