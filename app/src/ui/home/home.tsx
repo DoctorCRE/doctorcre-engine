@@ -941,9 +941,9 @@ function Inbox({
     !meetings.data.incomplete &&
     comingUpDates.loaded &&
     !comingUpDates.isError;
-  // Once the dashboard answers, keep the queue and focus pane mounted across refreshes so open reviews stay intact.
+  // Wait for dashboard and critical dates on first draw, then latch across refreshes so open reviews stay mounted.
   const settledOnce = useRef(false);
-  if (!query.isPending) settledOnce.current = true;
+  if (!query.isPending && (!redesigned || comingUpDates.settled)) settledOnce.current = true;
   const settled = settledOnce.current;
   const scheduleRows = useMeetingRows(meetings.isError ? undefined : meetings.data, scheduleDay);
   useEffect(() => {
@@ -1603,6 +1603,10 @@ function Inbox({
       : [];
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
   const paneShown = !phone || sheetOpen;
+  useLayoutEffect(() => {
+    if (!redesigned || !settled || !paneShown || !chosenMove || moveId) return;
+    setMoveId(chosenMove.id);
+  }, [chosenMove, moveId, paneShown, redesigned, settled]);
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;
