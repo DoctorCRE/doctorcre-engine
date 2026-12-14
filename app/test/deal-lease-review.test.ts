@@ -134,3 +134,12 @@ test("incomplete text blocks the save and an older Engine response still reviews
     assert.equal(reviewEligible({ ...older, coverage }), false, coverage);
   assert.ok(reviewEligible({ ...older, coverage: "unknown" }));
 });
+
+test("an estimated commencement keeps the signed date in the proposed command", () => {
+  const read = candidateResponse.parse({
+    ...candidate({ status: "resolved", property_id: propertyId, suite_ids: [suiteId] }),
+    commencement_locked: "2026-12-15",
+  });
+  const draft = leaseDraft(read);
+  assert.equal(draft.terms.commencement_on, "2026-12-15");
+});

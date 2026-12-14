@@ -39,7 +39,11 @@ const currentLease = {
   expiration_on: "2032-01-01",
 };
 
-function engineFixture(resolved: boolean, projected?: { coverage: string; fileSuite?: string | null }) {
+function engineFixture(
+  resolved: boolean,
+  projected?: { coverage: string; fileSuite?: string | null },
+  reconciliation?: "signed" | "estimate",
+) {
   const gate = Promise.withResolvers<void>();
   const state: {
     candidateGate: typeof gate;
@@ -101,6 +105,38 @@ function engineFixture(resolved: boolean, projected?: { coverage: string; fileSu
         ? { status: "resolved", property_id: property, suite_ids: [suite] }
         : { status: "property_unresolved", choices: choices.map(({ id }) => id) },
     };
+    if (reconciliation)
+      return Response.json({
+        ...read,
+        candidate: {
+          ...read.candidate,
+          terms: {
+            ...read.candidate.terms,
+            ...(reconciliation === "estimate" && {
+              commencement_on: missing,
+              commencement_estimate_on: found("2027-03-01", 1),
+            }),
+          },
+        },
+        prior: {
+          version: 1,
+          document_id: id(50011),
+          evidence_ref: "Example prior signed lease.pdf",
+          terms: {
+            executed_on: "2026-11-01",
+            commencement_on: "2026-12-15",
+            expiration_on: "2032-01-01",
+            rent_starts_on: null,
+            rent_days_after_delivery: null,
+            term_months: null,
+            rent_per_sf_yr: "25.00",
+            nnn_per_sf_yr: null,
+          },
+          options: [{ number: 1, kind: "renewal", notice_on: "2031-11-01", terms: "Five years" }],
+        },
+        negotiated: { round: 2, terms: { commencement_on: "2026-12-20" } },
+        commencement_locked: reconciliation === "estimate" ? "2026-12-15" : null,
+      });
     if (!projected) return Response.json(read);
     const saved = { status: "found", citations: [] };
     const { fileSuite = "210" } = projected;
@@ -456,4 +492,41 @@ test("incomplete PDF text cannot be saved as a signed lease", async (t) => {
   await expect(dialog.getByRole("button", { name: "Save signed lease" })).toHaveCount(0);
   await expect(dialog.getByLabel("Base rent ($/SF/yr)", { exact: true })).toBeDisabled();
   assert.deepEqual(fixture.state.writes, []);
+});
+
+test("at 320px a partner sees comparisons and exact calendar changes and can copy the execution draft", async (t) => {
+  const fixture = engineFixture(true, undefined, "signed");
+  const page = await openDeal(t, fixture, { width: 320, height: 720 });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  fixture.state.candidateGate.resolve();
+  await page.getByRole("button", { name: "Review lease terms" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review lease terms" });
+  const comparison = dialog.getByRole("group", { name: "Compare terms" });
+  await expect(comparison).toContainText("Saved · Dec 15, 2026 → Jan 1, 2027 · Changed");
+  await expect(comparison).toContainText("Negotiated · Dec 20, 2026 → Jan 1, 2027 · Changed");
+  await expect(comparison).toContainText("Jan 1, 2032 → Jan 1, 2032 · Unchanged");
+  await expect(dialog.getByRole("group", { name: "Calendar proposals" })).toContainText("Dec 15, 2026 → Jan 1, 2027");
+  await expect(dialog.getByRole("group", { name: "Calendar proposals" })).toContainText("Nov 1, 2031 → Oct 1, 2031");
+  await expect(dialog.getByRole("note").filter({ hasText: "Contradictory lease readings" })).toBeVisible();
+  await dialog.getByLabel("Lease commencement", { exact: true }).fill("2027-02-01");
+  await expect(dialog.getByRole("group", { name: "Calendar proposals" })).toContainText("Feb 1, 2027");
+  await dialog.getByRole("button", { name: "Copy execution email" }).click();
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(clipboard, /Subject: Lease execution/);
+  assert.match(clipboard, /Hi Joe and Dell,/);
+  assert.deepEqual(fixture.state.writes, []);
+  await expectLayout(page, false, true);
+});
+
+test("the browser shows a dated estimate beside a locked signed commencement", async (t) => {
+  const fixture = engineFixture(true, undefined, "estimate");
+  const page = await openDeal(t, fixture);
+  fixture.state.candidateGate.resolve();
+  await page.getByRole("button", { name: "Review lease terms" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review lease terms" });
+  const commencement = dialog.getByLabel("Lease commencement", { exact: true });
+  await expect(commencement).toHaveValue("2026-12-15");
+  await expect(commencement).not.toBeEditable();
+  await expect(dialog.getByText("Mar 1, 2027 · Page 2", { exact: false })).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "Calendar proposals" })).toContainText("Dec 15, 2026 → Dec 15, 2026");
 });

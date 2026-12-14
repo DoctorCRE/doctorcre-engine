@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import { jsonArrayFrom } from "kysely/helpers/postgres";
+import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
+import { versionsExistingLease } from "../../shared/lease-review.ts";
 import { answerNextRead, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
@@ -12,19 +13,24 @@ import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import {
-	type DealLeaseProperty,
 	groundLeaseReadings,
+	leaseCandidateOf,
 	leaseReading,
 	leaseReadingsOf,
+	leaseTargetOf,
 } from "./lease-candidate.ts";
 import {
 	type Coverage,
+	confirmedCommencement,
 	currentLease,
 	engineSelection,
 	extractionCoverage,
 	leaseReview,
+	type NegotiatedTerms,
 	partnerSelection,
 	projectedCandidate,
+	type ReviewProperty,
+	sameSuites,
 	storedEvidence,
 } from "./lease-projection.ts";
 
@@ -177,15 +183,12 @@ async function lockDocument(
 	return document;
 }
 
-async function dealProperties(
-	tx: Tx,
-	deal: string,
-): Promise<DealLeaseProperty[]> {
+async function dealProperties(tx: Tx, deal: string): Promise<ReviewProperty[]> {
 	return tx
 		.selectFrom("deal_property as dp")
 		.innerJoin("property as p", "p.id", "dp.property_id")
 		.select(["dp.property_id", "p.address"])
-		.select((eb) =>
+		.select((eb) => [
 			jsonArrayFrom(
 				eb
 					.selectFrom("suite as s")
@@ -193,7 +196,23 @@ async function dealProperties(
 					.whereRef("s.property_id", "=", "dp.property_id")
 					.orderBy("s.id"),
 			).as("suites"),
-		)
+			jsonObjectFrom(
+				eb
+					.selectFrom("offer as o")
+					.select(["o.id", "o.round"])
+					.select(
+						sql<NegotiatedTerms["terms"]>`jsonb_build_object(
+					'rent_per_sf_yr', o.rent_per_sf_yr::text, 'nnn_per_sf_yr', o.nnn_per_sf_yr::text,
+					'term_months', o.term_months::text, 'commencement_on', o.commencement_on::text,
+					'commencement_days_after_delivery', o.commencement_days_after_delivery::text)`.as(
+							"terms",
+						),
+					)
+					.whereRef("o.deal_id", "=", "dp.deal_id")
+					.whereRef("o.property_id", "=", "dp.property_id")
+					.where("o.status", "=", "accepted"),
+			).as("negotiated"),
+		])
 		.where("dp.deal_id", "=", deal)
 		.orderBy("dp.created_at")
 		.orderBy("dp.property_id")
@@ -507,7 +526,7 @@ export const leaseCandidates = new Hono<DatabaseEnv>().get(
 			const document = await readDocument(tx, ids);
 			const selection = document && (await partnerSelection(tx, ids));
 			if (!document || !selection) return new Refusal(404, "not_found");
-			const saved = await currentLease(tx, ids.deal_id);
+			const saved = await currentLease(tx, ids.deal_id, true);
 			return {
 				document_id: document.document_id,
 				...leaseReview(
@@ -541,25 +560,22 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 	)
 		fail(409, "target_changed");
 
-	const lease = await tx
-		.selectFrom("lease as l")
-		.leftJoin("current_lease as v", "v.lease_id", "l.id")
-		.select(["l.id", "l.property_id", "v.version"])
-		.where("l.deal_id", "=", deal_id)
-		.executeTakeFirst();
-	const current_version = lease?.version ?? null;
+	const current = await currentLease(tx, deal_id);
+	const current_version = current?.version ?? null;
 	if (base_version !== current_version)
 		fail(409, "version_conflict", { current_version });
 
 	const { candidate } = projectedCandidate(document, selection);
-	if (candidate.document_type !== "lease") fail(422, "document_not_lease");
+	const supplemental = versionsExistingLease(candidate.document_type);
+	if (candidate.document_type !== "lease" && !supplemental)
+		fail(422, "document_not_lease");
 	if (!candidate.executed) fail(422, "document_not_executed");
 
 	const properties = await dealProperties(tx, deal_id);
 	const property = properties.find((row) => row.property_id === property_id);
 	if (
 		!property ||
-		(lease && lease.property_id !== property_id) ||
+		(current && current.property_id !== property_id) ||
 		suite_ids.some(
 			(id) => !property.suites.some(({ suite_id }) => suite_id === id),
 		)
@@ -567,17 +583,25 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 		fail(422, "property_unresolved", {
 			choices: properties.map((row) => row.property_id),
 		});
+	validateLeaseRevision(
+		candidate,
+		current,
+		property,
+		suite_ids,
+		terms.commencement_on,
+	);
 
-	const offers = await tx
-		.selectFrom("offer")
-		.select("id")
-		.where("deal_id", "=", deal_id)
-		.where("property_id", "=", property_id)
-		.where("status", "=", "accepted")
-		.limit(2)
-		.execute();
-	const offer_id = offers.length === 1 ? offers[0]?.id : null;
-	const lease_id = lease?.id ?? (await insertLease(tx, deal_id, property_id));
+	await verifyCommencement(
+		tx,
+		document,
+		selection,
+		confirmedCommencement(current),
+		terms.commencement_on,
+	);
+
+	const lease_id =
+		current?.lease_id ?? (await insertLease(tx, deal_id, property_id));
+	const offer_id = property.negotiated?.id ?? null;
 	const version = (current_version ?? 0) + 1;
 	const { id: lease_version_id } = await tx
 		.insertInto("lease_version")
@@ -587,6 +611,7 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 			offer_id,
 			document_id,
 			changed_at: stampedAt,
+			...(supplemental && current?.additional_terms),
 			...terms,
 		})
 		.returning("id")
@@ -605,11 +630,18 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 				})),
 			)
 			.execute();
-	if (options.length)
+	const mentioned = new Set(
+		[...options, ...candidate.options].map(({ number }) => number),
+	);
+	const carried = supplemental
+		? (current?.options.filter(({ number }) => !mentioned.has(number)) ?? [])
+		: [];
+	const savedOptions = [...options, ...carried];
+	if (savedOptions.length)
 		await tx
 			.insertInto("lease_option")
 			.values(
-				options.map((option) => ({
+				savedOptions.map((option) => ({
 					...option,
 					lease_version_id,
 					changed_at: stampedAt,
@@ -634,7 +666,88 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 	return { ok: true, lease_id, lease_version_id, version, proposed };
 }
 
+async function verifyCommencement(
+	tx: Tx,
+	document: CandidateDocument,
+	selection: Awaited<ReturnType<typeof engineSelection>>,
+	confirmed: string | null,
+	requested: string,
+) {
+	if (confirmed && requested !== confirmed && selection?.extraction_id) {
+		// Original projections can predate the distinction between a signed date and an estimate.
+		const { pages } = await tx
+			.selectFrom("document_extraction")
+			.select("pages")
+			.where("id", "=", selection.extraction_id)
+			.executeTakeFirstOrThrow();
+		const readings = [
+			...leaseReadingsOf(pages),
+			...(selection.evidence
+				?.slice(1)
+				.flatMap((evidence) => evidence.readings) ?? []),
+		];
+		const verified = leaseCandidateOf({ ...document, pages, readings });
+		const commencement = verified.terms.commencement_on;
+		if (
+			!verified.executed ||
+			commencement.status !== "found" ||
+			commencement.value !== requested
+		)
+			fail(422, "invalid_field_value", { fields: ["terms.commencement_on"] });
+	}
+}
+
+function validateLeaseRevision(
+	candidate: ReturnType<typeof projectedCandidate>["candidate"],
+	current: Awaited<ReturnType<typeof currentLease>>,
+	property: ReviewProperty,
+	suiteIds: string[],
+	commencement: string,
+) {
+	const supplemental = versionsExistingLease(candidate.document_type);
+	const suite = candidate.terms.suite_label;
+	const premises = candidate.terms.premises_address;
+	if (supplemental && (!current || !sameSuites(current.suite_ids, suiteIds)))
+		fail(422, "invalid_field_value", { fields: ["suite_ids"] });
+	if (current && current.document_id !== candidate.document_id) {
+		const evidenceTarget = leaseTargetOf({
+			premises_address: premises.status === "found" ? premises.value : null,
+			suite_label: suite.status === "found" ? suite.value : null,
+			deal_properties: [property],
+		});
+		if (
+			!sameSuites(current.suite_ids, suiteIds) ||
+			suite.status === "contradictory" ||
+			premises.status === "contradictory" ||
+			evidenceTarget.status !== "resolved" ||
+			(suite.status === "found" &&
+				!sameSuites(evidenceTarget.suite_ids, suiteIds)) ||
+			(supplemental && suite.status === "missing" && suiteIds.length > 1)
+		)
+			fail(422, "invalid_field_value", { fields: ["suite_ids"] });
+	}
+	const confirmed = confirmedCommencement(current);
+	const observed = candidate.terms.commencement_on;
+	const estimated = candidate.terms.commencement_estimate_on;
+	if (
+		commencement !== confirmed &&
+		(confirmed || estimated.status !== "missing") &&
+		(observed.status !== "found" || observed.value !== commencement)
+	)
+		fail(422, "invalid_field_value", { fields: ["terms.commencement_on"] });
+}
+
 async function insertLease(tx: Tx, deal_id: string, property_id: string) {
+	const existing = await tx
+		.selectFrom("lease")
+		.select(["id", "property_id"])
+		.where("deal_id", "=", deal_id)
+		.executeTakeFirst();
+	if (existing) {
+		if (existing.property_id !== property_id)
+			fail(422, "property_unresolved", { choices: [existing.property_id] });
+		return existing.id;
+	}
 	const client = tx
 		.selectFrom("deal_party")
 		.select("party_id")

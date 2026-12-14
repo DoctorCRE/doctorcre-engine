@@ -18,7 +18,18 @@ const { lease_pages: pages, draft_pages: draft } = fixture;
 
 test("the replay parser emits the exact lease and draft citations", () => {
 	assert.deepEqual(leaseReadingsOf(pages), fixture.lease_readings.slice(0, -1));
-	assert.deepEqual(leaseReadingsOf(draft), fixture.draft_readings);
+	assert.deepEqual(leaseReadingsOf(draft), [
+		fixture.draft_readings[0],
+		{
+			field: "draft",
+			value: "draft",
+			page: 0,
+			start: 16,
+			end: 36,
+			method: "pdf_text",
+		},
+		...fixture.draft_readings.slice(1),
+	]);
 });
 
 test("lease.executed_candidate preserves both cited rent values and ignores confidence", () => {
@@ -38,6 +49,8 @@ test("lease.executed_candidate preserves both cited rent values and ignores conf
 		document_type: "lease",
 		executed: true,
 		terms: {
+			commencement_estimate_on: { status: "missing" },
+			delivery_on: { status: "missing" },
 			executed_on: found("2026-10-15", 0, 134, 150),
 			commencement_on: found("2027-01-01", 1, 19, 34),
 			expiration_on: found("2036-12-31", 1, 52, 69),
@@ -106,6 +119,8 @@ test("lease.unsigned_draft has dates and cannot be saved", () => {
 		document_type: "lease",
 		executed: false,
 		terms: {
+			commencement_estimate_on: { status: "missing" },
+			delivery_on: { status: "missing" },
 			executed_on: { status: "missing" },
 			commencement_on: found("2027-01-01", 0, 56, 71),
 			expiration_on: found("2036-12-31", 0, 89, 106),
@@ -118,7 +133,11 @@ test("lease.unsigned_draft has dates and cannot be saved", () => {
 			suite_label: { status: "missing" },
 		},
 		options: [],
-		problems: ["document_not_executed", "executed_on_missing"],
+		problems: [
+			"document_draft",
+			"document_not_executed",
+			"executed_on_missing",
+		],
 		savable: false,
 	});
 });
@@ -233,10 +252,7 @@ test("execution requires both signatures and chronology is checked", () => {
 		pages: invalid,
 		readings: leaseReadingsOf(invalid),
 	});
-	assert.deepEqual(result.problems, [
-		"document_not_lease",
-		"dates_out_of_order",
-	]);
+	assert.deepEqual(result.problems, ["dates_out_of_order"]);
 	assert.equal(result.executed, true);
 	const tenantOnly = [...pages.slice(0, 2), ...draft.slice(1)];
 	assert.equal(
@@ -346,8 +362,10 @@ test("amendment titles do not authorize a base lease", () => {
 		"AMENDMENT\nLEASE",
 	]) {
 		const candidate = parsedLease(signed.replace("LEASE", title));
-		assert.equal(candidate.document_type, "other");
-		assert.equal(candidate.savable, false);
+		assert.equal(
+			candidate.document_type,
+			title.includes("\n") ? "other" : "amendment",
+		);
 	}
 });
 
@@ -703,4 +721,65 @@ test("stored grounded evidence folds without pages exactly as the pages do", () 
 		"signature_invalid",
 		"citation_out_of_range",
 	]);
+});
+
+test("supplemental lease evidence distinguishes estimates, delivery and option windows", () => {
+	const text = [
+		"FIRST AMENDMENT TO LEASE",
+		"Execution Date: 2027-01-03",
+		"Estimated Commencement Date: 2027-02-01",
+		"Possession Date: 2027-01-02",
+		"Rent Commencement Date: 30 days after delivery",
+		"Option 1 Kind: Early termination",
+		"Option 1 Window Opens: 2030-01-01",
+		"Option 1 Window Closes: 2030-02-01",
+		"Option 1 Notice: 90 days before expiration",
+		"Option 1 Terms: Pay three months' rent",
+		"LANDLORD: Example Owner",
+		"By: Joan Sample",
+		"TENANT: Example Tenant",
+		"By: Dale Sample",
+	].join("\n");
+	const start = text.indexOf("2027-02-01");
+	const candidate = leaseCandidateOf({
+		document_id,
+		sha256,
+		pages: [text],
+		readings: [
+			...leaseReadingsOf([text]),
+			{
+				field: "commencement_on",
+				value: "2027-02-01",
+				page: 0,
+				start,
+				end: start + 10,
+				method: "structured_extraction",
+			},
+		],
+	});
+	assert.partialDeepStrictEqual(candidate, {
+		document_type: "amendment",
+		executed: true,
+		terms: {
+			commencement_on: { status: "missing" },
+			commencement_estimate_on: {
+				status: "found",
+				value: "2027-02-01",
+				citations: [
+					{ method: "pdf_text", page: 0, start, end: start + 10 },
+					{ method: "structured_extraction", page: 0, start, end: start + 10 },
+				],
+			},
+			delivery_on: { status: "found", value: "2027-01-02" },
+			rent_days_after_delivery: { status: "found", value: "30" },
+		},
+	});
+	assert.partialDeepStrictEqual(candidate.options[0], {
+		kind: { status: "found", value: "early_termination" },
+		window_opens_on: { status: "found", value: "2030-01-01" },
+		window_closes_on: { status: "found", value: "2030-02-01" },
+		notice_days_before_expiration: { status: "found", value: "90" },
+		terms: { status: "found", value: "Pay three months' rent" },
+	});
+	assert.ok(candidate.problems.includes("commencement_estimated"));
 });

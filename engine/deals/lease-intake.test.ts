@@ -412,13 +412,14 @@ async function offerFor(
 	deal: string,
 	round: number,
 	acceptedProperty = property,
+	rent: number | null = null,
 ) {
 	const id = randomUUID();
 	await db.query(`begin;
 		set local engine.job = 'old_system';
 		update offer set status = 'superseded' where deal_id = '${deal}' and status = 'accepted';
-		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status)
-		values ('${id}', '${deal}', '${acceptedProperty}', ${round}, '${tenant}', 'client', now(), 'accepted');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status, rent_per_sf_yr)
+		values ('${id}', '${deal}', '${acceptedProperty}', ${round}, '${tenant}', 'client', now(), 'accepted', ${rent});
 		commit;`);
 	return id;
 }
@@ -510,7 +511,7 @@ test("a partner saves each lease version and its dates in one transaction", asyn
 			endpoint,
 			saveBody(document, {
 				base_version: 1,
-				terms: { ...terms(), commencement_on: "2027-01-02" },
+				terms: { ...terms(), expiration_on: "2037-01-02" },
 			}),
 		),
 		save(
@@ -518,7 +519,7 @@ test("a partner saves each lease version and its dates in one transaction", asyn
 			endpoint,
 			saveBody(document, {
 				base_version: 1,
-				terms: { ...terms(), commencement_on: "2027-01-03" },
+				terms: { ...terms(), expiration_on: "2037-01-03" },
 			}),
 		),
 	]);
@@ -549,7 +550,7 @@ test("a partner saves each lease version and its dates in one transaction", asyn
 	assert.deepEqual(
 		(
 			await db.query(
-				"select status from critical_date where deal_id = $1 and kind = 'lease_commencement' order by due_on",
+				"select status from critical_date where deal_id = $1 and kind = 'lease_commencement' order by status",
 				[deal],
 			)
 		).rows,
@@ -986,6 +987,7 @@ test("new textless, unavailable and partial attempts cannot authorize a save whi
 			coverage,
 			candidate: { executed: false, savable: false },
 		});
+		assert.ok(response.candidate.problems.includes(`extraction_${coverage}`));
 		assert.equal(
 			response.candidate.terms.commencement_on?.status,
 			coverage === "partial" ? "found" : "missing",
@@ -1809,5 +1811,301 @@ test("the projection migration installs twice on populated old data and matches 
 	await refused(
 		`('${latest}', null, 'partial', '{"v": 1, "readings": {}, "problems": []}')`,
 		/check constraint/,
+	);
+});
+
+async function filedLeaseEvidence(deal: string, page: string) {
+	const document = randomUUID();
+	const activity = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
+			values ('${document}', '${deal}', 'Example lease update.pdf', 'example/${document}',
+				'application/pdf', repeat('b', 64), 43, 'lease');
+		insert into activity (id, kind, happened_at) values ('${activity}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${activity}', '${activity}@example.test', 'sender@example.test', 'Example', 'Example body');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}');
+		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${owner}');
+		insert into email_document (email_activity_id, document_id) values ('${activity}', '${document}');
+		commit;`);
+	const path = `deals/${deal}/documents/${document}`;
+	const extraction = await extracted(extract(path, pdf([page])));
+	return { path, document, ...extraction };
+}
+
+function supplementalPage(title: string, lines: string[]) {
+	return [
+		title,
+		"Execution Date: 2027-01-03",
+		...lines,
+		"LANDLORD: Example Owner",
+		"By: Joan Sample",
+		"TENANT: Example Tenant",
+		"By: Dale Sample",
+	].join("\n");
+}
+
+test("a signed amendment compares to saved and negotiated terms and versions only the matching suite lease", async () => {
+	const a = await dealWithFile();
+	const b = await dealWithFile();
+	const suiteB = randomUUID();
+	await db.query(
+		`begin;
+		set local engine.job = 'old_system';
+		insert into suite (id, property_id, label) values ('${suiteB}', '${property}', '220');
+		commit;`,
+	);
+	await offerFor(a.deal, 1, property, 30);
+	for (const [entry, linkedSuite] of [
+		[a, suite],
+		[b, suiteB],
+	] as const) {
+		const pages = lease_pages.map((page) =>
+			page.replace(
+				"Suite: 210",
+				linkedSuite === suite ? "Suite: 210" : "Suite: 220",
+			),
+		);
+		await accepted(extract(entry.path, pdf(pages)));
+		await accepted(
+			save(
+				partner,
+				`deals/${entry.deal}/leases`,
+				saveBody(entry.document, { suite_ids: [linkedSuite] }),
+			),
+		);
+	}
+	const bBefore = await rows(
+		"select to_jsonb(l) as lease from current_lease l where deal_id = $1",
+		[b.deal],
+	);
+	const oldRead = await read(a.path);
+	const amendment = await filedLeaseEvidence(
+		a.deal,
+		supplementalPage("FIRST AMENDMENT TO LEASE", [
+			"Suite: 210",
+			"Expiration Date: 2037-12-31",
+			"Base Rent: $34 per square foot per year",
+			"Option 1 Notice: 90 days before expiration",
+		]),
+	);
+	const [, result] = await read(amendment.path);
+	assert.partialDeepStrictEqual(result, {
+		calendar_changes: [
+			{
+				kind: "lease_commencement",
+				number: null,
+				before: "2027-01-01",
+				after: "2027-01-01",
+			},
+			{
+				kind: "rent_start",
+				number: null,
+				before: "2027-02-01",
+				after: "2027-02-01",
+			},
+			{
+				kind: "lease_end",
+				number: null,
+				before: "2036-12-31",
+				after: "2037-12-31",
+			},
+			{
+				kind: "option_notice",
+				number: 1,
+				before: "2036-09-30",
+				after: "2037-10-02",
+			},
+		],
+	});
+	assert.partialDeepStrictEqual(result, {
+		candidate: { document_type: "amendment", executed: true },
+		prior: {
+			version: 1,
+			document_id: a.document,
+			terms: { expiration_on: "2036-12-31" },
+			evidence: {
+				terms: {
+					expiration_on: {
+						value: "2036-12-31",
+						citations: [
+							{ ...quoted(1, "December 31, 2036"), method: "pdf_text" },
+						],
+					},
+				},
+			},
+		},
+		negotiated: { round: 1, terms: { rent_per_sf_yr: "30.00" } },
+		review_issues: ["prior_terms_changed", "negotiated_terms_changed"],
+		proposed: {
+			terms: {
+				commencement_on: "2027-01-01",
+				expiration_on: "2037-12-31",
+				rent_starts_on: "2027-02-01",
+			},
+			options: [
+				{
+					number: 1,
+					kind: "renewal",
+					notice_on: "2037-10-02",
+					terms: "Example option",
+				},
+			],
+		},
+	});
+	const command = saveBody(amendment.document, {
+		base_version: 1,
+		extraction_id: amendment.extraction_id,
+		terms: {
+			...terms(),
+			executed_on: "2027-01-03",
+			expiration_on: "2037-12-31",
+			rent_per_sf_yr: "34.00",
+		},
+		options: [
+			{
+				number: 1,
+				kind: "renewal",
+				notice_on: "2037-10-02",
+				terms: "Example option",
+			},
+		],
+	});
+	await refusal(
+		save(partner, `deals/${a.deal}/leases`, {
+			...command,
+			idempotency_key: randomUUID(),
+			suite_ids: [suiteB],
+		}),
+		422,
+		"invalid_field_value",
+		{ fields: ["suite_ids"] },
+	);
+	const saved = await accepted(
+		save(partner, `deals/${a.deal}/leases`, command),
+	);
+	assert.deepEqual(saved.proposed, [
+		{ kind: "lease_commencement", due_on: "2027-01-01" },
+		{ kind: "rent_start", due_on: "2027-02-01" },
+		{ kind: "option_notice", due_on: "2037-10-02" },
+		{ kind: "lease_end", due_on: "2037-12-31" },
+	]);
+	assert.deepEqual(
+		await rows(
+			"select version, previous_version, document_id from lease_version where lease_id = $1 order by version",
+			[saved.lease_id],
+		),
+		[
+			{ version: 1, previous_version: null, document_id: a.document },
+			{ version: 2, previous_version: 1, document_id: amendment.document },
+		],
+	);
+	assert.deepEqual((await read(a.path))[1].candidate, oldRead[1].observed);
+	assert.deepEqual(
+		await rows(
+			"select to_jsonb(l) as lease from current_lease l where deal_id = $1",
+			[b.deal],
+		),
+		bBefore,
+	);
+});
+
+test("an estimated commencement stays cited and cannot replace the signed date", async () => {
+	const { deal, document, path } = await dealWithFile();
+	await accepted(extract(path, pdf()));
+	await accepted(save(partner, `deals/${deal}/leases`, saveBody(document)));
+	const letter = await filedLeaseEvidence(
+		deal,
+		supplementalPage("COMMENCEMENT LETTER", [
+			"Suite: 210",
+			"Projected Commencement Date: 2027-02-01",
+			"Delivery Date: 2027-01-03",
+			"Rent Commencement: 30 days after delivery",
+		]),
+	);
+	const [, result] = await read(letter.path);
+	assert.partialDeepStrictEqual(result, {
+		candidate: {
+			document_type: "commencement_letter",
+			terms: { commencement_estimate_on: { value: "2027-02-01" } },
+		},
+		commencement_locked: "2027-01-01",
+		proposed: {
+			terms: { commencement_on: "2027-01-01", rent_starts_on: "2027-02-02" },
+		},
+	});
+	await refusal(
+		save(
+			partner,
+			`deals/${deal}/leases`,
+			saveBody(letter.document, {
+				base_version: 1,
+				terms: { ...terms(), commencement_on: "2027-02-01" },
+			}),
+		),
+		422,
+		"invalid_field_value",
+		{ fields: ["terms.commencement_on"] },
+	);
+	assert.deepEqual(
+		await rows(
+			"select version, commencement_on::text from current_lease where deal_id = $1",
+			[deal],
+		),
+		[{ version: 1, commencement_on: "2027-01-01" }],
+	);
+});
+
+test("a suite-specific amendment cannot split or rewrite a saved combined lease", async () => {
+	const existing = await dealWithFile();
+	const suiteB = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into suite (id, property_id, label) values ('${suiteB}', '${property}', '230');
+		commit;`);
+	await accepted(extract(existing.path, pdf()));
+	await accepted(
+		save(
+			partner,
+			`deals/${existing.deal}/leases`,
+			saveBody(existing.document, {
+				suite_ids: [suite, suiteB],
+			}),
+		),
+	);
+	const amendment = await filedLeaseEvidence(
+		existing.deal,
+		supplementalPage("LEASE AMENDMENT", [
+			"Suite: 210",
+			"Expiration Date: 2037-12-31",
+		]),
+	);
+	const [, result] = await read(amendment.path);
+	assert.partialDeepStrictEqual(result, {
+		prior: null,
+		review_issues: ["lease_suite_mismatch"],
+	});
+	for (const suite_ids of [[suite], [suite, suiteB], [suite, suite]]) {
+		await refusal(
+			save(
+				partner,
+				`deals/${existing.deal}/leases`,
+				saveBody(amendment.document, {
+					base_version: 1,
+					suite_ids,
+				}),
+			),
+			422,
+			"invalid_field_value",
+			{ fields: ["suite_ids"] },
+		);
+	}
+	assert.deepEqual(
+		await rows(
+			"select version, count(*)::int as suites from current_lease v join lease_suite s on s.lease_version_id = v.id where v.deal_id = $1 group by version",
+			[existing.deal],
+		),
+		[{ version: 1, suites: 2 }],
 	);
 });
