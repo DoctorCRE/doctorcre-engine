@@ -5,41 +5,172 @@
 // resolved in a deliberate order, so an overlapping refresh, a slow read, a
 // failed read and a poll that lands late are real sequences rather than
 // descriptions of one.
-import test from "node:test";
+
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import test from "node:test";
 
-import {
-  createBoardSync, createHolds, mergeBoardSnapshot, batchTouchesBoard,
-  resolveCurrentRow, SYNC_STATES, HEALTH,
-} from "../js/board-sync.mjs";
+type Deal = {
+  id: string;
+  name: string;
+  phase: string;
+  owner: string;
+  attention: boolean;
+  next_step: string;
+  next_date: string;
+  operating_state: string;
+  parking_reason: string | null;
+  account_client_id: string | null;
+  field_base?: object;
+};
+type Board = { actor: string; deals: Deal[]; accounts: unknown[] };
+type Change = {
+  id: string;
+  recorded_at: string;
+  actor: string;
+  verb: string;
+  subject_type: string;
+  subject_id: string;
+  field: string | null;
+  old_value: unknown;
+  new_value: unknown;
+};
+type Changes = {
+  events: Change[];
+  presence: object[];
+  capture_sessions: { id: string; state: string }[];
+  cursor: string;
+};
+type Status = {
+  cursor: string | null;
+  state: string;
+  last_error: string | null;
+  snapshots: number;
+  board_health: string;
+  feed_health: string;
+  held_fields: number;
+  refresh_pending: boolean;
+  last_read_at: number | null;
+  last_change_read_at: number | null;
+  [detail: string]: unknown;
+};
+type ReadOutcome = { ok: boolean; applied: boolean; reason: string; ticket?: { reason: string }; board?: Board };
+type PollOutcome = ReadOutcome & { changes: Changes | null };
+type Holds = {
+  note(id: string | null, patch: object | null, at: number): void;
+  release(at: number): void;
+  get(id: string): ReadonlyMap<string, { value: unknown; at: number }> | null;
+  size: number;
+  list(): { deal_id: string; field: string; value: unknown; at: number }[];
+};
+type SyncOptions = {
+  readBoard(): Promise<Board> | undefined;
+  readChanges(cursor: string | null): Promise<Changes | null> | undefined;
+  applyBoard(payload: Board, meta: { held_fields: string[] }): void;
+  onStatus?(status: Status): void;
+  now?: () => number;
+  usesChangeFeed?: () => boolean;
+};
+type BoardSync = {
+  refreshBoard(options?: { reason?: string; force?: boolean; quiet?: boolean }): Promise<ReadOutcome>;
+  requestRefresh(reason: string): Promise<ReadOutcome>;
+  pollChanges(options?: { force?: boolean }): Promise<PollOutcome>;
+  noteLocalWrite(id: string, patch: object): number;
+  setOnline(online: boolean): void;
+  invalidate(): void;
+  status(): Status;
+  stats(): Record<string, number>;
+  holds(): ReturnType<Holds["list"]>;
+};
+function isLabels(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.values(value).every((label: unknown) => typeof label === "string")
+  );
+}
+type BoardSyncModule = {
+  createBoardSync: (options?: Partial<SyncOptions>) => BoardSync;
+  createHolds: () => Holds;
+  mergeBoardSnapshot: (
+    board: Partial<Board> | null,
+    holds: Holds | null,
+    startedAt: number,
+  ) => Partial<Board> & { deals: Deal[]; held_fields: string[] };
+  batchTouchesBoard: (events: unknown) => boolean;
+  resolveCurrentRow: <T extends { name: string }>(
+    captured: T | null | undefined,
+    rows: readonly Deal[] | ReadonlyMap<string, Deal> | null,
+  ) => T | null;
+  SYNC_STATES: Record<string, string>;
+  HEALTH: Record<string, string>;
+};
+function isBoardSyncModule(value: unknown): value is BoardSyncModule {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "createBoardSync" in value &&
+    typeof value.createBoardSync === "function" &&
+    "createHolds" in value &&
+    typeof value.createHolds === "function" &&
+    "mergeBoardSnapshot" in value &&
+    typeof value.mergeBoardSnapshot === "function" &&
+    "batchTouchesBoard" in value &&
+    typeof value.batchTouchesBoard === "function" &&
+    "resolveCurrentRow" in value &&
+    typeof value.resolveCurrentRow === "function" &&
+    "SYNC_STATES" in value &&
+    isLabels(value.SYNC_STATES) &&
+    "HEALTH" in value &&
+    isLabels(value.HEALTH)
+  );
+}
+const boardSyncModule: unknown = await import(import.meta.resolve("../js/board-sync.mjs"));
+if (!isBoardSyncModule(boardSyncModule)) throw new Error("Missing expected exports from ../js/board-sync.mjs");
+const { createBoardSync, createHolds, mergeBoardSnapshot, batchTouchesBoard, resolveCurrentRow, SYNC_STATES, HEALTH } =
+  boardSyncModule;
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
+function deferred<T>() {
+  return Promise.withResolvers<T>();
 }
 
 /** Let every already-settled microtask run before asserting. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-const deal = (overrides = {}) => ({
-  id: "d1", name: "Riverbank Dental", phase: "Research", owner: "joe", attention: false,
-  next_step: "Call broker", next_date: "2026-10-01", operating_state: "active",
-  parking_reason: null, account_client_id: null, ...overrides,
+const deal = (overrides: Partial<Deal> = {}): Deal => ({
+  id: "d1",
+  name: "Riverbank Dental",
+  phase: "Research",
+  owner: "joe",
+  attention: false,
+  next_step: "Call broker",
+  next_date: "2026-10-01",
+  operating_state: "active",
+  parking_reason: null,
+  account_client_id: null,
+  ...overrides,
 });
 
-const board = (deals, extra = {}) => ({ actor: "joe", deals, accounts: [], ...extra });
+const board = (deals: Deal[], extra: Partial<Board> = {}): Board => ({ actor: "joe", deals, accounts: [], ...extra });
 
-const changes = (events = [], extra = {}) => ({
-  events, presence: [], capture_sessions: [], cursor: "c1", ...extra,
+const changes = (events: Change[] = [], extra: Partial<Changes> = {}): Changes => ({
+  events,
+  presence: [],
+  capture_sessions: [],
+  cursor: "c1",
+  ...extra,
 });
 
-const changeEvent = (overrides = {}) => ({
-  id: "e1", recorded_at: "2026-09-10T14:00:00.000000+00:00", actor: "dell",
-  verb: "patch-deal-field", subject_type: "deal", subject_id: "d1",
-  field: "phase", old_value: "Research", new_value: "Negotiation", ...overrides,
+const changeEvent = (overrides: Partial<Change> = {}): Change => ({
+  id: "e1",
+  recorded_at: "2026-09-10T14:00:00.000000+00:00",
+  actor: "dell",
+  verb: "patch-deal-field",
+  subject_type: "deal",
+  subject_id: "d1",
+  field: "phase",
+  old_value: "Research",
+  new_value: "Negotiation",
+  ...overrides,
 });
 
 /**
@@ -47,9 +178,14 @@ const changeEvent = (overrides = {}) => ({
  * of thunks; each call takes the next one, so a test decides exactly what the
  * Nth read does and when it answers.
  */
-function harness({ boardReads = [], changeReads = [], now = null } = {}) {
-  const applied = [];
-  const statuses = [];
+type ScriptedReads = {
+  boardReads?: SyncOptions["readBoard"][];
+  changeReads?: SyncOptions["readChanges"][];
+  now?: (() => number) | null;
+};
+function harness({ boardReads = [], changeReads = [], now = null }: ScriptedReads = {}) {
+  const applied: { payload: Board; meta: { held_fields: string[] } }[] = [];
+  const statuses: Status[] = [];
   let clock = 1000;
   const sync = createBoardSync({
     readBoard: () => {
@@ -62,15 +198,26 @@ function harness({ boardReads = [], changeReads = [], now = null } = {}) {
       if (!next) throw new Error("no scripted change read left");
       return next(cursor);
     },
-    applyBoard: (payload, meta) => { applied.push({ payload, meta }); },
-    onStatus: (status) => { statuses.push(status); },
-    now: now || (() => { clock += 1; return clock; }),
+    applyBoard: (payload, meta) => {
+      applied.push({ payload, meta });
+    },
+    onStatus: (status) => {
+      statuses.push(status);
+    },
+    now:
+      now ||
+      (() => {
+        clock += 1;
+        return clock;
+      }),
   });
   return {
-    sync, applied, statuses,
+    sync,
+    applied,
+    statuses,
     last: () => applied.at(-1),
-    deals: () => (applied.at(-1)?.payload.deals || []),
-    dealById: (id) => (applied.at(-1)?.payload.deals || []).find((row) => row.id === id) || null,
+    deals: () => applied.at(-1)?.payload.deals || [],
+    dealById: (id: string) => (applied.at(-1)?.payload.deals || []).find((row) => row.id === id) || null,
   };
 }
 
@@ -78,8 +225,11 @@ function harness({ boardReads = [], changeReads = [], now = null } = {}) {
 
 test("a board snapshot is the only thing that sets a value, and the feed never does", async () => {
   const ancient = changeEvent({
-    id: "old-1", recorded_at: "2025-01-04T09:00:00.000000+00:00",
-    field: "phase", old_value: "On Deck", new_value: "On Deck",
+    id: "old-1",
+    recorded_at: "2025-01-04T09:00:00.000000+00:00",
+    field: "phase",
+    old_value: "On Deck",
+    new_value: "On Deck",
   });
   const h = harness({
     boardReads: [() => Promise.resolve(board([deal({ phase: "Closing" })]))],
@@ -87,22 +237,26 @@ test("a board snapshot is the only thing that sets a value, and the feed never d
   });
 
   await h.sync.refreshBoard({ reason: "load" });
-  assert.equal(h.dealById("d1").phase, "Closing");
+  assert.equal(required(h.dealById("d1")).phase, "Closing");
 
   // The oldest page of the log arrives. It carries a phase from January.
   const poll = await h.sync.pollChanges();
   assert.equal(poll.applied, true);
-  assert.equal(poll.changes.events[0].new_value, "On Deck", "the page really does carry an old value");
+  assert.equal(
+    required(required(poll.changes).events[0]).new_value,
+    "On Deck",
+    "the page really does carry an old value",
+  );
   assert.equal(h.applied.length, 1, "polling applied no board snapshot of its own");
-  assert.equal(h.dealById("d1").phase, "Closing", "and the board value did not move");
+  assert.equal(required(h.dealById("d1")).phase, "Closing", "and the board value did not move");
   assert.equal(h.sync.status().cursor, "page-1", "the cursor advanced; only the values are off limits");
 });
 
 // ------------------------------------------------------ serialized board reads
 
 test("overlapping refreshes never run two board reads, and collapse into one follow-up", async () => {
-  const first = deferred();
-  const second = deferred();
+  const first = deferred<Board>();
+  const second = deferred<Board>();
   const h = harness({ boardReads: [() => first.promise, () => second.promise] });
 
   const a = h.sync.refreshBoard({ reason: "load" });
@@ -122,7 +276,7 @@ test("overlapping refreshes never run two board reads, and collapse into one fol
   assert.equal(outB, outC, "the coalesced callers share one answer");
   assert.equal(outB.reason, "applied");
   assert.equal(h.applied.length, 2);
-  assert.equal(h.dealById("d1").phase, "Legal", "the later snapshot is the one on screen");
+  assert.equal(required(h.dealById("d1")).phase, "Legal", "the later snapshot is the one on screen");
   assert.equal(h.sync.stats().board_coalesced, 1);
   assert.equal(h.sync.status().refresh_pending, false);
 });
@@ -131,8 +285,8 @@ test("a caller that asks after its own write waits for a NEW read, not the open 
   // The open read was issued before the write was confirmed, so joining it
   // would answer with data that cannot contain it. This is why a request that
   // arrives mid-flight queues a fresh read instead of sharing the current one.
-  const open = deferred();
-  const follow = deferred();
+  const open = deferred<Board>();
+  const follow = deferred<Board>();
   const h = harness({ boardReads: [() => open.promise, () => follow.promise] });
 
   h.sync.refreshBoard({ reason: "background" });
@@ -145,14 +299,14 @@ test("a caller that asks after its own write waits for a NEW read, not the open 
 
   const outcome = await afterWrite;
   assert.equal(outcome.reason, "applied");
-  assert.equal(outcome.ticket.reason, "after-write", "the caller got its own read's answer");
+  assert.equal(required(outcome.ticket).reason, "after-write", "the caller got its own read's answer");
   assert.equal(h.applied.length, 2, "both reads landed; the caller waited for the second");
-  assert.equal(h.dealById("d1").phase, "Closing");
+  assert.equal(required(h.dealById("d1")).phase, "Closing");
 });
 
 test("a superseded answer is discarded: it applies nothing and moves no clock", async () => {
-  const hung = deferred();
-  const fresh = deferred();
+  const hung = deferred<Board>();
+  const fresh = deferred<Board>();
   const h = harness({ boardReads: [() => hung.promise, () => fresh.promise] });
 
   const hungRead = h.sync.refreshBoard({ reason: "first" });
@@ -168,7 +322,7 @@ test("a superseded answer is discarded: it applies nothing and moves no clock", 
   assert.equal(late.applied, false);
   assert.equal(late.reason, "superseded");
   assert.equal(h.applied.length, 1, "the late answer never reached the page");
-  assert.equal(h.dealById("d1").phase, "Closing");
+  assert.equal(required(h.dealById("d1")).phase, "Closing");
   assert.equal(h.sync.status().last_read_at, readAt, "and it did not claim a fresh read");
   assert.equal(h.sync.stats().board_superseded, 1);
 });
@@ -194,21 +348,24 @@ test("a failed read leaves the last successful values on screen and says so", as
   assert.equal(failed.reason, "read_failed");
   const after = h.sync.status();
   assert.equal(after.state, SYNC_STATES.RECONNECTING);
-  assert.equal(after.last_read_at, good.last_read_at,
-    "the freshness of the values on screen is unchanged, because they are unchanged");
-  assert.match(after.last_error, /503/);
+  assert.equal(
+    after.last_read_at,
+    good.last_read_at,
+    "the freshness of the values on screen is unchanged, because they are unchanged",
+  );
+  assert.match(required(after.last_error), /503/);
   assert.equal(h.applied.length, 1, "nothing was re-rendered from a failure");
-  assert.equal(h.dealById("d1").phase, "Research");
+  assert.equal(required(h.dealById("d1")).phase, "Research");
 
   await h.sync.refreshBoard({ reason: "retry" });
   assert.equal(h.sync.status().state, SYNC_STATES.READY);
   assert.equal(h.sync.status().last_error, null);
   assert.notEqual(h.sync.status().last_read_at, good.last_read_at);
-  assert.equal(h.dealById("d1").phase, "Legal");
+  assert.equal(required(h.dealById("d1")).phase, "Legal");
 });
 
 test("the badge never claims more than has actually been read", async () => {
-  const slow = deferred();
+  const slow = deferred<Board>();
   const h = harness({
     boardReads: [() => slow.promise, () => Promise.resolve(board([deal()]))],
     changeReads: [() => Promise.resolve(changes())],
@@ -217,15 +374,18 @@ test("the badge never claims more than has actually been read", async () => {
   assert.equal(h.sync.status().last_read_at, null);
 
   const read = h.sync.refreshBoard({ reason: "load" });
-  assert.equal(h.statuses.at(-1).state, SYNC_STATES.SYNCING, "a read a person is waiting on says so");
+  assert.equal(required(h.statuses.at(-1)).state, SYNC_STATES.SYNCING, "a read a person is waiting on says so");
 
   // A successful change poll is not evidence that the VALUES are current.
   await h.sync.pollChanges();
   assert.equal(h.sync.status().state, SYNC_STATES.SYNCING);
   assert.equal(h.sync.status().snapshots, 0);
   assert.equal(h.sync.status().feed_health, HEALTH.OK);
-  assert.equal(h.sync.status().board_health, HEALTH.UNREAD,
-    "the feed's success is recorded against the feed and nothing else");
+  assert.equal(
+    h.sync.status().board_health,
+    HEALTH.UNREAD,
+    "the feed's success is recorded against the feed and nothing else",
+  );
 
   slow.resolve(board([deal()]));
   await read;
@@ -247,7 +407,10 @@ test("snapshot-only Deals recover after reconnect without reading the changes fe
   const sync = createBoardSync({
     usesChangeFeed: () => false,
     readBoard: async () => board([deal()]),
-    readChanges: async () => { feedReads++; return changes(); },
+    readChanges: async () => {
+      feedReads++;
+      return changes();
+    },
     applyBoard: () => {},
   });
   sync.setOnline(false);
@@ -263,7 +426,10 @@ test("a feed retired mid-read does not advance its cursor or freshness", async (
   const sync = createBoardSync({
     usesChangeFeed: () => enabled,
     readBoard: async () => board([deal()]),
-    readChanges: async () => { enabled = false; return null; },
+    readChanges: async () => {
+      enabled = false;
+      return null;
+    },
     applyBoard: () => {},
   });
   await sync.refreshBoard();
@@ -298,9 +464,12 @@ test("a working feed cannot clear a failed board read, and a fresh board cannot 
   const afterFeed = await h.sync.pollChanges();
   assert.equal(afterFeed.applied, true, "the feed really did answer");
   assert.equal(h.sync.status().feed_health, HEALTH.OK);
-  assert.equal(h.sync.status().state, SYNC_STATES.RECONNECTING,
-    "a feed that works says nothing about whether the values are current");
-  assert.match(h.sync.status().last_error, /503/, "and the board's trouble is the one reported");
+  assert.equal(
+    h.sync.status().state,
+    SYNC_STATES.RECONNECTING,
+    "a feed that works says nothing about whether the values are current",
+  );
+  assert.match(required(h.sync.status().last_error), /503/, "and the board's trouble is the one reported");
   assert.equal(h.sync.status().cursor, "c2", "while the feed still did its own job");
 
   // The other direction: the board recovers while the feed is the broken one.
@@ -309,10 +478,13 @@ test("a working feed cannot clear a failed board read, and a fresh board cannot 
   assert.equal(h.sync.status().feed_health, HEALTH.FAILED);
   await h.sync.refreshBoard({ reason: "retry" });
   assert.equal(h.sync.status().board_health, HEALTH.OK);
-  assert.equal(h.dealById("d1").phase, "Legal", "the snapshot did apply");
-  assert.equal(h.sync.status().state, SYNC_STATES.RECONNECTING,
-    "a fresh snapshot does not hide a feed that stopped answering");
-  assert.match(h.sync.status().last_error, /500/);
+  assert.equal(required(h.dealById("d1")).phase, "Legal", "the snapshot did apply");
+  assert.equal(
+    h.sync.status().state,
+    SYNC_STATES.RECONNECTING,
+    "a fresh snapshot does not hide a feed that stopped answering",
+  );
+  assert.match(required(h.sync.status().last_error), /500/);
 
   await h.sync.pollChanges();
   assert.equal(h.sync.status().state, SYNC_STATES.READY, "both paths healthy, and only then");
@@ -322,8 +494,8 @@ test("a working feed cannot clear a failed board read, and a fresh board cannot 
 // Regression, root's reproduction: start A, queue B, force C, settle A — and B
 // started a third read behind C, bumped the sequence, and stopped C applying.
 test("forcing a read cancels the queued one, so old work cannot overtake the new generation", async () => {
-  const a = deferred();
-  const c = deferred();
+  const a = deferred<Board>();
+  const c = deferred<Board>();
   const h = harness({ boardReads: [() => a.promise, () => c.promise] });
 
   const readA = h.sync.refreshBoard({ reason: "A" });
@@ -344,12 +516,12 @@ test("forcing a read cancels the queued one, so old work cannot overtake the new
   c.resolve(board([deal({ phase: "Legal" })]));
   const outC = await forcedC;
   assert.equal(outC.applied, true, "C applies, which is the whole point of forcing it");
-  assert.equal(h.dealById("d1").phase, "Legal");
+  assert.equal(required(h.dealById("d1")).phase, "Legal");
 
   // B's caller is answered rather than left waiting on a read that was dropped.
   const outB = await queuedB;
   assert.equal(outB.applied, true, "B was re-homed onto C rather than run late");
-  assert.equal(outB.ticket.reason, "C");
+  assert.equal(required(outB.ticket).reason, "C");
   assert.equal(h.sync.stats().board_rehomed, 1);
   assert.equal((await readA).reason, "superseded");
   assert.equal(h.sync.stats().board_reads, 2, "three requests, two reads, none of them stale");
@@ -358,7 +530,7 @@ test("forcing a read cancels the queued one, so old work cannot overtake the new
 // Regression, root's reproduction: setOnline bumped the generation but left the
 // hung feed read registered, so every later tick skipped as "busy" forever.
 test("a reconnect supersedes a hung feed, and its late answer cannot move the cursor", async () => {
-  const hung = deferred();
+  const hung = deferred<Changes>();
   const h = harness({
     boardReads: [() => Promise.resolve(board([deal()]))],
     changeReads: [
@@ -390,7 +562,7 @@ test("a reconnect supersedes a hung feed, and its late answer cannot move the cu
 });
 
 test("a poll can be forced past a read that never answers, without waiting for an offline event", async () => {
-  const hung = deferred();
+  const hung = deferred<Changes>();
   const h = harness({
     changeReads: [() => hung.promise, () => Promise.resolve(changes([], { cursor: "c9" }))],
   });
@@ -408,8 +580,8 @@ test("a poll can be forced past a read that never answers, without waiting for a
 });
 
 test("going offline stops trusting what is in flight; coming back only says we are trying", async () => {
-  const open = deferred();
-  const openChanges = deferred();
+  const open = deferred<Board>();
+  const openChanges = deferred<Changes>();
   const h = harness({
     boardReads: [() => open.promise],
     changeReads: [() => openChanges.promise],
@@ -429,20 +601,22 @@ test("going offline stops trusting what is in flight; coming back only says we a
   assert.equal(h.sync.status().cursor, null, "and a discarded page does not move the cursor");
 
   h.sync.setOnline(true);
-  assert.equal(h.sync.status().state, SYNC_STATES.RECONNECTING,
-    "back on the network is not the same as having read anything");
+  assert.equal(
+    h.sync.status().state,
+    SYNC_STATES.RECONNECTING,
+    "back on the network is not the same as having read anything",
+  );
   assert.equal(h.sync.status().snapshots, 0);
   assert.equal(h.sync.status().board_health, HEALTH.FAILED);
-  assert.equal(h.sync.status().feed_health, HEALTH.FAILED,
-    "both paths stay unproven until each one answers again");
-  assert.match(h.sync.status().last_error, /no network connection/i);
+  assert.equal(h.sync.status().feed_health, HEALTH.FAILED, "both paths stay unproven until each one answers again");
+  assert.match(required(h.sync.status().last_error), /no network connection/i);
 });
 
 // ------------------------------------- a confirmed local write is not undone
 
 test("a snapshot issued before a confirmed write cannot put the old value back", async () => {
-  const open = deferred();
-  const next = deferred();
+  const open = deferred<Board>();
+  const next = deferred<Board>();
   const h = harness({ boardReads: [() => open.promise, () => next.promise] });
 
   const inFlight = h.sync.refreshBoard({ reason: "background" });
@@ -455,13 +629,12 @@ test("a snapshot issued before a confirmed write cannot put the old value back",
 
   open.resolve(board([deal({ phase: "Research", operating_state: "active", next_step: "Call broker" })]));
   await inFlight;
-  const shown = h.dealById("d1");
+  const shown = required(h.dealById("d1"));
   assert.equal(shown.phase, "Closing", "the confirmed value stands");
   assert.equal(shown.operating_state, "parked");
   assert.equal(shown.parking_reason, "client_paused");
   assert.equal(shown.next_step, "Call broker", "every field the write did not touch is the board's");
-  assert.deepEqual(h.last().meta.held_fields.sort(),
-    ["d1|operating_state", "d1|parking_reason", "d1|phase"]);
+  assert.deepEqual(required(h.last()).meta.held_fields.sort(), ["d1|operating_state", "d1|parking_reason", "d1|phase"]);
   assert.equal(h.sync.status().held_fields, 3, "still held: that read could not have contained them");
 
   // The next read is issued AFTER the write was confirmed, so it is allowed to
@@ -469,8 +642,8 @@ test("a snapshot issued before a confirmed write cannot put the old value back",
   const later = h.sync.refreshBoard({ reason: "after-write" });
   next.resolve(board([deal({ phase: "Legal", operating_state: "parked", parking_reason: "other" })]));
   await later;
-  assert.equal(h.dealById("d1").phase, "Legal", "the board is authoritative again");
-  assert.equal(h.dealById("d1").parking_reason, "other");
+  assert.equal(required(h.dealById("d1")).phase, "Legal", "the board is authoritative again");
+  assert.equal(required(h.dealById("d1")).parking_reason, "other");
   assert.equal(h.sync.status().held_fields, 0, "and nothing is held any more");
 });
 
@@ -485,7 +658,7 @@ test("a snapshot's per-cell bases reach the app untouched, even under a held val
   // is not a value, no hold applies to it, and the app's own forward-only rule is
   // what decides whether an older one is taken. This is the pairing the write path
   // depends on: a HELD value on a row whose base is the older one the read saw.
-  const open = deferred();
+  const open = deferred<Board>();
   const h = harness({ boardReads: [() => open.promise] });
   const base = { phase: { id: "e5", recorded_at: "2026-09-10T14:00:00.000000+00:00" } };
 
@@ -495,25 +668,34 @@ test("a snapshot's per-cell bases reach the app untouched, even under a held val
   open.resolve(board([deal({ phase: "Research", field_base: base })]));
   await inFlight;
 
-  const shown = h.dealById("d1");
+  const shown = required(h.dealById("d1"));
   assert.equal(shown.phase, "Closing", "the confirmed value still stands over the older read");
   assert.deepEqual(shown.field_base, base, "and the read's bases arrive exactly as the server sent them");
-  assert.deepEqual(h.last().meta.held_fields, ["d1|phase"],
-    "the hold is on the value; the base is not a value and is not held");
+  assert.deepEqual(
+    required(h.last()).meta.held_fields,
+    ["d1|phase"],
+    "the hold is on the value; the base is not a value and is not held",
+  );
 });
 
 test("a row captured before a snapshot resolves to current values by id, in the captured order", async () => {
   const h = harness({
     boardReads: [
-      () => Promise.resolve(board([
-        deal({ id: "d1", phase: "Research", next_step: "Call broker" }),
-        deal({ id: "d2", name: "Demo Veterinary", phase: "Legal" }),
-        deal({ id: "d3", name: "Left The Board" }),
-      ])),
-      () => Promise.resolve(board([
-        deal({ id: "d2", name: "Demo Veterinary", phase: "Closing" }),
-        deal({ id: "d1", phase: "Negotiation", next_step: "Send LOI" }),
-      ])),
+      () =>
+        Promise.resolve(
+          board([
+            deal({ id: "d1", phase: "Research", next_step: "Call broker" }),
+            deal({ id: "d2", name: "Demo Veterinary", phase: "Legal" }),
+            deal({ id: "d3", name: "Left The Board" }),
+          ]),
+        ),
+      () =>
+        Promise.resolve(
+          board([
+            deal({ id: "d2", name: "Demo Veterinary", phase: "Closing" }),
+            deal({ id: "d1", phase: "Negotiation", next_step: "Send LOI" }),
+          ]),
+        ),
     ],
   });
   await h.sync.refreshBoard({ reason: "load" });
@@ -522,34 +704,46 @@ test("a row captured before a snapshot resolves to current values by id, in the 
   const captured = [h.dealById("d1"), h.dealById("d3"), h.dealById("d2")];
 
   await h.sync.refreshBoard({ reason: "periodic" });
-  assert.equal(captured[0].phase, "Research",
-    "the defect itself, executed: a captured copy never changes again");
-  assert.equal(h.dealById("d1").phase, "Negotiation", "while the board moved on");
+  assert.equal(
+    required(captured[0]).phase,
+    "Research",
+    "the defect itself, executed: a captured copy never changes again",
+  );
+  assert.equal(required(h.dealById("d1")).phase, "Negotiation", "while the board moved on");
 
   const rows = new Map(h.deals().map((row) => [row.id, row]));
   const resolved = captured.map((row) => resolveCurrentRow(row, rows));
-  assert.deepEqual(resolved.map((row) => row.id), ["d1", "d3", "d2"],
-    "the captured set and order are preserved: nothing joins or leaves mid-review");
-  assert.equal(resolved[0].phase, "Negotiation", "and each row reads what the board says now");
-  assert.equal(resolved[0].next_step, "Send LOI");
-  assert.equal(resolved[2].phase, "Closing");
-  assert.equal(resolved[1], captured[1],
-    "a record the board no longer holds stays as last seen — not dropped, not invented");
+  assert.deepEqual(
+    resolved.map((row) => required(row).id),
+    ["d1", "d3", "d2"],
+    "the captured set and order are preserved: nothing joins or leaves mid-review",
+  );
+  assert.equal(required(resolved[0]).phase, "Negotiation", "and each row reads what the board says now");
+  assert.equal(required(resolved[0]).next_step, "Send LOI");
+  assert.equal(required(resolved[2]).phase, "Closing");
+  assert.equal(
+    resolved[1],
+    captured[1],
+    "a record the board no longer holds stays as last seen — not dropped, not invented",
+  );
 
   // Shapes that must not throw in the middle of a review.
   assert.equal(resolveCurrentRow(null, rows), null);
   assert.equal(resolveCurrentRow(undefined, rows), null);
-  assert.equal(resolveCurrentRow({ name: "no id" }, rows).name, "no id");
+  assert.equal(required(resolveCurrentRow({ name: "no id" }, rows)).name, "no id");
   assert.equal(resolveCurrentRow(captured[0], null), captured[0]);
-  assert.equal(resolveCurrentRow(captured[0], h.deals()).phase, "Negotiation",
-    "a plain list resolves the same way a Map does");
+  assert.equal(
+    required(resolveCurrentRow(captured[0], h.deals())).phase,
+    "Negotiation",
+    "a plain list resolves the same way a Map does",
+  );
 });
 
 // Regression, independent review's residual 6: a request landing in the one
 // microtask between a read clearing and its follow-up starting used to see no
 // open read, start its own, and then be superseded by the follow-up.
 test("a request that lands between a read settling and its follow-up starting does not double-read", async () => {
-  const first = deferred();
+  const first = deferred<Board>();
   const h = harness({
     boardReads: [() => first.promise, () => Promise.resolve(board([deal({ phase: "Legal" })]))],
   });
@@ -557,19 +751,21 @@ test("a request that lands between a read settling and its follow-up starting do
   const readA = h.sync.refreshBoard({ reason: "A" });
   // Registered BEFORE the queued entry's own callback, so it runs in exactly
   // that window: boardRun already cleared, the follow-up not yet started.
-  let inGap = null;
-  readA.then(() => { inGap = h.sync.refreshBoard({ reason: "gap" }); });
+  const gap: { read: Promise<ReadOutcome> | null } = { read: null };
+  void readA.then(() => {
+    gap.read = h.sync.refreshBoard({ reason: "gap" });
+  });
   const queuedB = h.sync.refreshBoard({ reason: "B" });
 
   first.resolve(board([deal({ phase: "Research" })]));
   await settle();
   assert.equal(h.sync.stats().board_reads, 2, "one follow-up, not two concurrent reads");
   assert.equal(h.sync.stats().board_superseded, 0, "so nothing had to be thrown away");
-  const outcome = await inGap;
+  const outcome = await required(gap.read);
   assert.equal(outcome.applied, true, "the request in the gap is answered by the follow-up");
-  assert.equal(outcome.ticket.reason, "B");
-  assert.equal((await queuedB).ticket.reason, "B");
-  assert.equal(h.dealById("d1").phase, "Legal");
+  assert.equal(required(outcome.ticket).reason, "B");
+  assert.equal(required((await queuedB).ticket).reason, "B");
+  assert.equal(required(h.dealById("d1")).phase, "Legal");
 });
 
 test("a hold survives a failed read, and is not resurrected onto a record the board dropped", async () => {
@@ -584,13 +780,16 @@ test("a hold survives a failed read, and is not resurrected onto a record the bo
   assert.equal(h.sync.status().held_fields, 1, "a read that failed released nothing");
 
   await h.sync.refreshBoard({ reason: "retry" });
-  assert.deepEqual(h.deals().map((row) => row.id), ["d2"],
-    "the board decides which records exist; a hold does not re-create one");
+  assert.deepEqual(
+    h.deals().map((row) => row.id),
+    ["d2"],
+    "the board decides which records exist; a hold does not re-create one",
+  );
   assert.equal(h.sync.status().held_fields, 0);
 });
 
 test("a render fault is not a read fault, and a board that could not be shown is never ready", async () => {
-  const applied = [];
+  const applied: Board[] = [];
   let explode = true;
   const sync = createBoardSync({
     readBoard: async () => board([deal()]),
@@ -610,7 +809,7 @@ test("a render fault is not a read fault, and a board that could not be shown is
   // "ready" would be a claim about the page that the page cannot support.
   assert.equal(sync.status().board_health, HEALTH.RENDER_FAILED);
   assert.equal(sync.status().state, SYNC_STATES.ERROR);
-  assert.match(sync.status().last_error, /render blew up/);
+  assert.match(required(sync.status().last_error), /render blew up/);
 
   // A working feed does not repair it either: the feed did not fail.
   await sync.pollChanges();
@@ -628,12 +827,9 @@ test("a render fault is not a read fault, and a board that could not be shown is
 // -------------------------------------------------------- serialized polling
 
 test("a poll tick during an open poll is dropped, and a slow page cannot land after a newer one", async () => {
-  const first = deferred();
+  const first = deferred<Changes>();
   const h = harness({
-    changeReads: [
-      () => first.promise,
-      () => Promise.resolve(changes([changeEvent({ id: "e2" })], { cursor: "c2" })),
-    ],
+    changeReads: [() => first.promise, () => Promise.resolve(changes([changeEvent({ id: "e2" })], { cursor: "c2" }))],
   });
 
   const slow = h.sync.pollChanges();
@@ -669,7 +865,7 @@ test("a failed poll is visible and does not move the cursor", async () => {
   assert.equal(failed.ok, false);
   assert.equal(h.sync.status().state, SYNC_STATES.RECONNECTING);
   assert.equal(h.sync.status().cursor, "c1");
-  assert.match(h.sync.status().last_error, /500/);
+  assert.match(required(h.sync.status().last_error), /500/);
 
   await h.sync.pollChanges();
   assert.equal(h.sync.status().state, SYNC_STATES.READY);
@@ -685,11 +881,14 @@ test("an empty board still carries presence and capture, and the first record ar
       () => Promise.resolve(board([deal({ id: "d9", name: "New Practice" })])),
     ],
     changeReads: [
-      () => Promise.resolve(changes([], {
-        presence: [{ deal_id: "d9", actor: "dell", field: "next_step", expires_at: "2099-01-01T00:00:00Z" }],
-        capture_sessions: [{ id: "cap-1", state: "transcribing" }],
-        cursor: "c1",
-      })),
+      () =>
+        Promise.resolve(
+          changes([], {
+            presence: [{ deal_id: "d9", actor: "dell", field: "next_step", expires_at: "2099-01-01T00:00:00Z" }],
+            capture_sessions: [{ id: "cap-1", state: "transcribing" }],
+            cursor: "c1",
+          }),
+        ),
     ],
   });
 
@@ -699,24 +898,33 @@ test("an empty board still carries presence and capture, and the first record ar
 
   const poll = await h.sync.pollChanges();
   assert.equal(poll.applied, true, "polling is not skipped because the board is empty");
-  assert.equal(poll.changes.presence.length, 1, "presence still arrives");
-  assert.equal(poll.changes.capture_sessions[0].state, "transcribing");
+  assert.equal(required(poll.changes).presence.length, 1, "presence still arrives");
+  assert.equal(required(required(poll.changes).capture_sessions[0]).state, "transcribing");
 
   // A record this session has never seen is exactly what a new deal looks like
   // to an empty board, so it is a reason to read the board again.
   assert.equal(batchTouchesBoard([changeEvent({ subject_id: "d9" })]), true);
   await h.sync.requestRefresh("change-feed");
-  assert.deepEqual(h.deals().map((row) => row.name), ["New Practice"]);
+  assert.deepEqual(
+    h.deals().map((row) => row.name),
+    ["New Practice"],
+  );
 });
 
 test("what counts as board news", () => {
   assert.equal(batchTouchesBoard([]), false);
   assert.equal(batchTouchesBoard(null), false);
   assert.equal(batchTouchesBoard([null, "nonsense", {}]), false);
-  assert.equal(batchTouchesBoard([{ subject_type: "client", subject_id: "c1" }]), false,
-    "another subject's event is not this board's business");
-  assert.equal(batchTouchesBoard([changeEvent({ field: null, verb: "start-deal-review" })]), true,
-    "a deal event with no field can still change what the board shows");
+  assert.equal(
+    batchTouchesBoard([{ subject_type: "client", subject_id: "c1" }]),
+    false,
+    "another subject's event is not this board's business",
+  );
+  assert.equal(
+    batchTouchesBoard([changeEvent({ field: null, verb: "start-deal-review" })]),
+    true,
+    "a deal event with no field can still change what the board shows",
+  );
   assert.equal(batchTouchesBoard([{ subject_id: "d1" }]), true, "subject_type may be absent");
   assert.equal(batchTouchesBoard([{ subject_type: "client", subject_id: "c1" }, changeEvent()]), true);
 });
@@ -734,14 +942,17 @@ test("merging holds copies rather than mutates, and only holds newer than the re
   const frozen = JSON.stringify(source);
   const merged = mergeBoardSnapshot(source, holds, 3);
   assert.equal(JSON.stringify(source), frozen, "the snapshot handed in is never edited");
-  assert.equal(merged.deals[0].phase, "Closing", "confirmed after the read was issued: held");
-  assert.equal(merged.deals[0].owner, "joe", "confirmed before it was issued: the board's value");
-  assert.equal(merged.deals[1].attention, true);
+  assert.equal(required(merged.deals[0]).phase, "Closing", "confirmed after the read was issued: held");
+  assert.equal(required(merged.deals[0]).owner, "joe", "confirmed before it was issued: the board's value");
+  assert.equal(required(merged.deals[1]).attention, true);
   assert.deepEqual(merged.held_fields.sort(), ["d1|phase", "d2|attention"]);
   assert.equal(merged.actor, "joe", "everything else on the board passes through");
 
   holds.release(5);
-  assert.deepEqual(holds.list().map((h) => `${h.deal_id}|${h.field}`), ["d2|attention"]);
+  assert.deepEqual(
+    holds.list().map((h) => `${h.deal_id}|${h.field}`),
+    ["d2|attention"],
+  );
   holds.release(9);
   assert.equal(holds.size, 0);
   assert.equal(holds.get("d1"), null);
@@ -761,19 +972,24 @@ test("the coordinator refuses to exist without the reads it coordinates", () => 
 });
 
 test("the coordinator holds no transport, storage, DOM or timer of its own", async () => {
-
   // The boundary itself: drive the whole surface with every network entry point
   // replaced by a tripwire.
-  const tripped = [];
-  const originals = new Map();
+  const tripped: string[] = [];
+  const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const name of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource"]) {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     try {
       Object.defineProperty(globalThis, name, {
-        configurable: true, writable: true,
-        value: function tripwire() { tripped.push(name); throw new Error(`the coordinator reached ${name}`); },
+        configurable: true,
+        writable: true,
+        value: function tripwire() {
+          tripped.push(name);
+          throw new Error(`the coordinator reached ${name}`);
+        },
       });
-    } catch { originals.delete(name); }
+    } catch {
+      originals.delete(name);
+    }
   }
   try {
     const h = harness({
@@ -793,7 +1009,7 @@ test("the coordinator holds no transport, storage, DOM or timer of its own", asy
   } finally {
     for (const [name, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else delete globalThis[name];
+      else Reflect.deleteProperty(globalThis, name);
     }
   }
 });
@@ -813,13 +1029,19 @@ test("the coordinator holds no transport, storage, DOM or timer of its own", asy
 
 test("a long history drains without touching values, and one burst of news costs one board read", async () => {
   // 450 events, 200 to a page: the shape deal-change-receipts.test.mjs drains.
-  const page = (n, size, cursor) => changes(
-    Array.from({ length: size }, (_, i) => changeEvent({
-      id: `ev${n}-${i}`, recorded_at: "2025-02-01T00:00:00.000000+00:00",
-      field: "phase", old_value: "On Deck", new_value: "On Deck",
-    })),
-    { cursor },
-  );
+  const page = (n: number, size: number, cursor: string) =>
+    changes(
+      Array.from({ length: size }, (_, i) =>
+        changeEvent({
+          id: `ev${n}-${i}`,
+          recorded_at: "2025-02-01T00:00:00.000000+00:00",
+          field: "phase",
+          old_value: "On Deck",
+          new_value: "On Deck",
+        }),
+      ),
+      { cursor },
+    );
   const h = harness({
     boardReads: [
       () => Promise.resolve(board([deal({ phase: "Closing" })])),
@@ -829,25 +1051,36 @@ test("a long history drains without touching values, and one burst of news costs
       () => Promise.resolve(page(1, 200, "c200")),
       () => Promise.resolve(page(2, 200, "c400")),
       () => Promise.resolve(page(3, 50, "c450")),
-      () => Promise.resolve(changes([
-        changeEvent({ id: "news-1", new_value: "Legal" }),
-        changeEvent({ id: "news-2", field: "owner", new_value: "dell" }),
-      ], { cursor: "c452" })),
+      () =>
+        Promise.resolve(
+          changes(
+            [
+              changeEvent({ id: "news-1", new_value: "Legal" }),
+              changeEvent({ id: "news-2", field: "owner", new_value: "dell" }),
+            ],
+            { cursor: "c452" },
+          ),
+        ),
     ],
   });
 
   await h.sync.refreshBoard({ reason: "load" });
   for (let i = 0; i < 3; i += 1) await h.sync.pollChanges();
   assert.equal(h.sync.stats().board_reads, 1, "draining history reads the board no further times");
-  assert.equal(h.dealById("d1").phase, "Closing", "and 450 old events changed nothing on it");
+  assert.equal(required(h.dealById("d1")).phase, "Closing", "and 450 old events changed nothing on it");
   assert.equal(h.sync.status().cursor, "c450");
 
   // app.js gates this call on the feed being caught up; here the news page is
   // the caller's own decision, exercised as app.js makes it.
   const news = await h.sync.pollChanges();
-  assert.equal(batchTouchesBoard(news.changes.events), true);
+  assert.equal(batchTouchesBoard(required(news.changes).events), true);
   await h.sync.requestRefresh("change-feed");
   assert.equal(h.sync.stats().board_reads, 2, "two events, one read");
-  assert.equal(h.dealById("d1").phase, "Legal");
+  assert.equal(required(h.dealById("d1")).phase, "Legal");
   assert.equal(h.sync.status().state, SYNC_STATES.READY);
 });
+
+function required<T>(value: T): NonNullable<T> {
+  if (value == null) throw new Error("Expected fixture value");
+  return value;
+}

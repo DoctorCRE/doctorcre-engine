@@ -2,22 +2,76 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { routeContract as routeContract } from "../js/routes.js";
-import { appShellMarkup, navigationItems } from "../js/navigation.js";
-import { handleDoctorcreRequest } from "../src/worker.js";
+import { routeContract } from "../js/routes.js";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
+
+type WorkerModule = {
+  handleDoctorcreRequest: (request: Request, bindings: typeof env) => Promise<Response>;
+};
+function isWorkerModule(value: unknown): value is WorkerModule {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "handleDoctorcreRequest" in value &&
+    typeof value.handleDoctorcreRequest === "function"
+  );
+}
+const workerModule: unknown = await import(import.meta.resolve("../src/worker.js"));
+if (!isWorkerModule(workerModule)) throw new Error("Missing expected exports from ../src/worker.js");
+const { handleDoctorcreRequest } = workerModule;
+
+type NavigationModule = {
+  appShellMarkup: (path: string) => string;
+  navigationItems: { label: string; href: string }[];
+};
+function isNavigationModule(value: unknown): value is NavigationModule {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "appShellMarkup" in value &&
+    typeof value.appShellMarkup === "function" &&
+    "navigationItems" in value &&
+    Array.isArray(value.navigationItems) &&
+    value.navigationItems.every(
+      (item: unknown) =>
+        typeof item === "object" &&
+        item !== null &&
+        "label" in item &&
+        typeof item.label === "string" &&
+        "href" in item &&
+        typeof item.href === "string",
+    )
+  );
+}
+const navigationModule: unknown = await import(import.meta.resolve("../js/navigation.js"));
+if (!isNavigationModule(navigationModule)) throw new Error("Missing expected exports from ../js/navigation.js");
+const { appShellMarkup, navigationItems } = navigationModule;
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 
 const origin = "https://app.doctorcre.com";
 const originalPaths = [
-  "/", "/workspace", "/deals", "/leads",
-  "/clients", "/vendors", "/calendar",
-  "/pipeline", "/business", "/status", "/notifications", "/notifications.html", "/updates",
-  "/conversations", "/deal-workflow", "/calls", "/calls.html", "/reports",
+  "/",
+  "/workspace",
+  "/deals",
+  "/leads",
+  "/clients",
+  "/vendors",
+  "/calendar",
+  "/pipeline",
+  "/business",
+  "/status",
+  "/notifications",
+  "/notifications.html",
+  "/updates",
+  "/conversations",
+  "/deal-workflow",
+  "/calls",
+  "/calls.html",
+  "/reports",
 ];
 
-const newHomes = {
+const newHomes: Record<string, string> = {
   "/reports": "/?view=charts",
   "/workspace": "/",
   "/pipeline": "/deals?view=board",
@@ -31,37 +85,50 @@ const newHomes = {
   "/calls.html": "/deals",
 };
 
-const html = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+const html = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const env = {
   WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
   PARTNER_APP: { fetch: async () => new Response("admitted") },
-  ASSETS: { fetch: async (request) => {
-    const asset = new URL(request.url).pathname.slice(1);
-    return new Response(await html(asset), { headers: { "content-type": "text/html" } });
-  } },
+  ASSETS: {
+    fetch: async (request: Request) => {
+      const asset = new URL(request.url).pathname.slice(1);
+      return new Response(await html(asset), { headers: { "content-type": "text/html" } });
+    },
+  },
 };
 
 test("the approved map accounts for every original path with a permanent home", async () => {
-  assert.deepEqual(Object.keys(routeContract.redirects || {}).sort(), Object.keys(newHomes).sort());
+  assert.deepEqual(
+    Object.keys(
+      "redirects" in routeContract && routeContract.redirects && typeof routeContract.redirects === "object"
+        ? routeContract.redirects
+        : {},
+    ).sort(),
+    Object.keys(newHomes).sort(),
+  );
   for (const path of originalPaths) {
     const response = await handleDoctorcreRequest(new Request(`${origin}${path}`), env);
     let destination = path;
     if (path in newHomes) {
       assert.equal(response.status, 308, `${path}: permanent redirect`);
-      const location = new URL(response.headers.get("location"), origin);
+      const location = new URL(required(response.headers.get("location")), origin);
       destination = `${location.pathname}${location.search}`;
       assert.equal(destination, newHomes[path], `${path}: approved home`);
     }
-    const final = path in newHomes
-      ? await handleDoctorcreRequest(new Request(`${origin}${destination}`), env)
-      : response;
+    const final =
+      path in newHomes ? await handleDoctorcreRequest(new Request(`${origin}${destination}`), env) : response;
     assert.equal(final.status, 200, `${path}: destination renders`);
     const page = await final.text();
     assert.match(page, /id="appShell"/, `${path}: shared shell mount`);
     assert.match(page, /src="(?:\.\.\/)?\/?js\/app-shell\.js"/, `${path}: shared shell script`);
     assert.deepEqual(
-      [...desktopNavigation(appShellMarkup(new URL(destination, origin).pathname)).matchAll(/data-app-nav-item[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]),
-      navigationItems.map((item) => item.label), `${path}: identical navigation`,
+      [
+        ...desktopNavigation(appShellMarkup(new URL(destination, origin).pathname)).matchAll(
+          /data-app-nav-item[^>]*aria-label="([^"]+)"/g,
+        ),
+      ].map((match) => match[1]),
+      navigationItems.map((item) => item.label),
+      `${path}: identical navigation`,
     );
   }
 });
@@ -86,7 +153,8 @@ test("the old Tours index leads to the Deals board", async () => {
   assert.equal(response.headers.get("location"), "/deals?tours-moved=1");
 });
 
-const desktopNavigation = shell => shell.match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s)[1];
+const desktopNavigation = (shell: string) =>
+  required(shell.match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s)?.[1]);
 
 test("Calendar is current in the sidebar and the phone has a current More tab", () => {
   const shell = appShellMarkup("/calendar");
@@ -106,15 +174,20 @@ test("the menu marks Marketing current on the Marketing route", () => {
 test("legacy search and board links retain the query after redirection", async () => {
   const search = await handleDoctorcreRequest(new Request(`${origin}/business?q=mobile%20clinic`), env);
   assert.equal(search.status, 308);
-  assert.equal(new URL(search.headers.get("location")).pathname, "/search");
-  assert.equal(new URL(search.headers.get("location")).searchParams.get("q"), "mobile clinic");
+  assert.equal(new URL(required(search.headers.get("location"))).pathname, "/search");
+  assert.equal(new URL(required(search.headers.get("location"))).searchParams.get("q"), "mobile clinic");
   const charts = await handleDoctorcreRequest(new Request(`${origin}/business?charts=1&group=phase&pick=Pending`), env);
   assert.equal(charts.status, 308);
-  assert.equal(new URL(charts.headers.get("location")).searchParams.get("view"), "charts");
-  assert.equal(new URL(charts.headers.get("location")).searchParams.get("group"), "phase");
+  assert.equal(new URL(required(charts.headers.get("location"))).searchParams.get("view"), "charts");
+  assert.equal(new URL(required(charts.headers.get("location"))).searchParams.get("group"), "phase");
   const board = await handleDoctorcreRequest(new Request(`${origin}/pipeline?filter=active`), env);
   assert.equal(board.status, 308);
-  assert.equal(new URL(board.headers.get("location")).pathname, "/deals");
-  assert.equal(new URL(board.headers.get("location")).searchParams.get("view"), "board");
-  assert.equal(new URL(board.headers.get("location")).searchParams.get("filter"), "active");
+  assert.equal(new URL(required(board.headers.get("location"))).pathname, "/deals");
+  assert.equal(new URL(required(board.headers.get("location"))).searchParams.get("view"), "board");
+  assert.equal(new URL(required(board.headers.get("location"))).searchParams.get("filter"), "active");
 });
+
+function required<T>(value: T): NonNullable<T> {
+  if (value == null) throw new Error("Expected fixture value");
+  return value;
+}
