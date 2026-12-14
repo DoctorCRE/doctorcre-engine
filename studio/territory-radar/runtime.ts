@@ -25,7 +25,7 @@ import { readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
 import { createAgendaReader } from "./agenda-text.ts";
-import { classifySignal } from "./classify.ts";
+import { classifySignal, isDevelopmentSignal } from "./classify.ts";
 import { dedupeBatch, fingerprintFor } from "./dedupe.ts";
 import { territoryRadarClient } from "./engine-client.ts";
 import {
@@ -183,6 +183,7 @@ export async function runWeekly({
 		if (result.status === "ok" && result.validators)
 			nextValidators.set(source.id, result.validators);
 		for (const signal of result.signals) {
+			if (!isDevelopmentSignal(signal)) continue;
 			const place = placeSignal({ source, signal, markets: registry.markets });
 			if (!place) continue;
 			items.push({

@@ -3,17 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { mentionsDevelopment } from "./classify.ts";
 import type { RadarHttp, RadarSignal } from "./http.ts";
 
-const numbered = /^\s*(\d+(?:\.\d+)*)(?:[.)]\s+|\s{2,})(\S.*)/;
-const development = [
-	/\b(?:medical|clinic|hospital|surgery center|surgical|ambulatory|urgent care|dental|dentist|physicians?|health ?care|emergency department|freestanding emergency|certificate of need)\b/i,
-	/\b(?:mixed[- ]use|restaurant|drive-(?:thru|through)|coffee|cafe|eatery|retail|shopping center|store|grocery|outparcels?|pad site|convenience|hotel|motel|resort|inn|short-term rental)\b/i,
-	/\b(?:apartments?|multi-?family|townhomes?|townhouses?|condominiums?|condos?|subdivision|dwelling units|residential units|industrial|warehouse|distribution|manufacturing|flex space|logistics|offices?)\b/i,
-	/\b(?:widening|interchange|sewer|water main|stormwater facility|lift station|bridge|land sale)\b|\b\d[\d,.]*\s+acres\b[^.!?]*\b(?:sale|sold|purchase|purchased|bought)\b/i,
-	/\b(?:withdrawn|withdraws|denied|denies|under construction|groundbreaking|broke ground|breaks ground|permit issued|permitted|approved|approves|approval granted|public hearing|hearing scheduled|first reading|second reading)\b/i,
-	/\b(?:pre-app(?:lication)?|site preview|technical review|concept review|application|notice of receipt|filed|submitted|rezoning request|site plan|letter of intent|sold|sale closed|purchased|acquired|announced|announces|plans|planned|proposed|coming)\b/i,
-];
+// Agenda items run to two short levels (4, 4.1); deeper or longer numbers are building-code and statute sections.
+const numbered = /^\s*(\d{1,2}(?:\.\d{1,2})?)(?:[.)]\s+|\s{2,})(\S.*)/;
+const regulation = /\b(?:codes?|guidelines|requirements|shall|statutes?)\b|§/i;
 const location =
 	/\b\d{1,6}\s+(?:[\p{L}\d.'’-]+\s+){1,8}?(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|highway|hwy|lane|ln|parkway|pkwy|court|ct|way|circle|cir|place|pl|terrace|ter|trail|trl)\b|\bparcel(?:\s+(?:id|number|no\.?))?\s*[:#]?\s*(\d[\d.-]*\d)\b/iu;
 
@@ -31,7 +26,8 @@ export function agendaSignals({
 		if (
 			!entry ||
 			!headline ||
-			!development.some((words) => words.test(headline))
+			regulation.test(headline) ||
+			!mentionsDevelopment(headline)
 		)
 			return [];
 		const details = lines.slice(index + 1, index + 3);

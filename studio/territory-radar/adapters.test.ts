@@ -536,6 +536,18 @@ test("Agenda packets emit numbered development lines and stop at both run PDF li
 		}),
 		[],
 	);
+	const codeBook = [
+		"1. Staff report",
+		"449.2.2  The Guidelines for hospital design apply under the Hospital Code.",
+		"453.22.6.3. Finishes in the school clinic. Specific requirements",
+		"118.4  Medical gas outlets per patient room",
+		"12.  Each medical suite shall meet the Example Building Code.",
+		"4.1  Rezoning request for Harbor Retail pad site",
+	].join("\n");
+	assert.deepEqual(
+		agendaSignals({ parent, text: codeBook }).map(({ title }) => title),
+		["4.1  Rezoning request for Harbor Retail pad site"],
+	);
 
 	const extractorCalls: unknown[] = [];
 	assert.equal(

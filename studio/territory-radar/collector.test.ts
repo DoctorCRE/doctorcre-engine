@@ -284,6 +284,136 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	assert.deepEqual(sentValidators.get(source.id), { etag: '"after"' });
 });
 
+test("weekly run drops procedural headings and community blurbs and ranks development first", async () => {
+	const { runWeekly } = await import("./runtime.ts");
+	const news = {
+		...source,
+		id: "example-community-feed",
+		corridors: ["bay"],
+	} satisfies RadarSource;
+	const index = {
+		...news,
+		id: "example-meeting-index",
+		name: "Example County documents",
+		adapter: "html-index",
+		url: "https://records.example.test/documents/",
+		params: { link_pattern: "/documents/\\d+" },
+		signal_tier: 2,
+		default_confidence: "official",
+	} satisfies RadarSource;
+	const development = {
+		expansion: "Harbor Regional Hospital plans $40 million expansion",
+		medicalOffice: "Oakridge Medical Plaza site plan filed on Example Road",
+		padSite: "Retail pad site approved at Example Crossing",
+		landSale: "12 acres sold near Example Parkway",
+		tower: "Hospital fundraiser to finish new tower construction",
+		officialSitePlan: "Example Medical Office Building site plan",
+		emergency: "Free-standing emergency department planned off Example Road",
+		school: "Medical school building approved on Example campus",
+	};
+	const thin = "Harbor Regional Hospital names new chief nursing officer";
+	const rss = [
+		development.expansion,
+		development.medicalOffice,
+		development.padSite,
+		development.landSale,
+		development.tower,
+		development.emergency,
+		development.school,
+		thin,
+		"Free baby supplies at Oakridge clinic this Saturday",
+		"Downtown holiday parade route announced",
+		"Harbor Regional Hospital volunteers host toy drive",
+		"Sheriff: crash closes lanes near Harbor Regional Hospital",
+		"Example County School students tour new clinic",
+	]
+		.map(
+			(title, n) =>
+				`<item><guid>${n}</guid><title>${title}</title><link>https://news.example.test/${n}</link></item>`,
+		)
+		.join("");
+	const links = [
+		"Agenda",
+		"Minutes",
+		"Packet",
+		"Public Hearing",
+		"Regular Meeting Agenda - January 6, 2027",
+		"2. Retail Business and Services:",
+		"Section 4. Medical Uses",
+		development.officialSitePlan,
+	]
+		.map((title, n) => `<a href="/documents/${n}">${title}</a>`)
+		.join("");
+	const bodies: string[] = [];
+	const fetcher: typeof fetch = async (input, init) => {
+		const request = new Request(input, init);
+		if (request.url === news.url)
+			return new Response(`<rss><channel>${rss}</channel></rss>`);
+		if (request.url === index.url) return new Response(links);
+		switch (new URL(request.url).pathname) {
+			case "/jobs/territory-radar/sources":
+				return Response.json({
+					schema_version: "territory-radar-sources.v1",
+					sources: [news, index],
+					markets,
+				});
+			case "/jobs/territory-radar/recent":
+				return Response.json({
+					schema_version: "territory-radar-recent.v1",
+					items: [],
+				});
+			case "/jobs/territory-radar/ingest":
+				bodies.push(await request.text());
+				return Response.json(emptyReceipt);
+			default:
+				assert.fail(request.url);
+		}
+	};
+	await runWeekly({
+		env: config,
+		fetcher,
+		lookup: publicLookup,
+		now: () => instant,
+		sleep: async () => {},
+	});
+	const { items } = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+	assert.deepEqual(
+		items.map(({ title }) => title).sort(),
+		[...Object.values(development), thin].sort(),
+	);
+	const relevance = new Map(items.map((item) => [item.title, item.relevance]));
+	for (const title of Object.values(development))
+		assert.ok(
+			(relevance.get(title) ?? 0) > (relevance.get(thin) ?? 100),
+			`${title} outranks a personnel note`,
+		);
+});
+
+test("official records keep their category weight without an action word", async () => {
+	const { classifySignal } = await import("./classify.ts");
+	const official = {
+		adapter: "arcgis-rest",
+		default_confidence: "official",
+		signal_tier: 2,
+	} as const;
+	assert.equal(
+		classifySignal({
+			source: official,
+			title: "Oakridge Medical Plaza",
+			summary: "",
+		}).relevance,
+		65,
+	);
+	assert.equal(
+		classifySignal({
+			source: { ...official, default_confidence: "reported" },
+			title: "Oakridge Medical Plaza",
+			summary: "",
+		}).relevance,
+		35,
+	);
+});
+
 test("retries a network failure exactly three times with the original body and run key", async () => {
 	const { runWeekly } = await import("./runtime.ts");
 	const bodies: string[] = [];

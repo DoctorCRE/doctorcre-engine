@@ -70,6 +70,40 @@ const stages: readonly [RadarStage, RegExp][] = [
 	["announced", /\b(?:announced|announces|plans|planned|proposed|coming)\b/i],
 ];
 
+const community =
+	/\b(?:parades?|festivals?|(?:toy|food|coat|blood|supply) drives?|charity|fundraisers?|donat\w*|giveaways?|free(?![- ]?standing)|volunteers?|holiday|christmas|santa|school|students?|football|basketball|baseball|tournaments?|police|sheriff|crash|traffic)\b/i;
+const developmentAction =
+	/\b(?:expan\w*|construction|develop\w*|leases?|leased|permits?|acqui\w*|opens|opening|groundbreaking|rezon\w*|site plan|acres|square feet|sold|sale|purchased)\b/i;
+const proceduralWords =
+	/\b(?:agenda|minutes|packets?|meetings?|notices?|public|hearings?|regular|special|workshop|city|county|council|commission|board|committee|planning|zoning|call|to|order|roll|consent|adjournment|approval|of|the|and|january|february|march|april|may|june|july|august|september|october|november|december)\b|[^\p{L}]+/giu;
+const heading = /:\s*$|^\s*(?:section|article|chapter)\s+\d/i;
+
+export function mentionsDevelopment(text: string) {
+	return (
+		categories.some(([, , pattern]) => pattern.test(text)) ||
+		stages.some(([, pattern]) => pattern.test(text))
+	);
+}
+
+export function isDevelopmentSignal({
+	title,
+	summary = "",
+}: {
+	title: string;
+	summary?: string;
+}) {
+	if (heading.test(title) || title.replace(proceduralWords, "") === "")
+		return false;
+	const text = `${title} ${summary}`;
+	return (
+		!community.test(text) ||
+		developmentAction.test(text) ||
+		stages.some(
+			([stage, pattern]) => stage !== "announced" && pattern.test(text),
+		)
+	);
+}
+
 const rumor =
 	/\b(?:rumors?|rumored|reportedly|sources say|could be coming|might be|speculation)\b/i;
 const tierBase = { 1: 40, 2: 35, 3: 25, 4: 15, 5: 10 };
@@ -120,6 +154,11 @@ export function classifySignal({
 			: source.default_confidence;
 	const matchedStage =
 		recordedStage ?? stages.find(([, pattern]) => pattern.test(text))?.[0];
+	// A press mention without an action is a personnel or event note, while an official record is itself the filing.
+	const substantive =
+		confidence === "official" ||
+		matchedStage !== undefined ||
+		developmentAction.test(text);
 	const stage =
 		confidence === "rumor" &&
 		(matchedStage === undefined || matchedStage === "announced")
@@ -128,7 +167,7 @@ export function classifySignal({
 	const relevance = Math.min(
 		100,
 		tierBase[source.signal_tier] +
-			weight +
+			(substantive ? weight : 0) +
 			(changed_this_week ? 15 : 0) +
 			(corroborations >= 2 ? 10 : 0) +
 			(largeSite(text) ? 5 : 0),
