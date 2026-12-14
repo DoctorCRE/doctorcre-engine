@@ -269,7 +269,7 @@ async function requireCeilingRoom(
 ) {
 	await sql`
 		select pg_advisory_xact_lock(hashtextextended('ad_spend_ceiling ' || f.month, 0))
-		from (${flightMonths(ad_id, version)}) f order by f.month
+		from (${flightMonths(ad_id, version)}) f order by f.month limit 4
 	`.execute(db);
 	const { rows } = await sql<{ month: string }>`
 		with flight as (
@@ -280,7 +280,7 @@ async function requireCeilingRoom(
 		select to_char(f.month, 'YYYY-MM') as month from flight f
 		where not exists (select from flight where ceiling_cents is null)
 			and ${monthCommitment(sql.ref("f.month"))} > f.ceiling_cents
-		order by f.month
+		order by f.month limit 4
 	`.execute(db);
 	if (rows.length)
 		throw new AdRefusal(
