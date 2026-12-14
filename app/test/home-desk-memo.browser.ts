@@ -17,70 +17,20 @@ import {
 
 prepareHomeColumnsArtifact();
 
-test("Home remembers the view and keeps focus on the switch with arrow keys", async (t) => {
-  const page = await openHome(t, 1280, 640);
-  const view = page.getByRole("group", { name: "Home view" });
-  const desk = view.getByRole("button", { name: "Desk" });
-  const memo = view.getByRole("button", { name: "Memo" });
-  await expect(desk).toHaveAttribute("aria-pressed", "true");
-  await desk.focus();
-  await desk.press("ArrowRight");
-  await expect(memo).toBeFocused();
-  await expect(memo).toHaveAttribute("aria-pressed", "true");
-  assert.equal(await page.evaluate(() => localStorage.getItem("doctorcre.home.view")), "memo");
-  await page.reload();
-  await expect(memo).toHaveAttribute("aria-pressed", "true");
-  await memo.press("ArrowLeft");
-  await expect(desk).toBeFocused();
-  await expect(desk).toHaveAttribute("aria-pressed", "true");
-});
-
-test("Memo opens one move inline and keeps the selection when returning to Desk", async (t) => {
-  const homeReads: string[] = [];
-  const page = await openHome(t, 1440, 900, [], [], undefined, undefined, {
+test("Home opens in Desk with no view switch, even on a device that saved Memo", async (t) => {
+  const page = await openHome(t, 1280, 640, [], [], undefined, undefined, {
     configure: async (page) => {
-      page.on("request", (request) => {
-        if (new URL(request.url()).pathname.startsWith("/api/engine/home/")) homeReads.push(request.url());
-      });
+      await page.addInitScript(() => localStorage.setItem("doctorcre.home.view", "memo"));
     },
   });
-  const desk = page.getByRole("button", { name: "Desk", exact: true });
-  const memo = page.getByRole("button", { name: "Memo", exact: true });
-  const startingReads = [...homeReads];
-  await memo.click();
-  const column = page.getByRole("region", { name: "Memo", exact: true });
-  await expect(column).toBeVisible();
-  await expect(page.getByRole("group", { name: "Filter Your Moves" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Day Ribbon" })).toBeHidden();
-  await expect(column.locator('button[aria-expanded="true"]')).toHaveCount(1);
-  const move = column.getByRole("button", { name: /Send the sample floor plan/ });
-  await move.click();
-  await expect(move).toHaveAttribute("aria-expanded", "true");
-  await expect(column.locator('button[aria-expanded="true"]')).toHaveCount(1);
-  await expect(column.getByRole("heading", { name: "Send the sample floor plan" })).toBeInViewport();
-  await expect(column.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
-  await expect(column.getByRole("link", { name: /Site Selection/ })).toBeVisible();
-  assert.equal((await column.boundingBox())?.width, 680);
-  await desk.click();
-  await expect(
-    page.getByRole("region", { name: "Selected move" }).getByRole("heading", { name: "Send the sample floor plan" }),
-  ).toBeVisible();
-  assert.deepEqual(homeReads, startingReads);
-});
-
-test("Memo opens the same phone sheet and returns focus to the move", async (t) => {
-  const page = await openHome(t, 390, 844, [], []);
-  await page.getByRole("button", { name: "Memo", exact: true }).click();
-  const memo = page.getByRole("region", { name: "Memo", exact: true });
-  const move = memo.getByRole("button", { name: /Send the sample floor plan/ });
-  await move.tap();
-  const sheet = page.getByRole("dialog", { name: "Send the sample floor plan" });
-  await expect(sheet.getByRole("button", { name: "Mark done", exact: true })).toBeInViewport();
-  const close = sheet.getByRole("button", { name: "Close", exact: true });
-  await close.tap();
-  await expect(sheet).toHaveCount(0);
-  await expect(move).toBeFocused();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await expect(page.getByRole("region", { name: "Selected move" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Filter Your Moves" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Day Ribbon" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Ask Doc/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Home view" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Memo", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Memo", exact: true })).toHaveCount(0);
+  await expect(page.locator(".home-workspace[data-view]")).toHaveCount(0);
 });
 
 const today = "2026-12-14";
@@ -168,8 +118,6 @@ const dashboardPath = "**/api/engine/home/inbox?view=dashboard&contract=home-inb
 const briefing = (page: Page) => page.locator(".home-docs-read p");
 const stakes = (page: Page) => page.locator(".home-stakes");
 const workbench = (page: Page) => page.getByRole("region", { name: "Selected move" });
-const viewButton = (page: Page, name: "Desk" | "Memo") =>
-  page.getByRole("group", { name: "Home view" }).getByRole("button", { name, exact: true });
 const widths = (page: Page) =>
   page.locator("#appMainSlot").evaluate((main) => ({
     horizontal: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -194,7 +142,6 @@ const rpcResult = (id: string, value: unknown) => ({
 
 test("S01–S02 open Desk on the fee lead, show the schedule and stakes, and keep the board counts", async (t) => {
   const page = await openHome(t, 1280, 640, [], [], scenario, undefined, fixture);
-  await expect(viewButton(page, "Desk")).toHaveAttribute("aria-pressed", "true");
   const ribbon = page.getByRole("region", { name: "Day Ribbon" });
   await expect(ribbon.locator(".home-schedule-chip")).toHaveText(["Next10:30 AMExpansion call", "1:30 PMLease review"]);
   await expect(ribbon.locator("[data-next]")).toContainText("Expansion call");
@@ -258,133 +205,77 @@ test("S03 a timed prep outranks fee, and an explicit move stays open on readback
   assert.deepEqual(writes, []);
 });
 
-test("S04 remembers Memo before the first move draws, with no filter or ribbon", async (t) => {
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, fixture);
-  await viewButton(page, "Memo").click();
-  await page.addInitScript(() => {
-    const watch = new MutationObserver(() => {
-      const first = document.querySelector(".home-workspace")?.getAttribute("data-view");
-      if (!first) return;
-      document.documentElement.dataset.firstHomeView = first;
-      watch.disconnect();
-    });
-    watch.observe(document, { childList: true, subtree: true });
-  });
-  await page.reload();
-  await expect(viewButton(page, "Memo")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("html")).toHaveAttribute("data-first-home-view", "memo");
-  const memo = page.getByRole("region", { name: "Memo", exact: true });
-  await expect(memo.getByRole("heading", { name: brightwater.title })).toBeVisible();
-  await expect(memo.locator('button[aria-expanded="true"]')).toHaveCount(1);
-  await expect(page.getByRole("region", { name: "Your Moves" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Day Ribbon" })).toBeHidden();
-});
-
-test("S05 refreshes the fee lead, briefing, counts and stakes after the same Snooze command in Desk and Memo", async (t) => {
-  let deskCommand: Record<string, unknown> | undefined;
-  for (const view of ["Desk", "Memo"] as const) {
-    await t.test(view, async (t) => {
-      const write = Promise.withResolvers<Record<string, unknown>>();
-      const confirmed = Promise.withResolvers<void>();
-      let snoozed: Record<string, unknown> | undefined;
-      const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
-        ...fixture,
-        configure: async (page) => {
-          await page.route(dashboardPath, (route) =>
-            route.fulfill({
-              json: snoozed ? { ...scenario, inbox: group([]), waiting: group([cypress, snoozed]) } : scenario,
-            }),
-          );
-          await page.route("**/mcp", async (route) => {
-            const rpc = route.request().postDataJSON();
-            if (rpc.params.name === "read-home-inbox-v5") {
-              return route.fulfill({
-                json: rpcResult(rpc.id, inboxRead([harborview, snoozed ?? brightwater, cypress])),
-              });
-            }
-            if (rpc.params.name !== "save-engine-home-mark") return route.fallback();
-            write.resolve(rpc.params.arguments);
-            await confirmed.promise;
-            snoozed = {
-              ...brightwater,
-              section: "snoozed",
-              tile: "waiting",
-              disposition: "snoozed",
-              base_version: "1:1:snoozed",
-              snoozed_until: rpc.params.arguments.until,
-            };
-            return route.fulfill({
-              json: rpcResult(rpc.id, {
-                ok: true,
-                item_id: brightwater.item_id,
-                base_version: "1:1:snoozed",
-                previous: { disposition: null, snoozed_until: null },
-              }),
-            });
-          });
-        },
-      });
-      if (view === "Memo") await viewButton(page, "Memo").click();
-      const card = page.getByRole("complementary", { name: brightwater.title });
-      await card.getByRole("button", { name: "Snooze", exact: true }).click();
-      await page.getByRole("button", { name: /^Tomorrow/ }).click();
-      try {
-        await expect(viewButton(page, "Desk")).toBeDisabled();
-        await expect(viewButton(page, "Memo")).toBeDisabled();
-        await expect(card).toBeVisible();
-        const { idempotency_key, ...command } = await write.promise;
-        assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
-        assert.deepEqual(command, {
-          action: "snooze",
-          item_id: brightwater.item_id,
-          base_version: brightwater.base_version,
-          until: "2026-12-15T14:00:00.000Z",
-        });
-        if (view === "Desk") deskCommand = command;
-        else assert.deepEqual(command, deskCommand);
-      } finally {
-        confirmed.resolve();
-      }
-      await expect(page.getByRole("complementary", { name: harborview.title })).toBeVisible();
-      await expect(viewButton(page, view)).toHaveAttribute("aria-pressed", "true");
-      await expect(briefing(page)).toHaveText(
-        "3 moves. Start with Harborview Family Dental: largest fee today. Next meeting 10:30 AM.",
-      );
-      await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
-      if (view === "Memo") await viewButton(page, "Desk").click();
-      await expect(stakes(page)).toContainText("$80,800 in 2 deals, none overdue");
-      await expect(page.getByRole("group", { name: "Filter Your Moves" }).getByRole("button")).toHaveText([
-        "All 3",
-        "Email 1",
-        "Tasks 2",
-      ]);
-    });
-  }
-});
-
-test("S08 switches for the current visit when the view preference cannot be read or saved", async (t) => {
+test("S05 refreshes the fee lead, briefing, counts and stakes after a Snooze command", async (t) => {
+  const write = Promise.withResolvers<Record<string, unknown>>();
+  const confirmed = Promise.withResolvers<void>();
+  let snoozed: Record<string, unknown> | undefined;
   const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
     ...fixture,
     configure: async (page) => {
-      await page.addInitScript(() => {
-        const read = Storage.prototype.getItem;
-        const write = Storage.prototype.setItem;
-        Storage.prototype.getItem = function (key) {
-          if (key === "doctorcre.home.view") throw new DOMException("Read denied", "SecurityError");
-          return read.call(this, key);
+      await page.route(dashboardPath, (route) =>
+        route.fulfill({
+          json: snoozed ? { ...scenario, inbox: group([]), waiting: group([cypress, snoozed]) } : scenario,
+        }),
+      );
+      await page.route("**/mcp", async (route) => {
+        const rpc = route.request().postDataJSON();
+        if (rpc.params.name === "read-home-inbox-v5") {
+          return route.fulfill({
+            json: rpcResult(rpc.id, inboxRead([harborview, snoozed ?? brightwater, cypress])),
+          });
+        }
+        if (rpc.params.name !== "save-engine-home-mark") return route.fallback();
+        write.resolve(rpc.params.arguments);
+        await confirmed.promise;
+        snoozed = {
+          ...brightwater,
+          section: "snoozed",
+          tile: "waiting",
+          disposition: "snoozed",
+          base_version: "1:1:snoozed",
+          snoozed_until: rpc.params.arguments.until,
         };
-        Storage.prototype.setItem = function (key, value) {
-          if (key === "doctorcre.home.view") throw new DOMException("Write denied", "SecurityError");
-          write.call(this, key, value);
-        };
+        return route.fulfill({
+          json: rpcResult(rpc.id, {
+            ok: true,
+            item_id: brightwater.item_id,
+            base_version: "1:1:snoozed",
+            previous: { disposition: null, snoozed_until: null },
+          }),
+        });
       });
     },
   });
-  await expect(viewButton(page, "Desk")).toHaveAttribute("aria-pressed", "true");
-  await viewButton(page, "Memo").click();
-  await expect(viewButton(page, "Memo")).toHaveAttribute("aria-pressed", "true");
-  await expect(briefing(page)).toContainText("4 moves");
-  await expect(page.locator("#homeRoot").getByRole("alert")).toHaveCount(0);
+  const card = page.getByRole("complementary", { name: brightwater.title });
+  await card.getByRole("button", { name: "Snooze", exact: true }).click();
+  await page.getByRole("button", { name: /^Tomorrow/ }).click();
+  try {
+    await expect(
+      page.getByRole("group", { name: "Filter Your Moves" }).getByRole("button", { name: /^All/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(card).toBeVisible();
+    const { idempotency_key, ...command } = await write.promise;
+    assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
+    assert.deepEqual(command, {
+      action: "snooze",
+      item_id: brightwater.item_id,
+      base_version: brightwater.base_version,
+      until: "2026-12-15T14:00:00.000Z",
+    });
+  } finally {
+    confirmed.resolve();
+  }
+  await expect(page.getByRole("complementary", { name: harborview.title })).toBeVisible();
+  await expect(briefing(page)).toHaveText(
+    "3 moves. Start with Harborview Family Dental: largest fee today. Next meeting 10:30 AM.",
+  );
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+  await expect(stakes(page)).toContainText("$80,800 in 2 deals, none overdue");
+  await expect(page.getByRole("group", { name: "Filter Your Moves" }).getByRole("button")).toHaveText([
+    "All 3",
+    "Email 1",
+    "Tasks 2",
+  ]);
 });
 
 test("A failed meetings read leaves the queue and stakes usable and omits the meeting from Doc's read", async (t) => {
@@ -455,7 +346,7 @@ async function expectTouchTargets(page: Page, scope: string) {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`S06 fits Desk and Memo beside Doc at 1280 × 640 in ${theme}`, async (t) => {
+  test(`S06 fits Desk beside Doc at 1280 × 640 in ${theme}`, async (t) => {
     const page = await openHome(t, 1280, 640, [], [], scenario, undefined, { ...fixture, theme });
     await installAxe(page);
     await expectAccessible(page);
@@ -479,195 +370,169 @@ for (const theme of ["light", "dark"] as const) {
     await expect(doc).toBeHidden();
     assert.equal(await measure(), 680);
     await page.locator("html").evaluate((node) => node.setAttribute("data-sidebar-mode", "expanded"));
-    await viewButton(page, "Memo").click();
     await expectAccessible(page);
-    const column = page.getByRole("region", { name: "Memo", exact: true });
-    assert.equal((await column.boundingBox())?.width, 680);
-    await page.keyboard.press("Alt+j");
-    await expect(doc).toBeVisible();
-    const memoWidth = (await column.boundingBox())?.width ?? 0;
-    assert.ok(memoWidth > 0 && memoWidth < 680);
     assert.deepEqual(await widths(page), { horizontal: 0, vertical: 0 });
-    await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 1440, height: 900 });
     await expectAccessible(page);
     assert.deepEqual(await widths(page), { horizontal: 0, vertical: 0 });
-    await viewButton(page, "Desk").click();
-    await expectAccessible(page);
-    assert.deepEqual(await widths(page), { horizontal: 0, vertical: 0 });
   });
 
-  test(`S07 fits Desk and Memo on a 390 × 844 touch screen in ${theme}`, async (t) => {
+  test(`S07 fits Desk on a 390 × 844 touch screen in ${theme}`, async (t) => {
     const page = await openHome(t, 390, 844, [], [], scenario, undefined, { ...fixture, theme });
     await installAxe(page);
-    for (const view of ["Desk", "Memo"] as const) {
-      if (view === "Memo") await viewButton(page, view).tap();
-      await expectAccessible(page);
-      await expectTouchTargets(page, "#homeRoot, .home-view-switch");
-      assert.equal((await widths(page)).horizontal, 0);
-      if (view === "Desk") {
-        const positions = await page.evaluate(() =>
-          [
-            ".home-next-meeting",
-            ".home-stakes",
-            ".home-docs-read",
-            ".home-band",
-            ".home-move-list",
-            ".home-board-figures",
-          ].map((selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1),
-        );
-        assert.ok(positions.every((top, index) => (index === 0 ? top >= 0 : top > (positions[index - 1] ?? -1))));
-      }
-      const move = page.getByRole("button", { name: /Send the revised floor plan/ });
-      await move.tap();
-      const sheet = page.getByRole("dialog", { name: harborview.title });
-      const action = sheet.getByRole("button", { name: "Mark done", exact: true });
-      await expect(action).toBeInViewport();
-      await expectAccessible(page);
-      await expectTouchTargets(page, ".home-focus-host dialog");
-      assert.equal(await sheet.evaluate((node) => node.scrollWidth - node.clientWidth), 0);
-      await sheet.getByRole("button", { name: "Close", exact: true }).tap();
-      await expect(move).toBeFocused();
-      const reply = page.getByRole("button", { name: /Suite 300 counter/ });
-      await reply.tap();
-      const draft = page.getByRole("dialog", { name: brightwater.title });
-      await expect(draft.getByRole("button", { name: "Send reply", exact: true })).toBeVisible();
-      await expectAccessible(page);
-      await expectTouchTargets(page, ".home-focus-host dialog");
-      await draft.getByRole("button", { name: "Close", exact: true }).tap();
-      await expect(reply).toBeFocused();
-    }
+    await expectAccessible(page);
+    await expectTouchTargets(page, "#homeRoot, .home-topbar-slot");
+    assert.equal((await widths(page)).horizontal, 0);
+    const positions = await page.evaluate(() =>
+      [
+        ".home-next-meeting",
+        ".home-stakes",
+        ".home-docs-read",
+        ".home-band",
+        ".home-move-list",
+        ".home-board-figures",
+      ].map((selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1),
+    );
+    assert.ok(positions.every((top, index) => (index === 0 ? top >= 0 : top > (positions[index - 1] ?? -1))));
+    const move = page.getByRole("button", { name: /Send the revised floor plan/ });
+    await move.tap();
+    const sheet = page.getByRole("dialog", { name: harborview.title });
+    const action = sheet.getByRole("button", { name: "Mark done", exact: true });
+    await expect(action).toBeInViewport();
+    await expectAccessible(page);
+    await expectTouchTargets(page, ".home-focus-host dialog");
+    assert.equal(await sheet.evaluate((node) => node.scrollWidth - node.clientWidth), 0);
+    await sheet.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(move).toBeFocused();
+    const reply = page.getByRole("button", { name: /Suite 300 counter/ });
+    await reply.tap();
+    const draft = page.getByRole("dialog", { name: brightwater.title });
+    await expect(draft.getByRole("button", { name: "Send reply", exact: true })).toBeVisible();
+    await expectAccessible(page);
+    await expectTouchTargets(page, ".home-focus-host dialog");
+    await draft.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(reply).toBeFocused();
   });
 }
 
-test("Desk and Memo both mark a step done, select the next lead, and offer Undo", async (t) => {
-  for (const view of ["Desk", "Memo"] as const) {
-    await t.test(view, async (t) => {
-      let completed = false;
-      const calls: unknown[] = [];
-      const done = {
-        ...harborview,
-        action_version: 2,
-        section: "done",
-        source_state: "done",
-        completed_at: morning,
-      };
-      const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
-        ...fixture,
-        configure: async (page) => {
-          await page.emulateMedia({ reducedMotion: "reduce" });
-          await page.route(dashboardPath, (route) =>
-            route.fulfill({ json: { ...scenario, reminders: group(completed ? [] : [harborview]) } }),
-          );
-          await page.route("**/mcp", (route) => {
-            const rpc = route.request().postDataJSON();
-            const name = rpc.params.name;
-            if (name === "read-home-inbox-v5") {
-              return route.fulfill({
-                json: rpcResult(rpc.id, inboxRead([completed ? done : harborview, brightwater, cypress])),
-              });
-            }
-            if (name !== "end-engine-home-step" && name !== "reopen-engine-home-step") return route.fallback();
-            const { idempotency_key, ...command } = rpc.params.arguments;
-            assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
-            calls.push(command);
-            completed = name === "end-engine-home-step";
-            return route.fulfill({
-              json: rpcResult(rpc.id, {
-                next_step_id: harborview.action_id,
-                status: completed ? "done" : "open",
-                change_id: completed ? 2 : 3,
-              }),
-            });
+test("Desk marks a step done, selects the next lead, and offers Undo", async (t) => {
+  let completed = false;
+  const calls: unknown[] = [];
+  const done = {
+    ...harborview,
+    action_version: 2,
+    section: "done",
+    source_state: "done",
+    completed_at: morning,
+  };
+  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+    ...fixture,
+    configure: async (page) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.route(dashboardPath, (route) =>
+        route.fulfill({ json: { ...scenario, reminders: group(completed ? [] : [harborview]) } }),
+      );
+      await page.route("**/mcp", (route) => {
+        const rpc = route.request().postDataJSON();
+        const name = rpc.params.name;
+        if (name === "read-home-inbox-v5") {
+          return route.fulfill({
+            json: rpcResult(rpc.id, inboxRead([completed ? done : harborview, brightwater, cypress])),
           });
-        },
+        }
+        if (name !== "end-engine-home-step" && name !== "reopen-engine-home-step") return route.fallback();
+        const { idempotency_key, ...command } = rpc.params.arguments;
+        assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
+        calls.push(command);
+        completed = name === "end-engine-home-step";
+        return route.fulfill({
+          json: rpcResult(rpc.id, {
+            next_step_id: harborview.action_id,
+            status: completed ? "done" : "open",
+            change_id: completed ? 2 : 3,
+          }),
+        });
       });
-      if (view === "Memo") await viewButton(page, "Memo").click();
-      await page.getByRole("button", { name: /Send the revised floor plan/ }).click();
-      const step = page.getByRole("complementary", { name: harborview.title });
-      await step.getByRole("button", { name: "Mark done", exact: true }).click();
-      await expect(page.getByRole("complementary", { name: brightwater.title })).toBeVisible();
-      await expect(viewButton(page, view)).toHaveAttribute("aria-pressed", "true");
-      await page.getByRole("button", { name: "Undo", exact: true }).click();
-      await expect(page.getByRole("button", { name: /Send the revised floor plan/ })).toBeVisible();
-      assert.deepEqual(calls, [
-        { id: harborview.action_id, base_version: 1, resolution: "done" },
-        { id: harborview.action_id, base_version: 2 },
-      ]);
-    });
-  }
+    },
+  });
+  await page.getByRole("button", { name: /Send the revised floor plan/ }).click();
+  const step = page.getByRole("complementary", { name: harborview.title });
+  await step.getByRole("button", { name: "Mark done", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: brightwater.title })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Send the revised floor plan/ })).toBeVisible();
+  assert.deepEqual(calls, [
+    { id: harborview.action_id, base_version: 1, resolution: "done" },
+    { id: harborview.action_id, base_version: 2 },
+  ]);
 });
 
-test("Drop and Send reply give way to the next lead in either view", async (t) => {
+test("Drop and Send reply give way to the next lead", async (t) => {
   const draftId = id(302);
   const reason = "The floor plan is out of date.";
   for (const action of ["Drop", "Send reply"] as const) {
     const sending = action === "Send reply";
-    for (const view of ["Desk", "Memo"] as const) {
-      await t.test(`${action} in ${view}`, async (t) => {
-        let saved = false;
-        const submitted = {
-          ...brightwater,
-          source_version: "2",
-          reply_draft_status: "approved",
-          section: "working",
-          source_state: "working",
-          tile: "waiting",
-        };
-        const waiting = () => (saved && sending ? [cypress, submitted] : [cypress]);
-        const inbox = () => (saved ? [] : [brightwater]);
-        const calls: unknown[] = [];
-        const name = sending ? "submit-engine-home-draft" : "dismiss-engine-home-draft";
-        const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
-          ...fixture,
-          configure: async (page) => {
-            await page.route(dashboardPath, (route) =>
-              route.fulfill({ json: { ...scenario, inbox: group(inbox()), waiting: group(waiting()) } }),
-            );
-            await page.route("**/mcp", (route) => {
-              const rpc = route.request().postDataJSON();
-              if (rpc.params.name === "read-home-inbox-v5") {
-                return route.fulfill({ json: rpcResult(rpc.id, inboxRead([harborview, ...inbox(), ...waiting()])) });
-              }
-              if (rpc.params.name !== name) return route.fallback();
-              const { idempotency_key, ...command } = rpc.params.arguments;
-              assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
-              calls.push(command);
-              saved = true;
-              const receipt = { draft_id: draftId, status: sending ? "approved" : "dismissed", version: 2 };
-              return route.fulfill({ json: rpcResult(rpc.id, receipt) });
-            });
-          },
-        });
-        page.setDefaultTimeout(5_000);
-        if (view === "Memo") await viewButton(page, "Memo").click();
-        const draft = page.getByRole("complementary", { name: brightwater.title });
-        if (sending) {
-          await draft.getByRole("button", { name: action, exact: true }).click();
-        } else {
-          await draft.getByRole("button", { name: "Drop", exact: true }).click();
-          const drop = page.getByRole("dialog", { name: "Drop with a reason" });
-          await drop.getByLabel("Reason for dropping").fill(reason);
-          await drop.getByRole("button", { name: "Drop", exact: true }).click();
-        }
-        await expect(page.getByRole("complementary", { name: harborview.title })).toBeVisible();
-        await expect(viewButton(page, view)).toHaveAttribute("aria-pressed", "true");
-        assert.deepEqual(calls, [
-          sending
-            ? {
-                id: draftId,
-                version: 1,
-                to: readBrightwater.to,
-                cc: readBrightwater.cc,
-                subject: readBrightwater.subject,
-                body: readBrightwater.body,
-                document_ids: [],
-                delivery_contract: "managed",
-              }
-            : { id: draftId, version: 1, reason },
-        ]);
+    await t.test(action, async (t) => {
+      let saved = false;
+      const submitted = {
+        ...brightwater,
+        source_version: "2",
+        reply_draft_status: "approved",
+        section: "working",
+        source_state: "working",
+        tile: "waiting",
+      };
+      const waiting = () => (saved && sending ? [cypress, submitted] : [cypress]);
+      const inbox = () => (saved ? [] : [brightwater]);
+      const calls: unknown[] = [];
+      const name = sending ? "submit-engine-home-draft" : "dismiss-engine-home-draft";
+      const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+        ...fixture,
+        configure: async (page) => {
+          await page.route(dashboardPath, (route) =>
+            route.fulfill({ json: { ...scenario, inbox: group(inbox()), waiting: group(waiting()) } }),
+          );
+          await page.route("**/mcp", (route) => {
+            const rpc = route.request().postDataJSON();
+            if (rpc.params.name === "read-home-inbox-v5") {
+              return route.fulfill({ json: rpcResult(rpc.id, inboxRead([harborview, ...inbox(), ...waiting()])) });
+            }
+            if (rpc.params.name !== name) return route.fallback();
+            const { idempotency_key, ...command } = rpc.params.arguments;
+            assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
+            calls.push(command);
+            saved = true;
+            const receipt = { draft_id: draftId, status: sending ? "approved" : "dismissed", version: 2 };
+            return route.fulfill({ json: rpcResult(rpc.id, receipt) });
+          });
+        },
       });
-    }
+      page.setDefaultTimeout(5_000);
+      const draft = page.getByRole("complementary", { name: brightwater.title });
+      if (sending) {
+        await draft.getByRole("button", { name: action, exact: true }).click();
+      } else {
+        await draft.getByRole("button", { name: "Drop", exact: true }).click();
+        const drop = page.getByRole("dialog", { name: "Drop with a reason" });
+        await drop.getByLabel("Reason for dropping").fill(reason);
+        await drop.getByRole("button", { name: "Drop", exact: true }).click();
+      }
+      await expect(page.getByRole("complementary", { name: harborview.title })).toBeVisible();
+      assert.deepEqual(calls, [
+        sending
+          ? {
+              id: draftId,
+              version: 1,
+              to: readBrightwater.to,
+              cc: readBrightwater.cc,
+              subject: readBrightwater.subject,
+              body: readBrightwater.body,
+              document_ids: [],
+              delivery_contract: "managed",
+            }
+          : { id: draftId, version: 1, reason },
+      ]);
+    });
   }
 });
 
