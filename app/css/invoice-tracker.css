@@ -503,7 +503,7 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   #invoiceOrder { margin: var(--space-4) var(--space-3) var(--space-5); }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }
   .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); padding: var(--space-2) var(--space-4); }
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); padding: var(--space-1) var(--space-4) var(--space-2); }
   #invoiceTotals { grid-template-columns: minmax(0, max-content) minmax(min-content, 1fr); align-items: baseline; column-gap: var(--space-2); }
   #invoiceOwedLabel { grid-column: 1 / -1; }
   #invoiceOwed { line-height: 1; }
