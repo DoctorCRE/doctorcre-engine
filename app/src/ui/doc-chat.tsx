@@ -58,7 +58,14 @@ import {
 } from "./doc-chat-list";
 import { SelectionQuote } from "./doc-chat-quote";
 import { askToNotifyAnswers, useAnswerReadySignal, watchHiddenAnswer } from "./doc-chat-signals";
-import { type DocPanel, fullDocHref, openDoc } from "./doc-companion";
+import {
+  collapseDoc,
+  type DocPanel,
+  docReturnDestination,
+  fullDocHref,
+  openDoc,
+  rememberDocScreen,
+} from "./doc-companion";
 import {
   type DocChoice,
   type DocLink,
@@ -1051,9 +1058,14 @@ function useNow(ticking: boolean) {
 
 function chatHref(id: string | null, shareId?: string) {
   const query = new URLSearchParams();
-  if (new URLSearchParams(location.search).get("mode") === "live") query.set("mode", "live");
+  const current = new URL(location.href);
+  if (current.searchParams.get("mode") === "live") query.set("mode", "live");
   if (id) query.set("chat", id);
   if (shareId) query.set("share", shareId);
+  if (current.pathname === "/doc-chats") {
+    if (current.searchParams.has("return_to")) query.set("return_to", docReturnDestination(current));
+    if (current.searchParams.get("popout") === "1") query.set("popout", "1");
+  }
   return "/doc-chats" + (query.size ? `?${query}` : "");
 }
 
@@ -1112,6 +1124,7 @@ const topbar = document.getElementById("docTopbar");
 const topbarStart = document.getElementById("docTopbarStart");
 const topbarTitle = document.getElementById("docTitle");
 const band = document.getElementById("docBand");
+const windowActions = document.getElementById("docWindowActions");
 
 function draftReviewHref(id: string) {
   return `/inbox/card/${encodeURIComponent(`reply_draft:${id}`)}`;
@@ -2241,7 +2254,7 @@ function ShareChatDialog({ chatId, onClose }: { chatId: string; onClose(): void 
 
 type SharedView = { kind: "loading" | "unavailable" | "failed" } | { kind: "ready"; copy: SharedCopy };
 
-function SharedChat({ id, onUnavailable }: { id: string; onUnavailable(): void }) {
+function SharedChat({ id, onUnavailable, windowNotice }: { id: string; onUnavailable(): void; windowNotice: string }) {
   const [view, setView] = useState<SharedView>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -2308,6 +2321,7 @@ function SharedChat({ id, onUnavailable }: { id: string; onUnavailable(): void }
   return (
     <section aria-label="Shared conversation" className="doc-chat__shared">
       <h2>Read-only copy</h2>
+      {windowNotice && <p role="status">{windowNotice}</p>}
       <p role="status">{message}</p>
       {view.kind === "ready" && (
         <>
@@ -5575,6 +5589,8 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const workspace = new URLSearchParams(url.hash.slice(1)).get("workspace") ?? launch?.originKey ?? null;
   const composerId = questionKey(start, workspace);
   const visible = panel?.visible ?? true;
+  const popout = !panel && params.get("popout") === "1";
+  const [windowNotice, setWindowNotice] = useState("");
   const [offeredQuestion, setOfferedQuestion] = useState("");
 
   const [id, setId] = useState(initialId);
@@ -6972,6 +6988,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
             );
             return band ? createPortal(toolbar, band) : toolbar;
           })()}
+          {windowNotice && <p role="status">{windowNotice}</p>}
           {ready && id && sharing && <ShareChatDialog key={id} chatId={id} onClose={() => setSharing(false)} />}
           {ready && draftId && (
             <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
@@ -7839,11 +7856,61 @@ function DocChat({ panel }: { panel?: DocPanel }) {
 
   const removedQuote = Boolean(initialEmailQuote && !emailQuote && !id);
   const expandKey = removedQuote ? questionKey({ ...start, initialEmailQuote: undefined }, workspace) : composerId;
+  const draftWorkspace =
+    question && expandKey?.startsWith("workspace:") ? expandKey.slice("workspace:".length) : undefined;
   const expandHref = fullDocHref(url, id, {
     removedQuote,
-    workspace:
-      !id && question && expandKey?.startsWith("workspace:") ? expandKey.slice("workspace:".length) : undefined,
+    workspace: !panel && expandKey === null ? "" : draftWorkspace,
   });
+
+  function prepareViewChange() {
+    const transient =
+      questionFiles.length || uploading || documents.length || pickedRecords.length || quickAction || emailRevision;
+    if (
+      pendingAsk ||
+      (transient && !window.confirm("Switch views without your current files, selections or quick action?"))
+    )
+      return false;
+    if (!question) return true;
+    const draft = privateDraft.current?.("doc-question", id ?? expandKey);
+    const previous = draft?.read();
+    if (previous && previous !== question && !window.confirm("Replace your saved draft with this question?"))
+      return false;
+    draft?.write(question);
+    return true;
+  }
+
+  const fullAppUrl = new URL(expandHref, url);
+  if (params.has("return_to")) fullAppUrl.searchParams.set("return_to", docReturnDestination(url));
+  function openPopout() {
+    if (!prepareViewChange()) return;
+    if (panel) rememberDocScreen();
+    const destination = new URL(fullAppUrl);
+    destination.searchParams.set("return_to", docReturnDestination(url));
+    destination.searchParams.set("popout", "1");
+    const opened = window.open(destination.href, "doctorcre-ask-doc", "popup=yes,width=560,height=820");
+    if (!opened) {
+      setWindowNotice("Allow pop-ups to open Ask Doc in a new window.");
+      return;
+    }
+    // `noopener` also returns null on a successful open. Sever the opener once we have the same-origin window.
+    opened.opener = null;
+    setWindowNotice("");
+    panel?.close();
+  }
+
+  const popoutButton = (
+    <button
+      className="doc-chat__icon"
+      type="button"
+      aria-label="Pop out"
+      title="Pop out"
+      disabled={!!pendingAsk}
+      onClick={openPopout}
+    >
+      <Icon path="M13 4h7v7m0-7-9 9M9 5H4v15h15v-5" />
+    </button>
+  );
   return (
     <>
       {panel && (
@@ -7877,39 +7944,15 @@ function DocChat({ panel }: { panel?: DocPanel }) {
             href={pendingAsk ? undefined : expandHref}
             aria-disabled={!!pendingAsk}
             onClick={(event) => {
-              const transient =
-                questionFiles.length ||
-                uploading ||
-                documents.length ||
-                pickedRecords.length ||
-                quickAction ||
-                emailRevision;
-              if (
-                pendingAsk ||
-                (transient &&
-                  !window.confirm("Open the full chat without your current files, selections or quick action?"))
-              ) {
-                event.preventDefault();
-                return;
-              }
-              if (!question) return;
-              const draft = privateDraft.current?.("doc-question", id ?? expandKey);
-              const previous = draft?.read();
-              if (
-                previous &&
-                previous !== question &&
-                !window.confirm("Replace your saved draft with this question?")
-              ) {
-                event.preventDefault();
-                return;
-              }
-              draft?.write(question);
+              if (prepareViewChange()) rememberDocScreen();
+              else event.preventDefault();
             }}
             aria-label="Open full Ask Doc"
             title="Open full Ask Doc"
           >
             <Icon path="M14 4h6v6m0-6L13 11M10 20H4v-6m0 6 7-7" />
           </a>
+          {popoutButton}
           <button className="doc-chat__icon" type="button" aria-label="Close" title="Close" onClick={panel.close}>
             <Icon path={icons.remove} />
           </button>
@@ -7920,6 +7963,40 @@ function DocChat({ panel }: { panel?: DocPanel }) {
           )}
         </header>
       )}
+      {!panel &&
+        windowActions &&
+        createPortal(
+          popout ? (
+            <a
+              className="doc-chat__action"
+              href={fullAppUrl.href}
+              aria-disabled={!!pendingAsk}
+              onClick={(event) => {
+                if (!prepareViewChange()) event.preventDefault();
+              }}
+            >
+              Open in full app
+            </a>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="doc-chat__icon"
+                aria-label="Collapse to side panel"
+                title="Collapse to side panel"
+                disabled={!!pendingAsk}
+                onClick={() => {
+                  if (prepareViewChange() && !collapseDoc(url, expandHref))
+                    setWindowNotice("The side panel couldn’t open. Try again.");
+                }}
+              >
+                <Icon path="M4 5h16v14H4zM15 5v14M7 12h5m-2-2 2 2-2 2" />
+              </button>
+              {popoutButton}
+            </>
+          ),
+          windowActions,
+        )}
       {topbarStart &&
         createPortal(
           <button
@@ -7931,7 +8008,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
             aria-keyshortcuts={shortcutKeys("S", true)}
             aria-controls="docChats"
             aria-expanded={chatsOpen}
-            onClick={() => setChatsOpen(true)}
+            onClick={toggleChats}
           >
             <Icon path={icons.chats} />
           </button>,
@@ -8059,7 +8136,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
             <p role="status">{statusText.signIn}</p>
           </section>
         ) : (
-          <SharedChat id={initialShare} onUnavailable={() => setShareUnavailable(true)} />
+          <SharedChat id={initialShare} onUnavailable={() => setShareUnavailable(true)} windowNotice={windowNotice} />
         )}
       </div>
     </>
@@ -8068,6 +8145,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
 
 export function mountDocChat(host: Element) {
   const root = createRoot(host);
+  if (new URLSearchParams(location.search).get("popout") === "1") document.documentElement.dataset.docPopout = "true";
   root.render(<DocChat />);
   return () => root.unmount();
 }

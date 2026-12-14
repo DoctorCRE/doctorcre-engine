@@ -111,6 +111,7 @@ async function docPage(
     assets: await appAssetSnapshot(),
     env: {
       PARTNER_SIGN_IN: "engine",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
       PARTNER_APP: {
         async fetch(request: Request) {
           const path = new URL(request.url).pathname;
@@ -140,6 +141,7 @@ async function docPage(
   });
   const browser = await chromium.launch();
   const context = await browser.newContext({
+    baseURL: server.origin,
     viewport: viewport ?? (mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }),
     ...(mobile && { isMobile: true, hasTouch: true }),
   });
@@ -197,6 +199,126 @@ function testState(page: Page) {
 
 const turn = (page: Page, question: string) =>
   page.getByRole("listitem").filter({ has: page.getByText(question, { exact: true }) });
+
+const originScreen = "/settings?mode=live";
+
+async function openDockedChat(page: Page) {
+  await page.goto(originScreen);
+  await expect(page.locator("#askDocLink")).toHaveAttribute("aria-keyshortcuts", "Alt+J");
+  await page.keyboard.press("Alt+j");
+  const panel = page.getByRole("dialog", { name: "Ask Doc" });
+  await panel.getByRole("button", { name: "Recent chats" }).click();
+  await panel.getByRole("link", { name: /Which example deals are open/ }).click();
+  await expect(panel.getByLabel("Question for Doc")).toBeEnabled();
+  return panel;
+}
+
+test("Ask Doc expands and collapses onto the same chat and its unsent question", async (t) => {
+  const { page } = await docPage(t, {});
+  const panel = await openDockedChat(page);
+  const draft = "What should I ask about the example lease?";
+  await panel.getByLabel("Question for Doc").fill(draft);
+  const expand = panel.getByRole("link", { name: "Open full Ask Doc" });
+  const destination = new URL((await expand.getAttribute("href")) ?? "", page.url());
+  assert.equal(destination.searchParams.get("chat"), chatId);
+  const currentScreen = `${originScreen}&view=connections`;
+  await page.evaluate((path) => history.replaceState(history.state, "", path), currentScreen);
+  await expand.click();
+  await expect(page.getByLabel("Question for Doc")).toHaveValue(draft);
+  await page.getByRole("button", { name: "Collapse to side panel" }).click({ timeout: 5_000 });
+  await expect(page).toHaveURL(new URL(currentScreen, page.url()).href);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText("Summarize the example lease.")).toBeVisible();
+  await expect(panel.getByLabel("Question for Doc")).toHaveValue(draft);
+  await expect(expand).toHaveAttribute("href", new RegExp(`chat=${chatId}`));
+  await page.reload();
+  await expect(panel).toBeHidden();
+});
+
+test("A direct Ask Doc visit returns its new question to the last workspace screen", async (t) => {
+  const { page } = await docPage(t, {});
+  await page.goto(originScreen);
+  await page.goto("/doc-chats?mode=live");
+  const draft = "Review the example lease dates.";
+  await page.getByLabel("Question for Doc").fill(draft);
+  await page.getByRole("button", { name: "Collapse to side panel" }).click({ timeout: 5_000 });
+  await expect(page).toHaveURL(new URL(originScreen, page.url()).href);
+  await expect(page.getByRole("dialog", { name: "Ask Doc" }).getByLabel("Question for Doc")).toHaveValue(draft);
+});
+
+test("Ask Doc ignores an unsafe return destination even when a workspace screen was visited", async (t) => {
+  const { page } = await docPage(t, {});
+  await page.goto(originScreen);
+  await page.goto(`/doc-chats?mode=live&chat=${chatId}&return_to=%2F%2Fevil.com`);
+  const home = new URL("/", page.url()).href;
+  await page.getByRole("button", { name: "Collapse to side panel" }).click({ timeout: 5_000 });
+  await expect(page).toHaveURL(home);
+});
+
+test("Ask Doc honors an explicit workspace return destination", async (t) => {
+  const { page } = await docPage(t, {});
+  await page.goto(originScreen);
+  const destination = `${originScreen}&view=connections`;
+  await page.goto(`/doc-chats?${new URLSearchParams({ mode: "live", chat: chatId, return_to: destination })}`);
+  await page.getByRole("button", { name: "Collapse to side panel" }).click();
+  await expect(page).toHaveURL(new URL(destination, page.url()).href);
+  await expect(page.getByRole("dialog", { name: "Ask Doc" }).getByText("Summarize the example lease.")).toBeVisible();
+});
+
+test("Ask Doc pops out from the dock and full page, with standalone chrome and a chat drawer", async (t) => {
+  const { page } = await docPage(t, {});
+  const panel = await openDockedChat(page);
+  const draft = "Review the example lease dates.";
+  await panel.getByLabel("Question for Doc").fill(draft);
+  for (const source of [panel, page]) {
+    if (source === page) await page.goto(`/doc-chats?mode=live&chat=${chatId}`);
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup", { timeout: 10_000 }),
+      source.getByRole("button", { name: "Pop out" }).click({ timeout: 5_000 }),
+    ]);
+    await popup.setViewportSize({ width: 560, height: 820 });
+    const address = new URL(popup.url());
+    assert.equal(address.pathname, "/doc-chats");
+    assert.equal(address.searchParams.get("chat"), chatId);
+    assert.equal(address.searchParams.get("popout"), "1");
+    assert.equal(await popup.evaluate(() => window.opener === null), true);
+    await expect(popup.getByText("Summarize the example lease.")).toBeVisible();
+    await expect(popup.getByLabel("Question for Doc")).toHaveValue(draft);
+    await expect(popup.locator("#appShell")).toHaveCSS("display", "none");
+    await expect(popup.locator("#appStatusLine")).toHaveCSS("display", "none");
+    await expect(popup.getByRole("button", { name: "Collapse to side panel" })).toHaveCount(0);
+    const width = source === panel ? 320 : 390;
+    await popup.setViewportSize({ width, height: 820 });
+    await expect.poll(async () => (await popup.locator("main").boundingBox())?.width).toBe(width);
+    await popup.getByRole("button", { name: "Recent chats" }).click();
+    await expect(popup.getByRole("complementary", { name: "Chats" })).toBeVisible();
+    await popup
+      .getByRole("complementary", { name: "Chats" })
+      .getByRole("link", { name: /Which example deals are open/ })
+      .click();
+    await expect(popup).toHaveURL(/popout=1/);
+    const fullApp = popup.getByRole("link", { name: "Open in full app" });
+    await fullApp.click();
+    await expect(popup).not.toHaveURL(/popout=1/);
+    await expect(popup.getByRole("button", { name: "Collapse to side panel" })).toBeVisible();
+    await expect(popup.getByLabel("Question for Doc")).toHaveValue(draft);
+    await expect(popup.getByRole("navigation", { name: "Phone navigation" })).toBeVisible();
+    await expect(panel).toBeHidden();
+    await popup.close();
+  }
+});
+
+test("A blocked pop-out leaves Ask Doc and the unsent question in the dock", async (t) => {
+  const { page } = await docPage(t, {});
+  const panel = await openDockedChat(page);
+  await page.evaluate(() => {
+    window.open = () => null;
+  });
+  await panel.getByLabel("Question for Doc").fill("An unsent question");
+  await panel.getByRole("button", { name: "Pop out" }).click({ timeout: 5_000 });
+  await expect(panel.getByText("Allow pop-ups to open Ask Doc in a new window.")).toBeVisible();
+  await expect(panel.getByLabel("Question for Doc")).toHaveValue("An unsent question");
+});
 
 test("Copy answer and Copy table put Outlook-ready tables and clean text on the clipboard", async (t) => {
   const { page, errors } = await docPage(t, {});

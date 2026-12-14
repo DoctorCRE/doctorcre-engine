@@ -16,6 +16,10 @@ A draft or conversation keeps its original context when the selection changes. U
 
 The page stays fixed while the conversation and chat list scroll independently. A chat opens at its latest turn. Turns label the speakers You and Doc. Each speaker line stays at the top while its words scroll under it. Doc writes plain text on the sheet. The partner's questions sit on a soft fill, with no bubbles or avatars. On a computer the header's right side, over the conversation, holds the source context, model choice and applicable lead-job and sharing actions.
 
+**Collapse to side panel** returns to the workspace screen the partner expanded from and opens the same conversation with its unsent question. A direct visit to Ask Doc returns to the last workspace screen in that tab, or to Home.
+
+**Pop out** opens the current chat in a separate window from either the side panel or the full page. The window shows Ask Doc without the app navigation. **Recent chats** opens the chat list, and **Open in full app** restores the workspace navigation around the current chat. If the browser blocks the window, the chat stays where it was.
+
 ## On a computer
 
 Keep the question, answer and composer available as the partner reads the conversation. Conversation selection stays in the surrounding workspace. Long answers and artifacts scroll in their own context. Keep record context visible without filling the answer with system steps.

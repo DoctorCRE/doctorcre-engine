@@ -1,3 +1,5 @@
+import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
+
 export type DocFocus = {
   key: string;
   label: string;
@@ -58,6 +60,8 @@ export function fullDocHref(
 ) {
   const params = chat ? new URLSearchParams({ chat }) : new URLSearchParams(url.search);
   if (url.searchParams.get("mode") === "live") params.set("mode", "live");
+  params.delete("popout");
+  params.delete("return_to");
   const hash = new URLSearchParams(chat ? "" : url.hash.slice(1));
   hash.delete("question");
   hash.delete("home");
@@ -65,8 +69,60 @@ export function fullDocHref(
     params.delete("email");
     for (const key of ["quote", "sender", "subject", "source_href"]) hash.delete(key);
   }
-  if (!chat && current?.workspace) hash.set("workspace", current.workspace);
+  if (!chat && current?.workspace !== undefined) hash.set("workspace", current.workspace);
   return `/doc-chats${params.size ? `?${params}` : ""}${hash.size ? `#${hash}` : ""}`;
+}
+
+const lastDocScreen = "doctorcre.doc-last-screen";
+const docHandoff = "doctorcre.doc-dock-handoff";
+
+export function docReturnPath(path: string | null, origin: string) {
+  if (!path?.startsWith("/") || path.startsWith("//") || /[\\\s]/.test(path)) return null;
+  const url = new URL(path, origin);
+  if (
+    url.origin !== origin ||
+    url.pathname.startsWith("//") ||
+    /^\/(?:(?:doc-chats|conversations)(?:\.html)?(?:\/|$)|doc\/conversations\/)/.test(url.pathname)
+  )
+    return null;
+  return url.pathname + url.search;
+}
+
+function readDocSession(key: string) {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch (error) {
+    if (!isStorageUnavailable(error)) reportAppFailure("Could not read Ask Doc navigation.", error);
+    return null;
+  }
+}
+
+export function rememberDocScreen() {
+  const path = docReturnPath(location.pathname + location.search, location.origin);
+  if (path) writeDocSession(lastDocScreen, path);
+}
+
+function writeDocSession(key: string, value: string | null) {
+  try {
+    if (value === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, value);
+  } catch (error) {
+    if (!isStorageUnavailable(error)) reportAppFailure("Could not save Ask Doc navigation.", error);
+    return false;
+  }
+  return true;
+}
+
+export function docReturnDestination(url: URL) {
+  return docReturnPath(url.searchParams.get("return_to") ?? readDocSession(lastDocScreen), url.origin) ?? "/";
+}
+
+export function collapseDoc(url: URL, href: string) {
+  const target = docReturnDestination(url);
+  const handoff = new URLSearchParams({ target, href });
+  if (!writeDocSession(docHandoff, handoff.toString())) return false;
+  location.assign(target);
+  return true;
 }
 
 export type DocPanel = {
@@ -263,6 +319,14 @@ export function mountDocCompanion(
 
   show = (href, options) => void open(href, options);
   reflect();
+  rememberDocScreen();
+  const pendingHandoff = readDocSession(docHandoff);
+  if (pendingHandoff) {
+    writeDocSession(docHandoff, null);
+    const handoff = new URLSearchParams(pendingHandoff);
+    const href = handoff.get("href");
+    if (href && handoff.get("target") === location.pathname + location.search) void open(href, {}, true);
+  }
   root.addEventListener(
     "click",
     (event) => {

@@ -1,7 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { type DocPanel, mountDocCompanion, setDocFocus } from "./doc-companion.ts";
+import { type DocPanel, docReturnPath, mountDocCompanion, setDocFocus } from "./doc-companion.ts";
+
+test("Ask Doc returns only to a same-origin screen path", () => {
+  const origin = "https://example.test";
+  assert.equal(docReturnPath("/deals?deal=example&view=list", origin), "/deals?deal=example&view=list");
+  assert.equal(docReturnPath("/", origin), "/");
+  for (const path of [
+    "//evil.com",
+    "https://evil.com",
+    "/\\evil.com",
+    "/a/..//evil.com",
+    "/\t/evil.com",
+    "/doc-chats",
+    "/doc-chats/",
+    "/doc-chats.html",
+    "/deals/../doc-chats?chat=example",
+  ]) {
+    assert.equal(docReturnPath(path, origin), null, path);
+  }
+});
 
 test("Escape closes docked Ask Doc while its question is still disabled", async (t) => {
   const { window } = new JSDOM("<main><button>Calendar</button></main>", { url: "https://example.test/calendar" });
