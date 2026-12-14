@@ -871,7 +871,16 @@ export function Review({
               {fold?.shown ?? post.text?.body ?? "No text yet."}
               {fold && <span className="marketing-fold-more">… more</span>}
             </section>
-            {!fold && (captionOpen || captionClamped) && (
+            {fold && (
+              <p className="marketing-muted">
+                {platform} folds at {fold.limit} characters · {fold.hidden} hidden
+              </p>
+            )}
+          </>
+        )}
+        {((!editing && !fold && (captionOpen || captionClamped)) || (open && image && !editing)) && (
+          <div className="marketing-preview-actions">
+            {!editing && !fold && (captionOpen || captionClamped) && (
               <button
                 className="v2-btn v2-btn--quiet"
                 type="button"
@@ -882,22 +891,17 @@ export function Review({
                 {captionOpen ? "Show less" : "Show more"}
               </button>
             )}
-            {fold && (
-              <p className="marketing-muted">
-                {platform} folds at {fold.limit} characters · {fold.hidden} hidden
-              </p>
+            {open && image && !editing && (
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => annotate(image.position)}
+              >
+                Annotate image
+              </button>
             )}
-          </>
-        )}
-        {open && image && !editing && (
-          <button
-            className="v2-btn v2-btn--quiet"
-            type="button"
-            disabled={busy}
-            onClick={() => annotate(image.position)}
-          >
-            Annotate image
-          </button>
+          </div>
         )}
       </section>
       {!pinQuality && <Quality post={post} />}
