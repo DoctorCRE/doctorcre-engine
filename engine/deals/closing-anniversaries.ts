@@ -1,7 +1,9 @@
 import { Hono } from "hono";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
+import { type CareHold, careOf } from "../../shared/client-care.ts";
 import { answerNextRead, checkFields, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { nextBoardQuery } from "./next-board.ts";
@@ -66,6 +68,88 @@ async function closedWonDeals(db: Transaction<NextDB>) {
 
 const isoDate = (date: Date) => date.toISOString().slice(0, 10);
 
+const LEASE_REASONS = [
+	"start_up",
+	"relocation",
+	"expansion",
+	"additional_office",
+];
+
+const completedOn = (todo: string) =>
+	sql<
+		string | null
+	>`(select (p.completed_at at time zone 'America/Chicago')::date::text
+		from deal_todo_progress p where (p.deal_id, p.todo_key) = (board.id, ${todo}) and p.skip_reason is null)`;
+const skipped = (todo: string) =>
+	sql<boolean>`exists (select from deal_todo_progress p
+		where (p.deal_id, p.todo_key) = (board.id, ${todo}) and p.skip_reason is not null)`;
+const targetOn = (todo: string) =>
+	sql<string | null>`(select d.target_on::text from deal_plan_date d
+		where (d.deal_id, d.todo) = (board.id, ${todo}))`;
+
+async function closedWonCare(db: Transaction<NextDB>) {
+	return nextBoardQuery(db, { workspace: "all", account: null }, "closed")
+		.clearSelect()
+		.clearOrderBy()
+		.select([
+			"id as deal_id",
+			"name as deal_name",
+			"client_id",
+			"client_name",
+			"closed_on",
+			"kind",
+			"reason",
+			"owner",
+			completedOn("move_in").as("moved_in_on"),
+			skipped("move_in").as("move_in_skipped"),
+			targetOn("move_in").as("move_in_target_on"),
+			sql<boolean>`${completedOn("check_in_90_day")} is not null`.as(
+				"checked_in",
+			),
+			skipped("check_in_90_day").as("check_in_skipped"),
+			targetOn("check_in_90_day").as("check_in_target_on"),
+			sql<boolean>`coalesce(board.client_id in (select party_id from (${heldParties}) h), false)`.as(
+				"held",
+			),
+			sql<string | null>`(select h.until_date::text from active_do_not_contact h
+				where h.party_id = board.client_id)`.as("quiet_until"),
+		])
+		.where("phase", "in", CLOSED_PHASES)
+		.where("outcome", "=", "won")
+		.where("closed_on", "is not", null)
+		.execute();
+}
+
+type CareDeal = Awaited<ReturnType<typeof closedWonCare>>[number];
+
+const holdOf = (deal: CareDeal): CareHold | null =>
+	!deal.held
+		? null
+		: deal.quiet_until
+			? { reason: "quiet_period", until_on: deal.quiet_until }
+			: { reason: "do_not_contact" };
+
+// The next dated step leads: a forecast move-in, the check-in or the anniversary.
+const careDay = (row: {
+	closed_on: string;
+	move_in: { basis: string; on: string | null } | null;
+	check_in: { on: string } | null;
+	anniversary: { on: string } | null;
+}) =>
+	[
+		row.check_in?.on,
+		row.move_in?.basis === "forecast" ? row.move_in.on : null,
+		row.anniversary?.on,
+	]
+		.filter((day) => day != null)
+		.sort()[0] ?? `~${row.closed_on}`;
+
+// Partner slugs are first names; anything else leaves the draft unsigned.
+const partnerName = (slug: string | null) =>
+	slug && /^[a-z]+$/.test(slug)
+		? slug.charAt(0).toUpperCase() + slug.slice(1)
+		: null;
+
 export const closingAnniversaries = new Hono<DatabaseEnv>()
 	.get("/closing-anniversaries", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
@@ -84,6 +168,65 @@ export const closingAnniversaries = new Hono<DatabaseEnv>()
 				.sort(
 					(a, b) =>
 						a.days_until - b.days_until || a.deal_id.localeCompare(b.deal_id),
+				);
+		});
+	})
+	.get("/closing-anniversaries/care", async (c): Promise<Response> => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+
+		return answerNextRead(c, "read-closing-anniversaries", async (db) => {
+			const today = chicagoToday();
+			const todayOn = isoDate(today);
+			return (await closedWonCare(db))
+				.flatMap((deal) => {
+					const { client_id, client_name, closed_on } = deal;
+					if (!client_id || client_name === null || !isCalendarDate(closed_on))
+						return [];
+					const next = anniversaryFrom(closed_on, today);
+					const days =
+						(next.on.getTime() - today.getTime()) / millisecondsPerDay;
+					const care = careOf({
+						today: todayOn,
+						closed_on,
+						lease:
+							deal.reason !== "renewal" &&
+							(deal.kind === "lease" ||
+								(deal.kind === null &&
+									LEASE_REASONS.includes(deal.reason ?? ""))),
+						move_in: {
+							recorded_on: deal.moved_in_on,
+							target_on: deal.move_in_target_on,
+							skipped: deal.move_in_skipped,
+						},
+						check_in: {
+							done: deal.checked_in,
+							skipped: deal.check_in_skipped,
+							target_on: deal.check_in_target_on,
+						},
+						anniversary:
+							days <= windowDays
+								? { on: isoDate(next.on), years: next.years }
+								: null,
+						hold: holdOf(deal),
+					});
+					if (!care) return [];
+					return [
+						{
+							deal_id: deal.deal_id,
+							deal_name: deal.deal_name,
+							client_id,
+							client_name,
+							closed_on,
+							partner: partnerName(deal.owner),
+							...care,
+						},
+					];
+				})
+				.sort(
+					(a, b) =>
+						careDay(a).localeCompare(careDay(b)) ||
+						a.deal_id.localeCompare(b.deal_id),
 				);
 		});
 	})

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { CARE_LABELS, type Care, type CareHold, type CarePrompt, careDraft } from "../../../shared/client-care.ts";
 import { dealCutover } from "./deal-cutover.ts";
 import { reportAppFailure } from "./failure-report.ts";
 
@@ -131,9 +132,62 @@ async function fetchAnniversaries(path: string, signal?: AbortSignal, fetchImpl?
   );
 }
 
-type EngineRead = { rows: Row[]; nextOn: string | null };
+type CareRow = Care & {
+  deal_id: string;
+  deal_name: string;
+  client_id: string;
+  client_name: string;
+  closed_on: string;
+  partner: string | null;
+};
+type EngineRead = { rows: Row[]; nextOn: string | null; care: CareRow[] | null };
+
+const prompts = new Set<unknown>(Object.keys(CARE_LABELS));
+const isPrompt = (v: unknown): v is CarePrompt => prompts.has(v);
+const dated = (v: unknown, bases: readonly string[]) => object(v) && bases.includes(String(v.basis)) && date(v.on);
+function isHold(v: unknown): v is CareHold {
+  return object(v) && (v.reason === "do_not_contact" || (v.reason === "quiet_period" && date(v.until_on)));
+}
+function isMoveIn(v: unknown): v is Care["move_in"] {
+  if (v === null) return true;
+  if (!object(v)) return false;
+  return v.basis === "unknown" ? v.on === null : (v.basis === "recorded" || v.basis === "forecast") && date(v.on);
+}
+function isCareRow(v: unknown): v is CareRow {
+  return (
+    object(v) &&
+    label(v.client_id) &&
+    typeof v.client_name === "string" &&
+    label(v.deal_id) &&
+    typeof v.deal_name === "string" &&
+    date(v.closed_on) &&
+    (v.partner === null || label(v.partner)) &&
+    isMoveIn(v.move_in) &&
+    (v.check_in === null || dated(v.check_in, ["target", "from_move_in"])) &&
+    (v.anniversary === null || (object(v.anniversary) && date(v.anniversary.on) && integer(v.anniversary.years))) &&
+    (v.held === null || isHold(v.held)) &&
+    Array.isArray(v.prompts) &&
+    v.prompts.every(isPrompt) &&
+    // A held client gets no outreach.
+    (v.held === null || v.prompts.length === 0)
+  );
+}
+
+async function readCare(signal: AbortSignal): Promise<CareRow[] | null> {
+  try {
+    const response = await fetchAnniversaries("/api/engine/closing-anniversaries/care", signal);
+    if (!response.ok) throw response;
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload) || !payload.every(isCareRow)) throw Error("Client care response unavailable");
+    return payload;
+  } catch (error) {
+    if (!signal.aborted) reportAppFailure("Could not read client care.", error);
+    return null;
+  }
+}
 
 async function readEngineAnniversaries(signal: AbortSignal): Promise<EngineRead> {
+  const care = readCare(signal);
   const response = await fetchAnniversaries("/api/engine/closing-anniversaries", signal);
   if (!response.ok) throw Error("Closing anniversaries unavailable");
   const payload: unknown = await response.json();
@@ -145,7 +199,7 @@ async function readEngineAnniversaries(signal: AbortSignal): Promise<EngineRead>
         if (!signal.aborted) reportAppFailure("Could not read the next closing anniversary.", error);
         return null;
       });
-  return { rows: payload, nextOn };
+  return { rows: payload, nextOn, care: await care };
 }
 
 async function readNextAnniversary(signal: AbortSignal) {
@@ -156,6 +210,89 @@ async function readNextAnniversary(signal: AbortSignal) {
   }
   const payload: unknown = await response.json();
   return object(payload) && date(payload.next_anniversary_on) ? payload.next_anniversary_on : null;
+}
+
+function careDates(row: CareRow) {
+  const { move_in, check_in, anniversary } = row;
+  return [
+    move_in?.basis === "recorded" && `Moved in ${longDate(move_in.on)}`,
+    // A forecast is the partners' target and never a date promised to the client.
+    move_in?.basis === "forecast" && `Target move-in ${longDate(move_in.on)}, not confirmed`,
+    move_in?.basis === "unknown" && "Move-in not recorded",
+    check_in &&
+      `${check_in.basis === "target" ? "90-day check-in" : "Suggested 90-day check-in"} ${longDate(check_in.on)}`,
+    anniversary &&
+      `Anniversary ${longDate(anniversary.on)} · ${anniversary.years} ${anniversary.years === 1 ? "year" : "years"}`,
+  ]
+    .filter((line) => typeof line === "string")
+    .join(" · ");
+}
+
+const heldLine = (held: CareHold) =>
+  held.reason === "quiet_period"
+    ? `Quiet until ${longDate(held.until_on)}. No outreach until then.`
+    : "Do not contact. No outreach.";
+
+function CareDraft({ row, prompt }: { row: CareRow; prompt: CarePrompt }) {
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  const text = careDraft(prompt, {
+    deal_name: row.deal_name.trim() || "the new space",
+    partner: row.partner,
+    anniversary_years: row.anniversary?.years ?? null,
+  });
+  const copy = () =>
+    navigator.clipboard.writeText(text).then(
+      () => setCopied("copied"),
+      () => setCopied("failed"),
+    );
+  return (
+    <details>
+      <summary>{CARE_LABELS[prompt]}</summary>
+      <div className="anniversary-state">
+        {text
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={() => void copy()}>
+          {copied === "copied"
+            ? "Copied"
+            : copied === "failed"
+              ? "Copy failed"
+              : `Copy ${CARE_LABELS[prompt].toLowerCase()}`}
+        </button>
+      </div>
+    </details>
+  );
+}
+
+function ClientCare({ care }: { care: CareRow[] }) {
+  return (
+    <section aria-label="Client care" className="client-care">
+      <p className="anniversary-note">
+        Client care <span className="v2-count">{care.length}</span> · Drafts to copy. Nothing is sent.
+      </p>
+      {care.map((row) => (
+        <article key={row.deal_id} className="anniversary-state" aria-label={row.deal_name.trim() || "Unnamed deal"}>
+          <p>
+            <a href={`/clients?record=${encodeURIComponent(row.client_id)}`}>
+              {row.client_name.trim() ? row.client_name : "Unnamed client"}
+            </a>
+            {" · "}
+            <a href={`/deals?deal=${encodeURIComponent(row.deal_id)}`}>
+              {row.deal_name.trim() ? row.deal_name : "Unnamed deal"}
+            </a>
+          </p>
+          <p className="anniversary-note">{careDates(row)}</p>
+          {row.held && <p className="anniversary-note">{heldLine(row.held)}</p>}
+          {row.prompts.map((prompt) => (
+            <CareDraft key={prompt} row={row} prompt={prompt} />
+          ))}
+        </article>
+      ))}
+    </section>
+  );
 }
 
 const howFarOff = (days: number) => (days === 0 ? "Today" : days === 1 ? "Tomorrow" : `In ${days} days`);
@@ -236,6 +373,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
     ? engine.rows.map((row) => ({ row, key: row.deal_id }))
     : snapshot?.rows.map((row) => ({ row, key: row.evidence_ref }));
   const empty = snapshot ? snapshot.state === "empty" : rows?.length === 0;
+  const care = engine?.care?.length ? engine.care : null;
   return (
     <section aria-label="Closing anniversaries" className="anniversaries">
       {cutover && <p className="anniversary-note">Covers deals closed before {cutover.label}.</p>}
@@ -290,6 +428,12 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
             {snapshot && snapshot.next_offset !== null && (
               <p className="anniversary-note">{cutover ? "Next 20 shown." : "First 20 shown."}</p>
             )}
+            {engine?.care === null && <p className="anniversary-note">Client care could not be read.</p>}
+            {rows.length === 0 && care && (
+              <div className="anniversary-scroll">
+                <ClientCare care={care} />
+              </div>
+            )}
             {rows.length > 0 && (
               <div className="anniversary-scroll">
                 <table className="anniversary-table">
@@ -334,6 +478,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                     ))}
                   </tbody>
                 </table>
+                {care && <ClientCare care={care} />}
               </div>
             )}
           </>
@@ -356,12 +501,28 @@ export function mountClientAnniversaries(host: HTMLElement, { load }: Partial<Pi
   const cutover = fromEngine ? null : dealCutover(document);
   const read =
     load ?? (fromEngine ? readEngineAnniversaries : (signal) => createClientAnniversariesClient().read({ signal }));
-  flushSync(() =>
-    root.render(
-      <Panel load={read} fromEngine={fromEngine} cutover={cutover} win={document.defaultView} dispose={dispose} />,
-    ),
-  );
-  return { dispose };
+  // A fresh key remounts the panel, so a refresh drops every open draft and copy note while it reads again.
+  let generation = 0;
+  const render = () =>
+    flushSync(() =>
+      root.render(
+        <Panel
+          key={generation++}
+          load={read}
+          fromEngine={fromEngine}
+          cutover={cutover}
+          win={document.defaultView}
+          dispose={dispose}
+        />,
+      ),
+    );
+  render();
+  return {
+    dispose,
+    refresh: () => {
+      if (!disposed) render();
+    },
+  };
 }
 
 export { mountClientRenewals, renewalClient } from "./client-renewals.tsx";

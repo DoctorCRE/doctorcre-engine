@@ -116,8 +116,8 @@ function entryChip(entry) {
   );
 }
 
-/** A month day shows at most three chips; a week day shows as many as its room holds. */
-const chipLimit = () => view.state.view === "month" ? Math.min(MONTH_CHIPS, view.room) : view.room;
+/** A month day shows at most three chips; a week day starts whole and folds any chip that exceeds its column. */
+const chipLimit = () => view.state.view === "month" ? Math.min(MONTH_CHIPS, view.room) : Infinity;
 
 function chipsFor(rows) {
   const shown = PHONE.matches ? rows : rows.slice(0, chipLimit());
@@ -169,6 +169,21 @@ function paintGrid(layout) {
   grid.replaceChildren(fragment(header, weeks));
 }
 
+function paintAgenda(days) {
+  $("calAgenda").replaceChildren(fragment(days.map(({ day }) => el("section", { "class": "cal-agenda-group", "data-day": day },
+    el("h2", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? [" · ", el("span", { "class": "cal-today-mark" }, "Today")] : ""),
+    dayRows(day).length ? el("ul", { "class": "cal-agenda-rows" }, dayRows(day).map(entry => el("li", null,
+      el("button", { "class": "cal-agenda-row v2-row", "type": "button", "data-entry": entry.key, "data-day": day, "data-past": isPast(entry, view.today) ? "true" : null },
+        el("span", { "class": "cal-agenda-time" }, clock(entry)),
+        el("span", { "class": "cal-agenda-main" },
+          el("span", { "class": "v2-row-title cal-chip-label" }, entry.label),
+          el("span", { "class": "v2-row-meta" }, kindGlyph(entry), entryTags(entry), el("span", { "class": "cal-agenda-record" }, [entry.type === "date" ? "" : typeLabel(entry), recordNames(entry), ownerNames(entry), entry.location].filter(Boolean).join(" · "))),
+        ),
+      ),
+    ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
+  ))));
+}
+
 /** List: the week as seven date buttons over its agenda, grouped by day. */
 function paintList(layout) {
   const chosen = selectedDay();
@@ -179,22 +194,21 @@ function paintList(layout) {
   el("span", { "class": "cal-day-weekday" }, weekdayOf(day)),
   el("span", { "class": "cal-day-num", "data-today": day === view.today ? "true" : null }, Number(day.slice(8))),
   ))));
-  const days = layout.days.filter(({ day }) => dayRows(day).length || day === chosen);
-  $("calAgenda").replaceChildren(fragment(days.map(({ day }) => el("section", { "class": "cal-agenda-group", "data-day": day },
-    el("h2", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? el("span", { "class": "v2-count" }, " Today") : ""),
-    dayRows(day).length ? el("ul", { "class": "cal-agenda-rows" }, dayRows(day).map(entry => el("li", null,
-      el("button", { "class": "cal-agenda-row v2-row", "type": "button", "data-entry": entry.key, "data-day": day, "data-past": isPast(entry, view.today) ? "true" : null },
-        el("span", { "class": "cal-agenda-time" }, clock(entry)),
-        el("span", { "class": "cal-agenda-main" },
-          el("span", { "class": "v2-row-title cal-chip-label" }, entry.label),
-          el("span", { "class": "v2-row-meta" }, kindGlyph(entry), entryTags(entry), el("span", { "class": "cal-agenda-record" }, [entry.type === "date" ? "" : typeLabel(entry), recordNames(entry), ownerNames(entry)].filter(Boolean).join(" · "))),
-        ),
-      ),
-    ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
-  ))));
+  paintAgenda(layout.days.filter(({ day }) => dayRows(day).length || day === chosen));
 }
 
-const dayEntryMeta = entry => [entry.type === "date" ? "" : typeLabel(entry), ownerNames(entry), entry.location].filter(Boolean).join(" · ");
+function dayEntryMetaNodes(entry) {
+  const lead = [entry.type === "date" ? "" : typeLabel(entry), ownerNames(entry)].filter(Boolean).join(" · ");
+  if (!lead && !entry.location) return null;
+  if (!entry.location) return el("span", null, lead);
+  if (!lead) return el("span", null, el("span", { "class": "cal-meta-loc" }, entry.location));
+  const ownLine = entry.location.length > 10 || /\s/.test(entry.location);
+  return el("span", null,
+    lead,
+    ownLine ? el("span", { "class": "cal-meta-sep" }, " · ") : " · ",
+    el("span", { "class": ownLine ? "cal-meta-loc cal-meta-loc--block" : "cal-meta-loc" }, entry.location),
+  );
+}
 
 /** The pane and the sheet read one shape: the day's events in full, each linking its record. */
 function dayEntries(rows) {
@@ -206,7 +220,7 @@ function dayEntries(rows) {
     el("h3", null, entry.label),
     // The kind leads: its mark, then the Critical date tag or the kind's name, and only then Proposed.
     el("p", { "class": "v2-row-meta" }, kindGlyph(entry), entry.type === "date" ? tag("Critical date", "warn", true) : "",
-      dayEntryMeta(entry) ? el("span", null, dayEntryMeta(entry)) : "", entry.status === "proposed" ? tag("Proposed") : ""),
+      dayEntryMetaNodes(entry) ?? "", entry.status === "proposed" ? tag("Proposed") : ""),
     recordLinks(entry) ? el("p", { "class": "cal-entry-for" }, recordLinks(entry)) : "",
     entry.type === "date" ? el("p", { "class": "cal-entry-when" }, entryWhen(entry, view.today)) : "",
   ),
@@ -335,6 +349,11 @@ function withActions(container, day, { meeting = false, entry = null } = {}) {
   if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, icon("plus"), "New meeting"));
   actions.append(critical);
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
+  const eyebrow = container.querySelector(".v2-pane-eyebrow");
+  if (eyebrow && !entry && day === view.today) {
+    const countText = dayRows(day).length ? eventCount(dayRows(day).length) : "Nothing scheduled";
+    eyebrow.replaceChildren(countText, " · ", el("span", { "class": "cal-today-mark" }, "Today"));
+  }
   const body = container.querySelector(".v2-pane-body");
   if (body) body.id = "dayPanelBody";
   return container;
@@ -487,6 +506,21 @@ function focusAddress(node) {
   return scope && keys.length ? `#${scope.id} ${node.localName}${keys.join("")}` : null;
 }
 
+function paintBoard(layout, list, failed) {
+  if (list) { paintList(layout); return; }
+  if (failed) { $("calGrid").replaceChildren(); return; }
+  paintGrid(layout);
+  if (PHONE.matches && view.state.view === "month") {
+    const chosen = selectedDay();
+    const days = layout.days.filter(({ day, inMonth }) => inMonth && (dayRows(day).length || day === chosen));
+    paintAgenda(days);
+    return;
+  }
+  // Month chips share one height; Week cards wrap by title, so each Week column folds only what overflows it.
+  if (view.state.view === "month" && measureRoom()) paintGrid(layout);
+  else if (view.state.view === "week") fitWeekCells();
+}
+
 function render() {
   const state = view.state;
   const focused = focusAddress(document.activeElement);
@@ -507,16 +541,11 @@ function render() {
   const grid = $("calGrid");
   grid.setAttribute("aria-busy", String(phase === "loading" || phase === "reading"));
   const failed = phase === "unauthorized" || phase === "unavailable";
+  const phoneMonthAgenda = PHONE.matches && state.view === "month";
   grid.hidden = list || failed;
   $("calStrip").hidden = !list;
-  $("calAgenda").hidden = !list || failed;
-  if (list) paintList(layout);
-  else if (failed) grid.replaceChildren();
-  else {
-    paintGrid(layout);
-    // The room depends on the rows just painted: a week holds more than a month, a six-week month less than five.
-    if (measureRoom()) paintGrid(layout);
-  }
+  $("calAgenda").hidden = (!list && !phoneMonthAgenda) || failed;
+  paintBoard(layout, list, failed);
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
   if (view.sheet?.dialog.open) {
@@ -565,7 +594,7 @@ function chooseDay(day, { entry = null, open = true } = {}) {
   const shown = day === UNDATED || inPeriod(day);
   if (open && !SHEET.matches) view.paneOpen = true;
   go({ ...view.state, day, anchor: shown ? view.state.anchor : day }, { push: !shown, entry: currentEntry });
-  if (open && SHEET.matches) showSheet({ day, entry: currentEntry && view.state.view === "list" ? entry : null, opener });
+  if (open && SHEET.matches) showSheet({ day, entry: currentEntry && (view.state.view === "list" || view.state.view === "month") ? entry : null, opener });
   else if (entry) $("calPaneHost").querySelector(`[data-entry="${CSS.escape(entry)}"] a`)?.focus();
   announceDay(day);
 }
@@ -626,7 +655,14 @@ function toggleFilter() {
 }
 
 const refit = () => {
-  if (!view.state || view.state.view === "list") return;
+  if (!view.state || view.state.view === "list" || $("calGrid").hidden) return;
+  if (view.state.view === "week") {
+    const focused = focusAddress(document.activeElement);
+    paintGrid(calendarLayout(view.state));
+    fitWeekCells();
+    if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
+    return;
+  }
   if (measureRoom()) render();
 };
 
@@ -714,7 +750,22 @@ function wire() {
   });
 }
 
-/** Whole chips a day holds under its date: at most three in a month, as many as fit in a week. */
+/** Folds any wrapped Week card that extends past its column bottom into the day's "+N more" count. */
+function fitWeekCells() {
+  if (PHONE.matches) return;
+  for (const button of $("calGrid").querySelectorAll(".cal-day-open")) {
+    const chips = [...button.querySelectorAll(".cal-chip")];
+    if (!chips.length) continue;
+    const limit = button.getBoundingClientRect().bottom - parseFloat(getComputedStyle(button).paddingBottom);
+    const keep = chips.filter(chip => chip.getBoundingClientRect().bottom <= limit + 0.5).length;
+    const hidden = chips.length - keep;
+    if (!hidden) continue;
+    for (const chip of chips.slice(keep)) chip.remove();
+    button.querySelector(".cal-day-head")?.append(el("span", { "class": "cal-more" }, String(hidden), el("span", { "class": "cal-more-word" }, " more")));
+  }
+}
+
+/** Whole chips a day holds under its date: at most three in a month. */
 function measureRoom() {
   const cell = $("calGrid").querySelector(".cal-day-open");
   if (!cell || PHONE.matches) return false;

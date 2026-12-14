@@ -1,3 +1,4 @@
+import { checkInAfter } from "../../shared/client-care.ts";
 import type { WorkflowPlan } from "./checklist.ts";
 import type { DateReview } from "./date-review.ts";
 import type { SettledStep } from "./step-evidence.ts";
@@ -30,7 +31,6 @@ export const forecastDateKinds = [...FOLLOWS.keys()];
 // Prospective Client has no to-dos; its typical stay leads the chain without a row.
 const BEFORE_RESEARCH = "before_research";
 const OFF_CHAIN = new Set(["move_in", "check_in_90_day"]);
-const CHECK_IN_DAYS = 90;
 const FINISHED = new Set(["complete", "received"]);
 const SHOWN_DATES = new Set(["proposed", "open", "cleared"]);
 
@@ -237,9 +237,7 @@ export function forecastChain(input: ForecastInput): ForecastChain {
 			else {
 				let end: string | null = null;
 				if (todo_key === "check_in_90_day" && moveIn && isRecorded(moveIn)) {
-					end =
-						moveIn.finished_on &&
-						forecastAfter(moveIn.finished_on, CHECK_IN_DAYS);
+					end = moveIn.finished_on && checkInAfter(moveIn.finished_on);
 				} else if (!OFF_CHAIN.has(todo_key) && cursor) {
 					const from =
 						step === work.step &&

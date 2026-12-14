@@ -25,6 +25,16 @@ const esc = (value: unknown) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
   );
 
+function shortlistHref(deal: string, search = "") {
+  const scope = new URLSearchParams({ deal, skill: "client_website" });
+  if (new URLSearchParams(search).get("mode") === "live") scope.set("mode", "live");
+  const prompt = new URLSearchParams({
+    question:
+      "Prepare a client-safe website shortlist and comparison for this deal. Use the shortlist property selection in the website revision tool.",
+  });
+  return `/doc-chats?${scope}#${prompt}`;
+}
+
 /**
  * The partners' view of the client's portal and site. Each opens in its own tab.
  * Under the access bar, one pane publishes the site and who sees what; the other holds the client's requests, tours and messages.
@@ -35,6 +45,7 @@ export function clientPortalHtml(view: ClientPortalView): string {
     websiteParitySection(view),
     sharingSection(view),
     slotHtml("dealPortalWebsiteSkill"),
+    `<div class="deal-client-portal-line"><a class="v2-btn v2-btn--secondary" href="${esc(shortlistHref(view.deal))}">Prepare shortlist</a></div>`,
   ];
   const client = [requestsSection(view), toursSection(view), messagesSection(view), slotHtml("deal-client-copy")];
   return `${portalAccessHtml(view)}<div class="deal-client-portal-pane">${publish.join("")}</div><div class="deal-client-portal-pane">${client.join("")}</div>`;
@@ -70,6 +81,15 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
       el("deal-client-portal-website-parity", { ...subject, "data-has-website": source ? "true" : "false" }),
       el("deal-client-portal-sharing", subject),
       slot("dealPortalWebsiteSkill"),
+      el(
+        "div",
+        { class: "deal-client-portal-line" },
+        el(
+          "a",
+          { class: "v2-btn v2-btn--secondary", href: shortlistHref(view.deal, document.location?.search) },
+          "Prepare shortlist",
+        ),
+      ),
     ),
     el(
       "div",

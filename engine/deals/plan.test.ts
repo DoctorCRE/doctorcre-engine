@@ -746,6 +746,36 @@ test("move-in has no day until one is recorded, and the 90-day check-in follows 
 	});
 });
 
+test("a March 1 closing with an April 1 recorded move-in expects the check-in June 30, and a target move-in sets no check-in", () => {
+	const closed = {
+		phase: "closed",
+		outcome: "won",
+		phase_spans: [{ phase: "closed", from_on: "2025-03-01", to_on: null }],
+	};
+	const recorded = planOf(
+		facts({ ...closed, checklist: checklist({ move_in: "2025-04-01" }) }),
+	);
+	assert.partialDeepStrictEqual(row(recorded, "check_in_90_day"), {
+		state: "expected",
+		expected_to_on: "2025-06-30",
+	});
+	const forecast = planOf(
+		facts({ ...closed, own_dates: { move_in: "2025-04-01" } }),
+	);
+	assert.equal(row(forecast, "check_in_90_day")?.state, "undated");
+	const governed = planOf(
+		facts({
+			...closed,
+			checklist: checklist({ move_in: "2025-04-01" }),
+			own_dates: { check_in_90_day: "2025-07-20" },
+		}),
+	);
+	assert.partialDeepStrictEqual(row(governed, "check_in_90_day"), {
+		state: "expected",
+		expected_to_on: "2025-07-20",
+	});
+});
+
 test("a finished 90-day check-in shows finished on its day", () => {
 	const plan = planOf(
 		facts({
