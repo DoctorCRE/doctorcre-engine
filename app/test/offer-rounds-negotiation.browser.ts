@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import type { Locator, Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import type { Locator, Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 
@@ -80,7 +80,7 @@ const watchFor33 = (grid: Locator) =>
           if (value.includes("33.33")) seen.push(value);
     }).observe(element, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
   });
-const seen33 = (page: Page) => page.evaluate(() => (window as unknown as { negotiationSeen: string[] }).negotiationSeen);
+const seen33 = (page: Page) => page.evaluate(() => Reflect.get(window, "negotiationSeen"));
 
 test("Negotiation grid separates outputs on desktop and phone", async (t) => {
   const artifact = await temporaryDirectory("negotiation-grid-", t);

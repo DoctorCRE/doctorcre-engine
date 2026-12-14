@@ -234,7 +234,8 @@ const modeledOn = (offer: NegotiationRound, rent: number) => ({
   escalation_pct: null,
 });
 const only = (rounds: readonly NegotiationRound[], modeledTerms: ReturnType<typeof modeledOn> | null = null) => {
-  const found = buildNegotiationGrid({ rounds, modeled: modeledTerms, propertyLabels: labels, today: TODAY }).properties[0];
+  const found = buildNegotiationGrid({ rounds, modeled: modeledTerms, propertyLabels: labels, today: TODAY })
+    .properties[0];
   if (!found) throw Error("Missing property");
   return found;
 };
@@ -258,7 +259,13 @@ test("free-text remarks inside known and unknown clauses stay out of the client 
     assert.match(text, /Relocation/);
     assert.match(text, /Exclusive use/);
   }
-  assert.match(buildCoachingNotes(buildNegotiationGrid({ rounds: [latestQuote, counter], modeled: null, propertyLabels: labels, today: TODAY }), PROP_A), /Partner coaching/);
+  assert.match(
+    buildCoachingNotes(
+      buildNegotiationGrid({ rounds: [latestQuote, counter], modeled: null, propertyLabels: labels, today: TODAY }),
+      PROP_A,
+    ),
+    /Partner coaching/,
+  );
 });
 
 test("a model from a superseded, withdrawn, rejected or agreed round never joins the grid or counter draft", () => {
@@ -269,12 +276,23 @@ test("a model from a superseded, withdrawn, rejected or agreed round never joins
     {
       modeledRent: /27\.25/,
       property: only(
-        [firstQuote, counter, { ...latestQuote, status: "withdrawn" }, round({ round: 4, from_role: "listing_agent", rent_per_sf_yr: 29 })],
+        [
+          firstQuote,
+          counter,
+          { ...latestQuote, status: "withdrawn" },
+          round({ round: 4, from_role: "listing_agent", rent_per_sf_yr: 29 }),
+        ],
         modeledOn(latestQuote, 27.25),
       ),
     },
-    { modeledRent: /27\.25/, property: only([firstQuote, counter, { ...latestQuote, status: "rejected" }], modeledOn(latestQuote, 27.25)) },
-    { modeledRent: /26\.50/, property: only([firstQuote, { ...counter, status: "accepted" }], modeledOn(counter, 26.5)) },
+    {
+      modeledRent: /27\.25/,
+      property: only([firstQuote, counter, { ...latestQuote, status: "rejected" }], modeledOn(latestQuote, 27.25)),
+    },
+    {
+      modeledRent: /26\.50/,
+      property: only([firstQuote, { ...counter, status: "accepted" }], modeledOn(counter, 26.5)),
+    },
     {
       modeledRent: /27\.25/,
       property: only(

@@ -162,13 +162,7 @@ export function NegotiationBrief({
 
       <div className="offer-handoff-actions">
         {OUTPUTS.map(({ key, label }) => (
-          <button
-            key={key}
-            className="btn"
-            type="button"
-            aria-pressed={output === key}
-            onClick={() => setOutput(key)}
-          >
+          <button key={key} className="btn" type="button" aria-pressed={output === key} onClick={() => setOutput(key)}>
             {label}
           </button>
         ))}
