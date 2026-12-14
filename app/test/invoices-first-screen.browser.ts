@@ -296,13 +296,19 @@ test("Invoice ledger aligns the square selected row and distinguishes cents", as
   const [columnBox, rowBox] = await Promise.all([head.boundingBox(), selected.boundingBox()]);
   assert.ok(columnBox && rowBox);
   assert.deepEqual([rowBox.x, rowBox.width], [columnBox.x, columnBox.width]);
-  assert.deepEqual(
-    await selected.evaluate((row) => {
-      const { borderRadius, boxShadow } = getComputedStyle(row);
-      return { borderRadius, boxShadow };
-    }),
-    { borderRadius: "0px", boxShadow: "none" },
-  );
+  assert.equal(await selected.evaluate((row) => getComputedStyle(row).borderRadius), "0px");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((name) => {
+      document.documentElement.dataset.theme = name;
+    }, theme);
+    await page.locator('[data-invoice]:not([aria-current="true"])').last().hover();
+    const [hovered, chosen] = await Promise.all([
+      page.locator("[data-invoice]:hover").evaluate((row) => getComputedStyle(row).backgroundColor),
+      selected.evaluate((row) => getComputedStyle(row).backgroundColor),
+    ]);
+    assert.notEqual(hovered, chosen, `${theme}: a hovered row never matches the selected row`);
+  }
+  await page.mouse.move(0, 0);
   assert.equal(await head.getByText("Age", { exact: true }).isVisible(), true);
   const cents = page.locator('[data-invoice]:not([aria-current="true"]) .row-cents').first();
   assert.match((await cents.textContent()) ?? "", /^\.\d\d$/);
@@ -414,6 +420,22 @@ test("Invoices filters with one owner click, a proportional aging strip, and the
     .locator(".invoice-age-bar")
     .evaluateAll((bars) => bars.map((bar) => getComputedStyle(bar, "::before").width));
   assert.ok(new Set(fills).size > 1, `bar fill widths follow the bucket totals: ${JSON.stringify(fills)}`);
+  const shares = await page.evaluate(() => {
+    const dollars = (node: Element | null) => Number(node?.textContent?.replace(/[^\d.]/g, ""));
+    const owed = dollars(document.querySelector("#invoiceOwed"));
+    return [...document.querySelectorAll("#invoiceAging button")].map((bucket) => {
+      const bar = bucket.querySelector(".invoice-age-bar");
+      if (!bar) throw new Error("aging bar missing");
+      const amount = dollars(bucket.querySelector("strong"));
+      return {
+        expected: amount > 0 ? Math.max(4, (amount * 100) / owed) : 0,
+        actual: (parseFloat(getComputedStyle(bar, "::before").width) * 100) / bar.getBoundingClientRect().width,
+      };
+    });
+  });
+  for (const { expected, actual } of shares) {
+    assert.ok(Math.abs(expected - actual) < 0.5, `each bar is its share of everything owed: ${JSON.stringify(shares)}`);
+  }
 });
 
 test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens a bottom sheet", async (t) => {
@@ -441,6 +463,17 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   }));
   assert.equal(order.height, order.line, "the order note takes one line on a phone");
   assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
+  await page.locator('#invoiceTabs [data-status="unpaid"]').click();
+  const clearBox = await page.getByRole("button", { name: "Clear", exact: true }).boundingBox();
+  assert.ok(
+    clearBox &&
+      clearBox.width >= 44 &&
+      clearBox.height >= 44 &&
+      Math.abs(clearBox.y + clearBox.height / 2 - (owner.y + owner.height / 2)) <= 2,
+    `Clear shares the owner line: ${JSON.stringify(clearBox)}`,
+  );
+  assert.equal((await measure(page)).firstRow.top, layout.firstRow.top, "a status filter leaves the ledger in place");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
   assert.ok(layout.segments.every(({ box }) => box.height >= 44));
@@ -508,7 +541,8 @@ test("Invoices separates Local and National accounts beside the title, as on Dea
   }
   // Status and scope read as one kind of control: the chosen segment lifts the same way in both.
   assert.equal(sizing[1]?.selectedFill, sizing[0]?.selectedFill);
-  assert.equal(sizing[1]?.selectedShadow, "none");
+  assert.equal(sizing[1]?.selectedShadow, sizing[0]?.selectedShadow);
+  assert.notEqual(sizing[1]?.selectedShadow, "none", "the chosen status keeps a crisp edge");
   const names = () =>
     rows.evaluateAll((nodes) => nodes.map((node) => node.querySelector(".v2-row-title")?.textContent));
   const localNames = await names();

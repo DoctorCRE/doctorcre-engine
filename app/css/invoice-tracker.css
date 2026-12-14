@@ -122,7 +122,7 @@
 .invoice-overdue { color: var(--danger-ink); font-weight: var(--font-weight-strong); }
 .invoice-summary[data-loading] { visibility: hidden; }
 
-/* Four equal buttons; each fill is its bucket's share of the largest bucket, on a full-width track. */
+/* Four equal buttons; each fill is its bucket's share of everything owed, on a full-width track. */
 .invoice-aging { display: flex; gap: var(--space-3); min-inline-size: 0; min-block-size: 56px; }
 .invoice-age.v2-btn {
   display: grid;
@@ -135,14 +135,14 @@
   min-inline-size: 84px;
   min-block-size: 56px;
   padding: var(--space-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--card-edge);
   border-radius: var(--radius-3);
   background-color: var(--bg-raised);
   text-align: start;
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-.invoice-age.v2-btn:is(:hover, [data-preview-state="hover"]) { border-color: var(--line-2); }
+.invoice-age.v2-btn:is(:hover, [data-preview-state="hover"]) { border-color: color-mix(in srgb, var(--ring) 45%, var(--card-edge)); }
 .invoice-age.v2-btn[aria-pressed="true"] { border-color: var(--fg-2); background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--fg-2); }
 .invoice-age-bar {
   grid-row: 1;
@@ -189,8 +189,7 @@
 /* Status reads as the same segmented control as Local and National: one frame, the chosen segment lifted inside it. */
 .invoice-tabs { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 .invoice-tabs > .v2-tab { border-radius: var(--radius-1); color: var(--fg-2); }
-.invoice-tabs > .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); box-shadow: none; color: var(--fg-1); }
-[data-color-assist="on"] .invoice-tabs > .v2-tab[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--ring); }
+.invoice-tabs > .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 @media (min-width: 761px) and (pointer: fine) {
   .invoice-scope .v2-tab { min-block-size: 24px; line-height: var(--leading-body); border-radius: var(--radius-1); }
   .invoice-scope .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
@@ -247,7 +246,7 @@
 }
 .invoice-column-head > :nth-last-child(-n+2), .row-age, .row-money { text-align: end; }
 .invoice-sorted { color: var(--fg-2); }
-.invoice-sorted::after { content: "↓" / ""; margin-inline-start: 2px; }
+.invoice-sorted::after { content: "↓" / ""; margin-inline-start: var(--space-1); }
 .invoice-row.v2-row {
   position: relative;
   grid-template-rows: auto auto;
@@ -257,7 +256,12 @@
   text-align: start;
   border-radius: 0;
 }
-.invoice-row.v2-row.is-selected { box-shadow: none; }
+.invoice-row.v2-row:is(:hover, [data-preview-state="hover"]):not(.is-selected, :active) { background-color: var(--card-hover); }
+/* The open invoice keeps an accent wash, so a hovered neighbour never reads as the selection. */
+.invoice-row.v2-row.is-selected {
+  background-color: color-mix(in srgb, var(--accent) 9%, var(--bg-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
 [data-color-assist="on"] .invoice-row.v2-row.is-selected { box-shadow: inset 0 0 0 1px var(--ring); }
 .invoice-row + .invoice-row::before {
   content: "";
@@ -372,7 +376,7 @@
 /* Secondary actions take the same quiet edge as Home's action bar. */
 :is(#invoiceDetail .v2-pane-actions, #invoiceAskDoc) .v2-btn--secondary { border: 1px solid var(--line-2); }
 :root[data-theme="light"] #invoiceAskDoc .v2-field:not(:hover, :focus-visible) { border-color: color-mix(in srgb, var(--ring) 68%, var(--line-2)); }
-@keyframes invoice-pane-in { from { opacity: .6; transform: translateY(2px); } }
+@keyframes invoice-pane-in { from { opacity: .72; transform: translateY(3px); } }
 #invoiceDetail .v2-pane-body[data-entering] > * { animation: invoice-pane-in 100ms var(--ease-out); }
 @media (prefers-reduced-motion: reduce) { #invoiceDetail .v2-pane-body[data-entering] > * { animation: none; } }
 :root[data-motion="reduced"] #invoiceDetail .v2-pane-body[data-entering] > * { animation: none; }
@@ -450,20 +454,22 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   /* Owner and count on the first line; full-width search and Filter on the second. */
   .invoices-page #appToolsSlot > .invoice-controls {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: var(--space-2);
     padding-block: 0;
   }
+  /* Clear joins the owner line beside the count, so a filter never pushes the ledger down. */
   #invoiceOwner { grid-row: 1; grid-column: 1; justify-self: start; flex-wrap: nowrap; }
-  #invoiceCount { grid-row: 1; grid-column: 2; margin-inline-end: 0; }
-  .invoice-search { grid-row: 2; grid-column: 1; }
-  #invoiceFilter { grid-row: 2; grid-column: 2; }
-  #clearInvoiceFilters { grid-row: 3; grid-column: 2; }
+  #invoiceCount { grid-row: 1; grid-column: 2 / -1; justify-self: end; margin-inline-end: 0; }
+  .invoices-page .invoice-controls:has(> #clearInvoiceFilters:not([hidden])) > #invoiceCount { grid-column: 2; }
+  #clearInvoiceFilters { grid-row: 1; grid-column: 3; }
+  .invoice-search { grid-row: 2; grid-column: 1 / 3; }
+  #invoiceFilter { grid-row: 2; grid-column: 3; }
   #appToolsSlot #invoiceFiltered:empty { display: none; }
   #appToolsSlot #invoiceFiltered:not(:empty) {
     grid-row: 3;
-    grid-column: 1;
+    grid-column: 1 / -1;
   }
   /* Outranks the tools slot's 10rem field cap, so search fills its track up to Filter. */
   #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; min-block-size: 44px; }
@@ -476,7 +482,7 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   #invoiceOrder { margin: var(--space-2) var(--space-4); }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }
   .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: var(--space-2) var(--space-4); }
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: var(--space-1) var(--space-4) var(--space-2); }
   #invoiceTotals { grid-template-columns: minmax(0, max-content) minmax(min-content, 1fr); align-items: baseline; column-gap: var(--space-2); }
   #invoiceOwedLabel { grid-column: 1 / -1; }
   #invoiceOwed { line-height: 1; }
@@ -485,6 +491,8 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   /* One line holds the range and its amount; the button's name still carries the count. */
   .invoice-age-count { display: none; }
   .invoice-age-bar { flex: 0 0 100%; }
-  .invoice-age strong { min-inline-size: 0; margin-inline-start: auto; }
+  /* The amount leads each card; its range steps back. */
+  .invoice-age-label { color: var(--fg-3); }
+  .invoice-age strong { min-inline-size: 0; margin-inline-start: auto; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
   #invoiceDetail :is(.v2-pane-band, .v2-pane-actions) .v2-btn { min-block-size: 44px; }
 }

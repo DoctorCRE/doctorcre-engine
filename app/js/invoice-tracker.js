@@ -16,6 +16,8 @@ const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
 const ageText = row => row.age === null ? '—' : row.status === 'paid' ? `Paid in ${row.age} days` : `${row.age} days open`;
+// A unit-free share of the whole; a 4% sliver keeps a small but real part visible beside a large one.
+const barPercent = (part, whole) => whole > 0 && part > 0 ? Math.max(4, part * 100 / whole) : 0;
 const dayCount = days => `${days} ${days === 1 ? 'day' : 'days'}`;
 const isEarlierVersion = (version, current) => current != null && (version === null || version < current);
 const paymentRefusals = new Map([
@@ -192,7 +194,6 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('invoiceUnpaid').replaceChildren(`${totals.unpaid} unpaid`,
       ...(overdue ? [' · ', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`)] : []),
       missingAmounts(totals.unknown));
-    const largest = Math.max(0, ...totals.buckets.map(bucket => bucket.amount));
     paint($('invoiceAging'), ...totals.buckets.map(({ label, index, count, unknown, amount }) => {
       const owed = count === 0 || count > unknown ? invoiceMoney(amount) : '—';
       const segment = element('button', {
@@ -203,7 +204,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       element('span', { class: 'invoice-age-label' }, label),
       element('span', { class: 'invoice-age-count', 'aria-hidden': 'true' }, count),
       element('strong', {}, ...money(owed)));
-      const share = largest ? Math.max(0, amount) * 100 / largest : 0;
+      const share = barPercent(amount, totals.owed);
       segment.style.setProperty('--bucket-color', `var(--age-${index})`);
       segment.style.setProperty('--bucket-share', `${share}%`);
       return segment;
