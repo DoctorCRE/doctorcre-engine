@@ -668,6 +668,7 @@ export async function leadsHeldByPartner(
 					or e.candidate_id in (select id from candidate where promoted_party_id = l.id)
 					or e.recipient_email in (select address::text from party_email where party_id = l.id))
 		)
+		limit 50
 	`.execute(tx);
 	return rows.map(({ id }) => id);
 }
