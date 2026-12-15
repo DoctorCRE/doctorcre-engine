@@ -1506,6 +1506,7 @@ async function runCodexChat(
 				let threadId: string | undefined;
 				let turnId: string | undefined;
 				let prior: Counts | undefined;
+				let inferredUsage: Counts | undefined;
 				let text: string | undefined;
 				let partial = "";
 				let partialItem: unknown;
@@ -1588,6 +1589,12 @@ async function runCodexChat(
 					if (event.method === "turn/completed") {
 						const turn = fields.safeParse(notice.turn).data;
 						if (turn?.id !== turnId) return;
+						// A plan limit can replay the previous response's usage under this turn ID.
+						if (
+							inferredUsage &&
+							(turn.status === "completed" || text || partial)
+						)
+							observation.usage = inferredUsage;
 						const sessionFields = !ephemeral && { nativeSessionId: threadId };
 						const answer =
 							turn.status === "completed" && text !== undefined
@@ -1610,8 +1617,10 @@ async function runCodexChat(
 						if (!snapshot?.total) return;
 						const total = codexCounts(snapshot.total);
 						// Resumed and forked threads include older turns in the cumulative total.
-						if (reuse) prior ??= combine(total, codexCounts(snapshot.last), -1);
-						observation.usage = prior ? combine(total, prior, -1) : total;
+						if (reuse) {
+							prior ??= combine(total, codexCounts(snapshot.last), -1);
+							inferredUsage = combine(total, prior, -1);
+						} else observation.usage = total;
 					}
 					if (event.method === "item/completed") {
 						const item = codexChatMessage.safeParse(notice.item).data;
