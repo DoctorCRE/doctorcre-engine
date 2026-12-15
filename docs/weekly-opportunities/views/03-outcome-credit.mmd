@@ -1,0 +1,19 @@
+%%{init: {"flowchart":{"htmlLabels":false}}}%%
+flowchart TD
+    accTitle: Which results earn credit
+    A["Response or reviewed conversation"]
+    B["Signed representation and deal result"]
+    C["Received payments count by receipt date"]
+    D{"What does the dated evidence support?"}
+    E["One connected trail<br/>Show supported timing, offer, channel and introducer"]
+    F["Missing or competing origins<br/>Count the result under Unknown"]
+    A --> B --> C
+    A --> D
+    B --> D
+    C --> D
+    D --> E
+    D --> F
+    class A,B,C step
+    class D,E,F item
+    classDef step fill:#fdf0e6,stroke:#a64c17,color:#27231f
+    classDef item fill:#f1f5f8,stroke:#687785,color:#202831

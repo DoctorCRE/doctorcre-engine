@@ -1,0 +1,19 @@
+stateDiagram-v2
+    accTitle: When one reminder returns
+    direction TB
+    state "Doc proposes the action and date" as Proposed
+    state "Confirmed and waiting" as Waiting
+    state "One follow-up on Home" as Visible
+    state "Snoozed" as Snoozed
+    state "Done" as Done
+    [*] --> Proposed
+    Proposed --> Waiting: Partner confirms
+    Waiting --> Visible: Date arrives or relevant new evidence explains why now
+    Visible --> Visible: Same evidence returns, keep one action
+    Visible --> Snoozed: Partner chooses a time
+    Snoozed --> Waiting: Recheck when snooze ends
+    Visible --> Done: Partner marks done
+    note right of Visible
+        Held practice
+        Internal research only
+    end note

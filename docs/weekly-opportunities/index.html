@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Weekly opportunities</title>
+<script>
+	const themeQuery = new URLSearchParams(location.search).get("theme");
+	document.documentElement.dataset.theme = ["dark", "light"].includes(themeQuery)
+		? themeQuery
+		: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+</script>
+<style>
+	/* App surfaces, text, states, touch targets and type from app/css/tokens.css. */
+	:root {
+		color-scheme: dark;
+		--bg-app: #0e1013; --bg-sheet: #14171b; --bg-raised: #1a1e23; --bg-overlay: #1f242a;
+		--fg-1: #e6e8eb; --fg-2: #aab1bb; --fg-3: #868e99;
+		--line-1: rgba(255,255,255,.065); --line-2: rgba(255,255,255,.11); --ring: #747c88;
+		--fill: rgba(255,255,255,.06); --hover: rgba(255,255,255,.05); --selected: rgba(255,255,255,.08);
+		--accent: #f57f29; --accent-ink: #f8a267; --on-accent: #1b1006; --focus: #f57f29;
+		--ok: #6cc497; --ok-ink: #8fd6b0; --warn: #dcae55; --warn-ink: #e8c47e;
+		--info: #7ab4dc; --info-ink: #9cc8e6; --hold: #a99bd6; --hold-ink: #c3b9e6;
+		--map-water: #142a3d; --map-land: #353e4e; --map-context: #232831;
+		--radius-2: 6px; --radius-3: 10px; --radius-4: 16px; --touch: 44px;
+		--font-text: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+		--shadow: 0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35);
+	}
+	:root[data-theme="light"] {
+		color-scheme: light;
+		--bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff;
+		--fg-1: #1b1e23; --fg-2: #4a5059; --fg-3: #636a73;
+		--line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #828891;
+		--fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.05); --selected: rgba(16,20,28,.05);
+		--accent: #c2550a; --accent-ink: #9a440a; --on-accent: #fff; --focus: #b4520c;
+		--ok: #2f7a4f; --ok-ink: #245f3c; --warn: #946100; --warn-ink: #734b00;
+		--info: #2a6a99; --info-ink: #22587f; --hold: #6151a3; --hold-ink: #4f4189;
+		--map-water: #b7cfe0; --map-land: #f8f6f2; --map-context: #e2dfd9;
+		--shadow: 0 12px 32px rgba(16,20,28,.14), 0 2px 6px rgba(16,20,28,.08);
+	}
+	* { box-sizing: border-box; }
+	[hidden] { display: none !important; }
+	html { background: var(--bg-app); }
+	body { margin: 0; background: var(--bg-app); color: var(--fg-1); font: 15px/1.5 var(--font-text); font-variant-numeric: tabular-nums; }
+	main { max-width: 1440px; margin: auto; }
+	h1,h2,h3,h4,p,dl,dd { margin: 0; }
+	h1 { font-size: clamp(23px,4vw,33px); font-weight: 650; line-height: 1.12; letter-spacing: -.035em; }
+	h2 { font-size: 22px; font-weight: 650; line-height: 1.2; letter-spacing: -.025em; }
+	h3 { font-size: 17px; font-weight: 650; line-height: 1.3; letter-spacing: -.015em; }
+	h4 { font-size: 14px; font-weight: 650; }
+	small,.muted { color: var(--fg-2); }
+	small { display: block; font-size: 13px; }
+	a { color: var(--accent-ink); text-underline-offset: 3px; }
+	button,select,textarea { font: inherit; color: inherit; }
+	button,select { min-height: var(--touch); border: 1px solid var(--line-2); border-radius: var(--radius-2); background: var(--bg-raised); padding: 8px 12px; cursor: pointer; }
+	button:hover,select:hover { background: var(--fill); }
+	button[aria-pressed="true"] { background: var(--selected); border-color: var(--ring); }
+	button.primary { border-color: transparent; color: var(--on-accent); background: var(--accent); font-weight: 650; }
+	:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+	button.quiet { border-color: transparent; background: transparent; }
+	button.quiet:hover { background: var(--hover); }
+	button.text-button { display: inline-flex; align-items: center; padding-inline: 0; border: 0; color: var(--accent-ink); background: transparent; text-align: left; }
+	.control-bar,.actions,.badges,.subnav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+	.control-bar { justify-content: space-between; padding: 10px 0 12px; }
+	.control-bar > .actions { gap: 5px; }
+	.control-bar button { white-space: nowrap; }
+	.prototype { container-type: inline-size; margin: auto; }
+	.prototype.phone { max-width: 390px; }
+	.app { background: var(--bg-app); border: 1px solid var(--line-2); border-radius: var(--radius-4); overflow: clip; box-shadow: var(--shadow); }
+	.shell { display: grid; grid-template-columns: 62px minmax(0,1fr); }
+	.rail { background: var(--bg-app); padding: 14px 8px; display: flex; flex-direction: column; gap: 8px; align-items: stretch; border-right: 1px solid var(--line-1); }
+	.brand { min-height: 40px; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 750; gap: 10px; letter-spacing: -.03em; }
+	.mark { display: grid; place-items: center; width: 29px; height: 29px; flex: 0 0 auto; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 12px; letter-spacing: -.05em; }
+	.rail button { display: flex; align-items: center; gap: 9px; justify-content: center; padding-inline: 7px; }
+	.rail button[aria-current="page"] { background: var(--selected); color: var(--accent-ink); }
+	.rail svg,.arrow { width: 18px; height: 18px; flex: 0 0 auto; }
+	.rail .label,.brand-name { display: none; }
+	.stage { background: var(--bg-sheet); min-width: 0; }
+	.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 13px 20px; border-bottom: 1px solid var(--line-2); }
+	.bar strong { font-size: 18px; }
+	.day-ribbon { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 20px; border-bottom: 1px solid var(--line-2); background: var(--bg-sheet); }
+	.day-ribbon strong { font-size: 13px; }
+	.account { white-space: nowrap; display: flex; align-items: center; gap: 7px; color: var(--fg-2); font-size: 13px; }
+	.avatar { background: var(--fill); border: 1px solid var(--line-2); border-radius: 50%; display: inline-grid; place-items: center; width: 27px; height: 27px; font-weight: 650; }
+	.desk { display: grid; grid-template-columns: minmax(177px, 30%) minmax(0,1fr); }
+	.inbox { min-width: 0; padding: 18px 12px; border-right: 1px solid var(--line-2); }
+	.inbox h2 { font-size: 18px; margin: 0 4px 9px; }
+	.inbox h3 { font-size: 13px; color: var(--fg-2); margin: 16px 5px 5px; }
+	.inbox .subnav { gap: 1px; }
+	.inbox .subnav button { padding-inline: 6px; font-size: 13px; }
+	.move { width: 100%; min-height: 64px; display: grid; grid-template-columns: 8px minmax(0,1fr); gap: 9px; text-align: left; align-items: start; margin-bottom: 6px; }
+	.move[aria-current="true"] { background: var(--selected); border-color: var(--ring); }
+	.dot { width: 7px; height: 7px; margin-top: 8px; border-radius: 50%; background: var(--accent); }
+	.dot.info { background: var(--info); }
+	.move small { margin-top: 2px; }
+	#checkpoint { color: var(--info-ink); }
+	.pane { min-width: 0; padding: clamp(12px,2.25cqw,32px); }
+	.pane-head { display: flex; justify-content: space-between; gap: 10px; align-items: start; margin-bottom: 18px; }
+	.pane-head p { margin-top: 5px; }
+	.sheet-back { display: none; margin: -5px 0 8px; }
+	.list-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 7px; }
+	.list-head small { text-align: right; }
+	.list { background: var(--bg-raised); border: 1px solid var(--line-2); border-radius: var(--radius-3); overflow: clip; }
+	.practice { width: 100%; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: center; padding: 12px 13px; text-align: left; border: 0; border-radius: 0; }
+	.practice + .practice { border-top: 1px solid var(--line-2); }
+	.practice strong { font-weight: 650; }
+	.practice .badges { margin-top: 6px; }
+	.practice .reason { color: var(--fg-2); margin-top: 4px; text-wrap: pretty; }
+	.tag { display: inline-flex; align-items: center; background: var(--fill); border-radius: 5px; color: var(--fg-2); padding: 3px 7px; font-size: 12px; font-weight: 600; line-height: 1.25; }
+	.tag.ok,.notice.ok { color: var(--ok-ink); background: color-mix(in srgb,var(--ok) 14%,transparent); }
+	.tag.info,.notice.info { color: var(--info-ink); background: color-mix(in srgb,var(--info) 14%,transparent); }
+	.tag.warn,.notice.warn { color: var(--warn-ink); background: color-mix(in srgb,var(--warn) 14%,transparent); }
+	.tag.hold,.notice.hold { color: var(--hold-ink); background: color-mix(in srgb,var(--hold) 14%,transparent); }
+	.arrow { color: var(--fg-3); font-size: 19px; text-align: center; }
+	.detail-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 12px; }
+	.detail-grid > * { min-width: 0; }
+	.box { padding: 13px 14px; border: 1px solid var(--line-2); border-radius: var(--radius-3); background: var(--bg-raised); }
+	.box p { margin-top: 4px; }
+	.box .actions { margin-top: 10px; }
+	.block { margin-top: 15px; }
+	.notice { padding: 10px 12px; border-radius: var(--radius-2); background: var(--fill); margin-bottom: 12px; }
+	.notice p { margin-top: 3px; }
+	.pairs { display: grid; grid-template-columns: minmax(80px,auto) minmax(0,1fr); gap: 8px 14px; margin-top: 9px; }
+	.pairs dt { color: var(--fg-2); }
+	.evidence { margin: 8px 0 0; padding: 0; list-style: none; }
+	.evidence li { padding: 9px 0; border-top: 1px solid var(--line-2); }
+	.evidence details summary { cursor: pointer; min-height: 32px; }
+	.offer-pick { display: grid; gap: 5px; margin-top: 12px; }
+	.offer-pick select,textarea { width: 100%; max-width: 100%; }
+	textarea { display: block; min-height: 126px; resize: vertical; border: 1px solid var(--line-2); padding: 9px; border-radius: 6px; background: var(--bg-sheet); }
+	label small { margin-bottom: 4px; }
+	.metric-row { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+	.metric { background: var(--bg-raised); border: 1px solid var(--line-2); border-radius: 8px; padding: 10px; }
+	.metric strong { display: block; font-size: clamp(19px,3cqw,29px); font-weight: 650; letter-spacing: -.04em; }
+	.metric:last-child strong { color: var(--ok-ink); }
+	.outcome { border-top: 1px solid var(--line-2); padding: 9px 0; }
+	.outcome:first-of-type { margin-top: 8px; }
+	.map { position: relative; background: var(--map-water); border: 1px solid var(--line-2); border-radius: 10px; margin-top: 12px; overflow: clip; min-height: 198px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); align-items: center; padding: 25px 8px; gap: 6px; isolation: isolate; }
+	.map::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--map-land); clip-path: polygon(0 0,100% 0,100% 78%,91% 74%,83% 68%,72% 74%,60% 54%,49% 65%,39% 58%,35% 74%,23% 70%,18% 58%,7% 65%,0 53%); }
+	.map button { justify-self: center; padding: 6px 8px; font-size: 13px; box-shadow: 0 1px 3px var(--line-2); }
+	.map button:nth-child(2) { transform: translateY(-25px); }
+	.map button:nth-child(3) { transform: translateY(14px); }
+	.map small { position: absolute; bottom: 6px; right: 9px; }
+	.mobile-nav { display: none; }
+	.status:not(:empty) { padding: 8px 12px; margin-top: 10px; color: var(--ok-ink); background: color-mix(in srgb,var(--ok) 14%,transparent); border-radius: 6px; }
+	.under { padding: 12px 0; }
+	.under > details { padding: 0 12px; background: var(--bg-sheet); border: 1px solid var(--line-2); border-radius: 9px; margin-bottom: 6px; }
+	.under summary { min-height: var(--touch); padding: 10px 0; font-weight: 650; cursor: pointer; }
+	.diagrams { display: grid; gap: 8px; padding-bottom: 12px; }
+	.diagram { min-width: 0; background: var(--bg-app); border: 1px solid var(--line-2); border-radius: 9px; padding: 8px; }
+	.diagram figure { margin: 0; }
+	.diagram-view { overflow: auto; margin: 6px 0; }
+	.diagram img { display: block; max-height: 550px; max-width: 100%; width: auto; height: auto; margin: auto; background: #fcfcfd; border-radius: 6px; }
+	.diagram.zoom img { min-width: 780px; max-height: none; }
+	.summary-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 8px; padding-bottom: 10px; }
+	.desk.outside-home { display: block; }
+	.workbench { min-width: 0; }
+	[data-theme="dark"] .diagram img { filter: invert(.88) hue-rotate(170deg); }
+	.drawing-notes { margin: 0 0 12px; padding-left: 18px; color: var(--fg-2); }
+	.drawing-notes li { margin-block: 5px; }
+	@container (min-width: 1120px) {
+		.shell { grid-template-columns: 148px minmax(0,1fr); }
+		.rail { padding-inline: 10px; }
+		.rail button,.brand { justify-content: start; }
+		.rail .label,.brand-name { display: inline; }
+		.pane { padding-inline: 28px; }
+		.practice .badges { margin: 0; }
+		.practice .record { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 2px 10px; align-items: center; }
+		.practice .reason { grid-column: 1/-1; margin-top: 1px; }
+		.metric-row { grid-template-columns: repeat(6,minmax(0,1fr)); }
+		.desk:not(.outside-home) { grid-template-columns: minmax(268px, 29%) minmax(0,1fr); }
+		.desk:not(.outside-home) > .pane,
+		.desk:not(.outside-home) > .inbox { max-height: clamp(430px,65vh,730px); overflow: auto; }
+		.box { padding-block: 11px; }
+		.practice { padding-block: 8px; }
+	}
+	@container (max-width: 620px) {
+		.shell,.desk { display: block; }
+		.rail { display: none; }
+		.bar,.day-ribbon { padding-inline: 12px; }
+		.inbox { border: 0; }
+		.desk.open .inbox,.desk:not(.open) .pane { display: none; }
+		.desk .pane { border: 1px solid var(--line-2); border-bottom: none; background: var(--bg-overlay); border-radius: 16px 16px 0 0; }
+		.sheet-back { display: block; }
+		.desk.outside-home .pane { border: 0; border-radius: 0; }
+		.mobile-nav { display: flex; justify-content: space-around; border-top: 1px solid var(--line-2); background: var(--bg-app); padding: 3px; }
+		.mobile-nav button[aria-current="page"] { color: var(--accent-ink); }
+		.detail-grid { grid-template-columns: 1fr; }
+		.pane-head { flex-wrap: wrap; }
+		.list-head small { text-align: left; }
+	}
+	@media (max-width: 450px) {
+		.control-bar { align-items: flex-start; gap: 6px; }
+		.control-bar .actions { width: 100%; }
+		.control-bar button { flex: 1; padding-inline: 6px; font-size: 13px; }
+	}
+</style>
+</head>
+<body>
+<main>
+	<header class="control-bar">
+		<small>Interactive drawing · Synthetic practice records</small>
+		<section class="actions" aria-label="Preview settings">
+			<button type="button" id="size" aria-pressed="false">Phone layout</button>
+			<button type="button" id="theme" aria-label="Switch color theme">Dark theme</button>
+			<button type="button" id="person">View as Blake</button>
+		</section>
+	</header>
+	<div class="prototype" id="prototype">
+		<section class="app" aria-label="DoctorCRE App preview">
+			<div class="shell">
+				<nav class="rail" aria-label="App">
+					<div class="brand"><span class="mark" aria-hidden="true">DC</span><span class="brand-name">DoctorCRE</span></div>
+					<button type="button" class="quiet" data-view="home" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 11 9-8 9 8v9h-6v-6H9v6H3z"/></svg><span class="label">Home</span></button>
+					<button type="button" class="quiet" data-view="lead" aria-label="Leads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2M3 3h18v18"/></svg><span class="label">Leads</span></button>
+					<button type="button" class="quiet" data-view="network" aria-label="Relationships"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 8-4 7m8-7 4 7M8 18h8"/></svg><span class="label">Relationships</span></button>
+				</nav>
+				<div class="stage">
+					<header class="bar"><strong id="screen">Home</strong><span class="account"><span class="avatar" id="initial">A</span><span id="account">Avery</span></span></header>
+					<div class="day-ribbon" id="ribbon"><strong>Tue, Dec 15</strong><small>Central time</small></div>
+					<div class="desk open" id="desk">
+						<aside class="inbox" id="moves" aria-label="Your Moves">
+							<h2>Your Moves</h2>
+							<nav class="subnav" aria-label="Move filters">
+								<button type="button" class="quiet" data-filter="all" aria-pressed="true">All</button><button type="button" class="quiet" data-filter="email" aria-pressed="false">Email</button><button type="button" class="quiet" data-filter="tasks" aria-pressed="false">Tasks</button><button type="button" class="quiet" data-filter="leads" aria-pressed="false">Leads</button>
+							</nav>
+							<h3>Today</h3>
+							<button type="button" class="move" id="week-move" data-view="home" aria-current="true"><span class="dot"></span><span><strong>Weekly opportunities</strong><small id="move-week">Week of Dec 14</small></span></button>
+							<button type="button" class="move" id="early-move" data-view="reminder"><span class="dot info"></span><span><strong>Follow up · Harbor Light</strong><small id="checkpoint"><span data-checkpoint="S02">Surfaced early: Navarre location added Dec 9</span></small></span></button>
+							<button type="button" class="move" id="held-move" data-view="reminder" hidden><span class="dot info"></span><span><strong>Follow up · Bayou Family Eye Care</strong><small>Due today · Research only</small></span></button>
+							<p class="box muted" id="no-drafts" hidden></p>
+						</aside>
+						<section class="pane" aria-label="Selected work">
+							<button type="button" class="quiet sheet-back" id="back">‹ Your Moves</button>
+							<div id="view"></div>
+							<p class="status" id="status" role="status"></p>
+						</section>
+					</div>
+				</div>
+			</div>
+			<nav class="mobile-nav" aria-label="App on phone">
+				<button type="button" class="quiet" data-view="home">Home</button>
+				<button type="button" class="quiet" data-view="lead">Leads</button>
+				<button type="button" class="quiet" data-view="network">Relationships</button>
+			</nav>
+		</section>
+	</div>
+	<section class="under" aria-label="How the proposal works">
+		<details>
+			<summary>Workflow diagrams</summary>
+			<div class="diagrams">
+				<article class="diagram"><h3>From weekly evidence to action</h3><div class="summary-cards"><article class="box"><h4>What happens</h4><p>Home orders practices by timing confidence.</p></article><article class="box"><h4>Why it matters</h4><p>A partner can see the useful next step alongside the evidence.</p></article><article class="box"><h4>How edge cases are protected</h4><p>A nearby permit belongs to market context. A held practice offers research.</p></article></div><div class="actions"><button type="button" data-action="zoom" aria-pressed="false">Enlarge</button><button type="button" data-action="fit" data-zoom="fit">Fit</button></div><div class="diagram-view"><img src="views/01-overview.svg" alt="Rank timing independently, then open practice evidence, a confirmed follow-up, an offer or territory coverage from Home."></div></article>
+				<article class="diagram"><h3>When one reminder returns</h3><div class="summary-cards"><article class="box"><h4>What happens</h4><p>A partner confirms a date. Related new evidence can bring that reminder back.</p></article><article class="box"><h4>Why it matters</h4><p>The December announcement gives a reason to revisit the March conversation.</p></article><article class="box"><h4>How edge cases are protected</h4><p>A repeat import keeps one action. Snooze still holds the reminder.</p></article></div><div class="actions"><button type="button" data-action="zoom" aria-pressed="false">Enlarge</button><button type="button" data-action="fit" data-zoom="fit">Fit</button></div><div class="diagram-view"><img src="views/02-reminder-statechart.svg" alt="A partner confirms a proposed reminder. It returns when due or after related evidence, respects snooze, and remains one action on repeated evidence."></div></article>
+				<article class="diagram"><h3>Which results earn credit</h3><div class="summary-cards"><article class="box"><h4>What happens</h4><p>Compare dated responses, signed representation and money received.</p></article><article class="box"><h4>Why it matters</h4><p>The $18,400 receipt can be traced to the documented introduction and follow-up.</p></article><article class="box"><h4>How edge cases are protected</h4><p>Competing origins stay visible. An unpaid invoice contributes no collection.</p></article></div><div class="actions"><button type="button" data-action="zoom" aria-pressed="false">Enlarge</button><button type="button" data-action="fit" data-zoom="fit">Fit</button></div><div class="diagram-view"><img src="views/03-outcome-credit.svg" alt="Identify each response, signed agreement and payment, then record a single supported trail or put credit under Unknown."></div></article>
+			</div>
+		</details>
+		<details>
+			<summary>Choices for approval</summary>
+			<ul class="drawing-notes">
+				<li>Give the review one Home move for the week and keep it open for new evidence.</li>
+				<li>Review eight internal deliverables without changing the public offers.</li>
+				<li>Bring a confirmed reminder back for related new evidence. Keep snooze and contact restrictions in effect.</li>
+				<li>Record what was delivered and what led to a qualified conversation. Leave disputed credit visible, and keep lessons in Knowledge review.</li>
+				<li>Count distinct recorded practices by market and specialty, with links to gaps.</li>
+			</ul>
+		</details>
+	</section>
+</main>
+<script>
+	const practices = [
+		{ name: "Harbor Light Pediatric Dentistry", place: "Gulf Breeze · Pediatric dentistry", timing: "Confirmed timing", contact: "Reachable", tone: "info", reach: "ok", why: "Lease ends next fall · Navarre location added Dec 9" },
+		{ name: "Bayou Family Eye Care", place: "Crestview · Optometry", timing: "Possible timing", contact: "Do not contact", tone: "warn", reach: "hold", why: "Medicare enrollment observed Dec 3 · Timing needs research" },
+		{ name: "Coastal Kids Dental", place: "Pace · Dentistry", timing: "Timing unknown", contact: "Reachable", tone: "", reach: "ok", why: "Reply recorded Dec 14 · Decision window unknown" },
+		{ name: "Emerald Coast Physical Therapy", place: "Destin · Physical therapy", timing: "Timing unknown", contact: "Research contact", tone: "", reach: "", why: "Decision timing and contact need research" },
+	];
+	const offers = [
+		["Startup budget", "Cash needs through opening", "Build-out, equipment, deposits and reserves"],
+		["Own-versus-lease model", "Occupancy cash flows side by side", "Purchase price, financing, rent and holding period"],
+		["Lease timeline audit", "Lease end, notice and option dates", "Signed lease, amendments and notice terms"],
+		["Second-location comparison", "Compare access, occupancy costs and build-out", "Rent, usable area and build-out quotes"],
+		["Handoff checklist", "Responsibilities, documents and dates", "Parties, handoff date and lease consents"],
+		["Relocation market brief", "Candidate areas and availability", "Search area, space and target date"],
+		["Opening timeline and budget", "Milestones and cash needs by phase", "Opening target, scope and costs"],
+		["Lease math review", "Rent, escalations and pass-throughs", "Rent schedule, area and charges"],
+	];
+	const regions = [
+		{ name: "Santa Rosa", all: [2,1,1], dental: [2,1,1], records: [0,2] },
+		{ name: "Crestview", all: [1,1,0], dental: [0,0,0], records: [1] },
+		{ name: "Destin", all: [1,0,1], dental: [0,0,0], records: [3] },
+	];
+
+	const byId = (id) => document.getElementById(id);
+	const state = { view: "home", practice: 0, filter: "all", partner: "Avery", offer: 3, snoozed: false, move: "week-move", proposal: false, done: false, prepared: false, filed: false, region: 0, dental: true };
+	const reviewed = new Map();
+	const label = (text, tone = "") => `<span class="tag ${tone}">${text}</span>`;
+	const button = (text, action, kind = "", extra = "") => `<button type="button" class="${kind}" data-action="${action}" ${extra}>${text}</button>`;
+	const jump = (text, view, kind = "text-button", data = "") => `<button type="button" class="${kind}" data-view="${view}" ${data}>${text}</button>`;
+	const head = (title, after = "", date = "") => `<header class="pane-head"><div>${date ? `<small>${date}</small>` : ""}<h1 tabindex="-1">${title}</h1>${after ? `<p class="muted">${after}</p>` : ""}</div></header>`;
+	const practiceBadges = (p) => label(p.timing, p.tone) + label(p.contact, p.reach);
+	const earlyText = byId("checkpoint").textContent;
+	const contactIndex = () => state.partner === "Blake" ? 1 : 0;
+	const permitted = () => state.partner === "Avery" && state.practice === 0;
+	function row(index) {
+		const p = practices[index];
+		return `<button class="practice" data-view="lead" data-practice="${index}"><span class="record"><span><strong>${p.name}</strong><small>${p.place}</small></span><span class="badges">${practiceBadges(p)}${reviewed.has(index) ? label("Reviewed") : ""}</span><small class="reason">${p.why}</small></span><span class="arrow" aria-hidden="true">›</span></button>`;
+	}
+	function home() {
+		const list = state.partner === "Avery" ? [0,1,2,3] : [1];
+		return head("Weekly opportunities", "Decision timing orders this list. Contact is shown separately.", state.partner === "Avery" ? "Week of December 14, 2026" : "Week of January 11, 2027") +
+			`<div class="list-head"><h2>Practices to review</h2><small>${list.length} ${list.length === 1 ? "practice" : "practices"}</small></div><div class="list">${list.map(row).join("")}</div>
+			<div class="detail-grid">
+				<article class="box"><h3>Follow-ups</h3><small>${state.partner === "Blake" ? "Bayou Family Eye Care · Due today" : state.done ? "Harbor Light · Done" : state.snoozed ? "Harbor Light · Snoozed until Dec 21" : "Harbor Light · Due Mar 1, 2027"}</small>${state.done || state.snoozed ? "" : jump("Review follow-up", "reminder")}</article>
+				${state.partner === "Avery" && state.prepared ? `<article class="box"><h3>Offers ready</h3><small>Harbor Light · ${offers[state.offer][0]}</small>${jump("Review prepared work", "deliverable", "text-button", 'data-practice="0"')}</article>` : ""}
+				<article class="box"><h3>Replies</h3><small>${state.partner === "Avery" ? "Coastal Kids Dental · Dec 14" : "No replies to review"}</small>${state.partner === "Avery" ? jump("Review reply", "reply") : ""}</article>
+				<article class="box"><h3>What paid off</h3><small>$18,400 collected · Jan 1 to Dec 15</small>${jump("See results", "results")}</article>
+				<article class="box"><h3>Territory coverage</h3><small>Santa Rosa dental · 1 research gap</small>${jump("Explore coverage", "coverage")}</article>
+			</div>`;
+	}
+	function lead() {
+		const p = practices[state.practice];
+		const held = state.practice === 1;
+		const prepared = permitted() && state.prepared;
+		const evidence = [
+			`<li><details><summary><strong>Nov 20 · Filed practice call</strong></summary><small>The practice said its lease ends next fall and asked to talk in March. September 2027 is the saved estimate. Exact lease and notice dates need verification.</small></details></li>
+			<li><details><summary><strong>Dec 9 · Practice announcement on Territory Radar</strong></summary><small>The announcement identifies Harbor Light and its added Navarre location. It makes a second-location review timely.</small></details></li>
+			<li><details><summary><strong>Dec 10 · Nearby medical office permit</strong></summary><small>The permit names no practice. It is context for the market.</small></details></li>`,
+			`<li><details><summary><strong>Dec 3 · Medicare enrollment observation</strong></summary><small>An enrollment update gives a reason to verify timing. The practice opted out in October.</small></details></li>`,
+			`<li><details><summary><strong>Dec 14 · Response recorded</strong></summary><small>The record gives no decision window. The message is available only in its authorized mailbox.</small></details></li>`,
+			`<li><small>No dated evidence of a real estate decision.</small></li>`,
+		][state.practice];
+		const mark = reviewed.get(state.practice);
+		return head(p.name, p.place, "Leads / Opportunity") + `<div class="badges">${practiceBadges(p)}</div>
+			${held ? '<div class="notice hold block"><strong>Do not contact</strong><p>The practice opted out. Review or research the internal record.</p></div>' : ""}
+			<div class="actions block">${jump(held ? "Review with Doc" : "Brief me", "brief", "primary")}${held || state.practice > 1 ? jump("Refresh research", "research", "") : ""}${button(mark ? "Undo reviewed" : "Mark reviewed", "mark")} ${mark ? label("Reviewed by " + mark, "ok") : ""}</div>
+			<article class="box block"><h3>Timing evidence</h3><p class="muted">${p.why}</p><ul class="evidence">${evidence}</ul></article>
+			<div class="detail-grid">
+				<article class="box"><h3>Warm path</h3><p>${state.practice === 0 ? "Avery → Pine Lantern Dental Supply → Harbor Light" : "No recorded warm path"}</p><small>${state.practice === 0 ? "Willingness unconfirmed" : "Review relationships for gaps"}</small>${jump("View relationships", "network")}</article>
+				${permitted() ? `<article class="box"><h3>Second-location comparison</h3><p class="muted">A new location makes a side-by-side cost and site review useful.</p><div class="actions">${jump("Compare outreach", "compare", "")}${jump(prepared ? "Open deliverable" : "Prepare deliverable", "deliverable", "")}</div></article>` : ""}
+			</div>`;
+	}
+	function brief() {
+		const held = state.practice === 1;
+		const harbor = state.practice === 0;
+		return head("Ask Doc", practices[state.practice].name, "Private to " + state.partner) + `<article class="box"><h3>Practice brief</h3><dl class="pairs">
+			<dt>Why now</dt><dd>${harbor ? "The practice reported a lease ending next fall. Its Navarre location was announced Dec 9." : practices[state.practice].why}</dd>
+			<dt>Unknowns</dt><dd>${harbor ? "Exact lease and notice dates, rent and build-out costs for both locations." : "The decision window and space need are unverified."}</dd>
+			<dt>Next action</dt><dd>${held ? "Review public evidence and keep the contact hold in effect." : harbor ? "Prepare a second-location comparison for partner review." : "Review existing records for timing and space needs."}</dd>
+			<dt>Warm path</dt><dd>${harbor ? "Pine Lantern Dental Supply. Willingness to introduce is unconfirmed." : "No path recorded."}</dd>
+		</dl></article>${jump("Return to practice evidence", "lead")}`;
+	}
+	function network() {
+		const harbor = state.practice === 0;
+		return head("Warm paths and referral gaps", "Relationships") + `<article class="box"><h3>${practices[state.practice].name}</h3><p>${harbor ? "Avery → Pine Lantern Dental Supply → Harbor Light" : "No recorded warm path"}</p><small>${harbor ? "Willingness unconfirmed" : "Inspect the underlying records before outreach"}</small>${permitted() ? button("Review introduction", "intro", "text-button") : ""}<div id="introduction" hidden class="notice warn block">Review the proposed request. The record would capture a request for an introduction. Willingness stays unconfirmed until a partner hears back.</div></article>
+			<article class="box block"><h3>Referral gap · Santa Rosa dental</h3><p>Coastal Kids Dental has no recorded lender path for a possible expansion.</p>${jump("Open Coastal Kids Dental", "lead", "text-button", 'data-practice="2"')}</article>
+			${jump("Return to practice", "lead")}`;
+	}
+	function reminder() {
+		const held = state.partner === "Blake";
+		const title = held ? "Bayou Family Eye Care" : "Harbor Light Pediatric Dentistry";
+		return head("Follow up", title, "Your Moves") +
+			(held ? `<div class="notice hold"><strong>Do not contact</strong><p>Research only · Due Jan 11, 2027</p></div>${jump("Review practice", "lead", "primary", 'data-practice="1"')}` :
+			`<div class="notice info"><strong>${state.done ? "Done" : state.snoozed ? "Snoozed until Dec 21" : earlyText}</strong><p>Due Mar 1, 2027</p></div>
+			<article class="box"><h3>Revisit space plans in March</h3><p>Confirmed by Avery on Nov 20. The announcement names Harbor Light’s added location.</p>${jump("Open announcement in practice evidence", "lead", "text-button", 'data-practice="0"')}
+			<details><summary>Evidence history</summary><p>Dec 9 · Practice announcement first recorded</p><small>The Dec 11 import matched the same announcement. One follow-up remains.</small></details>
+			<div class="actions">${state.done ? "" : button(state.snoozed ? "End snooze" : "Snooze until Dec 21", "snooze") + button("Mark done", "done")}</div></article>
+			<article class="box block"><h3>${state.proposal ? "Dec 3 proposal reviewed" : "Review Dec 3 proposal"}</h3><p>${state.proposal ? "The existing Mar 1 follow-up covers this request." : "Follow up in spring. Doc suggests Mar 15. Confirm to use the existing Mar 1 reminder."}</p>${state.proposal ? "" : button("Confirm existing follow-up", "proposal", "text-button")}</article>`);
+	}
+	function offerPicker() {
+		return `<label class="offer-pick"><strong>Deliverable</strong><select id="offer">${offers.map(([name], i) => `<option value="${i}" ${state.offer === i ? "selected" : ""}>${name}</option>`).join("")}</select></label>`;
+	}
+	function compare() {
+		if (!permitted()) return lead();
+		const [offer] = offers[state.offer];
+		return head("Compare outreach", practices[0].name, "Leads / Opportunity") + offerPicker() +
+			`<div class="detail-grid"><article class="box"><h3>Consultation</h3><label class="block"><small>Draft message</small><textarea aria-label="Consultation draft">Would a short conversation about your lease plans next fall be useful? We can talk through what you’ll want to verify before March.</textarea></label>${button("Save consultation draft", "draft", "text-button")}</article>
+			<article class="box"><h3>${offer}</h3><label class="block"><small>Draft message</small><textarea aria-label="Offer-led draft">Would a ${offer.toLowerCase()} help with your space plans? We can start with the facts you’ve shared and call out anything we still need to check.</textarea></label>${button("Save offer draft", "draft", "text-button")}</article></div>
+			<p class="notice block">Saved drafts require human send. The trial starts when the exact delivered message is recorded and reviewed.</p>
+			${jump("Review deliverable", "deliverable", "primary")} ${jump("Back to practice", "lead")}`;
+	}
+	function deliverable() {
+		if (!permitted()) return lead();
+		const [name, output, needed] = offers[state.offer];
+		return head("Prepare a deliverable", practices[0].name, "Leads / Opportunity") + offerPicker() +
+			`<article class="box block"><h3>${name}</h3><p>${output}</p>
+			${state.prepared && state.offer === 3 ? '<div class="detail-grid"><div class="box"><h4>Gulf Breeze · Current practice</h4><small>Lease window · Next fall</small><small>Needed from the practice · Rent, usable area and exact notice date</small></div><div class="box"><h4>Navarre · Added location</h4><small>Practice announcement · Dec 9</small><small>Needed from the practice · Rent, usable area and build-out quotes</small></div></div>' : `<p class="muted">Needed from the practice · ${needed}</p>`}
+			<div class="actions">${state.prepared ? button(state.filed ? "Filed for review" : "File to lead", "file", "primary", state.filed ? "disabled" : "") : button("Prepare preview", "prepare", "primary")}${jump("Compare outreach", "compare", "")}</div></article>`;
+	}
+	function reply() {
+		return head("Review reply", "Coastal Kids Dental · Dec 14", "Your Moves") + `<article class="box"><h3>Decision window to verify</h3><p>Coastal Kids replied to the second outreach message. Avery can open the original in the authorized mailbox.</p><div class="actions">${button("Review qualification", "qualify")}${button("Review future follow-up", "reply-date")}${jump("Open lead", "lead", "text-button", 'data-practice="2"')}</div><div id="reply-review" hidden class="notice info block"></div></article>`;
+	}
+	function results() {
+		const metrics = [["Responses","6"],["Qualified","4"],["Signed representation","2"],["Won","2"],["Lost","1"],["Collected","$18,400"]];
+		return head("What paid off", "Jan 1 to Dec 15, 2026 · Recorded results", "Leads / Scorecard") +
+			`<div class="metric-row">${metrics.map(([name,value]) => `<div class="metric"><small>${name}</small><strong>${value}</strong></div>`).join("")}</div>
+			<div class="detail-grid"><article class="box"><h3>Evidence and credit</h3>
+			<div class="outcome"><strong>Sound Harbor Orthodontics</strong><small>Won · $18,400 received Oct 30</small><small>Sound Bank introduction · Confirmed timing · Lease timeline audit · Email</small></div>
+			<div class="outcome"><strong>Pine Bluff Pediatrics</strong><small>Won · Unknown origin · Invoiced, awaiting payment</small></div>
+			<div class="outcome"><strong>Seaside Smiles</strong><small>Lost · Unknown / Two possible origins</small><small>Marketing attribution and an independent outreach reply</small></div>
+			${button("Draft a lesson", "lesson", "text-button")}<div id="lesson" hidden class="notice info"><strong>Case note for Knowledge</strong><p>Sound Harbor is one documented referral. The evidence links Sound Bank, an emailed lease audit and a received fee. It cannot establish the effect of the offer alone.</p>${button("Save Knowledge draft","save-lesson","text-button")}</div></article>
+			<article class="box"><h3>Offer and consultation</h3><dl class="pairs"><dt>Deliverable</dt><dd>2 delivered · 2 replies</dd><dt>Consultation</dt><dd>2 delivered · 1 reply</dd><dt>Arm unknown</dt><dd>3 replies</dd></dl><small class="block">Counts from reviewed delivery records. Other activity may have contributed.</small><details class="block"><summary>Missing data</summary><p>Pine Bluff Pediatrics needs a dated origin link. Seaside Smiles has competing sources.</p></details></article></div>`;
+	}
+	function coverage() {
+		const region = regions[state.region];
+		const counts = state.dental ? region.dental : region.all;
+		const records = state.dental && state.region !== 0 ? [] : region.records;
+		return head("Territory coverage", "Recorded practices by place and specialty", "Leads / Territory") +
+			`<div class="subnav" aria-label="Specialty"><button data-action="dental" aria-pressed="${state.dental}">Dental</button><button data-action="specialties" aria-pressed="${!state.dental}">All specialties</button></div>
+			<div class="map" aria-label="Northwest Florida market diagram">${regions.map(({name}, i) => button(name,"market","",`data-region="${i}" aria-pressed="${i === state.region}"`)).join("")}<small>Market diagram</small></div>
+			<div class="block"><div class="list-head"><h3>${region.name}</h3><small>${state.dental ? "Dental" : "All specialties"}</small></div>
+			<div class="metric-row">${["Known practices","Upcoming decision","Research gap"].map((name,i) => `<div class="metric"><small>${name}</small><strong>${counts[i]}</strong></div>`).join("")}</div></div>
+			<div class="list block">${records.length ? records.map(row).join("") : '<p class="box">No recorded practices for this selection.</p>'}</div>
+			<div class="actions block">${state.region === 0 ? jump("Open research gap", "research", "", 'data-practice="2"') : ""}${button("Ask Doc about coverage", "coverage-ask", "primary")}</div>
+			<div id="coverage-ask" class="notice info block" hidden>Which ${state.dental ? "dental practices" : "practices"} in ${region.name} need more research? The recorded view has ${counts[0]} known practices, ${counts[1]} upcoming and ${counts[2]} research gaps.</div>`;
+	}
+	function research() {
+		return head("Research gaps", practices[state.practice].name, "Leads / Opportunity") + `<article class="box"><h3>${state.practice === 1 ? "Verify the enrollment evidence" : "Confirm the decision window"}</h3><p>${state.practice === 1 ? "Use dated public evidence. This practice has a contact hold." : "Review the recorded response and dated public practice evidence. Confirm a window before using it for timing."}</p><div class="actions">${jump("Review with Doc", "brief", "primary")}${jump("Return to practice", "lead")}</div></article>`;
+	}
+
+	const pages = { home, lead, reminder, network, brief, compare, deliverable, results, coverage, reply, research };
+	function refresh(focus = false) {
+		const onHome = ["home","reminder","reply"].includes(state.view);
+		const isBlake = state.partner === "Blake";
+		const outsideTasks = ["leads","email"].includes(state.filter);
+		byId("desk").classList.toggle("outside-home", !onHome);
+		byId("moves").hidden = !onHome;
+		byId("screen").textContent = onHome ? "Home" : state.view === "network" ? "Relationships" : state.view === "brief" ? "Doc" : "Leads";
+		byId("account").textContent = state.partner;
+		byId("initial").textContent = state.partner[0];
+		byId("move-week").textContent = isBlake ? "Week of Jan 11" : "Week of Dec 14";
+		byId("ribbon").hidden = !onHome;
+		byId("ribbon").querySelector("strong").textContent = isBlake ? "Mon, Jan 11" : "Tue, Dec 15";
+		byId("week-move").hidden = outsideTasks;
+		byId("week-move").setAttribute("aria-current", String(state.view === "home"));
+		byId("early-move").hidden = isBlake || state.snoozed || state.done || outsideTasks;
+		byId("held-move").hidden = !isBlake || outsideTasks;
+		byId("no-drafts").hidden = !outsideTasks;
+		byId("no-drafts").textContent = state.filter === "email" ? "There are no email moves." : "There are no ready outreach drafts.";
+		byId("person").textContent = isBlake ? "View as Avery" : "View as Blake";
+		for (const tab of document.querySelectorAll("[data-filter]")) tab.setAttribute("aria-pressed", String(tab.dataset.filter === state.filter));
+		for (const nav of document.querySelectorAll("nav [data-view]")) nav.setAttribute("aria-current", nav.dataset.view === (onHome ? "home" : state.view === "network" ? "network" : "lead") ? "page" : "false");
+		byId("view").innerHTML = onHome && outsideTasks
+			? head(state.filter === "email" ? "Email" : "Today’s outreach", byId("no-drafts").textContent)
+			: pages[state.view]();
+		byId("status").textContent = "";
+		if (focus) byId("view").querySelector("h1")?.focus();
+	}
+	function open(view, practice) {
+		if (practice !== undefined) state.practice = Number(practice);
+		state.view = view;
+		if (view === "home") { state.filter = "all"; state.move = "week-move"; }
+		if (view === "reminder") state.move = state.partner === "Blake" ? "held-move" : "early-move";
+		byId("desk").classList.add("open");
+		refresh(true);
+	}
+	function backToMoves() {
+		state.view = "home";
+		refresh();
+		if (matchMedia("(max-width: 620px)").matches || byId("prototype").classList.contains("phone")) {
+			byId("desk").classList.remove("open");
+			const move = byId(state.move);
+			const active = document.querySelector(`[data-filter="${state.filter}"]`);
+			(move.hidden ? active : move).focus();
+		}
+	}
+	function applyTheme(theme) {
+		if (!["light","dark"].includes(theme)) return;
+		document.documentElement.dataset.theme = theme;
+		byId("theme").textContent = theme === "dark" ? "Light theme" : "Dark theme";
+	}
+	document.addEventListener("click", (event) => {
+		const control = event.target.closest("button");
+		if (!control) return;
+		const { view, practice, filter, action, region } = control.dataset;
+		if (control.id === "theme") applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+		if (control.id === "size") {
+			const phone = byId("prototype").classList.toggle("phone");
+			control.setAttribute("aria-pressed", String(phone));
+			control.textContent = phone ? "Desktop layout" : "Phone layout";
+		}
+		if (control.id === "person") {
+			state.partner = state.partner === "Avery" ? "Blake" : "Avery";
+			open("home", contactIndex());
+		}
+		if (control.id === "back") backToMoves();
+		if (filter) {
+			state.filter = filter;
+			state.view = "home";
+			refresh();
+		}
+		if (view) {
+			open(view, practice);
+		}
+		if (!action) return;
+		if (action === "mark") {
+			if (reviewed.has(state.practice)) reviewed.delete(state.practice); else reviewed.set(state.practice,state.partner);
+			refresh();
+			byId("view").querySelector('[data-action="mark"]').focus();
+		}
+		if (action === "snooze") { state.snoozed = !state.snoozed; refresh(true); }
+		if (action === "done") { state.done = true; refresh(true); }
+		if (action === "proposal") { state.proposal = true; refresh(true); }
+		if (action === "draft") byId("status").textContent = "Draft saved for human send.";
+		if (action === "prepare") { state.prepared = true; refresh(true); }
+		if (action === "file") { state.filed = true; refresh(); byId("status").textContent = "Shareable preview filed for review."; }
+		if (action === "intro") byId("introduction").hidden = false;
+		if (action === "qualify" || action === "reply-date") {
+			const review = byId("reply-review");
+			review.textContent = action === "qualify" ? "Review the original activity and confirm the real estate need before recording a qualified conversation." : "Review the proposed action and choose a date before saving a follow-up.";
+			review.hidden = false;
+		}
+		if (action === "lesson") byId("lesson").hidden = false;
+		if (action === "save-lesson") byId("status").textContent = "Knowledge draft saved for review.";
+		if (action === "market" || action === "dental" || action === "specialties") {
+			if (action === "market") state.region = Number(region); else state.dental = action === "dental";
+			refresh();
+			byId("view").querySelector(action === "market" ? `[data-region="${region}"]` : `[data-action="${action}"]`).focus();
+		}
+		if (action === "coverage-ask") byId("coverage-ask").hidden = false;
+		if (action === "zoom" || action === "fit") {
+			const diagram = control.closest(".diagram");
+			diagram.classList.toggle("zoom", action === "zoom");
+			diagram.querySelector('[data-action="zoom"]').setAttribute("aria-pressed", String(action === "zoom"));
+			if (action === "fit") diagram.querySelector(".diagram-view").scrollLeft = 0;
+		}
+	});
+	document.addEventListener("change", (event) => {
+		if (event.target.id !== "offer") return;
+		state.offer = Number(event.target.value);
+		state.prepared = false;
+		state.filed = false;
+		refresh();
+		byId("offer").focus();
+	});
+	window.addEventListener("message", (event) => {
+		if (event.source === window.parent && event.origin === location.origin && event.data?.type === "foreman-live") applyTheme(event.data.theme);
+	});
+	applyTheme(document.documentElement.dataset.theme);
+	refresh();
+	if (window.parent !== window) window.parent.postMessage({ type: "foreman-ready" }, location.origin);
+</script>
+</body>
+</html>
