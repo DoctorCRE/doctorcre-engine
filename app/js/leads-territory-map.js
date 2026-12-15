@@ -359,15 +359,40 @@ export function mountTerritoryCoverage(root, request, getFilters) {
   );
   root.append(section);
   let active;
+  const PAGE_SIZE = 100;
   const render = ({ known, upcoming, gaps }) => {
     function list(name, entries) {
-      return el("details", null, el("summary", null, name + " · " + entries.length),
-        entries.length
-          ? el("ul", null, entries.map(({ href, name, missing }) => {
-            const path = typeof href === "string" && /^\/(leads|clients)(\/|\?)/.test(href) ? href : "/leads";
-            return el("li", null, el("a", { href: path }, name), missing?.length ? " · " + missing.join(", ") : "");
-          }))
-          : el("p", null, "No records for this selection."));
+      const box = el("details", null, el("summary", null, name + " · " + entries.length));
+      if (!entries.length) {
+        box.append(el("p", null, "No records for this selection."));
+        return box;
+      }
+      let shown = 0;
+      let ul;
+      let more;
+      const appendPage = () => {
+        if (!ul) {
+          ul = el("ul");
+          box.append(ul);
+        }
+        const slice = entries.slice(shown, shown + PAGE_SIZE);
+        for (const { href, name: label, missing } of slice) {
+          const path = typeof href === "string" && /^\/(leads|clients)(\/|\?)/.test(href) ? href : "/leads";
+          ul.append(el("li", null, el("a", { href: path }, label), missing?.length ? " · " + missing.join(", ") : ""));
+        }
+        shown += slice.length;
+        if (more) more.remove();
+        if (shown < entries.length) {
+          const remaining = entries.length - shown;
+          more = el("button", { type: "button", class: "v2-btn v2-btn--secondary" }, `Show ${Math.min(PAGE_SIZE, remaining)} more (${remaining} left)`);
+          more.addEventListener("click", appendPage);
+          box.append(more);
+        }
+      };
+      box.addEventListener("toggle", () => {
+        if (box.open && !shown) appendPage();
+      });
+      return box;
     }
     const docHref = "/doc-chats#" + new URLSearchParams({
       question: "Review recorded practice coverage for " + (market.value || "all markets") + " and " +
