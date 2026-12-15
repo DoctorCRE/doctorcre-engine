@@ -1,6 +1,12 @@
-import { type Expression, sql } from "kysely";
+import {
+	type Expression,
+	type RawBuilder,
+	sql,
+	type Transaction,
+} from "kysely";
 import type { DealCardAttention } from "../../shared/deals.ts";
-import { autoReply } from "../commitments.ts";
+import { autoReply, type MailDirection } from "../commitments.ts";
+import type { DB } from "../next-database.d.ts";
 
 // The deal and board queries join deal_state under the same alias.
 export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.parked`;
@@ -100,7 +106,7 @@ function waitingMail(
 }
 
 const inDeal = sql<boolean>`a.deal_id = d.id`;
-export const awaitedDealMail = waitingMail(dealMail, inDeal, "sent");
+const awaitedDealMail = waitingMail(dealMail, inDeal, "sent");
 export const unansweredDealMail = waitingMail(dealMail, inDeal, "inbound");
 export const unansweredBoardMail = waitingMail(
 	sql`select deal_id, id, happened_at from board_activities where kind = 'email'`,
@@ -210,3 +216,115 @@ export const attentionFrom = ({
 };
 
 export const dealAttention = attentionFrom();
+
+export async function quietHolds(
+	tx: Transaction<DB>,
+	ownerIds: string[],
+	now: Date,
+): Promise<Map<string, string | null>> {
+	const { rows } = await sql<{
+		owner_user_id: string;
+		held_until: string | null;
+	}>`
+		select owners.owner_user_id,
+			${quietUntil(sql.ref("owners.owner_user_id"), sql`${now.toISOString()}::timestamptz`)}::text as held_until
+		from unnest(${ownerIds}::uuid[]) as owners(owner_user_id) limit ${ownerIds.length}
+		`.execute(tx);
+	return new Map(rows.map((row) => [row.owner_user_id, row.held_until]));
+}
+
+export const quietUntil = (
+	owner: Expression<unknown>,
+	instant: Expression<unknown>,
+) => sql`(
+select case
+				when p.quiet_from is null or p.quiet_until is null then null
+				when p.quiet_from < p.quiet_until
+					and local_clock.local_now::time >= p.quiet_from
+					and local_clock.local_now::time < p.quiet_until
+					then nullif(greatest((local_clock.local_now::date + p.quiet_until) at time zone clock.zone, clock.now_at), clock.now_at)
+				when p.quiet_from > p.quiet_until
+					and local_clock.local_now::time >= p.quiet_from
+					then nullif(greatest(((local_clock.local_now::date + 1) + p.quiet_until) at time zone clock.zone, clock.now_at), clock.now_at)
+				when p.quiet_from > p.quiet_until
+					and local_clock.local_now::time < p.quiet_until
+					then nullif(greatest((local_clock.local_now::date + p.quiet_until) at time zone clock.zone, clock.now_at), clock.now_at)
+			end from user_preference p
+cross join lateral (
+			select coalesce(p.time_zone, 'America/Chicago') as zone,
+				${instant} as now_at
+		) clock
+		cross join lateral (
+			select clock.now_at at time zone clock.zone as local_now
+		) local_clock
+	 where p.user_id=${owner})`;
+
+export function nudgeEvidence(
+	tx: Transaction<DB>,
+	now: RawBuilder<unknown>,
+	dealIds?: RawBuilder<string[]>,
+) {
+	return tx
+		.selectFrom("deal as d")
+		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
+		.innerJoin("deal_state as state", "state.deal_id", "d.id")
+		.crossJoinLateral(
+			sql`(${unansweredDealMail} union all ${awaitedDealMail})`.as("quiet"),
+		)
+		.crossJoinLateral(
+			sql`(
+select bool_or(dp.role in ('listing_agent','landlord_rep')) as broker,
+ case when count(*)=1 and min(dp.role) in ('listing_agent','landlord_rep') then min(r.address::text) end as broker_address,
+ (array_agg(r.address::text order by r.position))[1] as first_to
+ from email_recipient r left join party_email pe on pe.address=r.address
+ left join deal_party dp on dp.deal_id=d.id and dp.party_id=pe.party_id
+ where r.activity_id=quiet.activity_id and r.kind='to' and not ${partnerAddress("r.address")}
+)`.as("audience"),
+		)
+		.select([
+			sql<string>`quiet.due::text`.as("due_on"),
+			sql<boolean>`quiet.direction='sent' and coalesce(audience.broker,false)`.as(
+				"broker",
+			),
+			sql<
+				string | null
+			>`case when audience.broker then audience.broker_address else audience.first_to end`.as(
+				"destination",
+			),
+			"d.id as deal_id",
+			"d.owner_user_id",
+			sql<string>`quiet.activity_id`.as("activity_id"),
+			sql<string>`quiet.happened_at`.as("happened_at"),
+			sql<string | null>`quiet.conversation_id`.as("conversation_id"),
+			sql<MailDirection>`quiet.direction`.as("direction"),
+		])
+		.where(activeOpenDeal)
+		.where("owner.is_account_partner", "=", true)
+		.where(sql<boolean>`quiet.due <= ${central(now)}`)
+		.where(sql<boolean>`exists (
+			select from email_mailbox m where m.activity_id = quiet.activity_id and m.user_id = d.owner_user_id
+		)`)
+		.where(sql<boolean>`not exists (
+			select from email e
+			join email_mailbox m on m.activity_id = e.activity_id and m.user_id = d.owner_user_id
+			join activity a on a.id = e.activity_id
+			where e.conversation_id = quiet.conversation_id
+				and (a.happened_at, a.id) > (quiet.happened_at, quiet.activity_id)
+				and not ${autoReply("e")}
+		)`)
+		.where(sql<boolean>`not exists (
+			select from document filed where filed.deal_id = d.id and filed.created_at > quiet.happened_at
+		)`)
+		.where(sql<boolean>`not exists (
+			select from active_do_not_contact held
+			join party_email pe on pe.party_id = held.party_id
+			where pe.address in (
+				select e.sender from email e where e.activity_id = quiet.activity_id
+				union all
+				select r.address from email_recipient r where r.activity_id = quiet.activity_id and r.kind = 'to'
+			)
+		)`)
+		.$if(dealIds !== undefined, (query) =>
+			query.where(sql<boolean>`d.id = any(${dealIds}::uuid[])`),
+		);
+}

@@ -376,3 +376,46 @@ test("each partner keeps at most thirty active watches", async () => {
 	);
 	assert.equal(await change(command, busy), true);
 });
+
+test("decision watches stay off legacy reads and lose private notes on reassignment", async () => {
+	const deal = randomUUID();
+	const target = `stalled:${deal}`;
+	await db.query(`begin;set local engine.user_id='${partner}';insert into deal(id,owner_user_id,name,created_at) values ('${deal}','${partner}','Fixture','2026-11-01');
+ insert into critical_date(deal_id,kind,due_on,source) values ('${deal}','other','2026-12-15','Fixture');commit;`);
+	const expanded = () =>
+		docLinkOwnerTransaction(connectionString, partner, (tx) =>
+			readWatches(tx, now, false, true),
+		);
+	const choices = await docLinkOwnerTransaction(
+		connectionString,
+		partner,
+		(tx) => watchChoices(tx, now, true),
+	);
+	assert.ok(choices.some((c) => c.key === target));
+	assert.ok(choices.some((c) => c.key.startsWith(`deadline:${deal}:`)));
+	assert.ok(await change({ action: "create", key: target }, partner));
+	const item = (await expanded()).find((i) => i.choice?.key === target);
+	assert.ok(item);
+	assert.ok(
+		await change(
+			{
+				action: "save",
+				id: item.id,
+				version: item.version,
+				text: "Private reminder",
+			},
+			partner,
+		),
+	);
+	assert.equal(
+		(await expanded()).find((i) => i.id === item.id)?.note,
+		"Private reminder",
+	);
+	await db.query(
+		`begin;set local engine.user_id='${partner}'; update deal set owner_user_id='${owner}' where id='${deal}';commit;`,
+	);
+	assert.ok(!(await read(partner)).some((i) => i.id === item.id));
+	const lost = (await expanded()).find((i) => i.id === item.id);
+	assert.equal(lost?.choice, null);
+	assert.equal(lost.note, null);
+});

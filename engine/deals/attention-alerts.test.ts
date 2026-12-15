@@ -665,3 +665,36 @@ test("quiet inbound sources queue once per owner and source independently of the
 		assert.deepEqual(await queued(), [newest, exact].sort());
 	}
 });
+
+test("an unchanged late-step headline admits only the due broker source after snooze", async (t) => {
+	const { db, joeId, runSql, connectionString } = await setupFixture(t);
+	const deal = await quietDeal(db, joeId);
+	await runSql(`begin; set local engine.job='old_system';
+ insert into role(slug,label) values ('listing_agent','Listing agent') on conflict do nothing;
+ update deal_party set role='listing_agent' where deal_id='${deal}';
+ insert into party_email(party_id,address,label) values ('${joeId}','partner@example.test','work');commit;`);
+	const mail = await quietEmail(db, deal, joeId, "Request", {
+		sender: "partner@example.test",
+		to: [deal + "@example.test"],
+	});
+	await runSql(`begin;set local engine.job='old_system';update activity set happened_at='2026-12-12T05:50Z' where id='${mail}';
+ insert into doc_watch(owner_user_id,target,settings,snoozed_until) values ('${joeId}','thread:${mail}','{"key":"thread:${mail}"}','2026-12-15T07:00Z');commit;`);
+	const pass = (at: string) =>
+		nextTransaction(connectionString, "save", async (tx) => {
+			await sql`set local engine.job='attention_alerts'`.execute(tx);
+			return sweepDealAttentionAlerts(tx, new Date(at));
+		});
+	const count = async () =>
+		(
+			await db.query(
+				"select from doc_judgment_job where kind='follow_up_draft'",
+			)
+		).rowCount;
+	await pass("2026-12-15T05:59Z");
+	await pass("2026-12-15T06:59Z");
+	assert.equal(await count(), 0);
+	for (const _ of [1, 2])
+		assert.equal((await pass("2026-12-15T07:00Z")).unchanged, 1);
+	assert.equal(await count(), 1);
+	assert.equal((await db.query("select from home_update")).rowCount, 1);
+});
