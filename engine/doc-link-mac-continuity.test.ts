@@ -812,6 +812,8 @@ describe("Doc link second opinion and config", { concurrency: 4 }, () => {
 					async fetch(url, init) {
 						const request = new Request(url, init);
 						const path = new URL(request.url).pathname;
+						if (path.endsWith("/progress"))
+							return Response.json({ cancel: false });
 						if (path.endsWith("/mcp"))
 							return Response.json({
 								id: 1,

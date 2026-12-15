@@ -1531,28 +1531,31 @@ export async function saveDocProgress(
 	tx: Transaction<DB>,
 	owner: string,
 	claimId: string,
-	text: string,
+	text: string | null,
 ) {
-	const saved = await tx
-		.updateTable("doc_turn")
-		.set({
-			claim_state: sql`case when ${cancelRequested} then claim_state
-			else claim_state || jsonb_build_object('progress', jsonb_build_object(
-				'text', left(${text}::text, 8000), 'step', claim_state ->> 'step'
-			)) end`,
-		})
-		.where("owner_user_id", "=", owner)
-		.where("claim_id", "=", claimId)
-		.where("state", "=", "working")
-		.where(unexpired)
-		.returning([
-			"id",
-			sql<boolean>`coalesce(${cancelRequested}, false)`.as("cancel"),
-		])
-		.executeTakeFirst();
-	if (!saved) return;
-	if (!saved.cancel) recordDocTurnChange(tx, saved.id, "working");
-	return { cancel: saved.cancel };
+	const {
+		rows: [turn],
+	} = await sql<{ id: string; cancel: boolean; changed: boolean }>`
+		with active as (
+			select id, ${cancelRequested} as cancel, claim_state -> 'progress' as previous,
+				jsonb_build_object(
+					'text', coalesce(left(${text}::text, 8000), claim_state #>> '{progress,text}', ''),
+					'step', claim_state ->> 'step'
+				) as progress
+			from doc_turn
+			where owner_user_id = ${owner} and claim_id = ${claimId} and state = 'working' and ${unexpired}
+			for no key update
+		), saved as (
+			update doc_turn t set claim_state = t.claim_state || jsonb_build_object('progress', a.progress)
+			from active a where t.id = a.id and not a.cancel
+				and coalesce(a.previous, '{"text":"","step":null}'::jsonb) <> a.progress
+			returning t.id
+		)
+		select id, cancel, exists(select from saved) as changed from active
+	`.execute(tx);
+	if (!turn) return;
+	if (turn.changed) recordDocTurnChange(tx, turn.id, "working");
+	return { cancel: turn.cancel };
 }
 
 export async function finishDocTurn(

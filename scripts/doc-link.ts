@@ -477,42 +477,51 @@ function localFilingWork(config: Config, runtime: LinkRuntime) {
 	};
 }
 
-function watchDocProgress(
+export function watchDocProgress(
 	config: Config,
 	claim_id: string,
 	fetch: LinkRuntime["fetch"],
 ) {
 	const controller = new AbortController();
 	let text = "";
+	let acknowledged: string | undefined;
 	let pending: Promise<void> | undefined;
-	const timer = setInterval(() => {
-		if (pending || controller.signal.aborted) return;
-		pending = postDocLink(
+	async function send(update: string | null) {
+		const response = await postDocLink(
 			config,
 			"progress",
 			{
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ claim_id, text }),
+				body: JSON.stringify({ claim_id, text: update }),
 			},
 			fetch,
-		)
-			.then(async (response) => {
-				if (!response?.ok) return;
-				const progress = z
-					.object({ cancel: z.boolean() })
-					.safeParse(await response.json().catch(() => null)).data;
-				if (progress?.cancel) controller.abort();
-			})
-			.finally(() => {
-				pending = undefined;
-			});
-	}, 1_000);
+		);
+		if (!response?.ok) return;
+		const progress = z
+			.object({ cancel: z.boolean() })
+			.safeParse(await response.json().catch(() => null)).data;
+		if (progress?.cancel) controller.abort();
+		else if (progress && update !== null) acknowledged = update;
+	}
+	function poll(): Promise<void> | undefined {
+		if (pending || controller.signal.aborted) return;
+		const update = text === (acknowledged ?? "") ? null : text;
+		pending = send(update).finally(() => {
+			pending = undefined;
+			// First text may have arrived while the empty poll was in flight.
+			if (update === null && acknowledged === undefined && text) return poll();
+		});
+		return pending;
+	}
+	const timer = setInterval(poll, 1_000);
 	return {
 		signal: controller.signal,
 		onProgress(value: string) {
+			const first = !text && acknowledged === undefined;
 			text = [...value.replaceAll("\0", "").toWellFormed()]
 				.slice(0, 8_000)
 				.join("");
+			if (first && text) void poll();
 		},
 		async stop() {
 			clearInterval(timer);
