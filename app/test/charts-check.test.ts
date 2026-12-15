@@ -59,7 +59,6 @@ type ChartsModelModule = {
     rows: (ChartRow & { attentionCount: number; attentionRatio: number; cell: { code: string } })[];
     cells: Record<string, { count: number; marketKeys: string[] }>;
   };
-  NEVER_REVIEWED: string;
   NO_VALUE_KEY: string;
   nextDateCoverage: (deals: Deal[]) => { total: number; withDate: number; without: number; sentence: string };
   ownerRows: (deals: Deal[]) => ChartRow[];
@@ -91,7 +90,6 @@ const {
   dealsDestination,
   filterDeals,
   marketAttentionMatrix,
-  NEVER_REVIEWED,
   NO_VALUE_KEY,
   nextDateCoverage,
   ownerRows,
@@ -444,12 +442,11 @@ test("B06-5 a missing date is counted as missing and never rendered as a zero or
 
 /* ------------------------------------------------------------------------ B06-6 */
 
-test("B06-6 a null last_review_at renders never reviewed here, on all three accounts", () => {
+test("B06-6 accounts without a recorded review show Never reviewed", () => {
   assert.equal(capture.accounts.filter((account) => account.last_review_at === null).length, 3);
   const rows = accountRows(capture.accounts);
   assert.equal(rows.length, 3);
-  for (const row of rows) assert.equal(row.review, NEVER_REVIEWED);
-  assert.equal(NEVER_REVIEWED, "never reviewed here");
+  for (const row of rows) assert.equal(row.review, "Never reviewed");
   // It is never a clock, never a zero, and never borrowed from a deal's own
   // last_touch — a different field on a different record.
   for (const row of rows) assert.doesNotMatch(row.review, /\b0\b|days|last touch/i);
@@ -803,6 +800,41 @@ async function chartDom(
   if (ready) assert.equal(charts.view.status, "ready");
   return { dom, document: dom.window.document, charts, client, reads: () => reads };
 }
+
+test("Deal type labels are readable and keep their filter keys", async (t) => {
+  const { document, dom } = await chartDom(t, {
+    deals: [
+      { id: "demo-lease", type: "lease" },
+      { id: "demo-sale-leaseback", type: "sale_leaseback" },
+      { id: "demo-sublease", type: "sublease" },
+      { id: "demo-second-office", type: "2nd_office" },
+    ],
+    accounts: [],
+  });
+  const picks = [...document.querySelectorAll<HTMLButtonElement>("#chartType button[data-pick]")];
+  assert.deepEqual(
+    picks.map((pick) => [pick.textContent, pick.dataset.pick]),
+    [
+      ["Lease", "lease"],
+      ["Sale-leaseback", "sale_leaseback"],
+      ["Sublease", "sublease"],
+      ["2nd office", "2nd_office"],
+    ],
+  );
+  required(picks[0]).click();
+  assert.equal(new URL(dom.window.location.href).searchParams.get("pick"), "lease");
+  assert.match(document.getElementById("chartsSelection")?.textContent ?? "", /Deal type: Lease.*1 of 4 records/s);
+});
+
+test("Owner split opens to show the owners without internal jargon", async (t) => {
+  const { document } = await chartDom(t, capture);
+  const disclosure = required(document.querySelector<HTMLDetailsElement>("#ownerDisclosure"));
+  assert.equal(disclosure.open, false);
+  required(disclosure.querySelector("summary")).click();
+  assert.equal(disclosure.open, true);
+  assert.ok(disclosure.querySelector("tbody tr"));
+  assert.doesNotMatch(document.getElementById("chartOwners")?.textContent ?? "", /there is no verb/i);
+});
 
 for (const national of [false, true])
   test(`audit 06 chart slices name the Deals scope they open (national: ${national})`, async (t) => {

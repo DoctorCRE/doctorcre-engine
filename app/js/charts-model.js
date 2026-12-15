@@ -26,7 +26,7 @@
 //     close value. So this tab charts the open board only, says so, and draws
 //     no forecast at all rather than a fabricated one.
 import { COLUMNS, columnByValue } from "./pipeline-model.js";
-import { ACTOR_LABEL } from "./client.js";
+import { ACTOR_LABEL, dealTypeLabel } from "./client.js";
 import { attentionReason } from "./deal-review-model.js";
 import { BIVARIATE_CELLS, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
 
@@ -43,12 +43,6 @@ export const SNAPSHOT_SENTENCE =
 /** §3.2 — the verb returns no server timestamp, so the page never says "as of". */
 export const ONE_READ_SENTENCE =
   "";
-
-/** §3.6 — the owner split is a device fact, because no preference verb exists. */
-export const OWNER_DISCLOSURE_SENTENCE =
-  "The owner split is closed until you open it, it is listed by name rather than by count, and it " +
-  "calls nobody behind. Whether you left it open is remembered in this browser on this device " +
-  "only; there is no verb that stores a partner preference, so none is sent.";
 
 /* ---------------------------------------------------------------- the validator */
 
@@ -113,6 +107,11 @@ export function dimensionById(id) {
   return DIMENSIONS.find((dimension) => dimension.id === id) || null;
 }
 
+function dimensionValueLabel(field, key) {
+  if (field !== "type") return key;
+  return dealTypeLabel(key) ?? `${key.charAt(0).toUpperCase()}${key.slice(1).replaceAll("_", " ")}`;
+}
+
 /**
  * Bucket rows by one field, in the PRODUCER's order of first appearance, with
  * the null bucket appended at the end.
@@ -132,7 +131,10 @@ export function bucketRows(deals, field) {
     const raw = deal[field];
     if (raw === null || raw === undefined || raw === "") { missing += 1; continue; }
     const key = String(raw);
-    if (!byKey.has(key)) { byKey.set(key, { key, label: key, count: 0, missing: false }); order.push(key); }
+    if (!byKey.has(key)) {
+      byKey.set(key, { key, label: dimensionValueLabel(field, key), count: 0, missing: false });
+      order.push(key);
+    }
     byKey.get(key).count += 1;
   }
   const out = order.map((key) => Object.freeze(byKey.get(key)));
@@ -252,7 +254,7 @@ export function touchCoverage(deals) {
 }
 
 /** The words a null `last_review_at` gets. It is never a zero-day clock. */
-export const NEVER_REVIEWED = "never reviewed here";
+export const NEVER_REVIEWED = "Never reviewed";
 
 /**
  * The `accounts[]` rollup, in the verb's own order, with every count narrowed
@@ -318,7 +320,7 @@ export function selectionLabel(group, pick) {
     const column = COLUMNS.find((entry) => entry.slug === pick);
     return `${dimension.label}: ${column ? column.label : String(pick)}`;
   }
-  return `${dimension.label}: ${String(pick)}`;
+  return `${dimension.label}: ${dimensionValueLabel(group, String(pick))}`;
 }
 
 /**

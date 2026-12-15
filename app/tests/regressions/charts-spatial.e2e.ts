@@ -1,7 +1,12 @@
-import type { Browser } from "@e2e-dev/web";
+import { type Browser, test as base } from "@e2e-dev/web";
 import { expect, type JsonValue } from "e2e";
 import { fullCharts, historicalFit, populatedCharts, sparseCharts } from "../fixtures/charts-spatial.ts";
 import { focusRingContrast, isPhone, reverseTabCovers, settled, spatialTest } from "./spatial.ts";
+
+// The shared setup reads the viewport before opening Reports.
+base.beforeEach(async ({ browser }) => {
+  await browser.goto("about:blank");
+});
 
 // The owner's rule for Charts (#2167): on a computer the page never scrolls, however full the board and whatever
 // is open. One flush surface holds the snapshot bar, the slice strip, every chart and Historical client fit; a tile
@@ -92,6 +97,62 @@ for (const [state, board] of boards)
     }
     release();
   });
+
+test("Charts keeps Accounts text in view at desktop widths", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubCharts(browser, fullCharts);
+  await browser.addInitScript(() => {
+    const key = "doctorcre.visual-preferences";
+    const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(key, JSON.stringify({ ...preferences, walkthroughSeen: { joe: true } }));
+  });
+  for (const viewport of computerSizes) {
+    await browser.setViewport(viewport);
+    await app.open(chartsPath);
+    await expect(browser.locator('#chartAccounts tbody th:text-is("Demo Orthodontics")')).toBeVisible();
+    await settled(browser);
+    const accounts = await browser.evaluate(async () => {
+      await document.fonts.ready;
+      const scroll = document.querySelector("#chartAccounts .chart-scroll");
+      const table = scroll?.querySelector("table");
+      const column = [...(table?.querySelectorAll("thead th") ?? [])].findIndex(
+        (cell) => cell.textContent === "Last review",
+      );
+      if (!scroll || !table || column < 0) throw new Error("Missing Accounts review column");
+      const viewport = scroll.getBoundingClientRect();
+      const reviews = [...table.rows]
+        .slice(1)
+        .map((row) => row.cells[column])
+        .filter((cell) => cell !== undefined);
+      const range = document.createRange();
+      const clipped = [...table.querySelectorAll("th, td")].filter((cell) => {
+        const content = cell.querySelector("summary") ?? cell;
+        const box = cell.getBoundingClientRect();
+        return [...content.childNodes].some((node) => {
+          if (node.nodeType !== Node.TEXT_NODE) return false;
+          range.selectNodeContents(node);
+          return [...range.getClientRects()].some((line) => line.right > Math.min(box.right, viewport.right));
+        });
+      });
+      return {
+        overflow: scroll.scrollWidth - scroll.clientWidth,
+        reviews: reviews.map((cell) => cell.textContent?.trim()),
+        clipped: clipped.map((cell) => cell.textContent?.trim()),
+      };
+    });
+    const report = `${viewport.width}x${viewport.height} ${JSON.stringify(accounts)}`;
+    expect(
+      accounts.reviews.some((review) => /never reviewed/i.test(review ?? "")),
+      report,
+    ).toBe(true);
+    expect(accounts.clipped, report).toEqual([]);
+    expect(accounts.overflow, report).toBe(0);
+  }
+});
 
 test("Charts keeps every market reachable when the Market × Attention legend wraps", {
   tags: ["regression", "spatial"],
@@ -229,6 +290,11 @@ for (const [theme, assist] of [
     const marks = [...sliced.marks, ...market.marks, ...failed.marks];
     const measured = [...sliced.measured, ...market.measured, ...failed.measured];
     expect(text, "text under 4.5:1").toEqual([]);
+    expect(sliced.marketFills.length, "distinct market tints").toBeGreaterThan(1);
+    expect(
+      Math.max(...sliced.marketFills, ...market.marketFills),
+      "market fills stay close to the tile surface",
+    ).toBeLessThanOrEqual(1.5);
     expect(marks, "bars, edges, chosen marks, fold cues and focus under 3:1").toEqual([]);
     // Below 480px the bar column gives way to the counts, so only a wider screen draws bars.
     const phone = await isPhone(browser);
@@ -597,6 +663,9 @@ function chartsContrast(browser: Browser) {
         getComputedStyle(focused).outlineColor,
         focused.id === "chartCoverage" ? focused : undefined,
       );
-    return { text, marks, measured: [...new Set(measured)] };
+    const marketFills = [...document.querySelectorAll(".market-attention-pick")].map((pick) =>
+      ratio(channels(getComputedStyle(pick).backgroundColor), backdrop(pick.parentElement)),
+    );
+    return { text, marks, measured: [...new Set(measured)], marketFills: [...new Set(marketFills)] };
   });
 }
