@@ -49,7 +49,9 @@ The state paths have these migration sources.
 
 The intake job writes `agenda.json` beside `state.json` with mode `0600` after each successful calendar decode. Local assistants can read the same agenda, including attendees, that intake sends to the Engine. If calendar decoding fails, the last good file stays in place.
 
-Lease intake needs page text and stable character positions for citations. `pypdf` supplies those through a pure-Python dependency. `pdfplumber` adds layout and table tooling, while PyMuPDF ships a native library and PDFKit would require a compiled Swift helper. [pypdf text extraction](https://pypdf.readthedocs.io/en/stable/user/extract-text.html)
+Deal PDF intake needs page text and stable character positions for citations. `pypdf` supplies those through a pure-Python dependency. `pdfplumber` adds layout and table tooling, while PyMuPDF ships a native library and PDFKit would require a compiled Swift helper. [pypdf text extraction](https://pypdf.readthedocs.io/en/stable/user/extract-text.html)
+
+With Claude configured, Studio sends the page text of any filed deal PDF to Claude when the Engine permits a fresh structured extraction attempt.
 
 The runtime checks each recipient through the Engine's Jobs Access door at `POST /jobs/mail-contact-policy` under the `mail_capture` job. A failed check, missing answer, active person or current firm restriction, prospect do-not-contact suppression or outreach opt-out prevents dispatch. An opt-out blocks the original address before promotion and follows a known or uniquely matched party to their other addresses. A shared address alone cannot identify a party. The answer contains only the requested addresses and their blocked flags. Verify the door against both copied mailboxes before enabling the sender.
 

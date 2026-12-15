@@ -14,7 +14,7 @@ from zipfile import BadZipFile, ZipFile
 
 from .agenda import agenda
 from .engine import JobError
-from .lease_text import lease_audience, pdf_text, structured_text
+from .lease_text import pdf_text, structured_text
 from .outlook import ADDRESS, addresses, iso
 from .state import key
 
@@ -570,8 +570,7 @@ class Intake:
         self.save()
         source = receipt.body.get("extraction_id")
         if (self.config.claude is not None and receipt.body.get("structured_allowed") is True
-                and receipt.body.get("existing") is False and isinstance(source, str) and UUID.fullmatch(source)
-                and lease_audience(request["name"], text["pages"])):
+                and receipt.body.get("existing") is False and isinstance(source, str) and UUID.fullmatch(source)):
             try:
                 structured = structured_text(self.config.claude, self.config.model, text["pages"])
             except (JobError, OSError, ValueError, subprocess.SubprocessError):
