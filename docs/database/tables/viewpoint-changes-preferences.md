@@ -164,6 +164,7 @@ flowchart LR
 | [contract_date_warning_preference](next.contract_date_warning_preference.md) (`user_id`)                       | [app_user](next.app_user.md) (`id`)                                        |
 | [contract_date_warning_preference](next.contract_date_warning_preference.md) (`user_id`, `is_account_partner`) | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
 | [deal_field_restore](next.deal_field_restore.md) (`deal_change_id`)                                            | [change](next.change.md) (`id`)                                            |
+| [doc_deal_decision](next.doc_deal_decision.md) (`note_change_id`)                                              | [change](next.change.md) (`id`)                                            |
 | [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                     | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
 | [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                                   | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
 | [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                     | [change](next.change.md) (`id`)                                            |
@@ -191,7 +192,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17)
+[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (5) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17)
 
 ## Tables
 

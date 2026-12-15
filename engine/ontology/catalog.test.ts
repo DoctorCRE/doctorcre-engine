@@ -29,6 +29,13 @@ before(async () => {
 	// Rewind the current database to the schema the historical publications describe.
 	await beforeBrokerageSplits(db);
 	await db.query(`
+		drop table next.doc_deal_decision, next.doc_debrief_draft, next.doc_nudge_draft;
+		drop function next.check_doc_decision_source(), next.keep_doc_decision_links(),
+			next.lock_debrief_ask(uuid), next.doc_note_has_other_ask(uuid, uuid),
+			next.doc_nudge_controls(uuid, text, timestamptz, uuid, text, text),
+			next.lock_doc_deal_sources(uuid, uuid, uuid[], uuid[]),
+			next.doc_release_matches(uuid, integer, text, uuid),
+			next.doc_deal_evidence(uuid, uuid, text, text);
 		drop view next_partner.lease_projection;
 		drop table next.document_extraction_projection;
 		drop index next.document_extraction_latest_pdf;

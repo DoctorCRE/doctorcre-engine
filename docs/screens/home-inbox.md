@@ -70,6 +70,14 @@ Only saved edits to replies and first outreach messages count toward [personal d
 
 The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history. Updates is no longer a separate screen; its address opens Home.
 
+## Private deal decisions
+
+Home can request `GET /api/engine/doc/deal-decisions` alongside the v6 dashboard. Only the signed-in owner sees the filed evidence, drafts, follow-ups and reversible notes. Skip this read in Cover. The dashboard and linked cards remain available independently to older clients.
+
+After a filing choice, Doc can prepare a broker reply and a separate client update. If the evidence changes, review the new terms and both messages with `POST /api/engine/doc/deal-decisions/:activity/review`. Undo an unchanged generated note with `POST /api/engine/doc/deal-decisions/:activity/undo-note`. The original filing remains in place. Each message still needs its own approval.
+
+Use `POST /api/engine/doc/deal-decisions/watch` to control a follow-up. The expanded watch list at `GET /api/engine/doc/watches?view=decisions` includes stalled deals and deadlines. Add `choose=1` to request available choices. Older clients omit these watch kinds even when a source becomes unavailable.
+
 ## Cover
 
 Partner Cover exposes authorized shared responsibilities with their sources. Private email reviews and send authority stay with the mailbox owner. Partner asks retain the affected record and author.

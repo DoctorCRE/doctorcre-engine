@@ -110,6 +110,12 @@ test("only the mailbox owner can watch, a later reply retires wording and preser
 	const [paused] = await read();
 	assert.ok(paused);
 	assert.equal(paused.state, "paused");
+	assert.equal(paused.choice, null);
+	const expanded = () =>
+		docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			readWatches(tx, now, false, true),
+		);
+	assert.equal((await expanded())[0]?.choice, null);
 	assert.equal(
 		await change({ action: "resume", id: w.id, version: paused.version }),
 		true,
@@ -133,9 +139,18 @@ test("only the mailbox owner can watch, a later reply retires wording and preser
 	assert.equal((await read())[0]?.docOnly, true);
 	assert.equal(await act("delivery"), true);
 	assert.equal((await read())[0]?.docOnly, false);
+	assert.equal(await act("pause"), true);
 	await db.query(
 		`begin; set local engine.job='old_system'; delete from email_mailbox where activity_id = '${source}' and user_id = '${owner}'; commit;`,
 	);
+	const [revoked] = await expanded();
+	assert.equal(revoked?.state, "unavailable");
+	assert.equal(revoked.choice, null);
+	assert.doesNotMatch(
+		JSON.stringify(revoked),
+		/Please confirm|Plan review|accessible test fit/,
+	);
+	assert.equal(await act("resume"), true);
 	const [unbound] = await read();
 	assert.equal(unbound?.state, "unavailable");
 	assert.equal(unbound?.choice, null);
@@ -375,4 +390,90 @@ test("each partner keeps at most thirty active watches", async () => {
 		`update next.doc_watch set ended = true where owner_user_id = '${busy}' and target = 'lease:1'`,
 	);
 	assert.equal(await change(command, busy), true);
+});
+
+test("stalled choices stay keyed while snoozed, Doc only or paused", async () => {
+	const deal = randomUUID();
+	const key = `stalled:${deal}`;
+	await db.query(
+		`begin;set local engine.user_id='${partner}';insert into deal(id,owner_user_id,name,created_at) values ('${deal}','${partner}','Quiet fixture','2026-11-01');commit;`,
+	);
+	const choices = await docLinkOwnerTransaction(
+		connectionString,
+		partner,
+		(tx) => watchChoices(tx, now, true),
+	);
+	const choice = choices.find((c) => c.key === key);
+	assert.match(choice?.basis ?? "", /^[a-f0-9]{64}$/);
+	assert.ok(await change({ action: "create", key }, partner));
+	const current = async () => {
+		const items = await docLinkOwnerTransaction(
+			connectionString,
+			partner,
+			(tx) => readWatches(tx, now, false, true),
+		);
+		const item = items.find((i) => i.choice?.key === key);
+		assert.ok(item);
+		assert.deepEqual(item.choice, choice);
+		return item;
+	};
+	let item = await current();
+	for (const action of ["snooze", "delivery", "pause"]) {
+		assert.ok(
+			await change({ action, id: item.id, version: item.version }, partner),
+		);
+		item = await current();
+		if (action === "snooze") assert.ok(item.snoozed);
+		if (action === "delivery") assert.ok(item.docOnly);
+	}
+	assert.equal(item.state, "paused");
+});
+
+test("decision watches stay off legacy reads and lose private notes on reassignment", async () => {
+	const deal = randomUUID();
+	const target = `stalled:${deal}`;
+	await db.query(`begin;set local engine.user_id='${partner}';insert into deal(id,owner_user_id,name,created_at) values ('${deal}','${partner}','Fixture','2026-11-01');
+ insert into critical_date(deal_id,kind,due_on,source) values ('${deal}','other','2026-12-15','Fixture');commit;`);
+	const expanded = () =>
+		docLinkOwnerTransaction(connectionString, partner, (tx) =>
+			readWatches(tx, now, false, true),
+		);
+	const choices = await docLinkOwnerTransaction(
+		connectionString,
+		partner,
+		(tx) => watchChoices(tx, now, true),
+	);
+	assert.ok(choices.some((c) => c.key === target));
+	assert.ok(choices.some((c) => c.key.startsWith(`deadline:${deal}:`)));
+	assert.ok(await change({ action: "create", key: target }, partner));
+	const item = (await expanded()).find((i) => i.choice?.key === target);
+	assert.ok(item);
+	assert.ok(
+		await change(
+			{
+				action: "save",
+				id: item.id,
+				version: item.version,
+				text: "Private reminder",
+			},
+			partner,
+		),
+	);
+	const saved = (await expanded()).find((i) => i.id === item.id);
+	assert.equal(saved?.note, "Private reminder");
+	assert.ok(
+		await change(
+			{ action: "pause", id: item.id, version: saved.version },
+			partner,
+		),
+	);
+	await db.query(
+		`begin;set local engine.user_id='${partner}'; update deal set owner_user_id='${owner}' where id='${deal}';commit;`,
+	);
+	assert.ok(!(await read(partner)).some((i) => i.id === item.id));
+	const lost = (await expanded()).find((i) => i.id === item.id);
+	assert.equal(lost?.state, "unavailable");
+	assert.equal(lost.choice, null);
+	assert.doesNotMatch(JSON.stringify(lost), /Private reminder|Fixture/);
+	assert.equal(lost.note, null);
 });

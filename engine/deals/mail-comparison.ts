@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import type { FileTermField } from "../../shared/offer-reconciliation.ts";
 import type { DB, JsonObject } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
 
@@ -131,4 +132,81 @@ export function comparison(
 		differences,
 		actions: [...actions, "dismiss"],
 	};
+}
+
+export const inboundRollout = "2026-12-15T13:36:46Z";
+
+export const currentMailFiles = sql<boolean>`not exists (
+	select from jsonb_array_elements(c.report->'attachment_terms') term
+	join document successor on successor.supersedes_id = (term->>'document_id')::uuid
+)`;
+
+// Shared by queue selection, capture under the email lock and owner reconciliation.
+// A human link settles the ranking. Only a live correction can contest it.
+export const inboundMail = sql`
+ select a.activity_id,a.deal_id,u.id owner_user_id,c.id::text link_change_id,
+   c.changed_at,c.changed_by_user_id,e.authored,e.body,e.sender,e.subject,e.conversation_id
+ from activity_about a join deal d on d.id=a.deal_id
+ join app_user u on u.id=d.owner_user_id and u.is_account_partner
+ join email_mailbox m on m.activity_id=a.activity_id and m.user_id=u.id
+ join email e on e.activity_id=m.activity_id
+ join change c on c.table_name='activity_about' and c.action='insert'
+  and c.record=jsonb_build_object('activity_id',a.activity_id,'deal_id',a.deal_id,
+   'party_id',null,'property_id',null,'created_at',a.created_at)
+ where not exists(select from party_email p join app_user partner on partner.id=p.party_id
+    where partner.is_account_partner and p.address=e.sender)
+  and not exists(select from activity_about b where b.activity_id=a.activity_id and b.deal_id<>a.deal_id)
+  and not exists(select from proposal p where p.activity_id=a.activity_id
+    and (p.kind='file_to_deal' or p.kind='possible_new_deal' and coalesce(p.filing_scope,'deal')<>'vendor')
+    and (p.status='pending' or p.status='dismissed' and p.deal_id=a.deal_id))
+  and coalesce((select phase from deal_phase_change where deal_id=d.id order by happened_at desc limit 1),'') not in ('closed','dead')`;
+
+export const reviewedMail = (
+	mailbox: string,
+) => sql`select * from (${inboundMail}) filed
+ where owner_user_id=(select id from app_user where slug=${mailbox}) and changed_by_user_id is not null and changed_at>=${inboundRollout}::timestamptz`;
+
+export async function seedInboundMail(
+	tx: Db,
+	deal: string,
+	source: { activity_id: string } | { document_id: string },
+) {
+	await sql`insert into doc_deal_decision(owner_user_id,activity_id,deal_id,source_session_id)
+ select owner_user_id,activity_id,deal_id,null from (${inboundMail}) filed
+ where deal_id=${deal} and ${
+		"activity_id" in source
+			? sql`activity_id=${source.activity_id}`
+			: sql`exists(select from email_document ed where ed.document_id=${source.document_id}
+ and ed.email_activity_id=filed.activity_id)`
+ }
+ on conflict do nothing`.execute(tx);
+}
+
+// The same-day query above answers whether to append a round, not what changed.
+export async function comparisonRound(
+	tx: Db,
+	source: OfferRef & {
+		activity_id: string;
+		answers_round?: number | undefined;
+	},
+	happenedAt: string,
+	offerId: string | null,
+) {
+	const { rows } = await sql<{
+		terms: Record<FileTermField, number | null>;
+		explicit: boolean;
+		peers: string;
+	}>`
+ select to_jsonb(o) terms, o.round is not distinct from ${source.answers_round ?? null}::integer as explicit,
+ count(*) over(partition by o.offered_at) peers
+ from offer o left join offer current_offer on current_offer.id=${offerId}
+ where o.deal_id=${source.deal_id} and o.property_id=${source.property_id}
+ and o.offered_at<coalesce(current_offer.offered_at,${source.offered_at ?? happenedAt}::timestamptz)
+ and (current_offer.id is null or o.round<current_offer.round)
+ and not exists(select from deal_mail_change m where m.activity_id=${source.activity_id} and m.offer_id=o.id)
+ order by explicit desc,o.offered_at desc limit 1`.execute(tx);
+	const prior = rows[0];
+	return prior && (prior.explicit || prior.peers === "1")
+		? prior.terms
+		: undefined;
 }

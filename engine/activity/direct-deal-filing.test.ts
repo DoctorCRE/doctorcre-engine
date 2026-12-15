@@ -89,7 +89,7 @@ function link(
 async function filings(activity_id: string) {
 	const { rows } = await db.query(
 		`select kind, deal_id, filing_scope, status, decided_by_user_id, superseded_reason
-		from proposal where activity_id = $1 order by kind, status desc`,
+		from proposal where activity_id = $1 order by kind, status desc, created_at, id`,
 		[activity_id],
 	);
 	return rows;
@@ -124,10 +124,10 @@ async function staleRequests(activity_id: string) {
 	return rows[0]?.stale;
 }
 
-test("a partner's deal link settles the requests it answers and keeps conflicting and vendor questions", async () => {
+test("a direct filing settles earlier alternatives and leaves vendor questions open", async () => {
 	const mail = await email("partner-link");
 	await proposed(mail, deal);
-	await proposed(mail, otherDeal);
+	const alternative = await proposed(mail, otherDeal);
 	await proposed(mail);
 	const scoped = {
 		deal: await email("partner-link-deal"),
@@ -142,15 +142,62 @@ test("a partner's deal link settles the requests it answers and keeps conflictin
 
 	assert.deepEqual(await filings(mail), [
 		request("file_to_deal", deal, "superseded", partnerA),
-		request("file_to_deal", otherDeal),
+		request("file_to_deal", otherDeal, "superseded", partnerA),
 		request("possible_new_deal", null, "superseded", partnerA),
 	]);
+	const [status] = await save(partner, `proposals/${alternative}/decision`, {
+		idempotency_key: randomUUID(),
+		decision: "accept",
+		deal_id: otherDeal,
+		reason: "Earlier screen.",
+	});
+	assert.equal(status, 409);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select deal_id from activity_about where activity_id = $1 and deal_id is not null",
+				[mail],
+			)
+		).rows,
+		[{ deal_id: deal }],
+	);
 	for (const [scope, activity] of Object.entries(scoped))
 		assert.deepEqual(await filings(activity), [
 			scope === "deal"
 				? request("possible_new_deal", null, "superseded", partnerA, scope)
 				: request("possible_new_deal", null, "pending", null, scope),
 		]);
+});
+
+test("a filing leaves another holder's suggestion and an ambiguous multi-link filing alone", async () => {
+	const mail = await email("another-holder");
+	const held = randomUUID();
+	await db.query(`begin; select set_config('engine.job','mail_capture',true);
+		insert into email_mailbox(activity_id,user_id) values ('${mail}','${partnerB}');
+		select set_config('engine.job','',true), set_config('engine.user_id','${partnerA}',true);
+		insert into deal(id,name, owner_user_id) values ('${held}','Held','${partnerB}'); commit;`);
+	await proposed(mail, held);
+	assert.equal(
+		(
+			await db.query(
+				"select ball_user_id from proposal where activity_id = $1",
+				[mail],
+			)
+		).rows[0].ball_user_id,
+		partnerB,
+	);
+	assert.equal((await link(partner, mail, deal))[0], 200);
+	assert.deepEqual(await filings(mail), [request("file_to_deal", held)]);
+	const multiple = await email("multiple");
+	await proposed(multiple, otherDeal);
+	await db.query(`begin; select set_config('engine.user_id','${partnerA}',true);
+		with third as (insert into deal(name,owner_user_id) values ('Third','${partnerA}') returning id)
+		insert into activity_about(activity_id,deal_id)
+		select '${multiple}'::uuid,id from third union all select '${multiple}'::uuid,'${deal}'::uuid;
+		commit;`);
+	assert.deepEqual(await filings(multiple), [
+		request("file_to_deal", otherDeal),
+	]);
 });
 
 test("mail capture's replay link settles a request without naming a partner", async () => {
@@ -221,6 +268,26 @@ test("accepting a single deal suggestion settles the same email's new-deal quest
 	assert.deepEqual(rows, [{ status: "superseded" }]);
 });
 
+test("accepting a proposal remains a filing decision for competing deals", async () => {
+	const activity = await email("accept-alternative");
+	const first = await proposed(activity, deal);
+	const second = await proposed(activity, otherDeal);
+	const [status, result] = await save(partner, `proposals/${first}/decision`, {
+		idempotency_key: randomUUID(),
+		decision: "accept",
+		deal_id: deal,
+		reason: "Reviewed the choice.",
+	});
+	assert.equal(status, 200, JSON.stringify(result));
+	const { rows } = await db.query(
+		"select status, superseded_reason from proposal where id = $1",
+		[second],
+	);
+	assert.deepEqual(rows, [
+		{ status: "superseded", superseded_reason: "Filing decided" },
+	]);
+});
+
 test("a request for the deal an email is on is saved settled and a later question stays a correction", async () => {
 	const mail = await email("already-filed");
 	assert.equal((await link(partner, mail, deal))[0], 200);
@@ -267,7 +334,7 @@ test("a deal-only question settles by when it was asked, not when it was saved",
 
 test("a partner's unlink keeps its history and the settled requests", async () => {
 	const mail = await email("unlinked");
-	await proposed(mail, deal);
+	await proposed(mail, otherDeal);
 	assert.equal((await link(partner, mail, deal))[0], 200);
 	await db.query(`begin; select set_config('engine.user_id', '${partnerA}', true);
 		delete from activity_about where activity_id = '${mail}' and deal_id = '${deal}';
@@ -276,7 +343,7 @@ test("a partner's unlink keeps its history and the settled requests", async () =
 	assert.equal(status, 200);
 	assert.deepEqual(body.about, [{ party_id: contact }]);
 	assert.deepEqual(await filings(mail), [
-		request("file_to_deal", deal, "superseded", partnerA),
+		request("file_to_deal", otherDeal, "superseded", partnerA),
 	]);
 	const { rowCount } = await db.query(
 		`select from change where table_name = 'activity_about' and action = 'delete'
@@ -387,7 +454,7 @@ test("a deal link racing a decision on another deal settles once without a deadl
 			}),
 	]);
 	assert.equal(linking?.[0], 200);
-	assert.equal(deciding?.[0], 200, JSON.stringify(deciding?.[1]));
+	assert.equal(deciding?.[0], 409, JSON.stringify(deciding?.[1]));
 	const { rows } = await db.query(
 		"select id, status from proposal where activity_id = $1 order by id",
 		[mail],
@@ -396,7 +463,7 @@ test("a deal link racing a decision on another deal settles once without a deadl
 		rows,
 		[
 			{ id: filing, status: "superseded" },
-			{ id: conflict, status: "accepted" },
+			{ id: conflict, status: "superseded" },
 		].sort((a, b) => a.id.localeCompare(b.id)),
 	);
 	assert.equal(await staleRequests(mail), 0);

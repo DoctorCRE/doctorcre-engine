@@ -127,6 +127,69 @@ flowchart LR
   center --- n0
 ```
 
+### Doc deal decision
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc deal decision"]
+  n0["Activity (area)"]
+  center --- n0
+  n1["Changes and preferences (area)"]
+  center --- n1
+  n2["Deals (area)"]
+  center --- n2
+  n3["Doc email draft"]
+  center --- n3
+  n4["Email (area)"]
+  center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
+```
+
+### Doc debrief draft
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc debrief draft"]
+  n0["Doc email draft"]
+  center --- n0
+  n1["Doc turn"]
+  center --- n1
+  n2["People (area)"]
+  center --- n2
+```
+
+### Doc nudge draft
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc nudge draft"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Doc email draft"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
 ### Doc email draft
 
 ```mermaid
@@ -142,10 +205,16 @@ flowchart LR
   center --- n0
   n1["Doc conversation"]
   center --- n1
-  n2["Doc turn"]
+  n2["Doc deal decision"]
   center --- n2
-  n3["Email (area)"]
+  n3["Doc debrief draft"]
   center --- n3
+  n4["Doc nudge draft"]
+  center --- n4
+  n5["Doc turn"]
+  center --- n5
+  n6["Email (area)"]
+  center --- n6
 ```
 
 ### Doc skill push event
@@ -375,15 +444,15 @@ flowchart LR
   center --- n1
   n2["Doc conversation"]
   center --- n2
-  n3["Doc email draft"]
+  n3["Doc debrief draft"]
   center --- n3
-  n4["Doc knowledge revision"]
+  n4["Doc email draft"]
   center --- n4
-  n5["Doc local filing"]
+  n5["Doc knowledge revision"]
   center --- n5
-  n6["Doc ontology revision"]
+  n6["Doc local filing"]
   center --- n6
-  n7["Doc provider thread"]
+  n7["Doc ontology revision"]
   center --- n7
 ```
 
@@ -396,16 +465,18 @@ config:
 ---
 flowchart LR
   center["Doc turn"]
-  n0["Doc skill session"]
+  n0["Doc provider thread"]
   center --- n0
-  n1["Doc standing occurrence"]
+  n1["Doc skill session"]
   center --- n1
-  n2["Doc turn attachment"]
+  n2["Doc standing occurrence"]
   center --- n2
-  n3["Email (area)"]
+  n3["Doc turn attachment"]
   center --- n3
-  n4["Home and calendar (area)"]
+  n4["Email (area)"]
   center --- n4
+  n5["Home and calendar (area)"]
+  center --- n5
 ```
 
 ### Doc turn attachment
@@ -615,6 +686,15 @@ flowchart LR
 | [doc_conversation](next.doc_conversation.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_conversation_id`, `owner_user_id`)                        | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_turn_id`, `owner_user_id`)                                | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [doc_deal_decision](next.doc_deal_decision.md) (`activity_id`)                                                       | [activity](next.activity.md) (`id`)                                                                            |
+| [doc_deal_decision](next.doc_deal_decision.md) (`owner_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_deal_decision](next.doc_deal_decision.md) (`note_change_id`)                                                    | [change](next.change.md) (`id`)                                                                                |
+| [doc_deal_decision](next.doc_deal_decision.md) (`deal_id`)                                                           | [deal](next.deal.md) (`id`)                                                                                    |
+| [doc_deal_decision](next.doc_deal_decision.md) (`client_turn_id`, `owner_user_id`)                                   | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
+| [doc_deal_decision](next.doc_deal_decision.md) (`reply_id`, `owner_user_id`)                                         | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)                                                     |
+| [doc_debrief_draft](next.doc_debrief_draft.md) (`draft_turn_id`, `owner_user_id`)                                    | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
+| [doc_debrief_draft](next.doc_debrief_draft.md) (`debrief_id`, `owner_user_id`)                                       | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [doc_debrief_draft](next.doc_debrief_draft.md) (`recipient_party_id`)                                                | [party](next.party.md) (`id`)                                                                                  |
 | [doc_draft_rewrite](next.doc_draft_rewrite.md) (`owner_user_id`, `is_account_partner`)                               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_email_draft](next.doc_email_draft.md) (`conversation_id`, `owner_user_id`)                                      | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
@@ -636,6 +716,9 @@ flowchart LR
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                                                     | [doc_link](next.doc_link.md) (`owner_user_id`)                                                                 |
 | [doc_local_filing](next.doc_local_filing.md) (`turn_id`, `owner_user_id`)                                            | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_nudge_draft](next.doc_nudge_draft.md) (`owner_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_nudge_draft](next.doc_nudge_draft.md) (`deal_id`)                                                               | [deal](next.deal.md) (`id`)                                                                                    |
+| [doc_nudge_draft](next.doc_nudge_draft.md) (`draft_turn_id`, `owner_user_id`)                                        | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
 | [doc_ontology_revision](next.doc_ontology_revision.md) (`turn_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`)                                                                            |
 | [doc_ontology_revision](next.doc_ontology_revision.md) (`release_key`, `kind`, `key`, `version`)                     | [ontology_release_revision](next.ontology_release_revision.md) (`release_key`, `kind`, `key`, `version`)       |
 | [doc_preference_learning](next.doc_preference_learning.md) (`user_id`)                                               | [app_user](next.app_user.md) (`id`)                                                                            |
@@ -672,7 +755,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (4) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (12)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (5) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (14)
 
 ## Tables
 
@@ -682,6 +765,9 @@ Numbers count foreign keys between the two areas.
 - [Doc chat share](next.doc_chat_share.md)
 - [Doc child job](next.doc_child_job.md)
 - [Doc conversation](next.doc_conversation.md)
+- [Doc deal decision](next.doc_deal_decision.md)
+- [Doc debrief draft](next.doc_debrief_draft.md)
+- [Doc nudge draft](next.doc_nudge_draft.md)
 - [Doc email draft](next.doc_email_draft.md)
 - [Doc skill push event](next.doc_skill_push_event.md)
 - [Doc judgment destination](next.doc_judgment_destination.md)

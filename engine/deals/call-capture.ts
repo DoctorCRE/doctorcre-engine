@@ -384,6 +384,18 @@ async function validatedPurposes(
 	return rows;
 }
 
+export function seedInboundCalls(filter: ReturnType<typeof sql>) {
+	return sql`insert into doc_deal_decision(owner_user_id,activity_id,deal_id,source_session_id)
+ select s.owner_user_id,s.activity_id,d.id,s.source_session_id
+ from call_capture_session s join call_capture_deal f using(source_session_id)
+ join deal d on d.id=f.deal_id and d.owner_user_id=s.owner_user_id
+ join app_user u on u.id=d.owner_user_id and u.is_account_partner
+ join activity_about a on a.activity_id=s.activity_id and a.deal_id=d.id
+ join change r on ${callReportInsert}
+ where s.owner_user_id=${ACTING_USER} and d.id=any(s.filed_deal_ids) and s.report_hash is not null
+ and ${filter} on conflict do nothing`;
+}
+
 async function fileReport(
 	tx: Transaction<DB>,
 	source: string,
@@ -462,14 +474,13 @@ async function fileReport(
 					refusal: result?.refusal ?? null,
 				});
 			}
-			if (outcomes.length)
-				await sql`update call_capture_effect e
-			set proposal_id = o.proposal_id, applied = o.applied, refusal = o.refusal
-			from jsonb_to_recordset(${JSON.stringify(outcomes)}::jsonb)
-				as o(effect_key text, proposal_id uuid, applied jsonb, refusal text)
-			where e.source_session_id = ${source} and e.effect_key = o.effect_key`.execute(
-					tx,
-				);
+			await sql`with recorded as (
+				update call_capture_effect e
+				set proposal_id = o.proposal_id, applied = o.applied, refusal = o.refusal
+				from jsonb_to_recordset(${JSON.stringify(outcomes)}::jsonb)
+					as o(effect_key text, proposal_id uuid, applied jsonb, refusal text)
+				where e.source_session_id = ${source} and e.effect_key = o.effect_key
+			) ${seedInboundCalls(sql`s.source_session_id = ${source}`)}`.execute(tx);
 			return {
 				body: await reportReceipt(tx, source, activity_id, deals),
 				status: 201,

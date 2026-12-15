@@ -69,6 +69,7 @@ import {
   openDoc,
   rememberDocScreen,
 } from "./doc-companion";
+import { DocDebrief, debriefProposal, debriefReceipt, reviewedBroker } from "./doc-debrief";
 import {
   type DocChoice,
   type DocLink,
@@ -498,6 +499,7 @@ const proposal = z.discriminatedUnion("kind", [
   preferenceProposal,
   savePlan,
   knowledgeDraftProposal,
+  debriefProposal,
   noteFields.extend({ kind: z.literal("note"), target: source }),
   stepFields.extend({ kind: z.literal("next_step"), target: source }),
   replyFields.extend({ kind: z.literal("reply_draft"), target: source }),
@@ -523,6 +525,7 @@ const emailCopy = z.object({
   failure_reason: z.string().nullish(),
 });
 const docEmailDraft = emailValues.extend({
+  unavailable: z.literal(true).optional(),
   id: z.guid(),
   conversation_id: z.guid(),
   target_kind: z.enum(["deal", "lead", "vendor"]),
@@ -601,6 +604,7 @@ const answer = z.object({
 const confirmation = z.discriminatedUnion("kind", [
   ...skillReceipt.options,
   knowledgeDraftReceipt,
+  debriefReceipt,
   z.object({ kind: z.literal("save_plan"), lines: z.array(savedPlanLine).min(1).max(40) }),
   z.object({ kind: z.literal("preference") }),
   z.object({ kind: z.enum(["note", "next_step"]), id: z.guid(), href: z.string() }),
@@ -656,6 +660,7 @@ const chatTurn = z
     answered_model: docChoices.shape.first.nullish(),
     second_opinion_of: z.guid().nullish(),
     confirmation: confirmation.nullable(),
+    lines: z.array(reviewedBroker).optional(),
     why_doc_acted: whyDocActed.optional(),
     evidence_unavailable: z.enum(["source", "email_evidence"]).optional(),
     approval: approvalScope.nullish(),
@@ -760,7 +765,7 @@ type RecordPicks = [] | [PickerRecord] | [PickerRecord, PickerRecord];
 type ComparisonPicks = z.infer<typeof comparison>["records"];
 type Turn = z.infer<typeof chatTurn>;
 type ChildJob = z.infer<typeof childJob>;
-type Proposal = Exclude<z.infer<typeof proposal>, KnowledgeDraft>;
+type Proposal = Exclude<z.infer<typeof proposal>, KnowledgeDraft | { kind: "debrief" }>;
 type Confirmation = z.infer<typeof confirmation>;
 type ProposalDraft = z.infer<typeof proposalDraft>;
 type DraftField = "doc-question" | "doc-proposal" | "doc-second-opinion" | "doc-email-action" | "doc-child-retry";
@@ -1142,9 +1147,10 @@ function conversationPath(id: string) {
 }
 
 const knowledgeDraftOptIn = "?knowledge_draft=1";
+const dealOptIn = `${knowledgeDraftOptIn}&debrief=1`;
 
 function conversationDetailPath(id: string) {
-  return conversationPath(id) + knowledgeDraftOptIn;
+  return conversationPath(id) + dealOptIn;
 }
 
 function childPath(id: string) {
@@ -1155,8 +1161,8 @@ function sharePath(id: string) {
   return `/shares/${encodeURIComponent(id)}`;
 }
 
-function editPath(chatId: string, turnId: string) {
-  return `${conversationPath(chatId)}/turns/${encodeURIComponent(turnId)}/edit${knowledgeDraftOptIn}`;
+function editPath(chatId: string, turnId: string, context: Ask["context"]) {
+  return `${conversationPath(chatId)}/turns/${encodeURIComponent(turnId)}/edit${context?.kind === "deal" ? dealOptIn : knowledgeDraftOptIn}`;
 }
 
 function confirmationPath(turnId: string) {
@@ -2442,7 +2448,7 @@ function SavedProposal({
   suggestion,
   turnId,
 }: {
-  result: Exclude<Confirmation, KnowledgeReceipt>;
+  result: Exclude<Confirmation, KnowledgeReceipt | { kind: "debrief" }>;
   suggestion: Proposal;
   turnId: string;
 }) {
@@ -3652,6 +3658,14 @@ function TurnEmailCard({
     );
   }
   if (draft.conversation_id !== conversationId) return null;
+  if (draft.unavailable)
+    return (
+      <section aria-label="Email needs review">
+        <p>The source changed. Review the evidence before sending.</p>
+        {draft.subject && <p>{draft.subject}</p>}
+        {draft.body && <p style={{ whiteSpace: "pre-wrap" }}>{draft.body}</p>}
+      </section>
+    );
   const { label, revision } = turnEmailTarget(turn, draft);
   return (
     <EmailDraftCard
@@ -5086,7 +5100,7 @@ function EditQuestion({ chatId, turn, onClose }: { chatId: string; turn: Turn; o
     setFailed(false);
     try {
       const context = recordContext.safeParse(turn.context).data;
-      const { conversation_id } = await docFetch(editPath(chatId, turn.id), sendResponse, {
+      const { conversation_id } = await docFetch(editPath(chatId, turn.id, context), sendResponse, {
         signal: controller.signal,
         body: {
           idempotency_key: key.current,
@@ -6570,8 +6584,8 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       setQuestionFileMessage(undefined);
       const path =
         revised && latest?.idempotency_key === ask.idempotency_key
-          ? editPath(revised.conversation_id, revised.turn_id)
-          : "/turns" + knowledgeDraftOptIn;
+          ? editPath(revised.conversation_id, revised.turn_id, ask.context)
+          : `/turns${ask.context?.kind === "deal" ? dealOptIn : knowledgeDraftOptIn}`;
       const revision = ask.context && "email_revision" in ask.context ? ask.context : undefined;
       const result = await docFetch(path, sendResponse, { body: askBody(attempt) }).catch(async (error: unknown) => {
         if (retired.current) return;
@@ -7181,7 +7195,8 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                   !turn.confirmation &&
                   latestWebsite &&
                   latestWebsite.position > turn.position;
-                const suggestion = skill || candidate?.kind === "knowledge_draft" ? null : candidate;
+                const suggestion =
+                  skill || candidate?.kind === "knowledge_draft" || candidate?.kind === "debrief" ? null : candidate;
                 const storage = ready && privateDraft.current?.("doc-proposal", turn.id);
                 function saveConfirmation(result: Confirmation) {
                   saveGeneration.current += 1;
@@ -7199,16 +7214,20 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                         : row,
                     ),
                   );
+                  await refreshTurn();
+                }
+                async function refreshTurn() {
                   if (!id) return;
+                  const generation = saveGeneration.current;
                   try {
                     const { turns: saved } = await docFetch(conversationDetailPath(id), conversationDetail, {
                       boundRead: true,
                     });
-                    if (retired.current) return;
+                    if (retired.current || generation !== saveGeneration.current) return;
                     const projected = saved.find((row) => row.id === turn.id);
                     if (projected) setTurns((rows) => rows.map((row) => (row.id === turn.id ? projected : row)));
                   } catch (error) {
-                    if (!retired.current) reportDocReadFailure("refresh refused reply", error);
+                    if (!retired.current) reportDocReadFailure("refresh turn", error);
                   }
                 }
                 const credited = creditedModel(turn, !!opinionOf || comparedTurns.has(turn.id));
@@ -7405,7 +7424,28 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                           pendingApproval={turn.approval?.id}
                         />
                       )}
-                      {turn.confirmation?.kind === "knowledge_draft" ? (
+                      {turn.confirmation?.kind === "debrief" || candidate?.kind === "debrief" ? (
+                        draftStorage && (
+                          <DocDebrief
+                            turnId={turn.id}
+                            proposal={candidate?.kind === "debrief" ? candidate : undefined}
+                            receipt={turn.confirmation?.kind === "debrief" ? turn.confirmation : undefined}
+                            lines={turn.lines}
+                            recipient={sharedBy}
+                            primary={turn.id === leadDecisionTurn}
+                            request={docFetch}
+                            storage={(action) => draftStorage("doc-proposal", `${turn.id}:${action}`)}
+                            onSaved={(result) => {
+                              saveConfirmation(result);
+                              if (!result.undone && result.draft_line_ids.length) void refreshTurn();
+                            }}
+                            onAddStop={(target, prompt) => {
+                              setPickedRecords([{ ...target, city: null }]);
+                              writeQuestion(question ? `${question}\n${prompt}` : prompt);
+                            }}
+                          />
+                        )
+                      ) : turn.confirmation?.kind === "knowledge_draft" ? (
                         <SavedKnowledgeDraft receipt={turn.confirmation} storage={storage} />
                       ) : candidate?.kind === "knowledge_draft" ? (
                         storage && (

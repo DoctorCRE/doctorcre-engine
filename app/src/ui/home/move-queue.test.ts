@@ -385,3 +385,75 @@ test("Work tied to an active deal leads with Deal and keeps where it came from a
   assert.ok(draft?.kind === "item");
   assert.equal(draft.item.deal_id, null, "the reply still saves against its own draft");
 });
+
+test("exact deal coverage removes only matching members and gives a shared reply to the inbound decision", async () => {
+  const { D2, B1 } = await import("../../../../shared/doc-deal-decisions.ts");
+  const { decisionQueue, outstandingDecisions } = await import("./move-queue.ts");
+  const reply = { kind: "reply" as const, id: uuid(20), version: 2 };
+  const first = { kind: "proposal" as const, id: uuid(41), version: "15" };
+  const inbound = { ...D2, covered: [reply, first] };
+  const nudge = { ...B1, covered: [reply, { kind: "watch" as const, id: uuid(80), version: 1 }] };
+  const item = review(41, {
+    item_id: `reply_draft:${reply.id}`,
+    source_version: "2",
+    reply_draft_id: reply.id,
+    reply_draft_status: "pending",
+    filing_members: [
+      { proposal_id: first.id, activity_id: uuid(1), version: "15", subject: "Covered email" },
+      { proposal_id: uuid(42), activity_id: uuid(2), version: "16", subject: "Another email" },
+    ],
+    suggestions: [{ id: uuid(43), kind: "next_step" }],
+  });
+  const tiles = { reminders: [step(3)], inbox: [item], waiting: [] };
+  const read = { decisions: [nudge, inbound, inbound], handled: [], withdrawn: [] };
+  const grouped = decisionQueue(tiles, read);
+  assert.equal(grouped.decisions.length, 1);
+  assert.equal(grouped.decisions[0]?.decision.key, inbound.key);
+  assert.deepEqual(
+    grouped.decisions[0]?.nudges.map(({ key }) => key),
+    [nudge.key],
+  );
+  assert.deepEqual([...grouped.coveredWatchIds], [uuid(80)]);
+  assert.deepEqual(grouped.tiles.reminders, tiles.reminders);
+  assert.equal(outstandingDecisions(grouped.tiles.inbox), 2);
+  assert.equal(grouped.tiles.inbox[0]?.title, "Another email");
+  assert.equal(grouped.stale, false);
+
+  const stale = decisionQueue(tiles, {
+    ...read,
+    decisions: [{ ...inbound, covered: [{ ...reply, version: 1 }, first] }],
+  });
+  assert.equal(stale.stale, true);
+  assert.deepEqual(stale.tiles.inbox, tiles.inbox);
+  assert.equal(stale.decisions.length, 0);
+  assert.deepEqual(decisionQueue(tiles, null).tiles, tiles);
+});
+
+test("an unversioned group or an unknown delivery stays visible", async () => {
+  const { D2 } = await import("../../../../shared/doc-deal-decisions.ts");
+  const { decisionQueue, moveCount } = await import("./move-queue.ts");
+  const unresolved = review(41, {
+    filing_members: [{ proposal_id: uuid(41), activity_id: uuid(1), subject: "Check filing" }],
+  });
+  const pendingSend = review(20, {
+    item_id: `reply_draft:${uuid(20)}`,
+    source_version: "2",
+    reply_draft_id: uuid(20),
+    reply_draft_status: "failed",
+    failure_reason: "unconfirmed_after_dispatch",
+    section: "working",
+    dashboard_tile: "waiting",
+  });
+  const normal = { reminders: [step(1)], inbox: [unresolved], waiting: [pendingSend] };
+  const unverified = { ...D2, covered: [{ kind: "proposal" as const, id: uuid(41), version: "42" }] };
+  const sameReply = { ...D2, key: "another-deal", covered: [{ kind: "reply" as const, id: uuid(20), version: 2 }] };
+  const result = decisionQueue(normal, { decisions: [unverified, sameReply], handled: [], withdrawn: [] });
+  assert.equal(result.stale, true);
+  assert.deepEqual(result.tiles, normal);
+  const visible = queueMoves(result.tiles, [], [], [], today, "Dell", [], [], result.decisions);
+  assert.equal(moveCount(visible), 4);
+  assert.deepEqual(
+    result.decisions.map(({ decision }) => decision.key),
+    [sameReply.key],
+  );
+});

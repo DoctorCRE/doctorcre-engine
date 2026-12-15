@@ -7,7 +7,9 @@ import {
 	readCommitment,
 	resolveDue,
 } from "./commitments.ts";
+import { readNudges, validateNudgeSource } from "./deals/nudge.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readDocMailPriorities } from "./doc-mail.ts";
 import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
 import { readHomeUpdates } from "./home-inbox-reviews-updates.ts";
@@ -1250,3 +1252,203 @@ test("an ambiguous mail review stays in the exact partner's Doc priorities until
 	await revokeMailbox(f, activity_id);
 	assert.deepEqual(await priorities(), []);
 });
+
+async function brokerMail(t: TestContext) {
+	const f = await fixture(t);
+	await partnerMail(f);
+	const partner = await coPartner(f);
+	await f.db.query(`begin; set local engine.job='old_system';
+ insert into role(slug,label) values ('listing_agent','Listing agent') on conflict do nothing;
+ update deal_party set role='listing_agent' where deal_id='${f.deal}';
+ insert into critical_date(deal_id,kind,due_on,source) values ('${f.deal}','other',current_date+3,'Fixture');commit;`);
+	const sender = f.owner + "@partner.example.test",
+		recipient = f.deal + "@example.test";
+	const mail = await quietEmail(f.db, f.deal, f.owner, "Broker", {
+		sender,
+		to: [partner.address, recipient],
+	});
+	const run = <T>(fn: (tx: Transaction<DB>) => Promise<T>) =>
+		nextTransaction(f.connectionString, "save", async (tx) => {
+			await sql`set local engine.job='follow_up_draft'`.execute(tx);
+			return fn(tx);
+		});
+	return { ...f, mail, recipient, sender, partner, run };
+}
+
+test("a broker listed second binds the verified digest and recipient, mixed audiences stay internal", async (t) => {
+	const f = await brokerMail(t);
+	const mixed = await quietEmail(f.db, f.deal, f.owner, "Mixed", {
+		sender: f.sender,
+		to: ["client@example.test", f.recipient],
+	});
+	await f.sweep();
+	assert.equal(await f.state(mixed), undefined);
+	const claim = await f.run(claimFollowUp);
+	assert.ok(claim);
+	assert.equal(claim.input.recipient, f.recipient);
+	await f.run((tx) =>
+		finishFollowUp(
+			tx,
+			claim,
+			{ kind: "answered", reply: followUpAnswer },
+			noGuidance,
+		),
+	);
+	const result = (await f.state(f.mail))?.result;
+	assert.ok(result.draft_id);
+	assert.equal(result.recipient, f.recipient);
+	assert.equal(result.digest, claim.input.hash.toString("hex"));
+	const { rows } = await f.run(async (tx) =>
+		sql`select matches from doc_nudge_controls(${f.deal},${"thread:" + f.mail},now(),${result.draft_id},${result.digest},${result.recipient})`.execute(
+			tx,
+		),
+	);
+	assert.deepEqual(rows, [{ matches: true }]);
+});
+
+test("a paused source is skipped before claim and a mid-request snooze returns the lease to queued", async (t) => {
+	const f = await brokerMail(t);
+	await f.sweep();
+	await f.db.query(
+		`insert into doc_watch(owner_user_id,target,settings,paused) values ('${f.owner}','thread:${f.mail}','{"key":"thread:${f.mail}"}',true)`,
+	);
+	assert.equal(await f.run(claimFollowUp), null);
+	assert.equal((await f.state(f.mail))?.state, "queued");
+	await f.db.query("update doc_watch set paused=false");
+	const claim = await f.run(claimFollowUp);
+	assert.ok(claim);
+	await f.db.query(
+		"update doc_watch set snoozed_until=now()+interval '1 hour'",
+	);
+	await f.run((tx) =>
+		finishFollowUp(
+			tx,
+			claim,
+			{ kind: "answered", reply: followUpAnswer },
+			noGuidance,
+		),
+	);
+	assert.deepEqual(await f.state(f.mail), { state: "queued", result: null });
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+});
+
+type BrokerFixture = Awaited<ReturnType<typeof brokerMail>>;
+const changes = {
+	answer: (f: BrokerFixture) =>
+		quietEmail(f.db, f.deal, f.owner, "Broker", { age: 0, body: "Confirmed." }),
+	file: (f: BrokerFixture) =>
+		f.db.query(`begin;set local engine.job='old_system';insert into document_kind(slug,label) values ('offer','Offer') on conflict do nothing;
+ insert into document(name,r2_key,deal_id,kind,content_type,sha256,bytes) values ('New.pdf','new','${f.deal}','offer','application/pdf',repeat('a',64),20);commit;`),
+	date: (f: BrokerFixture) =>
+		f.db.query(
+			"begin;set local engine.job='old_system';update critical_date set due_on=current_date+20;commit",
+		),
+	hold: (f: BrokerFixture) =>
+		f.db.query(
+			"begin;set local engine.job='old_system';insert into do_not_contact(party_id,reason) select party_id,'Hold' from deal_party;commit",
+		),
+	company: (f: BrokerFixture) =>
+		f.db.query(`begin;set local engine.job='old_system';
+ insert into party(kind,name) values ('company','Example Company');
+ insert into party_company(person_id,company_id) select dp.party_id,p.id from deal_party dp cross join party p where p.kind='company';
+ insert into do_not_contact(party_id,reason) select id,'Hold' from party where kind='company';commit;`),
+	reassignment: (f: BrokerFixture) =>
+		f.db.query(
+			`begin;set local engine.job='old_system';update deal set owner_user_id='${f.partner.id}';commit`,
+		),
+	closure: (f: BrokerFixture) =>
+		f.db.query(`begin;set local engine.job='old_system';insert into phase(slug,label) values ('closed','Closed') on conflict do nothing;
+ insert into deal_phase_change(deal_id,phase,happened_at) values ('${f.deal}','closed',now());commit`),
+	draft: async (f: BrokerFixture) => {
+		const prior = await quietEmail(f.db, f.deal, f.owner, "Broker", {
+			age: 18,
+		});
+		await f.db.query(`begin;set local engine.job='mail_capture';
+ insert into reply_draft(email_activity_id,owner_user_id,proposed_by_job,evidence,subject,body)
+ values ('${prior}','${f.owner}','mail_capture','Tour','Other','Keep this draft');commit`);
+	},
+};
+for (const [change, apply] of Object.entries(changes)) {
+	for (const stage of ["claim", "completion", "approval"]) {
+		test(`a broker follow-up rechecks ${change} before ${stage}`, async (t) => {
+			const f = await brokerMail(t);
+			await f.sweep();
+			if (stage === "claim") {
+				await apply(f);
+				assert.equal(await f.run(claimFollowUp), null);
+			} else {
+				const claim = await f.run(claimFollowUp);
+				assert.ok(claim);
+				if (stage === "completion") await apply(f);
+				await f.run((tx) =>
+					finishFollowUp(
+						tx,
+						claim,
+						{ kind: "answered", reply: followUpAnswer },
+						noGuidance,
+					),
+				);
+				if (stage === "approval") {
+					const { draft_id, digest } = (await f.state(f.mail))?.result ?? {};
+					assert.ok(draft_id);
+					const check = () =>
+						docLinkOwnerTransaction(f.connectionString, f.owner, (tx) =>
+							validateNudgeSource(
+								tx,
+								{
+									kind: "nudge",
+									owner_user_id: f.owner,
+									deal_id: f.deal,
+									target: `thread:${f.mail}`,
+									digest,
+								},
+								{ kind: "reply", id: draft_id, revision: 1 },
+								"approval",
+							),
+						);
+					assert.equal((await check()).kind, "current");
+					await apply(f);
+					assert.equal((await check()).kind, "refused");
+					const home = await docLinkOwnerTransaction(
+						f.connectionString,
+						f.owner,
+						(tx) => readNudges(tx, f.owner, new Date().toISOString()),
+					);
+					assert.equal(
+						home.decisions
+							.flatMap((d) => d.effects)
+							.some(
+								(e) =>
+									e.kind === "draft" &&
+									e.draft.kind === "reply" &&
+									e.draft.id === draft_id,
+							),
+						false,
+					);
+					if (change !== "reassignment")
+						assert.deepEqual(home.withdrawn, [
+							{ kind: "reply", id: draft_id, revision: 1 },
+						]);
+					assert.equal(
+						(await f.db.query("select from reply_draft_release")).rowCount,
+						0,
+					);
+					return;
+				}
+			}
+			assert.equal(
+				(
+					await f.db.query(
+						"select from reply_draft where proposed_by_job='follow_up_draft'",
+					)
+				).rowCount,
+				0,
+			);
+			if (change === "draft")
+				assert.equal(
+					(await f.db.query("select body from reply_draft")).rows[0]?.body,
+					"Keep this draft",
+				);
+		});
+	}
+}

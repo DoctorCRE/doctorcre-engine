@@ -1,4 +1,9 @@
-export const watchKinds = ["meeting", "thread", "lease"] as const;
+const watchKinds = ["meeting", "thread", "lease"] as const;
+export const decisionWatchKinds = [
+	...watchKinds,
+	"stalled",
+	"deadline",
+] as const;
 export const watchStates = [
 	"ready",
 	"outcome",
@@ -18,6 +23,11 @@ export type WatchChoice = {
 	source: string;
 	scope: string[];
 	href: string;
+};
+
+export type DecisionWatchChoice = Omit<WatchChoice, "kind"> & {
+	kind: (typeof decisionWatchKinds)[number];
+	basis?: string;
 };
 
 export type WatchComparison =
@@ -51,4 +61,24 @@ export type WatchItem = {
 	snoozed: string | null;
 	docOnly: boolean;
 	history: { at: string; state: WatchState }[];
+};
+
+export type NudgeTarget =
+	| `thread:${string}`
+	| `stalled:${string}`
+	| `deadline:${string}:${string}`;
+
+export type DecisionWatchCommand = {
+	idempotency_key: string;
+	target: NudgeTarget;
+	basis: string;
+	watch: Pick<WatchItem, "id" | "version"> | null;
+	action:
+		| "create"
+		| "pause"
+		| "resume"
+		| "snooze"
+		| "show"
+		| "end"
+		| "delivery";
 };

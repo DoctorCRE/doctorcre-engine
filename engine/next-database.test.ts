@@ -2813,6 +2813,13 @@ const CHANGEABLE: Record<string, string[]> = {
 		"state",
 		"working_slot",
 	],
+	doc_deal_decision: [
+		"basis_hash",
+		"client_turn_id",
+		"note_change_id",
+		"reply_id",
+	],
+	doc_debrief_draft: ["draft_turn_id"],
 	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
 	doc_conversation: [
 		"archived_at",
@@ -3230,6 +3237,13 @@ const DEFAULTED: Record<string, string[]> = {
 		"sweep_window_at",
 	],
 	doc_turn_attachment: ["claim_id", "link_hash"],
+	doc_deal_decision: [
+		"basis_hash",
+		"client_turn_id",
+		"note_change_id",
+		"reply_id",
+	],
+	doc_debrief_draft: ["draft_turn_id"],
 	doc_email_draft: ["approval_id", "version"],
 	doc_chat_share: ["created_at", "is_account_partner", "revoked_at"],
 	lead_document: ["previous_version"],
@@ -10577,7 +10591,10 @@ test("the direct deal filing migration installs the settlement, keeps saved requ
 		insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job)
 		values ('${saved}', 'file_to_deal', '${EMAIL}', 'email', '${DEAL}', 'Saved before the migration.', 'mail_capture');
 		commit;`);
-	const migration = await readSchema("settle-direct-deal-filing.sql");
+	const migration =
+		(await readSchema("settle-direct-deal-filing.sql")) +
+		"\n" +
+		(await readSchema("add-doc-deal-decisions.sql"));
 	for (const run of [1, 2]) {
 		await legacy.db.query(migration);
 		assert.deepEqual(await settlement(), fresh, `migration run ${run}`);

@@ -6,7 +6,9 @@ import { needsFilingReview } from "./activity/link-ladder.ts";
 import { authoredRanges, mailRevision } from "./activity/mail-task.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
+import { reviewedMail } from "./deals/mail-comparison.ts";
 import { sourceInMailbox } from "./home-email-thread.ts";
+import { beforeEmailHistory } from "./leads/email-history.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import {
@@ -51,6 +53,17 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 	if (!deals.success || !Array.isArray(answer.emails)) return answer;
 	return {
 		...answer,
+		reviewed: z
+			.array(queuedText.passthrough())
+			.parse(answer.reviewed)
+			.map(
+				({
+					authored,
+					history: _history,
+					mail_revision: _revision,
+					...mail
+				}) => ({ ...mail, body: authored ?? beforeEmailHistory(mail.body) }),
+			),
 		emails: answer.emails.map((email) => {
 			const text = queuedText.safeParse(email);
 			if (
@@ -142,6 +155,10 @@ export const routerQueue = new Hono<NextSaveEnv>()
 					if (!job) throw new SaveRefusal(new Refusal(403, "unknown_job"));
 					if (!user)
 						throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
+					if (jobSlug === "mail_capture")
+						await sql`select set_config('engine.user_id',${user.id},true)`.execute(
+							tx,
+						);
 					const { rows } = await sql<{
 						answer: JsonObject;
 					}>`with participant_emails as (
@@ -178,15 +195,30 @@ export const routerQueue = new Hono<NextSaveEnv>()
     from deal d left join market m on m.id = d.market_id
     left join deal_participants participants on participants.deal_id = d.id
     ${filingDealJoins}
-   ), queued_mail as (
-    select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body, e.authored, e.history
-    from email_mailbox m join email e using (activity_id) join activity a on a.id = e.activity_id
+   ), reviewed as (
+    select f.activity_id,f.deal_id,f.link_change_id from (${reviewedMail(userSlug)}) f
+    where ${jobSlug === "mail_capture" && user.is_account_partner}
+     and f.changed_at>=now()-${days} * interval '1 day'
+     and not exists(select from deal_mail_change r where r.activity_id=f.activity_id and r.deal_id=f.deal_id and r.kind='offer')
+   ), ordinary as (
+    select m.activity_id from email_mailbox m join activity a on a.id=m.activity_id
     where m.user_id = ${user.id}::uuid and m.changed_at >= now() - ${days} * interval '1 day'
      and a.happened_at between now() - interval '30 days' and now()
-     and (${after ?? null}::uuid is null or (a.happened_at, a.id) > (select happened_at, id from activity where id = ${after ?? null}::uuid))
-    order by a.happened_at, a.id limit ${limit + 1}
+   ), queue_keys as (
+    select a.id, a.happened_at, m.activity_id is not null as ordinary, r.deal_id, r.link_change_id,
+     row_number() over (order by a.happened_at, a.id) as position
+    from ordinary m full join reviewed r using (activity_id)
+    join activity a on a.id = coalesce(m.activity_id, r.activity_id)
+    where (${after ?? null}::uuid is null or (a.happened_at, a.id) > (select happened_at, id from activity where id = ${after ?? null}::uuid))
+   ), page_end as (
+    -- Carry every intervening review through the ordinary page's cursor.
+    -- Once ordinary mail runs out, the same cursor pages reviews alone.
+    select greatest(${limit}, max(position)) as last_position
+    from (select position from queue_keys where ordinary order by position limit ${limit}) emails
    ), page as (
-    select * from queued_mail order by happened_at, id limit ${limit}
+    select k.*, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body, e.authored, e.history
+    from queue_keys k join email e on e.activity_id = k.id
+    where k.position <= (select last_position from page_end)
    ), thread_entries as (
     select current_mail.id as queued_id, old.id, old.happened_at, prior.conversation_id, prior.subject,
      prior.sender, prior.sender_name, aa.deal_id
@@ -226,7 +258,7 @@ export const routerQueue = new Hono<NextSaveEnv>()
       from email_recipient r join people p on p.address = r.address where r.activity_id = m.id), '[]') as recipients
     from mail m join people s on s.address = m.sender
    ), queued as (
-    select e.id, e.happened_at, jsonb_build_object('activity_id', e.id, 'message_id', e.message_id,
+    select e.id, e.happened_at,e.ordinary,e.deal_id,e.link_change_id, jsonb_build_object('activity_id', e.id, 'message_id', e.message_id,
      'happened_at', e.happened_at, 'outgoing', exists (select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender),
      'mailbox_user', ${userSlug}::text, 'subject', e.subject, 'body', e.body, 'authored', e.authored, 'conversation_id', e.conversation_id,
      'lead_source', exists (select from lead_email_source s where s.activity_id = e.id),
@@ -246,14 +278,17 @@ export const routerQueue = new Hono<NextSaveEnv>()
      || case when ${jobSlug === "mail_capture" && user.is_account_partner} then jsonb_build_object(
       'history', e.history, 'mail_revision', ${mailRevision(sql.ref("e.id"), sql.val(user.id))}) else '{}' end as email
     from page e join participants p using (id)
-   ) select jsonb_build_object('emails', coalesce((select jsonb_agg(email order by happened_at, id) from queued), '[]'),
+   ) select jsonb_build_object('emails', coalesce((select jsonb_agg(email order by happened_at, id) from queued where ordinary), '[]'),
+    'reviewed', coalesce((select jsonb_agg(email || jsonb_build_object('link_change_id',link_change_id,'deal_id',deal_id)
+     order by happened_at,id) from queued where link_change_id is not null),'[]'),
     'open_deals', coalesce((select jsonb_agg(to_jsonb(d) order by deal_id) from open_deals d), '[]'),
     'open_steps', coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'deal_id', s.deal_id, 'party_id', s.party_id,
      'deal_name', sd.name, 'party_name', sp.name,
      'what', s.what, 'due_on', s.due_on, 'created_at', s.created_at) order by s.created_at, s.id)
      from next_step s left join deal sd on sd.id = s.deal_id left join party sp on sp.id = s.party_id
      where s.owner_party_id = ${user.id}::uuid and s.status = 'open' and s.item_title is null), '[]'),
-    'next_cursor', case when (select count(*) from queued_mail) > ${limit} then (select id from page order by happened_at desc, id desc limit 1) end) as answer`.execute(
+    'next_cursor', case when exists (select from queue_keys where position > (select last_position from page_end))
+      then (select id from page order by position desc limit 1) end) as answer`.execute(
 						tx,
 					);
 					return withFilingChoices(rows[0]?.answer ?? {});
