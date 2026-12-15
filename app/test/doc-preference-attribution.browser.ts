@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
+import { D2, type InboundDecision } from "../../shared/doc-deal-decisions.ts";
 import {
   answeredTurn,
   confirmationPath,
@@ -133,6 +134,90 @@ for (const [action, change] of [
     assert.notEqual(rewriteId, undefined);
     assert.partialDeepStrictEqual(state.draftWrites[0], { body: "Short version 1 revised" });
     assertRewriteId(state.draftWrites[0], rewriteId);
+  });
+}
+
+for (const lateBody of [null, "Can we also discuss the renewal option?"]) {
+  const title = lateBody
+    ? "Home keeps broker wording typed during a revised message save"
+    : "Home clears the broker edit after a clean revised message save";
+  test(title, async (t) => {
+    const { page, state, open } = await dashboard(t, 1440, "light");
+    const card = draftCard();
+    state.items = [card];
+    const draftId = card.reply_draft_id;
+    const digest = "b".repeat(64);
+    const revisedDecision = (revision: number, basisHash: string): InboundDecision => ({
+      ...D2,
+      digest,
+      basis_hash: basisHash,
+      covered: [{ kind: "reply", id: draftId, version: revision }],
+      effects: [
+        {
+          kind: "draft",
+          audience: "broker",
+          state: revision === 1 ? "changed" : "review",
+          draft: { kind: "reply", id: draftId, revision },
+        },
+      ],
+    });
+    let decision = revisedDecision(1, D2.digest);
+    const subject = "Revised rent";
+    const body = "We can discuss the revised rent on Thursday.";
+    const acknowledge = Promise.withResolvers<void>();
+    t.after(() => acknowledge.resolve());
+    const path = "/api/engine/doc/deal-decisions";
+    const reviewPath = `**${path}/${D2.source.activity_id}/review`;
+    await page.route(`**${path}`, (route) =>
+      route.fulfill({ json: { decisions: [decision], withdrawn: [], handled: [] } }),
+    );
+    await page.route(reviewPath, async (route) => {
+      await acknowledge.promise;
+      decision = revisedDecision(2, digest);
+      state.items = [{ ...card, source_version: "2" }];
+      Object.assign(state.draft, { version: 2, subject, body });
+      return route.fulfill({ json: { status: "reviewed", deal_id: D2.deal_id, activity_id: D2.source.activity_id } });
+    });
+
+    const row = page.getByRole("button", { name: new RegExp(D2.reason) });
+    const workbench = page.getByRole("region", { name: "Deal decision" });
+    const reply = workbench.getByRole("button", { name: "Reply to broker", exact: true });
+    await open("/?mode=live");
+    await row.click();
+    await workbench.getByRole("button", { name: "Review revised messages" }).click();
+    const editor = workbench.getByRole("region", { name: "Re-review messages" });
+    await editor.getByRole("textbox", { name: "Subject" }).fill(subject);
+    const message = editor.getByRole("textbox", { name: "Message" });
+    await message.fill(body);
+    const request = page.waitForRequest(reviewPath);
+    await editor.getByRole("button", { name: "Save reviewed messages" }).click();
+    assert.deepEqual((await request).postDataJSON().drafts, [
+      { audience: "broker", draft: { kind: "reply", id: draftId, revision: 1 }, subject, body },
+    ]);
+    if (lateBody) await message.fill(lateBody);
+    acknowledge.resolve();
+    await expect(reply).toBeVisible();
+
+    if (!lateBody) {
+      await page.reload();
+      await row.click();
+    }
+    await reply.click();
+    await expect(workbench.getByText(body, { exact: true }).first()).toBeVisible();
+    const unsaved = workbench.getByRole("region", { name: "Your unsaved edit", exact: true });
+    const send = workbench.getByRole("button", { name: "Send reply", exact: true });
+    if (lateBody) {
+      await expect(unsaved).toContainText(lateBody);
+      await expect(send).toBeDisabled();
+      await unsaved.getByRole("button", { name: "Use my edits" }).click();
+      await workbench.getByRole("button", { name: "Save draft", exact: true }).click();
+      await expect.poll(() => state.draftWrites.length).toBe(1);
+      assert.partialDeepStrictEqual(state.draftWrites[0], { subject, body: lateBody, version: 2 });
+      assertRewriteId(state.draftWrites[0], undefined);
+    } else {
+      await expect(unsaved).toHaveCount(0);
+      await expect(send).toBeEnabled();
+    }
   });
 }
 
