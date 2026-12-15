@@ -287,7 +287,6 @@ function contactBlockStart(lines: string[], aliases: ReadonlySet<string>) {
 	const start = Math.max(separator + 1, lines.length - 8);
 	let index = lines.findLastIndex((line) => contact.test(line));
 	if (index < start) return lines.length;
-	if (separator >= 0) return start;
 	while (index > start) {
 		const above = lines[index - 1] ?? "";
 		if (
