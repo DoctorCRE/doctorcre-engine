@@ -6,6 +6,7 @@ import {
 	leadDailyOutreachSchema,
 	leadRadarEnrichSchema,
 	leadRadarIngestSchema,
+	pendingContactEnrichmentSchema,
 } from "../../shared/lead-management.ts";
 import type { EmailCheck } from "./verify-email.ts";
 
@@ -30,11 +31,6 @@ const sources = z.object({
 			last_ok_at: z.iso.datetime({ offset: true }).nullable(),
 		}),
 	),
-});
-const pendingContacts = z.object({
-	candidates: z
-		.array(z.object({ id: z.uuid(), website_url: z.string() }))
-		.max(50),
 });
 const emailChecks = z.strictObject({
 	checks: z.array(
@@ -124,9 +120,12 @@ export function leadRadarClient(env: Env, fetcher: typeof fetch, sleep: Sleep) {
 			sources
 				.parse(await request("sources"))
 				.sources.find(({ id }) => id === sourceId)?.last_ok_at ?? null,
-		pendingContacts: async () =>
-			pendingContacts.parse(await request("enrich/pending?limit=50"))
-				.candidates,
+		pendingContacts: async () => {
+			const { candidates, worked_leads } = pendingContactEnrichmentSchema.parse(
+				await request("enrich/pending?limit=50"),
+			);
+			return [...candidates, ...worked_leads];
+		},
 		enrich: async (batch: LeadRadarEnrich) =>
 			receipt.parse(
 				await request("enrich", leadRadarEnrichSchema.parse(batch), false),

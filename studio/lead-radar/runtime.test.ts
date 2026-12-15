@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	type LeadRadarIngest,
+	leadRadarEnrichSchema,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
+import { leadRadarClient } from "./engine-client.ts";
+import { runEnrichContacts } from "./enrich-contact.ts";
 import { runCostarImport, runDailyOutreach } from "./runtime.ts";
 
 test("Studio posts at most 250 captures per request and retries the same batch", async () => {
@@ -81,6 +84,138 @@ test("the daily run drafts each partner's outreach batch and logs only counts", 
 });
 
 const start = Date.parse("2026-12-14T10:00:00Z");
+
+test("contact enrichment uses only a worked lead's explicit site or unique practice domain", async () => {
+	const target = (
+		last: number,
+		website_url: string | null,
+		email_domains: string[],
+	) => ({
+		party_id: `00000000-0000-4000-8000-00000000000${last}`,
+		candidate_id: `00000000-0000-4000-8000-00000000001${last}`,
+		name: "Example Practice",
+		city: "Example City",
+		state: "FL",
+		phone: "850-555-0184",
+		website_url,
+		email_domains,
+	});
+	const leads = [
+		target(1, "http://explicit.test/", ["ambiguous.test", "other.test"]),
+		target(2, null, ["practice.test", "gmail.com", "sub.outlook.com"]),
+		target(3, null, ["one.test", "two.test"]),
+		target(4, null, ["gmail.com"]),
+		target(5, "https://directory.yelp.com/practice", []),
+		target(6, "https://127.0.0.1/", []),
+		target(7, "https://blocked.test/", []),
+		target(8, "https://redirect.test/", []),
+	];
+	const posted: ReturnType<typeof leadRadarEnrichSchema.parse>["items"] = [];
+	const visited: string[] = [];
+	const verified: string[] = [];
+	const engine = leadRadarClient(
+		{
+			ENGINE_ORIGIN: "https://engine.example.test",
+			ENGINE_ACCESS_CLIENT_ID: "example",
+			ENGINE_ACCESS_CLIENT_SECRET: "example",
+		},
+		async (input, init) => {
+			const url = new URL(String(input));
+			assert.equal(url.origin, "https://engine.example.test");
+			if (url.pathname.endsWith("/pending"))
+				return Response.json({ candidates: [], worked_leads: leads });
+			assert.equal(url.pathname, "/jobs/lead-radar/enrich");
+			posted.push(
+				...leadRadarEnrichSchema.parse(JSON.parse(String(init?.body))).items,
+			);
+			return Response.json({ updated: 1 });
+		},
+		async () => assert.fail("unexpected retry"),
+	);
+	const result = await runEnrichContacts({
+		engine,
+		verifier: {
+			verify: async (email) => {
+				verified.push(email);
+				return {
+					email,
+					status: "verified",
+					provider: "millionverifier",
+					checked_at: new Date(start).toISOString(),
+					mx_host: null,
+					reason: null,
+				};
+			},
+		},
+		fetchPage: async (url) => {
+			visited.push(url.href);
+			if (url.pathname === "/robots.txt") return { status: 404 };
+			if (url.hostname === "blocked.test") return { status: 403 };
+			if (url.hostname === "redirect.test")
+				return { status: 302, location: "https://outside.test/" };
+			return {
+				status: 200,
+				contentType: "text/html",
+				body:
+					url.hostname === "practice.test" && url.pathname === "/contact"
+						? "clinician@practice.test"
+						: "Example Practice",
+			};
+		},
+	});
+	assert.deepEqual(verified, ["clinician@practice.test"]);
+	assert.deepEqual(visited, [
+		"https://explicit.test/robots.txt",
+		"https://explicit.test/",
+		"https://explicit.test/contact",
+		"https://practice.test/robots.txt",
+		"https://practice.test/",
+		"https://practice.test/contact",
+		"https://blocked.test/robots.txt",
+		"https://blocked.test/",
+		"https://redirect.test/robots.txt",
+		"https://redirect.test/",
+	]);
+	assert.deepEqual(
+		posted.map((item) => [
+			"party_id" in item && item.party_id,
+			item.candidate_id,
+			item.website_url,
+			item.email,
+		]),
+		[
+			[
+				leads[0]?.party_id,
+				leads[0]?.candidate_id,
+				"https://explicit.test/",
+				null,
+			],
+			[
+				leads[1]?.party_id,
+				leads[1]?.candidate_id,
+				"https://practice.test",
+				"clinician@practice.test",
+			],
+			[
+				leads[6]?.party_id,
+				leads[6]?.candidate_id,
+				"https://blocked.test/",
+				null,
+			],
+		],
+	);
+	assert.equal(posted[1]?.found_on_url, "https://practice.test/contact");
+	assert.equal(result.checked, 2);
+	assert.deepEqual(
+		result.skipped.map(({ party_id, reason }) => [party_id, reason]),
+		leads
+			.slice(2)
+			.map(({ party_id, website_url }) => [
+				party_id,
+				website_url === "https://blocked.test/" ? "challenge" : "unavailable",
+			]),
+	);
+});
 
 async function importCaptures(count: number, retry = false) {
 	const posted: LeadRadarIngest[] = [];

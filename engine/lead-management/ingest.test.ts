@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { sql } from "kysely";
 import {
 	LEAD_RADAR_INGEST_VERSION,
+	type LeadRadarIngest,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
 import { nextTransaction } from "../next-connection.ts";
@@ -345,6 +346,98 @@ test("ingest serializes replay, preserves decisions and provenance, and suppress
 			})
 		).status,
 		400,
+	);
+});
+
+test("same-source and cross-source refreshes retain discovered contact facts", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	const [item] = payload.items;
+	assert.ok(item);
+	const contact = {
+		website_url: "https://practice.example.test/",
+		email: "clinician@practice.example.test",
+		phone: "850-555-0199",
+		email_source: "practice_website",
+		email_found_on: "https://practice.example.test/contact",
+	};
+	const ingest = (
+		source_id: string,
+		source_key: string,
+		source_row: LeadRadarIngest["items"][number]["source_row"],
+	) =>
+		nextTransaction(database.connectionString, "save", async (tx) => {
+			await sql`set local engine.job = 'lead_radar'`.execute(tx);
+			return ingestLeadRadar(
+				tx,
+				leadRadarIngestSchema.parse({
+					...payload,
+					source_id,
+					run_key: crypto.randomUUID(),
+					items: [{ ...item, source_key, source_row, signals: [] }],
+				}),
+				"a".repeat(64),
+			);
+		});
+	const read = async (key = "known-practice") =>
+		(
+			await database.db.query(
+				"select source_row from candidate where source_key = $1",
+				[key],
+			)
+		).rows[0]?.source_row;
+	const npi = "1234567893";
+	await ingest("nppes-weekly", "known-practice", {
+		npi,
+		...contact,
+		former_county: "Example County",
+	});
+	await ingest("nppes-weekly", "known-practice", {
+		npi,
+		city: "Example City",
+		website_url: "\t ",
+		email: null,
+		phone: "",
+	});
+	assert.deepEqual(await read(), { npi, city: "Example City", ...contact });
+	await ingest("costar-lease-csv", "other-practice-key", {
+		npi,
+		city: "Different City",
+		phone: null,
+	});
+	assert.deepEqual(await read(), { npi, city: "Example City", ...contact });
+
+	await ingest("nppes-weekly", "known-practice", {
+		npi,
+		...contact,
+		phone: "850-555-0198",
+	});
+	assert.equal((await read()).phone, "850-555-0198");
+
+	await t.test(
+		"a same-source refresh retains the effective contacts from a migrated row",
+		async () => {
+			const key = "nested-practice";
+			await ingest("nppes-weekly", key, {
+				email: "\t ",
+				pool: { email: contact.email, phone: contact.phone, website_url: "" },
+				row: { email: "older@example.test", website_url: contact.website_url },
+			});
+			await ingest("nppes-weekly", key, { city: "Example City" });
+			assert.deepEqual(await read(key), {
+				city: "Example City",
+				email: contact.email,
+				phone: contact.phone,
+				website_url: contact.website_url,
+			});
+			await ingest("nppes-weekly", key, { row: { email: "new@example.test" } });
+			assert.deepEqual(await read(key), {
+				row: { email: "new@example.test" },
+				phone: contact.phone,
+				website_url: contact.website_url,
+			});
+		},
 	);
 });
 

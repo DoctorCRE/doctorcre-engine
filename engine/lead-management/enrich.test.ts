@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
+import { pendingContactEnrichmentSchema } from "../../shared/lead-management.ts";
 import {
 	LEAD_RADAR_ENRICH_VERSION,
 	LEAD_RADAR_INGEST_VERSION,
@@ -168,6 +169,206 @@ test("website jobs add checked email and remember completed attempts", async (t)
 				status: null,
 				signals: 1,
 			},
+		],
+	);
+});
+
+test("worked leads use linked website evidence, recheck holds and keep the attempt on the candidate", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	await database.db.query(`
+		set engine.job = 'lead_radar';
+		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client') on conflict do nothing;
+		insert into stage (role, slug, label) values ('lead', 'new', 'New'),
+			('lead', 'archived', 'Archived') on conflict do nothing;
+		insert into how_found (slug, label) values ('public_records', 'Public records') on conflict do nothing;
+		insert into party (name, kind) values ('Example Partner', 'person');
+		insert into app_user (id, slug) select id, 'example_partner' from party where name = 'Example Partner';
+		select set_config('engine.user_id', id::text, false) from party where name = 'Example Partner';
+		insert into party (name, kind, city, how_found)
+		select k, 'person', 'Example City', 'public_records' from unnest(array[
+			'website', 'alias', 'empty', 'invalid', 'held-late', 'held-address', 'cooled',
+			'archived', 'primary', 'client', 'consumer', 'conflicting', 'unlinked'
+		]) fixture(k);
+		insert into party_role (party_id, role, stage)
+		select id, 'lead', 'new'
+		from party where name <> 'Example Partner';
+		set engine.job = '';
+		insert into lead_stage_move (party_id, from_stage, to_stage, strength, reason)
+		select id, 'new', 'archived', 'strong', 'Example archive' from party where name = 'archived';
+		set engine.job = 'lead_radar';
+		insert into party_role (party_id, role) select id, 'client' from party where name = 'client';
+		insert into client (party_id) select id from party where name = 'client';
+		insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id)
+		select 'nppes-weekly', name, jsonb_build_object('state', 'FL', 'phone', '850-555-0183',
+			'website_url', case when name not in ('alias', 'consumer', 'conflicting') then 'https://practice.example.test/' end),
+			name, 'Example', 'promoted', id from party where name not in ('Example Partner', 'unlinked');
+		insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id)
+		select 'nppes-weekly', 'conflicting-capture', '{"email":"two@another.test"}', name, 'Example', 'promoted', id
+		from party where name = 'conflicting';
+		insert into party_email (party_id, address, label, is_primary)
+		select p.id, a.address, 'work', p.name = 'primary'
+		from party p join (values
+			('alias', 'clinician@practice.example.test'), ('primary', 'existing@practice.example.test'),
+			('conflicting', 'one@practice.example.test')
+		) a(name, address) using (name);
+		insert into party_email (party_id, address, label)
+		select id, 'fixture-' || id || '@' || 'gmail.com', 'work' from party where name = 'consumer';
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary)
+		select id, 'practice-website', 'contact_enriched',
+			current_date - case when source_key = 'cooled' then 90 else 91 end, 'Example check'
+		from candidate where source_key in ('cooled', 'empty');
+	`);
+	const { rows } = await database.db.query<{
+		name: string;
+		party_id: string;
+		candidate_id: string | null;
+	}>(`
+		select p.name, p.id as party_id, c.id as candidate_id
+		from party p left join candidate c on c.promoted_party_id = p.id
+	`);
+	const byName = new Map(rows.map(({ name, ...target }) => [name, target]));
+	const app = new Hono<NextSaveEnv>()
+		.use("*", jobStamp)
+		.route("/jobs", leadManagementJobs);
+	const env = {
+		DATABASE_WRITER: { connectionString: database.connectionString },
+	};
+	const headers = {
+		"Engine-Job": "lead_radar",
+		"Content-Type": "application/json",
+	};
+	const pending = async (limit = 50) => {
+		const response = await app.request(
+			`/jobs/lead-radar/enrich/pending?limit=${limit}`,
+			{ headers },
+			env,
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		return pendingContactEnrichmentSchema.parse(await response.json())
+			.worked_leads;
+	};
+	const leads = await pending();
+	assert.equal((await pending(1)).length, 1);
+	assert.deepEqual(leads.map(({ name }) => name).sort(), [
+		"alias",
+		"empty",
+		"held-address",
+		"held-late",
+		"invalid",
+		"website",
+	]);
+	assert.deepEqual(
+		leads.find(({ name }) => name === "alias"),
+		{
+			...byName.get("alias"),
+			name: "alias",
+			city: "Example City",
+			state: "FL",
+			phone: "850-555-0183",
+			website_url: null,
+			email_domains: ["practice.example.test"],
+		},
+	);
+	await database.db.query(`
+		insert into do_not_contact (party_id, reason)
+		select id, 'Example opt-out' from party where name in ('held-late', 'Example Partner');
+		insert into party_email (party_id, address, label)
+		select id, 'held-address@practice.example.test', 'work' from party where name = 'Example Partner';
+	`);
+	const website_url = "https://practice.example.test/";
+	const item = (
+		name: string,
+		status: "verified" | "mx_ok" | "invalid" | null = "verified",
+	) => {
+		const target = byName.get(name);
+		assert.ok(target);
+		const email = status
+			? `${name === "alias" ? "clinician" : name}@practice.example.test`
+			: null;
+		return {
+			...target,
+			email,
+			website_url,
+			found_on_url: email && `${website_url}contact`,
+			check: email && {
+				email,
+				status,
+				provider: "millionverifier",
+				checked_at: "2026-12-11T10:00:00Z",
+			},
+		};
+	};
+	const body = JSON.stringify({
+		schema_version: LEAD_RADAR_ENRICH_VERSION,
+		items: [
+			item("website"),
+			item("alias", "mx_ok"),
+			item("empty", null),
+			item("invalid", "invalid"),
+			item("held-late"),
+			item("held-address"),
+			item("archived"),
+			item("cooled"),
+			item("primary"),
+			item("unlinked"),
+			{
+				...item("conflicting"),
+				candidate_id: byName.get("website")?.candidate_id,
+			},
+		],
+	});
+	const save = async () => {
+		const response = await app.request(
+			"/jobs/lead-radar/enrich",
+			{ method: "POST", headers, body },
+			env,
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		return response.json();
+	};
+	assert.deepEqual(await save(), { enriched: 6, updated: 3, skipped: 5 });
+	assert.deepEqual(await save(), { enriched: 0, updated: 0, skipped: 11 });
+	assert.deepEqual(await pending(), []);
+	assert.deepEqual(
+		(
+			await database.db.query(`
+		select p.name, a.address, ch.status from party p join party_email a on a.party_id = p.id
+		join candidate_email_check ch on ch.email = a.address where a.is_primary order by p.name
+	`)
+		).rows,
+		[
+			{
+				name: "alias",
+				address: "clinician@practice.example.test",
+				status: "mx_ok",
+			},
+			{
+				name: "unlinked",
+				address: "unlinked@practice.example.test",
+				status: "verified",
+			},
+			{
+				name: "website",
+				address: "website@practice.example.test",
+				status: "verified",
+			},
+		],
+	);
+	assert.deepEqual(
+		(
+			await database.db.query(`
+		select c.source_key, s.source_url from candidate c join candidate_signal s on s.candidate_id = c.id
+		where s.signal_date = current_date order by c.source_key
+	`)
+		).rows,
+		[
+			{ source_key: "alias", source_url: `${website_url}contact` },
+			{ source_key: "empty", source_url: website_url },
+			{ source_key: "held-address", source_url: `${website_url}contact` },
+			{ source_key: "invalid", source_url: `${website_url}contact` },
+			{ source_key: "website", source_url: `${website_url}contact` },
 		],
 	);
 });

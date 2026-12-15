@@ -10,6 +10,7 @@ import {
 	candidateField,
 	candidateIdentity,
 	prospectBlock,
+	trimmed,
 } from "../prospect-eligibility.ts";
 
 export class LeadManagementError extends Error {
@@ -112,6 +113,27 @@ const inputRows = (rows: ReturnType<typeof captureRows>) => sql`
 const sourceAddress = (row: ReturnType<typeof sql.ref>) =>
 	sql`lower(${candidateField(row, ["street_address", "practice_address", "property_address", "address"])})`;
 
+function refreshContactFields(primary: string, fallback: string) {
+	const current = sql.ref(primary);
+	const previous = sql.ref(fallback);
+	const contacts = ["website_url", "email", "phone"].map(
+		(key) =>
+			sql`(${sql.lit(key)}, ${candidateField(current, [key])}, ${candidateField(previous, [key])})`,
+	);
+	return sql`${current} || coalesce((
+		select jsonb_object_agg(key, value) from (
+			select key, to_jsonb(saved) as value
+			from (values ${sql.join(contacts)}) contact(key, incoming, saved)
+			where incoming is null and saved is not null
+			union all
+			select key, ${previous} -> key
+			from unnest(array['email_source', 'email_found_on']) field(key)
+			where nullif(${trimmed(sql`${current} ->> key`)}, '') is null
+				and nullif(${trimmed(sql`${previous} ->> key`)}, '') is not null
+		) retained
+	), '{}'::jsonb)`;
+}
+
 const candidateMatches = (
 	rows: ReturnType<typeof captureRows>,
 	sourceId: string,
@@ -205,7 +227,8 @@ export async function ingestLeadRadar(
 			returning id, source_key
 		), updated as (
 			update candidate c set
-				source_row = case when f.same_source then f.source_row else c.source_row end,
+				source_row = case when f.same_source then ${refreshContactFields("f.source_row", "c.source_row")}
+					else ${refreshContactFields("c.source_row", "f.source_row")} end,
 				name = case when f.same_source then f.name else c.name end,
 				qualification = case when f.same_source then f.qualification else c.qualification end,
 				estimated_lease_on = coalesce(f.estimated_lease_on, c.estimated_lease_on),
