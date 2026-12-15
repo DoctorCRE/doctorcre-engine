@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
 import { opportunityWeekSchema } from "../../shared/opportunities.ts";
+import { leadProfile } from "../lead-management/profile.ts";
 import { mondayReviewMarks } from "../monday-review/marks.ts";
 import { readReview } from "../monday-review/read.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -550,4 +551,35 @@ test("comparison explains a hold on an unclaimed lead without writing or exposin
 	assert.deepEqual(await counts(), cleared);
 
 	assert.equal(files.size, 0);
+});
+
+test("lead profile touch history hides private-only emails from the other partner", async (t) => {
+	const database = await opportunityDatabase(t);
+	const privateEmail = "00000000-0000-4000-8000-000000000022";
+	const read = (partner: "avery" | "blake") =>
+		nextPartnerRead(database.connectionString, partner, (tx) =>
+			leadProfile(tx, f.harbor),
+		);
+	const [averyProfile, blakeProfile] = await Promise.all([
+		read("avery"),
+		read("blake"),
+	]);
+	assert.ok(averyProfile && blakeProfile);
+	assert.ok(
+		averyProfile.timeline.some(
+			(entry) => entry.kind === "activity" && entry.id === privateEmail,
+		),
+	);
+	assert.equal(
+		blakeProfile.timeline.some(
+			(entry) => entry.kind === "activity" && entry.id === privateEmail,
+		),
+		false,
+	);
+	assert.doesNotMatch(JSON.stringify(blakeProfile), /Private spring wording/i);
+	assert.ok(
+		blakeProfile.timeline.some(
+			(entry) => entry.kind === "activity" && entry.id === f.call,
+		),
+	);
 });
