@@ -1776,7 +1776,11 @@ test("represented people, practice senders and a site alone select one active de
 		assert.equal(status, 201);
 		assert.deepEqual(result.about, []);
 	}
-	for (const alias of ["Meadowlark Property Center", "Meadowlark Center."]) {
+	for (const alias of [
+		"Meadowlark Property Center",
+		"Meadowlark Center.",
+		"Meadowlark Leasing",
+	]) {
 		await t.test(
 			`capture ignores ${alias} in an unsigned signature`,
 			async () => {
@@ -1807,6 +1811,14 @@ test("capture leaves competing streets and distinct directions unfiled", async (
 		[
 			"Example Client Deal",
 			"19 Fable Ave\nPlease confirm\ncoordinator@calendar.example.test",
+		],
+		[
+			"Example Client Deal",
+			"Hi Alex,\n\n19 Fable Ave\nPlease confirm.\ncoordinator@calendar.example.test",
+		],
+		[
+			"Example Client Deal",
+			"Hi Alex,\n\n19 Fable Ave\nPlease confirm.\nAlex Morgan\ncoordinator@calendar.example.test",
 		],
 		["Floor plan 742 Fable Road N.W.", "Please confirm"],
 	] as const) {

@@ -657,6 +657,8 @@ test("a wrapped transaction street still conflicts with the subject near contact
 test("a contact line leaves the preceding message and its competing street intact", () => {
 	for (const body of [
 		"19 Fable Ave\nPlease confirm",
+		"Hi Alex,\n\n19 Fable Ave\nPlease confirm.",
+		"Hi Alex,\n\n19 Fable Ave\nPlease confirm.\nAlex Morgan",
 		"Please confirm the lease at 19 Fable Ave.",
 		"Please confirm.\n\nTour 19 Fable Ave",
 		"Please confirm.\n\nNew Site\n19 Fable Ave",
