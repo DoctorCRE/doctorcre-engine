@@ -916,6 +916,13 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,
   assert.match(transform,/^matrix\(0\.7071\d*, 0\.7071\d*, -0\.7071\d*, 0\.7071\d*, 0, 0\)$/);
  }
  const scroller=chart.locator('.timeline-scroll');
+ const scrollTo=left=>scroller.evaluate((node,left)=>{
+  const before=node.scrollLeft;
+  node.scrollLeft=left;
+  if(node.scrollLeft!==before) {
+   return new Promise(resolve=>node.addEventListener('scrollend',()=>resolve(),{once:true}));
+  }
+ },left);
  const captions=async()=>scroller.evaluate(async node=>{
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -944,11 +951,12 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,
  assert.deepEqual(opening.problems,[]);
  assert.equal(opening.phases,2);
  assert.equal(opening.marksAboveCenter,true);
- await scroller.evaluate(node=>{
+ const endScroll=await scroller.evaluate(node=>{
   const glyph=node.querySelector('[title^="Last look"] i').getBoundingClientRect();
   const edge=node.getBoundingClientRect().left+node.clientWidth;
-  node.scrollLeft+=glyph.right-edge+20;
+  return node.scrollLeft+glyph.right-edge+20;
  });
+ await scrollTo(endScroll);
  const end=await captions();
  assert.deepEqual(end.problems,[]);
  if(!touch) {
@@ -1035,13 +1043,12 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,
    assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight),'the Timeline phone page rests without a sliced footer');
   });
   await t.test('a scroll cue shows while later dates lie to the right',async()=>{
-   const scroller=chart.locator('.timeline-scroll');
    const cue=()=>chart.locator('.timeline-head').evaluate(async node=>{
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const style=getComputedStyle(node,'::after');
     return {display:style.display,image:style.backgroundImage,events:style.pointerEvents};
    });
-   await scroller.evaluate(node=>{node.scrollLeft=0;});
+   await scrollTo(0);
    const span=await scroller.evaluate(node=>node.scrollWidth);
    assert.deepEqual(await cue(),{display:'grid',image:'none',events:'none'},'a flat cue shows while dates lie to the right');
    const under = await scroller.evaluate((node) => {
@@ -1053,11 +1060,11 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,
        .filter((t) => t.right > left + 0.5 && t.left < right).length;
    });
    assert.equal(under, 0, "no date label shows under the scroll cue");
-   await scroller.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+   await scrollTo(span);
    await page.waitForFunction(() => getComputedStyle(document.querySelector('.timeline-head'), '::after').display === 'none');
    assert.equal(await scroller.evaluate(node=>node.scrollWidth),span,'the cue never widens the chart');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
-   await scroller.evaluate(node=>{node.scrollLeft=0;});
+   await scrollTo(0);
   });
   assert.deepEqual(await practiceLabels.locator('.timeline-name-text').evaluateAll(nodes=>nodes.filter(node=>node.scrollHeight>node.clientHeight+1).map(node=>node.textContent)),[]);
   const name=primary.locator('.timeline-name-text');
