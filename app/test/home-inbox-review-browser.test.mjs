@@ -2282,6 +2282,111 @@ test('Home refreshes on return around a review save and stays quiet during the s
   assert.equal(state.dashboardReads, reads + 3, 'returning after the save reads again');
 });
 
+test('Home keeps a local edit bound to its draft when a different draft has the same version', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const draft = draftCard();
+  state.items = [draft];
+  await open('/?mode=live');
+  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
+  const edit = review.getByRole('button', { name: 'Edit', exact: true });
+  const subject = review.getByRole('textbox', { name: 'Subject', exact: true });
+  const body = review.getByRole('textbox', { name: 'Message', exact: true });
+  await edit.click();
+  await subject.fill('First draft edits');
+  await body.fill('Keep this with the first draft.');
+
+  const replacement = id(21);
+  state.draft = { ...state.draft, draft_id: replacement, subject: 'Replacement draft', body: 'Second draft text.' };
+  state.items = [{
+    ...draft, item_id: `reply_draft:${replacement}`, source_id: replacement, reply_draft_id: replacement,
+  }];
+  const loaded = page.waitForResponse(response => response.request().postDataJSON()?.params?.name === 'read-engine-home-draft' &&
+    response.request().postDataJSON().params.arguments.id === replacement);
+  await refreshOnReturn(page);
+  await loaded;
+  await edit.click();
+  await expect(subject).toHaveValue('Replacement draft');
+  await expect(body).toHaveValue('Second draft text.');
+  await body.fill('Edit the replacement.');
+  await review.getByRole('button', { name: 'Save draft' }).click();
+  await expect.poll(() => state.draftWrites.map(({ id, version, subject, body }) => [id, version, subject, body]))
+    .toEqual([[replacement, 1, 'Replacement draft', 'Edit the replacement.']]);
+});
+
+for (const typed of [false, true]) test(`Home unlocks the queue when the suggestion being edited disappears on return (typed: ${typed})`, async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const draft = draftCard();
+  const other = step(30, 'Call the practice manager');
+  state.items = [{ ...draft, suggestions: [mailSuggestions[1]] }, other];
+  await open('/?mode=live');
+  await page.getByRole('button', { name: draft.title }).click();
+  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
+  await review.getByRole('button', { name: 'Edit suggestion', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Drop card' })).toBeDisabled();
+  const otherRow = page.getByRole('button', { name: other.title });
+  await expect(otherRow).toBeDisabled();
+  if (typed) await review.getByRole('textbox', { name: 'Next step' }).fill('Local suggestion edit');
+  state.items = [draft, other];
+  await refreshOnReturn(page);
+  await expect(review.getByRole('button', { name: 'Send reply', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Drop card' })).toBeEnabled();
+  await expect(otherRow).toBeEnabled();
+});
+
+test('Home restores review focus after accepting the only suggestion on a draft', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const draft = { ...draftCard(), suggestions: [mailSuggestions[1]] };
+  state.items = [draft];
+  state.filingWrites = [];
+  await open('/?mode=live');
+  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
+  await review.getByRole('button', { name: 'Accept', exact: true }).press('Enter');
+  await expect(review.getByText('Suggestion accepted.', { exact: true })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Send reply', exact: true })).toBeEnabled();
+  await expect(review).toBeFocused();
+});
+
+test('Home keeps corrected fallback recipients through a change in suggestions', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  await page.clock.install({ time: now });
+  const failed = { status: 'failed', failure_reason: 'submission_recipients_invalid' };
+  const draft = { ...mailCard, suggestions: [mailSuggestions[1]], fallback_reply_draft: { id: id(20), version: '1', ...failed } };
+  Object.assign(state.draft, failed);
+  state.items = [draft];
+  await open('/?mode=live');
+  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
+  const picker = review.getByRole('combobox', { name: 'Decision' });
+  await picker.selectOption(id(20));
+  const to = review.getByRole('textbox', { name: 'To', exact: true });
+  const cc = review.getByRole('textbox', { name: 'CC', exact: true });
+  await to.fill('new-sender@example.test');
+  await cc.fill('new-partner@example.test');
+
+  const another = { ...mailSuggestions[1], id: id(43) };
+  state.items = [{ ...draft, suggestions: [...draft.suggestions, another] }];
+  state.proposals = { [another.id]: { what: 'Check the new floor plan' } };
+  await refreshOnReturn(page);
+  await expect(picker.getByRole('option', { name: 'Check the new floor plan' })).toHaveCount(1);
+  const cancel = review.getByRole('button', { name: 'Cancel recipient changes' });
+  await expect(cancel).toBeVisible();
+  await expect(to).toHaveValue('new-sender@example.test');
+  await expect(cc).toHaveValue('new-partner@example.test');
+  await cancel.click();
+  await expect(to).toHaveValue('sender@example.test');
+  await expect(cc).toHaveValue('partner@example.test');
+  await expect(cancel).toHaveCount(0);
+
+  await to.fill('old-correction@example.test');
+  state.draft = { ...state.draft, draft_id: id(21), subject: 'Replacement draft' };
+  state.items = [{ ...state.items[0], fallback_reply_draft: { ...draft.fallback_reply_draft, id: id(21) } }];
+  await refreshOnReturn(page);
+  await picker.selectOption(id(21));
+  await expect(review.getByRole('group', { name: /Your reply/ }).getByText('Replacement draft', { exact: true })).toBeVisible();
+  await expect(to).toHaveValue('sender@example.test');
+  await expect(cc).toHaveValue('partner@example.test');
+  await expect(cancel).toHaveCount(0);
+});
+
 test('Inbox keeps Undo on another finished card usable while a review is open', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
   const draft = draftCard();

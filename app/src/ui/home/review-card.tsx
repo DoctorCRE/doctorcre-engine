@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type Ref,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -648,10 +649,15 @@ export function ReviewCard<Item extends ReviewItem>({
   }
 
   const [state, setState] = useState<State>({ phase: "loading" });
+  const previousReview = useEffectEvent(() => ("review" in state ? state.review : null));
   const [refusedEvidence, setRefusedEvidence] = useState<{ version: unknown; evidence: ReplyEvidence } | null>(null);
   const newerReply = useRef<HTMLQuoteElement>(null);
   const [reason, setReason] = useState("");
-  const [recipientsEdited, setRecipientsEdited] = useState(false);
+  const [recipientChanges, setRecipientChanges] = useState<Partial<Record<"to" | "cc", string>>>({});
+  const recipientsEdited = recipientChanges.to !== undefined || recipientChanges.cc !== undefined;
+  function changeRecipient(field: "to" | "cc", value: string) {
+    setRecipientChanges((current) => ({ ...current, [field]: value }));
+  }
   const [drop, setDrop] = useState<{
     id: string;
     title: string;
@@ -685,9 +691,11 @@ export function ReviewCard<Item extends ReviewItem>({
   }, []);
   useEffect(() => {
     if (!embedded) host.current?.focus();
-    if (!client || lock.current) return;
+    const changed = dashboardItem && dashboardItem !== anchor.current;
+    if (!client || (lock.current && !changed)) return;
     const controller = new AbortController();
-    if (dashboardItem && dashboardItem !== anchor.current) {
+    const prior = changed ? previousReview() : null;
+    if (changed) {
       anchor.current = dashboardItem;
       setState({ phase: "loading" });
     }
@@ -704,7 +712,7 @@ export function ReviewCard<Item extends ReviewItem>({
       })
       .then((review) => {
         if (controller.signal.aborted) return;
-        setState({ phase: "ready", review });
+        setState({ phase: "ready", review: prior ? keepSuggestionOwners(prior, review) : review });
       })
       .catch((error) => {
         if (!controller.signal.aborted)
@@ -788,8 +796,19 @@ export function ReviewCard<Item extends ReviewItem>({
   const editingDraft = Boolean(item.engine_marks && canEditDraft && draftEdits && !staleEdit);
   const draft = (!item.engine_marks || editingDraft ? draftEdits : null) ?? savedDraft;
   const editingReply = editingDraft || Boolean(staleEdit) || scheduleOpen || recipientsEdited;
-  const editingDecision =
-    suggestionEdit !== null || suggestionEdits.current.size > 0 || scheduleOpen || recipientsEdited;
+  const objectives = triage?.objectives;
+  useLayoutEffect(() => {
+    if (!objectives) return;
+    const remaining = new Set(objectives.map(({ id }) => id));
+    for (const id of suggestionEdits.current.keys()) {
+      if (!remaining.has(id)) suggestionEdits.current.delete(id);
+    }
+    if (suggestionEdit && !remaining.has(suggestionEdit)) setSuggestionEdit(null);
+  }, [objectives, suggestionEdit]);
+  const editingSuggestion = objectives
+    ? objectives.some(({ id }) => id === suggestionEdit || suggestionEdits.current.has(id))
+    : suggestionEdit !== null || suggestionEdits.current.size > 0;
+  const editingDecision = editingSuggestion || scheduleOpen || recipientsEdited;
   const editing = editingDecision || editingReply;
   const reportEditing = triage?.editing;
   useLayoutEffect(() => {
@@ -910,7 +929,7 @@ export function ReviewCard<Item extends ReviewItem>({
       if (request.verb === "submit-email-draft" || request.verb === "dismiss-email-proposal") {
         updateDraftEdits(null);
         setReplyQuote(null);
-        setRecipientsEdited(false);
+        setRecipientChanges({});
       }
       if (request.verb === "submit-email-draft" || request.verb === "retry-engine-home-draft") setRefusedEvidence(null);
       const scheduledSubmit = request.verb === "submit-email-draft" && typeof request.args.scheduled_for === "string";
@@ -921,22 +940,13 @@ export function ReviewCard<Item extends ReviewItem>({
       }
       if (!alive.current) return;
       if (homeRead && request.verb !== "edit-email-draft") {
-        if (request.args.decision === "dismiss") host.current?.focus({ preventScroll: true });
         if (result.item) {
-          try {
-            const current = await client.load(result.item);
-            if (!alive.current) return;
-            anchor.current = result.item;
-            setScheduleOpen(false);
-            setState({ phase: "ready", review: keepSuggestionOwners(detail, current) });
-            setMessage(
-              request.verb === "decide-engine-home-proposal" && !result.alreadyResolved
-                ? reviewDispositionLabel(request.args.decision === "accept" ? "done" : "dropped", false)
-                : "",
-            );
-          } catch {
-            if (alive.current) setState({ phase: "done", message: "Saved. Refresh unavailable." });
-          }
+          setScheduleOpen(false);
+          setMessage(
+            request.verb === "decide-engine-home-proposal" && !result.alreadyResolved
+              ? reviewDispositionLabel(request.args.decision === "accept" ? "done" : "dropped", false)
+              : "",
+          );
         } else {
           setMessage("");
           setState({ phase: "done", message: "" });
@@ -1683,8 +1693,6 @@ export function ReviewCard<Item extends ReviewItem>({
           ref={form}
           onSubmit={(event) => event.preventDefault()}
           onChange={(event) => {
-            if (event.target instanceof HTMLInputElement && ["to", "cc"].includes(event.target.name))
-              setRecipientsEdited(true);
             if (suggestionEdit) {
               const fields = new FormData(event.currentTarget);
               suggestionEdits.current.set(suggestionEdit, {
@@ -1735,11 +1743,25 @@ export function ReviewCard<Item extends ReviewItem>({
                   <>
                     <label>
                       To
-                      <input name="to" type="email" defaultValue={review.recipients.to[0]} maxLength={320} required />
+                      <input
+                        name="to"
+                        type="email"
+                        value={recipientChanges.to ?? review.recipients.to[0] ?? ""}
+                        onChange={(event) => changeRecipient("to", event.currentTarget.value)}
+                        maxLength={320}
+                        required
+                      />
                     </label>
                     <label>
                       CC
-                      <input name="cc" type="email" defaultValue={review.recipients.cc[0]} maxLength={320} required />
+                      <input
+                        name="cc"
+                        type="email"
+                        value={recipientChanges.cc ?? review.recipients.cc[0] ?? ""}
+                        onChange={(event) => changeRecipient("cc", event.currentTarget.value)}
+                        maxLength={320}
+                        required
+                      />
                     </label>
                   </>
                 ) : review.addresses && !embedded ? (
@@ -1761,13 +1783,7 @@ export function ReviewCard<Item extends ReviewItem>({
                   <p>Send recipients are unavailable.</p>
                 )}
                 {embedded && recipientsEdited && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      form.current?.reset();
-                      setRecipientsEdited(false);
-                    }}
-                  >
+                  <button type="button" onClick={() => setRecipientChanges({})}>
                     Cancel recipient changes
                   </button>
                 )}

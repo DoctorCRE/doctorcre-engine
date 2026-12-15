@@ -228,6 +228,11 @@ test("a focus refresh to a newer draft discards a late rewrite and keeps unsaved
   await expect(page.getByRole("button", { name: "Refreshed card" })).toBeVisible();
   await lateAnswer(route);
   await expect(review.getByText("Waiting for Doc")).toHaveCount(0);
+  await expect(review.getByText("Saved elsewhere.", { exact: true })).toBeVisible();
+  const unsaved = review.getByRole("region", { name: "Your unsaved edit" });
+  await expect(unsaved).toBeVisible();
+  await expect(review.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  await unsaved.getByRole("button", { name: "Use my edits" }).click();
   await expect(body).toHaveValue(original.body);
   await expect(subject).toHaveValue(original.subject);
   await expect(undo).toHaveCount(0);

@@ -883,6 +883,7 @@ function Inbox({
   const outreach = useDailyOutreach({ enabled: redesigned, readOnly });
   const sheetOpener = useRef<HTMLElement | null>(null);
   const focusDetails = useRef(false);
+  const focusSurvivingReview = useRef<string | null>(null);
   useEffect(() => {
     const layout = matchMedia(TOUCH_LAYOUT);
     const update = () => {
@@ -1083,6 +1084,7 @@ function Inbox({
         );
     const kept = survivors.find((move) => move.id === chosenMove?.id) ?? survivors[0];
     const next = kept || leadMove(live, meetingDay)?.move;
+    focusSurvivingReview.current = kept?.id ?? null;
     setMoveId(next?.id ?? null);
     setReviewing(next?.kind === "item" ? next.item : null);
     if (!next) {
@@ -1111,13 +1113,14 @@ function Inbox({
   function advanceAfterReview(item: InboxItem, snapshot: InboxSnapshot | undefined, finished: boolean) {
     return advanceMove(item, snapshot, dashboardCards(snapshot?.items ?? [], meetingDay), finished);
   }
-  function keepCurrentReview(item: InboxItem, snapshot: InboxSnapshot) {
+  function keepCurrentReview(item: InboxItem, snapshot: InboxSnapshot, request: ReviewRequest) {
     const { tiles } = decisionQueue(
       dashboardCards(snapshot.items, meetingDay),
       "grouped" in snapshot ? snapshot.deal_decisions : undefined,
     );
     const current = tiles[tileOf(item)].find((row) => cardKey(row) === cardKey(item));
-    if (current) setReviewing(current);
+    if (current)
+      setReviewing((open) => (open === current && request.verb !== "edit-email-draft" ? { ...current } : current));
     return current ?? null;
   }
   async function refreshSavedReview() {
@@ -1131,7 +1134,7 @@ function Inbox({
     const resolved = resolvedReview(item, request);
     if (!resolved) {
       const fresh = await refreshSavedReview();
-      return fresh ? keepCurrentReview(item, fresh) : null;
+      return fresh ? keepCurrentReview(item, fresh, request) : null;
     }
     const { draftId, proposals, sending, scheduled } = resolved;
     const remainder = removeCardDecisions(item, draftId, proposals);
@@ -1476,7 +1479,6 @@ function Inbox({
     if (chosenItem && cardKey(chosenItem) === cardKey(saved)) {
       const remainder = proposals ? removeCardDecisions(saved, null, proposals) : null;
       advanceAfterReview(remainder ?? saved, snapshot, !remainder);
-      if (remainder) root.current?.querySelector<HTMLElement>(".home-embedded-review")?.focus({ preventScroll: true });
     }
     setPending(null);
     setUndo([]);
@@ -1772,7 +1774,7 @@ function Inbox({
   }[filter];
   const selectedMove = visibleMoves.find(({ id }) => id === moveId);
   const chosenMove = selectedMove ?? leadMove(visibleMoves, meetingDay)?.move;
-  if (redesigned && moveId && !selectedMove) setMoveId(null);
+  if (redesigned && moveId && !selectedMove && !saving.size) setMoveId(null);
   const briefingMoves =
     query.data && !query.isError
       ? moves.filter(
@@ -1901,6 +1903,8 @@ function Inbox({
         cardKey(move.item) === cardKey(item) &&
         `suggestion:${move.filingObjective}` === item_id,
     );
+    const linkedObjective = item_id?.split(":")[1];
+    pickObjective(linkedObjective ? { card: filing?.id ?? cardKey(item), id: linkedObjective } : null);
     openCard(item, opener ?? root.current, filing?.id);
   }, [home, item_id, openCard, openingLocked, placed.current, redesigned, route.key, visibleMoves]);
   function reviewClientFor(item: InboxItem | null) {
@@ -1926,7 +1930,7 @@ function Inbox({
     const choice =
       pickedObjective?.card === (move?.id ?? cardKey(item))
         ? pickedObjective.id
-        : (item_id?.split(":")[1] ?? move?.filingObjective ?? anchor ?? delivery);
+        : (move?.filingObjective ?? anchor ?? delivery);
     const selected = choice && choice === delivery ? undefined : selectObjective(objectives, choice, anchor);
     return { objectives, selected, delivery };
   }
@@ -2260,7 +2264,7 @@ function Inbox({
       <ReviewCard
         key={
           redesigned
-            ? `${cardKey(reviewing)}:${reviewRevision}`
+            ? `${cardKey(reviewing)}:${draftReference(reviewing)?.id ?? ""}:${reviewRevision}`
             : decisionCoverage
               ? [cardKey(reviewing), draftReference(reviewing)?.id, ...proposalIds(reviewing)].join(":")
               : cardKey(reviewing)
@@ -2705,6 +2709,14 @@ function Inbox({
   const weeklyMoveId = visibleMoves.find((move) => move.kind === "weekly_review")?.id;
 
   useLayoutEffect(() => {
+    if (!focusSurvivingReview.current || focusSurvivingReview.current !== chosenId) return;
+    const review = root.current?.querySelector<HTMLElement>(".home-focus-host .home-embedded-review");
+    if (!review) return;
+    focusSurvivingReview.current = null;
+    review.focus({ preventScroll: true });
+  });
+
+  useLayoutEffect(() => {
     if (!redesigned || !settled || !weeklyMoveId) return;
     const { weeklyReview, ...entry } = history.state ?? {};
     if (weeklyReview?.id !== weeklyMoveId || weeklyReview.actor !== actor) return;
@@ -2718,6 +2730,7 @@ function Inbox({
 
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
+    if (move.kind === "item" && move.filingObjective) pickObjective(null);
     focusDetails.current = keyboard && !phone;
     // Reselecting the open move can leave React with no state change to commit.
     if (move.id === chosenId) focusMoveTitle();
@@ -2907,7 +2920,10 @@ function Inbox({
     const item = move.kind === "item" ? move.item : null;
     const dealId = moveDealId(move);
     const glance = dealId ? dealContext.data?.[dealId] : undefined;
-    const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? reviewing : null;
+    const activeItem =
+      item && reviewing && cardKey(item) === cardKey(reviewing) && (!saving.size || move.id === moveId)
+        ? reviewing
+        : null;
     const objective = activeItem ? objectivesFor(activeItem).selected : undefined;
     const record = focusedRecord(move, today, glance, objective);
     const filing = objective?.kind === "filing";

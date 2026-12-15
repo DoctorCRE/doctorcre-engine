@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { rm, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import axe from 'axe-core';
+import { expect } from '@playwright/test';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { chromium } from './browser-harness.mjs';
@@ -401,7 +402,7 @@ nodeTest.describe('Thread filing', () => {
     assert.equal(await older.count(), 0);
   });
 
-  test('one sender on three deals keeps three distinct filing moves', async t => {
+  async function threeFilingMoves(t) {
     const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
     const members = ['West plan', 'North plan', 'South plan'].map((subject,index) => ({
       subject, proposal_id: uid(51+index), activity_id: uid(61+index), kind: 'file_to_deal',
@@ -414,8 +415,14 @@ nodeTest.describe('Thread filing', () => {
     };
     state.items = [card];
     state.proposals = Object.fromEntries(members.map(row => [row.proposal_id, {kind: 'file_to_deal', target_name: row.subject}]));
-    await open('/?mode=live');
+    state.filingWrites = [];
     const rows = page.locator('.home-move-row');
+    return { page, open, state, card, members, rows };
+  }
+
+  test('one sender on three deals keeps three distinct filing moves', async t => {
+    const { page, open, state, card, members, rows } = await threeFilingMoves(t);
+    await open('/?mode=live');
     await rows.nth(2).waitFor();
     assert.equal(await rows.count(), 4);
     for (const { subject } of members) {
@@ -429,6 +436,50 @@ nodeTest.describe('Thread filing', () => {
       card_id: card.card_id, item_id: card.item_id,
       proposals: members.map(row => ({ id: row.proposal_id, activity_id: row.activity_id, routing_revision: '0' })),
     }]);
+  });
+
+  for (const start of ['Home link', 'decision picker']) test(`an explicit filing row overrides the ${start}`, async t => {
+    const { page, open, state, members, rows } = await threeFilingMoves(t);
+    const [west, north, south] = members;
+    const filing = member => page.getByRole('region', { name: member.subject, exact: true });
+    const select = member => rows.filter({ hasText: member.subject }).click();
+    if (start === 'Home link') {
+      await open(`/?mode=live&card=${encodeURIComponent(`suggestion:${north.proposal_id}`)}`);
+    } else {
+      await open('/?mode=live');
+      await select(west);
+      await page.getByRole('combobox', { name: 'Decision' }).selectOption(north.proposal_id);
+    }
+    await expect(filing(north)).toBeVisible();
+    await select(south);
+    if (start === 'decision picker') await select(west);
+    const chosen = start === 'Home link' ? south : west;
+    await page.getByRole('button', { name: 'Accept', exact: true }).click();
+    await expect.poll(() => state.filingWrites.map(({ id, activity_id }) => [id, activity_id]))
+      .toEqual([[chosen.proposal_id, chosen.activity_id]]);
+  });
+
+  for (const label of ['Skip suggestion', 'Not a deal / Don’t file']) test(`keyboard ${label} focuses and reads the surviving review once`, async t => {
+    const { page, open, state, members, rows } = await threeFilingMoves(t);
+    const [west, north, south] = members;
+    await open('/?mode=live');
+    await rows.filter({ hasText: south.subject }).click();
+    const skip = page.getByRole('button', { name: label, exact: true });
+    await expect(skip).toBeEnabled();
+    const reads = [];
+    page.on('request', request => {
+      const { name, arguments: args } = request.postDataJSON()?.params ?? {};
+      if (name === 'read-engine-home-proposal') reads.push(args.id);
+    });
+    await skip.press('Enter');
+    await expect(rows.filter({ hasText: south.subject })).toHaveCount(0);
+    const review = page.getByRole('region', { name: /^Details for / });
+    await expect(review.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled();
+    assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[south.proposal_id, 'dismiss']]);
+    assert.deepEqual({
+      reads: reads.sort(),
+      focused: await review.evaluate(node => node === document.activeElement),
+    }, { reads: [west.proposal_id, north.proposal_id], focused: true });
   });
 
   test('a confirmed filing skip stays saved when the dashboard is unavailable', async t => {
