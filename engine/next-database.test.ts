@@ -10,6 +10,7 @@ import {
 	testDatabaseName,
 } from "../scripts/test-database.ts";
 import {
+	beforeBrokerageSplits,
 	copyTest,
 	PRE_DIRECT_FILING_SETTLEMENT,
 	RAW_PHASE_CLIENT_STATUS,
@@ -8540,12 +8541,7 @@ test("brokerage split upgrades replay with fresh permissions and history before 
 		).rows,
 	});
 	const fresh = await metadata();
-	await legacy.db.query(
-		await readSchema("count-invoiced-imports-in-commission-order.sql"),
-	);
-	await legacy.db.query(
-		"drop view commission_closed_deal; drop table brokerage_split_tier; alter table commission drop column agent_share; drop function brokerage_split_holds()",
-	);
+	await beforeBrokerageSplits(legacy.db);
 	const migration = await readSchema("add-commission-brokerage-split.sql");
 	for (const run of [1, 2]) {
 		await legacy.db.query(migration);
