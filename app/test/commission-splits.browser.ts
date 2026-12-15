@@ -119,3 +119,67 @@ test("Commission splits save, survive a reload, and ask for a reload after a con
   await expect(card.getByLabel("Partner gets")).toHaveValue("28");
   assert.equal(writes.length, 2);
 });
+
+test("A partner's selected brokerage stays visible when the other partner saves", async (t) => {
+  const path = "/api/engine/commission-splits";
+  const grove = { party_id: "00000000-0000-4000-8000-000000000011", name: "Example Grove Realty" };
+  const elm = { party_id: "00000000-0000-4000-8000-000000000012", name: "Example Elm Realty" };
+  const plans: PartnerSplit[] = [
+    { user: "dell", partner_user: "joe", brokerage: grove },
+    { user: "joe", partner_user: "dell", brokerage: elm },
+  ].map((plan) => ({
+    ...plan,
+    partner_share: "0.25",
+    closed_volume: "0",
+    tiers: [{ from_volume: "0", agent_share: "0.55" }],
+    next_agent_share: "0.55",
+    base_version: 7,
+  }));
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      PARTNER_SIGN_IN: "engine",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const { pathname } = new URL(request.url);
+          if (pathname === "/auth/session") {
+            return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
+          }
+          if (pathname === path && request.method === "GET") return Response.json({ partners: plans });
+          const plan = plans.find(({ user }) => pathname === `${path}/${user}`);
+          if (!plan || request.method !== "POST") return new Response(null, { status: 404 });
+          const { brokerage }: SplitSaveBody = await request.json();
+          if (!("party_id" in brokerage)) return new Response(null, { status: 400 });
+          plan.brokerage = [grove, elm].find(({ party_id }) => party_id === brokerage.party_id) ?? null;
+          plan.base_version = 8;
+          return Response.json({ ok: true, base_version: plan.base_version });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`${server.origin}/settings?mode=live#commissionSplits`);
+  const dell = page.getByRole("form", { name: "Dell" });
+  const joe = page.getByRole("form", { name: "Joe" });
+  const dellPicker = dell.getByRole("combobox", { name: "Brokerage" });
+  const joePicker = joe.getByRole("combobox", { name: "Brokerage" });
+
+  await dellPicker.selectOption({ label: elm.name });
+  await joePicker.selectOption({ label: grove.name });
+  await joe.getByRole("button", { name: "Save" }).click();
+  await expect(joe.getByRole("status")).toHaveText("Commission splits saved.");
+  await expect(dellPicker.locator("option:checked")).toHaveText(elm.name);
+  const selectedPartyId = await dellPicker.inputValue();
+  assert.equal(selectedPartyId, elm.party_id);
+  const dellSave = page.waitForRequest(
+    (request) => request.url().endsWith(`${path}/dell`) && request.method() === "POST",
+  );
+  await dell.getByRole("button", { name: "Save" }).click();
+  const body: SplitSaveBody = (await dellSave).postDataJSON();
+  assert.deepEqual(body.brokerage, { party_id: selectedPartyId });
+  await expect(dell.getByRole("status")).toHaveText("Commission splits saved.");
+});

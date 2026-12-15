@@ -107,7 +107,7 @@ test("Settings band links jump to every section in the column", options, async (
       .filter((link) => link.checkVisibility())
       .map((link) => link.getAttribute("href") ?? ""),
   );
-  expect(links.length, links.join(" ")).toBe(12);
+  expect(links.length, links.join(" ")).toBe(13);
   for (const href of [...links].reverse()) {
     await browser.locator(`.settings-nav a[href="${href}"]`).click();
     await settled(browser);

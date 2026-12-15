@@ -32,8 +32,10 @@ function SplitCard({
   const changed = JSON.stringify(draft) !== JSON.stringify(commissionSplitDraft(plan));
   const locked = feedback.kind === "saving" || feedback.kind === "reload";
   const label = plan.user === "joe" ? "Joe" : "Dell";
+  const selectedBrokerage = draft.brokerage === "new" ? null : draft.brokerage;
+  const choices = brokerageChoices(partners, selectedBrokerage);
 
-  function edit(field: keyof SplitDraft, value: string) {
+  function edit<K extends keyof SplitDraft>(field: K, value: SplitDraft[K]) {
     setDraft((draft) => ({ ...draft, [field]: value }));
     setFeedback({ kind: "idle" });
   }
@@ -106,13 +108,16 @@ function SplitCard({
           Brokerage
           <select
             className="v2-field"
-            value={draft.brokerage}
-            onChange={(event) => edit("brokerage", event.target.value)}
+            value={draft.brokerage === "new" ? "new" : (selectedBrokerage?.party_id ?? "")}
+            onChange={(event) => {
+              const { value } = event.target;
+              edit("brokerage", value === "new" ? "new" : (choices.find(({ party_id }) => party_id === value) ?? null));
+            }}
           >
             <option value="" disabled>
               Choose a brokerage
             </option>
-            {brokerageChoices(partners).map(({ party_id, name }) => (
+            {choices.map(({ party_id, name }) => (
               <option key={party_id} value={party_id}>
                 {name}
               </option>

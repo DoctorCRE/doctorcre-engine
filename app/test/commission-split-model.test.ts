@@ -5,6 +5,7 @@ import {
   commissionSplitDraft,
   complement,
   type PartnerSplit,
+  type SplitDraft,
   splitSaveBody,
 } from "../src/ui/commission-split-model.ts";
 
@@ -42,8 +43,11 @@ test("Displays precise percentages and saves the full plan with an unset graduat
 test("Offers brokerages by party ID and sends a name for a new company", () => {
   const choices = brokerageChoices([sample, { ...sample, user: "dell" }]);
   assert.deepEqual(choices, [sample.brokerage]);
-  const draft = { ...commissionSplitDraft(sample), brokerage: "new", brokerageName: " Example Elm Realty " };
-  const body = splitSaveBody(sample, "dell", draft);
+  const body = splitSaveBody(sample, "dell", {
+    ...commissionSplitDraft(sample),
+    brokerage: "new",
+    brokerageName: " Example Elm Realty ",
+  });
   assert.notEqual(typeof body, "string");
   if (typeof body !== "string") assert.deepEqual(body.brokerage, { name: "Example Elm Realty" });
 });
@@ -60,9 +64,9 @@ test("Validates ranges, precision, brokerage selection and step-ups before savin
     { threshold: "0" },
     { threshold: "5.111" },
     { threshold: "900", graduate: "" },
-    { brokerage: "" },
+    { brokerage: null },
     { brokerage: "new", brokerageName: " " },
-  ]) {
+  ] satisfies Partial<SplitDraft>[]) {
     assert.equal(typeof splitSaveBody(sample, "dell", { ...draft, ...edit }), "string", JSON.stringify(edit));
   }
   assert.equal(complement(""), "—");

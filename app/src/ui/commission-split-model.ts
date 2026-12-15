@@ -27,7 +27,7 @@ export type SplitClient = {
 };
 
 export type SplitDraft = {
-  brokerage: string;
+  brokerage: Brokerage | "new" | null;
   brokerageName: string;
   partner: string;
   agent: string;
@@ -35,11 +35,12 @@ export type SplitDraft = {
   threshold: string;
 };
 
-export function brokerageChoices(partners: PartnerSplit[]) {
+export function brokerageChoices(partners: PartnerSplit[], selected: Brokerage | null = null) {
   const choices = new Map<string, Brokerage>();
   for (const { brokerage } of partners) {
     if (brokerage) choices.set(brokerage.party_id, brokerage);
   }
+  if (selected && !choices.has(selected.party_id)) choices.set(selected.party_id, selected);
   return [...choices.values()];
 }
 
@@ -59,7 +60,7 @@ export function commissionSplitDraft(plan: PartnerSplit): SplitDraft {
   const [start, ...steps] = plan.tiers;
   const graduation = steps.at(-1);
   return {
-    brokerage: plan.brokerage?.party_id ?? "",
+    brokerage: plan.brokerage,
     brokerageName: "",
     partner: percent(plan.partner_share),
     agent: percent(start?.agent_share ?? null),
@@ -102,7 +103,8 @@ export function splitSaveBody(
 ): Omit<SplitSaveBody, "idempotency_key"> | string {
   const partner_user = plan.partner_user ?? otherPartner;
   if (!partner_user) return "The other partner is unavailable.";
-  if (!draft.brokerage || (draft.brokerage === "new" && !draft.brokerageName.trim())) {
+  const { brokerage } = draft;
+  if (!brokerage || (brokerage === "new" && !draft.brokerageName.trim())) {
     return "Choose a brokerage or enter its name.";
   }
 
@@ -115,7 +117,7 @@ export function splitSaveBody(
     base_version: plan.base_version,
     partner_user,
     partner_share: share(partner),
-    brokerage: draft.brokerage === "new" ? { name: draft.brokerageName.trim() } : { party_id: draft.brokerage },
+    brokerage: brokerage === "new" ? { name: draft.brokerageName.trim() } : { party_id: brokerage.party_id },
     tiers,
   };
 }
