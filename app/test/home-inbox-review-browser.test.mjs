@@ -2420,7 +2420,7 @@ for (const action of ['park', 'snooze', 'end']) {
     };
     const reads = { decisions: [stalled], withdrawn: [], handled: [] };
     const path = '/api/engine/doc/deal-decisions';
-    const writes = [];
+    const bodies = [];
     await page.route(`**${path}`, route => route.fulfill({ json: reads }));
     let dealReads = 0;
     await page.route(`**/api/engine/deals/${stalled.deal_id}`, route => {
@@ -2428,8 +2428,8 @@ for (const action of ['park', 'snooze', 'end']) {
       return route.fulfill({ json: { deal_id: stalled.deal_id, operating_state: 'active', seen: 37 } });
     });
     await page.route(action === 'park' ? `**/api/engine/deals/${stalled.deal_id}/changes` : `**${path}/watch`, route => {
-      writes.push(route.request().postDataJSON());
-      if (action === 'park' && writes.length === 1) return route.abort();
+      bodies.push(route.request().postData());
+      if (action === 'park' && bodies.length === 1) return route.abort();
       reads.decisions = [];
       return route.fulfill({ json: action === 'park' ? { deal_id: stalled.deal_id, change_id: 38 } : { ok: true } });
     });
@@ -2456,16 +2456,26 @@ for (const action of ['park', 'snooze', 'end']) {
       await button('Park deal').click();
       await button('Retry opening deal').click();
       await expect(button('Confirm parking')).toBeDisabled();
-      await card.getByRole('combobox', { name: 'Parking reason' }).selectOption('client_paused');
+      const reason = card.getByRole('combobox', { name: 'Parking reason' });
+      await reason.selectOption('client_paused');
       await button('Confirm parking').click();
+      const unconfirmed = card.getByText('Save outcome unconfirmed.');
+      await expect(unconfirmed).toBeVisible();
+      await reason.press('o');
+      await expect(reason).toHaveValue('client_paused');
+      await button('Cancel').click({ force: true });
+      await expect(unconfirmed).toBeVisible();
+      await expect(reason).toBeDisabled();
+      await expect(button('Cancel')).toBeDisabled();
       await button('Retry Confirm parking').click();
     } else await button(action === 'end' ? 'Drop' : 'Snooze 1 hour').click();
     await expect(row).toHaveCount(0);
+    const writes = bodies.map(body => JSON.parse(body));
     const { idempotency_key } = writes[0];
     assert.match(idempotency_key, /^[\da-f-]{36}$/);
     if (action === 'park') {
       assert.deepEqual(writes[0], { idempotency_key, seen_change_id: 37, fields: { parking_reason: 'client_paused', parking_note: null } });
-      assert.deepEqual(writes[1], writes[0]);
+      assert.deepEqual(bodies, [bodies[0], bodies[0]]);
     } else {
       assert.equal(dealReads, 0);
       assert.deepEqual(writes, [{ target, basis: stalled.digest, watch, action, idempotency_key }]);
