@@ -465,6 +465,7 @@ export async function readProposal(
 	);
 	return {
 		...detail,
+		...step_review,
 		...(filing_scope && { filing_choices: filingChoices(filing_scope) }),
 		source_activity: sourceActivity
 			? { ...sourceActivity, summary: sourceSummary }

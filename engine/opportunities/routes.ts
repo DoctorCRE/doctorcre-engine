@@ -1,10 +1,7 @@
 import { type Context, Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import type { Transaction } from "kysely";
 import { z } from "zod";
-import {
-	type OpportunitySource,
-	reviewActivityInput,
-} from "../../shared/opportunities.ts";
+import { reviewActivityInput } from "../../shared/opportunities.ts";
 import { Refusal, refuse } from "../answer.ts";
 import {
 	opportunityLessonDraft,
@@ -22,15 +19,19 @@ import {
 	comparisonAccess,
 	comparisonInput,
 	comparisonSaveInput,
-	prepareDeliverable,
+	fileDeliverable,
+	fileDeliverableInput,
+	readComparisonLead,
+	reviewedDeliverable,
 	saveComparison,
+	uploadDeliverable,
 } from "./deliverable.ts";
 import { opportunityLessonCase, readOpportunityOutcomes } from "./outcomes.ts";
 import {
 	readOpportunityReviewSources,
 	recordOpportunityReview,
 } from "./reviewed-activity.ts";
-import { centralDay, centralWeek, practiceRadar } from "./timing.ts";
+import { centralWeek } from "./timing.ts";
 import {
 	readOpportunityCoverage,
 	readOpportunityProfile,
@@ -96,7 +97,14 @@ const lessonSave = z
 	})
 	.refine(({ from, through }) => from >= "0001-01-01" && from <= through);
 
-export const opportunityRoutes = new Hono<NextSaveEnv>();
+type OpportunityEnv = NextSaveEnv & {
+	Bindings: {
+		DEAL_DOCUMENTS?: Pick<R2Bucket, "put">;
+		RELATIONSHIPS_READ_SCHEMA?: string;
+	};
+};
+
+export const opportunityRoutes = new Hono<OpportunityEnv>();
 opportunityRoutes.use(
 	"/opportunities/*",
 	async (c, next) => {
@@ -146,11 +154,18 @@ opportunityRoutes.get(
 				id,
 				centralWeek(at),
 				at,
+				c.env.RELATIONSHIPS_READ_SCHEMA !== "next",
 			);
 			if (!profile) return null;
 			const { warm_paths, referral_gaps, ...practice } = profile;
+			const lead = await readComparisonLead(tx, viewer, id);
+			const outreach_restriction = lead ? lead.blocked : "research_only";
 			return {
-				practice,
+				practice:
+					outreach_restriction && practice.contact !== "do_not_contact"
+						? { ...practice, contact: "research" }
+						: practice,
+				outreach_restriction,
 				warm_paths,
 				referral_gaps,
 				brief: briefOpportunity(profile),
@@ -172,43 +187,14 @@ opportunityRoutes.get(
 		if (!input.success) return refuse(c, invalid("deliverable"));
 		return read(c, async (tx, { viewer, at }) => {
 			const lead = await comparisonAccess(tx, viewer, id);
-			const source = {
-				href: `/leads/${id}`,
-				label: "Lead record",
-				on: centralDay(at),
-			};
-			const {
-				rows: [location],
-			} = await sql<{
-				location_text: string;
-				href: string;
-				at: string;
-				label: string;
-			}>`
-			select location_text, source_url as href, detected_at as at, source_name as label
-			from (${practiceRadar(sql.val(id))}) item
-			where location_text is not null and detected_at <= ${at}::timestamptz order by detected_at desc, id limit 1
-		`.execute(tx);
-			const facts: Record<
-				string,
-				{ value: string; source: OpportunitySource }
-			> = {};
-			if (lead.city) facts["Current location"] = { value: lead.city, source };
-			if (lead.lease_on)
-				facts["Lease expiration"] = {
-					value: lead.lease_on,
-					source: { ...source, label: "Lead lease estimate" },
-				};
-			if (location)
-				facts["Additional location"] = {
-					value: location.location_text,
-					source: {
-						href: location.href,
-						label: location.label,
-						on: centralDay(location.at),
-					},
-				};
 			const deliverable = input.data.deliverable;
+			const { preview, sha256 } = await reviewedDeliverable(
+				tx,
+				id,
+				at,
+				deliverable,
+				lead,
+			);
 			return {
 				revision: lead.revision,
 				draft:
@@ -223,7 +209,8 @@ opportunityRoutes.get(
 					subject: deliverable,
 					body: `Would ${deliverable.toLowerCase()} help with your space plans? We can start with the details you’ve shared and identify what still needs checking.`,
 				},
-				preview: prepareDeliverable(deliverable, facts),
+				preview,
+				sha256,
 			};
 		});
 	},
@@ -240,6 +227,40 @@ opportunityRoutes.post(
 			(body) =>
 				comparisonSaveInput.safeParse(body).data ?? invalid("comparison"),
 			async (tx, input) => saveComparison(tx, await partner(tx), id, input),
+		);
+	},
+);
+
+opportunityRoutes.post(
+	"/opportunities/profile/:id/deliverable",
+	async (c): Promise<Response> => {
+		const id = idOf(c);
+		if (!id) return refuse(c, new Refusal(404, "not_found"));
+		const input = fileDeliverableInput.safeParse(
+			await c.req.json().catch(() => undefined),
+		);
+		const at = new Date().toISOString();
+		const upload =
+			input.success && c.env.DATABASE_WRITER
+				? await uploadDeliverable(
+						c.env.DATABASE?.connectionString,
+						c.get("partner").slug,
+						id,
+						at,
+						input.data,
+						c.env.DEAL_DOCUMENTS,
+					).catch((error: unknown) => ({ error }))
+				: null;
+		return answerNextSave(
+			c,
+			"file-opportunity-deliverable",
+			() => input.data ?? invalid("deliverable"),
+			async (tx, request) => {
+				if (!upload)
+					throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+				if ("error" in upload) throw upload.error;
+				return fileDeliverable(tx, await partner(tx), id, at, request, upload);
+			},
 		);
 	},
 );

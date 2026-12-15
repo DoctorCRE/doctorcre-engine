@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import type {
 	OpportunityCoverage,
 	OpportunityPractice,
@@ -8,13 +8,18 @@ import type {
 } from "../../shared/opportunities.ts";
 import { heldParties } from "../contact-holds.ts";
 import { failureKind } from "../failure.ts";
-import { datedPartnerSteps } from "../home-steps.ts";
+import { datedPartnerSteps, visibleLeadReminder } from "../home-steps.ts";
 import { leaseDates } from "../lead-management/classify.ts";
 import { reviewVersion } from "../monday-review/read.ts";
 import type { DB } from "../next-database.d.ts";
+import { clearedCandidate } from "../prospect-eligibility.ts";
+import {
+	projectNetwork,
+	relationshipContactHeld,
+} from "../relationships/network.ts";
+import { readNextNetwork } from "../relationships/next-network.ts";
 import {
 	centralDay,
-	confirmedLeadStep,
 	earlyLeadChange,
 	earlyOpportunity,
 	evidenceTiming,
@@ -27,7 +32,7 @@ import {
 
 type PracticeRow = Omit<
 	OpportunityPractice,
-	"timing" | "changes" | "research" | "suggestion" | "href"
+	"timing" | "changes" | "research" | "suggestion"
 > & {
 	identity: string;
 	markets: string[];
@@ -38,17 +43,37 @@ type PracticeRow = Omit<
 const date = (expression: string) =>
 	sql`(${sql.ref(expression)} at time zone 'America/Chicago')::date::text`;
 
-async function practices(
+const registrySignals = (subject: RawBuilder<unknown>, today: string) => sql`
+	select distinct on (g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload)
+		g.id::text, 'registry',
+		case g.signal_kind when 'nppes_new_npi' then 'NPI enumerated' else g.summary end, g.signal_date::text,
+		g.signal_date::timestamp at time zone 'America/Chicago', source.name, g.source_url, null::jsonb
+	from candidate_signal g
+	join lead_radar_source source on source.id = g.source_id
+	where g.candidate_id = any(array(select source_candidate.id from candidate source_candidate where ${subject}))
+		and g.signal_kind in ('medicare_enrollment', 'group_reassignment', 'nppes_new_npi', 'pecos_observation', 'pecos_correction', 'enumeration', 'registry_update', 'entity_formed')
+		and g.signal_date <= ${today}::date and g.source_url ~ '^https?://'
+	order by g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload, g.signal_date, g.id`;
+
+const PRACTICE_BATCH = 500;
+
+type PracticeScope = {
+	viewer: string;
+	week: string | null;
+	at: string;
+	purpose: "week" | "coverage";
+	party?: string | undefined;
+};
+
+async function readPracticeBatch(
 	tx: Transaction<DB>,
-	viewer: string,
-	week: string | null,
-	at: string,
-	purpose: "week" | "coverage",
-	party?: string,
+	{ viewer, week, at, purpose, party }: PracticeScope,
+	after: string | null,
 ) {
 	const today = centralDay(at);
 	const { rows } = await sql<PracticeRow>`
 		select p.id, coalesce(company.name, p.name) as name, coalesce(p.city, company.city) as city,
+			record.href,
 			coalesce(company.id, p.id) as identity,
 			array(select m.name from market m where exists (
 				select from market_city mc where mc.market_id = m.id
@@ -67,7 +92,7 @@ async function practices(
 						where check_email.email = e.address and check_email.status = 'verified'
 							and check_email.checked_at <= ${at}::timestamptz)
 						or exists (select from activity_about aa join activity a on a.id = aa.activity_id
-							where aa.party_id = p.id and a.kind in ('call', 'meeting') and a.reached
+							where aa.party_id = p.id and (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
 								and a.happened_at between ${at}::timestamptz - interval '90 days' and ${at}::timestamptz)))
 				then 'reachable' else 'research' end as contact,
 			case when ${week}::date is not null then jsonb_build_object(
@@ -77,6 +102,8 @@ async function practices(
 		from party p
 		left join party_role lead on lead.party_id = p.id and lead.role = 'lead'
 		left join client on client.party_id = p.id
+		cross join lateral (select case when lead.party_id is not null and lead.stage <> 'archived'
+			then '/leads/' || p.id else '/clients?record=' || p.id end as href) record
 		left join lateral (
 			select firm.id, firm.name, firm.city, firm.county_fips from party_company pc
 			join party firm on firm.id = pc.company_id and not exists (select from merged_party old where old.id = firm.id)
@@ -95,11 +122,15 @@ async function practices(
 		cross join lateral (
 			select coalesce(jsonb_agg(to_jsonb(e) order by e.on desc, e.id), '[]') as items from (
 				select a.id::text, 'conversation' as kind, left(a.summary, 500) as text,
-					${date("a.happened_at")} as "on", a.happened_at as observed_at,
-					'Filed conversation' as label, '/leads/' || p.id || '?activity=' || a.id as href, null::jsonb as "window"
+					${date("a.happened_at")} as "on", greatest(a.happened_at, (
+						select max(h.changed_at) from change h
+						where h.table_name = 'activity' and h.record = jsonb_build_object('id', a.id)
+							and h.action = 'update' and h.new_value ?| array['summary', 'happened_at', 'reached']
+					)) as observed_at,
+					'Filed conversation' as label, record.href || case when record.href like '/leads/%' then '?activity=' || a.id else '' end as href, null::jsonb as "window"
 				from activity_about aa join activity a on a.id = aa.activity_id
-				where aa.party_id in (p.id, company.id) and a.kind in ('call', 'meeting')
-					and a.reached and a.summary is not null and a.happened_at <= ${at}::timestamptz
+				where aa.party_id in (p.id, company.id) and (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
+					and a.summary is not null and a.happened_at <= ${at}::timestamptz
 				union all
 				select 'estimate:' || p.id, 'estimate', 'Estimated lease date; verify the exact date',
 					${date("lead.changed_at")}, lead.changed_at, 'Lead lease estimate',
@@ -113,13 +144,7 @@ async function practices(
 				from current_lease l where l.party_id in (p.id, company.id)
 					and l.executed_on <= ${today}::date and l.deal_id is not null and l.created_at <= ${at}::timestamptz
 				union all
-				select g.id::text, 'registry',
-					case g.signal_kind when 'nppes_new_npi' then 'NPI enumerated' else g.summary end, g.signal_date::text,
-					g.signal_date::timestamp at time zone 'America/Chicago', source.name, g.source_url, null
-				from candidate c join candidate_signal g on g.candidate_id = c.id
-				join lead_radar_source source on source.id = g.source_id
-				where c.promoted_party_id = p.id and g.signal_kind in ('medicare_enrollment', 'group_reassignment', 'nppes_new_npi', 'pecos_observation', 'pecos_correction', 'enumeration', 'registry_update', 'entity_formed')
-					and g.signal_date <= ${today}::date and g.source_url ~ '^https?://'
+				(${registrySignals(sql`source_candidate.promoted_party_id = p.id`, today)})
 				union all
 				select r.fingerprint, 'practice_change', r.title,
 					(coalesce(r.stage_changed_at, r.detected_at) at time zone 'America/Chicago')::date::text,
@@ -135,10 +160,69 @@ async function practices(
 			) e("id", kind, text, "on", observed_at, label, href, "window")
 		) evidence
 		where not exists (select from merged_party old where old.id = p.id)
+			and (${after}::uuid is null or p.id > ${after}::uuid)
 			and (lead.stage is distinct from 'archived' or client.party_id is not null)
 			${purpose === "week" ? sql`and lead.party_id is not null and (lead.owner_user_id is null or lead.owner_user_id = ${viewer}::uuid)` : sql`and (lead.party_id is not null or client.party_id is not null)`}
 			${party ? sql`and p.id = ${party}::uuid` : sql``}
+			${
+				purpose === "coverage"
+					? sql`
+			union all
+			select c.id, c.name, c.city, '/leads/' || c.id, c.id,
+				array(select m.name from market m where exists (
+					select from market_city mc where mc.market_id = m.id and lower(mc.city) = lower(c.city)
+				) or exists (
+					select from market_county mc join census_county county on county.county_fips = mc.county_fips
+					where mc.market_id = m.id and county.state = c.state
+						and lower(regexp_replace(county.name, ' County$', '')) = lower(regexp_replace(c.county, ' County$', '', 'i'))
+				)),
+				array_remove(array[nullif(c.vertical, 'other')], null), c.county,
+				coalesce(specialty.label, nullif(c.vertical, 'other')), 'research', null, evidence.items
+			from candidate c left join specialty on specialty.slug = c.vertical
+			cross join lateral (
+				select coalesce(jsonb_agg(to_jsonb(e) order by e.on desc, e.id), '[]') as items from (
+					select 'estimate:' || c.id, 'estimate', 'Estimated lease date; verify the exact date',
+						${date("c.changed_at")}, c.changed_at, c.lease_estimate_source, '/leads/' || c.id,
+						jsonb_build_object('from', c.estimated_lease_on, 'through', c.estimated_lease_on,
+							'label', to_char(c.estimated_lease_on, 'FMMonth YYYY') || ' estimate')
+					where c.estimated_lease_on is not null and c.changed_at <= ${at}::timestamptz
+					union all
+					(${registrySignals(sql`source_candidate.id = c.id`, today)})
+				) e(id, kind, text, "on", observed_at, label, href, "window")
+			) evidence
+			where c.status = 'unreviewed' and ${clearedCandidate}
+				and (${after}::uuid is null or c.id > ${after}::uuid)
+				${party ? sql`and c.id = ${party}::uuid` : sql``}
+			`
+					: sql``
+			}
+		order by id limit ${PRACTICE_BATCH}
 	`.execute(tx);
+	return rows;
+}
+
+async function practices(
+	tx: Transaction<DB>,
+	viewer: string,
+	week: string | null,
+	at: string,
+	purpose: "week" | "coverage",
+	party?: string,
+) {
+	const today = centralDay(at);
+	const rows: PracticeRow[] = [];
+	let after: string | null = null;
+	while (true) {
+		const batch = await readPracticeBatch(
+			tx,
+			{ viewer, week, at, purpose, party },
+			after,
+		);
+		rows.push(...batch);
+		after = batch.at(-1)?.id ?? null;
+		if (!after || batch.length < PRACTICE_BATCH) break;
+	}
+
 	return rows.map(({ evidence, ...row }) => {
 		const facts = evidence.map((fact) =>
 			practiceEvidence({
@@ -176,12 +260,27 @@ async function practices(
 				: null;
 		return {
 			...row,
-			href: `/leads/${row.id}`,
 			timing,
 			changes,
 			suggestion,
 			research,
 		};
+	});
+}
+
+export async function timingSourcesAtTouch(
+	tx: Transaction<DB>,
+	viewer: string,
+	party: string,
+	at: string,
+) {
+	const [practice] = await practices(tx, viewer, null, at, "coverage", party);
+	return (practice?.timing.evidence ?? []).flatMap((fact) => {
+		if (Date.parse(fact.observed_at) > Date.parse(at)) return [];
+		const { band } = evidenceTiming([fact], centralDay(at));
+		if (band === "unknown") return [];
+		const { id, label, on, href } = fact;
+		return [{ id, label, on, href, band }];
 	});
 }
 
@@ -204,9 +303,9 @@ export async function readOpportunityReminders(
 				case when s.due_on > ${centralDay(at)}::date then ${earlyLeadChange(now)} end as early,
 				p.id in (select party_id from (${heldParties}) holds) as research_only
 			${datedPartnerSteps(now)}
-				and ${confirmedLeadStep} and m.waiting_reason is null
+				and ${visibleLeadReminder(now)}
 		) reminders
-		where owner_party_id = ${owner}::uuid and case when early is not null then true else due_on <= ${centralDay(at)} end
+		where owner_party_id = ${owner}::uuid
 		order by due_on, step_id
 	`.execute(tx);
 	return rows.map(
@@ -290,12 +389,80 @@ export async function readOpportunityWeek(
 	};
 }
 
+type WarmPath = OpportunityProfile["warm_paths"][number];
+
+async function readOpportunityWarmPaths(
+	tx: Transaction<DB>,
+	id: string,
+	identity: string,
+	at: string,
+	canReviewIntroduction: boolean,
+): Promise<WarmPath[]> {
+	const today = centralDay(at);
+	const network = projectNetwork(await readNextNetwork(tx), new Date(at));
+	const nodes = new Map(network.nodes.map((node) => [node.id, node]));
+	const practice = new Set([`party:${id}`, `party:${identity}`]);
+	const confirmed = network.edges
+		.filter(
+			({ kind, to, when }) =>
+				kind === "introduced" &&
+				practice.has(to) &&
+				(!when || centralDay(when) <= today),
+		)
+		.map(({ from: maker }) => ({
+			maker,
+			state: "confirmed" as const,
+			href: `/relationships?node=${maker}`,
+		}));
+	const offered = network.suggestions
+		.filter(({ to }) => practice.has(to))
+		.map(({ id: offer, to, via, from }) => {
+			const href = `/relationships?node=${to}`;
+			return {
+				maker: via ?? from,
+				state: "offered" as const,
+				href: canReviewIntroduction
+					? `${href}&review=${encodeURIComponent(offer)}`
+					: href,
+			};
+		});
+	const known = network.edges
+		.filter(
+			({ kind, from, to }) =>
+				kind === "knows" && (practice.has(from) || practice.has(to)),
+		)
+		.map(({ from, to }) => {
+			const maker = practice.has(from) ? to : from;
+			return {
+				maker,
+				state: "unconfirmed" as const,
+				href: `/relationships?node=${maker}`,
+			};
+		});
+	const paths = new Map<string, WarmPath>();
+	for (const { maker, ...path } of [...confirmed, ...offered, ...known]) {
+		const node = nodes.get(maker);
+		if (
+			!node ||
+			node.kind === "deal" ||
+			relationshipContactHeld(node, today) ||
+			practice.has(maker) ||
+			paths.has(node.record_id)
+		)
+			continue;
+		paths.set(node.record_id, { id: node.record_id, name: node.name, ...path });
+		if (paths.size === 3) break;
+	}
+	return [...paths.values()];
+}
+
 export async function readOpportunityProfile(
 	tx: Transaction<DB>,
 	viewer: string,
 	id: string,
 	week: string,
 	at: string,
+	canReviewIntroduction = false,
 ): Promise<OpportunityProfile | null> {
 	const [match] = await practices(tx, viewer, week, at, "coverage", id);
 	if (!match) return null;
@@ -305,28 +472,17 @@ export async function readOpportunityProfile(
 		specialties: _specialties,
 		...practice
 	} = match;
-	const { rows: warm_paths } = await sql<
-		OpportunityProfile["warm_paths"][number]
-	>`
-		select distinct on (vendor.id) vendor.id, vendor.name, relation.state,
-			'/relationships?node=party:' || ${id}::uuid as href
-		from (
-			select case when l.party_id in (${id}::uuid, ${identity}::uuid) then l.other_party_id else l.party_id end as vendor_id,
-				case when l.kind = 'can_introduce' then 'offered' else 'unconfirmed' end as state,
-				case when l.kind = 'can_introduce' then 1 else 2 end as rank
-			from party_link l where (l.started_on is null or l.started_on <= ${centralDay(at)}::date)
-				and (l.ended_on is null or l.ended_on > ${centralDay(at)}::date)
-				and (l.other_party_id in (${id}::uuid, ${identity}::uuid)
-					or (l.kind = 'knows' and l.party_id in (${id}::uuid, ${identity}::uuid)))
-			union all
-			select i.vendor_id, 'confirmed', 0 from introduction i
-			where i.introduced_party_id in (${id}::uuid, ${identity}::uuid) and i.confirmed
-				and i.introduced_on <= ${centralDay(at)}::date
-		) relation
-		join party vendor on vendor.id = relation.vendor_id and not exists (select from merged_party old where old.id = vendor.id)
-		join party_role role on role.party_id = vendor.id and role.role = 'vendor' and role.disposition is distinct from 'avoid'
-		order by vendor.id, relation.rank
-	`.execute(tx);
+	const warm_paths =
+		practice.contact === "do_not_contact"
+			? []
+			: await readOpportunityWarmPaths(
+					tx,
+					id,
+					identity,
+					at,
+					canReviewIntroduction,
+				);
+
 	const { rows: nearby } = await sql<TimingEvidence>`
 		select r.id, 'nearby' as kind, r.title as text, ${date("r.detected_at")} as "on",
 			r.detected_at as observed_at, r.source_name as label, r.source_url as href
@@ -363,14 +519,7 @@ export async function readOpportunityProfile(
 			...practice.timing,
 			evidence: [...practice.timing.evidence, ...nearby],
 		},
-		warm_paths: warm_paths
-			.toSorted(
-				(a, b) =>
-					["confirmed", "offered", "unconfirmed"].indexOf(a.state) -
-						["confirmed", "offered", "unconfirmed"].indexOf(b.state) ||
-					a.name.localeCompare(b.name),
-			)
-			.slice(0, 3),
+		warm_paths,
 		referral_gaps:
 			needsLender && !lenderPath
 				? ["No recorded lender path for this space decision"]

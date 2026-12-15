@@ -101,6 +101,7 @@ export const reviewActivityInput = z.discriminatedUnion("kind", [
 		kind: z.literal("qualification"),
 		activity_id: z.uuid(),
 		evidence_on: z.iso.date(),
+		activity_revision: z.string().regex(/^\d+$/),
 		reason: z.string().trim().min(1).max(2000),
 	}),
 	z.strictObject({
@@ -109,6 +110,7 @@ export const reviewActivityInput = z.discriminatedUnion("kind", [
 		evidence_on: z.iso.date(),
 		arm: z.union([z.literal("Consultation"), deliverableName]),
 		timing: timingBand,
+		timing_source_id: z.string().min(1).max(120).optional(),
 	}),
 ]);
 
@@ -238,6 +240,7 @@ export const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
 
 export const opportunityProfileSchema = z.object({
 	practice: opportunityPracticeSchema,
+	outreach_restriction: z.string().nullable().default(null),
 	warm_paths: z.array(
 		z.object({
 			id: z.uuid(),
@@ -249,12 +252,28 @@ export const opportunityProfileSchema = z.object({
 	referral_gaps: z.array(z.string()),
 	review_sources: z
 		.array(
-			z.object({
-				id: z.uuid(),
-				kind: z.enum(["qualification", "trial"]),
-				on: z.iso.date(),
-				label: z.string(),
-			}),
+			z.discriminatedUnion("kind", [
+				z.object({
+					id: z.uuid(),
+					kind: z.literal("qualification"),
+					on: z.iso.date(),
+					label: z.string(),
+					activity_revision: z.string(),
+				}),
+				z.object({
+					id: z.uuid(),
+					kind: z.literal("trial"),
+					on: z.iso.date(),
+					label: z.string(),
+					timing_sources: z.array(
+						evidenceSchema
+							.pick({ id: true, label: true, on: true, href: true })
+							.extend({
+								band: z.enum(["confirmed", "possible"]),
+							}),
+					),
+				}),
+			]),
 		)
 		.default([]),
 	brief: z.object({

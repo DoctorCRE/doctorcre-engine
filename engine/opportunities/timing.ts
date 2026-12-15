@@ -68,7 +68,9 @@ function statedWindow(text: string, on: string) {
 export function evidenceTiming(
 	evidence: TimingEvidence[],
 	today: string,
-): OpportunityPractice["timing"] {
+): Omit<OpportunityPractice["timing"], "evidence"> & {
+	evidence: TimingEvidence[];
+} {
 	const current = evidence.filter((item) => item.on <= today);
 	const confirmed = current
 		.filter(
@@ -135,7 +137,18 @@ export const practiceRadar = (party: RawBuilder<unknown>) => sql`
 
 export function practiceEvidence(item: TimingEvidence): TimingEvidence {
 	if (item.kind !== "conversation") return item;
-	return { ...item, window: statedWindow(item.text, item.on) };
+	if (/\bunconfirmed\b/i.test(item.text)) return item;
+	const window = item.text
+		.match(/[^.!?]+[.!?]?/g)
+		?.filter(
+			(sentence) =>
+				!/\?|\b(?:whether|verify|estimated?|possibly|probably|maybe|might|may|think|believe|unsure|uncertain|not|if|guess|assume)\b/i.test(
+					sentence,
+				),
+		)
+		.map((sentence) => statedWindow(sentence, item.on))
+		.find(Boolean);
+	return { ...item, window };
 }
 
 export function earlyOpportunity(reported: {

@@ -772,6 +772,7 @@ export function leadProfileHref(id: string) {
 const opportunityMessage = z.object({ subject: z.string(), body: z.string() });
 const comparisonSchema = z.object({
   revision: z.number().nullable(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
   draft: opportunityMessage.nullable(),
   consultation: opportunityMessage,
   offer: opportunityMessage,
@@ -816,17 +817,10 @@ export function createOpportunityClient(request: SessionRequest = sessionRequest
     profile: (id: string, signal: AbortSignal) => read(profilePath(id), opportunityProfileSchema, signal),
     comparison: (id: string, deliverable: DeliverableName, signal: AbortSignal) =>
       read(`${profilePath(id)}/comparison?${new URLSearchParams({ deliverable })}`, comparisonSchema, signal),
-    openDeliverableChat: async (id: string) => {
-      const response = await post(`/doc/skill-sessions/lead/${encodeURIComponent(id)}/lead_outreach`, {});
-      const session = z
-        .object({
-          skill: z.literal("lead_outreach"),
-          record: z.object({ ref: z.object({ kind: z.literal("lead"), id: z.literal(id) }) }),
-          conversation_id: z.uuid(),
-        })
-        .parse(await response.json());
-      return `/doc-chats?chat=${session.conversation_id}`;
-    },
+    fileDeliverable: async (id: string, deliverable: DeliverableName, sha256: string) =>
+      z
+        .object({ href: z.string().regex(/^\/api\/engine\/documents\/[a-f0-9-]+$/) })
+        .parse(await (await post(`${profilePath(id)}/deliverable`, { deliverable, sha256 })).json()),
     saveComparison: (
       id: string,
       input: { deliverable: DeliverableName; seen_revision: number | null; subject: string; body: string },

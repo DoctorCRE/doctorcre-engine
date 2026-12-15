@@ -1049,3 +1049,110 @@ test("opportunity profile shows a held practice's evidence and internal actions"
   assert.match(details.textContent, /Research only/);
   assert.doesNotMatch(details.textContent, /Compare outreach|Save draft/);
 });
+
+test("a cleared reservoir prospect can open Opportunity for internal research", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`);
+  const host = view.document.createElement("div");
+  view.document.body.append(host);
+  const client = createLeadClient(async (path) => {
+    if (path.startsWith("/api/engine/lead-management/profile/")) return Response.json(profile);
+    assert.equal(path, `/api/engine/opportunities/profile/${candidateId}`);
+    return Response.json(opportunityFixture("research_only", "research"));
+  });
+  const mounted = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => mounted.unmount());
+  const details = host.querySelector<HTMLDetailsElement>(".lead-opportunity");
+  assert.ok(details);
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
+  });
+  assert.match(details.textContent, /Brief me.*Refresh research/);
+  assert.match(details.textContent, /Research only/);
+  assert.doesNotMatch(details.textContent, /Compare outreach/);
+});
+
+function opportunityFixture(outreach_restriction: string | null, contact: "research" | "reachable") {
+  return {
+    practice: {
+      id: candidateId,
+      name: profile.name,
+      href: `/leads/${candidateId}`,
+      city: profile.city,
+      county: profile.county,
+      specialty: "Dental",
+      timing: { band: "possible", window: null, evidence: [] },
+      contact,
+      changes: [],
+      review: null,
+      suggestion: null,
+      research: ["Confirm decision timing"],
+    },
+    outreach_restriction,
+    warm_paths: [],
+    referral_gaps: [],
+    brief: {
+      name: profile.name,
+      why_now: "Review the lease estimate",
+      support: [],
+      unknowns: [],
+      next_step: "Confirm timing",
+    },
+  };
+}
+
+test("saving a consultation keeps the next offer editable and shows the saved wording separately", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`);
+  const host = view.document.createElement("div");
+  view.document.body.append(host);
+  let saved: { subject: string; body: string } | null = null;
+  const client = createLeadClient(async (path, init) => {
+    if (path.startsWith("/api/engine/lead-management/profile/"))
+      return Response.json({ ...profile, party_id: candidateId });
+    if (path.endsWith(`/profile/${candidateId}`)) return Response.json(opportunityFixture(null, "reachable"));
+    if (init?.method === "POST") {
+      assert.ok(path.endsWith("/comparison"));
+      const { subject, body } = JSON.parse(String(init.body));
+      saved = { subject, body };
+      return Response.json({ revision: 1, requires_human_send: true });
+    }
+    const name = new URL(path, "https://example.test").searchParams.get("deliverable");
+    return Response.json({
+      revision: saved ? 1 : null,
+      draft: saved,
+      sha256: previewFingerprint,
+      consultation: { subject: "Consultation invitation", body: "Would you like to talk?" },
+      offer: { subject: name, body: `Would ${name} help?` },
+      preview: { name, rows: [], calculation: null },
+    });
+  });
+  const mounted = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => mounted.unmount());
+  const details = host.querySelector<HTMLDetailsElement>(".lead-opportunity");
+  assert.ok(details);
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
+  });
+  const compare = [...details.querySelectorAll("button")].find((button) => button.textContent === "Compare outreach");
+  assert.ok(compare);
+  await act(async () => compare.click());
+  const invitation = details.querySelector<HTMLFormElement>(".lead-opportunity-options form");
+  assert.ok(invitation);
+  await act(async () => {
+    invitation.dispatchEvent(new view.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  assert.deepEqual(saved, { subject: "Consultation invitation", body: "Would you like to talk?" });
+  const select = details.querySelector("select");
+  assert.ok(select);
+  await act(async () => {
+    select.value = "Lease timeline audit";
+    select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+  });
+  const subjects = [...details.querySelectorAll<HTMLInputElement>('.lead-opportunity-options input[name="subject"]')];
+  assert.deepEqual(
+    subjects.map(({ value }) => value),
+    ["Consultation invitation", "Lease timeline audit"],
+  );
+  assert.match(details.textContent, /Saved human-send draft.*Consultation invitation/);
+});

@@ -129,3 +129,136 @@ test("shared weekly marks retain the reviewing partner while other partners hold
 		);
 	});
 });
+
+test("a duplicate registry import retains its original date while a material correction returns", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
+		select candidate_id, source_id, signal_kind, '2026-12-11', summary, source_url, payload
+		from candidate_signal where signal_kind = 'pecos_observation';
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
+		select candidate_id, source_id, signal_kind, '2026-12-12', summary, source_url, '{"corrected":true}'
+		from candidate_signal where signal_kind = 'pecos_observation' and signal_date = '2026-12-03';
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+		const bayou = week.practices.find(({ id }) => id === f.bayou);
+		assert.deepEqual(
+			bayou?.timing.evidence
+				.filter(({ kind }) => kind === "registry")
+				.map(({ on }) => on),
+			["2026-12-12", "2026-12-03"],
+		);
+		assert.deepEqual(
+			bayou?.changes
+				.filter(({ kind }) => kind === "registry")
+				.map(({ on }) => on),
+			["2026-12-12"],
+		);
+	});
+});
+
+test("coverage links a client-only practice to its Clients record", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.job = 'old_system';
+		insert into client (party_id) values ('${f.pine}');
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const coverage = await readOpportunityCoverage(tx, f.avery, f.at);
+		assert.equal(
+			coverage.known.find(({ id }) => id === f.pine)?.href,
+			`/clients?record=${f.pine}`,
+		);
+		assert.equal(
+			coverage.gaps.find(({ practice }) => practice.id === f.pine)?.practice
+				.href,
+			`/clients?record=${f.pine}`,
+		);
+	});
+});
+
+test("a cleared unpromoted candidate has research and coverage without exposing held reservoir records", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query("set engine.job = 'old_system'");
+	const {
+		rows: [candidate],
+	} = await db.db.query<{ id: string }>(`
+		insert into candidate (source, source_key, name, qualification, source_row, estimated_lease_on, lease_estimate_source)
+		values ('public-registry', 'reservoir', 'Sample Dental Group', 'Research',
+			'{"vertical":"dental","city":"Pace","county":"Santa Rosa","state":"FL","email":"reservoir@example.test"}',
+			'2027-02-01', 'Recorded estimate') returning id
+	`);
+	assert.ok(candidate);
+	await db.db.query(`set session_replication_role = replica;
+		update candidate set changed_at = '2026-12-01' where source_key = 'reservoir';
+		set session_replication_role = origin;
+		insert into candidate (source, source_key, name, qualification, source_row, reason, status)
+		values ('public-registry', 'held-reservoir', 'Held Example', 'Held', '{}', 'do_not_contact', 'suppressed');
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const profile = await readOpportunityProfile(
+			tx,
+			f.avery,
+			candidate.id,
+			f.week,
+			f.at,
+		);
+		assert.equal(profile?.timing.band, "possible");
+		assert.equal(profile?.contact, "research");
+		assert.equal(profile.href, `/leads/${candidate.id}`);
+		const coverage = await readOpportunityCoverage(
+			tx,
+			f.avery,
+			f.at,
+			"Santa Rosa",
+			"Dental",
+		);
+		assert.ok(coverage.upcoming.some(({ id }) => id === candidate.id));
+		const all = await readOpportunityCoverage(tx, f.avery, f.at);
+		assert.ok(!all.known.some(({ name }) => name === "Held Example"));
+	});
+});
+
+test("an eligible client introduction opens review of its specific offer", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query("set engine.job = 'old_system'");
+	const {
+		rows: [link],
+	} = await db.db.query<{ id: string }>(
+		`
+		insert into party_link (party_id, other_party_id, kind, started_on, note)
+		values ($1, $2, 'can_introduce', '2026-10-01', 'Offered a practice introduction') returning id
+	`,
+		[f.pine, f.harbor],
+	);
+	assert.ok(link);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const profile = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.harbor,
+			f.week,
+			f.at,
+			true,
+		);
+		assert.deepEqual(profile?.warm_paths[0], {
+			id: f.pine,
+			name: "Pine Bluff Pediatrics",
+			state: "offered",
+			href: `/relationships?node=party:${f.harbor}&review=${encodeURIComponent(`link:${link.id}`)}`,
+		});
+		const readOnly = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.harbor,
+			f.week,
+			f.at,
+		);
+		assert.equal(
+			readOnly?.warm_paths[0]?.href,
+			`/relationships?node=party:${f.harbor}`,
+		);
+	});
+});

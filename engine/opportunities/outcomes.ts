@@ -83,20 +83,24 @@ export async function readOpportunityOutcomes(
 			join party p on p.id = i.vendor_id
 			where i.confirmed and i.made_by = 'vendor' and i.introduced_on is not null
 		), deal_touches as materialized (
-			select distinct link.deal_id, s.id, s.party_id, s.sent_at, s.arm, s.timing
+			select distinct on (link.deal_id, s.enrollment_id)
+				link.deal_id, s.id, s.party_id, s.sent_at, s.arm, s.timing
 			from deal_endpoints d join deal_party link on link.deal_id = d.deal_id
 			join delivered s on s.party_id = link.party_id
 			join deal target on target.id = link.deal_id
 			where link.role in ('lead', 'client', 'client_contact') and s.sent_at <= target.created_at
-		), origin_rows as (
+			order by link.deal_id, s.enrollment_id, s.sent_at, s.id
+		), introduction_origins as (
 			select i.deal_id, i.id::text, i."on", 'Introduction' as label,
 				'/relationships?node=party:' || v.vendor_id as href, t.arm as offer, t.timing,
-				case when t.id is not null then 'email' end as channel, i.name as introducer
+				case when t.id is not null then 'email' end as channel, i.name as introducer, t.id as touch_id
 			from introductions i join introduction v on v.id = i.id
 			left join lateral (
 				select t.* from deal_touches t where t.deal_id = i.deal_id and t.party_id = i.introduced_party_id
 					and ${chicago("t.sent_at")} >= i."on" order by t.sent_at, t.id limit 1
 			) t on true
+		), origin_rows as (
+			select deal_id, id, "on", label, href, offer, timing, channel, introducer from introduction_origins
 			union all
 			select link.deal_id, attr.post_id::text, ${chicago("post.published_at")}, 'Marketing post',
 				'/marketing?post=' || attr.post_id, null, null, post.platform, null
@@ -107,10 +111,9 @@ export async function readOpportunityOutcomes(
 			union all
 			select t.deal_id, t.id::text, ${chicago("t.sent_at")},
 				'Delivered outreach', '/leads/' || t.party_id, t.arm, t.timing, 'email', null
-			from (select distinct on (deal_id, party_id) * from deal_touches order by deal_id, party_id, sent_at, id) t
+			from deal_touches t
 			where not exists (
-				select from introductions i where i.deal_id = t.deal_id and i.introduced_party_id = t.party_id
-					and i."on" <= ${chicago("t.sent_at")}
+				select from introduction_origins i where i.deal_id = t.deal_id and i.touch_id = t.id
 			)
 		)
 		select coalesce((

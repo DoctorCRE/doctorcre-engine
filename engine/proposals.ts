@@ -923,6 +923,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				const { owner_party_id: editedOwner, what, due_on } = r.edits ?? {};
 				const ownerEdit = isUuid(editedOwner) ? editedOwner : undefined;
 				const owner = ownerEdit ?? p.owner_party_id;
+				if (accepts && leadFollowUp && due_on === null)
+					return fail(400, "missing_required", { fields: ["due_on"] });
 				// Accepting saves one step, so the person's other suggested steps on the thread are recorded as replaced.
 				const replaced =
 					accepts && p.kind === "next_step"
@@ -991,6 +993,12 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 											return fail(409, "open_step_exists", {
 												next_step_id: current.id,
 												current_version: currentVersion,
+												current_step: {
+													next_step_id: current.id,
+													what: current.what,
+													due_on: current.due_on,
+													change_id: currentVersion,
+												},
 											});
 										if (current)
 											await cancelCurrentStep(
@@ -1071,11 +1079,9 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				const stepId = decided?.merged_step_id ?? p.id;
 				let stepDue = due_on;
 				if (decided?.merged_step_id) {
-					if (
-						p.due_source !== "stated" &&
-						(!leadFollowUp || due_on === undefined)
-					)
-						stepDue = undefined;
+					if (leadFollowUp) {
+						if (!stepDue || stepDue === p.due_on) stepDue = undefined;
+					} else if (p.due_source !== "stated") stepDue = undefined;
 					else if (stepDue === undefined) stepDue = p.due_on;
 				}
 				if (accepts && (what !== undefined || stepDue !== undefined))

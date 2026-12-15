@@ -450,10 +450,12 @@ function ProfileView({
         <LeadActions client={client} record={profile} surface="profile" onSaved={onSaved} mode={mode} />
       </header>
       <div className="lead-management-grid">
-        {profile.party_id && (
+        {(profile.party_id ||
+          (!profile.do_not_contact &&
+            !profile.provenance.signals.some(({ source_id }) => source_id === "identity_check"))) && (
           <OpportunitySection
             client={client.opportunity}
-            id={profile.party_id}
+            id={profile.party_id ?? profile.id}
             held={profile.do_not_contact === true}
           />
         )}

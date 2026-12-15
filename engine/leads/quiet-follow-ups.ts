@@ -6,6 +6,7 @@ import {
 	type QuietFollowUps,
 } from "../../shared/leads.ts";
 import { homeContact } from "../home-contact.ts";
+import { datedPartnerSteps, visibleLeadReminder } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
@@ -45,8 +46,7 @@ export const dueQuietSubjects = (
 	viewer = agendaReader,
 ) => sql`with open_steps as materialized (
 		select n.party_id,
-			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date,
-			bool_or(hint.party_id is null or edited.record is not null) as has_regular_step
+			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date
 		from (${openPartySteps()}) n
 		-- Only an untouched copied date overrides lead cadence.
 		left join outside_id hint on hint.party_id = n.party_id and hint.source = 'old_system_lead'
@@ -80,7 +80,9 @@ export const dueQuietSubjects = (
 				-- A fresh inbound request already has its own callback cadence.
 				and p.id not in (select i.party_id from marketing_inquiry i where i.party_id is not null
 					and i.received_at between now() - interval '15 days' and now())
-				and steps.has_regular_step is not true)
+				and not exists (select 1 ${datedPartnerSteps()}
+					and s.party_id = p.id and s.owner_party_id = r.owner_user_id
+					and ${visibleLeadReminder()}))
 			${
 				scope === "all"
 					? sql`or (r.role = 'vendor' and not ${held(sql.ref("p.id"))}

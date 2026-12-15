@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
+import { z } from "zod";
 import type { NextSaveEnv } from "../next-door.ts";
 import { weeklyFixture as f, opportunityDatabase } from "./fixture.ts";
 import { opportunityRoutes } from "./routes.ts";
 
-test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps comparison human-send only", async (t) => {
+async function opportunityApi(t: import("node:test").TestContext) {
 	t.mock.timers.enable({ apis: ["Date"], now: new Date(f.at) });
 	const database = await opportunityDatabase(t);
 	const app = new Hono<
@@ -25,7 +26,17 @@ test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps
 	});
 	app.route("/api/engine", opportunityRoutes);
 	const binding = { connectionString: database.connectionString };
-	const env = { DATABASE: binding, DATABASE_WRITER: binding };
+	const files = new Map<string, string>();
+	const env = {
+		DATABASE: binding,
+		DATABASE_WRITER: binding,
+		DEAL_DOCUMENTS: {
+			put: async (key: string, bytes: Uint8Array) => {
+				files.set(key, new TextDecoder().decode(bytes));
+				return null;
+			},
+		},
+	};
 	const request = (path: string, actor?: string, body?: object) =>
 		app.request(
 			`/api/engine/opportunities/${path}`,
@@ -39,6 +50,11 @@ test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps
 			env,
 		);
 
+	return { database, request, files };
+}
+
+test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps comparison human-send only", async (t) => {
+	const { database, request } = await opportunityApi(t);
 	assert.equal((await request("week")).status, 403);
 	assert.equal((await request("week?week_of=2026-12-15", "avery")).status, 400);
 	assert.equal((await request("week?week_of=2026-12-14", "avery")).status, 200);
@@ -91,4 +107,133 @@ test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps
 			trial_reviews: 0,
 		},
 	]);
+});
+
+test("comparison and draft save share prospect and primary-email restrictions", async (t) => {
+	const { database, request } = await opportunityApi(t);
+	await database.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into party_email (party_id, address, label, is_primary)
+		values ('${f.coastal}', 'coastal@example.test', 'work', true);
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('coastal@example.test', 'invalid', 'fixture', now());
+	`);
+	const profile = `profile/${f.coastal}`;
+	const path = `${profile}/comparison`;
+	const deliverable = "Second-location comparison";
+	const check = async (rule: string) => {
+		const opened = await request(profile, "avery");
+		assert.partialDeepStrictEqual(await opened.json(), {
+			outreach_restriction: rule,
+			practice: { contact: "research" },
+		});
+		const read = await request(
+			`${path}?${new URLSearchParams({ deliverable })}`,
+			"avery",
+		);
+		assert.equal(read.status, 422);
+		assert.partialDeepStrictEqual(await read.json(), { rule });
+		const saved = await request(path, "avery", {
+			idempotency_key: randomUUID(),
+			deliverable,
+			seen_revision: null,
+			subject: "Draft",
+			body: "Example draft",
+		});
+		assert.equal(saved.status, 422);
+		assert.partialDeepStrictEqual(await saved.json(), { rule });
+	};
+	await check("research_only");
+	await database.db.query(`
+		with contact as (
+			insert into activity (kind, happened_at, summary) values ('call', now() - interval '1 day', 'Partner contact')
+			returning id
+		)
+		insert into activity_about (activity_id, party_id) select id, '${f.coastal}' from contact
+	`);
+	await check("recently_contacted");
+	assert.equal(
+		(await database.db.query("select from lead_contact_draft")).rowCount,
+		0,
+	);
+});
+
+test("an explicit filing stores the exact shareable deliverable and versions a revised preview", async (t) => {
+	const { database, request, files } = await opportunityApi(t);
+	const property = "00000000-0000-4000-8000-000000000221";
+	const document = "00000000-0000-4000-8000-000000000222";
+	const lease = "00000000-0000-4000-8000-000000000223";
+	const version = "00000000-0000-4000-8000-000000000224";
+	const suite = "00000000-0000-4000-8000-000000000225";
+	await database.db.query(`
+		set engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('other', 'Other') on conflict do nothing;
+		insert into property (id, address) values ('${property}', '1 Example Avenue');
+		insert into document (id, name, r2_key) values ('${document}', 'Executed lease', 'fixture-lease');
+		insert into lease (id, party_id, property_id) values ('${lease}', '${f.harbor}', '${property}');
+		insert into lease_version (id, lease_id, created_at, version, document_id, executed_on,
+			expiration_on, rent_per_sf_yr, nnn_per_sf_yr, escalation_pct)
+		values ('${version}', '${lease}', '2026-02-03', 1, '${document}', '2026-02-01', '2027-08-31', 20, 5, 3);
+		insert into suite (id, property_id, area_sf, area_basis) values ('${suite}', '${property}', 2000, 'rentable');
+		insert into lease_suite (lease_version_id, lease_id, property_id, suite_id)
+		values ('${version}', '${lease}', '${property}', '${suite}');
+	`);
+	const base = `profile/${f.harbor}`;
+	const read = async (deliverable: string) => {
+		const response = await request(
+			`${base}/comparison?${new URLSearchParams({ deliverable })}`,
+			"avery",
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		return z
+			.object({
+				sha256: z.string(),
+				preview: z.object({
+					calculation: z.object({ value: z.number() }).nullable(),
+					rows: z.array(z.unknown()),
+				}),
+			})
+			.parse(await response.json());
+	};
+	const calculated = await read("Lease math review");
+	assert.equal(calculated.preview.calculation?.value, 25.6);
+	const deliverable = "Second-location comparison";
+	const first = await read(deliverable);
+	assert.match(
+		JSON.stringify(first.preview),
+		/Current annual occupancy cost.*50000.*Additional annual occupancy cost.*Needed from the practice/,
+	);
+	assert.equal(files.size, 0);
+	const file = (sha256: string) =>
+		request(`${base}/deliverable`, "avery", {
+			idempotency_key: randomUUID(),
+			deliverable,
+			sha256,
+		});
+	const saved = await file(first.sha256);
+	assert.equal(saved.status, 200, await saved.clone().text());
+	const receipt = z.object({ href: z.string() }).parse(await saved.json());
+	assert.match(receipt.href, /^\/api\/engine\/documents\//);
+	assert.match(
+		files.get(`sha256/${first.sha256}`) ?? "",
+		/Gulf Breeze.*\n.*Navarre/,
+	);
+	assert.doesNotMatch(
+		files.get(`sha256/${first.sha256}`) ?? "",
+		/Private spring wording/,
+	);
+	assert.deepEqual(await (await file(first.sha256)).json(), receipt);
+	await database.db.query(
+		"update party set city = 'Sample Beach' where id = $1",
+		[f.harbor],
+	);
+	assert.equal((await file(first.sha256)).status, 409);
+	const refreshed = await read(deliverable);
+	assert.equal((await file(refreshed.sha256)).status, 200);
+	const { rows } = await database.db.query(
+		"select document_id, version, supersedes_id from lead_document order by version",
+	);
+	assert.equal(rows.length, 2);
+	assert.equal(rows[1].version, 2);
+	assert.equal(rows[1].supersedes_id, rows[0].document_id);
 });

@@ -469,14 +469,15 @@ test("a booked visit replaces a vendor's quiet follow-up in both reads", () =>
 		);
 	}));
 
-test("an open next action on the record leaves it out", () =>
+test("visible lead reminders and open vendor next actions cover their quiet follow-ups", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
 		await lead(tx, 10);
-		await lead(tx, 11);
+		await lead(tx, 11, { owner: 1 });
 		await vendor(tx, 13);
 		await vendor(tx, 14);
-		await nextAction(tx, 11);
+		await sql`insert into next_step (party_id, owner_party_id, what, due_on)
+			values (${uuid(11)}, ${uuid(1)}, 'Example step', ${today})`.execute(tx);
 		await nextAction(tx, 14);
 		await nextAction(tx, 10, "done");
 		await nextAction(tx, 13, "expired");
@@ -562,3 +563,15 @@ test("a confirmed lead follow-up leaves no competing Home quiet nudge", async (t
 		assert.ok(!result.quiet.some(({ party_id }) => party_id === f.harbor));
 	});
 });
+
+test("another partner's future reminder leaves the owner's due quiet lead visible", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 30, { owner: 1 });
+		assert.deepEqual(await ids(tx, DEFAULT, "joe"), [uuid(30)]);
+		await sql`insert into next_step (party_id, owner_party_id, what, due_on)
+			values (${uuid(30)}, ${uuid(2)}, 'Review space plans', ${today} + 60)`.execute(
+			tx,
+		);
+		assert.deepEqual(await ids(tx, DEFAULT, "joe"), [uuid(30)]);
+	}));

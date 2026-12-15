@@ -20,6 +20,11 @@ function CompareOutreach({
   const { state, refresh } = useLeadRead(read);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [edits, setEdits] = useState<
+    Partial<Record<DeliverableName | "Consultation", { subject: string; body: string }>>
+  >({});
+  const [filed, setFiled] = useState<{ href: string; sha256: string }>();
+
   if (state.kind === "loading") return <p role="status">Loading outreach options…</p>;
   if (state.kind === "error")
     return (
@@ -30,53 +35,77 @@ function CompareOutreach({
         </button>
       </p>
     );
-  const { preview, revision, draft, consultation, offer } = state.data;
+  const { preview, revision, draft, consultation, offer, sha256 } = state.data;
   return (
     <div className="lead-management-stack">
       <div className="lead-opportunity-options">
-        {[
-          { name: "Consultation", message: consultation },
-          { name: deliverable, message: draft ?? offer },
-        ].map(({ name, message }) => (
-          <form
-            key={name}
-            className="lead-management-card"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (busy) return;
-              const data = new FormData(event.currentTarget);
-              setBusy(true);
-              setStatus("");
-              void client
-                .saveComparison(id, {
-                  deliverable,
-                  seen_revision: revision,
-                  subject: String(data.get("subject")),
-                  body: String(data.get("body")),
-                })
-                .then(
-                  () => {
-                    setStatus("Saved for human review.");
-                    refresh();
-                  },
-                  (error: Error) => setStatus(error.message),
-                )
-                .finally(() => setBusy(false));
-            }}
-          >
-            <h4>{name}</h4>
-            <label>
-              Subject <input required name="subject" defaultValue={message.subject} maxLength={300} />
-            </label>
-            <label>
-              Message <textarea required name="body" defaultValue={message.body} maxLength={20_000} rows={5} />
-            </label>
-            <button type="submit" disabled={busy}>
-              Save draft
-            </button>
-          </form>
-        ))}
+        {(["Consultation", deliverable] as const).map((name) => {
+          const message = edits[name] ?? (name === "Consultation" ? consultation : offer);
+          return (
+            <form
+              key={name}
+              className="lead-management-card"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (busy) return;
+                const data = new FormData(event.currentTarget);
+                setBusy(true);
+                setStatus("");
+                void client
+                  .saveComparison(id, {
+                    deliverable,
+                    seen_revision: revision,
+                    subject: String(data.get("subject")),
+                    body: String(data.get("body")),
+                  })
+                  .then(
+                    () => {
+                      setStatus("Saved for human review.");
+                      refresh();
+                    },
+                    (error: Error) => setStatus(error.message),
+                  )
+                  .finally(() => setBusy(false));
+              }}
+            >
+              <h4>{name}</h4>
+              <label>
+                Subject{" "}
+                <input
+                  required
+                  name="subject"
+                  value={message.subject}
+                  maxLength={300}
+                  onChange={(event) =>
+                    setEdits({ ...edits, [name]: { ...message, subject: event.currentTarget.value } })
+                  }
+                />
+              </label>
+              <label>
+                Message{" "}
+                <textarea
+                  required
+                  name="body"
+                  value={message.body}
+                  maxLength={20_000}
+                  rows={5}
+                  onChange={(event) => setEdits({ ...edits, [name]: { ...message, body: event.currentTarget.value } })}
+                />
+              </label>
+              <button type="submit" disabled={busy}>
+                Save draft
+              </button>
+            </form>
+          );
+        })}
       </div>
+      {draft && (
+        <details>
+          <summary>Saved human-send draft</summary>
+          <p>{draft.subject}</p>
+          <p>{draft.body}</p>
+        </details>
+      )}
       {status && <p role="status">{status}</p>}
       <details>
         <summary>Prepare deliverable</summary>
@@ -90,7 +119,10 @@ function CompareOutreach({
                 {row.source && (
                   <>
                     {" "}
-                    · <a href={row.source.href}>{row.source.label}</a>
+                    ·{" "}
+                    <a href={row.source.href}>
+                      {row.source.label} · {row.source.on}
+                    </a>
                   </>
                 )}
               </dd>
@@ -109,18 +141,24 @@ function CompareOutreach({
           onClick={() => {
             setBusy(true);
             setStatus("");
-            const question = `Prepare this deliverable for review. Keep any private evidence in this chat and show the exact document before I file it to the lead.\n\n${preview.name}\n${preview.rows.map(({ label, value, source }) => `${label}: ${value}${source ? ` (${source.label}, ${source.on}, ${source.href})` : ""}`).join("\n")}`;
             void client
-              .openDeliverableChat(id)
+              .fileDeliverable(id, deliverable, sha256)
               .then(
-                (href) => openDoc(href, { label: preview.name, question }),
-                (failure: Error) => setStatus(failure.message),
+                ({ href }) => {
+                  setFiled({ href, sha256 });
+                  setStatus("Filed to lead.");
+                },
+                (failure: Error) => {
+                  setStatus(failure.message);
+                  refresh();
+                },
               )
               .finally(() => setBusy(false));
           }}
         >
-          Review in Doc
+          File to lead
         </button>
+        {filed?.sha256 === sha256 && <a href={filed.href}>Open filed deliverable</a>}
       </details>
     </div>
   );
@@ -156,16 +194,27 @@ function ReviewActivity({
             if (!source || busy) return;
             const data = new FormData(event.currentTarget);
             const arm = (["Consultation", ...deliverables] as const).find((name) => name === data.get("arm"));
-            const timing = (["confirmed", "possible", "unknown"] as const).find((band) => band === data.get("timing"));
+            const timing = source.kind === "trial" && source.timing_sources.find(({ id }) => id === data.get("timing"));
             const basis = { activity_id: source.id, evidence_on: source.on };
             const reason = String(data.get("reason") ?? "").trim();
             setBusy(true);
             setMessage("");
             const save =
               source.kind === "qualification" && reason
-                ? client.reviewActivity(id, { ...basis, kind: "qualification", reason })
-                : source.kind === "trial" && arm && timing
-                  ? client.reviewActivity(id, { ...basis, kind: "trial", arm, timing })
+                ? client.reviewActivity(id, {
+                    ...basis,
+                    kind: "qualification",
+                    activity_revision: source.activity_revision,
+                    reason,
+                  })
+                : source.kind === "trial" && arm
+                  ? client.reviewActivity(id, {
+                      ...basis,
+                      kind: "trial",
+                      arm,
+                      timing: timing ? timing.band : "unknown",
+                      ...(timing && { timing_source_id: timing.id }),
+                    })
                   : Promise.reject(new Error("Review the evidence and enter the required details."));
             void save
               .then(
@@ -174,7 +223,11 @@ function ReviewActivity({
                   setMessage("Activity review saved.");
                   refresh();
                 },
-                (failure: Error) => setMessage(failure.message),
+                (failure: Error) => {
+                  setSelected("");
+                  setMessage(failure.message);
+                  refresh();
+                },
               )
               .finally(() => setBusy(false));
           }}
@@ -208,14 +261,26 @@ function ReviewActivity({
               </label>
               <label>
                 Timing at delivery{" "}
-                <select name="timing" defaultValue="unknown">
-                  {Object.entries(timingLabel).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
+                <select key={source.id} name="timing" defaultValue="">
+                  <option value="">{timingLabel.unknown}</option>
+                  {source.timing_sources.map(({ id, band, label, on }) => (
+                    <option key={id} value={id}>
+                      {timingLabel[band]} · {label} · {on}
                     </option>
                   ))}
                 </select>
               </label>
+              {source.timing_sources.length > 0 && (
+                <ul>
+                  {source.timing_sources.map(({ id, href, label, on }) => (
+                    <li key={id}>
+                      <a href={href}>
+                        {label} · {on}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           )}
           {source && (
@@ -244,8 +309,9 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
         </button>
       </p>
     );
-  const { practice, warm_paths, referral_gaps, review_sources } = state.data;
-  const researchOnly = held || practice.contact === "do_not_contact";
+  const { practice, warm_paths, referral_gaps, review_sources, outreach_restriction } = state.data;
+  const contactHeld = held || practice.contact === "do_not_contact";
+  const researchOnly = contactHeld || outreach_restriction !== null;
   const deliverable = chosen ?? practice.suggestion?.deliverable ?? deliverables[0];
   const ask = (research: boolean) =>
     openDoc(`/doc-chats?lead=${id}`, {
@@ -316,12 +382,20 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
           <ul>
             {warm_paths.map((path) => (
               <li key={path.id}>
-                <a href={path.href}>{path.name}</a> ·{" "}
-                {path.state === "offered"
-                  ? "Offered introduction"
-                  : path.state === "confirmed"
-                    ? "Confirmed introduction"
-                    : "Willingness unconfirmed"}
+                {path.state === "offered" && path.href.includes("&review=") ? (
+                  <>
+                    {path.name} · <a href={path.href}>Review introduction</a>
+                  </>
+                ) : (
+                  <>
+                    <a href={path.href}>{path.name}</a> ·{" "}
+                    {path.state === "confirmed"
+                      ? "Confirmed introduction"
+                      : path.state === "offered"
+                        ? "Offered introduction"
+                        : "Willingness unconfirmed"}
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -332,7 +406,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
           <p key={gap}>{gap}</p>
         ))}
       </section>
-      {!researchOnly && <ReviewActivity client={client} id={id} sources={review_sources} refresh={refresh} />}
+      {!contactHeld && <ReviewActivity client={client} id={id} sources={review_sources} refresh={refresh} />}
       {researchOnly ? (
         <p>Research only.</p>
       ) : (
@@ -359,7 +433,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
           <button type="button" aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
             Compare outreach
           </button>
-          {comparing && <CompareOutreach key={deliverable} client={client} id={id} deliverable={deliverable} />}
+          {comparing && <CompareOutreach client={client} id={id} deliverable={deliverable} />}
         </>
       )}
     </div>

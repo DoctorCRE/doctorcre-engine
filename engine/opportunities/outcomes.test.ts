@@ -63,3 +63,39 @@ test("reconciles signed agreements, dated receipts, conflicting origins and deli
 		assert.equal(later.received_cents, 660_000);
 	});
 });
+
+test("separate responding enrollments for the same party leave a deal's origin disputed", async (t) => {
+	const db = await opportunityDatabase(t);
+	await seedOpportunityOutcomes(db);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into deal_party (deal_id, party_id, role) values ('${f.pineDeal}', '${f.harbor}', 'lead');
+		insert into lead_sequence (id, slug, name, play_category)
+		values ('00000000-0000-4000-8000-000000000200', 'fixture-second', 'Second outreach', 'expansion');
+		insert into lead_sequence_enrollment (id, sequence_id, party_id, owner_user_id, recipient_email, status, stopped_at, batch_id)
+		select '00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000200',
+			party_id, owner_user_id, recipient_email, 'stopped_reply', '2026-05-30T17:00Z', batch_id
+		from lead_sequence_enrollment where id = '00000000-0000-4000-8000-000000000102';
+		insert into lead_outreach_send (id, enrollment_id, step_order, owner_user_id, recipient_email,
+			subject, body, scheduled_for, status, sent_at, sent_item_id, body_sha256)
+		values ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000201', 1,
+			'${f.avery}', 'example-102@example.test', 'Consultation', 'Example delivery',
+			'2026-05-28T17:00Z', 'sent', '2026-05-28T17:00Z', 'delivery-202', repeat('d',64));
+		insert into lead_opportunity_review (activity_id, review_kind, party_id, reviewer_id, evidence_on, arm, timing)
+		values ('00000000-0000-4000-8000-000000000202', 'trial', '${f.harbor}', '${f.avery}', '2026-05-28', 'Consultation', 'unknown');
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const report = await readOpportunityOutcomes(
+			tx,
+			"2026-01-01",
+			"2026-12-15",
+		);
+		const won = report.items.find(
+			({ id, kind }) => id === f.pineDeal && kind === "won",
+		);
+		assert.deepEqual(
+			won?.origins.map(({ offer }) => offer),
+			["Startup budget", "Consultation"],
+		);
+	});
+});

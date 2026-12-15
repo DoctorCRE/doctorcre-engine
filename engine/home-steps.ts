@@ -464,6 +464,9 @@ export const datedPartnerSteps = (now = sql`now()`) => sql`
 		and (m.snoozed_until is null or m.snoozed_until <= ${now})
 `;
 
+export const visibleLeadReminder = (now = sql`now()`) =>
+	sql`${confirmedLeadStep} and m.waiting_reason is null and ${opportunityStepDate(now)}`;
+
 export type HomeStepTarget = {
 	deal_id: string | null;
 	building_deal_id: string | null;

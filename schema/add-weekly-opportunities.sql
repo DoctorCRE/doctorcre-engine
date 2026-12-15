@@ -26,6 +26,33 @@ create table if not exists lead_opportunity_review (
 		or (review_kind = 'trial' and reason is null and arm is not null and timing is not null))
 );
 
+create or replace function check_opportunity_review_source() returns trigger
+language plpgsql security definer set search_path = next, pg_temp as $$
+begin
+	if new.review_kind = 'trial' and not exists (
+		select from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
+		left join candidate c on c.id = e.candidate_id
+		where s.id = new.activity_id and s.status = 'sent' and s.sent_item_id is not null
+			and coalesce(c.promoted_party_id, e.party_id) = new.party_id
+	) or new.review_kind = 'qualification' and not exists (
+		select from activity a join activity_about link on link.activity_id = a.id
+		where a.id = new.activity_id and link.party_id = new.party_id
+			and (a.kind = 'meeting' or (a.kind = 'call' and a.reached)
+				or (a.kind = 'email' and a.from_party_id = link.party_id and not exists (
+					select from app_user u where u.is_account_partner and not exists (
+						select from email_mailbox box where box.activity_id = a.id and box.user_id = u.id))))
+	) then
+		raise exception 'ineligible opportunity review source'
+			using errcode = 'check_violation', constraint = 'opportunity_review_source';
+	end if;
+	return new;
+end $$;
+
+revoke all on function check_opportunity_review_source() from public;
+drop trigger if exists opportunity_review_source on lead_opportunity_review;
+create trigger opportunity_review_source before insert or update on lead_opportunity_review
+	for each row execute function check_opportunity_review_source();
+
 create index if not exists lead_opportunity_review_party on lead_opportunity_review (party_id);
 comment on table lead_opportunity_review is 'A partner-reviewed qualification or trial classification of one recorded activity.';
 

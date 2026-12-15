@@ -217,5 +217,6 @@ test("territory coverage reads the selected specialty and opens the recorded pra
   await coverage.getByText("Research gaps · 1", { exact: true }).click();
   const practice = coverage.getByRole("link", { name: "Coastal Kids Dental", exact: true });
   assert.equal(await practice.getAttribute("href"), gap.href);
+  assert.ok(await practice.evaluate((link) => link.getBoundingClientRect().height >= 44));
   assert.match((await coverage.textContent()) ?? "", /Decision window/);
 });

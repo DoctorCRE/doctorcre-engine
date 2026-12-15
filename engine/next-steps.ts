@@ -289,8 +289,8 @@ export async function lockOrdinaryLeadStep(
 	await lockSubject(tx, { kind: "party", id: party });
 	const {
 		rows: [step],
-	} = await sql<{ id: string; what: string }>`
-		select s.id, s.what from next_step s
+	} = await sql<{ id: string; what: string; due_on: string | null }>`
+		select s.id, s.what, s.due_on::text from next_step s
 		where s.party_id = ${party}::uuid and s.deal_id is null and s.property_id is null
 			and s.owner_party_id = coalesce(${owner}::uuid, ${ACTING_USER})
 			and s.status = 'open' and ${ordinarySharedStep}

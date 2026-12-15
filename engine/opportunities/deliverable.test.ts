@@ -23,7 +23,9 @@ test("prepares all eight private outlines and distinguishes sourced facts from m
 		["Gulf Breeze", "Navarre"],
 	);
 	assert.equal(
-		location.rows.find(({ label }) => label === "Annual rent")?.value,
+		location.rows.find(
+			({ label }) => label === "Additional annual occupancy cost",
+		)?.value,
 		"Needed from the practice",
 	);
 	const total = prepareDeliverable(

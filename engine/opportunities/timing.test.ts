@@ -46,3 +46,26 @@ test("uses the Central week and distinguishes a stated window from an unsupporte
 		["held", "available"],
 	);
 });
+
+test("does not confirm a lease window from a question or unconfirmed estimate", () => {
+	for (const text of [
+		"Unconfirmed estimate. Verify whether the lease ends next fall.",
+		"Does their lease end next fall? Do we know when the lease ends next fall?",
+		"They think their lease ends next fall.",
+	]) {
+		const evidence = practiceEvidence({
+			id: "call",
+			kind: "conversation",
+			text,
+			label: "Filed call",
+			href: "/leads",
+			on: "2026-11-20",
+			observed_at: "2026-11-20T15:00Z",
+		});
+		assert.equal(
+			evidenceTiming([evidence], "2026-12-15").band,
+			"unknown",
+			text,
+		);
+	}
+});

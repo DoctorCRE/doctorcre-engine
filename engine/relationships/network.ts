@@ -114,7 +114,10 @@ export const readNetwork = async (db: Reader) =>
 	(await db.selectNoFrom(network.as("snapshot")).executeTakeFirstOrThrow())
 		.snapshot;
 
-const held = (node: RelationshipNode, today: string) =>
+export const relationshipContactHeld = (
+	node: RelationshipNode,
+	today: string,
+) =>
 	node.restricted === true ||
 	(Boolean(node.contact_state) &&
 		node.contact_state !== "active" &&
@@ -233,7 +236,7 @@ export function projectNetwork(
 	const { warm_facts, ...graph } = snapshot;
 	const free = (id: string) => {
 		const node = nodes.get(id);
-		return node !== undefined && !held(node, today);
+		return node !== undefined && !relationshipContactHeld(node, today);
 	};
 	const offers = edges.filter(
 		(edge) =>
