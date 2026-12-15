@@ -1799,27 +1799,33 @@ test("Quick actions fit a 320px touch queue and skip email, waiting work and Wee
   await expect(page.locator(".home-focus-host")).toHaveCount(0);
 });
 
-test("Quick Drop waits for the broker reply submission to settle", async (t) => {
+test("Quick Drop waits for the broker reply after Drop clears a stalled move", async (t) => {
   const draft = B1.effects.find((effect) => effect.kind === "draft")?.draft;
   assert.ok(draft?.kind === "reply");
-  const release = Promise.withResolvers<void>();
-  t.after(() => release.resolve());
+  const decisions = [stalled, { ...B1, due_on: today }];
+  const releaseDrop = Promise.withResolvers<void>();
+  const releaseReply = Promise.withResolvers<void>();
+  t.after(() => releaseDrop.resolve());
+  t.after(() => releaseReply.resolve());
   const writes: string[] = [];
   const page = await openHome(t, 1280, 800, [], [], home, {
     reviewReads: new Map([[draft.id, { ...busyReplyRead, draft_id: draft.id }]]),
     async configure(page) {
-      await page.route(decisionsPath, (route) =>
-        route.fulfill({ json: { decisions: [{ ...B1, due_on: today }], handled: [], withdrawn: [] } }),
-      );
-      await page.route(`${decisionsPath}/watch`, (route) => {
-        writes.push(route.request().postDataJSON().action);
+      await page.route(decisionsPath, (route) => route.fulfill({ json: { decisions, handled: [], withdrawn: [] } }));
+      await page.route(`${decisionsPath}/watch`, async (route) => {
+        const { action, target } = route.request().postDataJSON();
+        writes.push(`${action}:${target}`);
+        if (target === stalled.target) {
+          await releaseDrop.promise;
+          decisions.shift();
+        }
         return route.fulfill({ json: { ok: true } });
       });
       await page.route("**/mcp", async (route) => {
         const { id, params } = route.request().postDataJSON();
         if (params.name !== "submit-engine-home-draft") return route.fallback();
         writes.push(params.name);
-        await release.promise;
+        await releaseReply.promise;
         const text = JSON.stringify({ draft_id: draft.id, status: "approved", version: draft.revision + 1 });
         return route.fulfill({ json: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } } });
       });
@@ -1828,17 +1834,24 @@ test("Quick Drop waits for the broker reply submission to settle", async (t) => 
   const row = taskRow(page, "Awaiting broker");
   await row.locator(".home-move-row").click();
   await page.getByRole("button", { name: "Reply to broker" }).click();
+  const stalledRow = taskRow(page, "Stalled");
+  await stalledRow.hover();
+  await stalledRow.getByRole("button", { name: "Drop" }).click();
+  await expect.poll(() => writes).toEqual([`end:${stalled.target}`]);
   await page.getByRole("button", { name: "Send reply", exact: true }).click();
-  await expect.poll(() => writes).toEqual(["submit-engine-home-draft"]);
+  const pending = [`end:${stalled.target}`, "submit-engine-home-draft"];
+  await expect.poll(() => writes).toEqual(pending);
+  releaseDrop.resolve();
+  await expect(stalledRow).toHaveCount(0);
   await row.hover();
   const drop = row.getByRole("button", { name: "Drop" });
   await drop.click({ force: true });
   await expect(drop).toBeDisabled();
-  assert.deepEqual(writes, ["submit-engine-home-draft"]);
-  release.resolve();
+  assert.deepEqual(writes, pending);
+  releaseReply.resolve();
   await expect(drop).toBeEnabled();
   await drop.click();
-  await expect.poll(() => writes).toEqual(["submit-engine-home-draft", "end"]);
+  await expect.poll(() => writes).toEqual([...pending, `end:${B1.target}`]);
 });
 
 test("Keyboard quick Drop on a stalled deal moves focus to the following row", async (t) => {
