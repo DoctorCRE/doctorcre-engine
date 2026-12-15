@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import type { HomeDashboard, HomeDashboardCard } from "../shared/home.ts";
+import type {
+	HomeDashboard,
+	HomeDashboardCard,
+	HomeInbox,
+} from "../shared/home.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { doorTest } from "./test-door.ts";
@@ -13,7 +17,8 @@ const [partner, other, deal, contact] = Array.from({ length: 4 }, () =>
 );
 const caller = { user: "partner_a" };
 const endpoint = "home/cards/drop";
-type DashboardCard = HomeDashboardCard & { base_version?: string };
+type MarkCard = { item_id: string; base_version?: string };
+type DashboardCard = HomeDashboardCard & MarkCard;
 
 before(async () => {
 	await setup();
@@ -141,10 +146,29 @@ async function dashboardCards() {
 	];
 }
 
-function snooze({
-	item_id,
-	base_version,
-}: Pick<DashboardCard, "item_id" | "base_version">) {
+async function inboxCards() {
+	const response = await request(
+		caller,
+		"home/inbox",
+		{ method: "GET" },
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	return ((await response.json()) as HomeInbox<MarkCard>).items;
+}
+
+async function linkedCard(itemId: string) {
+	const response = await request(
+		caller,
+		`home/cards/${encodeURIComponent(itemId)}`,
+		{ method: "GET" },
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	return (await response.json()) as MarkCard;
+}
+
+function snooze({ item_id, base_version }: MarkCard) {
 	assert.ok(base_version);
 	return save(caller, "home/marks", {
 		idempotency_key: randomUUID(),
@@ -153,6 +177,33 @@ function snooze({
 		action: "snooze",
 		until: "2999-01-01T00:00:00Z",
 	});
+}
+
+async function snoozeInBothViews(itemId: string, hiddenItemId: string) {
+	const dashboard = await dashboardCards();
+	assert.ok(!dashboard.some(({ item_id }) => item_id === hiddenItemId));
+	const card = dashboard.find(({ item_id }) => item_id === itemId);
+	assert.ok(card);
+	const [status, result] = await snooze(card);
+	assert.equal(status, 200, JSON.stringify(result));
+	assert.equal(
+		(
+			await save(caller, "home/marks", {
+				idempotency_key: randomUUID(),
+				item_id: card.item_id,
+				base_version: result.base_version,
+				action: "unsnooze",
+			})
+		)[0],
+		200,
+	);
+
+	const inbox = await inboxCards();
+	assert.ok(!inbox.some(({ item_id }) => item_id === hiddenItemId));
+	const flatCard = inbox.find(({ item_id }) => item_id === itemId);
+	assert.ok(flatCard);
+	const [flatStatus, flatResult] = await snooze(flatCard);
+	assert.equal(flatStatus, 200, JSON.stringify(flatResult));
 }
 
 test("drops a reply and both exact filing members atomically, replays, and preserves source links", async () => {
@@ -275,6 +326,10 @@ test("dropping the conversation's draft does not revive an older draft or its di
 	assert.deepEqual(await statuses([first.draft]), hidden);
 	assert.equal((await statuses([second.draft]))[0]?.status, "dismissed");
 
+	const unrelated = await mail();
+	assert.equal((await linkedCard(old.item_id)).item_id, old.item_id);
+	await snoozeInBothViews(`reply_draft:${unrelated.draft}`, old.item_id);
+
 	const later = await mail(first.thread, randomUUID(), "10:30");
 	assert.ok(
 		(await dashboardCards()).some(
@@ -314,24 +369,8 @@ for (const timing of ["delayed", "new"]) {
 		}
 		const filing = held ?? (await proposal(newer.id, "file_to_deal"));
 		const itemId = `suggestion:${filing}`;
-		const card = (await dashboardCards()).find(
-			({ item_id }) => item_id === itemId,
-		);
-		assert.ok(card);
-		const response = await request(
-			caller,
-			`home/cards/${encodeURIComponent(itemId)}`,
-			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
-		);
-		assert.equal(response.status, 200);
-		const linked = (await response.json()) as HomeDashboardCard;
-		const [status, result] = await snooze(card);
-		assert.deepEqual(
-			{ item_id: linked.item_id, status },
-			{ item_id: itemId, status: 200 },
-			JSON.stringify(result),
-		);
+		assert.equal((await linkedCard(itemId)).item_id, itemId);
+		await snoozeInBothViews(itemId, `reply_draft:${older.draft}`);
 	});
 }
 
@@ -343,12 +382,10 @@ test("snoozes a fresh draft created on earlier mail after dropping the conversat
 		200,
 	);
 	const fresh = await mail(older.thread, randomUUID(), "09:00");
-	const card = (await dashboardCards()).find(
-		({ item_id }) => item_id === `reply_draft:${fresh.draft}`,
+	await snoozeInBothViews(
+		`reply_draft:${fresh.draft}`,
+		`reply_draft:${older.draft}`,
 	);
-	assert.ok(card);
-	const [status, result] = await snooze(card);
-	assert.equal(status, 200, JSON.stringify(result));
 });
 
 test("drops one call decision and all its eligible same-person step copies", async () => {

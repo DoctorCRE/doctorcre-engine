@@ -216,7 +216,6 @@ function draftRows(
 	mailGroups: RawBuilder<unknown> | undefined,
 	draftId: string | undefined,
 	at: string | undefined,
-	dashboard: boolean,
 	releasedIds?: string[],
 	requireMailbox = false,
 ) {
@@ -265,19 +264,19 @@ function draftRows(
 					or (r.status = 'sent' and (not delivery.sent_confirmed or r.sent_at >= now() - interval '7 days'))
 				)
 				${
-					dashboard && !draftId
-						? sql`and (r.status <> 'pending' or not exists (
+					!draftId
+						? sql`and not exists (
 					select from email newer
 					join activity source on source.id = newer.activity_id
 					join reply_draft dismissed on dismissed.email_activity_id = newer.activity_id
-						and dismissed.owner_user_id = r.owner_user_id
-					where newer.conversation_id = e.conversation_id
+						and dismissed.owner_user_id = ${userId}::uuid
+					where r.status = 'pending' and newer.conversation_id = e.conversation_id
 						and (source.happened_at, source.id) > (a.happened_at, a.id)
 						and dismissed.status = 'dismissed' and dismissed.changed_by_job is null
 						-- A draft created after the dismissal is fresh work, even on earlier mail.
 						and dismissed.decided_at >= r.created_at
 						and ${sourceInMailbox(sql.ref("newer.activity_id"), userId, { requireMailbox })}
-				))`
+				)`
 						: sql``
 				}
 		),
@@ -686,7 +685,6 @@ function homeReviewGroups(
 			mailGroups,
 			draftId,
 			at,
-			dashboard,
 			released
 				?.filter((item) => item.source_kind === "reply_draft")
 				.map((item) => item.source_id),
@@ -899,7 +897,7 @@ export async function lockHomeReview(
 	userId: string,
 ) {
 	const groups = homeReviewGroups(userId, {
-		dashboard: true,
+		dashboard: kind === "reply_draft",
 	});
 	const query =
 		kind === "reply_draft"

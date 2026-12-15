@@ -562,6 +562,65 @@ test("Home explains a failed reply without changing its recorded delivery code",
 	);
 });
 
+test("Home can snooze a failed reply on the dashboard and its lead in the Inbox", async () => {
+	const user = { user: "partner_a" };
+	const address = "new-sender@example.test";
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		update email set sender = '${address}', message_id = 'Example-New-Sender' where activity_id = '${id(16)}';
+		insert into email_mailbox (activity_id, user_id) values ('${id(16)}', '${partner}');
+		commit;`);
+	const [created, lead] = await save(
+		{ job: "mail_capture", for_user: user.user },
+		"proposals/email-lead",
+		{
+			idempotency_key: randomUUID(),
+			address,
+			display_name: "New Sender",
+			summary: "Asked about leasing a suite.",
+			first_seen_at: "2026-01-08T12:00:00Z",
+			message_ref: "example-new-sender",
+			message_id: "Example-New-Sender",
+			applies_to: "new_matter",
+			confidence: 0.9,
+		},
+	);
+	assert.equal(created, 201, JSON.stringify(lead));
+	await db.query(
+		`update attention_release_assignment set release_at = '2026-01-01'
+		 where recipient_id = $1 and source_kind = 'proposal' and source_id = $2`,
+		[partner, lead.proposal_id],
+	);
+
+	const { reminders, inbox: decisions = [] } = await dashboard(
+		user.user,
+		"home-inbox.v6",
+	);
+	const draft = [...reminders, ...decisions].find(
+		({ item_id }) => item_id === `reply_draft:${id(26)}`,
+	);
+	const leadCard = (await inbox()).find(
+		({ item_id }) => item_id === `suggestion:${lead.proposal_id}`,
+	);
+	assert.partialDeepStrictEqual(leadCard, {
+		fallback_reply_draft: { id: id(26), status: "failed" },
+	});
+	for (const card of [draft, leadCard]) {
+		assert.ok(card);
+		const [status, result] = await save(user, "home/marks", {
+			idempotency_key: randomUUID(),
+			item_id: card.item_id,
+			base_version: card.base_version,
+			action: "snooze",
+			until: "2999-01-01T00:00:00Z",
+		});
+		assert.equal(
+			status,
+			200,
+			JSON.stringify({ item_id: card.item_id, result }),
+		);
+	}
+});
+
 test("Home list and exact card keep a legacy heuristic send pending", async (t) => {
 	const draft = id(24);
 	const item_id = `reply_draft:${draft}`;
