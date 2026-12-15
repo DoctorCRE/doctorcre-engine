@@ -522,8 +522,12 @@ test("a partner's saved Touch 1 wording replaces the draft, changes the fingerpr
 	await expectJson(await editDraft({}), 404);
 });
 
-for (const legacyMiddle of [false, true]) {
-	test(`restoring saved outreach wording needs a fresh approval (legacy middle edit: ${legacyMiddle})`, async (t) => {
+for (const scenario of [
+	"guarded edit",
+	"legacy middle edit",
+	"audit ID rollover",
+]) {
+	test(`restoring saved outreach wording needs a fresh approval (${scenario})`, async (t) => {
 		const { partner, daily, db } = await setup(t);
 		const route = "/outreach/daily-batch";
 		const ready = await daily(partner(`${route}/prepare`, {}));
@@ -559,10 +563,15 @@ for (const legacyMiddle of [false, true]) {
 			}),
 			400,
 		);
+		if (scenario === "audit ID rollover") {
+			await db.query(
+				"select setval(pg_get_serial_sequence('next.change', 'id'), 99999999, false)",
+			);
+		}
 		const first = await daily(edit(intent(ready.preview_fingerprint)));
 		const middle = await daily(
 			edit({
-				...(legacyMiddle
+				...(scenario === "legacy middle edit"
 					? { enrollment_id, ...wording }
 					: intent(first.preview_fingerprint)),
 				body: "Example wording B.",
@@ -570,6 +579,10 @@ for (const legacyMiddle of [false, true]) {
 		);
 		const restore = intent(middle.preview_fingerprint);
 		const last = await daily(edit(restore));
+		assert.deepEqual(
+			await expectJson(await approve(first.preview_fingerprint), 409),
+			{ error: "batch_preview_changed" },
+		);
 		assert.equal(
 			new Set([
 				first.preview_fingerprint,
@@ -596,10 +609,6 @@ for (const legacyMiddle of [false, true]) {
 		assert.partialDeepStrictEqual(await staleEdit.json(), {
 			error: "batch_preview_changed",
 		});
-		assert.deepEqual(
-			await expectJson(await approve(first.preview_fingerprint), 409),
-			{ error: "batch_preview_changed" },
-		);
 		assert.equal(
 			(
 				await db.query(

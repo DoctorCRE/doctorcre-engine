@@ -519,7 +519,7 @@ export async function savedWording(
 		Wording & { enrollment_id: string; step_order: number }
 	>`
 		select e.enrollment_id, e.step_order, e.subject, e.body, (
-			select id::text from change
+			select id::text as edit_revision from change
 			where table_name = 'lead_outreach_draft_edit'
 				and record = jsonb_build_object('enrollment_id', e.enrollment_id, 'step_order', e.step_order)
 			order by id desc limit 1
