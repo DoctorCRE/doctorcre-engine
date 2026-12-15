@@ -555,6 +555,51 @@ test("the network connects the recorded deal team without manual links", async (
 	});
 });
 
+test("a large deal team fills only the space left by recorded relationships", async (t) => {
+	const { db, setup, cleanup, readerUrl } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const deal = id(501);
+	const vendors = Array.from({ length: 199 }, (_, i) => id(i + 1));
+	const client = id(200);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor');
+		insert into party (id, kind, name) values ('${ME}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${ME}', 'joe', true);
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Client', 'referral');
+		insert into party (id, kind, name) values
+			${vendors.map((vendor, i) => `('${vendor}', 'person', 'Example Vendor ${i}')`).join(", ")};
+		insert into party_role (party_id, role)
+			select id, case when id = '${client}' then 'client' else 'vendor' end from party where id <> '${ME}';
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Lease', '${ME}');
+		insert into deal_party (deal_id, party_id, role, created_at)
+			select '${deal}', party_id, role,
+				case when party_id = '${id(199)}' then date '2026-02-01'
+					when party_id in ('${id(198)}', '${client}') then date '2025-12-01'
+					else date '2026-01-01' end
+			from party_role;
+		insert into party_link (id, party_id, other_party_id, kind) values ('${id(601)}', '${id(1)}', '${id(2)}', 'knows');
+		insert into introduction (id, vendor_id, made_by, introduced_party_id)
+			values ('${id(602)}', '${id(1)}', 'vendor', '${client}');
+		commit`);
+	const snapshot = await nextPartnerRead(readerUrl, "joe", readNextNetwork);
+	const { edges } = projectNetwork(snapshot, NOW);
+	assert.equal(edges.length, 20_000);
+	const ids = new Set(edges.map((edge) => edge.id));
+	assert.ok(ids.has(`link:${id(601)}`));
+	assert.ok(ids.has(`introduction:${id(602)}`));
+	assert.ok(ids.has(`deal-credit:${client}:${deal}:client_deal`));
+	for (const vendor of vendors)
+		assert.ok(ids.has(`deal-credit:${vendor}:${deal}:worked`));
+	// Of 19,900 pairs, 102 must give way. Keep the client, then newest, then lowest IDs.
+	assert.ok(ids.has(`team:${id(198)}:${client}`));
+	assert.ok(ids.has(`team:${id(198)}:${id(199)}`));
+	assert.ok(ids.has(`team:${id(184)}:${id(187)}`));
+	assert.ok(!ids.has(`team:${id(184)}:${id(188)}`));
+});
+
 test("the switched graph shows current owners and opens Home steps and notes", async (t) => {
 	const { db, setup, cleanup, request, readerUrl } = doorTest();
 	await setup();
