@@ -5,6 +5,7 @@ import {
   answeredTurn,
   confirmationPath,
   conversation,
+  deal,
   detailPath,
   docChatFixture,
   id,
@@ -14,8 +15,8 @@ import { dashboard, draftCard, useHomeSectionsArtifact as prepareHome } from "./
 
 prepareHome();
 
-for (const action of ["Undo rewrite", "Discard"])
-  test(`${action} restores the Home reply's own attribution`, async (t) => {
+for (const action of ["Undo rewrite", "Discard", "Use my edits"])
+  test(`${action} keeps Home reply attribution tied to the original version`, async (t) => {
     const { page, state, open } = await dashboard(t, 1440, "light");
     const card = draftCard();
     state.items = [card];
@@ -38,6 +39,20 @@ for (const action of ["Undo rewrite", "Discard"])
     for (const n of [1, 2]) {
       await click("Rewrite");
       await expect(message).toHaveValue(`Short version ${n}`);
+    }
+    if (action === "Use my edits") {
+      Object.assign(state.draft, { version: 2, subject: "Updated plan", body: "Saved in another tab." });
+      state.items = [{ ...card, source_version: "2" }];
+      await page.reload();
+      await page.getByRole("button", { name: card.title }).click();
+      await click(action);
+      await expect(message).toHaveValue("Short version 2");
+      await click("Save draft");
+      await expect.poll(() => state.draftWrites.length).toBe(1);
+      const save = state.draftWrites[0];
+      assert.partialDeepStrictEqual(save, { subject: "Plan", body: "Short version 2", version: 2 });
+      assert.ok(save && !("rewrite_id" in save));
+      return;
     }
     await click(action);
     if (action === "Discard") await click("Edit");
@@ -92,4 +107,75 @@ test("a chat proposal keeps its turn's rewrite through a final edit", async (t) 
   assert.partialDeepStrictEqual(saves[0], {
     edits: { subject: "Plan", body: "See you Thursday morning.", rewrite_id: rewrite?.idempotency_key },
   });
+});
+
+test("Load latest draft keeps the chat rewrite without attributing it to the newer revision", async (t) => {
+  const proposal = {
+    kind: "new_email",
+    target: deal,
+    recipients: ["recipient@example.test"],
+    subject: "Initial subject",
+    body: "Initial body",
+  };
+  const draft = {
+    id: answeredTurn.id,
+    conversation_id: id,
+    mailbox_user_id: id,
+    target_kind: deal.ref.kind,
+    target_id: deal.ref.id,
+    recipients: proposal.recipients,
+    cc: "partner@example.test",
+    subject: proposal.subject,
+    body: proposal.body,
+    version: 1,
+    approved: false,
+    copies: [],
+  };
+  const turn = {
+    ...answeredTurn,
+    idempotency_key: id,
+    context: { ...deal.ref, skill: "requirement_email" },
+    email_draft: draft,
+    answer: { ...answeredTurn.answer, proposal, sources: [deal] },
+  };
+  const path = `/api/engine/doc/email-drafts/${draft.id}`;
+  const rewrites = "/api/engine/doc/draft-rewrites";
+  const wording = { subject: "Plan", body: "See you Thursday." };
+  const saves: Record<string, unknown>[] = [];
+  let rewriteId: string | undefined;
+  const { page, origin } = await docChatFixture(t, async (request) => {
+    const url = new URL(request.url).pathname;
+    if (url === "/api/engine/doc/conversations")
+      return Response.json({ conversations: [conversation], next_before: null });
+    if (url === detailPath) return Response.json({ conversation, turns: [turn] });
+    if (url === rewrites) {
+      rewriteId = (await request.json()).idempotency_key;
+      return Response.json({ id: rewriteId }, { status: 202 });
+    }
+    if (url === `${rewrites}/${rewriteId}`) return Response.json({ state: "answered", ...wording });
+    if (url === path) return Response.json({ ...draft, version: 2, body: "Saved in another tab." });
+    if (url === `${path}/edit`) {
+      saves.push(await request.json());
+      if (saves.length === 1) return Response.json({ error: "version_conflict", version: 2 }, { status: 409 });
+      return Response.json({ ...draft, ...wording, version: 3 });
+    }
+    return new Response(null, { status: 404 });
+  });
+  await page.goto(`${origin}/doc-chats?id=${id}&mode=live`);
+  const card = page.getByRole("region", { name: "Email draft" });
+  const instruction = card.getByLabel("Ask Doc to rewrite");
+  await instruction.fill("Make it shorter");
+  await instruction.press("Enter");
+  const body = card.getByLabel("Body", { exact: true });
+  await expect(body).toHaveValue(wording.body);
+  const save = card.getByRole("button", { name: "Save draft", exact: true });
+  await save.click();
+  await card.getByRole("button", { name: "Load latest draft" }).click();
+  await expect(card.getByRole("alert")).toContainText("Latest email draft loaded");
+  await expect(body).toHaveValue(wording.body);
+  await save.click();
+  await expect(card.getByRole("alert")).toContainText("Draft saved");
+  assert.partialDeepStrictEqual(saves[0], { ...wording, version: 1, rewrite_id: rewriteId });
+  assert.partialDeepStrictEqual(saves[1], { ...wording, version: 2 });
+  assert.ok(saves[1] && !("rewrite_id" in saves[1]));
 });
