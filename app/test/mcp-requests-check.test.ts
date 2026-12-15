@@ -16,6 +16,7 @@ type LiveMcp = {
   find(args: { query: string }, options: { signal: AbortSignal }): Promise<unknown>;
   findAndCatchUp(args: { query: string; limit: number }, options: { signal: AbortSignal }): Promise<unknown>;
   getBoard(options: { workspace: string; signal: AbortSignal }): Promise<unknown>;
+  readDealFilingOptions(options: { signal: AbortSignal }): Promise<unknown>;
   setNextStep(args: { deal: string; text: string; base_version: number; idempotency_key: string }): Promise<unknown>;
 };
 type LeadsClientModule = {
@@ -282,6 +283,7 @@ test("Live read methods carry the caller signal to transport and leave MCP argum
       { query: "synthetic", limit: 3 },
     ],
     ["deal-room-board", (client) => (signal) => client.getBoard({ workspace: "all", signal }), { workspace: "all" }],
+    ["read-deal-filing-options", (client) => (signal) => client.readDealFilingOptions({ signal }), {}],
   ];
   for (const [verb, call, args] of calls) {
     let sent: McpInit | undefined;

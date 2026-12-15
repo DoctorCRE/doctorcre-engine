@@ -432,6 +432,7 @@ const homeDetail = (path, query = {}) => ({ path: '/api/engine/' + path, segment
 // A business GET keeps its query text and, unless listOnly, its record id. The engine checks both.
 const ENGINE_READS = new Map([
   ['deal-room-board', { path: '/api/engine/deals', args: { workspace: isString, account_client_id: isString } }],
+  ['read-deal-filing-options', { path: '/api/engine/deal-filing-options', args: {} }],
   ['get-deal-room', { path: '/api/engine/deals', segment: 'deal', args: { deal: isString },
     accepts: ({ deal }) => !['', '.', '..', undefined].includes(deal) }],
   ['get-call-context', { path: '/api/engine/call-context',

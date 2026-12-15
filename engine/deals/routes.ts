@@ -20,7 +20,7 @@ import {
 	readDealActivityMatches,
 	readDealActivityMatchSource,
 } from "./activity-find.ts";
-import { type BoardInputs, readBoard } from "./board.ts";
+import { type BoardInputs, readBoard, readDealFilingOptions } from "./board.ts";
 import {
 	parseCalendarList,
 	readCalendarDates,
@@ -33,7 +33,10 @@ import { readClientFit, readPracticeFeasibility } from "./client-fit.ts";
 import { readDealDetail } from "./detail.ts";
 import { dealDocumentComments } from "./document-comments.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
-import { readNextBoardWithHeadline } from "./next-board.ts";
+import {
+	readNextBoardWithHeadline,
+	readNextDealFilingOptions,
+} from "./next-board.ts";
 import {
 	readNextDealDocumentText,
 	readNextDealEmailThread,
@@ -200,6 +203,14 @@ deals.get("/calendar/critical-dates", async (c): Promise<Response> => {
 	return c.env.DEALS_READ_SCHEMA === "next"
 		? answerNextRead(c, "calendar-critical-dates", readNextCalendarDates)
 		: answer(c, "calendar-critical-dates", readCalendarDates);
+});
+
+deals.get("/deal-filing-options", async (c): Promise<Response> => {
+	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	if (refused) return refuse(c, refused);
+	return c.env.DEALS_READ_SCHEMA === "next"
+		? answerNextRead(c, "read-deal-filing-options", readNextDealFilingOptions)
+		: answer(c, "read-deal-filing-options", readDealFilingOptions);
 });
 
 // The deal page's argument is its path, never a query field.

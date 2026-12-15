@@ -54,6 +54,7 @@ type Client = {
   [method: string]: unknown;
   mode: string;
   getBoard: () => Promise<{ deals: Deal[]; closed_deals: Deal[]; lost_deals: Deal[] }>;
+  readDealFilingOptions: () => Promise<{ deals: { id: string; name: string }[] }>;
   getDeal: (id: string) => Promise<{ deal: Deal; record_links: unknown; thread: unknown; history: unknown }>;
   setProspectEngagementStatus: (args: Args) => Promise<{ ok: boolean; client_version: number }>;
   morningBrief: (options?: { signal?: AbortSignal; fresh?: boolean }) => Promise<unknown>;
@@ -89,6 +90,7 @@ const requiredMethods = [
   "getInvoiceTracker",
   "markInvoicePaid",
   "getBoard",
+  "readDealFilingOptions",
   "getDeal",
   "getChanges",
   "patchDealField",
@@ -168,7 +170,9 @@ test("synthetic and live adapters satisfy the same DealRoomClient interface", as
     for (const method of requiredMethods) assert.equal(typeof adapter[method], "function", `${adapter.mode}.${method}`);
   assert.equal(fixture.mode, "fixture");
   assert.equal(live.mode, "live");
-  assert.ok((await fixture.getBoard()).deals.every((deal) => deal.name.startsWith("Demo ")));
+  const { deals } = await fixture.getBoard();
+  assert.ok(deals.every((deal) => deal.name.startsWith("Demo ")));
+  assert.deepEqual(await fixture.readDealFilingOptions(), { deals: deals.map(({ id, name }) => ({ id, name })) });
   assert.deepEqual((await live.getBoard()).deals, []);
 });
 

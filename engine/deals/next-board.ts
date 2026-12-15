@@ -766,6 +766,53 @@ type TimelineStep = Omit<
 	title: string | null;
 };
 
+const boardActivitySource = sql`
+	from activity_about ab join activity a on a.id = ab.activity_id
+	where ab.deal_id is not null`;
+const boardUnanswered = sql<{ deal_id: string }>`(
+	select deal_id, min(due) as due from (${unansweredBoardMail}) mail group by deal_id)`;
+const openBoardOrder = sql`board.attention is not null desc, board.next_date nulls last, board.name`;
+
+export function readNextDealFilingOptions(db: Transaction<DB>) {
+	return db
+		.with(
+			(cte) => cte("board_activities").materialized(),
+			() => sql`(
+			select ab.deal_id, a.id, a.kind, a.happened_at ${boardActivitySource})`,
+		)
+		.with("board_unanswered", () => boardUnanswered)
+		.with(
+			"activity_dates",
+			() => sql`(
+			select deal_id, max(happened_at) as last_activity_at
+			from board_activities group by deal_id)`,
+		)
+		.with(
+			"board",
+			() => sql<{ id: string; name: string }>`(
+			select d.id, d.name, dates.due_on::text as next_date,
+				${attentionFrom({
+					lastActivity: sql`activity_dates.last_activity_at`,
+					unansweredDue: sql`unanswered.due`,
+					oldestPendingDay: sql`pending.oldest_day`,
+				})} as attention
+			from deal d
+			join deal_party c on c.deal_id = d.id and c.role = 'client'
+			join deal_state state on state.deal_id = d.id
+			left join activity_dates on activity_dates.deal_id = d.id
+			left join board_unanswered unanswered on unanswered.deal_id = d.id
+			left join ${boardPendingSuggestionDays} pending on pending.deal_id = d.id
+			left join deal_next_date dates on dates.deal_id = d.id
+			where ${isOpenBoardDeal})`,
+		)
+		.selectNoFrom((eb) =>
+			jsonArrayFrom(
+				eb.selectFrom("board").select(["id", "name"]).orderBy(openBoardOrder),
+			).as("deals"),
+		)
+		.executeTakeFirstOrThrow();
+}
+
 export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 	const inScope = boardScope(scope);
 	const rows = selectNextDealsWithFacts(db, true).where(
@@ -837,14 +884,9 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 			(cte) => cte("board_activities").materialized(),
 			() => sql`(
 			select ab.deal_id, a.id, a.kind, a.summary, a.happened_at, a.reached
-			from activity_about ab join activity a on a.id = ab.activity_id
-			where ab.deal_id is not null)`,
+			${boardActivitySource})`,
 		)
-		.with(
-			"board_unanswered",
-			() => sql<{ deal_id: string }>`(
-			select deal_id, min(due) as due from (${unansweredBoardMail}) mail group by deal_id)`,
-		)
+		.with("board_unanswered", () => boardUnanswered)
 		.with(
 			"board_activity_dates",
 			() => sql`(
@@ -956,9 +998,7 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 					"timeline.deal_id",
 					"board.id",
 				)
-				.orderBy(sql`attention is not null`, "desc")
-				.orderBy("next_date", (o) => o.asc().nullsLast())
-				.orderBy("name")
+				.orderBy(openBoardOrder)
 				.select((eb) => [
 					boardCardAttention(eb.ref("board.id")).as("card_attention"),
 					clientWebsiteOf(db, eb.ref("board.id"), eb.ref("board.client_id")).as(

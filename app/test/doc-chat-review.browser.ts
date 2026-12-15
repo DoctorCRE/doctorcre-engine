@@ -103,8 +103,8 @@ async function filingReviewFixture(t: TestContext, grouped = false, legacy = fal
         action_version: null,
         completed_at: null,
       };
-    } else if (name === "deal-room-board") {
-      payload = { deals: [deal] };
+    } else if (name === "read-deal-filing-options") {
+      payload = { deals: [{ id: deal.id, name: deal.name }] };
     } else if (name === "read-engine-home-proposal" && args.deal_id) {
       previews.push(args);
       payload = { reason_required: true, hint };

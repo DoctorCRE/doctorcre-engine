@@ -1512,6 +1512,9 @@ export async function createFixtureClient(opts = {}) {
       .sort((a, b) => compareInstants(a.occurred_at, b.occurred_at) || b.id.localeCompare(a.id));
   }
 
+  const openBoardDeals = () => [...deals.values()].filter(d => !d.invoiced_on &&
+    (d.client_status !== 'prospect' || d.prospect_engagement_status === 'active'));
+
   function boardSteps(deal) {
     const open_actions = actionsFor(deal).filter(action => action.status === 'open')
       .sort((a, b) => (a.due_on || '9999').localeCompare(b.due_on || '9999') || a.id.localeCompare(b.id))
@@ -1548,15 +1551,19 @@ export async function createFixtureClient(opts = {}) {
       });
     },
 
+    async readDealFilingOptions() {
+      return { deals: openBoardDeals().map(({ id, name }) => ({ id, name })) };
+    },
+
     async getBoard() {
       const today = (opts.today || localToday)();
-      const eligible = [...deals.values()].filter(d => d.client_status !== 'prospect' || d.prospect_engagement_status === 'active');
-      const national = eligible.filter((d) => d.account_client_id === fixtureAccountId && !d.invoiced_on);
+      const open = openBoardDeals();
+      const national = open.filter((d) => d.account_client_id === fixtureAccountId);
       const activeNational = national.filter((d) => d.operating_state === 'active');
       return {
         schema_version: 'local-deals-board.v2',
         actor: selfActor,
-        deals: eligible.filter(d => !d.invoiced_on).map((d) => ({ ...d, ...boardSteps(d), phase_change: phaseChangeFor(d.id), field_base: fieldBaseFor(d.id) })),
+        deals: open.map((d) => ({ ...d, ...boardSteps(d), phase_change: phaseChangeFor(d.id), field_base: fieldBaseFor(d.id) })),
         lost_deals: [...deals.values()].filter(d => d.outcome === 'lost').map(d => ({...d})),
         closed_deals: [...deals.values()].filter(d => (d.outcome === 'won' || !d.outcome && (d.closed_on || d.invoiced_on))).map(d => ({...d})),
         accounts: [{ account_client_id: fixtureAccountId, account_client_ref: 'DEMO-ACCOUNT-001',

@@ -229,6 +229,12 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 							),
 						);
 					}
+					const options = await get("/deal-filing-options");
+					assert.equal(options.status, 200);
+					const board: DealBoard = await (await get("/deals")).json();
+					assert.deepEqual(await options.json(), {
+						deals: board.deals.map(({ id, name }) => ({ id, name })),
+					});
 					const detail = await readSnapshot(url, (db) =>
 						readDealDetail(db, rows.deal),
 					);
@@ -727,6 +733,50 @@ function accountCard(account_client_id: string, account_name: string) {
 }
 
 const nationalCard = accountCard(nationalAccount, "Example National Account");
+
+test("the filing picker returns the ordered open board without reading plan dates", async (t) => {
+	const { db, get, request } = await dealsBoardFixture(t);
+	await db.query(`begin;
+		set local engine.user_id = '${joeId}';
+		insert into deal (id, name, owner_user_id) values ('${lost}', 'Example lost deal', '${dellId}');
+		insert into deal_party (deal_id, party_id, role) values ('${lost}', '${localClient}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at, reason)
+			values ('${lost}', 'dead', '2020-01-02 12:00Z', 'Example no longer looking');
+		update next_step set due_on = '2099-01-01' where id = '${step}';
+		insert into next_step (deal_id, owner_party_id, what, due_on) values
+			('${dellDeal}', '${dellId}', 'Example overdue step', '2000-01-01'),
+			('${national}', '${dellId}', 'Example national step', '2099-01-01');
+		commit;`);
+	const route = "deal-filing-options";
+	const board = await get("deals?workspace=all");
+	const expected = {
+		deals: [
+			{ id: dellDeal, name: "Example second local deal" },
+			{ id: unplaced, name: "Example unplaced deal" },
+			{ id: joeDeal, name: "Example first local deal" },
+			{ id: national, name: "Example national deal" },
+			{ id: parked, name: "Example parked deal" },
+		],
+	};
+	assert.deepEqual(
+		board.deals.map(({ id, name }: { id: string; name: string }) => ({
+			id,
+			name,
+		})),
+		expected.deals,
+	);
+	assert.equal(
+		(
+			await request({ user: "joe" }, route, {
+				method: "GET",
+				headers: { Cookie: "" },
+			})
+		).status,
+		401,
+	);
+	await db.query("revoke select on next.deal_plan_date from engine_reader");
+	assert.deepEqual(await get(route), expected);
+});
 
 test("a signed-in partner can choose the exact roster owner for a suggested step", async (t) => {
 	const { db, get, request, save } = await dealsBoardFixture(t);

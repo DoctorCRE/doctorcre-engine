@@ -809,11 +809,15 @@ for (const kind of ['file_to_deal', 'possible_new_deal']) test(`${kind} files to
   if (kind === 'possible_new_deal') { row.deal = null; row.deal_name = null; row.preview.deal = null; }
   const calls = [], previews = [];
   const { container, view } = setup({ listEmailProposals: async () => response([row]),
-    getBoard: async () => ({ deals: [{ id: proposal().deal, name: 'Demo Harbor expansion' }] }),
+    readDealFilingOptions: async () => ({ deals: [
+      { id: 'other-deal', name: 'Demo Annex' }, { id: proposal().deal, name: 'Demo Harbor expansion' },
+    ] }),
     previewEmailFiling: async args => { previews.push(args); return { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version }; },
     createDeal: async () => assert.fail('existing deal must not create'),
     confirmEmailFiling: async args => { calls.push(args); return { ok: true, proposal_id: row.id, version: 4, status: 'confirmed', disposition: 'filed', note: args.note, deal: args.deal, activity_id: row.source.activity_id }; } });
   await view.refresh(); await clickFollowup(container, 'File to existing deal');
+  assert.deepEqual([...container.querySelectorAll('select option')].map(option => option.textContent),
+    ['Choose a deal', 'Demo Harbor expansion', 'Demo Annex']);
   selectFollowupDeal(container, proposal().deal); fillFollowup(container, 'note', 'Discussed on the call');
   await clickFollowup(container, 'Review selected deal');
   assert.equal(calls.length, 0); assert.equal(previews.length, 1);
@@ -822,6 +826,20 @@ for (const kind of ['file_to_deal', 'possible_new_deal']) test(`${kind} files to
   assert.equal(calls[0].proposal_digest, digest); assert.equal(calls[0].disposition, 'filed');
   assert.equal(Object.hasOwn(previews[0], 'correction_reason'), false);
   assert.equal(Object.hasOwn(calls[0], 'correction_reason'), false);
+});
+
+test('a filing-options access denial retires the email review after the picker closes', async () => {
+  let denyOptions;
+  const { container, view } = setup({
+    listEmailProposals: async () => response([filingRow()]),
+    readDealFilingOptions: () => new Promise((_resolve, reject) => { denyOptions = reject; }),
+  });
+  await view.refresh(); await clickFollowup(container, 'File to existing deal');
+  assert.match(container.textContent, /Loading deals/);
+  await clickFollowup(container, 'Cancel');
+  denyOptions(Object.assign(Error('denied'), { status: 403 }));
+  await settle();
+  assert.equal(container.querySelector('article'), null);
 });
 
 test('Central default and explicit picker reject DST gaps and folds', async () => {
@@ -853,7 +871,7 @@ test('Not now retains notes and reviewed version across refresh and replays an u
 test('handled filing requires a deal, Cancel writes nothing and stale refusals require explicit review', async () => {
   const row = filingRow(); row.kind = 'possible_new_deal'; row.deal = null; row.deal_name = null; row.preview.kind = row.kind; row.preview.deal = null;
   const writes = [];
-  const { container, view } = setup({ listEmailProposals: async () => response([row]), getBoard: async () => ({ deals: [] }),
+  const { container, view } = setup({ listEmailProposals: async () => response([row]), readDealFilingOptions: async () => ({ deals: [] }),
     previewEmailFiling: async args => ({ ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: 3 }),
     confirmEmailFiling: async args => { writes.push(args); throw Object.assign(Error('stale'), { payload: { error: 'version_conflict' } }); } });
   await view.refresh(); await clickFollowup(container, 'Already handled'); await clickFollowup(container, 'Review selected deal');
@@ -896,7 +914,7 @@ for (const kind of ['next_step', 'reply_draft']) test(`${kind} handled stores th
 
 for (const mismatch of ['proposal_id', 'deal', 'activity_id', 'note', 'version']) test(`filing keeps an unconfirmed ${mismatch} receipt uncertain and replays the same request`, async () => {
   const row = filingRow(), calls = [];
-  const { container, view } = setup({ listEmailProposals: async () => response([row]), getBoard: async () => ({ deals: [] }),
+  const { container, view } = setup({ listEmailProposals: async () => response([row]), readDealFilingOptions: async () => ({ deals: [] }),
     previewEmailFiling: async args => ({ ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: 3 }),
     confirmEmailFiling: async args => { calls.push(args); const result = { ok: true, proposal_id: row.id, status: 'confirmed', disposition: 'filed', version: 4, note: args.note, deal: args.deal, activity_id: row.source.activity_id }; return calls.length === 1 ? { ...result, [mismatch]: 'different' } : result; } });
   await view.refresh(); await clickFollowup(container, 'File to existing deal'); fillFollowup(container, 'note', 'Reviewed'); await clickFollowup(container, 'Review selected deal'); await clickFollowup(container, 'Confirm filing');
@@ -957,7 +975,7 @@ for (const action of ['defer', 'file', 'handled']) test(`remounted live ${action
     const { name, arguments: args } = JSON.parse(init.body).params;
     let result;
     if (name === 'list-email-proposals') result = response([row]);
-    else if (name === 'deal-room-board') result = { deals: [] };
+    else if (name === 'read-deal-filing-options') result = { deals: [] };
     else if (name === 'preview-email-filing') result = { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version };
     else if (name === verb) {
       calls.push(args);
@@ -1022,7 +1040,7 @@ for (const outcome of ['lost', 'success', 'refusal', 'in-flight']) test(`changed
     const { name, arguments: args } = JSON.parse(init.body).params;
     let result;
     if (name === 'list-email-proposals') result = response([row]);
-    else if (name === 'deal-room-board') result = { deals: [] };
+    else if (name === 'read-deal-filing-options') result = { deals: [] };
     else if (name === 'preview-email-filing') result = { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version };
     else if (name === 'confirm-email-filing') {
       calls.push(args);
@@ -1075,7 +1093,7 @@ for (const outcome of ['offline', 'malformed']) test(`round-three changed-target
     const { name, arguments: args } = JSON.parse(init.body).params;
     let result;
     if (name === 'list-email-proposals') result = response([row]);
-    else if (name === 'deal-room-board') result = { deals: [] };
+    else if (name === 'read-deal-filing-options') result = { deals: [] };
     else if (name === 'preview-email-filing') result = { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version };
     else if (name === 'confirm-email-filing') {
       calls.push(args);

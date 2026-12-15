@@ -474,6 +474,29 @@ function localDraftIsStored(page, text) {
   return page.evaluate(value => Object.values(localStorage).includes(value), text);
 }
 
+test('Home retries the filing-options read and shows choices in the order received', async t => {
+  const { page, open, state, item, openFiling } = await homeFilingDrafts(t);
+  state.filingDeals.reverse();
+  const calls = [];
+  await page.route('**/mcp', route => {
+    const { name, arguments: args } = route.request().postDataJSON().params;
+    if (name === 'deal-room-board' && args.workspace === 'all') calls.push(name);
+    if (name === 'read-deal-filing-options') {
+      calls.push(name);
+      if (calls.length === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    }
+    return route.fallback();
+  });
+  await open('/?mode=live');
+  const { filing, destination } = await openFiling(item);
+  await filing.getByText('Could not load deals.', { exact: false }).waitFor();
+  assert.equal(await destination.isDisabled(), true);
+  await filing.getByRole('button', { name: 'Retry', exact: true }).click();
+  await destination.locator(`option[value="${state.filingDeals[0].id}"]`).waitFor({ state: 'attached' });
+  assert.deepEqual(await destination.locator('option').allTextContents(), ['Choose a deal', ...state.filingDeals.map(deal => deal.name)]);
+  assert.deepEqual(calls, ['read-deal-filing-options', 'read-deal-filing-options']);
+});
+
 test('Home clears a filing reason after an accepted receipt even when inbox readback returns 503', async t => {
   const { page, open, state, item, openFiling } = await homeFilingDrafts(t);
   const text = 'The sample clinic sent this floor plan.';

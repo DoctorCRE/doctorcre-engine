@@ -64,7 +64,7 @@ export async function readBoard(
 	} satisfies DealBoard;
 }
 
-const openDeals = (db: Kysely<DB>, { workspace, account }: Scope) =>
+const openDealRows = (db: Kysely<DB>) =>
 	db
 		.selectFrom("v_open_deal_room_board as b")
 		.innerJoin("v_deal_reconciliation_read as r", "r.id", "b.id")
@@ -73,6 +73,17 @@ const openDeals = (db: Kysely<DB>, { workspace, account }: Scope) =>
 			"ce.client_id",
 			"b.client_id",
 		)
+		.orderBy("b.attention", "desc")
+		.orderBy("b.next_date", (o) => o.asc().nullsLast())
+		.orderBy("b.name");
+
+export async function readDealFilingOptions(db: Kysely<DB>) {
+	const deals = await openDealRows(db).select(["b.id", "b.name"]).execute();
+	return { deals };
+}
+
+const openDeals = (db: Kysely<DB>, { workspace, account }: Scope) =>
+	openDealRows(db)
 		.select((q) => [
 			"b.id",
 			"b.name",
@@ -195,10 +206,7 @@ const openDeals = (db: Kysely<DB>, { workspace, account }: Scope) =>
 		.$if(workspace !== "all", (q) =>
 			q.where("b.workspace_kind", "=", workspace),
 		)
-		.$if(account !== null, (q) => q.where("b.account_client_id", "=", account))
-		.orderBy("b.attention", "desc")
-		.orderBy("b.next_date", (o) => o.asc().nullsLast())
-		.orderBy("b.name");
+		.$if(account !== null, (q) => q.where("b.account_client_id", "=", account));
 
 const closedDeals = (db: Kysely<DB>, { workspace, account }: Scope) =>
 	db

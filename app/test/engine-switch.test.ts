@@ -213,6 +213,28 @@ test("one deal encodes its reference and optional board arguments are absent", a
   assert.equal(f.engine[1]?.url, `${origin}/api/engine/deals`);
 });
 
+test("the filing options read goes through the partner binding and preserves access denial", async () => {
+  const options = { deals: [{ id: "synthetic-deal", name: "Example office" }] };
+  const f = fixture(null, async (request) =>
+    request.headers.has("cookie")
+      ? Response.json(options)
+      : Response.json({ error: "unauthenticated" }, { status: 401 }),
+  );
+  const command = call("read-deal-filing-options");
+  const reply = await (await f.send(command)).json();
+  assert.deepEqual(JSON.parse(reply.result.content[0].text), options);
+  assert.equal((await f.send(command, { origin })).status, 401);
+  assert.deepEqual(
+    f.engine.map(({ url, method }) => [url, method]),
+    [
+      [`${origin}/api/engine/deal-filing-options`, "GET"],
+      [`${origin}/api/engine/deal-filing-options`, "GET"],
+    ],
+  );
+  assert.deepEqual(f.kv, []);
+  assert.deepEqual(f.carr, []);
+});
+
 test("the Deal Room people picker searches engine people before the result limit", async () => {
   const args = { query: "Example & Co" };
   const body = call("search-parties-v1", args);

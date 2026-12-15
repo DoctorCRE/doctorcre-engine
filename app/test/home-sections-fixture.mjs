@@ -117,7 +117,7 @@ async function dashboard(t, width, theme, timezone) {
       ...(args.id === id(41) && state.filingChoices && { filing_choices: state.filingChoices }),
       ...state.proposals?.[args.id],
     };
-    if (name === 'deal-room-board') result = { deals: state.filingDeals ?? [{ id: id(61), name: 'Sample clinic' }] };
+    if (name === 'read-deal-filing-options') result = { deals: state.filingDeals ?? [{ id: id(61), name: 'Sample clinic' }] };
     if (name === 'decide-engine-home-proposal' && state.filingWrites) {
       state.filingWrites.push(args);
       if (state.filingReasonRequired && !args.reason) return route.fulfill({
