@@ -76,7 +76,9 @@ for (const width of [1440, 390]) test(`National account cards open the deal and 
   assert.equal(await first.locator('xpath=parent::*').getAttribute('data-column'), 'legal');
   assert.match(await first.innerText(), /No market recorded/);
   assert.match(await card(closing.name).innerText(), /Example City/);
-  assert.match(await page.locator('#stats').innerText(), /2 open deals · 1 late · 1 closing/);
+  assert.equal(await page.locator('#accountGrid').isHidden(), true);
+  assert.equal(await page.locator('#stats').isHidden(), true);
+  assert.match(await page.getByRole('button', { name: 'Open deals', exact: true }).innerText(), /Open deals\s+2/);
   await first.getByText('Needs attention', { exact: true }).click();
   await page.getByRole('heading', { name: deal.name, exact: true }).waitFor({ timeout: 5000 });
   const market = page.locator('#workspaceFacts').getByText('Market', { exact: true }).locator('..').locator('dd');

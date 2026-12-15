@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import type { NationalAccountRollup } from "../../shared/national-accounts.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { animationsSettled, chromium, componentDocument } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 declare const window: Window & {
@@ -256,11 +256,13 @@ async function dealsPage(
     clock = false,
     closedDeals = [],
     accountName = today.name,
+    theme,
   }: {
     deals?: (BoardDeal & { operating_state?: string })[];
     closedDeals?: BoardDeal[];
     clock?: boolean;
     accountName?: string;
+    theme?: "light" | "dark";
   } = {},
 ) {
   const server = await ownedFixtureServer();
@@ -269,15 +271,17 @@ async function dealsPage(
   t.after(() => browser.close());
   const page = await browser.newPage({
     viewport: { width, height },
+    ...(theme ? { colorScheme: theme } : {}),
     ...(width < 760 ? { isMobile: true, hasTouch: true } : {}),
   });
   page.setDefaultTimeout(5_000);
-  await page.addInitScript(() => {
+  await page.addInitScript((theme) => {
+    if (theme) localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
     window.copied = [];
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: async (value: string) => void window.copied.push(value) },
     });
-  });
+  }, theme);
   const account = { account_client_id: ACCOUNT, account_name: accountName, account_owner: "joe" };
   const boardDeals = deals.map((deal) => ({
     owner: "joe",
@@ -330,23 +334,55 @@ async function dealsPage(
   return { page, rollups, held, openAccount, openLocations, locations, rollup: page.locator("#accountRollup") };
 }
 
-for (const viewport of [
-  { width: 390, height: 844 },
-  { width: 1440, height: 900 },
-]) {
-  test(`the account switches between deals and Locations at ${viewport.width}px`, async (t) => {
+for (const [width, height, theme] of [
+  [390, 844, "light"],
+  [390, 844, "dark"],
+  [1440, 900, "light"],
+  [1440, 900, "dark"],
+] as const) {
+  test(`the account switches between deals and Locations at ${width}px in ${theme} mode`, async (t) => {
     const closedDeal = { id: "example-closed", name: "Example Completed Lease", phase: "Closed" };
     const openDeal = { id: "example-legal", name: "Example Legal Lease", phase: "Legal" };
-    const { page, rollups, openAccount, rollup, locations } = await dealsPage(t, viewport, () => today, {
+    const { page, rollups, openAccount, rollup, locations } = await dealsPage(t, { width, height }, () => today, {
       deals: [openDeal],
       closedDeals: [closedDeal],
+      theme,
     });
     const open = page.getByRole("button", { name: "Open deals", exact: true });
     const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+    const style = (tab: Locator) =>
+      tab.evaluate((button) => {
+        const { backgroundColor, color, boxShadow, fontWeight } = getComputedStyle(button);
+        return { backgroundColor, color, boxShadow, fontWeight };
+      });
+    const assertSelected = async (selected: Locator) => {
+      await selected.blur();
+      await page.mouse.move(0, 0);
+      await animationsSettled(page);
+      assert.equal(await selected.getAttribute("aria-pressed"), "true");
+      const active = await style(selected);
+      for (const tab of [open, closed, locations].filter((tab) => tab !== selected)) {
+        assert.equal(await tab.getAttribute("aria-pressed"), "false");
+        const inactive = await style(tab);
+        assert.equal(inactive.backgroundColor, "rgba(0, 0, 0, 0)", "unselected tabs have no fill");
+        assert.notEqual(active.backgroundColor, inactive.backgroundColor, "the selected tab has a distinct fill");
+        assert.notEqual(active.color, inactive.color, "the selected tab has a distinct text color");
+        if (width === 1440) {
+          assert.notEqual(active.boxShadow, "none", "the selected desktop tab has a ring");
+          assert.equal(inactive.boxShadow, "none", "unselected desktop tabs have no ring");
+        } else {
+          assert.ok(
+            Number(active.fontWeight) > Number(inactive.fontWeight),
+            "the selected phone tab has stronger text",
+          );
+        }
+      }
+    };
     const board = page.locator("#accountKanban");
     await openAccount();
     await board.getByRole("button", { name: openDeal.name, exact: true }).waitFor();
-    assert.equal(await open.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+    await assertSelected(open);
     assert.match((await open.textContent()) ?? "", /Open deals\s+1/);
     assert.equal(await rollup.isHidden(), true);
     assert.equal(await rollup.locator(".account-rollup").count(), 0);
@@ -361,7 +397,7 @@ for (const viewport of [
     await closed.focus();
     await page.keyboard.press("Enter");
     await page.getByRole("region", { name: "Closed deals", exact: true }).getByText(closedDeal.name).waitFor();
-    assert.equal(await closed.getAttribute("aria-pressed"), "true");
+    await assertSelected(closed);
     assert.match((await closed.textContent()) ?? "", /Closed deals\s+1/);
     assert.equal(await board.isHidden(), true);
     assert.equal(await rollup.isHidden(), true);
@@ -370,19 +406,20 @@ for (const viewport of [
 
     await locations.click();
     await rollup.getByRole("list", { name: "Duplicate territory" }).waitFor();
-    assert.equal(await locations.getAttribute("aria-pressed"), "true");
+    await assertSelected(locations);
     assert.equal(await board.isHidden(), true);
     assert.equal(await rollup.locator(".account-rollup-owner").first().textContent(), "Dell");
     assert.ok(await rollup.getByLabel("Locations as of").isVisible());
     assert.ok(await rollup.getByRole("button", { name: "Copy brand update" }).isEnabled());
     assert.equal(rollups.length, 1);
     assert.equal(await pageScrolls(page), false);
-    await page.screenshot({ path: `${shots}/deals-page-${viewport.width}.png` });
+    await page.screenshot({ path: `${shots}/deals-page-${width}-${theme}.png` });
     await page.reload();
     await rollup.getByRole("button", { name: "Copy brand update" }).waitFor();
     await open.click();
     await board.getByRole("button", { name: openDeal.name, exact: true }).waitFor();
     await rollup.getByRole("button", { name: "Copy brand update" }).waitFor({ state: "detached" });
+    await assertSelected(open);
   });
 }
 

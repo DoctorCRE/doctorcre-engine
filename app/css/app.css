@@ -444,7 +444,7 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 #appTabsSlot > #accountDealViews { flex: none; gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 #accountDealViews small { color: var(--fg-3); font-size: inherit; font-variant-numeric: tabular-nums; }
 #accountDealViews small:empty { display: none; }
-#appTabsSlot #accountDealViews button {
+:where(#appTabsSlot) #accountDealViews button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   min-height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-1); background: transparent; box-shadow: none;
   color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium);

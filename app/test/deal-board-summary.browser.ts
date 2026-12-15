@@ -247,7 +247,7 @@ for (const width of [390, 1440])
     });
   }
 
-test("search from National Accounts keeps dates visible on local deals", async (t) => {
+test("National Accounts search stays within an open account and shows local deal dates from the overview", async (t) => {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -256,7 +256,11 @@ test("search from National Accounts keeps dates visible on local deals", async (
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
   await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
   await page.locator(".account-card").first().click();
-  await page.locator("#search").fill("Demo Surgical");
+  const search = page.getByRole("searchbox", { name: "Search deals", exact: true });
+  await search.fill("Demo Surgical");
+  await page.getByText(/No deals match/).waitFor();
+  await page.getByRole("button", { name: "All national accounts", exact: true }).click();
+  await search.fill("Demo Surgical");
   const row = page.locator('#rows tr[data-deal-id="d14"]');
   await row.waitFor();
   assert.equal(await row.locator(".due").isVisible(), true, "local results retain their date column");
