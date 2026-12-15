@@ -15,7 +15,7 @@ At the base, the Engine-backed Home is one sheet with three columns: the Your Mo
 | Day rail                            | `DayRail` lists the schedule and hosts the board snapshots (`app/src/ui/home/today-meetings.tsx:200`, used at `app/src/ui/home/home.tsx:2568`) | Drop. Schedule moves to the ribbon. Boards move to the column foot (Desk) or memo foot (Memo). |
 | Header schedule toggle              | Opens the rail as an overlay when the sheet is narrow (`app/css/home-dashboard.css:364`)                                                       | Drop. The ribbon is always visible.                                                            |
 | Phone next-meeting strip            | `NextMeeting` above the queue on a phone (`app/src/ui/home/today-meetings.tsx:160`)                                                            | Keep on the phone as the ribbon's first line                                                   |
-| Deal Board snapshot                 | Negotiating, Site Selection, Closing Soon; hosts Home's record panel (`app/src/ui/home/deals-tile.tsx:160`)                                    | Keep, mounted in both views because it hosts the record panel                                  |
+| Deal Board snapshot                 | Negotiating, Site Selection, Closing Soon; hosts Home's record panel ([Deal Board at the pin][deal-board])                                     | Keep, mounted in both views because it hosts the record panel                                  |
 | Lead Board and Territory Radar card | `LeadBoardSnapshot`, `TerritoryRadarHomeCard` inside the rail (`app/src/ui/home/home.tsx:2587`)                                                | Keep, moved with the boards                                                                    |
 | Doc watch on Home                   | `<DocWatches request home>` shows one highlighted result or nothing (`app/src/ui/home/home.tsx:2509`, `app/src/ui/doc-watches.tsx:489`)        | Keep the component unchanged. Move it from the top of the list to the ribbon's third cell.     |
 | Doc companion docking               | `html[data-doc-open] #appLayout` pads the layout by the companion width (`app/css/doc-chats.css:617`)                                          | Keep unchanged. Home's own grid absorbs the narrower sheet.                                    |
@@ -58,3 +58,5 @@ N-docs-read|repo|absent|app/src/ui/home/home.tsx|Doc.s read
 | Doc companion      | `app/src/ui/doc-companion.ts:109` mounts `#docCompanion`, toggled by Alt+J at `:296`                     |
 | Home styles        | `app/css/home-dashboard.css`, `app/css/home-today.css`                                                   |
 | Screen brief       | `docs/screens/home-inbox.md`                                                                             |
+
+[deal-board]: https://github.com/DoctorCRE/doctorcre-engine/blob/93e01a23e18feb2f08fdb89f87961c4e2fa71260/app/src/ui/home/deals-tile.tsx#L160
