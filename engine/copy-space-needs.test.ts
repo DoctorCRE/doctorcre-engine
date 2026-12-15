@@ -16,20 +16,38 @@ const run = async (): Promise<pg.QueryResultRow[]> => {
 const reasons = (report: pg.QueryResultRow[], n: number) =>
 	report.filter((r) => r.old_id === id(n)).map((r) => r.reason);
 let report: pg.QueryResultRow[];
-const search = (n: number, spec: object, deal: string | null = id(10)) =>
+const insertSearches = (
+	fixtures: [search: number, spec: object, deal?: number | null][],
+) =>
 	db.query(
-		`insert into public.space_search (id, client_id, deal_id, spec, created_by, created_at) values ($1,$2,$3,$4,$5,'2025-01-01')`,
-		[id(n), id(3), deal, JSON.stringify(spec), id(1)],
+		`insert into public.space_search (id, client_id, deal_id, spec, created_by, created_at)
+		select id, '${id(3)}', deal_id, spec, '${id(1)}', '2025-01-01'
+		from jsonb_to_recordset($1) as fixture(id uuid, deal_id uuid, spec jsonb)`,
+		[
+			JSON.stringify(
+				fixtures.map(([n, spec, deal = 10]) => ({
+					id: id(n),
+					deal_id: deal === null ? null : id(deal),
+					spec,
+				})),
+			),
+		],
 	);
 const saved = (n: number, criteria: object, status = "saved") =>
 	db.query(
 		`insert into ops.deal_space_search (id, organization_tenant_id, deal_id, name, criteria, requirements, status, updated_at) values ($1,'example-tenant',$2,'Example search',$3,'Near transit',$4,'2025-02-01')`,
 		[id(n), id(10), JSON.stringify(criteria), status],
 	);
-const need = (n: number, patch: object) =>
+const insertNeeds = (fixtures: [need: number, patch: object][]) =>
 	db.query(
-		`insert into public.deal_client_need select (jsonb_populate_record(null::public.deal_client_need,to_jsonb(n)||$1::jsonb)).* from public.deal_client_need n where id=$2`,
-		[JSON.stringify({ ...patch, id: id(n) }), id(300)],
+		`insert into public.deal_client_need
+		select (jsonb_populate_record(n, patch)).*
+		from public.deal_client_need n cross join jsonb_array_elements($1) as fixture(patch)
+		where n.id = $2`,
+		[
+			JSON.stringify(fixtures.map(([n, patch]) => ({ ...patch, id: id(n) }))),
+			id(300),
+		],
 	);
 before(async () => {
 	await setup();
@@ -60,18 +78,37 @@ before(async () => {
  update public.deal_client_need set withdrawn = true where id = '${id(304)}';
  update public.deal_client_need set approved_revision=revision,approved_client_id='${id(3)}',approved_by='${id(1)}',approved_at='2025-01-02' where id in ('${id(302)}','${id(303)}','${id(304)}');
  commit;`);
-	// biome-ignore format: the complete old filter is one fixture
-	await search(100,{min_sf:1000,max_sf:2000,max_rate_sf_yr:0,sub_types:["office"],cities:[],states:[],statuses:["available"]});
-	await search(101, { max_sf: 3000, cities: null, states: [] });
-	await search(102, { sub_types: ["office", "retail"] });
-	await search(103, { mystery: { keep: "this" } });
-	await search(104, { cities: ["Example City"], states: ["ZZ"] });
-	await search(105, { cities: ["Example City"] });
-	await search(106, { min_sf: 2000, max_sf: 1000 });
-	await search(107, { min_sf: "invalid" }, null);
-	await search(108, { max_sf: 1500 }, null);
-	// biome-ignore format: the complete archived filter is one fixture
-	await saved(200,{counties:["Example County"],property_types:["office"],min_square_feet:1200},"archived");
+	await insertSearches([
+		[
+			100,
+			{
+				min_sf: 1000,
+				max_sf: 2000,
+				max_rate_sf_yr: 0,
+				sub_types: ["office"],
+				cities: [],
+				states: [],
+				statuses: ["available"],
+			},
+		],
+		[101, { max_sf: 3000, cities: null, states: [] }],
+		[102, { sub_types: ["office", "retail"] }],
+		[103, { mystery: { keep: "this" } }],
+		[104, { cities: ["Example City"], states: ["ZZ"] }],
+		[105, { cities: ["Example City"] }],
+		[106, { min_sf: 2000, max_sf: 1000 }],
+		[107, { min_sf: "invalid" }, null],
+		[108, { max_sf: 1500 }, null],
+	]);
+	await saved(
+		200,
+		{
+			counties: ["Example County"],
+			property_types: ["office"],
+			min_square_feet: 1200,
+		},
+		"archived",
+	);
 	await saved(201, { query: "near hospital" });
 	await saved(202, { entrance_verified: true });
 	await saved(203, {}, "draft");
@@ -85,12 +122,39 @@ before(async () => {
 });
 after(cleanup);
 test("searches keep bounds, unspecified filters and source authors; archived needs survive", async () => {
-	// biome-ignore format: one row per source search
-	assert.deepEqual((await rows("select id,deal_id,name,min_sf,max_sf,max_rate_sf_yr,space_type,market_id,must_haves from space_need where id < '00000000-0000-4000-8000-000000000300' order by id")).map(Object.values), [
- [id(100),id(11),"Space need","1000.0","2000.0","0.00","office",null,null],
- [id(101),id(11),"Space need",null,"3000.0",null,null,null,null],
- [id(108),id(11),"Space need",null,"1500.0",null,null,null,null],
- [id(200),id(11),"Example search","1200.0",null,null,"office",id(20),"Near transit"]]);
+	assert.deepEqual(
+		(
+			await rows(
+				"select id,deal_id,name,min_sf,max_sf,max_rate_sf_yr,space_type,market_id,must_haves from space_need where id < '00000000-0000-4000-8000-000000000300' order by id",
+			)
+		).map(Object.values),
+		[
+			[
+				id(100),
+				id(11),
+				"Space need",
+				"1000.0",
+				"2000.0",
+				"0.00",
+				"office",
+				null,
+				null,
+			],
+			[id(101), id(11), "Space need", null, "3000.0", null, null, null, null],
+			[id(108), id(11), "Space need", null, "1500.0", null, null, null, null],
+			[
+				id(200),
+				id(11),
+				"Example search",
+				"1200.0",
+				null,
+				null,
+				"office",
+				id(20),
+				"Near transit",
+			],
+		],
+	);
 	assert.deepEqual(
 		await rows(
 			`select created_at::text,changed_by_user_id from space_need where id='${id(100)}'`,
@@ -99,9 +163,18 @@ test("searches keep bounds, unspecified filters and source authors; archived nee
 	);
 });
 test("incomplete searches wait whole, preserving unknown values in the report", () => {
-	// biome-ignore format: source ids and exact refusal reasons
-	for (const [n, expected] of [[102,["incomplete_search","types_need_correction"]],[103,["unknown_key","incomplete_search"]],[104,["geography_needs_correction"]],[105,["geography_needs_correction"]],[106,["reversed_size"]],[107,["invalid_number","deal_unassigned"]],[201,["requirement_needs_review","incomplete_search"]],[202,["requirement_needs_review","incomplete_search"]],[203,["draft_needs_confirmation"]]] satisfies [number,string[]][])
- assert.deepEqual(reasons(report,n).sort(),expected.sort());
+	for (const [n, expected] of [
+		[102, ["incomplete_search", "types_need_correction"]],
+		[103, ["unknown_key", "incomplete_search"]],
+		[104, ["geography_needs_correction"]],
+		[105, ["geography_needs_correction"]],
+		[106, ["reversed_size"]],
+		[107, ["invalid_number", "deal_unassigned"]],
+		[201, ["requirement_needs_review", "incomplete_search"]],
+		[202, ["requirement_needs_review", "incomplete_search"]],
+		[203, ["draft_needs_confirmation"]],
+	] satisfies [number, string[]][])
+		assert.deepEqual(reasons(report, n).sort(), expected.sort());
 	assert.ok(
 		report.some(
 			(r) =>
@@ -112,10 +185,33 @@ test("incomplete searches wait whole, preserving unknown values in the report", 
 	);
 });
 test("only confirmed current allowed needs copy, with vendor provenance and approval history", async () => {
-	// biome-ignore format: one row per source and approval event
-	assert.deepEqual((await rows(`select vendor_id,source_ref,source_revision,applicability,must_haves from space_need where id='${id(300)}'`)).map(Object.values), [[id(2),"Example source","v1","For this location","Example requirement"]]);
-	// biome-ignore format: chronological history must also have increasing history ids
-	assert.deepEqual((await rows(`select action,changed_by_user_id,changed_at::text from change where table_name='space_need' and record->>'id'='${id(300)}' order by id`)).map(Object.values), [["insert",id(1),"2025-01-01 00:00:00+00"],["update",id(1),"2025-01-02 00:00:00+00"]]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select vendor_id,source_ref,source_revision,applicability,must_haves from space_need where id='${id(300)}'`,
+			)
+		).map(Object.values),
+		[
+			[
+				id(2),
+				"Example source",
+				"v1",
+				"For this location",
+				"Example requirement",
+			],
+		],
+	);
+	assert.deepEqual(
+		(
+			await rows(
+				`select action,changed_by_user_id,changed_at::text from change where table_name='space_need' and record->>'id'='${id(300)}' order by id`,
+			)
+		).map(Object.values),
+		[
+			["insert", id(1), "2025-01-01 00:00:00+00"],
+			["update", id(1), "2025-01-02 00:00:00+00"],
+		],
+	);
 	assert.equal(
 		(await rows("select count(*)::int as count from space_need"))[0]?.count,
 		5,
@@ -143,19 +239,18 @@ test("reruns leave needs and their history unchanged", async () => {
 test("invalid numbers, shapes and ambiguous markets are listed without aborting", async () => {
 	await db.query("begin; select set_config('engine.job','old_system',true)");
 	try {
-		for (const [i, spec] of [
-			{ min_sf: -1 },
-			{ min_sf: 1000.06 },
-			{ min_sf: 0.01 },
-			{ cities: "Example City" },
-			{ max_rate_sf_yr: 1e12 },
-			{ min_sf: 0 },
-			{ min_sf: 1e12 },
-			{ min_sf: "NaN" },
-			{ sub_types: "office" },
-			{ max_rate_sf_yr: -1 },
-		].entries())
-			await search(400 + i, spec);
+		await insertSearches([
+			[400, { min_sf: -1 }],
+			[401, { min_sf: 1000.06 }],
+			[402, { min_sf: 0.01 }],
+			[403, { cities: "Example City" }],
+			[404, { max_rate_sf_yr: 1e12 }],
+			[405, { min_sf: 0 }],
+			[406, { min_sf: 1e12 }],
+			[407, { min_sf: "NaN" }],
+			[408, { sub_types: "office" }],
+			[409, { max_rate_sf_yr: -1 }],
+		]);
 		await db.query(
 			`insert into market (id,name) values ('${id(21)}','Another Example Market'); insert into market_county (market_id,county_fips) values ('${id(21)}','99001'), ('${id(21)}','99003');`,
 		);
@@ -191,16 +286,24 @@ test("unmapped vendors, approval conflicts, blank text and source collisions wai
  insert into public.party (id,kind,name,created_by,updated_by) values ('${id(9)}','org','Other Example','${id(1)}','${id(1)}');
  insert into public.client (id,party_id,created_by,updated_by) values ('${id(4)}','${id(9)}','${id(1)}','${id(1)}');
  insert into public.vendor (id,party_id,category,created_by,updated_by) values ('${id(8)}','${id(9)}','Example','${id(1)}','${id(1)}');`);
-		// biome-ignore format: one corrected source field and exact refusal per case
-		const cases = [{vendor_id:id(8)},{approved_client_id:id(4)},{approved_by:id(5)},{description:"\n"},{source_ref:"\t"},{source_revision:"\n"},{applicability:"\t"}];
-		for (const [i, patch] of cases.entries()) await need(500 + i, patch);
+		await insertNeeds([
+			[500, { vendor_id: id(8) }],
+			[501, { approved_client_id: id(4) }],
+			[502, { approved_by: id(5) }],
+			[503, { description: "\n" }],
+			[504, { source_ref: "\t" }],
+			[505, { source_revision: "\n" }],
+			[506, { applicability: "\t" }],
+		]);
 		await saved(507, {});
 		await db.query(
 			`update ops.deal_space_search set name=' ' where id='${id(507)}'`,
 		);
 		await saved(508, {});
-		await search(508, {});
-		await search(509, { cities: ["Example City"], states: ["ZZ"] });
+		await insertSearches([
+			[508, {}],
+			[509, { cities: ["Example City"], states: ["ZZ"] }],
+		]);
 		await db.query(
 			`create temp table copy_space_need_county (source_table text,old_id uuid,county_fips text) on commit drop; insert into copy_space_need_county values ('space_search','${id(509)}','99001'),('space_search','${id(509)}','99003');`,
 		);
@@ -234,17 +337,39 @@ test("client assertions credit their creator and wait only when observed after a
 		await db.query(
 			`insert into public.actor (id,slug,kind,display_name) values ('${id(5)}','codex','automation','Example Agent')`,
 		);
-		await need(600, { created_by: id(5) });
-		await need(601, { observed_at: "2025-01-03" });
-		await need(602, { observed_at: "2025-01-02" });
+		await insertNeeds([
+			[600, { created_by: id(5) }],
+			[601, { observed_at: "2025-01-03" }],
+			[602, { observed_at: "2025-01-02" }],
+		]);
 		const result = await run();
 		assert.deepEqual(reasons(result, 600), []);
 		assert.deepEqual(reasons(result, 601), ["observed_after_approval"]);
 		assert.deepEqual(reasons(result, 602), []);
-		// biome-ignore format: one row per history event
-		assert.deepEqual((await rows(`select record->>'id',action,changed_by_user_id,changed_by_job from change where table_name='space_need' and record->>'id'>='${id(600)}' order by id`)).map(Object.values), [[id(600),"insert",null,"agent"],[id(600),"update",id(1),null],[id(602),"insert",id(1),null],[id(602),"update",id(1),null]]);
-		// biome-ignore format: one row per copied need
-		assert.deepEqual((await rows(`select id,changed_by_user_id from space_need where id >= '${id(600)}' order by id`)).map(Object.values), [[id(600),id(1)],[id(602),id(1)]]);
+		assert.deepEqual(
+			(
+				await rows(
+					`select record->>'id',action,changed_by_user_id,changed_by_job from change where table_name='space_need' and record->>'id'>='${id(600)}' order by id`,
+				)
+			).map(Object.values),
+			[
+				[id(600), "insert", null, "agent"],
+				[id(600), "update", id(1), null],
+				[id(602), "insert", id(1), null],
+				[id(602), "update", id(1), null],
+			],
+		);
+		assert.deepEqual(
+			(
+				await rows(
+					`select id,changed_by_user_id from space_need where id >= '${id(600)}' order by id`,
+				)
+			).map(Object.values),
+			[
+				[id(600), id(1)],
+				[id(602), id(1)],
+			],
+		);
 	} finally {
 		await db.query("rollback");
 	}
@@ -256,21 +381,41 @@ test("a reviewed deal must be one the search's client already has, chosen once; 
 		await db.query(`insert into public.party (id,kind,name,created_by,updated_by) values ('${id(9)}','org','Other Example','${id(1)}','${id(1)}');
  insert into public.client (id,party_id,created_by,updated_by) values ('${id(4)}','${id(9)}','${id(1)}','${id(1)}');
  insert into public.deal (id,client_id,name,deal_type,phase,created_by,updated_by) values ('${id(12)}','${id(3)}','Uncopied deal','lease','closed','${id(1)}','${id(1)}'), ('${id(13)}','${id(4)}','Other client deal','lease','closed','${id(1)}','${id(1)}');`);
-		const specs: Record<number, object> = {
-			704: { sub_types: ["office", "retail"] },
-			706: { cities: ["Example City"] },
-		};
-		for (let n = 700; n <= 706; n++)
-			await search(n, specs[n] ?? {}, n === 703 ? id(10) : null);
+		await insertSearches([
+			[700, {}, null],
+			[701, {}, null],
+			[702, {}, null],
+			[703, {}, 10],
+			[704, { sub_types: ["office", "retail"] }, null],
+			[705, {}, null],
+			[706, { cities: ["Example City"] }, null],
+		]);
 		await saved(707, {}, "draft");
-		// biome-ignore format: one reviewed choice per row
-		const choices: [number, number][] = [[700,10],[700,12],[701,99],[702,13],[703,12],[704,10],[705,12],[706,10],[707,10]];
+		const choices: [number, number][] = [
+			[700, 10],
+			[700, 12],
+			[701, 99],
+			[702, 13],
+			[703, 12],
+			[704, 10],
+			[705, 12],
+			[706, 10],
+			[707, 10],
+		];
 		await db.query(
 			`create temp table copy_space_need_deal (old_id uuid, deal_id uuid) on commit drop; insert into copy_space_need_deal values ${choices.map(([old, deal]) => `('${id(old)}','${id(deal)}')`).join()};`,
 		);
 		const result = await run();
-		// biome-ignore format: source ids and exact refusal reasons
-		for (const [n, expected] of [[700,["deal_choice_conflicts"]],[701,["deal_choice_not_found"]],[702,["deal_choice_client_differs"]],[703,["deal_choice_conflicts"]],[704,["incomplete_search","types_need_correction"]],[705,["deal_not_copied"]],[706,["geography_needs_correction"]],[707,["draft_needs_confirmation"]]] satisfies [number,string[]][])
+		for (const [n, expected] of [
+			[700, ["deal_choice_conflicts"]],
+			[701, ["deal_choice_not_found"]],
+			[702, ["deal_choice_client_differs"]],
+			[703, ["deal_choice_conflicts"]],
+			[704, ["incomplete_search", "types_need_correction"]],
+			[705, ["deal_not_copied"]],
+			[706, ["geography_needs_correction"]],
+			[707, ["draft_needs_confirmation"]],
+		] satisfies [number, string[]][])
 			assert.deepEqual(reasons(result, n).sort(), expected.sort());
 		assert.deepEqual(
 			await rows(`select id from space_need where id >= '${id(700)}'`),
