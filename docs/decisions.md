@@ -170,6 +170,8 @@
 
 **Start with one sending mailbox.** Keep Joe's Studio outbox active for the first week. Both partners can prepare batches and hold recipients. Dell can enable his own Studio outbox after the first week. [Batch 2 decisions](lead-management-batch2/decisions.md)
 
+**A partner's saved wording replaces a drafted touch (2026-12-14, #3273).** Drafts are filled from the campaign templates when read. Wording a partner saves for a touch is kept per enrollment and used in place of the template text in the preview, its fingerprint and the queued send. It is trimmed of leading and trailing spaces and otherwise kept as typed, and Home shows it unchanged. [Home](screens/home-inbox.md)
+
 **Check Florida formations each business morning.** Run Sunbiz capture at 7 a.m. Central from Monday through Saturday alongside practice website enrichment and enrolled mailbox checks. [Batch 2 decisions](lead-management-batch2/decisions.md)
 
 **Interpret evidence once, where it enters the system.** Use explicit records and exact calculations whenever they answer the question. Interpret free text in an authorized background job and keep the source revision and supporting passage. A missing match never proves absence, completion, consent or a change. Reads show current permitted results and keep unresolved work visible. A partner's correction governs the same decision across reprocessing. New evidence can raise a new question without overwriting the prior decision. Keep private replay cases outside the public repository and test the failure with invented examples.

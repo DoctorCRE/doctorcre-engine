@@ -202,6 +202,7 @@ viewpoints:
       - next.lead_email_source
       - next.lead_lane
       - next.lead_outreach_control
+      - next.lead_outreach_draft_edit
       - next.lead_outreach_send
       - next.lead_radar_run
       - next.lead_radar_source

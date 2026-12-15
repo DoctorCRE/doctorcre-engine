@@ -21,12 +21,14 @@ import {
 	type Prospect,
 	partitionProspects,
 	partnerName,
-	personalize,
 	previewFingerprint,
 	prospectHolds,
 	recipientLocks,
+	reviewedTouches,
 	type Sequence,
+	savedWording,
 	sequences,
+	storedText,
 	transitionEnrollments,
 } from "./campaigns.ts";
 import { classifyCandidate } from "./classify.ts";
@@ -227,6 +229,10 @@ export async function readDailyOutreach(
 		sequences(tx),
 		batchRows(tx, owner, batch),
 	]);
+	const saved = await savedWording(
+		tx,
+		rows.map(({ enrollment_id }) => enrollment_id),
+	);
 	const empty = {
 		schema_version: LEAD_DAILY_OUTREACH_VERSION,
 		date,
@@ -239,7 +245,13 @@ export async function readDailyOutreach(
 	const drafts = rows.flatMap((row) => {
 		const sequence = available.find(({ id }) => id === row.sequence_id);
 		return row.enrollment_status === "draft_batch" && sequence
-			? [{ row, sequence, touches: personalize(sequence, row, partner) }]
+			? [
+					{
+						row,
+						sequence,
+						touches: reviewedTouches(sequence, row, partner, saved),
+					},
+				]
 			: [];
 	});
 	if (!drafts.length)
@@ -394,6 +406,37 @@ export async function skipDailyDraft(
 		["draft_batch"],
 	);
 	if (!skipped.length) throw new LeadManagementError(404, "not_found");
+	return readDailyOutreach(tx, owner, at);
+}
+
+export const dailyEditSchema = z.strictObject({
+	enrollment_id: z.uuid(),
+	subject: storedText.refine((text) => !/[\r\n]/.test(text)),
+	body: storedText,
+});
+
+/** Saves the partner's Touch 1 wording over one of today's drafts; approval then sends it as typed. */
+export async function editDailyDraft(
+	tx: Transaction<DB>,
+	owner: string,
+	{ enrollment_id, subject, body }: z.infer<typeof dailyEditSchema>,
+	at = new Date(),
+) {
+	await ownerLock(tx, owner);
+	const {
+		rows: [draft],
+	} = await sql`
+		select from lead_sequence_enrollment
+		where id = ${enrollment_id} and owner_user_id = ${owner} and status = 'draft_batch'
+			and batch_id = ${dailyBatchId(owner, centralDate(at))}
+		for update
+	`.execute(tx);
+	if (!draft) throw new LeadManagementError(404, "not_found");
+	await sql`
+		insert into lead_outreach_draft_edit (enrollment_id, step_order, subject, body)
+		values (${enrollment_id}, 1, ${subject}, ${body})
+		on conflict (enrollment_id, step_order) do update set subject = excluded.subject, body = excluded.body
+	`.execute(tx);
 	return readDailyOutreach(tx, owner, at);
 }
 

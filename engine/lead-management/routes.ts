@@ -40,7 +40,9 @@ import {
 import {
 	approveDailyOutreach,
 	dailyApproveSchema,
+	dailyEditSchema,
 	dailySkipSchema,
+	editDailyDraft,
 	prepareDailyOutreach,
 	readDailyOutreach,
 	skipDailyDraft,
@@ -420,6 +422,12 @@ leadManagement.post(
 	"/lead-management/outreach/daily-batch/skip",
 	withBody(dailySkipSchema, (tx, owner, input) =>
 		skipDailyDraft(tx, owner, input),
+	),
+);
+leadManagement.post(
+	"/lead-management/outreach/daily-batch/edit",
+	withBody(dailyEditSchema, (tx, owner, input) =>
+		editDailyDraft(tx, owner, input),
 	),
 );
 leadManagement.post(

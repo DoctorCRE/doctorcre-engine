@@ -192,6 +192,7 @@
 | [next.lead_email_source](next.lead_email_source.md)                                           | 6       |         | BASE TABLE |
 | [next.lead_lane](next.lead_lane.md)                                                           | 6       |         | BASE TABLE |
 | [next.lead_outreach_control](next.lead_outreach_control.md)                                   | 10      |         | BASE TABLE |
+| [next.lead_outreach_draft_edit](next.lead_outreach_draft_edit.md)                             | 8       |         | BASE TABLE |
 | [next.lead_outreach_send](next.lead_outreach_send.md)                                         | 17      |         | BASE TABLE |
 | [next.lead_radar_run](next.lead_radar_run.md)                                                 | 9       |         | BASE TABLE |
 | [next.lead_radar_source](next.lead_radar_source.md)                                           | 9       |         | BASE TABLE |

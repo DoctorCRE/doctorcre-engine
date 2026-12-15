@@ -89,8 +89,8 @@ const outreachDraft = (n: number, name: string, city: string) => ({
   touches: [1, 2, 3].map((step_order) => ({
     step_order,
     delay_days: (step_order - 1) * 7,
-    subject: `*Confidential* space in ${city} ${step_order}`,
-    body: `${name.split(" ")[0]},\n\nA suite near ${city} fits your plans.\n\nBest regards,\nJoe Example`,
+    subject: `Space near you ${step_order}`,
+    body: "Hello,\n\nA suite near you fits your plans.",
   })),
 });
 const outreachBatch = {
@@ -267,9 +267,8 @@ for (const [width, height] of [
     await expect(avery).toHaveAttribute("aria-pressed", "true");
     const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
     await expect(detail.getByRole("heading", { name: "Avery Example" })).toBeVisible();
-    await expect(detail.getByText("Confidential space in Example Beach 1")).toBeVisible();
-    await expect(detail.getByText(/Avery,\s+A suite near Example Beach fits your plans\./)).toBeVisible();
-    await expect(detail.getByText(/Best regards|Joe Example|\*/)).toHaveCount(0);
+    await expect(detail.getByText("Space near you 1")).toBeVisible();
+    await expect(detail.getByText(/Hello,\s+A suite near you fits your plans\./)).toBeVisible();
     await expect(detail.getByRole("link", { name: "Open lead" })).toHaveAttribute("href", `/leads/${id(401)}`);
     await expect(queue.getByRole("button", { name: /Confirm the signed lease/ })).toHaveAttribute(
       "aria-pressed",
@@ -410,6 +409,79 @@ for (const [width, height] of [
     await expect(outreach.locator("[aria-pressed=true]")).toHaveCount(0);
     if (width === 390) await expect(page.getByRole("dialog")).toHaveCount(0);
     else await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
+  });
+
+for (const [width, height, filter] of [
+  [1440, 900, "All"],
+  [390, 844, "All"],
+  [1440, 900, "Leads"],
+] as const)
+  test(`The partner edits a draft in the pane under ${filter}, saves it, and approves the saved text at ${width} × ${height}`, async (t) => {
+    let current = outreachBatch;
+    const writes: { path: string; body: unknown }[] = [];
+    const subject = "A suite near Example Beach";
+    const body = "A *suite* just opened near you.\n\nBest regards,\nExample Partner";
+    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+      async configure(page) {
+        await page.route(`**${outreachApi}**`, (route) => {
+          const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
+          if (route.request().method() === "GET") return route.fulfill({ json: current });
+          const saved = route.request().postDataJSON();
+          writes.push({ path, body: saved });
+          if (path === "/edit") {
+            const [avery, ...rest] = current.drafts;
+            assert.ok(avery);
+            const touches = avery.touches.map((touch) =>
+              touch.step_order === 1 ? { ...touch, subject: saved.subject, body: saved.body } : touch,
+            );
+            current = { ...current, drafts: [{ ...avery, touches }, ...rest], preview_fingerprint: "c".repeat(64) };
+            return route.fulfill({ json: current });
+          }
+          return route.fulfill({
+            json: { batch_id: id(399), approved: 2, sends_queued: 6, first_scheduled_at: null, excluded: [] },
+          });
+        });
+      },
+    });
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    if (filter === "Leads") await queue.getByRole("button", { name: "Leads 2" }).click();
+    await outreach.getByRole("button", { name: /Avery Example/ }).click();
+    const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
+    await detail.getByRole("button", { name: "Edit", exact: true }).click();
+    const subjectField = detail.getByRole("textbox", { name: "Subject" });
+    const bodyField = detail.getByRole("textbox", { name: "Email" });
+    await expect(subjectField).toHaveValue("Space near you 1");
+    await expect(bodyField).toHaveValue("Hello,\n\nA suite near you fits your plans.");
+    for (const name of ["Approve all 2 & send", "Skip this lead", "Previous draft", "Next draft"])
+      await expect(detail.getByRole("button", { name })).toBeDisabled();
+
+    await subjectField.fill(subject);
+    await bodyField.fill(body);
+    const save = detail.getByRole("button", { name: "Save draft" });
+    await save.scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await save.click();
+    await expect(subjectField).toHaveCount(0);
+    const shown = detail.getByRole("article", { name: "Touch 1 draft" });
+    await expect(shown.getByText(subject, { exact: true })).toBeVisible();
+    assert.equal(await shown.locator(".home-daily-outreach-body").textContent(), body);
+
+    await detail.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(bodyField).toHaveValue(body);
+    await subjectField.fill("A second look at Example Beach");
+    await save.click();
+    await expect(subjectField).toHaveCount(0);
+    await expect(shown.getByText("A second look at Example Beach", { exact: true })).toBeVisible();
+    assert.equal(await shown.locator(".home-daily-outreach-body").textContent(), body);
+    await detail.getByRole("button", { name: "Approve all 2 & send" }).click();
+    await expect(outreach.getByText(/^2 approved\./)).toBeVisible();
+    assert.deepEqual(writes, [
+      { path: "/edit", body: { enrollment_id: id(301), subject, body } },
+      { path: "/edit", body: { enrollment_id: id(301), subject: "A second look at Example Beach", body } },
+      { path: "/approve", body: { preview_fingerprint: "c".repeat(64) } },
+    ]);
   });
 
 function phoneLayout(page: Page) {

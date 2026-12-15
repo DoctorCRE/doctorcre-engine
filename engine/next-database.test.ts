@@ -541,6 +541,7 @@ const STAMPED = [
 	"commission_tier",
 	"lead_contact_draft",
 	"lead_outreach_control",
+	"lead_outreach_draft_edit",
 	"lead_outreach_send",
 	"lead_sequence",
 	"lead_sequence_enrollment",
@@ -3130,6 +3131,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"paused",
 		"updated_at",
 	],
+	lead_outreach_draft_edit: ["body", "subject"],
 	lead_outreach_send: [
 		"failure_reason",
 		"scheduled_for",
