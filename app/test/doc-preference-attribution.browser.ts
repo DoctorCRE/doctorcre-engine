@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import {
   answeredTurn,
@@ -15,8 +15,16 @@ import { dashboard, draftCard, useHomeSectionsArtifact as prepareHome } from "./
 
 prepareHome();
 
-for (const action of ["Undo rewrite", "Discard", "Use my edits"])
-  test(`${action} keeps Home reply attribution tied to the original version`, async (t) => {
+const newerBody = "I saved a much longer message in another tab with the full plan for Thursday.";
+
+for (const [action, change] of [
+  ["Undo rewrite"],
+  ["Discard"],
+  ["Use my edits"],
+  ["Use my edits", "subject"],
+  ["Use my edits", "body"],
+] as const)
+  test(`Home reply attribution after ${action}${change ? ` and a ${change} edit` : ""}`, async (t) => {
     const { page, state, open } = await dashboard(t, 1440, "light");
     const card = draftCard();
     state.items = [card];
@@ -41,17 +49,22 @@ for (const action of ["Undo rewrite", "Discard", "Use my edits"])
       await expect(message).toHaveValue(`Short version ${n}`);
     }
     if (action === "Use my edits") {
-      Object.assign(state.draft, { version: 2, subject: "Updated plan", body: "Saved in another tab." });
+      Object.assign(state.draft, { version: 2, subject: "Updated plan", body: newerBody });
       state.items = [{ ...card, source_version: "2" }];
       await page.reload();
       await page.getByRole("button", { name: card.title }).click();
       await click(action);
       await expect(message).toHaveValue("Short version 2");
+      const subject = change === "subject" ? "Thursday plan" : "Plan";
+      const body = change === "body" ? "My revised plan." : "Short version 2";
+      if (change === "subject") await pane.getByLabel("Subject", { exact: true }).fill(subject);
+      if (change === "body") await message.fill(body);
       await click("Save draft");
       await expect.poll(() => state.draftWrites.length).toBe(1);
       const save = state.draftWrites[0];
-      assert.partialDeepStrictEqual(save, { subject: "Plan", body: "Short version 2", version: 2 });
-      assert.ok(save && !("rewrite_id" in save));
+      assert.partialDeepStrictEqual(save, { subject, body, version: 2 });
+      if (change === "body") assert.equal(save?.rewrite_id, null);
+      else assert.ok(save && !("rewrite_id" in save));
       return;
     }
     await click(action);
@@ -109,7 +122,12 @@ test("a chat proposal keeps its turn's rewrite through a final edit", async (t) 
   });
 });
 
-test("Load latest draft keeps the chat rewrite without attributing it to the newer revision", async (t) => {
+const chatEdits = ["none", "subject", "recipients", "body"] as const;
+for (const change of chatEdits)
+  test(`Chat rewrite attribution after Load latest draft (changed field: ${change})`, (t) =>
+    saveRebasedChat(t, change));
+
+async function saveRebasedChat(t: TestContext, change: (typeof chatEdits)[number]) {
   const proposal = {
     kind: "new_email",
     target: deal,
@@ -141,6 +159,9 @@ test("Load latest draft keeps the chat rewrite without attributing it to the new
   const path = `/api/engine/doc/email-drafts/${draft.id}`;
   const rewrites = "/api/engine/doc/draft-rewrites";
   const wording = { subject: "Plan", body: "See you Thursday." };
+  const subject = change === "subject" ? "Thursday plan" : wording.subject;
+  const message = change === "body" ? "My revised plan." : wording.body;
+  const recipients = change === "recipients" ? ["another@example.test"] : draft.recipients;
   const saves: Record<string, unknown>[] = [];
   let rewriteId: string | undefined;
   const { page, origin } = await docChatFixture(t, async (request) => {
@@ -153,11 +174,11 @@ test("Load latest draft keeps the chat rewrite without attributing it to the new
       return Response.json({ id: rewriteId }, { status: 202 });
     }
     if (url === `${rewrites}/${rewriteId}`) return Response.json({ state: "answered", ...wording });
-    if (url === path) return Response.json({ ...draft, version: 2, body: "Saved in another tab." });
+    if (url === path) return Response.json({ ...draft, version: 2, body: newerBody });
     if (url === `${path}/edit`) {
       saves.push(await request.json());
       if (saves.length === 1) return Response.json({ error: "version_conflict", version: 2 }, { status: 409 });
-      return Response.json({ ...draft, ...wording, version: 3 });
+      return Response.json({ ...draft, subject, body: message, recipients, version: 3 });
     }
     return new Response(null, { status: 404 });
   });
@@ -173,9 +194,14 @@ test("Load latest draft keeps the chat rewrite without attributing it to the new
   await card.getByRole("button", { name: "Load latest draft" }).click();
   await expect(card.getByRole("alert")).toContainText("Latest email draft loaded");
   await expect(body).toHaveValue(wording.body);
+  if (change === "subject") await card.getByLabel("Subject", { exact: true }).fill(subject);
+  if (change === "recipients") await card.getByLabel("To", { exact: true }).fill(recipients.join(", "));
+  if (change === "body") await body.fill(message);
   await save.click();
   await expect(card.getByRole("alert")).toContainText("Draft saved");
   assert.partialDeepStrictEqual(saves[0], { ...wording, version: 1, rewrite_id: rewriteId });
-  assert.partialDeepStrictEqual(saves[1], { ...wording, version: 2 });
-  assert.ok(saves[1] && !("rewrite_id" in saves[1]));
-});
+  assert.partialDeepStrictEqual(saves[1], { subject, body: message, version: 2 });
+  if (change === "recipients") assert.deepEqual(saves[1]?.recipients, recipients);
+  if (change === "body") assert.equal(saves[1]?.rewrite_id, null);
+  else assert.ok(saves[1] && !("rewrite_id" in saves[1]));
+}
