@@ -2764,6 +2764,8 @@ const CHANGEABLE: Record<string, string[]> = {
 		"ball_user_id",
 		"dismiss_reason",
 		"filed_deal_id",
+		"filed_party_id",
+		"filed_party_role",
 		"filed_vendor_id",
 		"filing_reason",
 		"status",

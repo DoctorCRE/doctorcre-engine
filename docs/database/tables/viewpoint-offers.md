@@ -179,6 +179,7 @@ flowchart LR
 | [proposal](next.proposal.md) (`proposed_by_job`)                         | [job](next.job.md) (`slug`)                                          |
 | [proposal](next.proposal.md) (`merged_step_id`)                          | [next_step](next.next_step.md) (`id`)                                |
 | [proposal](next.proposal.md) (`next_step_id`, `deal_id`)                 | [next_step](next.next_step.md) (`id`, `deal_id`)                     |
+| [proposal](next.proposal.md) (`filed_party_id`)                          | [party](next.party.md) (`id`)                                        |
 | [proposal](next.proposal.md) (`filed_vendor_id`)                         | [party](next.party.md) (`id`)                                        |
 | [proposal](next.proposal.md) (`owner_party_id`)                          | [party](next.party.md) (`id`)                                        |
 | [proposal](next.proposal.md) (`party_id`)                                | [party](next.party.md) (`id`)                                        |
@@ -193,7 +194,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (8) · [Documents](viewpoint-documents.md) (1) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (8) · [Documents](viewpoint-documents.md) (1) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (4) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

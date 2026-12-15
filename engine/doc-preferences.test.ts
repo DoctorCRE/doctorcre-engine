@@ -1781,12 +1781,17 @@ test("mail intake, Studio and Mac results honor the stamped partner's filing pol
 				[mail.activity_id],
 			);
 			assert.equal(rows.length, 1);
+			await db.query(
+				"update attention_release_assignment set release_at='2026-01-01' where source_kind='proposal' and source_id=$1",
+				[rows[0].id],
+			);
 			const [accepted, answer] = await save(
 				{ user: owner },
 				`proposals/${rows[0].id}/decision`,
 				{
 					idempotency_key: randomUUID(),
 					activity_id: mail.activity_id,
+					deal_id: deal,
 					decision: "accept",
 					reason: "Confirmed the suite.",
 				},

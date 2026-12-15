@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import { mailDue } from "./activity/mail-task.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
-import { readSchema } from "./test-copy.ts";
+import { copyTest, PRE_PARTY_MAIL_FILING, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
 import { partnerApp } from "./worker.ts";
@@ -1133,6 +1133,10 @@ test("a filing card opened before the email was filed cannot move it to another 
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${USER}', true);
 		insert into activity_about (activity_id, deal_id) values ('${email}', '${DEAL}');
 		commit;`);
+	assert.equal(
+		(await decide(proposal, { activity_id: email, client_id: CLIENT }))[0],
+		409,
+	);
 	const [status] = await decide(proposal, {
 		deal_id: OTHER,
 		reason: "Partner corrected the filing",
@@ -2623,4 +2627,142 @@ test("a lead replacement exposes the existing step and accepts its reviewed chan
 		[f.harbor],
 	);
 	assert.deepEqual(rows, [edits]);
+});
+
+async function namedFiling() {
+	const { email, deal, party } = await typedSource({
+		body: "Review this site.",
+		party: true,
+	});
+	const proposal = randomUUID();
+	await oldSystem(`
+		set local engine.user_id = '${USER}';
+		update party set how_found = 'inbound' where id = '${party}';
+		insert into party_role(party_id, role, stage) values ('${party}', 'lead', 'new');
+		insert into proposal(id, activity_id, activity_kind, kind, deal_id, evidence, proposed_by_job)
+		values ('${proposal}', '${email}', 'email', 'file_to_deal', '${deal}', 'Review this site.', 'old_system');`);
+	return { email, deal, party, proposal };
+}
+
+test("a named deal request accepts a lead once and keeps the original choice through conversion and merge", async () => {
+	const { email, deal, party, proposal } = await namedFiling();
+	const survivor = randomUUID();
+	const state = async () =>
+		(
+			await db.query(
+				`select p.status, p.deal_id, p.filed_deal_id, p.filed_party_id, p.filed_party_role,
+		(select array_agg(party_id) from activity_about where activity_id=p.activity_id) as links
+		from proposal p where id=$1`,
+				[proposal],
+			)
+		).rows;
+	const [status, result] = await decide(proposal, {
+		activity_id: email,
+		lead_id: party,
+	});
+	assert.equal(status, 200, JSON.stringify(result));
+	const accepted = {
+		status: "accepted",
+		deal_id: deal,
+		filed_deal_id: null,
+		filed_party_id: party,
+		filed_party_role: "lead",
+		links: [party],
+	};
+	assert.deepEqual(await state(), [accepted]);
+	await oldSystem(`insert into party(id,kind,name) values ('${survivor}','company','Example Survivor');
+		insert into party_role(party_id, role) values ('${party}', 'client');
+		insert into client(party_id) values ('${party}');`);
+	for (const change of [
+		"filed_party_role='client'",
+		"filed_party_id=null, filed_party_role=null",
+		`filed_party_id='${survivor}'`,
+	]) {
+		await assert.rejects(
+			db.query(
+				`begin; set local engine.user_id='${USER}'; update proposal set ${change} where id='${proposal}'`,
+			),
+			{ constraint: "proposal_final" },
+		);
+		await db.query("rollback");
+	}
+	assert.deepEqual(await state(), [accepted]);
+	await db.query(
+		`begin; set local engine.user_id='${USER}'; select merge_party('${party}', '${survivor}'); commit;`,
+	);
+	assert.deepEqual(await state(), [
+		{ ...accepted, filed_party_id: survivor, links: [survivor] },
+	]);
+});
+
+test("direct party filing rejects partial, conflicting and unauthorized decisions atomically", async () => {
+	const { proposal, party, deal } = await namedFiling();
+	const choice = `filed_party_id='${party}', filed_party_role='lead'`;
+	for (const fields of [
+		`filed_party_id='${party}'`,
+		"filed_party_role='lead'",
+		`filed_party_id='${party}', filed_party_role='client'`,
+		`filed_party_id='${party}', filed_party_role='vendor'`,
+		`${choice}, filed_deal_id='${deal}'`,
+		`${choice}, filed_vendor_id='${party}'`,
+		`${choice}, filing_reason='Wrong record'`,
+	]) {
+		await assert.rejects(
+			db.query(`begin; set local engine.user_id='${USER}';
+			update proposal set status='accepted', ${fields} where id='${proposal}'`),
+			{ code: "23514" },
+		);
+		await db.query("rollback");
+	}
+	await assert.rejects(
+		db.query(`begin; set local engine.user_id='${USER}'; set local engine.job='mail_capture';
+		update proposal set status='accepted', ${choice} where id='${proposal}'`),
+		{ constraint: "proposal_user_decides" },
+	);
+	await db.query("rollback");
+	assert.deepEqual(
+		(
+			await db.query("select status, decided_at from proposal where id=$1", [
+				proposal,
+			])
+		).rows,
+		[{ status: "pending", decided_at: null }],
+	);
+});
+
+test("a lead converted after lookup cannot receive a stale filing", async () => {
+	const { party, email, proposal } = await namedFiling();
+	await oldSystem(`insert into stage(role,slug,label) values ('lead','active_deal','Active deal') on conflict do nothing;
+		set local engine.job=''; set local engine.user_id='${USER}';
+		update party_role set stage='active_deal' where party_id='${party}' and role='lead';`);
+	assert.equal(
+		(await decide(proposal, { activity_id: email, lead_id: party }))[0],
+		422,
+	);
+	await assert.rejects(
+		db.query(`begin; set local engine.user_id='${USER}';
+		update proposal set status='accepted', filed_party_id='${party}', filed_party_role='lead' where id='${proposal}'`),
+		{ constraint: "proposal_filing_party" },
+	);
+	await db.query("rollback");
+});
+
+test("the upgrade restores the fresh proposal constraints, triggers and column grants", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	const inspect = async () =>
+		(
+			await copy.db.query(`
+		select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid='proposal'::regclass
+		union all select pg_get_triggerdef(oid) from pg_trigger where tgrelid='proposal'::regclass and not tgisinternal
+		union all select attname || ':' || atttypid::regtype || ':' || attacl::text from pg_attribute
+			where attrelid='proposal'::regclass and not attisdropped and attnum>0
+		union all select pg_get_functiondef('decide_party_filing()'::regprocedure)
+		order by 1`)
+		).rows;
+	const fresh = await inspect();
+	await copy.db.query(PRE_PARTY_MAIL_FILING);
+	await copy.db.query(await readSchema("add-party-mail-filing.sql"));
+	assert.deepEqual(await inspect(), fresh);
 });

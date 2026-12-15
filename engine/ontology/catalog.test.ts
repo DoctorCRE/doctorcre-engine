@@ -9,6 +9,7 @@ import {
 	beforeBrokerageSplits,
 	copyTest,
 	PRE_DIRECT_FILING_SETTLEMENT,
+	PRE_PARTY_MAIL_FILING,
 	RAW_PHASE_CLIENT_STATUS,
 	readSchema,
 } from "../test-copy.ts";
@@ -77,6 +78,7 @@ before(async () => {
 		alter table next.doc_conversation drop column archived_at, drop column pinned_at,
 			drop column seen_at, drop column title;
 		${RAW_PHASE_CLIENT_STATUS};
+		${PRE_PARTY_MAIL_FILING}
 		${PRE_DIRECT_FILING_SETTLEMENT};
 		drop view next.deal_state;
 		drop function next.deal_step_evidence(uuid);

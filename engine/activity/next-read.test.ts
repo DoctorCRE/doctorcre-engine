@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
+import { readFiledActivity } from "./next-read.ts";
 
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, save, readerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [joe, client, company, coworker, formerCompany, deal, otherDeal] = [
@@ -72,10 +75,10 @@ before(async () => {
 });
 after(cleanup);
 
-async function recent(query: string, limit = 20) {
+async function recent(query: string, limit = 20, user = "joe") {
 	const params = new URLSearchParams({ query, limit: String(limit) });
 	const response = await request(
-		{ user: "joe" },
+		{ user },
 		`recent-activity?${params}`,
 		{ method: "GET" },
 		{ ACTIVITY_READ_SCHEMA: "next" },
@@ -192,4 +195,49 @@ test("each partner's step names its owner", async () => {
 		dentist.catch_up.timeline.map(({ step_owner }) => step_owner),
 		[null, null, null, null, null],
 	);
+});
+
+test("a direct Client filing shares the one message but keeps mailbox body reads private", async () => {
+	const [activity_id, sibling, proposal] = Array.from(
+		{ length: 3 },
+		randomUUID,
+	);
+	await db.query(`begin; set local engine.job='old_system'; set local engine.user_id='${joe}';
+		insert into activity(id,kind,happened_at) values ('${activity_id}','email','2026-11-15'), ('${sibling}','email','2026-11-16');
+		insert into email(activity_id, message_id, sender, subject, body, conversation_id)
+			select id, id::text, 'sender@example.test', 'Example floor plan', 'Only this message', 'plan'
+			from activity where id in ('${activity_id}','${sibling}');
+		insert into activity_about(activity_id,party_id) values ('${activity_id}','${coworker}'),('${sibling}','${coworker}');
+		insert into email_mailbox(activity_id,user_id) values ('${activity_id}','${joe}'),('${sibling}','${joe}');
+		insert into proposal(id, kind, activity_id, activity_kind, evidence, proposed_by_job)
+		values ('${proposal}', 'possible_new_deal','${activity_id}', 'email', 'Example floor plan','old_system');
+		commit`);
+	const [status, result] = await save(
+		{ user: "joe" },
+		`proposals/${proposal}/decision`,
+		{
+			idempotency_key: randomUUID(),
+			decision: "accept",
+			activity_id,
+			client_id: client,
+		},
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	for (const user of ["joe", "dell"]) {
+		const { catch_up } = await recent("Example Dentist", 20, user);
+		assert.equal(
+			catch_up.timeline.filter(
+				(row) => row.email_subject === "Example floor plan",
+			).length,
+			1,
+		);
+		const emails = await nextPartnerRead(readerUrl, user, (tx, actor) => {
+			assert.ok(actor);
+			return readFiledActivity(tx, actor, { kind: "client", id: client }, 20);
+		});
+		assert.deepEqual(
+			emails.filter((row) => row.kind === "email").map((row) => row.body),
+			[user === "joe" ? "Only this message" : null],
+		);
+	}
 });

@@ -55,8 +55,9 @@ after(cleanup);
 
 async function filing(
 	scope: "deal" | "vendor" | "both" | null = null,
-	filed = false,
+	filed: boolean | "several" = false,
 	conversation?: string,
+	mailbox = true,
 ) {
 	const activity_id = randomUUID();
 	const proposal_id = randomUUID();
@@ -64,9 +65,9 @@ async function filing(
 		insert into activity (id, kind, happened_at) values ('${activity_id}', 'email', '2026-01-03T12:00:00Z');
 		insert into email (activity_id, message_id, sender, subject, body, conversation_id)
 			values ('${activity_id}', '<${activity_id}@example.test>', 'sender@example.test', 'Willow Example Clinic', 'Review the Willow Example Clinic plans.', ${conversation ? `'${conversation}'` : "null"});
-		insert into email_mailbox (activity_id, user_id) values ('${activity_id}', '${partner}');
+		${mailbox ? `insert into email_mailbox (activity_id, user_id) values ('${activity_id}', '${partner}');` : ""}
 		insert into activity_about (activity_id, party_id) values ('${activity_id}', '${vendor}');
-		${filed ? `insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${ended}');` : ""}
+		${filed ? `insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${ended}')${filed === "several" ? `, ('${activity_id}', '${active}')` : ""};` : ""}
 		set local engine.job = '${scope ? "mail_capture" : "old_system"}';
 		insert into proposal (id, kind, activity_id, activity_kind, filing_scope, evidence, proposed_by_job)
 			values ('${proposal_id}', 'possible_new_deal', '${activity_id}', 'email', ${scope ? `'${scope}'` : "null"},
@@ -122,7 +123,7 @@ test("returns the exact filing's visible directory, existing links and supported
 	assert.equal(result.proposal_id, pair.proposal_id);
 	assert.equal(result.activity_id, pair.activity_id);
 	assert.equal(result.routing_revision, "0");
-	assert.deepEqual(result.allowed, ["deal", "vendor"]);
+	assert.deepEqual(result.allowed, ["deal", "vendor", "client", "lead"]);
 	assert.deepEqual(result.filed_deals, [
 		{ id: ended, name: "Ended Example Clinic" },
 	]);
@@ -200,7 +201,7 @@ test("filters before paging and returns canonical party IDs including clients an
 test("rechecks exact source, holder, scope and Cover on every read", async () => {
 	const legacy = await filing();
 	const vendors = await filing("vendor");
-	assert.deepEqual((await read(legacy)).allowed, ["deal"]);
+	assert.deepEqual((await read(legacy)).allowed, ["deal", "client", "lead"]);
 	assert.deepEqual((await read(vendors)).allowed, ["vendor"]);
 	assert.deepEqual((await read(vendors)).directory, []);
 	assert.deepEqual((await read(vendors, { kind: "lead" })).matches, []);
@@ -259,4 +260,195 @@ test("snoozing a bundled draft closes the filing picker's saved search cursor", 
 	assert.equal((await read(pair, cursor)).matches.length, 1);
 	await snooze(await homeCard(`reply_draft:${draft}`));
 	assert.equal((await options(pair, cursor)).status, 404);
+});
+
+function accept(
+	pair: Awaited<ReturnType<typeof filing>>,
+	destination: object,
+	key = randomUUID(),
+) {
+	return save(caller, `proposals/${pair.proposal_id}/decision`, {
+		idempotency_key: key,
+		activity_id: pair.activity_id,
+		decision: "accept",
+		...destination,
+	});
+}
+
+test("an imported filing adds a client without moving the existing deal or repeating a party link", async () => {
+	const pair = await filing(null, "several");
+	const { activity_id, proposal_id } = pair;
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity_about(activity_id, party_id) values ('${activity_id}', '${client}');
+		commit;`);
+	const key = randomUUID();
+	const [status, receipt] = await accept(pair, { client_id: client }, key);
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.deepEqual(receipt.created, { activity_id });
+	assert.deepEqual(await accept(pair, { client_id: client }, key), [
+		status,
+		{ ...receipt, replayed: true },
+	]);
+	assert.equal((await accept(pair, { lead_id: lead }, key))[0], 409);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select status, filed_party_id, filed_party_role, filed_deal_id, filed_vendor_id,
+		party_id, deal_id, decided_by_user_id from proposal where id=$1`,
+				[proposal_id],
+			)
+		).rows,
+		[
+			{
+				status: "accepted",
+				filed_party_id: client,
+				filed_party_role: "client",
+				filed_deal_id: null,
+				filed_vendor_id: null,
+				party_id: null,
+				deal_id: null,
+				decided_by_user_id: partner,
+			},
+		],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select coalesce(party_id, deal_id) as id from activity_about where activity_id=$1 order by id",
+				[activity_id],
+			)
+		).rows.map((row) => row.id),
+		[vendor, client, ended, active].sort(),
+	);
+	assert.equal((await options(pair)).status, 404);
+});
+
+test("deal scope suggests an exact lead sender and a distinctive client in the subject", async () => {
+	const pair = await filing("deal");
+	const named = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party(id, kind, name, how_found) values ('${named}', 'company','Pinecrest Example', 'referral');
+		insert into party_role(party_id,role) values ('${named}', 'client');
+		insert into client(party_id) values ('${named}');
+		insert into party_email (party_id, address, label) values ('${lead}', 'exact@sample.test', 'work');
+		update email set sender='exact@sample.test', subject='Pinecrest Example review'
+			where activity_id='${pair.activity_id}'; commit`);
+	const { suggested } = await read(pair);
+	assert.ok(suggested.some((s) => s.kind === "client" && s.id === named));
+	assert.ok(suggested.some((s) => s.kind === "lead" && s.id === lead));
+	assert.ok(!suggested.some((s) => s.kind === "vendor"));
+});
+
+test("a party save requires one destination, current role and the exact visible source", async () => {
+	const pair = await filing("both");
+	const vendors = await filing("vendor");
+	const path = `proposals/${pair.proposal_id}/decision`;
+	const body = {
+		idempotency_key: randomUUID(),
+		decision: "accept",
+		lead_id: lead,
+	};
+	for (const destination of [
+		{},
+		{ client_id: lead },
+		{ lead_id: client },
+		{ lead_id: company },
+		{ client_id: company },
+		{ lead_id: lead, client_id: client },
+		{ client_id: client, vendor_id: vendor },
+		{ lead_id: lead, deal_id: active },
+		{ deal_id: active, decision: "dismiss" },
+		{ lead_id: lead, decision: "dismiss" },
+		{ lead_id: lead, edits: { what: "Another task" } },
+		{ lead_id: lead, reason: "Not a correction" },
+	])
+		assert.equal((await accept(pair, destination))[0], 422);
+	assert.equal((await accept(vendors, { client_id: client }))[0], 422);
+	assert.equal(
+		(
+			await accept(pair, { lead_id: lead, activity_id: vendors.activity_id })
+		)[0],
+		409,
+	);
+	assert.equal((await save(caller, path, body))[0], 422);
+	const exact = { ...body, activity_id: pair.activity_id };
+	assert.equal((await save(caller, `${path}?cover=partner_b`, exact))[0], 403);
+	assert.equal((await save({ user: "partner_b" }, path, exact))[0], 404);
+	assert.ok(
+		[403, 404].includes(
+			(
+				await save({ job: "mail_capture", for_user: caller.user }, path, exact)
+			)[0],
+		),
+	);
+	await snooze(await homeCard(`suggestion:${pair.proposal_id}`));
+	assert.equal((await accept(pair, { client_id: client }))[0], 404);
+	assert.deepEqual(
+		(
+			await db.query("select status from proposal where id=$1", [
+				pair.proposal_id,
+			])
+		).rows,
+		[{ status: "pending" }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select party_id from activity_about where activity_id=$1",
+				[pair.activity_id],
+			)
+		).rows,
+		[{ party_id: vendor }],
+	);
+});
+
+test("two destinations race for one mixed question and only the winner replays", async () => {
+	const pair = await filing("both");
+	const choices = [{ client_id: client }, { lead_id: lead }] as const;
+	const keys = [randomUUID(), randomUUID()] as const;
+	const results = await Promise.all(
+		choices.map((choice, i) => accept(pair, choice, keys[i])),
+	);
+	assert.deepEqual(results.map(([status]) => status).sort(), [200, 409]);
+	const winner = results[0]?.[0] === 200 ? 0 : 1;
+	assert.equal(
+		(await accept(pair, choices[winner], keys[winner]))[1].replayed,
+		true,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select party_id from activity_about where activity_id=$1 and party_id<>$2",
+				[pair.activity_id, vendor],
+			)
+		).rows,
+		[{ party_id: [client, lead][winner] }],
+	);
+});
+
+test("a Vendor choice leaves the named deal open and only a released deal answer settles its alternatives", async () => {
+	const conversation = randomUUID();
+	const later = await filing("both", false, conversation);
+	for (const field of ["vendor_id", "client_id"] as const) {
+		const pair = await filing("both", false, conversation);
+		const named = randomUUID();
+		await db.query(`begin; set local engine.job='old_system'; set local engine.user_id='${partner}';
+			insert into proposal(id,kind,deal_id,activity_id,activity_kind,evidence,proposed_by_job)
+			values ('${named}','file_to_deal','${active}','${pair.activity_id}','email','Review plans','old_system'); commit`);
+		const [status, result] = await accept(
+			pair,
+			field === "vendor_id" ? { vendor_id: vendor } : { client_id: client },
+		);
+		assert.equal(status, 200, JSON.stringify(result));
+		assert.equal(
+			(await options({ ...pair, proposal_id: named })).status,
+			field === "vendor_id" ? 200 : 404,
+		);
+		await read(later);
+	}
+});
+
+test("an imported proposal without a mailbox cannot expose the message", async () => {
+	const pair = await filing(null, false, undefined, false);
+	assert.equal((await accept(pair, { client_id: client }))[0], 404);
 });
