@@ -767,6 +767,152 @@ async function filingAlternatives(
 		.map((q) => q.id);
 }
 
+type DecisionRequest = Fitted<typeof decision> & { proposal_id: string };
+
+async function pendingDecision(
+	tx: Transaction<DB>,
+	r: DecisionRequest,
+	group: boolean,
+) {
+	const clicked = await tx
+		.selectFrom("proposal")
+		.select("kind")
+		.where("id", "=", r.proposal_id)
+		.executeTakeFirst();
+	const members = await lockDecision(tx, r.proposal_id, {
+		exact: !!r.activity_id,
+		grouped:
+			group &&
+			!r.activity_id &&
+			!!clicked &&
+			groupedDecisionKinds.includes(clicked.kind),
+	});
+	if (!members.includes(r.proposal_id.toLowerCase()))
+		return fail(404, "not_found");
+	const p = await tx
+		.selectFrom("proposal as p")
+		.leftJoin("activity as a", "a.id", "p.activity_id")
+		.leftJoin("next_step as step", "step.id", "p.next_step_id")
+		.selectAll("p")
+		.select(ACTING_USER.as("actor"))
+		.select(copiedCallStep.as("copied_call_step"))
+		.select(
+			sql<boolean>`exists (select from party_role r where r.party_id = p.party_id and r.role = 'lead')`.as(
+				"lead_target",
+			),
+		)
+		.where("p.id", "=", r.proposal_id)
+		// A direct decision clears the mailbox stamp and records the owner as decider.
+		.where(sql<boolean>`(p.kind <> 'email_lead' or
+						coalesce(p.decided_by_user_id, p.changed_for_user_id) = ${ACTING_USER})`)
+		.where(sql<boolean>`(${filingScope("p")} is null or
+						${sourceInMailbox(sql.ref("p.activity_id"), ACTING_USER)})`)
+		.where(
+			sql<boolean>`(p.status = 'pending' or p.activity_kind is distinct from 'call'
+							or ${decidableCallProposal(ACTING_USER)}
+							or (p.kind = 'next_step' and p.owner_party_id = ${ACTING_USER})
+							or (p.kind = 'next_step_done' and step.owner_party_id = ${ACTING_USER}
+								and (p.status <> 'pending' or step.status = 'open')))`,
+		)
+		// A stale note or meeting hold can predate holder backfill.
+		.where(
+			sql<boolean>`(p.status <> 'pending' or case
+							when ${r.decision} = 'accept' and p.kind = 'next_step_done'
+								and p.activity_kind in ('note', 'meeting')
+								and step.status <> 'open' and step.owner_party_id = knowledge_partner()
+							then coalesce(p.ball_user_id, step.owner_party_id) = knowledge_partner()
+								and proposal_partner_can_route(jsonb_populate_record(p, '{"status":"accepted"}'), knowledge_partner())
+							else p.ball_user_id = knowledge_partner()
+								and proposal_partner_can_route(p, knowledge_partner()) end)`,
+		)
+		.executeTakeFirst();
+	if (!p) return fail(404, "not_found");
+	if (
+		r.activity_id &&
+		(p.activity_kind !== "email" ||
+			!filingKinds.includes(p.kind) ||
+			p.activity_id !== r.activity_id.toLowerCase())
+	)
+		return fail(409, "version_conflict");
+	if (p.status !== "pending")
+		return fail(409, "already_decided", {
+			status: p.status,
+			decided_by: p.decided_by_user_id,
+		});
+	if (r.decision === "accept" && (await filedSinceShown(tx, p.id)))
+		return fail(409, "version_conflict");
+	if (p.kind === "workflow_step" && p.deal_id && p.todo_key) {
+		await tx
+			.selectFrom("deal")
+			.select("id")
+			.where("id", "=", p.deal_id)
+			.forUpdate()
+			.execute();
+		if ((await readWorkflowSuggestionStep(tx, p.deal_id))?.todo !== p.todo_key)
+			return fail(409, "version_conflict");
+	}
+
+	return { p, members };
+}
+
+async function writeDecision(
+	tx: Transaction<DB>,
+	r: DecisionRequest,
+	members: string[],
+	replaced: string[],
+	filing: boolean,
+	party: { role: "client" | "lead"; id: string } | null,
+) {
+	const accepts = r.decision === "accept";
+	if (filing) {
+		const settlement = r.activity_id ? "selected_only" : "on";
+		await sql`select set_config('engine.attention_holder_settlement', ${settlement}, true)`.execute(
+			tx,
+		);
+	}
+	return sql<{
+		id: string;
+		status: string;
+		decided_at: string;
+		filed_deal_id: string | null;
+		merged_step_id: string | null;
+	}>`update proposal
+   set status = case when id = any(${replaced}::uuid[]) then 'dismissed' else ${accepts ? "accepted" : "dismissed"} end,
+    filed_deal_id = ${accepts ? (r.deal_id ?? null) : null}::uuid,
+	${r.vendor_id ? sql`filed_vendor_id = ${r.vendor_id}::uuid,` : sql``}
+	${party ? sql`filed_party_id = ${party.id}::uuid, filed_party_role = ${party.role},` : sql``}
+    filing_reason = ${accepts ? (r.reason ?? null) : null},
+    dismiss_reason = case when id = any(${replaced}::uuid[]) then ${replacedStepReason}
+     else ${accepts ? null : (r.reason?.trim() ?? null)} end where id = any(${members}::uuid[])
+   returning id, status, decided_at::text, filed_deal_id, merged_step_id`.execute(
+		tx,
+	);
+}
+
+export async function dismissHomeProposal(
+	tx: Transaction<DB>,
+	proposal_id: string,
+	idempotency_key: string,
+	activity_id?: string,
+) {
+	const request: DecisionRequest = {
+		proposal_id,
+		idempotency_key,
+		decision: "dismiss",
+		reason: "Not needed",
+		...(activity_id && { activity_id }),
+	};
+	const { p, members } = await pendingDecision(tx, request, false);
+	const filing = filingKinds.includes(p.kind);
+	if (filing !== !!activity_id) return fail(409, "version_conflict");
+	const {
+		rows: [result],
+	} = await writeDecision(tx, request, members, [], filing, null);
+	if (!result) return fail(409, "version_conflict");
+	await recordSignal(tx, "drop_proposal", `drop_proposal/${p.id}`);
+	return result;
+}
+
 export const proposalDecisions = new Hono<NextSaveEnv>().post(
 	"/proposals/:id/decision",
 	(c) =>
@@ -782,85 +928,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				return parsed instanceof Refusal ? parsed : { ...parsed, proposal_id };
 			},
 			async (tx, r) => {
-				const clicked = await tx
-					.selectFrom("proposal")
-					.select("kind")
-					.where("id", "=", r.proposal_id)
-					.executeTakeFirst();
-				const members = await lockDecision(tx, r.proposal_id, {
-					exact: !!r.activity_id,
-					grouped:
-						!r.activity_id &&
-						!!clicked &&
-						groupedDecisionKinds.includes(clicked.kind),
-				});
-				if (!members.includes(r.proposal_id.toLowerCase()))
-					return fail(404, "not_found");
-				const p = await tx
-					.selectFrom("proposal as p")
-					.leftJoin("activity as a", "a.id", "p.activity_id")
-					.leftJoin("next_step as step", "step.id", "p.next_step_id")
-					.selectAll("p")
-					.select(ACTING_USER.as("actor"))
-					.select(copiedCallStep.as("copied_call_step"))
-					.select(
-						sql<boolean>`exists (select from party_role r where r.party_id = p.party_id and r.role = 'lead')`.as(
-							"lead_target",
-						),
-					)
-					.where("p.id", "=", r.proposal_id)
-					// A direct decision clears the mailbox stamp and records the owner as decider.
-					.where(sql<boolean>`(p.kind <> 'email_lead' or
-						coalesce(p.decided_by_user_id, p.changed_for_user_id) = ${ACTING_USER})`)
-					.where(sql<boolean>`(${filingScope("p")} is null or
-						${sourceInMailbox(sql.ref("p.activity_id"), ACTING_USER)})`)
-					.where(
-						sql<boolean>`(p.status = 'pending' or p.activity_kind is distinct from 'call'
-							or ${decidableCallProposal(ACTING_USER)}
-							or (p.kind = 'next_step' and p.owner_party_id = ${ACTING_USER})
-							or (p.kind = 'next_step_done' and step.owner_party_id = ${ACTING_USER}
-								and (p.status <> 'pending' or step.status = 'open')))`,
-					)
-					// A stale note or meeting hold can predate holder backfill.
-					.where(
-						sql<boolean>`(p.status <> 'pending' or case
-							when ${r.decision} = 'accept' and p.kind = 'next_step_done'
-								and p.activity_kind in ('note', 'meeting')
-								and step.status <> 'open' and step.owner_party_id = knowledge_partner()
-							then coalesce(p.ball_user_id, step.owner_party_id) = knowledge_partner()
-								and proposal_partner_can_route(jsonb_populate_record(p, '{"status":"accepted"}'), knowledge_partner())
-							else p.ball_user_id = knowledge_partner()
-								and proposal_partner_can_route(p, knowledge_partner()) end)`,
-					)
-					.executeTakeFirst();
-				if (!p) return fail(404, "not_found");
-				if (
-					r.activity_id &&
-					(p.activity_kind !== "email" ||
-						!filingKinds.includes(p.kind) ||
-						p.activity_id !== r.activity_id.toLowerCase())
-				)
-					return fail(409, "version_conflict");
-				if (p.status !== "pending")
-					return fail(409, "already_decided", {
-						status: p.status,
-						decided_by: p.decided_by_user_id,
-					});
-				if (r.decision === "accept" && (await filedSinceShown(tx, p.id)))
-					return fail(409, "version_conflict");
-				if (p.kind === "workflow_step" && p.deal_id && p.todo_key) {
-					await tx
-						.selectFrom("deal")
-						.select("id")
-						.where("id", "=", p.deal_id)
-						.forUpdate()
-						.execute();
-					if (
-						(await readWorkflowSuggestionStep(tx, p.deal_id))?.todo !==
-						p.todo_key
-					)
-						return fail(409, "version_conflict");
-				}
+				const { p, members } = await pendingDecision(tx, r, true);
 				const accepts = r.decision === "accept";
 				// A handoff clears the mailbox stamp; a typed task keeps its mailbox partner as owner.
 				const guidanceOwner = p.mail_event
@@ -1006,30 +1074,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					accepts && p.kind === "next_step"
 						? members.filter((id) => id !== p.id)
 						: [];
-				if (filing) {
-					const settlement = r.activity_id ? "selected_only" : "on";
-					await sql`select set_config('engine.attention_holder_settlement', ${settlement}, true)`.execute(
-						tx,
-					);
-				}
 				const updateDecision = () =>
-					sql<{
-						id: string;
-						status: string;
-						decided_at: string;
-						filed_deal_id: string | null;
-						merged_step_id: string | null;
-					}>`update proposal
-   set status = case when id = any(${replaced}::uuid[]) then 'dismissed' else ${accepts ? "accepted" : "dismissed"} end,
-    filed_deal_id = ${accepts ? (r.deal_id ?? null) : null}::uuid,
-	${r.vendor_id ? sql`filed_vendor_id = ${r.vendor_id}::uuid,` : sql``}
-	${party ? sql`filed_party_id = ${party.id}::uuid, filed_party_role = ${party.role},` : sql``}
-    filing_reason = ${accepts ? (r.reason ?? null) : null},
-    dismiss_reason = case when id = any(${replaced}::uuid[]) then ${replacedStepReason}
-     else ${accepts ? null : (r.reason?.trim() ?? null)} end where id = any(${members}::uuid[])
-   returning id, status, decided_at::text, filed_deal_id, merged_step_id`.execute(
-						tx,
-					);
+					writeDecision(tx, r, members, replaced, filing, party);
 				const { rows } =
 					accepts && opensStep(p.kind)
 						? await saveOpenStep(
