@@ -182,11 +182,13 @@ test("Home approves today's drafted outreach in one tap, then settles", {
   });
 
   await app.open("/");
+  await screen.getByRole("button", "Leads 5").click();
   const card = screen.getByRole("region", "Today’s outreach");
   await expect(card.getByRole("heading", "Today’s outreach 5 ready")).toBeVisible();
   expect(await browser.locator(".home-daily-outreach details, .home-daily-outreach input").count()).toBe(0);
-  await card.getByRole("button", /Avery Example/).click();
-  const pane = (await isPhone(browser)) ? screen.getByRole("dialog") : browser.locator(".home-focus");
+  const phone = await isPhone(browser);
+  if (phone) await card.getByRole("button", /Avery Example/).click();
+  const pane = phone ? screen.getByRole("dialog") : browser.locator(".home-focus");
   await expect(pane.getByText("Example City market 1").first()).toBeVisible();
   await pane.getByRole("button", "Skip this lead").click();
   await expect(card.getByRole("heading", "Today’s outreach 4 ready")).toBeVisible();
@@ -196,7 +198,7 @@ test("Home approves today's drafted outreach in one tap, then settles", {
     page: document.documentElement.scrollHeight - innerHeight,
   }));
   expect(fit.overflow, "Home never scrolls sideways").toBeLessThanOrEqual(0);
-  if (!(await isPhone(browser))) expect(fit.page, "Home still fits the screen").toBeLessThanOrEqual(1);
+  if (!phone) expect(fit.page, "Home still fits the screen").toBeLessThanOrEqual(1);
 
   const approve = pane.getByRole("button", "Approve all 4 & send");
   await expect(approve).toBeEnabled();
