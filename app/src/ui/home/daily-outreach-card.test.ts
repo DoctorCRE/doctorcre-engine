@@ -447,8 +447,9 @@ test("the partner edits the open draft, saves it, and approves the saved text un
   const home = await mount(({ method, path, body }) => {
     if (method === "GET") return { status: 200, body: current };
     if (path === `${api}/edit`) {
-      assert.deepEqual(body, {
+      assert.partialDeepStrictEqual(body, {
         enrollment_id: draft(1, "").enrollment_id,
+        preview_fingerprint: fingerprint,
         subject: "A suite near you",
         body: "Avery,\n\nA suite just opened.",
       });
@@ -537,11 +538,21 @@ test("saved wording shows and re-edits exactly as saved, and a subject-only edit
   await home.type(subjectField, "A suite near you");
   await home.click(save);
   assert.ok(home.pane().includes(`A suite near you${saved}`), home.pane());
-  assert.deepEqual(
+  assert.partialDeepStrictEqual(
     home.calls.filter(({ method }) => method === "POST").map(({ body }) => body),
     [
-      { enrollment_id: draft(1, "").enrollment_id, subject: "Example subject 1", body: saved },
-      { enrollment_id: draft(1, "").enrollment_id, subject: "A suite near you", body: saved },
+      {
+        enrollment_id: draft(1, "").enrollment_id,
+        preview_fingerprint: fingerprint,
+        subject: "Example subject 1",
+        body: saved,
+      },
+      {
+        enrollment_id: draft(1, "").enrollment_id,
+        preview_fingerprint: fingerprint,
+        subject: "A suite near you",
+        body: saved,
+      },
     ],
   );
   await home.unmount();
@@ -592,6 +603,10 @@ test("a failed save keeps the typed text in the editor and Approve stays locked"
   assert.equal(home.value(subjectField), "Kept subject");
   assert.equal(home.value(bodyField), "Kept note.");
   assert.equal(home.disabled(approve), true);
+  await home.click(save);
+  const [first, retry] = home.calls.filter(({ method }) => method === "POST").map(({ body }) => body);
+  assert.ok(first);
+  assert.deepEqual(retry, first, "a retry after a lost response reuses the save intent");
   await home.unmount();
 });
 

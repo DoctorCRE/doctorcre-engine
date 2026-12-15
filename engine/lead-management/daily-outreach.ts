@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { DraftRewriteTarget } from "../../shared/doc.ts";
 import {
 	type EmailCheckStatus,
 	LEAD_DAILY_OUTREACH_VERSION,
@@ -8,11 +9,14 @@ import {
 	type LeadVertical,
 	SEQUENCE_AUDIENCES,
 } from "../../shared/lead-management-wire.ts";
+import { Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { trimmed } from "../prospect-eligibility.ts";
+import { SaveRefusal } from "../save.ts";
 import {
 	approveCampaign,
 	candidateBlock,
+	dailyPreviewFingerprint,
 	eligibility,
 	hashedUuid,
 	loadProspects,
@@ -21,7 +25,6 @@ import {
 	type Prospect,
 	partitionProspects,
 	partnerName,
-	previewFingerprint,
 	prospectHolds,
 	recipientLocks,
 	reviewedTouches,
@@ -263,7 +266,7 @@ export async function readDailyOutreach(
 	return {
 		...empty,
 		state: "ready",
-		preview_fingerprint: previewFingerprint(
+		preview_fingerprint: dailyPreviewFingerprint(
 			batch,
 			control.allow_mx_only,
 			drafts.flatMap(({ touches }) => touches),
@@ -409,20 +412,96 @@ export async function skipDailyDraft(
 	return readDailyOutreach(tx, owner, at);
 }
 
-export const dailyEditSchema = z.strictObject({
+const legacyDailyEdit = z.strictObject({
 	enrollment_id: z.uuid(),
 	subject: storedText.refine((text) => !/[\r\n]/.test(text)),
 	body: storedText,
 });
 
-/** Saves the partner's Touch 1 wording over one of today's drafts; approval then sends it as typed. */
-export async function editDailyDraft(
+const fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
+export const dailyEditSchema = z.union([
+	legacyDailyEdit,
+	legacyDailyEdit.extend({
+		idempotency_key: z.uuid().toLowerCase(),
+		preview_fingerprint: fingerprint,
+	}),
+]);
+
+export async function dailyRewriteRestriction(
 	tx: Transaction<DB>,
 	owner: string,
-	{ enrollment_id, subject, body }: z.infer<typeof dailyEditSchema>,
-	at = new Date(),
+	{
+		enrollment_id,
+		preview_fingerprint,
+	}: Extract<DraftRewriteTarget, { kind: "daily" }>,
 ) {
 	await ownerLock(tx, owner);
+	const at = new Date();
+	const current = await readDailyOutreach(tx, owner, at);
+	const draft = current.drafts.find(
+		(draft) => draft.enrollment_id === enrollment_id,
+	);
+	if (!draft?.touches.some(({ step_order }) => step_order === 1))
+		return new Refusal(404, "not_found");
+	if (current.preview_fingerprint !== preview_fingerprint)
+		return new Refusal(409, "draft_changed");
+
+	const batch = dailyBatchId(owner, current.date);
+	const row = await tx
+		.selectFrom("lead_sequence_enrollment")
+		.innerJoin(
+			"lead_sequence",
+			"lead_sequence.id",
+			"lead_sequence_enrollment.sequence_id",
+		)
+		.select(["candidate_id", "recipient_email"])
+		.where("lead_sequence_enrollment.id", "=", enrollment_id)
+		.where("lead_sequence.active", "=", true)
+		.executeTakeFirst();
+	if (!row?.candidate_id) return new Refusal(409, "draft_changed");
+	const { candidate_id, recipient_email } = row;
+	await recipientLocks(tx, [recipient_email]);
+	const [prospects, checks, control] = await Promise.all([
+		loadProspects(tx, { candidate_ids: [candidate_id] }, true),
+		eligibility(tx, [recipient_email], batch),
+		outreachControl(tx, owner),
+	]);
+	const holds = await prospectHolds(tx, prospects, owner);
+	if (holds.get(candidate_id)?.owner_user_id === owner)
+		holds.delete(candidate_id);
+	const { eligible } = partitionProspects(
+		prospects,
+		checks,
+		control.allow_mx_only,
+		holds,
+		owner,
+	);
+	return eligible[0]?.recipient_email === recipient_email
+		? null
+		: new Refusal(409, "draft_changed");
+}
+
+export async function writeDailyDraft(
+	tx: Transaction<DB>,
+	owner: string,
+	input: z.infer<typeof dailyEditSchema>,
+) {
+	await ownerLock(tx, owner);
+	const at = new Date();
+	const { enrollment_id, subject, body } = input;
+	if ("preview_fingerprint" in input) {
+		const current = await readDailyOutreach(tx, owner, at);
+		if (current.preview_fingerprint !== input.preview_fingerprint)
+			throw new SaveRefusal(new Refusal(409, "batch_preview_changed"));
+		if (
+			!current.drafts.some(
+				(draft) =>
+					draft.enrollment_id === enrollment_id &&
+					draft.touches.some(({ step_order }) => step_order === 1),
+			)
+		)
+			throw new SaveRefusal(new Refusal(404, "not_found"));
+	}
 	const {
 		rows: [draft],
 	} = await sql`
@@ -431,17 +510,16 @@ export async function editDailyDraft(
 			and batch_id = ${dailyBatchId(owner, centralDate(at))}
 		for update
 	`.execute(tx);
-	if (!draft) throw new LeadManagementError(404, "not_found");
+	if (!draft) throw new SaveRefusal(new Refusal(404, "not_found"));
 	await sql`
 		insert into lead_outreach_draft_edit (enrollment_id, step_order, subject, body)
 		values (${enrollment_id}, 1, ${subject}, ${body})
 		on conflict (enrollment_id, step_order) do update set subject = excluded.subject, body = excluded.body
 	`.execute(tx);
-	return readDailyOutreach(tx, owner, at);
 }
 
 export const dailyApproveSchema = z.strictObject({
-	preview_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+	preview_fingerprint: fingerprint,
 });
 
 export function approveDailyOutreach(

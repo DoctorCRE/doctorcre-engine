@@ -9,7 +9,14 @@ import type {
 	LeadCampaignRosters,
 	LeadDailyOutreach,
 } from "../../shared/lead-management-wire.ts";
+import {
+	claimRewrite,
+	draftRewriteRoutes,
+	finishRewrite,
+} from "../doc-draft-rewrites.ts";
+import { nextTransaction } from "../next-connection.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
+import { stampNextSave } from "../next-save.ts";
 import { copyTest } from "../test-copy.ts";
 import { partnerApi } from "../worker.ts";
 import { balancedPicks } from "./daily-outreach.ts";
@@ -213,6 +220,7 @@ async function setup(t: TestContext) {
 		await next();
 	});
 	router.route("/", partnerApi);
+	router.route("/api/engine/doc", draftRewriteRoutes);
 	router.use("/jobs/*", jobStamp);
 	router.route("/jobs", leadManagementJobs);
 	const binding = { connectionString: database.connectionString };
@@ -249,7 +257,13 @@ async function setup(t: TestContext) {
 		leadDailyOutreachSchema.parse(await expectJson(await response));
 	const colleague = (path: string, body?: unknown) =>
 		send(api + path, { "Example-Partner": "example_colleague" }, body);
-	return { ...database, partner, colleague, job, daily };
+	const rewrite = (path: string, body?: unknown, slug = "example_partner") =>
+		send(
+			`/api/engine/doc/draft-rewrites${path}`,
+			{ "Example-Partner": slug },
+			body,
+		);
+	return { ...database, partner, colleague, job, daily, rewrite };
 }
 
 async function expectJson(response: Response, status = 200): Promise<unknown> {
@@ -259,6 +273,26 @@ async function expectJson(response: Response, status = 200): Promise<unknown> {
 
 const names = (batch: LeadDailyOutreach) =>
 	batch.drafts.map(({ name }) => name).sort();
+
+test("local outreach resolves only the signed-in partner's unique work CC", async (t) => {
+	const { partner, colleague, db } = await setup(t);
+	const route = "/outreach/partner-cc";
+	assert.deepEqual(await expectJson(await partner(route)), { cc: null });
+	await db.query(
+		`
+		insert into party_email (party_id, address, label, is_primary) values
+			($1, 'sender@example.test', 'work', true),
+			($2, 'partner+copy@example.test', 'work', true)
+	`,
+		[owner, other],
+	);
+	assert.deepEqual(await expectJson(await partner(route)), {
+		cc: "partner+copy@example.test",
+	});
+	assert.deepEqual(await expectJson(await colleague(route)), {
+		cc: "sender@example.test",
+	});
+});
 
 test("the daily batch drafts the likeliest prospects once, one campaign at a time, clear of every safety rail", async (t) => {
 	const { partner, daily, db } = await setup(t);
@@ -487,6 +521,224 @@ test("a partner's saved Touch 1 wording replaces the draft, changes the fingerpr
 	);
 	await expectJson(await editDraft({}), 404);
 });
+
+for (const scenario of [
+	"guarded edit",
+	"legacy middle edit",
+	"audit ID rollover",
+]) {
+	test(`restoring saved outreach wording needs a fresh approval (${scenario})`, async (t) => {
+		const { partner, daily, db } = await setup(t);
+		const route = "/outreach/daily-batch";
+		const ready = await daily(partner(`${route}/prepare`, {}));
+		const enrollment_id = ready.drafts[0]?.enrollment_id;
+		assert.ok(enrollment_id && ready.preview_fingerprint);
+		const wording = {
+			subject: "Example subject A",
+			body: "Example wording A.",
+		};
+		const intent = (preview_fingerprint: string | null) => ({
+			enrollment_id,
+			idempotency_key: crypto.randomUUID(),
+			preview_fingerprint,
+			...wording,
+		});
+		const edit = (body: unknown) => partner(`${route}/edit`, body);
+		const approve = (preview_fingerprint: string | null) =>
+			partner(`${route}/approve`, { preview_fingerprint });
+
+		await expectJson(
+			await edit({
+				enrollment_id,
+				...wording,
+				idempotency_key: crypto.randomUUID(),
+			}),
+			400,
+		);
+		await expectJson(
+			await edit({
+				enrollment_id,
+				...wording,
+				preview_fingerprint: ready.preview_fingerprint,
+			}),
+			400,
+		);
+		if (scenario === "audit ID rollover") {
+			await db.query(
+				"select setval(pg_get_serial_sequence('next.change', 'id'), 99999999, false)",
+			);
+		}
+		const first = await daily(edit(intent(ready.preview_fingerprint)));
+		const middle = await daily(
+			edit({
+				...(scenario === "legacy middle edit"
+					? { enrollment_id, ...wording }
+					: intent(first.preview_fingerprint)),
+				body: "Example wording B.",
+			}),
+		);
+		const restore = intent(middle.preview_fingerprint);
+		const last = await daily(edit(restore));
+		assert.deepEqual(
+			await expectJson(await approve(first.preview_fingerprint), 409),
+			{ error: "batch_preview_changed" },
+		);
+		assert.equal(
+			new Set([
+				first.preview_fingerprint,
+				middle.preview_fingerprint,
+				last.preview_fingerprint,
+			]).size,
+			3,
+		);
+		assert.deepEqual(last.drafts, first.drafts);
+		assert.deepEqual(await daily(edit(restore)), last);
+		assert.deepEqual(await daily(partner(route)), last);
+		assert.equal(
+			(
+				await db.query(
+					"select from change where table_name = 'lead_outreach_draft_edit' and record = jsonb_build_object('enrollment_id', $1::uuid, 'step_order', 1)",
+					[enrollment_id],
+				)
+			).rowCount,
+			3,
+		);
+		await expectJson(await edit({ ...restore, body: "Changed intent." }), 409);
+		const staleEdit = await edit(intent(first.preview_fingerprint));
+		assert.equal(staleEdit.status, 409);
+		assert.partialDeepStrictEqual(await staleEdit.json(), {
+			error: "batch_preview_changed",
+		});
+		assert.equal(
+			(
+				await db.query(
+					"select from lead_sequence_enrollment where owner_user_id = $1 and approved_at is not null",
+					[owner],
+				)
+			).rowCount,
+			0,
+		);
+		assert.equal(
+			(await db.query("select from lead_outreach_send")).rowCount,
+			0,
+		);
+
+		await expectJson(await approve(last.preview_fingerprint));
+		assert.deepEqual(
+			(
+				await db.query(
+					"select subject, body from lead_outreach_send where enrollment_id = $1 and step_order = 1",
+					[enrollment_id],
+				)
+			).rows,
+			[wording],
+		);
+		assert.equal((await daily(edit(restore))).state, "settled");
+	});
+}
+
+for (const transition of [
+	"restore wording",
+	"skip",
+	"hold",
+	"next Central day",
+] as const) {
+	test(`daily rewrites lose authorization after ${transition}`, async (t) => {
+		const { partner, daily, db, rewrite, connectionString } = await setup(t);
+		const route = "/outreach/daily-batch";
+		const ready = await daily(partner(`${route}/prepare`, {}));
+		const enrollment_id = ready.drafts[0]?.enrollment_id;
+		assert.ok(enrollment_id);
+		const wording = { subject: "Example subject", body: "Example wording." };
+		const save = (body: string) =>
+			daily(partner(`${route}/edit`, { enrollment_id, ...wording, body }));
+		const first = await save(wording.body);
+		const request = {
+			idempotency_key: crypto.randomUUID(),
+			target: {
+				kind: "daily",
+				enrollment_id,
+				preview_fingerprint: first.preview_fingerprint,
+			},
+			instruction: "Please shorten.",
+			...wording,
+		};
+		const path = `/${request.idempotency_key}`;
+		const onMac = <Result>(
+			run: Parameters<typeof nextTransaction<Result>>[2],
+		) =>
+			nextTransaction(connectionString, "save", async (tx) => {
+				await stampNextSave(tx, { user: "example_partner" });
+				return run(tx);
+			});
+		await expectJson(await rewrite("", request, "example_colleague"), 404);
+		await expectJson(await rewrite("", request), 202);
+		const answeredId = crypto.randomUUID();
+		await expectJson(
+			await rewrite("", { ...request, idempotency_key: answeredId }),
+			202,
+		);
+		const claim = (id: string) =>
+			onMac((tx) =>
+				claimRewrite(
+					tx,
+					id,
+					{ provider: "claude", model: null, effort: null },
+					connectionString,
+				),
+			);
+		const complete = (claim: string) =>
+			onMac((tx) =>
+				finishRewrite(
+					tx,
+					owner,
+					claim,
+					{ kind: "answered", result: wording },
+					connectionString,
+				),
+			);
+		const answered = await claim(answeredId);
+		assert.ok(answered);
+		assert.equal(await complete(answered.claim_id), 204);
+		assert.deepEqual(await expectJson(await rewrite(`/${answeredId}`)), {
+			state: "answered",
+			...wording,
+		});
+		const job = await claim(request.idempotency_key);
+		assert.ok(job);
+		switch (transition) {
+			case "restore wording":
+				await save("Different wording.");
+				await save(wording.body);
+				break;
+			case "skip":
+				await daily(partner(`${route}/skip`, { enrollment_id }));
+				break;
+			case "hold":
+				await db.query(
+					`
+					insert into party_email (party_id, address, label, is_primary)
+					select $1, recipient_email, 'work', false from lead_sequence_enrollment where id = $2
+				`,
+					[dnc, enrollment_id],
+				);
+				break;
+			case "next Central day":
+				t.mock.timers.setTime(tuesday + DAY);
+				break;
+		}
+		assert.equal(await complete(job.claim_id), 404);
+		const status =
+			transition === "skip" || transition === "next Central day" ? 404 : 409;
+		await expectJson(await rewrite(path), status);
+		await expectJson(await rewrite(`/${answeredId}`), status);
+		await expectJson(await rewrite("", request), status);
+		await expectJson(
+			await rewrite("", { ...request, idempotency_key: crypto.randomUUID() }),
+			status,
+		);
+	});
+}
 
 test("a paused partner, a weekend and the daily cap bound the daily batch", async (t) => {
 	const { partner, job, daily, db } = await setup(t);

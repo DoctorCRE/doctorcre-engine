@@ -232,6 +232,9 @@ async function openHome(
     route.fulfill({ json: home }),
   );
   await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
+  await page.route("**/api/engine/lead-management/outreach/partner-cc", (route) =>
+    route.fulfill({ json: { cc: "partner+copy@example.test" } }),
+  );
   await page.route(
     (url) => url.pathname === "/api/engine/doc/handled",
     (route) =>

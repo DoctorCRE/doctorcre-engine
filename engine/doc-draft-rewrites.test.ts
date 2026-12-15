@@ -199,11 +199,55 @@ test("the database rejects partial leases, incomplete answers and structured rec
 		`state='answered',result='{"subject":"Plan","body":"Hello","cc":[]}'`,
 		`result='{"subject":"Plan","body":"Hello"}'`,
 		`target='{"kind":"reply","version":1}'`,
+		`target=jsonb_build_object('kind','daily','enrollment_id',gen_random_uuid(),'preview_fingerprint','   ')`,
+		`target=jsonb_build_object('kind','local','editor_id',gen_random_uuid(),'version',1)`,
+		`target=jsonb_build_object('kind','doc_email','draft_id',gen_random_uuid(),'version',0)`,
 	]) {
 		await assert.rejects(db.query(`update doc_draft_rewrite set ${update}`), {
 			code: "23514",
 		});
 	}
+	await db.query(`update doc_draft_rewrite
+		set target = jsonb_build_object('kind','doc_email','draft_id',gen_random_uuid(),'version',1)`);
+});
+
+test("a local editor rewrites submitted text privately without changing business drafts", async () => {
+	const { target, ...text } = await input();
+	const body = {
+		...text,
+		target: { kind: "local", editor_id: target.draft_id },
+	};
+	const credential = await issue(owner);
+	assert.equal((await request(path, body)).status, 202);
+	assert.equal((await request(path, body)).status, 202);
+	const read = `${path}/${body.idempotency_key}`;
+	assert.equal((await docClientRequest("dell")(read)).status, 404);
+	const work = await claim(credential);
+	assert.equal(work.status, 200);
+	const claimed = await work.json<{ claim_id: string }>();
+	assert.partialDeepStrictEqual(claimed, {
+		kind,
+		subject: body.subject,
+		body: body.body,
+		instruction: body.instruction,
+	});
+	assert.equal(
+		(await complete(credential, { kind, claim_id: claimed.claim_id, outcome }))
+			.status,
+		204,
+	);
+	assert.deepEqual(await (await request(read)).json(), {
+		state: "answered",
+		...edited,
+	});
+	assert.deepEqual(
+		(
+			await db.query("select revision, status from reply_draft where id = $1", [
+				target.draft_id,
+			])
+		).rows,
+		[{ revision: 1, status: "pending" }],
+	);
 });
 
 test("only one ready, capable Mac gets current text, and the answer never edits or releases the draft", async () => {

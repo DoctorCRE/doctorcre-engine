@@ -21,8 +21,10 @@ import { Refusal, refuse } from "../answer.ts";
 import { failureKind } from "../failure.ts";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
+import { answerNextSave, type NextSaveEnv, userStamp } from "../next-door.ts";
 import { ACTING_USER, stampNextSave } from "../next-save.ts";
-import { SaveRefusal, type WriterEnv } from "../save.ts";
+import { readOtherPartnerEmail } from "../partner-email.ts";
+import { SaveRefusal } from "../save.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import {
 	approveCampaign,
@@ -33,6 +35,7 @@ import {
 	enrollmentSchema,
 	outreachControl,
 	outreachQueue,
+	ownerLock,
 	sequenceEditSchema,
 	sequences,
 	setOutreachControl,
@@ -42,10 +45,10 @@ import {
 	dailyApproveSchema,
 	dailyEditSchema,
 	dailySkipSchema,
-	editDailyDraft,
 	prepareDailyOutreach,
 	readDailyOutreach,
 	skipDailyDraft,
+	writeDailyDraft,
 } from "./daily-outreach.ts";
 import {
 	candidateQuery,
@@ -74,13 +77,13 @@ import {
 	walkInSchema,
 } from "./walkin.ts";
 
-type LeadContext = Context<WriterEnv>;
+type LeadContext = Context<NextSaveEnv>;
 type PartnerOperation<Result> = (
 	tx: Transaction<DB>,
 	owner: string,
 ) => Promise<Result>;
 
-export const leadManagement = new Hono<WriterEnv>();
+export const leadManagement = new Hono<NextSaveEnv>();
 
 leadManagement.use("/lead-management/*", async (c, next) => {
 	c.header("Cache-Control", "private, no-store");
@@ -114,6 +117,17 @@ async function read<Result>(
 	return result === null ? c.json({ error: "not_found" }, 404) : c.json(result);
 }
 
+async function actingPartner(tx: Transaction<DB>) {
+	const owner = await tx
+		.selectFrom("app_user")
+		.select("id")
+		.where("id", "=", ACTING_USER)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	if (!owner) throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
+	return owner.id;
+}
+
 async function write<Result>(
 	c: LeadContext,
 	run: PartnerOperation<Result>,
@@ -122,14 +136,7 @@ async function write<Result>(
 	if (!writer) return c.json({ error: "database_unavailable" }, 503);
 	const result = await nextTransaction(writer, "save", async (tx) => {
 		await stampNextSave(tx, { user: c.get("partner").slug });
-		const {
-			rows: [owner],
-		} = await sql<{ id: string }>`
-			select id from app_user where id = ${ACTING_USER} and is_account_partner
-		`.execute(tx);
-		if (!owner)
-			throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
-		return run(tx, owner.id);
+		return run(tx, await actingPartner(tx));
 	});
 	return c.json(result);
 }
@@ -406,6 +413,11 @@ leadManagement.post(
 leadManagement.get("/lead-management/outreach/queue", (c) =>
 	read(c, outreachQueue),
 );
+leadManagement.get("/lead-management/outreach/partner-cc", (c) =>
+	read(c, async (tx, owner) => ({
+		cc: await readOtherPartnerEmail(tx, owner),
+	})),
+);
 leadManagement.get("/lead-management/campaigns/rosters", async (c) => {
 	const page = rosterPageQuery.safeParse(c.req.query());
 	if (!page.success) return c.json({ error: "invalid_query" }, 400);
@@ -426,9 +438,35 @@ leadManagement.post(
 );
 leadManagement.post(
 	"/lead-management/outreach/daily-batch/edit",
-	withBody(dailyEditSchema, (tx, owner, input) =>
-		editDailyDraft(tx, owner, input),
-	),
+	userStamp,
+	async (c) => {
+		const { data } = dailyEditSchema.safeParse(
+			await c.req.json().catch(() => undefined),
+		);
+		if (!data) return c.json({ error: "invalid_body" }, 400);
+		if (!("idempotency_key" in data))
+			return write(c, async (tx, owner) => {
+				await writeDailyDraft(tx, owner, data);
+				return readDailyOutreach(tx, owner);
+			});
+		return answerNextSave(
+			c,
+			"daily-outreach-draft-edit",
+			() => data,
+			async (tx, input) => {
+				await writeDailyDraft(tx, await actingPartner(tx), input);
+				return { enrollment_id: input.enrollment_id };
+			},
+			200,
+			undefined,
+			{ partnerReceipt: true },
+			async (tx) => {
+				const owner = await actingPartner(tx);
+				await ownerLock(tx, owner);
+				return readDailyOutreach(tx, owner);
+			},
+		);
+	},
 );
 leadManagement.post(
 	"/lead-management/outreach/daily-batch/approve",

@@ -7,43 +7,44 @@ type Props = {
   liveVersion: string | undefined;
   text: DraftText;
   owner: object;
+  disabled?: boolean;
   apply: (next: DraftText) => void;
   undo?: (() => void) | undefined;
 };
 
-export function DraftSteering({ target, liveVersion, text, owner, apply, undo }: Props) {
+export function DraftSteering({ target, liveVersion, text, owner, disabled, apply, undo }: Props) {
   const [instruction, setInstruction] = useState("");
   const [status, setStatus] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const pending = useRef<{ owner: object; signature: string; key: string } | null>(null);
   const active = useRef<
-    (Pick<Props, "owner" | "text" | "target" | "liveVersion"> & { controller: AbortController }) | null
+    (Pick<Props, "owner" | "text" | "liveVersion"> & { controller: AbortController; targetKey: string }) | null
   >(null);
+  const targetKey = JSON.stringify(target);
   function cancel() {
     active.current?.controller.abort();
     active.current = null;
     setStatus("");
   }
-  // The card owns a partner-scoped edit store. Each keystroke replaces its edit object.
   useLayoutEffect(() => () => active.current?.controller.abort(), []);
   useLayoutEffect(() => {
     const request = active.current;
     if (
       request &&
-      (request.owner !== owner ||
+      (disabled ||
+        request.owner !== owner ||
         request.liveVersion !== liveVersion ||
         request.text !== text ||
-        request.target.draft_id !== target.draft_id ||
-        request.target.version !== target.version)
+        request.targetKey !== targetKey)
     )
       cancel();
   });
 
   async function rewrite() {
-    if (!instruction.trim()) return;
+    if (disabled || !instruction.trim()) return;
     cancel();
     const controller = new AbortController();
-    active.current = { controller, owner, text, target, liveVersion };
+    active.current = { controller, owner, text, targetKey, liveVersion };
     input.current?.focus();
     try {
       const intent = { target, subject: text.subject, body: text.body, instruction };
@@ -75,9 +76,11 @@ export function DraftSteering({ target, liveVersion, text, owner, apply, undo }:
         Ask Doc to rewrite
         <input
           ref={input}
+          className="v2-field"
           type="text"
           value={instruction}
           maxLength={500}
+          disabled={disabled}
           placeholder="Make it shorter"
           onChange={(event) => {
             cancel();
@@ -91,12 +94,19 @@ export function DraftSteering({ target, liveVersion, text, owner, apply, undo }:
           }}
         />
       </label>
-      <button type="button" disabled={!instruction.trim()} onClick={() => void rewrite()}>
+      <button
+        type="button"
+        className="v2-btn v2-btn--secondary"
+        disabled={disabled || !instruction.trim()}
+        onClick={() => void rewrite()}
+      >
         Rewrite
       </button>
       {undo && (
         <button
           type="button"
+          className="v2-btn v2-btn--quiet"
+          disabled={disabled}
           onClick={() => {
             cancel();
             undo();

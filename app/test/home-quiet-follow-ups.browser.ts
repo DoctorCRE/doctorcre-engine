@@ -155,6 +155,9 @@ async function openHome(browser: Awaited<ReturnType<typeof chromium.launch>>, wi
   await page.route("**/api/engine/weekly-reviews?week_of=2026-11-23", (route) =>
     route.fulfill({ json: { items: [] } }),
   );
+  await page.route("**/api/engine/lead-management/outreach/partner-cc", (route) =>
+    route.fulfill({ json: { cc: "partner+copy@example.test" } }),
+  );
   await page.route("**/api/engine/calendar/critical-dates", (route) =>
     route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
   );
@@ -231,7 +234,10 @@ test("a quiet lead's pane shows the last contact, Open record in its header, and
     bandBox.x + bandBox.width - (openBox.x + openBox.width) <= 24,
     "the only header control sits at the trailing edge",
   );
-  assert.equal(await pane.getByRole("textbox", { name: "Ask Doc" }).inputValue(), "Want me to check in with an email?");
+  assert.equal(
+    await pane.getByRole("textbox", { name: "Ask Doc", exact: true }).inputValue(),
+    "Want me to check in with an email?",
+  );
 });
 
 test("quiet leads and vendors join Today in the one feed, never Overdue, and still open", async (t) => {

@@ -475,7 +475,10 @@ const refusalMessages = new Map([
   ["batch_preview_changed", "This batch changed. Preview the batch again from selection."],
   ["invalid_csv", "This file could not be read. Choose a Florida licensure CSV or TSV file."],
 ]);
-const dailyBatchChanged = "Today’s outreach changed. Review the refreshed drafts and approve again.";
+const dailyBatchChanged = new Map([
+  ["/outreach/daily-batch/approve", "Today’s outreach changed. Review the refreshed drafts and approve again."],
+  ["/outreach/daily-batch/edit", "Today’s outreach changed. Reopen the draft to edit the latest version."],
+]);
 
 export function createLeadClient(request: SessionRequest = sessionRequest) {
   async function send(path: string, init: RequestInit) {
@@ -489,8 +492,8 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     if (path === "/imports/fl-doh" && response.status === 413) throw new Error(floridaFileTooLarge);
     if (response.status === 409 || (path === "/imports/fl-doh" && response.status === 400)) {
       const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
-      const daily = path.startsWith("/outreach/daily-batch") && refusal.data?.error === "batch_preview_changed";
-      const message = daily ? dailyBatchChanged : refusalMessages.get(refusal.data?.error ?? "");
+      const error = refusal.data?.error ?? "";
+      const message = (error === "batch_preview_changed" && dailyBatchChanged.get(path)) || refusalMessages.get(error);
       if (message) throw new Error(message);
     }
     if (response.status === 409) throw new Error("This record changed. Refresh and try again.");
@@ -543,6 +546,8 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       return campaignRosters.parse(await (await send(`/campaigns/rosters?${query}`, {})).json());
     },
     dailyOutreach: (signal: AbortSignal) => read("/outreach/daily-batch", dailyOutreach, signal),
+    outreachPartnerCc: (signal: AbortSignal) =>
+      read("/outreach/partner-cc", z.strictObject({ cc: z.email().nullable() }), signal),
     async prepareDailyOutreach() {
       return dailyOutreach.parse(await (await post("/outreach/daily-batch/prepare", {})).json());
     },
@@ -550,8 +555,14 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       const response = await post("/outreach/daily-batch/skip", { enrollment_id: enrollmentId });
       return dailyOutreach.parse(await response.json());
     },
-    async editDailyDraft(enrollmentId: string, subject: string, body: string) {
-      const response = await post("/outreach/daily-batch/edit", { enrollment_id: enrollmentId, subject, body });
+    async editDailyDraft(input: {
+      enrollment_id: string;
+      subject: string;
+      body: string;
+      idempotency_key: string;
+      preview_fingerprint: string;
+    }) {
+      const response = await post("/outreach/daily-batch/edit", input);
       return dailyOutreach.parse(await response.json());
     },
     async approveDailyOutreach(fingerprint: string) {
