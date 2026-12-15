@@ -1,5 +1,39 @@
 # Verify Doc's harness
 
+## Run Ask Doc from Chromium to Mac Link
+
+From a clean Engine checkout, use Node 26 from `.node-version`, npm, Git, Docker, and a host that supports Playwright Chromium. Run this command at the repository root.
+
+```sh
+node scripts/verify-doc-interactive.ts
+```
+
+The first run needs access to any missing npm packages, Chromium headless shell, and the `postgres:18` image. The command installs missing dependencies from the Engine and App lockfiles. It builds both Workers locally and runs Mac Link with the Claude CLI stub. All records and sessions are synthetic.
+
+To reuse a disposable local PostgreSQL 18 server, set `TEST_DATABASE_URL` to its loopback URL without query parameters. Use an administrator account that can create databases and roles. The verifier drops its database and leaves a supplied server running.
+
+The command prints an ignored `.scratch.*` directory. To choose an empty output directory and view the trace, run these commands.
+
+```sh
+out=$(mktemp -d "$PWD/.scratch.XXXXXX")
+node scripts/verify-doc-interactive.ts --out "$out"
+app/node_modules/.bin/playwright show-trace "$out/trace.zip"
+```
+
+- Check `desktop.png` (1440×900) and `phone.png` (390×844) for the reopened chat and saved revision link. The Playwright trace shows the edit and cancellation.
+- Check `transport.json` for the turn's WebSocket wake before its claim and the two accepted results. The trace contains only stages, statuses, and identifiers.
+- Match the Git head, request and turn IDs, saved Knowledge revision, and row counts in `readback.json`. Joe saves a shared draft. Dell must receive 404 for both reading Joe's private chat and confirming its turn.
+
+### Check the negative controls
+
+With the Engine dependencies installed and `TEST_DATABASE_URL` set as above, run the continuity suite against a fresh snapshot.
+
+```sh
+TEST_FILES='["engine/doc-link-continuity-e2e.test.ts"]' node scripts/database-check.ts --ci
+```
+
+The tests pass when the verifier rejects a missing authorization header at claim, a missing first result at prompt start, and a missing or late wake even when polling completes the turn.
+
 ## Existing check
 
 Extend the existing hermetic suites in `npm run check`. Use fake drivers, synthetic records, and the local database. Run the same scenarios through both driver paths. Score what the partner sees and what is saved, including exact IDs, facts, links and receipts. Before any business confirmation, verify zero business writes, including to the source review. Allow equivalent tool orders when the outcome and required checks agree. Keep live models and live service calls out of the check.

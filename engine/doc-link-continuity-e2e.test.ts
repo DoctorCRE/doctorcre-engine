@@ -12,7 +12,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { URL } from "node:url";
 import { z } from "zod";
-import { runDocLink } from "../scripts/doc-link.ts";
+import { postDocLink, runDocLink } from "../scripts/doc-link.ts";
+import {
+	observeLink,
+	verifyRevision,
+} from "../scripts/verify-doc-interactive.ts";
 import type { DocTurnClaim } from "./doc-queue.ts";
 import {
 	approveContinuityKnowledge,
@@ -629,4 +633,109 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 		answer: null,
 	});
 	assert.deepEqual(await nativeRows(conversation_id), [keptClaude]);
+});
+
+for (const [fault, failure] of [
+	["none", null],
+	["missing authorization", /authorization failed/],
+	["missing first result", /first result missing/],
+	["missing answer", /answer missing/],
+	["missing live wake", /live wake missing/],
+	["late wake", /live wake arrived after claim/],
+] as const) {
+	test(
+		failure
+			? `interactive Doc rejects ${fault}`
+			: "interactive Doc verifies the live claim and answer",
+		async () => {
+			const credential = await issue(owner);
+			const { turn, conversation_id } = await client()("/turns", 202, question);
+			const trace = observeLink(async (url, init) => {
+				const request = new Request(url, init);
+				if (fault === "missing authorization")
+					request.headers.delete("Authorization");
+				const path = new URL(request.url).pathname.replace(
+					"/api/engine/doc/link",
+					"",
+				);
+				return mac.fetch(new Request(`http://fixture.test${path}`, request), {
+					DATABASE_WRITER: { connectionString },
+				});
+			});
+			trace.notice({ type: "notice", topic: "doc_work", id: randomUUID() });
+			if (fault !== "missing live wake" && fault !== "late wake")
+				trace.notice({ type: "notice", topic: "doc_work", id: turn.id });
+			const send = (path: "claim" | "result", body?: object) =>
+				postDocLink(
+					{ engine: "https://fixture.test", credential, claude: "/fixture" },
+					path,
+					{
+						headers: {
+							"Doc-Link-Readiness": "ready",
+							"Content-Type": "application/json",
+						},
+						...(body && { body: JSON.stringify(body) }),
+					},
+					trace.fetch,
+				);
+			const claim = await send("claim");
+			if (fault === "missing authorization") {
+				assert.equal(claim?.status, 401);
+			} else {
+				assert.equal(claim?.status, 200);
+				const { claim_id } = await claim.json<DocTurnClaim>();
+				if (fault !== "missing first result")
+					assert.equal(
+						(await send("result", { kind: "started", claim_id }))?.status,
+						204,
+					);
+				if (fault !== "missing answer")
+					await send("result", { kind: "answered", claim_id, answer: refusal });
+				if (fault !== "missing first result" && fault !== "missing answer") {
+					const chat = await client()(chatPath(conversation_id), 200);
+					assert.equal(chat.turns[0]?.state, "answered");
+				}
+			}
+			if (fault === "late wake")
+				trace.notice({ type: "notice", topic: "doc_work", id: turn.id });
+			if (!failure) {
+				assert.equal(trace.verify(turn.id).transport, "websocket");
+				assert.ok(!JSON.stringify(trace.events).includes(credential));
+				assert.ok(!JSON.stringify(trace.events).includes(question.question));
+			} else assert.throws(() => trace.verify(turn.id), failure);
+		},
+	);
+}
+
+test("interactive Doc readback requires the confirmed revision and the partner's edit", () => {
+	const item_id = randomUUID();
+	const saved = {
+		item_id,
+		version: 1,
+		status: "draft",
+		kind: "knowledge_draft",
+		action: "save_draft",
+		href: `/knowledge?item=${item_id}&version=1`,
+	};
+	const revision = {
+		item_id,
+		version: 1,
+		status: "draft",
+		title: "Edited title",
+	};
+	verifyRevision(saved, saved, revision, "Edited title");
+	assert.throws(() =>
+		verifyRevision(saved, { ...saved, version: 2 }, revision, "Edited title"),
+	);
+	assert.throws(() =>
+		verifyRevision(
+			saved,
+			saved,
+			{ ...revision, item_id: randomUUID() },
+			"Edited title",
+		),
+	);
+	assert.throws(() =>
+		verifyRevision(saved, saved, revision, "Different title"),
+	);
 });
