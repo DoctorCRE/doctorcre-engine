@@ -58,7 +58,7 @@ const SEND_GRACE_SECONDS = 10;
 const denied = error => [401, 403].includes(error.status) || error.code === 'session_changed';
 
 
-export async function readEmailProposalPage(client, { deal, cursor = null, signal } = {}) {
+async function readEmailProposalPage(client, { deal, cursor = null, signal } = {}) {
   const result = await readWithDeadline(bounded => client.listEmailProposals({
     limit: 50, ...(deal ? { deal } : { include_non_deal: true }), ...(cursor ? { cursor } : {}),
   }, bounded), { signal, timeoutMs: 10_000 });
