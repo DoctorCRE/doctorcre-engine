@@ -29,7 +29,7 @@ export type Snapshot = {
 // Two of the app's 60-second refreshes.
 const VALID_FOR_MS = 120_000;
 const MAX_NODES = 5000;
-const MAX_EDGES = 20_000;
+export const MAX_EDGES = 20_000;
 const INTRODUCED = ["introduced", "intro", "intro_received", "intro_requested"];
 
 // Built as jsonb, as the old read was, so keys print in jsonb's order. A

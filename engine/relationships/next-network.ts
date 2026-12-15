@@ -1,8 +1,9 @@
 import { sql, type Transaction } from "kysely";
+import type { RelationshipEdge } from "../../shared/relationships.ts";
 import { heldParties } from "../contact-holds.ts";
 import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
-import type { Snapshot } from "./network.ts";
+import { MAX_EDGES, type Snapshot } from "./network.ts";
 import { relationshipOutcomes } from "./next-network-outcomes.ts";
 import { activeDates, warmEvidence } from "./next-network-paths.ts";
 
@@ -182,7 +183,25 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				where r.kind = 'referred' group by r.party_id
 			) t), '[]')))
 	`;
-	return (
-		await db.selectNoFrom(network.as("snapshot")).executeTakeFirstOrThrow()
-	).snapshot;
+	const { snapshot } = await db
+		.selectNoFrom(network.as("snapshot"))
+		.executeTakeFirstOrThrow();
+	if (snapshot.edges.length <= MAX_EDGES) return snapshot;
+
+	const { base = [], team = [] } = Object.groupBy(snapshot.edges, (edge) =>
+		edge.id.startsWith("team:") ? "team" : "base",
+	);
+	const clients = new Set(
+		base.filter((edge) => edge.kind === "client_deal").map((edge) => edge.from),
+	);
+	const involvesClient = (edge: RelationshipEdge) =>
+		Number(clients.has(edge.from) || clients.has(edge.to));
+	team.sort(
+		(a, b) =>
+			involvesClient(b) - involvesClient(a) ||
+			(b.when ?? "").localeCompare(a.when ?? "") ||
+			a.id.localeCompare(b.id),
+	);
+	const remaining = Math.max(0, MAX_EDGES - base.length);
+	return { ...snapshot, edges: base.concat(team.slice(0, remaining)) };
 }
