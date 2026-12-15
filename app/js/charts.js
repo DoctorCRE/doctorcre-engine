@@ -19,7 +19,7 @@ import { BIVARIATE_GRID } from "./ui-bivariate-palette.generated.js";
 //      no transition at all, not by shortening one.
 import {
   CHARTS_STATE_COPY, NEVER_REVIEWED, NO_FORECAST_SENTENCE, NO_VALUE_KEY,
-  ONE_READ_SENTENCE, OWNER_DISCLOSURE_SENTENCE, SNAPSHOT_SENTENCE,
+  ONE_READ_SENTENCE, SNAPSHOT_SENTENCE,
   accountRows, barShare, bucketRows, chartsAddress, chartsPhase,
   classifyBoardFailure, dealsDestination, dimensionById, filterDeals, marketAttentionMatrix, nextDateCoverage, ownerRows,
   parseChartsAddress, phaseRows, readChartsView, rowTotal, selectionLabel, touchCoverage,
@@ -241,7 +241,6 @@ function ownerCard(deals) {
       ),
       "\n    ",
     ),
-    "\n    ", el("p", { class: "caption" }, String(OWNER_DISCLOSURE_SENTENCE ?? "")),
     "\n  ",
   );
 }

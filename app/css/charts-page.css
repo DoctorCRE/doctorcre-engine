@@ -57,7 +57,6 @@
 /* A label breaks between words, never inside one; the bar column gives way first. */
 .charts-surface .chart-table tbody th { overflow-wrap: break-word; }
 .charts-surface .chart-bar-cell { width: 40%; }
-#chartAccounts .chart-table :is(th, td) { white-space: nowrap; }
 
 .chart-subhead { display: flex; align-items: baseline; gap: var(--space-2); margin: var(--space-3) 0 var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 .chart-parked { margin: 0; padding: 0; list-style: none; }
@@ -65,6 +64,10 @@
 .chart-parked li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 
 .market-attention { gap: var(--space-3); }
+.market-attention :is(.market-attention-grid li, .market-attention-pick) {
+  background: color-mix(in srgb, var(--surface-1), var(--biv-fill) 18%);
+  color: var(--fg);
+}
 .charts-surface .market-attention-pick { border-color: var(--charts-edge); }
 /* The chosen market carries a ring in the text colour, which holds 3:1 against the tile whatever its cell's fill. */
 .charts-surface .market-attention-pick[aria-pressed="true"] { border-color: var(--fg); box-shadow: 0 0 0 var(--hairline-width) var(--fg); }
@@ -128,6 +131,8 @@
   #chartWaiting { grid-area: wt; }
   #chartCoverage { grid-area: cv; }
   #chartAccounts { grid-area: ac; }
+  #chartAccounts .chart-scroll > table { width: 100%; }
+  #chartAccounts .chart-table :is(th, td) { padding-inline-end: var(--space-1); }
   #chartOwners { grid-area: ow; }
   .charts-fit { grid-area: fit; }
   /* With no charts to draw, the state takes the charts' rows and Historical client fit keeps its own across the width. */
@@ -213,6 +218,7 @@
   html:has(.charts-surface) { scroll-padding-block-start: var(--tabbar-height); }
   .charts-surface .chart-card { padding-block-end: var(--space-3); }
   .chart-head { position: static; }
+  #chartAccounts .chart-table :is(th, td) { white-space: nowrap; }
   .market-attention-markets { flex-basis: 100%; }
   .charts-fit > .historical-fit > details > summary { position: static; }
 }
