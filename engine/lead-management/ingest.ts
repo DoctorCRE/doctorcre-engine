@@ -116,11 +116,21 @@ const sourceAddress = (row: ReturnType<typeof sql.ref>) =>
 function refreshContactFields(primary: string, fallback: string) {
 	const current = sql.ref(primary);
 	const previous = sql.ref(fallback);
+	const contacts = ["website_url", "email", "phone"].map(
+		(key) =>
+			sql`(${sql.lit(key)}, ${candidateField(current, [key])}, ${candidateField(previous, [key])})`,
+	);
 	return sql`${current} || coalesce((
-		select jsonb_object_agg(key, ${previous} -> key)
-		from unnest(array['website_url', 'email', 'phone', 'email_source', 'email_found_on']) field(key)
-		where nullif(${trimmed(sql`${current} ->> key`)}, '') is null
-			and nullif(${trimmed(sql`${previous} ->> key`)}, '') is not null
+		select jsonb_object_agg(key, value) from (
+			select key, to_jsonb(saved) as value
+			from (values ${sql.join(contacts)}) contact(key, incoming, saved)
+			where incoming is null and saved is not null
+			union all
+			select key, ${previous} -> key
+			from unnest(array['email_source', 'email_found_on']) field(key)
+			where nullif(${trimmed(sql`${current} ->> key`)}, '') is null
+				and nullif(${trimmed(sql`${previous} ->> key`)}, '') is not null
+		) retained
 	), '{}'::jsonb)`;
 }
 

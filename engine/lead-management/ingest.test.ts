@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { sql } from "kysely";
 import {
 	LEAD_RADAR_INGEST_VERSION,
+	type LeadRadarIngest,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
 import { nextTransaction } from "../next-connection.ts";
@@ -364,7 +365,7 @@ test("same-source and cross-source refreshes retain discovered contact facts", a
 	const ingest = (
 		source_id: string,
 		source_key: string,
-		source_row: Record<string, string | null>,
+		source_row: LeadRadarIngest["items"][number]["source_row"],
 	) =>
 		nextTransaction(database.connectionString, "save", async (tx) => {
 			await sql`set local engine.job = 'lead_radar'`.execute(tx);
@@ -379,10 +380,11 @@ test("same-source and cross-source refreshes retain discovered contact facts", a
 				"a".repeat(64),
 			);
 		});
-	const read = async () =>
+	const read = async (key = "known-practice") =>
 		(
 			await database.db.query(
-				"select source_row from candidate where source_key = 'known-practice'",
+				"select source_row from candidate where source_key = $1",
+				[key],
 			)
 		).rows[0]?.source_row;
 	const npi = "1234567893";
@@ -412,6 +414,31 @@ test("same-source and cross-source refreshes retain discovered contact facts", a
 		phone: "850-555-0198",
 	});
 	assert.equal((await read()).phone, "850-555-0198");
+
+	await t.test(
+		"a same-source refresh retains the effective contacts from a migrated row",
+		async () => {
+			const key = "nested-practice";
+			await ingest("nppes-weekly", key, {
+				email: "\t ",
+				pool: { email: contact.email, phone: contact.phone, website_url: "" },
+				row: { email: "older@example.test", website_url: contact.website_url },
+			});
+			await ingest("nppes-weekly", key, { city: "Example City" });
+			assert.deepEqual(await read(key), {
+				city: "Example City",
+				email: contact.email,
+				phone: contact.phone,
+				website_url: contact.website_url,
+			});
+			await ingest("nppes-weekly", key, { row: { email: "new@example.test" } });
+			assert.deepEqual(await read(key), {
+				row: { email: "new@example.test" },
+				phone: contact.phone,
+				website_url: contact.website_url,
+			});
+		},
+	);
 });
 
 test("match-only evidence joins by NPI without replacing saved facts or inserting strangers", async (t) => {

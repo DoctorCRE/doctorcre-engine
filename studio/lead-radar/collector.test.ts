@@ -329,6 +329,34 @@ test("NPPES reads explicit practice websites without an endpoint member", () => 
 	);
 });
 
+test("NPPES rejects social and directory URLs in website endpoints", () => {
+	const file = selectWeeklyFile(index, NOW);
+	for (const host of [
+		"x.com",
+		"twitter.com",
+		"www.youtube.com",
+		"youtu.be",
+		"tiktok.com",
+		"instagram.com",
+		"www.doximity.com",
+		"vitals.com",
+		"sharecare.com",
+		"npidb.org",
+		"npiprofile.com",
+		"hipaaspace.com",
+	]) {
+		const items = readNppesZip(
+			zip({
+				"npidata_pfile_week.csv": nppesCsv,
+				"endpoint_pfile_week.csv": `NPI,Endpoint Type,Endpoint\n1000000001,OTHERS,https://${host}/example-practice`,
+			}),
+			file,
+		);
+		assert.equal(items[0]?.source_key, "npi:1000000001");
+		assert.equal(items[0]?.source_row.website_url, undefined, host);
+	}
+});
+
 test("CSV rows keep quoted commas, quotes and line breaks", () => {
 	assert.deepEqual(
 		[...csvRows('﻿a,"b, ""c""",d\r\n"line\nbreak",,\n')],
