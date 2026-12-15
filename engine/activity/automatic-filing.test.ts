@@ -1776,17 +1776,18 @@ test("represented people, practice senders and a site alone select one active de
 		assert.equal(status, 201);
 		assert.deepEqual(result.about, []);
 	}
-	for (const alias of [
-		"Meadowlark Property Center",
-		"Meadowlark Center.",
-		"Meadowlark Leasing",
+	for (const signature of [
+		"Alex Example\nMeadowlark Property Center\nexample@broker.test",
+		"Alex Example\nMeadowlark Center.\nexample@broker.test",
+		"Alex Example\nMeadowlark Leasing\nexample@broker.test",
+		"Jane Doe\nMeadowlark Center.\nManaging Director\njane@example.com",
 	]) {
 		await t.test(
-			`capture ignores ${alias} in an unsigned signature`,
+			`capture ignores unsigned signature ${signature.replaceAll("\n", " / ")}`,
 			async () => {
 				const message = mail(randomUUID(), randomUUID());
 				message.email.subject = "Update";
-				message.email.body = `See you then.\n\nAlex Example\n${alias}\nexample@broker.test`;
+				message.email.body = `See you then.\n\n${signature}`;
 				const result = await store(message);
 				assert.deepEqual(result.about, [{ party_id: contact }]);
 				assert.deepEqual(result.link, {

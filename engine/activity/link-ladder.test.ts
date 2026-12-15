@@ -590,6 +590,16 @@ test("a signature without a sign-off cannot supply a building or practice", () =
 	}
 });
 
+test("a job title between a building and an email address keeps the building in the signature", () => {
+	const choices = rankFilingChoices({
+		...franchise,
+		deals: [annex],
+		subject: "Update",
+		text: "Jane Doe\nMeadowlark Center.\nManaging Director\njane@example.com",
+	});
+	assert.deepEqual(choices, []);
+});
+
 test("a company name beside contact details is not a transaction cue", () => {
 	for (const name of [
 		"Mayfly Leasing",
@@ -619,17 +629,24 @@ test("a paragraph above a contact block still supplies deal evidence", () => {
 	);
 });
 
-test("a transaction sentence in the last paragraph can still name a building", () => {
-	const choices = rankFilingChoices({
-		...franchise,
-		deals: [annex],
-		subject: "Update",
-		text: "One more thing.\n\nPlease send the lease for Meadowlark.\nalex@broker.test",
-	});
-	assert.deepEqual(
-		choices.map((c) => c.id),
-		[annex.deal_id],
-	);
+test("a transaction in the last paragraph can still name a building", () => {
+	for (const text of [
+		"One more thing.\n\nPlease send the lease for Meadowlark.\nalex@broker.test",
+		"Can we tour Meadowlark Center Tuesday?\ncoordinator@calendar.example.test",
+		"Property:\nMeadowlark Center\nManaging Director\njane@example.com",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [annex],
+			subject: "Update",
+			text,
+		});
+		assert.deepEqual(
+			choices.map((c) => c.id),
+			[annex.deal_id],
+			text,
+		);
+	}
 });
 
 test("a wrapped transaction street still conflicts with the subject near contact details", () => {
