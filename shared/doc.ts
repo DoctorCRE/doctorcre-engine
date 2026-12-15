@@ -1,4 +1,3 @@
-import { z } from "zod";
 export type DocConversation = {
 	id: string;
 	title: string;
@@ -315,40 +314,3 @@ export type DraftRewriteStatus =
 	| { state: "queued" | "working" }
 	| ({ state: "answered" } & DraftText)
 	| { state: "failed" };
-
-const offerVersion = z.string().regex(/^[0-9a-f]{64}$/);
-const suggestionKey = z.uuid().toLowerCase();
-export const docSuggestionAction = z.discriminatedUnion("action", [
-	z.strictObject({
-		action: z.enum(["use", "dismiss"]),
-		offer_version: offerVersion,
-		idempotency_key: suggestionKey,
-	}),
-	z.strictObject({
-		action: z.literal("undo"),
-		applied_revision: suggestionKey,
-		idempotency_key: suggestionKey,
-	}),
-]);
-export const docSuggestion = z
-	.discriminatedUnion("state", [
-		z.strictObject({
-			lesson: z.literal("shorter_drafts"),
-			state: z.literal("offered"),
-			offer_version: offerVersion,
-			examples: z
-				.array(
-					z.strictObject({
-						kind: z.enum(["reply", "doc_email", "daily"]),
-						date: z.iso.date(),
-					}),
-				)
-				.length(3),
-		}),
-		z.strictObject({
-			lesson: z.literal("shorter_drafts"),
-			state: z.literal("applied"),
-			applied_revision: suggestionKey,
-		}),
-	])
-	.nullable();

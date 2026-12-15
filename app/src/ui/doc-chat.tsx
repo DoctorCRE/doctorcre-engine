@@ -21,6 +21,7 @@ import {
   type DocConversationDetail,
   type DocConversationList,
   type DocTurn,
+  type DraftText,
 } from "../../../shared/doc.ts";
 import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
@@ -2533,7 +2534,9 @@ type EmailField = z.infer<typeof emailField>;
 type EmailRevision = z.infer<typeof emailRevisionContext>;
 type EmailRevisionSelection = { context: EmailRevision; stale: boolean };
 type EmailInputs = Record<EmailField, string>;
-type EmailEdits = { version: number; values: Partial<EmailInputs>; rewrite_id: string | null };
+type EmailAttribution = { rewrite_id: string | null | undefined };
+type EmailText = DraftText & EmailAttribution;
+type EmailEdits = EmailAttribution & { version: number; values: Partial<EmailInputs> };
 const emailCommand = z.object({ idempotency_key: z.guid(), version: draftVersion });
 const pendingEmailAction = z.discriminatedUnion("kind", [
   z.object({
@@ -2550,7 +2553,7 @@ type PendingEmailAction = z.infer<typeof pendingEmailAction>;
 type EmailAction =
   | {
       kind: "edit";
-      body: z.infer<typeof emailCommand> & Partial<EmailValues> & { rewrite_id: string | null };
+      body: z.infer<typeof emailCommand> & Partial<EmailValues> & EmailAttribution;
       revise: boolean;
     }
   | PendingEmailAction;
@@ -2669,13 +2672,13 @@ function EmailDraftCard({
     return (
       approval && {
         version: approval.version,
-        rewrite_id: approval.rewrite_id ?? null,
+        rewrite_id: approval.rewrite_id,
         values: { recipients: approval.recipients.join(", "), subject: approval.subject, body: approval.body },
       }
     );
   });
   const [busy, setBusy] = useState(false);
-  const [previous, setPrevious] = useState<{ text: AttributedDraft; applied: AttributedDraft }>();
+  const [previous, setPrevious] = useState<{ text: EmailText; applied: EmailText }>();
   const request = useRef<AbortController>(null);
   const fieldId = useId();
   const card = updated && updated.version >= draft.version ? updated : draft;
@@ -2683,9 +2686,10 @@ function EmailDraftCard({
   const destination = emailDestination[card.target_kind] + card.target_id;
   const pending = card.copies.some(({ outcome, review_required_at }) => outcome === "pending" && !review_required_at);
   const inputs = { recipients: card.recipients.join(", "), subject: card.subject, body: card.body, ...edits?.values };
+  const rewrite_id = edits ? edits.rewrite_id : null;
   const text = useMemo(
-    () => ({ subject: inputs.subject, body: inputs.body, rewrite_id: edits?.rewrite_id ?? null }),
-    [inputs.subject, inputs.body, edits?.rewrite_id],
+    () => ({ subject: inputs.subject, body: inputs.body, rewrite_id }),
+    [inputs.subject, inputs.body, rewrite_id],
   );
   const undo =
     previous?.applied.subject === text.subject && previous.applied.body === text.body ? previous.text : undefined;
@@ -2751,7 +2755,7 @@ function EmailDraftCard({
     }
   }
 
-  function applyRewrite(next: AttributedDraft, restore?: AttributedDraft) {
+  function applyRewrite(next: EmailText, restore?: EmailText) {
     setPrevious(restore && { text: restore, applied: next });
     setEdits({
       version,
@@ -2858,7 +2862,14 @@ function EmailDraftCard({
         const current = await docFetch(path, docEmailDraft, { signal });
         setUpdated(current);
         setPrevious(undefined);
-        setEdits((previous) => previous && { ...previous, version: current.version, rewrite_id: null });
+        setEdits(
+          (previous) =>
+            previous && {
+              ...previous,
+              version: current.version,
+              rewrite_id: previous.rewrite_id === null ? null : undefined,
+            },
+        );
         setNotice({
           kind: "message",
           text:

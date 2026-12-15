@@ -1,12 +1,10 @@
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import {
-	type DocActionPreference,
-	type DocPreference,
-	type DocPreferences,
-	docSuggestion,
-	docSuggestionAction,
+import type {
+	DocActionPreference,
+	DocPreference,
+	DocPreferences,
 } from "../shared/doc.ts";
 import { Refusal, refuse } from "./answer.ts";
 import {
@@ -212,6 +210,43 @@ export async function writeDocPreference(
 		return saved?.preference_revision;
 	}
 }
+
+const offerVersion = z.string().regex(/^[0-9a-f]{64}$/);
+const suggestionKey = z.uuid().toLowerCase();
+const docSuggestionAction = z.discriminatedUnion("action", [
+	z.strictObject({
+		action: z.enum(["use", "dismiss"]),
+		offer_version: offerVersion,
+		idempotency_key: suggestionKey,
+	}),
+	z.strictObject({
+		action: z.literal("undo"),
+		applied_revision: suggestionKey,
+		idempotency_key: suggestionKey,
+	}),
+]);
+const docSuggestion = z
+	.discriminatedUnion("state", [
+		z.strictObject({
+			lesson: z.literal("shorter_drafts"),
+			state: z.literal("offered"),
+			offer_version: offerVersion,
+			examples: z
+				.array(
+					z.strictObject({
+						kind: z.enum(["reply", "doc_email", "daily"]),
+						date: z.iso.date(),
+					}),
+				)
+				.length(3),
+		}),
+		z.strictObject({
+			lesson: z.literal("shorter_drafts"),
+			state: z.literal("applied"),
+			applied_revision: suggestionKey,
+		}),
+	])
+	.nullable();
 
 async function readSuggestion(tx: Transaction<DB>) {
 	if (!(await preferenceStorage(tx))) return null;

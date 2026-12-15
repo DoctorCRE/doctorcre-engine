@@ -658,7 +658,8 @@ export function ReviewCard<Item extends ReviewItem>({
         subject,
         body,
         baseVersion: savedDraft.reference.source_version,
-        ...(item.engine_marks && { rewrite_id: editingDraft ? (draftEdits?.rewrite_id ?? null) : null }),
+        ...(item.engine_marks &&
+          (!staleEdit || staleEdit.rewrite_id === null) && { rewrite_id: draftEdits?.rewrite_id ?? null }),
       });
   }
   function beginDraftEdit(draft: Pick<DraftEdit, "subject" | "body">) {
