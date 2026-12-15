@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
+import { weeklyFixture as f, opportunityDatabase } from "./fixture.ts";
 import {
 	centralWeek,
 	evidenceTiming,
 	practiceEvidence,
 	rankPractices,
 } from "./timing.ts";
+import { readOpportunityReminders } from "./week.ts";
 
 test("uses the Central week and distinguishes a stated window from an unsupported exact day", () => {
 	assert.equal(centralWeek("2026-12-14T05:59:00Z"), "2026-12-07");
@@ -101,3 +104,17 @@ for (const [text, band] of [
 		assert.equal(evidenceTiming([fact], "2026-12-15").band, band);
 	});
 }
+
+test("a withdrawal ends early resurfacing without removing the practice signal", async (t) => {
+	const db = await opportunityDatabase(t);
+	const reminders = () =>
+		nextPartnerRead(db.connectionString, "avery", (tx) =>
+			readOpportunityReminders(tx, f.avery, f.at),
+		);
+	assert.ok((await reminders())[0]?.early);
+	await db.db.query(
+		"update territory_radar_item set stage = 'withdrawn' where id = $1",
+		[f.radar],
+	);
+	assert.deepEqual(await reminders(), []);
+});

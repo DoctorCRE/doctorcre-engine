@@ -48,7 +48,7 @@ Steps `TR-1`..`TR-22`. Every wire shape below lands once in `shared/territory-ra
 ### TR-5 `arcgis-rest` (FDEP ERP and FloridaGIO cadastral)
 
 - Queries use `f=json`, `returnGeometry=false`, `orderByFields=OBJECTID`, `outFields` from `params`, and a 60-second timeout.
-- Read metadata from the layer root even when the registry supplies a query URL. FDEP counts and pages the northwest district’s last 14 days of permits using a single date condition.
+- Read metadata from the layer root. Counts, pages and record links use one `/query` suffix, including for older registry URLs. FDEP counts and pages the northwest district’s last 14 days of permits using a single date condition.
 - The statewide parcel service times out on combined counts. Page each county separately for the current Central sale year. Compare use codes locally without leading zeros and stop at 1,000 matching sales. Keep the Florida Department of Revenue county mapping and omit owners.
 
 ### TR-6 `rss` (11 direct feeds and 12 Google News `site:` feeds)
@@ -108,10 +108,13 @@ No model is called in Wave 1 (decision D-6).
   1. Insert `territory_radar_run` with `run_key`, the request's SHA-256 and counts. A second post with the same `run_key` and hash answers the first receipt with `replayed: true`; with a different hash, `409 run_conflict`.
   2. Unknown or disabled `source_id` → `422 unknown_source`; unknown `market_id` → `422 unknown_market` (foreign keys, mapped).
   3. Recheck development evidence and positive relevance before deduplication. Upsert each qualifying item on `fingerprint`. `stageTransition({ stored, incoming })` decides: new → `{ stage, previous_stage: null, changed: false }`; same stage → unchanged; different → `previous_stage` = the stored stage, `stage_changed_at` = the run's `finished_at`. `detected_at` is kept from the first sighting; `last_run_id` moves.
-  4. Update each named source's `last_run_id`, `last_status`, `last_error_kind`, `items_last_run`, and `last_ok_at` when `ok`.
+  4. Link an active opening, expansion or move when the title names a local candidate, promoted practice or current company. Each candidate gets one `practice_location_added` signal per Radar item, dated to its first detection in Central time. Separate sites can appear on the same day. The disabled manual source identifies these signals without scheduling another collection.
+  5. Update each named source's `last_run_id`, `last_status`, `last_error_kind`, `items_last_run`, and `last_ok_at` when `ok`.
 - **Receipt** `200`: `{ schema_version: "territory-radar-receipt.v1", run_id, items_new, items_updated, stage_changes, replayed }`.
 - `GET /jobs/territory-radar/sources` (TR-1) and `GET /jobs/territory-radar/recent` (TR-12) live in the same module.
 - `GET /jobs/territory-radar/edition` and `POST /jobs/territory-radar/edition` serve the Weekly Edition (TR-20) from the same module.
+
+Opportunities checks the linked story again before it shows a practice change or brings a reminder forward. A withdrawal leaves the saved evidence intact. Only active, unrelated developments count toward the five nearby items.
 
 ### TR-15 Partner feed
 

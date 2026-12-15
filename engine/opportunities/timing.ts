@@ -3,6 +3,8 @@ import type {
 	OpportunityEvidence,
 	OpportunityPractice,
 } from "../../shared/opportunities.ts";
+import { activeRadar } from "../territory-radar/noise.ts";
+import { matchingPracticeNames } from "../territory-radar/practice-signals.ts";
 
 const isoDay = new Intl.DateTimeFormat("en-CA", {
 	timeZone: "America/Chicago",
@@ -121,20 +123,15 @@ export function rankPractices<T extends Rank>(practices: T[], today: string) {
 
 // A promoted, explicitly identified public source can be joined to its original Radar item.
 export const practiceRadar = (party: RawBuilder<unknown>) => sql`
-	select distinct on (r.fingerprint) r.id, r.fingerprint, r.title, r.summary,
-		r.source_url, r.source_name, r.detected_at, r.location_text,
-		greatest(r.detected_at, coalesce(r.stage_changed_at, r.detected_at), r.updated_at) as observed_at
+	select distinct on (c.promoted_party_id, i.fingerprint) c.promoted_party_id, i.id, i.fingerprint, i.title, i.summary,
+		i.source_url, i.source_name, i.detected_at, i.location_text,
+		greatest(i.detected_at, i.stage_changed_at, i.updated_at) as observed_at
 	from candidate c
 	join candidate_signal signal on signal.candidate_id = c.id
-	join territory_radar_item r on r.id::text = signal.payload->>'radar_item_id' and r.source_url = signal.source_url
+	join territory_radar_item i on i.id::text = signal.payload->>'radar_item_id' and i.source_url = signal.source_url
 	where c.promoted_party_id = ${party}
-		and signal.signal_kind = 'practice_location_added' and r.confidence <> 'rumor'
-		and exists (select from party subject where subject.id = ${party}
-			and (strpos(lower(r.title), lower(subject.name)) > 0
-				or exists (select from party_company pc join party company on company.id = pc.company_id
-					where pc.person_id = subject.id and pc.ended_on is null
-						and strpos(lower(r.title), lower(company.name)) > 0)))
-	order by r.fingerprint, r.detected_at, r.id
+		and signal.signal_kind = 'practice_location_added' and ${activeRadar} and exists (${matchingPracticeNames})
+	order by c.promoted_party_id, i.fingerprint, i.detected_at, i.id
 `;
 
 const directStatement =
