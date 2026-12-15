@@ -26,6 +26,7 @@ type Source = {
 	due_at: string;
 	delta: number;
 	label: string;
+	summary: string | null;
 	digest: string;
 	party: string | null;
 	recipient: string | null;
@@ -49,7 +50,9 @@ const nonMail = sql`
   from critical_date c where c.deal_id=d.id and c.status in ('open','proposed') and c.due_on<=d.today+7
   union all
   select 'stalled:'||d.id,last_day+14,
-   jsonb_build_object('kind','stalled','last_day',last_day,'event',event),event,at_time
+   jsonb_build_object('kind','stalled','last_day',last_day,'event',event,
+    'seen_change_id',(select coalesce(max(ch.id),0) from change ch
+      where ch.table_name='deal' and ch.record=jsonb_build_object('id',d.id))),event,at_time
   from (
    select (at_time at time zone 'America/Chicago')::date last_day,event,at_time from (
     select d.created_at at_time,'Deal created' event
@@ -99,6 +102,9 @@ export async function nudgeSources(
   where q.broker
  )
  select s.deal_id,s.name,s.target,s.source,s.label,s.due_on::text,
+  case when s.source->>'kind'='stalled' then
+   s.label||' on '||to_char((s.source->>'last_day')::date,'Mon FMDD, YYYY')||
+   ' · '||(d.today-(s.source->>'last_day')::date)||' days quiet' end summary,
   (s.due_on::timestamp at time zone 'America/Chicago')::text due_at,s.due_on-d.today delta,
   s.party,s.recipient,s.conversation,c.doc_only,c.disposition,
  exists(select from document f where f.deal_id=s.deal_id and f.created_at>s.last_event) newer_file,
@@ -230,10 +236,17 @@ function decision(s: Source, binding: Binding | undefined): NudgeDecision {
 		target: s.target,
 		source: s.source,
 		deal_id: s.deal_id,
+		deal_name: s.name,
 		digest: s.digest,
 		due_on: s.due_on,
 		reason: nudgeReason(s),
-		evidence: [{ label: s.name + " · " + s.label, href }],
+		...(s.summary && { summary: s.summary }),
+		evidence: s.summary
+			? [
+					{ label: s.name, href },
+					{ label: s.summary, href },
+				]
+			: [{ label: s.name + " · " + s.label, href }],
 		effects: [],
 		questions: [],
 		covered: [],

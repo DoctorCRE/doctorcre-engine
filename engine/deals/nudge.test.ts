@@ -87,6 +87,16 @@ test("Central midnight starts day 14 and the inclusive seven-day window, keeping
 	const stalled = (await f.read()).decisions[0];
 	assert.equal(stalled?.target, `stalled:${f.deal}`);
 	assert.equal(stalled.due_on, "2026-12-15");
+	assert.equal(stalled.deal_name, "Sample");
+	assert.equal(stalled.summary, "Deal created on Dec 1, 2026 · 14 days quiet");
+	assert.deepEqual(
+		stalled.evidence.map((entry) => entry.label),
+		[stalled.deal_name, stalled.summary],
+	);
+	assert.equal(
+		(await f.read("2026-12-22T06:00:00Z")).decisions[0]?.summary,
+		"Deal created on Dec 1, 2026 · 21 days quiet",
+	);
 	const late = await f.date("2026-12-13"),
 		today = await f.date("2026-12-15"),
 		verify = await f.date("2026-12-22", false);

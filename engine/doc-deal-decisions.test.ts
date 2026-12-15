@@ -179,6 +179,7 @@ async function inbound(f: Rig, includeFile = false) {
 	assert.equal(cards.length, 1);
 	const [card] = cards;
 	assert.ok(card?.kind === "inbound");
+	assert.equal(card.deal_name, "Example A");
 	assert.partialDeepStrictEqual(card.comparisons, [
 		{
 			previous: "30",
@@ -568,6 +569,37 @@ type Watches = {
 	}[];
 	choices: Choice[];
 };
+
+test("a stalled decision names the deal and carries the version needed to park it", async (t) => {
+	const f = await fixture(t);
+	await f.db.query(
+		"insert into deal(name,owner_user_id,created_at) values ('Example C',$1,'2020-01-02T01:00Z')",
+		[owner],
+	);
+	const [card] = (await f.read()).decisions;
+	assert.ok(card?.kind === "nudge" && card.source.kind === "stalled");
+	assert.equal(card.deal_name, "Example C");
+	assert.match(
+		card.summary ?? "",
+		/^Deal created on Jan 1, 2020 · \d+ days quiet$/,
+	);
+	const detail = await f.request(
+		partner,
+		`deals/${card.deal_id}`,
+		{},
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.partialDeepStrictEqual(await detail.json(), {
+		deal_id: card.deal_id,
+		operating_state: "active",
+		seen: card.source.seen_change_id,
+	});
+	await f.post(partner, `deals/${card.deal_id}/changes`, {
+		seen_change_id: card.source.seen_change_id,
+		fields: { parking_reason: "client_paused", parking_note: null },
+	});
+	assert.deepEqual((await f.read()).decisions, []);
+});
 
 test("only the decision view supplies the broker thread basis for keyed controls", async (t) => {
 	const f = await fixture(t);
