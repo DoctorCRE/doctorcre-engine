@@ -10,6 +10,8 @@ test("QA-034 National Accounts detail preserves an unassigned market agent", {
   await app.open("/deals?view=national");
   await expect(browser.locator('[data-account="demo-account-001"]')).toBeVisible();
   await browser.locator('[data-account="demo-account-001"]').tap();
+  await expect(browser.locator("#accountGrid")).toBeHidden();
+  expect(await browser.evaluate(() => document.body.textContent.includes("Next overdue action"))).toBe(false);
   const assign = browser.locator('#accountKanban [data-market-agent="d05"]');
   await expect(assign).toHaveText("Assign agent…");
   await assign.tap();

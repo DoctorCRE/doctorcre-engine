@@ -9,7 +9,7 @@ import { dealStepVersion, nationalMarketLabel, partnerDealStep } from './local-d
 import { businessDay } from './business-date.js';
 import { daysBetween, toDay } from './calendar-model.js';
 import { formatCalendarDate } from './visual-system.js';
-import { automaticPhaseReceipt, dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './deal-items.js';
+import { dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './deal-items.js';
 import { dealTypeLabel, fetchRead } from './live-client.js';
 import { attentionReason, requireReviewReceipt } from './deal-review-model.js';
 import { showToast } from './toast.js';
@@ -284,7 +284,7 @@ function userIsEditing() {
 
 function renderPreservingFocus(paint = render) {
   const active = document.activeElement;
-  const root = active?.closest('#accountGrid, #accountKanban, #stats, #emptyState, #closedDealsList');
+  const root = active?.closest('#accountGrid, #accountKanban, #emptyState, #closedDealsList');
   const attribute = ['data-account', 'data-add-account', 'data-open-deal', 'data-clear-search'].find(key => active?.hasAttribute(key));
   const selector = root && attribute ? `#${root.id} [${attribute}="${CSS.escape(active.getAttribute(attribute))}"]` : null;
   paint();
@@ -293,14 +293,12 @@ function renderPreservingFocus(paint = render) {
 
 function workspaceDeals() {
   let deals = [...state.deals.values()];
+  if (state.accountId) deals = deals.filter((deal) => deal.account_client_id === state.accountId);
+  else if (!state.query) return [];
   if (state.query) {
     const query = state.query.toLowerCase();
     deals = deals.filter((deal) => [deal.name,deal.client_name,deal.account_name,deal.market,
       deal.market_agent,deal.next_step,deal.segment].some((value) => String(value || '').toLowerCase().includes(query)));
-  } else if (state.accountId) {
-    deals = deals.filter((deal) => deal.account_client_id === state.accountId);
-  } else {
-    deals = [];
   }
   if (state.filter === 'parked') deals = deals.filter((deal) => deal.operating_state === 'parked');
   else deals = deals.filter((deal) => (deal.operating_state || 'active') === 'active');
@@ -322,24 +320,27 @@ function renderChrome() {
   $('#dealFilter').value = state.filter;
   const selected = account();
   const isAccountHome = !state.accountId && !state.query;
+  const open = accountView() === 'open';
   $('#accountBack').hidden = !state.accountId;
-  $('#workspaceTitle').textContent = state.query ? 'Search results' : selected?.account_name || 'National Accounts';
+  $('#workspaceTitle').textContent = selected?.account_name || (state.query ? 'Search results' : 'National Accounts');
   $('#workspaceTitle').classList.toggle('repeats-page', isAccountHome);
   $('#stickyAddButton').hidden = !selected;
-  $('#ownerButton').hidden = !selected || Boolean(state.query);
+  $('#ownerButton').hidden = !selected;
   $('#ownerButton').textContent = selected ? `Owned by ${actorName(selected.account_owner)}` : '';
   renderAgendaView();
-  $('#accountGrid').hidden = Boolean(state.query);
-  const showAccountViews = state.boardFromEngine && selected && !state.query;
-  $('#accountDealViews').hidden = !showAccountViews;
-  const closed = Boolean(showAccountViews && state.accountView === 'closed');
-  $$('#accountDealViews button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accountView === state.accountView)));
-  $('#closedDealsView').hidden = !closed;
-  // The filter and search narrow open deals; account cards and closed deals do not use them.
-  $('#dealFilter').hidden = isAccountHome || closed;
-  $('#search').closest('.search-wrap').hidden = closed;
+  $('#accountGrid').hidden = !isAccountHome;
+  $('#accountDealViews').hidden = !(state.boardFromEngine && selected);
+  $$('#accountDealViews button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accountView === accountView())));
+  $('#dealFilter').hidden = isAccountHome || !open;
+  $('#search').closest('.search-wrap').hidden = !open;
   $('#boardSection').hidden = isAccountHome;
-  $('#boardSection').classList.toggle('show-closed-deals', closed);
+}
+
+const accountView = () => state.accountId && state.boardFromEngine ? state.accountView : 'open';
+
+function linkedAccountView(params) {
+  const view = params.get('account_view');
+  return view === 'closed' || view === 'locations' ? view : 'open';
 }
 
 function openNationalAccount(id, view = 'open') {
@@ -362,21 +363,28 @@ function setAccountDealView(view) {
   url.searchParams.set('view', 'national');
   if (state.accountId) url.searchParams.set('account', state.accountId);
   else url.searchParams.delete('account');
-  if (view === 'closed') url.searchParams.set('account_view', 'closed');
+  if (view !== 'open') url.searchParams.set('account_view', view);
   else url.searchParams.delete('account_view');
   history.replaceState(history.state, '', url);
 }
 
-function renderNationalClosedDeals() {
-  const rows = (state.closedDeals || []).filter(deal => deal.account_client_id === state.accountId);
-  renderEndedDealList($('#closedDealsView'), { rows, dealTypeLabel, canUndo: state.nextDealSaves, feedback: automaticPhase.feedback, unavailable: state.closedDeals === null });
+const accountClosedDeals = () => state.closedDeals?.filter(deal => deal.account_client_id === state.accountId);
+
+function renderAccountDealCounts() {
+  if ($('#accountDealViews').hidden) return;
+  const openCount = [...state.deals.values()].filter(deal =>
+    deal.account_client_id === state.accountId && (deal.operating_state || 'active') === 'active').length;
+  $('[data-account-view="open"] small').textContent = openCount;
+  $('[data-account-view="closed"] small').textContent = accountClosedDeals()?.length ?? '';
 }
 
-function accountPriority(deals) {
-  const ordered = [...deals].sort((a, b) => (a.next_date || '9999-12-31').localeCompare(b.next_date || '9999-12-31')
-    || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  const overdue = ordered.filter((deal) => (daysFromNow(deal.next_date, engineToday()) ?? 0) < 0);
-  return { overdue, next: ordered[0] };
+function renderNationalClosedDeals() {
+  renderEndedDealList($('#closedDealsView'), { rows: accountClosedDeals() ?? [], dealTypeLabel, canUndo: state.nextDealSaves, feedback: automaticPhase.feedback, unavailable: state.closedDeals === null });
+}
+
+function nextAccountDeal(deals) {
+  return deals.sort((a, b) => (a.next_date || '9999-12-31').localeCompare(b.next_date || '9999-12-31')
+    || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))[0];
 }
 
 function accountPulse(item, count, overdue) {
@@ -492,14 +500,14 @@ function renderAccounts() {
     accountCards(
       state.accounts.map((item) => ({
         ...item,
-        next_action: accountPriority(
+        next_action: nextAccountDeal(
           [...state.deals.values()].filter(
             (deal) =>
               deal.account_client_id === item.account_client_id &&
               (deal.operating_state || "active") === "active" &&
               !deal.invoiced_on,
           ),
-        ).next,
+        ),
       })),
       { relative, actorName, dateLabel: (value) => dateLabel(value, engineToday()), engine: state.nextDealSaves },
     ),
@@ -640,11 +648,9 @@ async function settleAccountRollup(handle) {
   return rollupWanted && mountNationalAccountRollup($('#accountRollup'), rollupWanted);
 }
 
-const accountDetailShown = () => Boolean(state.accountId) && !state.query && $('#closedDealsView').hidden;
-
 // The open account's locations, deal owners, territory flags and brand update come from the engine.
 function syncAccountRollup() {
-  const accountId = accountDetailShown() && state.boardFromEngine ? state.accountId : null;
+  const accountId = accountView() === 'locations' ? state.accountId : null;
   const host = $('#accountRollup');
   host.hidden = !accountId;
   rollupWanted = accountId && {
@@ -658,26 +664,32 @@ function renderBoardOnly() {
   // Before the board's own visibility is considered: an unconfirmed change
   // belongs to the page, not to whichever workspace or filter is showing.
   renderPendingWrites();
-  const closed = !$('#closedDealsView').hidden;
-  const accountDetail = accountDetailShown();
-  $('#accountKanban').hidden = !accountDetail;
+  const view = accountView();
+  const accountBoard = Boolean(state.accountId && view === 'open' && !state.query);
+  const showTable = view === 'open' && !accountBoard;
+  $('#accountKanban').hidden = !accountBoard;
+  $('#closedDealsView').hidden = view !== 'closed';
   syncAccountRollup();
-  $('#tableFrame').hidden = accountDetail || closed;
-  $('.sticky-table-header').hidden = accountDetail || closed;
-  if (closed) { renderNationalClosedDeals(); return; }
-  if ($('#boardSection').hidden) return;
+  renderAccountDealCounts();
+  $('#tableFrame').hidden = !showTable;
+  $('.sticky-table-header').hidden = !showTable;
+  $('#stats').hidden = !showTable;
+  $('#focusStrip').hidden = !showTable;
+  if (view === 'closed') renderNationalClosedDeals();
+  if (view !== 'open' || $('#boardSection').hidden) return;
+
   const deals = workspaceDeals();
   setDocFilters({ workspace:'national_account', account:state.accountId, filter:state.filter, query:state.query });
   if (state.boardSync?.status().board_health === 'ok' && !state.boardSync.status().board_read_in_flight) publishDocRead('getBoard', { deals }, []);
-  renderStats(deals, accountDetail && state.filter !== 'parked');
+  if (accountBoard) { renderAccountKanban(deals); return; }
+  $('#stats').hidden = !deals.length;
+  renderStats(deals);
   renderFocus(deals);
-  $('#stats').hidden = Boolean(state.query && !deals.length);
-  if (accountDetail) { renderAccountKanban(deals); return; }
   const rows = $('#rows');
   const undoDeal = document.activeElement?.dataset?.undoPhase;
   boardRows ||= mountDealRoomBoard(rows);
   boardRows.render({
-    rows: deals.map(deal => boardRow(deal, accountDetail)),
+    rows: deals.map(boardRow),
     phases: PHASES.map(value => ({ value, label: phaseLabel(value) })),
     nationalAccountRows: false,
   });
@@ -705,37 +717,8 @@ function renderBoardOnly() {
   );
 }
 
-function accountStats(deals) {
-  const { overdue, next } = accountPriority(deals);
-  if (!next) return [];
-  const closing = deals.filter((deal) => deal.phase === "Closing").length;
-  const late = el("span", { class: overdue.length ? "is-alert" : null },
-    `${overdue.length} ${state.nextDealSaves ? "late" : "overdue dates"}`,
-  );
-  const counts = state.nextDealSaves
-    ? [`${deals.length} open deals · `, late, ` · ${closing} closing`]
-    : [`${deals.length} active work · `, late, ` · ${closing} at closing`];
-  return [
-    "\n      ", el("span", { class: overdue.length ? "next-action-label is-alert" : "next-action-label" },
-      overdue.length ? "Next overdue action" : "Next step",
-    ),
-    "\n      ", el("button", { type: "button", class: "next-account-action", "data-open-deal": next.id },
-      "\n        ", el("strong", null, next.next_step || "Set the next step"),
-      "\n        ", el("span", null, next.name, " · ", dateLabel(next.next_date, engineToday())),
-      "\n        ", el("span", { class: "next-action-open" }, "Open deal →"),
-      "\n      ",
-    ),
-    "\n      ", el("p", { class: "account-urgency" }, counts),
-  ];
-}
-
-function renderStats(deals, accountDetail) {
+function renderStats(deals) {
   const stats = $("#stats");
-  stats.classList.toggle("account-priority", accountDetail);
-  if (accountDetail) {
-    stats.replaceChildren(...accountStats(deals));
-    return;
-  }
   const stat = (label, count, risk = false) => [
     state.filter === "parked" ? "\n      " : "\n    ",
     el("div", { class: risk ? "stat risk" : "stat" }, el("strong", null, count), el("span", null, label)),
@@ -765,7 +748,7 @@ function renderStats(deals, accountDetail) {
 }
 
 function renderFocus(deals) {
-  if (state.filter === "parked" || (state.accountId && !state.query)) {
+  if (state.filter === "parked") {
     $("#focusStrip").replaceChildren();
     return;
   }
@@ -788,7 +771,7 @@ function renderFocus(deals) {
 }
 
 
-function boardRow(deal, accountDetail) {
+function boardRow(deal) {
   const days = daysFromNow(deal.next_date, engineToday());
   const parked = deal.operating_state === 'parked';
   const presence = state.presence.filter(lease => lease.deal_id === deal.id && lease.actor !== state.selfActor && new Date(lease.expires_at) > new Date());
@@ -802,11 +785,10 @@ function boardRow(deal, accountDetail) {
       attention: attention ? 'Needs attention' : null,
       market,
       type: deal.type,
-      account: state.query ? deal.account_name : null,
+      account: state.accountId ? null : deal.account_name,
       parking: parked ? parkingReasonLabel(deal.parking_reason) : null,
       presence: presence[0] ? `${actorName(presence[0].actor)} is editing` : null,
     }).filter(([, value]) => value),
-    phaseMove: accountDetail && state.boardFromEngine ? automaticPhaseReceipt(deal, automaticPhase.feedback(deal.id), { showEngineMoves: state.boardFromEngine, canUndo: state.nextDealSaves }) : null,
     title: presence.length ? `${actorName(presence.at(-1).actor)} is editing ${presence.at(-1).field}` : '',
     due: dateLabel(deal.next_date, engineToday()), dueClass: days !== null && days < 0 ? 'over' : days !== null && days <= 3 ? 'soon' : '',
     retries: unresolvedFieldWrites(state.fieldWrites, deal.id).map(entry => ({ cell: entry.cell, label: fieldLabel(entry.field) })),
@@ -2145,7 +2127,7 @@ function wireEvents() {
     const accountButton = event.target.closest('[data-account]');
     if (accountButton) {
       openNationalAccount(accountButton.dataset.account);
-      $('[data-account][aria-pressed="true"]')?.focus({ preventScroll: true });
+      $('#workspaceTitle').focus({ preventScroll: true });
       return;
     }
     const accountView = event.target.closest('[data-account-view]');
@@ -2254,7 +2236,7 @@ async function boot() {
   window.addEventListener('popstate', () => {
     const current = new URLSearchParams(location.search);
     const id = linkedNationalAccount(current);
-    if (id) { openNationalAccount(id, current.get('account_view') === 'closed' ? 'closed' : 'open'); return; }
+    if (id) { openNationalAccount(id, linkedAccountView(current)); return; }
     state.accountId = null;
     render();
   });
@@ -2289,7 +2271,7 @@ async function boot() {
   touch.addEventListener('change', placeStatus);
   await loadHome();
   const linkedAccount = linkedNationalAccount(params);
-  if (linkedAccount) openNationalAccount(linkedAccount, params.get('account_view') === 'closed' ? 'closed' : 'open');
+  if (linkedAccount) openNationalAccount(linkedAccount, linkedAccountView(params));
   const linkedDeal = params.get('deal');
   // A tick that arrives while the last poll is still open is dropped by the
   // coordinator rather than run alongside it, so a slow answer cannot land

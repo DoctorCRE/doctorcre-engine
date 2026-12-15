@@ -168,7 +168,7 @@ for (const width of [320, 360, 390, 820]) {
     await page.getByRole("button", { name: new RegExp(account.account_name) }).click();
     const header = page.getByRole("region", { name: "App controls" });
     await header.getByRole("heading", { name: account.account_name }).waitFor();
-    assert.equal(await page.getByRole("button", { name: new RegExp(account.account_name), pressed: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: new RegExp(account.account_name) }).count(), 0);
 
     const tabBar = page.getByRole("region", { name: "Page controls" });
     const slot = tabBar.locator("#appTabsSlot");
@@ -176,17 +176,20 @@ for (const width of [320, 360, 390, 820]) {
     const closed = slot.getByRole("button", { name: "Closed deals", exact: true });
     await open.waitFor();
     await closed.waitFor();
+    const locations = slot.getByRole("button", { name: "Locations", exact: true });
+    await locations.waitFor();
     if (width === 820) {
       const national = slot.getByRole("link", { name: "National Accounts", exact: true });
       assert.equal(await national.isVisible(), true, "National Accounts stays visible on a tablet");
     }
-    const [barBox, openBox, closedBox] = await Promise.all([
+    const [barBox, openBox, closedBox, locationsBox] = await Promise.all([
       tabBar.boundingBox(),
       open.boundingBox(),
       closed.boundingBox(),
+      locations.boundingBox(),
     ]);
-    assert.ok(barBox && openBox && closedBox, "both filters are visible in the tab bar");
-    for (const box of [openBox, closedBox]) {
+    assert.ok(barBox && openBox && closedBox && locationsBox, "all views are visible in the tab bar");
+    for (const box of [openBox, closedBox, locationsBox]) {
       assert.ok(box.width >= 44 && box.height >= 44, "the filter is a full touch target");
       assert.ok(
         // The shell centers a 44px target in the 44px bar above its 1px rule, so allow that half pixel.
@@ -198,7 +201,7 @@ for (const width of [320, 360, 390, 820]) {
       );
     }
     assert.ok(openBox.x + openBox.width <= closedBox.x, "the filters sit beside each other without overlap");
-    for (const filter of [open, closed]) {
+    for (const filter of [open, closed, locations]) {
       const unobstructed = await filter.evaluate((button) => {
         const { left, right, top, height } = button.getBoundingClientRect();
         return [left + 1, right - 1].every((x) => button.contains(document.elementFromPoint(x, top + height / 2)));
@@ -212,7 +215,10 @@ for (const width of [320, 360, 390, 820]) {
     assert.ok(scrollWidth <= clientWidth, `the ${scrollWidth}px of tabs fit in a ${clientWidth}px slot`);
     assert.equal((await firstScreen(page)).sideways, false, "the page needs no horizontal scroll");
     assert.ok(await slot.getByRole("link", { name: "Local Deals", exact: true }).isVisible());
-    await closed.click();
+    await page.getByRole("button", { name: "+ Add market deal", exact: true }).tap();
+    await page.getByRole("heading", { name: "Add market transaction", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await closed.tap();
     await page.getByRole("heading", { name: "Closed deals", exact: true }).waitFor();
     await open.click();
     assert.equal(await open.getAttribute("aria-pressed"), "true");

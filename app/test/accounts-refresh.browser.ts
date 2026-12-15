@@ -34,7 +34,7 @@ test("Add national account labels resolve uniquely to their editable fields", as
 
 for (const recovery of [false, true])
   for (const interval of [60_000]) {
-    test(`${recovery ? "Clear search" : "Next action"} keeps keyboard focus after ${interval}ms refresh`, async (t) => {
+    test(`${recovery ? "Clear search" : "Deal card"} keeps keyboard focus after ${interval}ms refresh`, async (t) => {
       const page = await accountPage(t);
       await page.locator(".account-card").first().click();
       if (recovery) {
@@ -42,7 +42,7 @@ for (const recovery of [false, true])
         await page.keyboard.press("Tab");
         await page.keyboard.press("Escape");
       }
-      const control = page.locator(recovery ? "[data-clear-search]" : "#stats [data-open-deal]");
+      const control = page.locator(recovery ? "[data-clear-search]" : "#accountKanban [data-open-deal]").first();
       await control.focus();
       const identity = await control.getAttribute(recovery ? "data-clear-search" : "data-open-deal");
       await page.clock.fastForward(interval);
@@ -55,19 +55,17 @@ for (const recovery of [false, true])
     });
   }
 
-test("Territory search hides the selected account context until the search is cleared", async (t) => {
+test("Searching inside an account retains the account title and owner", async (t) => {
   const page = await accountPage(t);
   await page.locator(".account-card").first().click();
+  const heading = await page.locator("#workspaceTitle").textContent();
   assert.equal(await page.locator("#ownerButton").isVisible(), true);
   await page.locator("#search").fill("Demo");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Escape");
   assert.ok((await page.locator("#rows tr").count()) > 0);
-  assert.equal(
-    await page.locator("#ownerButton").isVisible(),
-    false,
-    "territory results must not be labeled as one account",
-  );
+  assert.equal(await page.locator("#workspaceTitle").textContent(), heading);
+  assert.equal(await page.locator("#ownerButton").isVisible(), true);
 });
 
 for (const next_date of ["2026-10-18", "2026-10-20"]) {
@@ -84,10 +82,10 @@ for (const next_date of ["2026-10-18", "2026-10-20"]) {
       })),
     };
     const page = await accountPage(t, { seed });
-    await page.locator(".account-card").first().click();
-    assert.equal(await page.locator("#stats [data-open-deal]").getAttribute("data-open-deal"), "demo-a");
+    const action = page.locator(".account-card").first().locator(".account-next-action strong");
+    assert.equal(await action.textContent(), "Review demo-a");
     await page.clock.fastForward(15000);
-    assert.equal(await page.locator("#stats [data-open-deal]").getAttribute("data-open-deal"), "demo-a");
+    assert.equal(await action.textContent(), "Review demo-a");
   });
 }
 
