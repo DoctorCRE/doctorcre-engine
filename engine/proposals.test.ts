@@ -2644,6 +2644,69 @@ async function namedFiling() {
 	return { email, deal, party, proposal };
 }
 
+async function dealQuestion(email: string) {
+	const question = randomUUID();
+	await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${USER}';
+		insert into proposal(id, activity_id, activity_kind, kind, filing_scope, evidence, proposed_by_job)
+		values ('${question}', '${email}', 'email', 'possible_new_deal', 'deal', 'Needs filing review.', 'mail_capture');
+		update attention_release_assignment set release_at='2026-01-01' where source_id='${question}';
+		commit;`);
+	return question;
+}
+
+test("filing one handoff to a Lead keeps the same partner's other ask open", async () => {
+	const { email, party, proposal } = await namedFiling();
+	await oldSystem(
+		`insert into email_mailbox(activity_id,user_id) values ('${email}','${PARTNER}');`,
+	);
+	const other = await dealQuestion(email);
+	for (const proposal_id of [proposal, other]) {
+		const [status, result] = await save({ user: "partner_a" }, "home/handoff", {
+			idempotency_key: randomUUID(),
+			proposal_id,
+			expected_ball_user_id: USER,
+			expected_routing_revision: "0",
+			recipient_id: PARTNER,
+		});
+		assert.equal(status, 200, JSON.stringify(result));
+	}
+	const [status, result] = await decide(
+		proposal,
+		{ activity_id: email, lead_id: party },
+		"partner_b",
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	const { rows } = await db.query(
+		`select p.id, p.status, a.resolved_at is null as open
+		from proposal p join partner_ask a on a.proposal_id=p.id
+		where p.activity_id=$1 order by p.status`,
+		[email],
+	);
+	assert.deepEqual(rows, [
+		{ id: proposal, status: "accepted", open: false },
+		{ id: other, status: "pending", open: true },
+	]);
+});
+
+test("filing an older named request to a Lead preserves the deal and its later correction", async () => {
+	const { email, party, proposal } = await namedFiling();
+	await oldSystem(
+		`insert into activity_about(activity_id,deal_id) values ('${email}','${OTHER}');`,
+	);
+	const correction = await dealQuestion(email);
+	const [status, result] = await decide(proposal, {
+		activity_id: email,
+		lead_id: party,
+	});
+	assert.equal(status, 200, JSON.stringify(result));
+	const { rows } = await db.query(
+		`select p.status, f.deal_id from proposal p join activity_about f using (activity_id)
+		where p.id=$1 and f.deal_id is not null`,
+		[correction],
+	);
+	assert.deepEqual(rows, [{ status: "pending", deal_id: OTHER }]);
+});
+
 test("a named deal request accepts a lead once and keeps the original choice through conversion and merge", async () => {
 	const { email, deal, party, proposal } = await namedFiling();
 	const survivor = randomUUID();
