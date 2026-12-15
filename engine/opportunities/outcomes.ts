@@ -6,6 +6,8 @@ import type {
 } from "../../shared/opportunities.ts";
 import type { DB } from "../next-database.d.ts";
 
+import { sharedConversation } from "./reviewed-activity.ts";
+
 const chicago = (column: string) =>
 	sql`(${sql.ref(column)} at time zone 'America/Chicago')::date`;
 
@@ -53,13 +55,7 @@ export async function readOpportunityOutcomes(
 			from lead_opportunity_review r join party p on p.id = r.party_id
 			join activity_about link on link.activity_id = r.qualification_activity_id and link.party_id = r.party_id
 			join activity a on a.id = link.activity_id and r.evidence_on = ${chicago("a.happened_at")}
-			where r.review_kind = 'qualification' and (
-				(a.kind in ('call', 'meeting') and a.reached)
-				or (a.kind = 'email' and a.from_party_id = r.party_id and not exists (
-					select from app_user u where u.is_account_partner
-						and not next.knowledge_source_accessible_to(u.id, a.id, null, null)
-				))
-			)
+			where r.review_kind = 'qualification' and (${sharedConversation})
 			union all
 			select d.id, 'signed', min(${chicago("doc.created_at")}), d.name, '/deals?deal=' || d.id, 0, d.id, null
 			from document doc join deal d on d.id = doc.deal_id

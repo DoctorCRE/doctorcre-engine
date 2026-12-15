@@ -7,6 +7,7 @@ import { weeklyFixture as f, opportunityDatabase } from "./fixture.ts";
 import { opportunityRoutes } from "./routes.ts";
 
 test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps comparison human-send only", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date(f.at) });
 	const database = await opportunityDatabase(t);
 	const app = new Hono<
 		NextSaveEnv & {

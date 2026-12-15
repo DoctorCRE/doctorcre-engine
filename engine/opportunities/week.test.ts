@@ -32,6 +32,7 @@ test("ranks dated practice evidence before contact status and keeps nearby evide
 			f.at,
 		);
 		assert.equal(profile?.timing.window?.label, "fall 2027");
+		assert.ok(profile?.timing.evidence.some(({ kind }) => kind === "estimate"));
 		assert.equal(
 			profile?.timing.evidence.find((item) => item.kind === "nearby")?.href,
 			"https://public.example.test/permit",

@@ -69,3 +69,52 @@ test("records one reviewed qualification, preserves the exact source and refuses
 		{ review_kind: "qualification", reason: "Recorded renewal timing" },
 	]);
 });
+
+test("qualification choices include a reply only while both partners can open it", async (t) => {
+	const { nextPartnerRead } = await import("../next-connection.ts");
+	const { readOpportunityReviewSources } = await import(
+		"./reviewed-activity.ts"
+	);
+	const database = await opportunityDatabase(t);
+	const mail = "00000000-0000-4000-8000-000000000022";
+	const choices = () =>
+		nextPartnerRead(database.connectionString, "avery", (tx) =>
+			readOpportunityReviewSources(tx, f.avery, f.harbor),
+		);
+	assert.ok(!(await choices()).some(({ id }) => id === mail));
+	await database.db.query(`
+		set engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${f.blake}')
+	`);
+	const reply = (await choices()).find(({ id }) => id === mail);
+	assert.deepEqual(reply, {
+		id: mail,
+		kind: "qualification",
+		on: "2026-12-03",
+		label: "Shared reply",
+	});
+	const { readOpportunityOutcomes } = await import("./outcomes.ts");
+	const count = () =>
+		nextPartnerRead(
+			database.connectionString,
+			"blake",
+			async (tx) =>
+				(await readOpportunityOutcomes(tx, "2026-01-01", "2026-12-15")).counts
+					.qualified,
+		);
+	await nextTransaction(database.connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { user: "avery" });
+		await recordOpportunityReview(tx, f.avery, f.harbor, {
+			kind: "qualification",
+			activity_id: mail,
+			evidence_on: "2026-12-03",
+			reason: "Recorded space plans",
+		});
+	});
+	assert.equal(await count(), 1);
+	await database.db.query(
+		"delete from email_mailbox where activity_id = $1 and user_id = $2",
+		[mail, f.blake],
+	);
+	assert.equal(await count(), 0);
+});

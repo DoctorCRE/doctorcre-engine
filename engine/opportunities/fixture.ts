@@ -99,6 +99,7 @@ export async function opportunityDatabase(t: TestContext) {
 		set local engine.user_id = '${f.blake}';
 		update proposal set status = 'accepted' where id = '${f.held}';
 		set local session_replication_role = replica;
+		update party_role set changed_at = '2026-11-20T15:05Z' where party_id = '${f.harbor}' and role = 'lead';
 		update proposal set decided_at = case when id = '${f.proposal}' then '2026-11-20T15:10Z'::timestamptz else '2026-12-05T15:10Z' end
 			where id in ('${f.proposal}', '${f.held}');
 		set local session_replication_role = origin;

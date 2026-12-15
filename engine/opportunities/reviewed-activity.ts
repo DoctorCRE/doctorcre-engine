@@ -8,6 +8,14 @@ import { SaveRefusal } from "../save.ts";
 
 type Review = z.infer<typeof reviewActivityInput>;
 
+export const sharedConversation = sql<boolean>`
+	(a.kind in ('call', 'meeting') and a.reached)
+	or (a.kind = 'email' and a.from_party_id = link.party_id and not exists (
+		select from app_user u where u.is_account_partner
+			and not exists (select from email_mailbox box where box.activity_id = a.id and box.user_id = u.id)
+	))
+`;
+
 export async function recordOpportunityReview(
 	tx: Transaction<DB>,
 	viewer: string,
@@ -39,17 +47,11 @@ export async function recordOpportunityReview(
 				and s.sent_at <= statement_timestamp()
 				and (s.sent_at at time zone 'America/Chicago')::date = ${review.evidence_on}::date
 			for share of s`
-			: sql`select a.id from activity a join activity_about aa on aa.activity_id = a.id
-			where a.id = ${review.activity_id}::uuid and aa.party_id = ${party}::uuid
+			: sql`select a.id from activity a join activity_about link on link.activity_id = a.id
+			where a.id = ${review.activity_id}::uuid and link.party_id = ${party}::uuid
 				and a.happened_at <= statement_timestamp()
 				and (a.happened_at at time zone 'America/Chicago')::date = ${review.evidence_on}::date
-				and (
-					(a.kind in ('call', 'meeting') and a.reached)
-					or (a.kind = 'email' and a.from_party_id = ${party}::uuid and not exists (
-						select from app_user u where u.is_account_partner
-							and not next.knowledge_source_accessible_to(u.id, a.id, null, null)
-					))
-				)
+				and (${sharedConversation})
 			for share of a`;
 	if (!(await source.execute(tx)).rows.length) throw absent();
 	const reason = review.kind === "qualification" ? review.reason : null;
@@ -91,9 +93,9 @@ export async function readOpportunityReviewSources(
 		with own as (select party_id from party_role where party_id = ${party}::uuid
 			and role = 'lead' and owner_user_id = ${viewer}::uuid and stage <> 'archived')
 		select a.id, 'qualification' as kind, (a.happened_at at time zone 'America/Chicago')::date::text as "on",
-			case a.kind when 'call' then 'Filed call' else 'Filed meeting' end as label
+			case a.kind when 'call' then 'Filed call' when 'email' then 'Shared reply' else 'Filed meeting' end as label
 		from own join activity_about link using (party_id) join activity a on a.id = link.activity_id
-		where a.kind in ('call', 'meeting') and a.reached and a.happened_at <= statement_timestamp()
+		where (${sharedConversation}) and a.happened_at <= statement_timestamp()
 			and not exists (select from lead_opportunity_review r where r.qualification_activity_id = a.id)
 		union all
 		select s.id, 'trial', (s.sent_at at time zone 'America/Chicago')::date::text, s.subject
