@@ -24,7 +24,7 @@ import { readHtmlIndexSource } from "./adapters/html-index.ts";
 import { readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
-import { createAgendaReader } from "./agenda-text.ts";
+import { agendaBudget, createAgendaReader } from "./agenda-text.ts";
 import { classifySignal } from "./classify.ts";
 import { dedupeBatch, fingerprintFor } from "./dedupe.ts";
 import { claudeEditor, composeEdition, type RadarEditor } from "./edition.ts";
@@ -132,6 +132,23 @@ function batchItems(
 	);
 }
 
+function agendaDate(signal: RadarSignal) {
+	const text = signal.published_at ?? `${signal.title} ${signal.source_url}`;
+	const iso = /(20\d\d)[-_/](\d\d?)[-_/](\d\d?)/.exec(text);
+	const us = /(\d\d?)[-_/]?(\d\d?)[-_/]?(20\d\d)/.exec(text);
+	if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+	if (us) return Date.UTC(Number(us[3]), Number(us[1]) - 1, Number(us[2]));
+	return 0;
+}
+
+function agendaOrder(a: RadarSignal, b: RadarSignal) {
+	const planning = /planning|zoning|development review|CON application/i;
+	return (
+		agendaDate(b) - agendaDate(a) ||
+		Number(planning.test(b.title)) - Number(planning.test(a.title))
+	);
+}
+
 export async function runWeekly({
 	env,
 	fetcher = fetch,
@@ -151,13 +168,24 @@ export async function runWeekly({
 	const started_at = new Date(now()).toISOString();
 	const engine = territoryRadarClient(env, fetcher, sleep);
 	const http = createRadarHttp({ fetcher, now, sleep, lookup });
-	const readAgenda = createAgendaReader({ http });
+	const budget = agendaBudget();
 	const registry = await engine.sources();
 	const sources: RadarIngestBatch["sources"] = [];
 	const items: Candidate[] = [];
 	const nextValidators = new Map<string, RadarValidators>();
 
+	const documentSources = new Set(
+		registry.sources.filter(({ adapter }) =>
+			["html-index", "civicclerk", "shpda-http"].includes(adapter),
+		),
+	);
 	for (const source of registry.sources) {
+		const readAgenda = createAgendaReader(
+			{ http },
+			budget,
+			Math.max(1, documentSources.size),
+		);
+		documentSources.delete(source);
 		const read = await readAdapter(
 			source,
 			http,
@@ -168,11 +196,12 @@ export async function runWeekly({
 			read.status !== "ok"
 				? read
 				: await readSource(async () => {
-						const signals: RadarSignal[] = [];
-						for (const signal of read.signals) {
-							if (signal.pdf) signals.push(...(await readAgenda(signal)));
-							else signals.push(signal);
-						}
+						const signals = read.signals.filter((signal) => !signal.pdf);
+						const documents = read.signals
+							.filter((signal) => signal.pdf)
+							.sort(agendaOrder);
+						for (const document of documents)
+							signals.push(...(await readAgenda(document)));
 						return { ...read, signals };
 					});
 		sources.push({

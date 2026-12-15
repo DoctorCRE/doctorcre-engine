@@ -982,3 +982,60 @@ test("meeting indexes follow detail pages once, keeping only agenda downloads an
 	);
 	assert.ok(result.signals.every((s) => s.pdf && s.title));
 });
+
+test("SHPDA follows application indexes without queuing rules or administrative announcements", async () => {
+	const { http } = recordedHttp(
+		(request) =>
+			new Response(
+				request.url.endsWith("conannouncements.aspx")
+					? `<a href="CONApplications/EmergencyCONApplications.aspx">Emergency CON</a>
+		<a href="CONApplications/RegularCONApplications.aspx">Regular CON</a>
+		<a href="CONRules.pdf">Rules</a><a href="resolution-1.pdf">Board action</a>
+		<a href="notice.pdf">Administrative announcement</a>
+		<a href="other.pdf">Policy notice</a>`
+					: request.url.includes("Emergency")
+						? '<a href="emergency.pdf">Emergency application</a>'
+						: '<a href="application.pdf">Application</a>',
+			),
+	);
+	const result = await readShpdaSource(
+		{
+			...sourceDefaults,
+			id: "shpda-con-announcements",
+			name: "Example",
+			adapter: "shpda-http",
+			params: {},
+			url: "http://example.test/Announcements/certificateofneed/conannouncements.aspx",
+		},
+		http,
+	);
+	assert.deepEqual(
+		result.signals.map((s) => new URL(s.source_url).pathname.split("/").at(-1)),
+		["emergency.pdf", "application.pdf"],
+	);
+});
+
+test("SHPDA uses the project county and ignores references to other clinics", () => {
+	const result = agendaSignals({
+		parent: {
+			external_id: "cases",
+			title: "CON cases",
+			category: "medical",
+			source_url: "http://example.test/cases.pdf",
+		},
+		text: `AL2027-101 Jefferson County
+Project Description: Relocate services from an existing Mobile County clinic.
+AL2027-102
+County: Jefferson
+Expand the Mobile County clinic.
+AL2027-103
+Houston County
+Project Description: Transfer services from a Mobile County office.
+AL2027-104
+Project Description: Relocate a Mobile County office.`,
+	});
+	assert.deepEqual(
+		result.map((s) => [s.external_id, s.county]),
+		[["cases#AL2027-103", "Houston"]],
+	);
+});

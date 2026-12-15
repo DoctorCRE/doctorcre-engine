@@ -300,9 +300,59 @@ test("ingest filters before fingerprint dedup and preserves structured permits a
 	assert.deepEqual(
 		(
 			await fresh.db.query(
-				"select title from territory_radar_item order by title",
+				'select title from territory_radar_item order by title collate "C"',
 			)
 		).rows.map((row) => row.title),
 		["Example Point", "Example Point", "Example Point", "Example clinic"],
 	);
+});
+
+test("a clinic cancellation retires the saved project after open-house approval", async (t) => {
+	const fresh = copyTest();
+	t.after(fresh.cleanup);
+	await fresh.setup();
+	const env = { DATABASE_WRITER: { connectionString: fresh.connectionString } };
+	const save = async (title: string) => {
+		const response = await post(
+			{
+				...valid,
+				run_key: crypto.randomUUID(),
+				items: [
+					{
+						...item,
+						title,
+						summary: "",
+						stage: "approved",
+						detected_at: new Date(Date.now() - 86_400_000).toISOString(),
+					},
+				],
+			},
+			env,
+		);
+		assert.equal(response.status, 200);
+		return response.json<RadarReceipt>();
+	};
+	const recent = async () =>
+		(
+			await (
+				await territoryRadarJobs.request(
+					"/territory-radar/recent",
+					{ headers: { "Engine-Job": "territory_radar" } },
+					env,
+				)
+			).json<RadarRecent>()
+		).items;
+	const title = "Medical office project approved after a public open house";
+	assert.equal((await save(title)).items_new, 1);
+	assert.equal((await recent())[0]?.title, title);
+	assert.equal((await save("Clinic project cancelled")).stage_changes, 1);
+	assert.deepEqual(
+		(
+			await fresh.db.query(
+				"select stage, previous_stage from territory_radar_item",
+			)
+		).rows,
+		[{ stage: "withdrawn", previous_stage: "approved" }],
+	);
+	assert.deepEqual(await recent(), []);
 });

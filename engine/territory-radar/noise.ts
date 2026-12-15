@@ -42,11 +42,15 @@ const structuredSources = [
 	"floridagio-cadastral",
 ];
 const unrelated =
-	/\b(?:sports? (?:results?|scores?|roundup)|standouts?|scoreboard|touchdowns?|football|basketball|baseball|softball|volleyball|playoffs?|championships?|athletes? of the (?:week|month)|students? of the (?:week|month|year)|honor roll|(?:school|student|teacher) awards?|obituar(?:y|ies)|passed away|funeral services?|arrests?|arrested|charged with|crime|suspects?|shootings?|robber(?:y|ies)|burglary|homicide|sheriff[’']s office|office hours|holiday hours|open house|open late|opens? after (?:a )?(?:crash|accident)|lottery ticket|opens? applications|job openings?|opens? (?:an? )?investigation|minutes of|click here|view agenda|meeting calendar)\b/i;
+	/\b(?:sports? (?:results?|scores?|roundup)|standouts?|scoreboard|touchdowns?|football|basketball|baseball|softball|volleyball|playoffs?|championships?|athletes? of the (?:week|month)|students? of the (?:week|month|year)|honor roll|(?:school|student|teacher) awards?|obituar(?:y|ies)|passed away|funeral services?|arrests?|arrested|charged with|crime|suspects?|shootings?|robber(?:y|ies)|burglary|homicide|sheriff[’']s office|office hours|holiday hours|open late|opens? after (?:a )?(?:crash|accident)|lottery ticket|opens? applications|job openings?|opens? (?:an? )?investigation|minutes of|click here|view agenda|meeting calendar)\b/i;
 const propertyUse =
 	/\b(?:medical|clinics?|hospitals?|health ?care|health (?:center|pavilion)|emergency department|surgical center|dental|dentist(?:s|ry)?|dialysis|ambulatory|surgery center|urgent care|certificate of need|mixed[- ]use|restaurants?|drive[- ](?:thru|through)|coffee|cafe|eatery|brewer(?:y|ies)|taproom|retail|shopping center|stores?|market|grocery|outparcels?|pad site|bowling|cinema|entertainment venue|movie theater|hotels?|inn|motel|resort|apartments?|multi-?family|townhomes?|townhouses?|condos?|condominiums?|subdivision|dwelling units|residential units|industrial|warehouses?|distribution center|manufacturing|flex space|logistics|offices?(?! of (?:the )?(?:mayor|governor|sheriff|commissioner))|commercial|(?:project|development) (?:withdrawn|denied|cancell?ed)\W+permit [a-z0-9]+-\d+|tower|marina|hangar|interchange|sewer|water main|stormwater facility|lift station|bridge|land sale|parcels?|\d[\d,.]* acres?)\b/i;
 const developmentEvent =
-	/\b(?:site plan|site preview|pre-application|(?:technical|concept|development) review|public hearing|rezon(?:e|ing)|zoning (?:request|change)|application|letter of intent|filed|filings?|submitted|approved|approves|approval|proposed|planned|plans (?:to build|a new)|coming to|construction|constructs?|groundbreaking|(?:broke|breaks?|breaking) ground|permits?|permitted|expands?|expanding|expansion|relocat(?:e[sd]?|ing|ion)|opens?|opened|opening|builds?|redevelopment|development(?! (?:board|committee|authority|commission|calendar|office|agenda))|adds? (?:an? |a second |another |a new )?location|renovation|widening|upgrade|leased?|acquired|purchased|bought|sold|sells?|land sale|sale closed|withdrawn|denied|rumored (?:site|location|opening)|(?:lanes|site|location) rumored)\b/i;
+	/\b(?:site plan|site preview|pre-application|(?:technical|concept|development) review|public hearing|rezon(?:e|ing)|zoning (?:request|change)|application|letter of intent|filed|filings?|submitted|approved|approves|approval|proposed|planned|plans (?:to build|a new)|coming to|construction|constructs?|groundbreaking|(?:broke|breaks?|breaking) ground|permits?|permitted|expands?|expanding|expansion|relocat(?:e[sd]?|ing|ion)|opens?|opened|opening|builds?|redevelopment|development(?! (?:board|committee|authority|commission|calendar|office|agenda))|adds? (?:an? |a second |another |a new )?location|renovation|widening|upgrade|leased?|acquired|purchased|bought|sold|sells?|land sale|sale closed|withdrawn|denied|(?:project|development|application|permit|proposal) (?:has been |was |is )?cancell?ed|cancell?ed (?:project|development|application|permit|proposal)|rumored (?:site|location|opening)|(?:lanes|site|location) rumored)\b/i;
+
+const openHouse = /\bopen house\b/i;
+const projectAction =
+	/\b(?:project|development|approved|approves|approval|permits?|permitted|rezon(?:e|ing)|construction)\b/i;
 
 type Evidence = Pick<RadarItem, "title"> &
 	Partial<
@@ -67,7 +71,9 @@ export function hasDevelopmentEvidence(item: Evidence) {
 		!structuralNoise(item) &&
 		!unrelated.test(text) &&
 		propertyUse.test(text) &&
-		developmentEvent.test(text)
+		(openHouse.test(text)
+			? projectAction.test(text)
+			: developmentEvent.test(text))
 	);
 }
 
@@ -79,7 +85,9 @@ export const radarEvidence = sql`i.relevance > 0 and i.stage <> 'withdrawn'
 		and retired.stage='withdrawn' and retired.confidence <> 'rumor' and retired.relevance>0)
 	and (
 	(i.confidence='official' and i.source_id = any(${structuredSources}::text[])) or (
-		${text} ~* ${pgPattern(propertyUse)} and ${text} ~* ${pgPattern(developmentEvent)}
+		${text} ~* ${pgPattern(propertyUse)} and
+		case when ${text} ~* ${pgPattern(openHouse)} then ${text} ~* ${pgPattern(projectAction)}
+			else ${text} ~* ${pgPattern(developmentEvent)} end
 		and ${text} !~* ${pgPattern(unrelated)}
 		and i.title !~* ${pgPattern(genericHeading)} and i.title !~* ${pgPattern(dateOnlyTitle)}
 		and i.title !~* ${pgPattern(ordinanceClause)}

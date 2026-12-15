@@ -17,19 +17,20 @@ function conCases(parent: RadarSignal, text: string): RadarSignal[] {
 	const cases = text.split(/(?=\bAL\d{4}-\d+\b)/i);
 	return cases.flatMap((block) => {
 		const [id] = block.match(/^AL\d{4}-\d+/i) ?? [];
-		const county =
-			/\b(Baldwin|Mobile|Houston)\s+County\b|\bCounty\s*:\s*(Baldwin|Mobile|Houston)\b/i.exec(
-				block,
-			);
-		const name = county?.[1] ?? county?.[2];
-		if (!id || !name || !county) return [];
-		const description = block
+		if (!id) return [];
+		const [header = "", description] = block
 			.slice(id.length)
-			.replace(county[0], "")
-			.split(/project\s+description\s*:/i)
-			.at(-1);
-		const summary = description?.replace(/\s+/g, " ").trim();
-		if (!summary || !/[a-z]/i.test(summary)) return [];
+			.split(/project\s+description\s*:/i, 2);
+		const county =
+			/\bCounty\s*:\s*([a-z]+)/i.exec(header) ??
+			/(?:^|[,(;:–—-])\s*([a-z]+)\s+County\b/im.exec(header);
+		const name = county?.[1];
+		if (!county || !name || !/^(Baldwin|Mobile|Houston)$/i.test(name))
+			return [];
+		const summary = (description ?? header.replace(county[0], ""))
+			.replace(/\s+/g, " ")
+			.trim();
+		if (!/[a-z]/i.test(summary)) return [];
 		const title = `Certificate of Need application ${id}: ${summary}`.slice(
 			0,
 			200,
@@ -121,8 +122,9 @@ export async function pdfToText(
 	}
 }
 
-const maxFiles = 150;
-const maxBytes = 40_000_000;
+export function agendaBudget() {
+	return { files: 150, bytes: 40_000_000 };
+}
 
 export function createAgendaReader(
 	options:
@@ -134,11 +136,13 @@ export function createAgendaReader(
 				) => Promise<Uint8Array | null>;
 				pdfToText: (bytes: Uint8Array) => Promise<string>;
 		  },
+	run = agendaBudget(),
+	sourcesLeft = 1,
 ) {
 	const download = "http" in options ? options.http.pdf : options.download;
 	const extract = "http" in options ? pdfToText : options.pdfToText;
-	let files = 0;
-	let bytes = 0;
+	let files = Math.floor(run.files / sourcesLeft);
+	let bytes = Math.floor(run.bytes / sourcesLeft);
 	let pending = Promise.resolve();
 
 	return (parent: RadarSignal): Promise<RadarSignal[]> => {
@@ -147,13 +151,15 @@ export function createAgendaReader(
 			for (const file of agenda
 				? [packet, { ...packet, ...agenda }]
 				: [packet]) {
-				if (files >= maxFiles || bytes >= maxBytes) return [];
-				files++;
-				const pdf = await download(file.source_url, maxBytes - bytes, {
+				if (files === 0 || bytes === 0) return [];
+				files--;
+				run.files--;
+				const pdf = await download(file.source_url, bytes, {
 					httpOnly: file.category === "medical",
 				});
-				if (!pdf || pdf.byteLength > maxBytes - bytes) continue;
-				bytes += pdf.byteLength;
+				if (!pdf || pdf.byteLength > bytes) continue;
+				bytes -= pdf.byteLength;
+				run.bytes -= pdf.byteLength;
 				return agendaSignals({ parent: file, text: await extract(pdf) });
 			}
 			return [];

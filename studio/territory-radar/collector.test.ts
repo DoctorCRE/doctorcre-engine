@@ -435,6 +435,9 @@ test("headlines need a property use and development event before tier and story 
 		"Store sells winning lottery ticket",
 		"Bridge opens after crash",
 		"Hospital holds open house for students",
+		"School community open house",
+		"Clinic open house cancelled",
+		"Hospital event cancelled",
 		"Office to open late for holiday",
 		"Hospital announces new chief",
 		"Office plans holiday party",
@@ -459,6 +462,11 @@ test("headlines need a property use and development event before tier and story 
 		"Warehouse sold",
 		"Clinic site plan",
 		"Clinic filing",
+		"Medical office project approved after a public open house",
+		"Clinic project cancelled",
+		"Retail development canceled",
+		"Office project withdrawn",
+		"Hospital project denied",
 		"Dentistry practice adds a second location",
 		"Clinic development",
 	]) {
@@ -477,4 +485,69 @@ test("headlines need a property use and development event before tier and story 
 			}).relevance > 0,
 		);
 	}
+});
+
+test("a 200-document calendar leaves PDF attempts for the health board and prioritizes recent agendas", async () => {
+	const { runWeekly } = await import("./runtime.ts");
+	const calendar = {
+		...source,
+		id: "calendar",
+		adapter: "html-index",
+		params: { link_pattern: "agenda" },
+		url: "https://calendar.example.test/index",
+	};
+	const board = {
+		...source,
+		id: "health",
+		adapter: "shpda-http",
+		params: {},
+		url: "http://health.example.test/certificateofneed/conannouncements.aspx",
+	};
+	const downloads: string[] = [];
+	await runWeekly({
+		env: config,
+		lookup: publicLookup,
+		now: () => instant,
+		sleep: async () => {},
+		fetcher: async (input, init) => {
+			const request = new Request(input, init);
+			const url = new URL(request.url);
+			if (request.url === calendar.url)
+				return new Response(
+					Array.from(
+						{ length: 200 },
+						(_, i) =>
+							`<a href="agenda-${i}.pdf">${i === 199 ? "Planning Commission 2027-01-05" : "Council 2024-01-01"}</a>`,
+					).join(""),
+				);
+			if (request.url === board.url)
+				return new Response('<a href="application.pdf">CON application</a>');
+			if (url.pathname.endsWith(".pdf")) {
+				downloads.push(url.pathname);
+				return new Response(null, {
+					headers: { "content-length": "40000001" },
+				});
+			}
+			switch (url.pathname) {
+				case "/jobs/territory-radar/sources":
+					return Response.json({
+						schema_version: "territory-radar-sources.v1",
+						sources: [calendar, board],
+						markets,
+					});
+				case "/jobs/territory-radar/recent":
+					return Response.json({
+						schema_version: "territory-radar-recent.v1",
+						items: [],
+					});
+				case "/jobs/territory-radar/ingest":
+					return Response.json(emptyReceipt);
+				default:
+					assert.fail(request.url);
+			}
+		},
+	});
+	assert.equal(downloads.at(-1), "/certificateofneed/application.pdf");
+	assert.equal(downloads[0], "/agenda-199.pdf");
+	assert.ok(downloads.length <= 150);
 });
