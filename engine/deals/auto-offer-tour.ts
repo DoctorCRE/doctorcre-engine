@@ -24,8 +24,10 @@ import { ACTING_USER } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
+import type { LeaseCandidate } from "./lease-candidate.ts";
 import {
 	comparison,
+	inboundMail,
 	offerRounds,
 	reviewedMail,
 	seedInboundMail,
@@ -316,6 +318,9 @@ async function groundFileTerms(tx: Db, request: OfferRequest): Promise<Offer> {
 				.as("pages"),
 		])
 		.where("ed.email_activity_id", "=", request.activity_id)
+		.where(
+			sql<boolean>`not exists(select from document newer where newer.supersedes_id=d.id)`,
+		)
 		.where("d.deal_id", "=", request.deal_id)
 		.where(
 			"d.id",
@@ -702,12 +707,56 @@ function parseReport(row: Entry) {
 	};
 }
 
+export async function reviewReplacementOffer(
+	tx: Db,
+	deal: string,
+	property: string,
+	candidate: LeaseCandidate,
+	pages: string[],
+) {
+	const { document_id } = candidate;
+	const { rows } = await sql<{ activity_id: string }>`
+ select f.activity_id from (${inboundMail}) f
+ join email_document ed on ed.email_activity_id=f.activity_id
+ join document d on d.id=ed.document_id
+ where f.deal_id=${deal} and d.id=${document_id} and d.supersedes_id is not null`.execute(
+		tx,
+	);
+	for (const { activity_id } of rows) {
+		const offers = await inboundOffers(tx, deal, activity_id);
+		const last = offers.findLast(
+			({ report }) => report.property_id === property,
+		);
+		if (!last || last.row.decision === "pending") continue;
+		const { report } = last;
+		const attachment_terms = (
+			["rent_per_sf_yr", "nnn_per_sf_yr", "term_months"] as const
+		).flatMap((field) => {
+			const term = candidate.terms[field];
+			if (term.status !== "found" || report[field] === undefined) return [];
+			const ref = term.citations[0];
+			if (!ref) return [];
+			const parsed = fileTerm.safeParse({
+				field,
+				value: Number(term.value),
+				document_id,
+				page: ref.page + 1,
+				quote: pages[ref.page]?.slice(ref.start, ref.end),
+			});
+			return parsed.success ? [parsed.data] : [];
+		});
+		if (attachment_terms.some((t) => report[t.field] !== t.value))
+			await capture(tx, { ...report, attachment_terms });
+	}
+}
+
 export async function inboundOffers(tx: Db, deal: string, activity: string) {
 	const rows = await records(tx, deal)
 		.leftJoin("offer as filed", "filed.id", "c.offer_id")
 		.select([
 			"c.offer_id",
 			"filed.round",
+			sql<EmailTerms | null>`to_jsonb(filed)`.as("filed_terms"),
 			sql<
 				string | null
 			>`(select max(id)::text from change where table_name='offer' and record=jsonb_build_object('id',filed.id))`.as(

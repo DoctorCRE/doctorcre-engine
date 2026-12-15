@@ -12,6 +12,7 @@ import { ACTING_USER } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { reviewReplacementOffer } from "./auto-offer-tour.ts";
 import {
 	groundLeaseReadings,
 	leaseCandidateOf,
@@ -470,6 +471,24 @@ async function saveExtraction(tx: Tx, request: Extraction) {
 			versionsExistingLease(result.candidate.document_type))
 	)
 		await seedInboundMail(tx, document.deal_id, document);
+	if (!result.existing && result.candidate.document_type === "loi") {
+		const read = await inboundDocument(tx, document);
+		if (read?.target.status === "resolved") {
+			const pdf = await tx
+				.selectFrom("document_extraction")
+				.select("pages")
+				.where("id", "=", read.extraction_id)
+				.executeTakeFirst();
+			if (pdf?.pages)
+				await reviewReplacementOffer(
+					tx,
+					document.deal_id,
+					read.target.property_id,
+					read.candidate,
+					pdf.pages,
+				);
+		}
+	}
 	return result;
 }
 

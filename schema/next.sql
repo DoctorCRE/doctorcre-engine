@@ -15674,6 +15674,17 @@ begin
 		if not exists (
 			select from next.doc_nudge_controls(wanted, target, statement_timestamp(), copy_id, basis, frozen_to) c
 			where not c.paused and not c.ended and not c.snoozed and (not mail_nudge or c.matches)
+		) or exists (
+			select from next.user_preference p
+			cross join lateral (select statement_timestamp() at time zone p.time_zone as local_now) clock
+			where p.user_id = r.mailbox_user_id and case
+				when p.quiet_from < p.quiet_until and local_now::time >= p.quiet_from and local_now::time < p.quiet_until
+					then (local_now::date + p.quiet_until) at time zone p.time_zone
+				when p.quiet_from > p.quiet_until and local_now::time >= p.quiet_from
+					then (local_now::date + 1 + p.quiet_until) at time zone p.time_zone
+				when p.quiet_from > p.quiet_until and local_now::time < p.quiet_until
+					then (local_now::date + p.quiet_until) at time zone p.time_zone
+			end > statement_timestamp()
 		) then return false; end if;
 		if mail_nudge then
 			if not exists (
@@ -15693,6 +15704,12 @@ begin
 			select from next.deal_party dp join next.party_email pe on pe.party_id = dp.party_id and pe.label = 'work'
 			where dp.deal_id = wanted and dp.role in ('listing_agent','landlord_rep')
 			having count(distinct dp.party_id) = 1 and count(distinct pe.address) = 1 and min(pe.address::text) = frozen_to
+		) or exists (
+			select from next.doc_email_draft other
+			where other.owner_user_id = r.mailbox_user_id and other.id <> r.doc_email_draft_id
+				and other.target_kind = 'deal' and other.target_id = wanted and other.approval_id is null
+				and frozen_to = any(other.recipients)
+				and not exists (select from next.doc_nudge_draft b where b.draft_turn_id = other.id)
 		) or (target like 'deadline:%' and not exists (select from next.critical_date c where c.deal_id = wanted
 			and c.status = 'open' and target = 'deadline:' || wanted || ':' || c.id)) then return false;
 		end if;

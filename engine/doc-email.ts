@@ -297,6 +297,7 @@ type Card = Omit<
 	"owner_user_id" | "approval_id" | "plan_line_key" | "document_ids"
 > & {
 	mailbox_user_id: string;
+	unavailable?: true;
 	approved: boolean;
 	cc: string | null;
 	attachments: { document_id: string; name: string; bytes: number }[];
@@ -307,9 +308,12 @@ export async function readDocEmailCards(
 	turnIds: string[],
 ) {
 	if (!turnIds.length) return new Map<string, Card>();
-	const { rows } = await sql<Card>`
+	const { rows } = await sql<
+		Card & { original_subject: string | null; original_body: string | null }
+	>`
 		select d.id, d.conversation_id, d.owner_user_id as mailbox_user_id,
 			d.target_kind, d.target_id, d.recipients::text[], d.subject, d.body, d.version,
+			t.answer #>> '{proposal,subject}' original_subject, t.answer #>> '{proposal,body}' original_body,
 			d.approval_id is not null as approved,
 			case when d.approval_id is null then ${otherPartnerEmail(sql.ref("d.owner_user_id"))} end as cc,
 			coalesce((
@@ -330,10 +334,26 @@ export async function readDocEmailCards(
 					order by r.approved_revision desc limit 1
 				) release on true
 			), '[]'::jsonb) as copies
-		from doc_email_draft d
+		from doc_email_draft d join doc_turn t on t.id = d.id
 		where d.id = any(${turnIds}::uuid[]) and d.owner_user_id = ${ACTING_USER}
 	`.execute(tx);
-	return new Map(rows.map((row) => [row.id, row]));
+	const cards = new Map<string, Card>();
+	for (const { original_subject, original_body, ...card } of rows) {
+		cards.set(card.id, card);
+		if (card.target_kind !== "deal") continue;
+		const verdict = await checkDecisionDraft(
+			tx,
+			{ kind: "doc_email", turn_id: card.id, version: card.version },
+			card.mailbox_user_id,
+			"edit",
+			card.recipients,
+		);
+		if (verdict.kind !== "refused") continue;
+		card.unavailable = true;
+		if (card.subject === original_subject) card.subject = "";
+		if (card.body === original_body) card.body = "";
+	}
+	return cards;
 }
 
 export async function readDocEmailCard(tx: Transaction<DB>, id: string) {
@@ -421,18 +441,24 @@ export function liveDocEmailDestination(
 export async function editDecisionDocEmail(
 	tx: Transaction<DB>,
 	ref: Extract<DealDraft, { kind: "doc_email" }>,
-	content: { subject: string; body: string },
+	content: { subject: string; body: string } | undefined,
 ) {
 	const draft = await lockDraft(tx, ref.turn_id);
 	if (draft.version !== ref.version)
 		fail(409, "version_conflict", { version: draft.version });
 	if (draft.approval_id) {
+		if (
+			content &&
+			(content.subject !== draft.subject || content.body !== draft.body)
+		)
+			fail(409, "draft_changed", { version: draft.version });
 		await reviewDecisionCopies(
 			tx,
 			sql<boolean>`doc_email_draft_id = ${draft.id}::uuid`,
 		);
 		return;
 	}
+	if (!content) fail(409, "draft_changed", { version: draft.version });
 	await tx
 		.updateTable("doc_email_draft")
 		.set({ ...content, version: draft.version + 1 })

@@ -24,6 +24,7 @@ import {
 	readDealDigest,
 	type ValidateDealSource,
 } from "../doc-deal-contract.ts";
+import type { ReviewedMessage } from "../doc-deal-mail.ts";
 import { lockDocQueue } from "../doc-queue.ts";
 import { saveDocNote } from "../doc-record-save.ts";
 import { lockReplyReviewConversation } from "../home-email-thread.ts";
@@ -338,7 +339,7 @@ async function offerEvidence(
 			attachmentReading(card, report, key, previous, files);
 		}
 	}
-	return offers.length;
+	return offers;
 }
 
 function citedValues(term: FieldValue) {
@@ -463,13 +464,48 @@ async function contacts(tx: Tx, deal: string, sender: string) {
 	};
 }
 
-function compareReadings(card: InboundDecision) {
+function resolvedReading(
+	group: InboundDecision["comparisons"],
+	offers: Awaited<ReturnType<typeof inboundOffers>>,
+) {
+	const first = group[0];
+	const key = FILE_TERM_FIELDS.find((k) => fields[k][0] === first?.field);
+	if (!key || !first) return;
+	for (const { report, row } of offers.toReversed()) {
+		if (row.decision !== "round" || report.property_id !== first.property_id)
+			continue;
+		const term = report.attachment_terms?.find((t) => t.field === key);
+		if (!term || report[key] === undefined || term.value === report[key])
+			continue;
+		const email = group.find(
+			(c) => !c.document_id && c.proposed === String(report[key]),
+		);
+		const file = group.find(
+			(c) =>
+				c.document_id === term.document_id && c.proposed === String(term.value),
+		);
+		if (!email || !file) continue;
+		const chosen = row.filed_terms?.[key];
+		if (chosen === term.value) return file;
+		if (chosen === report[key]) return email;
+	}
+}
+
+function compareReadings(
+	card: InboundDecision,
+	offers: Awaited<ReturnType<typeof inboundOffers>>,
+) {
 	const groups = Map.groupBy(card.comparisons, (c) =>
 		[c.property_id, c.field, c.unit].join(":"),
 	);
 	card.comparisons = [];
 	for (const group of groups.values()) {
 		const readings = Map.groupBy(group, (c) => c.proposed);
+		const selected = readings.size === 2 && resolvedReading(group, offers);
+		if (selected) {
+			card.comparisons.push(selected);
+			continue;
+		}
 		for (const same of readings.values()) {
 			const cited = same.find((c) => c.page !== null) ?? same[0];
 			if (cited) card.comparisons.push(cited);
@@ -495,8 +531,8 @@ async function mailDecision(tx: Tx, row: Binding, card: InboundDecision) {
 	let lease = false;
 	for (const file of files)
 		if (await fileEvidence(tx, file, card)) lease = true;
-	if (!offers && !lease && !row.basis_hash) return;
-	compareReadings(card);
+	if (!offers.length && !lease && !row.basis_hash) return;
+	compareReadings(card, offers);
 	if (!card.comparisons.length)
 		question(card, "Verify the proposed terms and their source.");
 	const ready = !card.questions.length;
@@ -652,7 +688,7 @@ function showDraft(
 		card.questions.some((q) => !q.audience || q.audience === effect.audience);
 	if (obsolete && state !== "sent" && state !== "uncertain") {
 		result.withdrawn.push(draft);
-		effect.state = "changed";
+		if (state === "review") effect.state = "changed";
 	}
 	if (!card) return;
 	card.effects.push(effect);
@@ -722,7 +758,9 @@ export async function readInboundDecisions(tx: Tx, owner: string) {
 			card.effects.some(
 				(e) =>
 					e.kind === "call_effect" ||
-					(e.kind === "draft" && e.state !== "sent" && e.state !== "approved"),
+					(e.kind === "draft" &&
+						e.state !== "sent" &&
+						(e.state !== "approved" || card.basis_hash !== card.digest)),
 			)
 		)
 			result.decisions.push(card);
@@ -930,7 +968,7 @@ export async function reviewInboundDecision(
 	owner: string,
 	activity_id: string,
 	input: DecisionReview,
-	edit: (tx: Tx, line: DecisionReview["drafts"][number]) => Promise<void>,
+	edit: (tx: Tx, line: ReviewedMessage) => Promise<void>,
 ) {
 	const row = await lockSource(tx, owner, {
 		activity_id,
@@ -948,9 +986,15 @@ export async function reviewInboundDecision(
 	const drafts = (await draftsOf(tx, row)).filter(
 		(d) => d.state !== "sent" && d.state !== "uncertain",
 	);
-	if (drafts.length !== input.drafts.length) stale();
-	for (const { draft, audience } of drafts) {
-		const line = input.drafts.find((item) => item.audience === audience);
+	const submitted = new Map(input.drafts.map((line) => [line.audience, line]));
+	if (submitted.size !== input.drafts.length) stale();
+	for (const { draft, audience, state } of drafts) {
+		const line = submitted.get(audience);
+		if (!line && (state === "approved" || state === "failed")) {
+			await edit(tx, { draft, audience });
+			continue;
+		}
+		submitted.delete(audience);
 		if (
 			!line ||
 			!(draft.kind === "reply"
@@ -964,6 +1008,7 @@ export async function reviewInboundDecision(
 			stale();
 		await edit(tx, line);
 	}
+	if (submitted.size) stale();
 	await updateBinding(tx, row)
 		.set({ basis_hash: input.current_hash })
 		.execute();

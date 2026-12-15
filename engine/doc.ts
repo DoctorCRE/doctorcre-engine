@@ -2349,6 +2349,12 @@ export function docRoutes() {
 								: undefined;
 							return {
 								...projectKnowledgeDraft(turn, compatible),
+								...(rawEmailDraft?.unavailable && {
+									answer: isArguments(turn.answer)
+										? { ...turn.answer, proposal: null }
+										: null,
+									evidence_unavailable: "source" as const,
+								}),
 								...(turn === latest &&
 									choices && { playbook_choices: choices }),
 								...(approval && { approval }),

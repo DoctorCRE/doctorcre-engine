@@ -393,10 +393,15 @@ export async function reviewDecisionCopies(tx: Tx, match: RawBuilder<boolean>) {
 		.executeTakeFirst();
 }
 
-export async function editDecisionDraft(
-	tx: Tx,
-	line: DecisionReview["drafts"][number],
-) {
+export type ReviewedMessage =
+	| DecisionReview["drafts"][number]
+	| {
+			draft: DealDraft;
+			audience: DealAudience;
+			subject?: never;
+			body?: never;
+	  };
+export async function editDecisionDraft(tx: Tx, line: ReviewedMessage) {
 	const { draft, subject, body } = line;
 	const id = draftId(draft);
 	const { owner } = await tx
@@ -406,13 +411,18 @@ export async function editDecisionDraft(
 	if (!binding || binding.audience !== line.audience)
 		throw new SaveRefusal(new Refusal(404, "not_found"));
 	if (
+		subject !== undefined &&
 		!docEmailValues
 			.pick({ subject: true, body: true })
 			.safeParse({ subject, body }).success
 	)
 		throw new SaveRefusal(new Refusal(400, "invalid_field_value"));
 	if (draft.kind === "doc_email")
-		return editDecisionDocEmail(tx, draft, { subject, body });
+		return editDecisionDocEmail(
+			tx,
+			draft,
+			subject === undefined ? undefined : { subject, body },
+		);
 	if (binding.source.kind !== "inbound")
 		throw new SaveRefusal(new Refusal(404, "not_found"));
 	await lockReplyReviewConversation(tx, binding.source.activity_id);
@@ -428,7 +438,7 @@ export async function editDecisionDraft(
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", { version: row.revision }),
 		);
-	if (row.status === "pending") {
+	if (row.status === "pending" && subject !== undefined) {
 		await saveReviewedReplyText(tx, row, {
 			version: draft.revision,
 			subject,
@@ -436,6 +446,11 @@ export async function editDecisionDraft(
 		});
 		return;
 	}
+	if (
+		row.status === "pending" ||
+		(subject !== undefined && (subject !== row.subject || body !== row.body))
+	)
+		throw new SaveRefusal(new Refusal(409, "draft_changed"));
 	await reviewDecisionCopies(
 		tx,
 		sql<boolean>`home_draft_id = ${id}::uuid and approved_revision = ${draft.revision}`,

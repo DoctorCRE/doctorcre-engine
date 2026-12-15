@@ -626,6 +626,7 @@ const dealDecisions = z.object({
 
 async function readDealDecisions(signal: AbortSignal): Promise<DealDecisions> {
   const response = await request(decisionPath, { signal });
+  if (response.status === 404) return { decisions: [], withdrawn: [], handled: [] };
   if (!response.ok) throw Error("Deal decisions unavailable.");
   return dealDecisions.parse(await response.json());
 }

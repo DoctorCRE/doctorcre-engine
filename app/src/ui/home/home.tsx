@@ -46,8 +46,8 @@ import {
   undoAutomaticCompletion,
 } from "./dashboard-read";
 import { useHomeDealContext } from "./deal-context-read.ts";
+import { DealDecisionWorkbench, RecoveredDecisionDrafts } from "./deal-decision-workbench.tsx";
 import type { DealGlance } from "./deal-tiles.ts";
-import { DealDecisionWorkbench, RecoveredDecisionDrafts } from "./deal-update-reviews.tsx";
 import { DocHandled } from "./doc-handled.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
@@ -2724,7 +2724,7 @@ function Inbox({
           <section className="home-queue" aria-label="Your Moves">
             {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
             {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
-            {settled && (decisionRead === null || workbench.stale) && (
+            {settled && !readStatus && (decisionRead === null || workbench.stale) && (
               <p className="home-read-status" role="status">
                 {workbench.stale ? "Some deal decisions changed." : "Deal decisions unavailable."}{" "}
                 <button className="v2-btn v2-btn--quiet" type="button" onClick={() => void refreshDecisions()}>

@@ -9,7 +9,7 @@ import type {
   UndoHandled,
 } from "../../../../shared/doc-handled.ts";
 import { formatClock } from "../primitives/formatters.ts";
-import { DecisionNoteUndo } from "./deal-update-reviews.tsx";
+import { DecisionNoteUndo } from "./deal-decision-workbench.tsx";
 import { DisclosureChevron } from "./queue-icons.tsx";
 
 const path = "/api/engine/doc/handled";

@@ -525,6 +525,7 @@ const emailCopy = z.object({
   failure_reason: z.string().nullish(),
 });
 const docEmailDraft = emailValues.extend({
+  unavailable: z.literal(true).optional(),
   id: z.guid(),
   conversation_id: z.guid(),
   target_kind: z.enum(["deal", "lead", "vendor"]),
@@ -3657,6 +3658,14 @@ function TurnEmailCard({
     );
   }
   if (draft.conversation_id !== conversationId) return null;
+  if (draft.unavailable)
+    return (
+      <section aria-label="Email needs review">
+        <p>The source changed. Review the evidence before sending.</p>
+        {draft.subject && <p>{draft.subject}</p>}
+        {draft.body && <p style={{ whiteSpace: "pre-wrap" }}>{draft.body}</p>}
+      </section>
+    );
   const { label, revision } = turnEmailTarget(turn, draft);
   return (
     <EmailDraftCard
