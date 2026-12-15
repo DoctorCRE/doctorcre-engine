@@ -42,21 +42,27 @@ const VIEWS = ["map", "teams", "list", "referrals"];
 const DRAWN_VIEWS = new Set(["map", "teams"]);
 const KIND_ORDER = ["vendor", "client", "lead", "deal", "contact"];
 const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal: "Deals", contact: "Contacts" };
+const VENDOR_GROUP_LABELS = new Map([
+  ["Architect", "Architects"], ["Attorney", "Attorneys"], ["Broker", "Brokers"],
+  ["Contractor", "Contractors"], ["CPA", "CPAs"], ["General Contractor", "General Contractors"],
+  ["Inspector", "Inspectors"], ["Landlord rep", "Landlord reps"], ["Lender", "Lenders"],
+]);
 const CENTRE_CHOICES = 50;
 const relationshipDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 const RECORD_PAGES = { deal: ["deals", "deal", "Open deal"], client: ["clients", "record", "Open client"], vendor: ["vendors", "record", "Open vendor"] };
 
+const viewItem = (node) => node.dataset.node ?? node.dataset.cardKey ?? node.dataset.category;
 const focusKey = (node, list) => {
   if (node.dataset.suggestion) return `suggestion:${node.dataset.suggestion}`;
-  const base = node.dataset.node ?? node.dataset.cardKey;
+  const base = viewItem(node);
   if (!base || !list) return base;
-  const seen = list.slice(0, list.indexOf(node)).filter((other) => (other.dataset.node ?? other.dataset.cardKey) === base).length;
+  const seen = list.slice(0, list.indexOf(node)).filter((other) => viewItem(other) === base).length;
   return seen ? `${base}#${seen}` : base;
 };
 
 /** Returns a function that puts focus back on the same item, or its nearest neighbour, after a repaint. */
 function preserveRelationshipFocus(element, surface = element?.closest("[data-relationship-surface]")) {
-  const items = () => [...surface?.querySelectorAll("[data-node],[data-card-key]") ?? []];
+  const items = () => [...surface?.querySelectorAll("[data-node],[data-card-key],[data-category]") ?? []];
   const before = items();
   const anchor = { key: element && focusKey(element, before), index: before.indexOf(element) };
   return () => {
@@ -188,6 +194,7 @@ export function mountRelationshipNetwork({
     epoch = 0,
     disposed = false,
     focus = null,
+    category = null,
     opener = null,
     trail = [],
     expanded = { in: false, out: false },
@@ -200,7 +207,7 @@ export function mountRelationshipNetwork({
     kind: relationshipKind(params.get("kind")),
     owner: params.get("owner") || "",
   };
-  let view = VIEWS.includes(params.get("view")) ? params.get("view") : phone.matches ? "list" : "map";
+  let view = VIEWS.includes(params.get("view")) ? params.get("view") : "map";
   let paneOpen = wide.matches && !phone.matches;
   field("networkSearch").value = currentFilters.q;
   focus = params.get("node");
@@ -218,7 +225,7 @@ export function mountRelationshipNetwork({
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries({
       ...currentFilters,
-      view: view === (phone.matches ? "list" : "map") ? "" : view,
+      view: view === "map" ? "" : view,
       node: focus || "",
       deal: view === "teams" ? teamDealId : "",
       step: linkedEntry?.step,
@@ -240,16 +247,14 @@ export function mountRelationshipNetwork({
     return nodes.find((node) => node.dataset.node === opener.node);
   };
   const mapNetwork = () => peopleNetwork(filterNetwork(snapshot, currentFilters));
-  const defaultCentre = () => (!focus && snapshot && view !== "teams" ? egoLens(mapNetwork(), null)?.centre ?? null : null);
-  const shownId = () => focus ?? (phone.matches ? null : defaultCentre()?.id ?? null);
+  const mapCentre = ({ nodes }) => nodes.find((n) => n.id === focus) ?? nodes.find((n) => n.id === trail.at(-1));
   const focusedRecord = () => {
-    const id = shownId();
-    const node = id ? snapshot?.nodes.find((n) => n.id === id) : null;
+    const node = focus ? snapshot?.nodes.find((n) => n.id === focus) : null;
     return node ? recordView(snapshot, node) : null;
   };
   const showDetail = () => {
     const record = focusedRecord();
-    if (record) detail.show(record, shownId(), { touch: phone.matches });
+    if (record) detail.show(record, focus, { touch: phone.matches });
     else detail.close();
   };
   const collapseSides = () => { expanded = { in: false, out: false }; };
@@ -287,7 +292,7 @@ export function mountRelationshipNetwork({
   };
 
   const highlight = () => {
-    const active = detail.open ? shownId() : focus;
+    const active = focus;
     const selectedSeat = [...canvas.querySelectorAll(".rel-seat > .rel-node")].find((node) => node.dataset.node === focus);
     const ties = new Set([...selectedSeat?.parentElement.querySelectorAll(".rel-tie") ?? []].map((tie) => tie.dataset.node));
     for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus)")) {
@@ -312,12 +317,13 @@ export function mountRelationshipNetwork({
   const select = (id, trigger, { sheet = true } = {}) => {
     if (focus !== id) linkedEntry = null;
     focus = id;
+    category = null;
     if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: id, suggestion: trigger.dataset.suggestion };
     address();
     if ((phone.matches && sheet) || (!phone.matches && trigger)) paneOpen = true;
     if (paneOpen && (!phone.matches || sheet)) showDetail();
     const centre = canvas.querySelector(".rel-lens-focus");
-    if (view === "map" && centre?.dataset.node !== id && mapNetwork().nodes.some((node) => node.id === id)) {
+    if (view === "map" && centre?.dataset.node !== id && filterNetwork(snapshot, currentFilters).nodes.some((node) => node.id === id)) {
       render();
     } else {
       highlight();
@@ -335,15 +341,17 @@ export function mountRelationshipNetwork({
     return [renderTeams(builders, { ...team, camps, nodeMeta, ownerName: partnerName }), summary];
   };
 
-  const renderPeopleCanvas = (network) => {
-    const lens = egoLens(network, focus);
+  const renderPeopleCanvas = (filtered) => {
+    const explicit = mapCentre(filtered);
+    const network = peopleNetwork(filtered, explicit?.id);
+    const lens = explicit && egoLens(network, explicit.id);
     if (!lens) return [empty("No matching relationships"), ""];
     const { centre } = lens;
     if (trail.at(-1) !== centre.id) {
       trail = [centre.id];
       collapseSides();
     }
-    const nodes = new Map(network.nodes.map((node) => [node.id, node]));
+    const nodes = new Map(filtered.nodes.map((node) => [node.id, node]));
     const rendered = renderLens(builders, {
       deals: (network.connectionsByNode.get(centre.id) ?? []).filter(({ other }) => other.kind === "deal" && !other.outcome).length,
       lens, paths: warmPaths(network, centre.id), trail: trail.map((id) => nodes.get(id)).filter(Boolean),
@@ -359,7 +367,10 @@ export function mountRelationshipNetwork({
   };
 
   const paintCanvas = (filtered) => {
-    const [rendered, summary] = view === "teams" ? renderTeamCanvas(filtered) : renderPeopleCanvas(peopleNetwork(filtered));
+    const browsing = view === "map" && !focus;
+    const [rendered, summary] = browsing ? renderCategories(filtered)
+      : view === "teams" ? renderTeamCanvas(filtered) : renderPeopleCanvas(filtered);
+    canvas.classList.toggle("rel-browse", browsing);
     canvasResize?.disconnect();
     canvas.replaceChildren(rendered);
     $("networkSummary").textContent = summary;
@@ -383,7 +394,12 @@ export function mountRelationshipNetwork({
   canvas.onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
-    if (button.dataset.more) {
+    if (button.dataset.category) {
+      category = button.dataset.category;
+      render();
+      canvas.scrollTop = 0;
+      canvas.querySelector("h3")?.focus();
+    } else if (button.dataset.more) {
       const side = button.dataset.more;
       expanded[side] = true;
       paintCanvas(filterNetwork(snapshot, currentFilters));
@@ -391,7 +407,13 @@ export function mountRelationshipNetwork({
     } else if (button.dataset.crumb || button.matches(".rel-lens-side .rel-node, .rel-path-node")) {
       pivot(button.dataset.crumb ?? button.dataset.node, button);
     } else if (button.dataset.node) {
-      select(button.dataset.node, button);
+      const browsing = canvas.classList.contains("rel-browse");
+      select(button.dataset.node, button, { sheet: !browsing });
+      if (browsing) {
+        canvas.scrollTop = 0;
+        $("networkCategoriesBack").scrollIntoView({ block: "start", behavior: "instant" });
+        canvas.querySelector(".rel-lens-focus")?.focus({ preventScroll: true });
+      }
     }
   };
 
@@ -406,15 +428,50 @@ export function mountRelationshipNetwork({
       cells.map((cell) => el("span", { class: "rel-row-cell" }, cell)),
     );
   };
+  const categoryKey = (node) => node.kind === "vendor" && nodeKindLabel(node) !== NODE_LABELS.vendor
+    ? `vendor:${nodeKindLabel(node)}` : node.kind;
+  const categoryLabel = (key) => {
+    const type = key.slice("vendor:".length);
+    return GROUP_LABELS[key] ?? VENDOR_GROUP_LABELS.get(type) ?? type;
+  };
+  const recordCount = (count) => `${count} ${count === 1 ? "record" : "records"}`;
+  const connectionCount = (node) => {
+    const count = snapshot.connectionsByNode.get(node.id)?.length ?? 0;
+    return `${count} ${count === 1 ? "connection" : "connections"}`;
+  };
+  const renderCategories = ({ nodes }) => {
+    const groups = new Map();
+    for (const node of nodes) {
+      const key = categoryKey(node);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(node);
+    }
+    if (category) {
+      const records = groups.get(category) ?? [];
+      return [fragment(
+        el("h3", { class: "vendor-scope-title", tabindex: "-1" }, categoryLabel(category)),
+        records.length ? el("ul", { class: "rel-browse-list", role: "list" }, records.map((node) =>
+          el("li", null, row(node, [nodeMeta(node), connectionCount(node)])))) : empty("No matching relationships"),
+      ), recordCount(records.length)];
+    }
+    const keys = [...groups.keys()].sort((a, b) => {
+      const rank = (key) => key === "client" ? 0 : key.startsWith("vendor") ? 1 : 2;
+      return rank(a) - rank(b) || categoryLabel(a).localeCompare(categoryLabel(b));
+    });
+    return [keys.length ? el("ul", { class: "vendor-tile-grid", role: "list", "aria-label": "Categories" }, keys.map((key) =>
+      el("li", null, el("button", { type: "button", class: "vendor-tile", "data-category": key },
+        el("span", { class: "vendor-tile-head" },
+          el("span", { class: "vendor-tile-name" }, categoryLabel(key)), " ",
+          el("span", { class: "vendor-tile-count" }, groups.get(key).length)))))) : empty("No matching relationships"),
+    recordCount(nodes.length)];
+  };
   const paintList = (filtered) => {
     const groups = KIND_ORDER.map((kind) => [kind, filtered.nodes.filter((n) => n.kind === kind)]).filter(([, nodes]) => nodes.length);
     $("networkNodes").replaceChildren(...(groups.length
       ? groups.map(([kind, nodes]) => el("section", { class: "rel-group", "aria-labelledby": `group-${kind}` },
           el("h3", { class: "rel-group-heading", id: `group-${kind}` }, `${GROUP_LABELS[kind]} `, el("span", { class: "v2-count" }, String(nodes.length))),
-          el("ul", { role: "list" }, nodes.map((n) => {
-            const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
-            return el("li", null, row(n, [n.territory || "", n.owner ? partnerName(n.owner) : "", `${count} ${count === 1 ? "connection" : "connections"}`]));
-          })),
+          el("ul", { role: "list" }, nodes.map((n) =>
+            el("li", null, row(n, [n.territory || "", n.owner ? partnerName(n.owner) : "", connectionCount(n)])))),
         ))
       : [empty("No matching relationships")]));
   };
@@ -454,26 +511,12 @@ export function mountRelationshipNetwork({
       : empty("No offered introductions"));
     return { referrers: referrals.length, offers: allIntros.length };
   };
-  const mapCentreState = () => {
-    if (!snapshot) return { name: "Most connected", showHint: false };
-    const network = mapNetwork();
-    const explicit = network.nodes.find((n) => n.id === focus) ?? null;
-    if (explicit) return { name: explicit.name, showHint: false };
-    const defaultMapCentre = egoLens(network, null)?.centre ?? null;
-    const drawnId = focus ? canvas.querySelector(".rel-lens-focus")?.dataset.node : null;
-    const drawn = drawnId ? network.nodes.find((n) => n.id === drawnId) ?? null : null;
-    const fallback = drawn ?? defaultMapCentre;
-    return {
-      name: fallback?.name ?? "Most connected",
-      showHint: Boolean(fallback && fallback.id === defaultMapCentre?.id),
-    };
-  };
   const paintCentreControl = (teams) => {
-    const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;
-    const state = teams ? { name: deal?.name ?? "None yet", showHint: false } : mapCentreState();
+    const filtered = snapshot && (teams || focus) ? filterNetwork(snapshot, currentFilters) : null;
+    const deal = teams && filtered ? chosenDeal(teamDeals(filtered)) : null;
+    const centre = !teams && filtered ? mapCentre(filtered) : null;
     $("networkCentre").querySelector(".rel-centre-label").textContent = teams ? "Deal" : "Centered on";
-    $("networkCentreName").textContent = state.name;
-    $("networkCentreHint").hidden = !state.showHint;
+    $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : centre?.name ?? "Choose a record";
     $("networkCentre").disabled = !snapshot || (teams && !deal);
   };
   const paintChrome = () => {
@@ -487,7 +530,9 @@ export function mountRelationshipNetwork({
     for (const tab of tabs) $(tab.getAttribute("aria-controls")).hidden = !tabs.some((one) => one.dataset.view === view && one.getAttribute("aria-controls") === tab.getAttribute("aria-controls"));
     const chosenTab = tabs.find((tab) => tab.dataset.view === view);
     if (DRAWN_VIEWS.has(view)) $("mapView").setAttribute("aria-labelledby", chosenTab.id);
-    $("networkHeading").textContent = view === "teams" ? "Deal team" : "Relationship map";
+    $("networkHeading").textContent = view === "teams" ? "Deal team" : focus ? "Relationship map" : "Relationship categories";
+    $("networkCategoriesBack").hidden = view !== "map" || !snapshot || !(category || focus);
+    $("networkLegend").hidden = view === "map" && !focus;
     paintCentreControl(view === "teams");
     const chips = [
       ["q", currentFilters.q && `“${currentFilters.q}”`],
@@ -530,7 +575,7 @@ export function mountRelationshipNetwork({
       if (view === "referrals") {
         $("networkSummary").textContent = `${referralCounts.referrers} ${referralCounts.referrers === 1 ? "referrer" : "referrers"} · ${referralCounts.offers} ${referralCounts.offers === 1 ? "offer" : "offers"}`;
       } else {
-        $("networkSummary").textContent = `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
+        $("networkSummary").textContent = recordCount(filtered.nodes.length);
       }
       highlight();
     }
@@ -646,8 +691,25 @@ export function mountRelationshipNetwork({
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs, periodic: false });
   const selectView = (next) => {
     view = next;
+    category = null;
     address();
     render();
+  };
+  $("networkCategoriesBack").onclick = () => {
+    const previous = category;
+    category = null;
+    focus = null;
+    trail = [];
+    linkedEntry = null;
+    opener = null;
+    collapseSides();
+    detail.close();
+    address();
+    render();
+    canvas.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: "instant" });
+    const tile = [...canvas.querySelectorAll("[data-category]")].find((button) => button.dataset.category === previous);
+    (tile ?? $("networkHeading")).focus({ preventScroll: true });
   };
   $("networkViews").onclick = (event) => {
     const tab = event.target.closest("[data-view]");
@@ -747,10 +809,9 @@ export function mountRelationshipNetwork({
     centreSearch.placeholder = teams ? "Find a deal" : "Find a record";
     centreMenu.querySelector("label").textContent = centreSearch.placeholder;
     centreMenu.querySelector("#networkCentreChoices").replaceChildren(
-      ...(q || teams ? [] : [el("button", { type: "button", class: "v2-menu-item", "data-centre": "" }, "Most connected")]),
       ...matches.map((n) => el("button", { type: "button", class: "v2-menu-item", "data-centre": n.id },
         nodeGlyph(n.kind, svg), el("span", null, n.name), el("span", { class: "sr-only" }, `, ${NODE_LABELS[n.kind]}`))),
-      ...(matches.length || !q ? [] : [empty("No matching records")]),
+      ...(matches.length ? [] : [empty("No matching records")]),
     );
   };
   centreSearch.oninput = paintCentreChoices;
@@ -767,21 +828,13 @@ export function mountRelationshipNetwork({
       teamDealId = choice.dataset.centre;
       address();
       render();
-    } else if (choice.dataset.centre) {
+    } else {
       trail = [choice.dataset.centre];
       collapseSides();
       if (canvas.querySelector(".rel-lens-focus")?.dataset.node === choice.dataset.centre) {
         paintCanvas(filterNetwork(snapshot, currentFilters));
       }
       select(choice.dataset.centre, $("networkCentre"));
-    } else {
-      trail = [];
-      collapseSides();
-      focus = null;
-      linkedEntry = null;
-      detail.close();
-      address();
-      render();
     }
     $("networkCentre").focus();
   };

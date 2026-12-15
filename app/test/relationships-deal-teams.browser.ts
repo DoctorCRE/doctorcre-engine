@@ -85,8 +85,11 @@ async function openRelationships(
       json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "{}" }] } },
     });
   });
-  await page.goto(`${server.url}/relationships?mode=live${view ? `&view=${view}` : ""}`);
+  await page.goto(
+    `${server.url}/relationships?mode=live${view === "teams" ? "&view=teams" : "&node=party:demo-client"}`,
+  );
   await page.locator("#networkCanvas [data-node]").first().waitFor();
+  if (width === 390 && view !== "teams") await page.locator("#networkDetailClose").click();
   return page;
 }
 

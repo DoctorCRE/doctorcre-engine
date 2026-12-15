@@ -191,6 +191,36 @@ test("deal camps group seats by provenance, show roles and count work shared acr
   );
 });
 
+test("shared-deal links are visible in Network and do not imply Deal Teams provenance", () => {
+  const deal = { id: "deal:demo-move", name: "Demo Move", kind: "deal" };
+  const team = { deal, referrer: null, client: beta, members: [other, delta], edges: [] };
+  const shared = (from: string, to: string) => ({ ...edge(from, to, "works_with"), id: `team:${from}:${to}` });
+  const network = {
+    nodes: [deal, beta, other, delta, target],
+    suggestions: [],
+    edges: [
+      shared(beta.id, other.id),
+      shared(other.id, delta.id),
+      shared(other.id, target.id),
+      { ...edge(beta.id, delta.id), id: "link:demo-client-tie" },
+    ],
+  };
+  const [owner, client] = dealCamps(team, network, () => "Joe");
+  assert.equal(owner?.key, "owner");
+  assert.deepEqual(
+    owner.seats.map(({ node }) => node.id),
+    [other.id],
+  );
+  assert.deepEqual(owner.seats[0]?.ties, []);
+  assert.deepEqual(
+    client?.seats.map(({ node }) => node.id),
+    [delta.id],
+  );
+  const lens = egoLens(network, beta.id);
+  assert.ok(lens?.outbound.some(({ node }) => node.id === other.id));
+  assert.ok(warmPaths(network, beta.id).some((path) => path.target.id === target.id));
+});
+
 test("a fan preserves the order of its curves up to their shared point and from fanned anchors", () => {
   let seed = 37;
   const next = () => {

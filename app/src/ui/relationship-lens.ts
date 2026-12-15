@@ -406,9 +406,10 @@ export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: st
   const teamNodes = new Map(
     [referrer, client, ...team.members].filter((node) => node !== null).map((node) => [node.id, node]),
   );
-  const people = assignCamps(team, network.edges, { referrerCamp, ownerCamp, clientCamp });
+  const recordedEdges = network.edges.filter(({ id }) => !id.startsWith("team:"));
+  const people = assignCamps(team, recordedEdges, { referrerCamp, ownerCamp, clientCamp });
   const { roles, history } = dealRolesAndHistory(people, deal, network.edges);
-  const ties = collectTies(people, teamNodes, team, network.edges, history);
+  const ties = collectTies(people, teamNodes, team, recordedEdges, history);
   if (referrer) referrerCamp.headTies = ties(referrer.id);
   if (client) clientCamp.headTies = ties(client.id);
   for (const node of team.members) {

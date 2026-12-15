@@ -78,7 +78,11 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
     await page.locator('#networkFilter').focus();
     await page.keyboard.press('Escape');
     await page.locator('#mapTab').click();
-    await page.locator('#networkCanvas [data-node]').first().waitFor({ timeout: remaining() });
+    const canvas = page.locator('#networkCanvas');
+    await canvas.locator('[data-category]').first().click({ timeout: remaining() });
+    await canvas.locator('.rel-browse-list [data-node]').first().click({ timeout: remaining() });
+    const centre = await canvas.locator('.rel-lens-focus').getAttribute('data-node', { timeout: remaining() });
+    assert.ok(ids.has(centre), 'map centres on a record of the chosen kind');
     const edges = await page.locator('[data-edge-from]').evaluateAll(nodes => nodes.map(n => ({from:n.dataset.edgeFrom,to:n.dataset.edgeTo,via:n.dataset.edgeVia})));
     for (const edge of edges) {
       assert.ok(ids.has(edge.from) && ids.has(edge.to) && (!edge.via || ids.has(edge.via)), 'complete path endpoints');

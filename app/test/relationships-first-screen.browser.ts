@@ -91,13 +91,19 @@ async function openRelationships(
   more = 240,
   view = "",
   shape = (network: Network) => network,
-  centre = "",
+  centre = view ? "" : "party:demo-client",
+  theme?: "light" | "dark",
 ) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: width <= 760 });
+  if (theme) {
+    await page.addInitScript((theme) => {
+      localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
+    }, theme);
+  }
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, [], "the page raised no errors"));
@@ -144,6 +150,197 @@ const groups = (page: Page) =>
     })),
   );
 const placeholder = /^(?:An old record|Unnamed )/;
+
+function networkWithVendorTypes(network: Network) {
+  const types = new Map([
+    ["party:demo-lender", "Lender"],
+    ["party:demo-build", "Contractor"],
+  ]);
+  return { ...network, nodes: network.nodes.map((node) => ({ ...node, vendor_type: types.get(node.id) })) };
+}
+
+for (const [width, height] of [
+  [390, 844],
+  [1280, 800],
+  [1440, 900],
+] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Network categories open and return at ${width}x${height} in ${theme}`, async (t) => {
+      const page = await openRelationships(t, width, height, 0, "", networkWithVendorTypes, "", theme);
+      const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+      const panel = page.getByRole("tabpanel", { name: "Network" });
+      const button = (name: string | RegExp) => panel.getByRole("button", { name });
+      const clients = button(/^Clients 5$/);
+      const lenders = button(/^Lenders 1$/);
+      const allCategories = button("All categories");
+      const lens = panel.locator(".rel-lens-focus");
+      const detail = page.locator("#networkDetail");
+      async function expectFit() {
+        assert.equal((await pageScrolls(page)).sideways, false);
+        assert.deepEqual(
+          await panel.evaluate((p) =>
+            [p, ...p.querySelectorAll("#networkCanvas, ul")]
+              .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth)
+              .map((node) => node.id || node.className),
+          ),
+          [],
+        );
+      }
+
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(clients).toBeVisible({ timeout: 2000 });
+      await expect(lenders).toBeVisible();
+      await expect(button(/^Contractors 1$/)).toBeVisible();
+      await expect(button(/^Deals 3$/)).toBeVisible();
+      await expect(button(/^Contacts 2$/)).toBeVisible();
+      await expect(lens).toHaveCount(0);
+      await expect(detail).toBeHidden();
+      assert.equal(new URL(page.url()).searchParams.has("node"), false);
+      await expectFit();
+      if (width === 390) assert.ok(await lenders.evaluate((tile) => tile.getBoundingClientRect().height >= 44));
+
+      await clients.click();
+      await expect(panel.getByRole("heading", { name: "Clients" })).toBeVisible();
+      await expect(button(/Demo Healthcare Lending/)).toHaveCount(0);
+      const dental = button(/Demo Coastal Dental.*Client · Demo Coast.*4 connections/);
+      await expect(dental).toBeVisible();
+      await page.locator("#networkFilter").click();
+      await page.locator("#networkSearch").fill("Demo Therapy");
+      await expect(dental).toHaveCount(0);
+      await expect(button(/Demo Therapy Group/)).toBeVisible();
+      await page.locator("#networkReset").click();
+      await page.keyboard.press("Escape");
+      await expectFit();
+      if (width === 390) {
+        for (const control of [allCategories, dental]) {
+          const box = await control.boundingBox();
+          assert.ok(box && box.width >= 44 && box.height >= 44);
+        }
+      }
+
+      await dental.click();
+      await expect(lens).toContainText("Demo Coastal Dental");
+      await expect(page.locator("#networkCentreName")).toHaveText("Demo Coastal Dental");
+      assert.equal(new URL(page.url()).searchParams.get("node"), "party:demo-client");
+      if (width > 390) await expect(detail).toContainText("Demo Coastal Dental");
+      await expectFit();
+      await allCategories.click();
+      await expect(clients).toBeVisible();
+      await expect(lens).toHaveCount(0);
+      await expect(detail).toBeHidden();
+      assert.equal(new URL(page.url()).searchParams.has("node"), false);
+
+      if (width === 1440) {
+        await button(/^Deals 3$/).click();
+        await button(/Demo Dental Relocation/).click();
+        await expect(lens).toContainText("Demo Dental Relocation");
+        assert.equal(new URL(page.url()).searchParams.get("node"), "deal:demo-won");
+        await allCategories.click();
+      }
+
+      for (const [name, content] of [
+        ["Deal Teams", ".rel-teams"],
+        ["List", "#networkNodes [data-node]"],
+        ["Referrals", "#networkReferrals [data-node]"],
+      ] as const) {
+        await tab(name).click();
+        await expect(tab(name)).toHaveAttribute("aria-selected", "true");
+        await expect(page.locator(content).first()).toBeVisible();
+        assert.equal((await pageScrolls(page)).sideways, false);
+      }
+      await tab("Network").click();
+      await expect(lenders).toBeVisible();
+      const url = new URL(page.url());
+      url.searchParams.set("node", "party:demo-lender");
+      await page.goto(url.href);
+      await expect(lens).toContainText("Demo Healthcare Lending");
+      await expect(detail).toContainText("Demo Healthcare Lending");
+      await expect(clients).toHaveCount(0);
+      await expectFit();
+    });
+  }
+}
+
+test("Tapping a scrolled category row brings the focused card and All categories into view at 390x844", async (t) => {
+  const page = await openRelationships(
+    t,
+    390,
+    844,
+    26,
+    "",
+    (network) => {
+      const extra = network.nodes.filter((node) => node.id.startsWith("party:demo-many-"));
+      const vendors = new Map(extra.slice(-6).map((node, i) => [node.id, `Demo vendor type ${i + 1}`]));
+      network.nodes = network.nodes.map((node) => {
+        if (!extra.includes(node)) return node;
+        const vendor_type = vendors.get(node.id);
+        return vendor_type ? { ...node, kind: "vendor", vendor_type } : { ...node, kind: "client" };
+      });
+      const [edge] = network.edges;
+      if (!edge) throw Error("Missing relationship fixture");
+      network.edges.push(
+        ...extra.slice(0, 20).flatMap(({ id: to }) =>
+          Array.from(vendors.keys(), (from) => ({
+            ...edge,
+            id: `${from}-introduced-${to}`,
+            from,
+            to,
+            kind: "introduced",
+          })),
+        ),
+      );
+      return network;
+    },
+    "",
+  );
+  const clients = page.getByRole("button", { name: "Clients 25" });
+  const allCategories = page.getByRole("button", { name: "All categories" });
+  const row = page.getByRole("button", { name: /Demo Practice 019.*6 connections/ });
+  await clients.tap();
+  await row.evaluate((button) => button.scrollIntoView({ block: "center", behavior: "instant" }));
+  const listScroll = await page.evaluate(() => scrollY);
+  assert.ok(listScroll > 300, `the category list scrolled down the page: ${listScroll}px`);
+  await row.tap();
+
+  const card = page.locator(".rel-lens-focus");
+  await expect(card).toContainText("Demo Practice 019");
+  await animationsSettled(page);
+  await expect(allCategories).toBeInViewport({ ratio: 1 });
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await expect(card).toBeFocused();
+  assert.ok(
+    await card.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }),
+    "the focused card is above the phone navigation",
+  );
+
+  await page.evaluate(() => window.scrollTo({ top: 160, behavior: "instant" }));
+  assert.ok(await page.evaluate(() => scrollY > 0));
+  await expect(allCategories).toBeInViewport({ ratio: 1 });
+  await allCategories.tap();
+  await expect(clients).toBeInViewport({ ratio: 1 });
+  assert.equal(await page.evaluate(() => scrollY), 0);
+});
+
+test("Pivoting from a deal to its referring lender keeps a breadcrumb back to the deal", async (t) => {
+  const page = await openRelationships(t, 390, 844, 0, "", networkWithVendorTypes, "");
+  const map = page.getByRole("tabpanel", { name: "Network" });
+  const card = map.locator(".rel-lens-focus");
+  await map.getByRole("button", { name: "Deals 3" }).tap();
+  await map.getByRole("button", { name: /Demo Dental Relocation/ }).tap();
+  await expect(card).toContainText("Demo Dental Relocation");
+  await map.getByRole("button", { name: "Demo Healthcare Lending, Lender · Demo Coast, Referred" }).tap();
+  await expect(card).toContainText("Demo Healthcare Lending");
+  await expect(map.locator('.rel-lens-grid [data-node="deal:demo-won"]')).toHaveCount(0);
+
+  const trail = map.getByRole("navigation", { name: "Trail" });
+  await expect(trail.getByRole("button")).toHaveText(["Demo Dental Relocation", "Demo Healthcare Lending"]);
+  await trail.getByRole("button", { name: "Demo Dental Relocation" }).tap();
+  await expect(card).toContainText("Demo Dental Relocation");
+  assert.equal(new URL(page.url()).searchParams.get("node"), "deal:demo-won");
+});
 
 test("Warm paths display all three routes to the same record", async (t) => {
   const centre = "party:demo-lender";
@@ -350,7 +547,7 @@ test("placeholder names do not lead and never read as people or companies", asyn
   );
 });
 
-test("Relationships starts with connected records and still opens isolated records", async (t) => {
+test("Network maps a chosen connected record and still opens isolated records", async (t) => {
   const page = await openRelationships(t, 1440, 900, 1_000);
   const canvas = page.locator("#networkCanvas");
   const centre = canvas.locator(".rel-lens-focus");
@@ -388,11 +585,9 @@ test("Relationships starts with connected records and still opens isolated recor
   await page.locator("#networkFilter").click();
   await page.locator("#networkSearch").fill("Demo Practice 00");
   await expect(canvas.locator("path.rel-edge")).toHaveCount(0);
-  await expect(summary).toHaveText("No relationships among these records");
-  const focusName = (await canvas.locator(".rel-lens-focus .rel-card-name").textContent()) ?? "";
-  await expect(page.locator("#networkCentreName")).toHaveText(focusName);
-  await expect(page.locator("#networkCentreHint")).toBeVisible();
-  await expect(page.locator("#networkCentreHint")).toHaveText("· most connected");
+  await expect(canvas.locator(".rel-lens-focus")).toHaveCount(0);
+  await expect(canvas.getByRole("button", { name: /^Contacts / })).toBeVisible();
+  await expect(page.locator("#networkCentreName")).toHaveText("Choose a record");
 });
 
 test("pivot keeps a breadcrumb and every wire stays between columns", async (t) => {
@@ -552,7 +747,7 @@ for (const theme of ["light", "dark"]) {
     const hovered = await appearance();
     assert.notEqual(hovered.backgroundColor, before.backgroundColor);
     assert.notEqual(hovered.borderTopColor, before.borderTopColor);
-    await page.locator("#networkHeading").focus();
+    await page.getByRole("button", { name: "All categories" }).focus();
     await page.keyboard.press("Tab");
     await expect(card).toBeFocused();
     const outline = await card.evaluate((node) => {
@@ -577,14 +772,14 @@ for (const theme of ["light", "dark"]) {
   });
 }
 
-test("Relationships stays usable on a phone", async (t) => {
-  const page = await openRelationships(t, 390, 844);
+test("Relationships List, Network and Deal Teams stay usable on a phone", async (t) => {
+  const page = await openRelationships(t, 390, 844, 240, "list");
   await page.screenshot({ path: `${shots}/relationships-390.png` });
   assert.equal((await pageScrolls(page)).sideways, false, "nothing scrolls sideways");
   assert.equal(
     await page.getByRole("tab", { name: "List" }).getAttribute("aria-selected"),
     "true",
-    "a phone opens on List",
+    "an explicit List link opens on List",
   );
   const first = await page.locator("#networkNodes [data-node]").first().boundingBox();
   assert.ok(first && first.y <= 300, `the list starts on the first screen, at ${first?.y}px`);
@@ -700,19 +895,10 @@ test("vendor cards read as their type and city and clients stay Client", async (
   await expect(page.locator("#networkDetail .v2-pane-eyebrow")).toHaveText("Lender");
 });
 
-test("default load opens the detail pane at 1440 without writing node and keeps it closed at 1024", async (t) => {
-  const wide = await openRelationships(t, 1440, 900, 0);
-  const focusName = (await wide.locator(".rel-lens-focus .rel-card-name").textContent()) ?? "";
-  await expect(wide.locator("#networkDetail")).toBeVisible();
-  await expect(wide.locator("#relationshipTitle")).toHaveText(focusName);
-  assert.equal(new URL(wide.url()).searchParams.has("node"), false);
-  await expect(wide.locator("#networkCentreName")).toHaveText(focusName);
-  await expect(wide.locator("#networkCentreHint")).toBeVisible();
-  await expect(wide.locator("#networkCentreHint")).toHaveText("· most connected");
-
-  const narrow = await openRelationships(t, 1024, 768, 0);
-  await expect(narrow.locator(".rel-lens")).toBeVisible();
-  await expect(narrow.locator("#networkDetail")).toHaveCount(0);
+test("a direct record link opens the detail pane at 1024", async (t) => {
+  const page = await openRelationships(t, 1024, 768, 0);
+  await expect(page.locator(".rel-lens-focus")).toContainText("Demo Coastal Dental");
+  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Coastal Dental");
 });
 
 test("empty inbound side collapses, focus stays centered in its column, and warm paths stay compact", async (t) => {
@@ -931,14 +1117,15 @@ test("warm paths show glyphs, count one arrow per hop, right-align the tag, hold
   assert.deepEqual(overflows, []);
 });
 
-test("the default pane follows the filtered centre and closes when no records match", async (t) => {
+test("filtering out the chosen record closes the pane and shows matching categories", async (t) => {
   const page = await openRelationships(t, 1440, 900, 0);
   await expect(page.locator("#networkDetail")).toBeVisible();
   await page.locator("#networkFilter").click();
   const search = page.locator("#networkSearch");
   await search.fill("Demo Practice Builders");
-  await expect(page.locator("#networkCentreName")).toHaveText("Demo Practice Builders");
-  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Practice Builders");
+  await expect(page.locator("#networkCentreName")).toHaveText("Choose a record");
+  await expect(page.getByRole("button", { name: "Vendors 1" })).toBeVisible();
+  await expect(page.locator("#networkDetail")).toHaveCount(0);
   await search.fill("no matching record anywhere");
   await expect(page.locator("#networkDetail")).toHaveCount(0);
   assert.equal(new URL(page.url()).searchParams.has("node"), false);
@@ -960,11 +1147,11 @@ test("pane omits empty Doc tab, selects whole connection rows, exposes accessibl
   await page.locator("#mapTab").click();
   const pathButton = page.locator(".rel-path-node").first();
   await expect(pathButton).toHaveAttribute("aria-label", /, (Vendor|Client|Lead|Contact|Deal)$/);
-  const drawnCenter = (await page.locator(".rel-lens-focus .rel-card-name").textContent())?.trim() ?? "";
   const dealConnection = page.locator('#networkDetail [data-open-node^="deal:"]').first();
   if ((await dealConnection.count()) > 0) {
+    const id = await dealConnection.getAttribute("data-open-node");
     await dealConnection.click();
-    await expect(page.locator("#networkCentreName")).toHaveText(drawnCenter);
+    await expect(page.locator(".rel-lens-focus")).toHaveAttribute("data-node", id ?? "");
   }
 });
 

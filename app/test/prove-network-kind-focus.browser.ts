@@ -57,7 +57,9 @@ async function fixture(t: TestContext, mode: string) {
         ...value,
         body:
           mode === "failure" && path === "/js/relationship-network.js"
-            ? value.body.toString().replace(/(networkSummary"\)\.textContent=)`\$\{\w+\.nodes\.length\} /, "$1`12 ")
+            ? value.body
+                .toString()
+                .replace(/(networkSummary"\)\.textContent=)\w+\(\w+\.nodes\.length\)/, '$1"12 records"')
             : value.body,
       },
     ]),
@@ -108,7 +110,13 @@ for (const mode of ["equal", "descendant", "older", "unrelated", "unknown", "fai
         "--cdp-url",
         browserFixture.endpoint,
       ];
-      if (mode === "failure") await assert.rejects(promisify(execFile)(process.execPath, args), { code: 1 });
+      if (mode === "failure")
+        await assert.rejects(promisify(execFile)(process.execPath, args), (error) => {
+          const { code, stdout } = commandError(error);
+          assert.equal(code, 1);
+          assert.match(stdout, /exact count/);
+          return true;
+        });
       else assert.equal(JSON.parse((await promisify(execFile)(process.execPath, args)).stdout).status, "passed");
       assert.ok(browser.isConnected(), "proof disconnect preserves acquired test browser");
       assert.equal((await browser.newContext()).pages().length, 0);
