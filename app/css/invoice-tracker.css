@@ -291,7 +291,7 @@
   text-overflow: ellipsis;
 }
 .invoice-sub, .row-date, .row-age { font-size: var(--font-size-small); }
-/* The sub-line flows as text, so each " · " keeps one space either side and a long line ends in an ellipsis. */
+.invoice-split::after { content: " · "; }
 .invoice-row .invoice-sub { display: block; }
 .row-date, .row-age { color: var(--fg-2); }
 .row-date, .row-age, .row-money { font-variant-numeric: tabular-nums; }
@@ -447,6 +447,8 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   .invoice-row.v2-row { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); }
   .invoice-row .v2-row-title { grid-row: 1; grid-column: 1; }
   .invoice-row .invoice-sub { grid-row: 2; grid-column: 1; }
+  .invoice-split { display: block; white-space: normal; }
+  .invoice-split::after { content: none; }
   .row-money { grid-row: 1; grid-column: 2; }
   .invoice-row :is(.v2-row-title, .row-money) { align-self: first baseline; }
   .row-date, .row-age { display: none; }

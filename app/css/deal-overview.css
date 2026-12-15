@@ -9,6 +9,7 @@
 .deal-invoice-marks dt { color: var(--fg-3); font-size: var(--font-size-small); }
 .deal-invoice-marks dd { margin: 0; }
 .deal-invoice .deal-invoice-allocation { margin-block-start: var(--space-1); color: var(--warn-ink); font-size: var(--font-size-small); }
+.deal-invoice .deal-invoice-allocation[data-ready] { color: var(--fg-1); }
 .deal-overview-details .deal-park-line { margin-top: 0; }
 /* The next action starts level with the other pane's heading; its due day never breaks across lines. */
 .deal-overview-grid .deal-current-action { margin-block-start: 0; }

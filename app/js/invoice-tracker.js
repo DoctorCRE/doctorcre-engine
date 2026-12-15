@@ -11,7 +11,7 @@ import { readInvoicePayment, renderBillingReview } from './ui-record-contracts.g
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
-import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, daysPastDue, SPLIT_PENDING } from './invoice-tracker-model.js';
+import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, daysPastDue } from './invoice-tracker-model.js';
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
@@ -222,11 +222,11 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     return element('button', {
       type: 'button', class: `invoice-row v2-row${row.key === selected ? ' is-selected' : ''}`,
       'data-age': row.bucket ?? '', 'data-invoice-key': row.key, 'data-invoice': row.key,
-      'aria-label': `${row.name}, ${partner}, invoiced ${invoiceDay}, ${statusLabel(row)}, ${ageLabel}, commission ${amount}${row.splitPending ? `, ${SPLIT_PENDING}` : ''}`,
+      'aria-label': `${row.name}, ${partner}, invoiced ${invoiceDay}, ${statusLabel(row)}, ${ageLabel}, commission ${amount}${row.splitLabel ? `, ${row.splitLabel}` : ''}`,
       ...(row.key === selected ? { 'aria-current': 'true' } : {}),
     }, element('strong', { class: 'v2-row-title', title: row.name }, row.name),
     element('span', { class: 'invoice-sub v2-row-meta' },
-      ...(row.splitPending ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), partner,
+      ...(row.splitLabel ? [element('span', { class: 'invoice-split' }, row.splitLabel)] : []), partner,
       ...(row.invoiceDay ? [element('span', { class: 'invoice-sub-date' }, ` · ${shortDay}`)] : []),
       ...(row.age === null ? [] : [element('span', { class: 'invoice-sub-age' }, ` · ${ageLabel}`)])),
     element('span', { class: 'row-date' }, invoiceDay),
@@ -336,7 +336,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     dueNote.hidden = !dueText;
     field('invoiceAgeLabel').hidden = field('invoiceAge').hidden = row.status !== 'paid';
     field('invoiceAge').textContent = row.age ?? '—';
-    field('invoiceSplit').hidden = !row.splitPending;
+    field('invoiceSplit').textContent = row.splitLabel;
+    field('invoiceSplit').hidden = !row.splitLabel;
     const installments = rows.filter(entry => entry.deal_id === row.deal_id && entry.commission_id)
       .sort((a, b) => (a.invoiceDay ?? a.due_on ?? '9999').localeCompare(b.invoiceDay ?? b.due_on ?? '9999')
         || (a.due_on ?? '').localeCompare(b.due_on ?? '') || a.key.localeCompare(b.key));

@@ -800,6 +800,18 @@ test('large and aggregate currency values fit 320px with unavailable web fonts',
  }
 });
 
+test('the phone ledger and reading pane show the partner\'s deal take', async t => {
+  const data = invoiceTrackerFixture(today);
+  data.your_take_by_deal = { [data.entries[3].deal_id]: '4125.00' };
+  const { page } = await open(t, { data, width: 390 });
+  const row = page.locator('[data-invoice]').first();
+  const label = 'Your take $4,125.00 (deal)';
+  assert.ok((await row.getAttribute('aria-label')).includes(label));
+  assert.ok(await row.locator('.invoice-sub').evaluate(line => line.scrollWidth <= line.clientWidth));
+  await row.click();
+  await page.locator('#invoiceDetail').getByText(label, { exact: true }).waitFor();
+});
+
 test('a closed deal can record its first installment while splits are pending', async t => {
  const data = invoiceTrackerFixture(today);
  const row = data.entries.find(entry => !entry.commission_id);

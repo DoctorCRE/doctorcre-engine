@@ -1,6 +1,6 @@
 # Invoices
 
-The ledger keeps closed deals visible while they await an invoice. A dash marks a missing value. An amount of zero appears as $0.00. Recorded installments show **Split pending** until both the gross commission and the owner's ladder are available.
+The ledger keeps closed deals visible while they await an invoice. A dash marks a missing value. An amount of zero appears as $0.00. Recorded installments show **Split pending** until the gross commission and all shares are known. **Your take** shows your total for the deal, even when you select a single installment.
 
 **Local** and **National accounts** beside the title split the ledger as on Deals. Local is the default, and the totals follow the choice. Use the status tabs, owner scope, or search to narrow the ledger. **Owed by days open** groups unpaid invoices by days since they were sent. The summary shows USD amounts with two decimal places and counts unpaid invoices without a recorded amount. If every amount in a group of unpaid invoices is unknown, the amount shown is a dash. The total's caption shows how many unpaid invoices are overdue. Each segment's bar shows its share of the total owed. On a computer each segment also shows how many invoices it holds. Select a segment to filter unpaid invoices by that age. Select it again or remove its chip to restore the other ages. The four ranges match Deals. The footer's **Updated** time refreshes the ledger. If the refresh fails, the last known rows stay visible with an explanation.
 

@@ -1500,6 +1500,7 @@ export async function createFixtureClient(opts = {}) {
   }
 
   const industryEvents = new Map();
+  const commissions = new Map();
   const invoices = createInvoiceFixture({ actor: selfActor, entries: opts.invoiceEntries, today: opts.today });
   function actionsFor(deal) {
     return [...(deal.email_actions || []), ...(deal.next_step ? [{ id: `a-${deal.id}`, owner: deal.owner,
@@ -1531,6 +1532,14 @@ export async function createFixtureClient(opts = {}) {
   const client = {
     ...knowledge,
     ...invoices,
+    async saveDealCommission(deal, body) {
+      getDealOrThrow(deal);
+      const version = commissions.get(deal)?.base_version ?? null;
+      if (body.base_version !== version) return { ok: false, problem: { error: 'version_conflict' } };
+      const base_version = (version ?? 0) + 1;
+      commissions.set(deal, { ...body, base_version });
+      return { ok: true, data: { ok: true, base_version } };
+    },
     async getRelationshipNetwork({ step, activity } = {}) {
       return { ...relationshipNetworkFixture(), ...(step ? { focused_step: null } : activity ? { focused_activity: null } : {}) };
     },
@@ -1624,6 +1633,7 @@ export async function createFixtureClient(opts = {}) {
         .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at));
       const critical_dates = (criticalDates.get(dealId) || []).map(row => ({ ...row }));
       return { items: structuredClone(deal.items || []), item_schema_version: 'deal-items.v1', deal: {...deal, phase_change: phaseChangeFor(dealId)}, thread, critical_dates, history: hist,
+        commission: structuredClone(commissions.get(dealId) ?? null), commission_split: [],
         next_actions: actionsFor(deal),
         activities: activitiesFor(dealId).slice(0, 4),
         participants: [{ role: 'lead', name: actorLabel(deal.owner), actor: deal.owner },

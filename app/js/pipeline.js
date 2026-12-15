@@ -73,7 +73,7 @@ import { boardPreload } from './ui-deals-board-preload.generated.js';
 
 // Deal-pane code loads when a deal first opens, so the board paints without downloading it.
 let repeatDateMessage, repeatOptionNodes, writeStep, createSharedNote, sharedNotesOn, mountDealPlan, signingCaption,
-  mountCommissionInstallment, invoiceInstallmentVersion, projectInvoices, SPLIT_PENDING,
+  mountCommissionInstallment, invoiceInstallmentVersion, projectInvoices,
   emailConversation, redactEmailAddresses, suggestionEmail,
   clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy,
   mountDealItemSheet, foldEmailBody, filedSendOutcome, mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering,
@@ -107,7 +107,7 @@ function loadDealPane() {
     ({ createSharedNote, sharedNotesOn } = sharedNotes);
     ({ mountDealPlan, signingCaption } = plan);
     ({ mountCommissionInstallment } = installment);
-    ({ invoiceInstallmentVersion, projectInvoices, SPLIT_PENDING } = invoices);
+    ({ invoiceInstallmentVersion, projectInvoices } = invoices);
     ({ emailConversation, redactEmailAddresses, suggestionEmail } = emails);
     ({ clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy } = portal);
     ({ mountDealItemSheet } = itemSheetModule);
@@ -2493,7 +2493,7 @@ function selectWorkspaceTab(id, { updateUrl = true } = {}) {
   placeFreshness(id);
   if (id === 'overview') {
     void heldInvoicePanel?.refresh();
-    refreshDealInstallments();
+    void dealInstallmentPanel?.refresh();
   }
   if (id === 'overview' || id === 'client-portal') void dealSkillsPanel?.refresh();
   if (id === 'plan') renderPlan(state.panelDetail);
@@ -2549,9 +2549,6 @@ function workspaceEventsHtml(detail, nextItem) {
 }
 let dealToursPanel, dealDocumentsPanel, heldInvoicePanel, dealInstallmentPanel;
 let checklistPanel, dealSkillsPanel;
-function refreshDealInstallments() {
-  if (state.panelDetail?.invoice?.payments?.length) void dealInstallmentPanel?.refresh();
-}
 function mountDealInvoiceInstallments(host, { client, deal, today, canSave, onSaved }) {
   const document = host.ownerDocument;
   const status = document.createElement('p');
@@ -2574,7 +2571,8 @@ function mountDealInvoiceInstallments(host, { client, deal, today, canSave, onSa
       const projected = projectInvoices(data, { today: today() });
       if (!projected) throw Error('Invalid invoice tracker read');
       rows = projected.filter(row => row.deal_id === deal);
-      status.textContent = rows.some(row => row.splitPending) ? SPLIT_PENDING : '';
+      status.textContent = rows[0]?.splitLabel ?? '';
+      status.toggleAttribute('data-ready', data.your_take_by_deal?.[deal] != null);
       status.hidden = !status.textContent;
     } catch {
       if (controller.signal.aborted) return;
@@ -2664,6 +2662,14 @@ function commandCenterPorts(engineMode) {
       refresh: deal => { if (state.panelDeal === deal) void refreshPanel({ changed: true }); },
     } : undefined,
     request: engineMode ? dealFetch : undefined,
+    async saveCommission(deal, body) {
+      const result = await state.client.saveDealCommission(deal, body);
+      if (state.panelDeal === deal && (result.ok || result.problem?.error === 'version_conflict')) {
+        const refreshed = await refreshPanel({ fresh: true });
+        if (!result.ok && !refreshed) return { ok: false, problem: { error: 'conflict_reload_failed' } };
+      }
+      return result;
+    },
     editDeal: () => openOverviewDialog('dealDetailsDialog'),
     draftEmail: step => askDocAboutDeal(step ? `Draft an email that moves this step forward: ${step.title}.` : 'Draft an email for this deal.'),
     logUpdate: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
@@ -4379,7 +4385,7 @@ async function readPanel(id) {
       void dealSkillsPanel?.refresh();
       if (workspaceTab === 'overview') {
         void heldInvoicePanel?.refresh();
-        refreshDealInstallments();
+        void dealInstallmentPanel?.refresh();
       }
       readProposalAsks(detail);
       if ($('panelEvidenceSection')?.open) await refreshEvidence(detail, id, seq);

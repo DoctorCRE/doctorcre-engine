@@ -452,3 +452,12 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 .dcc-survey label { display: grid; gap: var(--space-1); min-width: 0; font-size: var(--font-size-small); }
 .dcc-survey :is(input, select, button) { min-width: 0; max-width: 100%; min-height: 44px; }
 .dcc-survey section, .dcc-survey section div { margin-block-start: var(--space-2); }
+
+.dcc-commission ul { margin: var(--space-1) 0; padding: 0; font-variant-numeric: tabular-nums; }
+.dcc-commission li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-2); padding-block: var(--space-1); border-block-end: 1px solid var(--line-1); overflow-wrap: anywhere; }
+.dcc-commission li span + span { color: var(--fg-2); }
+.dcc-commission fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
+.dcc-commission label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-block: var(--space-2); }
+.dcc-commission input { width: 42%; min-width: 0; min-height: var(--touch); }
+.dcc-commission summary { cursor: pointer; padding-block: var(--space-2); }
+.dcc-commission .btn { margin-block: var(--space-2); }

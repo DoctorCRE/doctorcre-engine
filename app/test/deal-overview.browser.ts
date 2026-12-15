@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
+import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
@@ -1660,8 +1661,181 @@ test("an invoice that starts while the deal is open offers Record installment on
   await expect(page.getByText("Record installment", { exact: true })).toBeVisible();
 });
 
+test("Overview saves gross, reloads the split and refreshes a competing edit", async (t) => {
+  const commission = {
+    gross: null,
+    expected: "8000.00",
+    closing_share: "0.75000",
+    agent_share: "0.55000",
+    base_version: 4,
+  };
+  const parts = [
+    { kind: "closing_user", party_id: "a", name: "Joe Example", share: "0.4125", amount: "3300.00" },
+    { kind: "partner", party_id: "b", name: "Dell Example", share: "0.25", amount: "2000.00" },
+    { kind: "closing_brokerage", party_id: "c", name: "Example Realty", share: "0.3375", amount: "2700.00" },
+  ];
+  const attempts: Record<string, unknown>[] = [];
+  const { page } = await openDeal(
+    t,
+    1280,
+    800,
+    [],
+    [],
+    { commission, commission_split: parts },
+    {},
+    {
+      actor: () => "joe",
+      async respond(request) {
+        if (new URL(request.url).pathname !== `/api/engine/deals/${dealId}/commission` || request.method !== "POST")
+          return;
+        const body = await request.json();
+        attempts.push(body);
+        if (body.gross === "1") return Response.json({ rule: "commission_payments_within_gross" }, { status: 422 });
+        if (attempts.length > 1) {
+          Object.assign(commission, { gross: "8000.00", base_version: 6 });
+          return Response.json({ error: "version_conflict" }, { status: 409 });
+        }
+        Object.assign(commission, { gross: body.gross, base_version: 5 });
+        parts.forEach((part, index) => {
+          part.amount = ["4125.00", "2500.00", "3375.00"][index] ?? "";
+        });
+        return Response.json({ ok: true, base_version: 5 });
+      },
+    },
+  );
+  const card = page.getByRole("region", { name: "Commission", exact: true });
+  await expect(card).toContainText("$8,000.00 (estimate)");
+  await card.getByRole("button", { name: "Edit" }).click();
+  await card.getByLabel("Gross commission").fill("10000");
+  await card.getByText("This deal only").click();
+  await expect(card.getByLabel("Partner share")).toHaveValue("25");
+  await expect(card.getByLabel("Brokerage share")).toHaveValue("45");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card).toContainText("$4,125.00");
+  const { idempotency_key, ...saved } = attempts[0] ?? {};
+  assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
+  assert.deepEqual(saved, { ...commission, gross: "10000", base_version: 4 });
+  await page.reload();
+  await expect(card).toContainText("$10,000.00 gross");
+  await expect(card.getByRole("listitem")).toHaveText([
+    "Joe41.25%$4,125.00",
+    "Dell25%$2,500.00",
+    "Example Realty33.75%$3,375.00",
+  ]);
+  await card.getByRole("button", { name: "Edit" }).click();
+  await card.getByText("This deal only").click();
+  await card.getByLabel("Gross commission").fill("1");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByRole("status")).toContainText("cover the recorded installments");
+  await card.getByLabel("Gross commission").fill("9000");
+  await card.getByLabel("Partner share").fill("");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card).toContainText("$8,000.00 gross");
+  await expect(card.getByRole("status")).toContainText("changed");
+  assert.equal(attempts[2]?.closing_share, null);
+  assert.equal(attempts[2]?.base_version, 5);
+  assert.equal(new Set(attempts.map((attempt) => attempt.idempotency_key)).size, 3);
+});
+
+test("Overview keeps the commission draft when a conflict reload fails until Refresh deal succeeds", async (t) => {
+  const commission = { gross: "10000.00", expected: null, closing_share: null, agent_share: null, base_version: 4 };
+  const versions: number[] = [];
+  let unavailable = false;
+  const { page } = await openDeal(
+    t,
+    1280,
+    800,
+    [],
+    [],
+    { commission },
+    {},
+    {
+      actor: () => "joe",
+      async respond(request) {
+        const path = new URL(request.url).pathname;
+        if (unavailable && path === `/api/engine/deals/${dealId}`) return new Response(null, { status: 503 });
+        if (path !== `/api/engine/deals/${dealId}/commission` || request.method !== "POST") return;
+        const body = await request.json();
+        versions.push(body.base_version);
+        if (versions.length === 1) {
+          Object.assign(commission, { gross: "8000.00", base_version: 5 });
+          unavailable = true;
+          return Response.json({ error: "version_conflict" }, { status: 409 });
+        }
+        Object.assign(commission, { gross: body.gross, base_version: 6 });
+        return Response.json({ ok: true, base_version: 6 });
+      },
+    },
+  );
+  const card = page.getByRole("region", { name: "Commission", exact: true });
+  const gross = card.getByLabel("Gross commission");
+  await card.getByRole("button", { name: "Edit" }).click();
+  await gross.fill("9000");
+  await card.getByText("This deal only").click();
+  await card.getByLabel("Partner share").fill("22");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByRole("status")).toHaveText(
+    "Commission changed. Reload failed. Open Edit details and select Refresh deal.",
+  );
+  await expect(gross).toHaveValue("9000");
+  await expect(card.getByLabel("Partner share")).toHaveValue("22");
+  unavailable = false;
+  const details = await openDetails(page);
+  await details.getByRole("button", { name: "Refresh deal" }).click();
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card).toContainText("$8,000.00 gross");
+  await expect(card.getByRole("status")).toContainText("Review the latest values");
+  await expect(gross).toHaveCount(0);
+  await card.getByRole("button", { name: "Edit" }).click();
+  await expect(gross).toHaveValue("8000.00");
+  await gross.fill("8500");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card).toContainText("$8,500.00 gross");
+  assert.deepEqual(versions, [4, 5]);
+});
+
+test("Overview shows your take on a closed deal before its first installment", async (t) => {
+  let take = "4125.00";
+  const tracker = invoiceTrackerFixture("2026-11-25");
+  const awaiting = tracker.entries.find((entry) => entry.commission_id === null);
+  assert.ok(awaiting);
+  const invoice = { trigger: "lease_signed", triggered_on: null, payments: [] };
+  const { page } = await openDeal(
+    t,
+    1440,
+    900,
+    [],
+    [],
+    { phase: "closed", outcome: "won", closed_on: awaiting.closed_on, invoice },
+    {},
+    {
+      actor: () => "joe",
+      async respond(request) {
+        if (new URL(request.url).pathname !== "/api/engine/invoices") return;
+        return Response.json({
+          ...tracker,
+          entries: [{ ...awaiting, deal_id: dealId }],
+          your_take_by_deal: { [dealId]: take },
+        });
+      },
+    },
+  );
+  const details = await openDetails(page);
+  await expect(details.getByText("Your take $4,125.00 (deal)", { exact: true })).toBeVisible();
+  take = "4300.00";
+  await details.getByRole("button", { name: "Refresh deal" }).click();
+  await expect(details.getByText("Your take $4,300.00 (deal)", { exact: true })).toBeVisible();
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("tab", { name: "Plan" }).click();
+  take = "4500.00";
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await openDetails(page);
+  await expect(details.getByText("Your take $4,500.00 (deal)", { exact: true })).toBeVisible();
+});
+
 test("Overview records an installment and shows the Engine's pending split", async (t) => {
   const id = "00000000-0000-4000-8000-000000002141";
+  let take: string | null = null;
   const payments: { id: string; sent_on: string; paid_on: null }[] = [];
   const invoice = { trigger: "lease_signed", triggered_on: "2026-11-25", payments };
   const attempts: Record<string, unknown>[] = [];
@@ -1687,11 +1861,12 @@ test("Overview records an installment and shows the Engine's pending split", asy
           schema_version: "invoice-tracker.v1",
           actor: "joe",
           observed_at: "2026-11-25T17:00:00Z",
+          your_take_by_deal: { [dealId]: take },
           invoice_status_by_deal: invoice.payments.length
             ? {
                 [dealId]: {
-                  allocation: "pending",
-                  allocation_label: "split pending",
+                  allocation: take ? "ready" : "pending",
+                  allocation_label: take ? null : "split pending",
                   schedule: "unknown",
                   received: "none",
                   invoiced_on: "2026-11-25",
@@ -1726,6 +1901,10 @@ test("Overview records an installment and shows the Engine's pending split", asy
   await page.getByLabel("Invoice date (optional)").fill("2026-11-25");
   await page.getByRole("button", { name: "Save installment" }).click();
   await expect(page.getByText("Split pending", { exact: true })).toBeVisible();
+  take = "4125.00";
+  await page.reload();
+  await openDetails(page);
+  await expect(page.getByText("Your take $4,125.00 (deal)", { exact: true })).toBeVisible();
   assert.equal(attempts.length, 1);
   const { idempotency_key, ...body } = attempts[0] ?? {};
   assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
