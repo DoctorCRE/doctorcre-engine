@@ -318,6 +318,7 @@ async function recordHandledMail(
 				select from party_email p join app_user u on u.id = p.party_id
 				where p.address = e.sender and u.is_account_partner
 			)
+		on conflict do nothing
 	`.execute(tx);
 }
 
