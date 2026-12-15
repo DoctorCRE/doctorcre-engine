@@ -343,3 +343,82 @@ export async function renderLeadLocation(root, lead, { fetchImpl = fetch } = {})
     : [el("p", { class: "empty" }, ...(market ? [market, el("small", null, " · Can't be shown on the map")] : ["Market not recorded"]))]));
   return place;
 }
+
+export function mountTerritoryCoverage(root, request, getFilters) {
+  const { el } = domElements(root.ownerDocument);
+  const form = el("form", { class: "territory-coverage-filters" });
+  const market = el("input", { name: "market" });
+  const specialty = el("input", { name: "specialty" });
+  const results = el("div", { "aria-live": "polite" });
+  const toggle = el("summary", null, "Coverage");
+  const section = el("details", { class: "territory-coverage" }, toggle, form, results);
+  form.append(
+    el("label", null, "Market or county", market),
+    el("label", null, "Specialty", specialty),
+    el("button", { type: "submit", class: "v2-btn v2-btn--secondary" }, "Show coverage"),
+  );
+  root.append(section);
+  let active;
+  const render = ({ known, upcoming, gaps }) => {
+    function list(name, entries) {
+      return el("details", null, el("summary", null, name + " · " + entries.length),
+        entries.length
+          ? el("ul", null, entries.map(({ href, name, missing }) => {
+            const path = typeof href === "string" && /^\/(leads|clients)(\/|\?)/.test(href) ? href : "/leads";
+            return el("li", null, el("a", { href: path }, name), missing?.length ? " · " + missing.join(", ") : "");
+          }))
+          : el("p", null, "No records for this selection."));
+    }
+    const docHref = "/doc-chats#" + new URLSearchParams({
+      question: "Review recorded practice coverage for " + (market.value || "all markets") + " and " +
+        (specialty.value || "all specialties") + ". Known: " + known.length + ". Upcoming: " + upcoming.length +
+        ". Research gaps: " + gaps.length + ". Cite the records and list what we still need to verify.",
+    });
+    results.replaceChildren(
+      list("Known practices", known),
+      list("Upcoming decisions", upcoming),
+      list("Research gaps", gaps.map(({ practice, missing }) => ({ ...practice, missing }))),
+      el("a", { href: docHref }, "Ask Doc about coverage"),
+    );
+  };
+  async function load() {
+    active?.abort();
+    const controller = new AbortController();
+    active = controller;
+    const query = new URLSearchParams({ market: market.value.trim(), specialty: specialty.value.trim() });
+    results.replaceChildren(el("p", { role: "status" }, "Loading coverage…"));
+    try {
+      const response = await request("/api/engine/opportunities/coverage?" + query, { signal: controller.signal });
+      if (!response.ok) throw new Error("Coverage unavailable");
+      const data = await response.json();
+      if (!controller.signal.aborted) render(data);
+    } catch {
+      if (!controller.signal.aborted) results.replaceChildren(el("p", { role: "alert" }, "Coverage is unavailable. Choose Show coverage to retry."));
+    }
+  }
+  function close() {
+    active?.abort();
+    section.open = false;
+    results.replaceChildren();
+    market.value = "";
+    specialty.value = "";
+  }
+  toggle.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (section.open) return close();
+    open();
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void load();
+  });
+  function open() {
+    if (section.open) return;
+    const filters = getFilters();
+    market.value = filters.market;
+    specialty.value = filters.specialty;
+    section.open = true;
+    void load();
+  }
+  return { open, close, dispose() { close(); section.remove(); } };
+}

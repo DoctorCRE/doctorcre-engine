@@ -1008,3 +1008,44 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
   const manual = view.document.querySelector<HTMLDetailsElement>("details.lead-management-manual");
   assert.equal(manual?.open, false);
 });
+
+test("opportunity profile shows a held practice's evidence and internal actions", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`);
+  const host = view.document.createElement("div");
+  view.document.body.append(host);
+  const worked = { ...profile, party_id: candidateId, do_not_contact: true, name: "Bayou Family Eye Care" };
+  const client = createLeadClient(async (path) => {
+    if (path.startsWith("/api/engine/lead-management/profile/")) return Response.json(worked);
+    assert.equal(path, `/api/engine/opportunities/profile/${candidateId}`);
+    return Response.json({
+      practice: {
+        id: candidateId,
+        name: worked.name,
+        href: `/leads/${candidateId}`,
+        city: "Crestview",
+        county: null,
+        specialty: "Optometry",
+        timing: { band: "possible", window: null, evidence: [] },
+        contact: "do_not_contact",
+        changes: [],
+        review: null,
+        suggestion: null,
+        research: ["Decision window"],
+      },
+      warm_paths: [],
+      referral_gaps: [],
+      brief: { name: worked.name, why_now: "Review enrollment", support: [], unknowns: [], next_step: "Research only" },
+    });
+  });
+  const mounted = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => mounted.unmount());
+  const details = host.querySelector<HTMLDetailsElement>(".lead-opportunity");
+  assert.ok(details);
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
+  });
+  assert.match(details.textContent, /Possible timing.*Do not contact.*Brief me.*Refresh research/);
+  assert.match(details.textContent, /Research only/);
+  assert.doesNotMatch(details.textContent, /Compare outreach|Save draft/);
+});

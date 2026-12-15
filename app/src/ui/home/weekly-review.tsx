@@ -1,0 +1,135 @@
+import { useCallback, useState } from "react";
+import type { OpportunityPractice } from "../../../../shared/opportunities.ts";
+import { createOpportunityClient, useLeadRead } from "../lead-management/client.ts";
+
+const defaultClient = createOpportunityClient();
+
+export function WeeklyReview({
+  client = defaultClient,
+  selectFollowUp,
+}: {
+  client?: typeof defaultClient;
+  selectFollowUp: (stepId: string) => void;
+}) {
+  const read = useCallback((signal: AbortSignal) => client.week(signal), [client]);
+  const { state, refresh } = useLeadRead(read);
+  const [pending, setPending] = useState<string>();
+  const [error, setError] = useState("");
+  async function mark(row: OpportunityPractice, week: string) {
+    setPending(row.id);
+    setError("");
+    try {
+      await client.reviewWeek(row, week);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The review could not be saved.");
+    } finally {
+      refresh();
+      setPending(undefined);
+    }
+  }
+  if (state.kind === "loading") return <p role="status">Loading weekly opportunities…</p>;
+  if (state.kind === "error")
+    return (
+      <p role="alert">
+        Weekly opportunities are unavailable.{" "}
+        <button type="button" onClick={refresh}>
+          Retry
+        </button>
+      </p>
+    );
+  const { practices, follow_ups, replies, prepared, unavailable, week_of } = state.data;
+  return (
+    <div className="home-weekly-review">
+      <h3>Practices to review</h3>
+      {error && <p role="alert">{error}</p>}
+      {unavailable.includes("practices") ? (
+        <p role="alert">Ranked practices are unavailable.</p>
+      ) : practices.length ? (
+        <ul className="home-weekly-list">
+          {practices.map((practice) => (
+            <li key={practice.id}>
+              <a href={practice.href}>{practice.name}</a>
+              <span>
+                {timingLabel[practice.timing.band]} · {contactLabel[practice.contact]}
+              </span>
+              {practice.changes[0] && <span>{practice.changes[0].text}</span>}
+              {practice.review?.reviewer && <span>Reviewed by {practice.review.reviewer}</span>}
+              {practice.review && (!practice.review.reviewer || practice.review.own) && (
+                <button type="button" disabled={pending !== undefined} onClick={() => void mark(practice, week_of)}>
+                  {practice.review.own ? "Undo" : "Mark reviewed"}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No practices to review this week.</p>
+      )}
+      <div className="home-weekly-sections">
+        <section>
+          <h3>Follow-ups</h3>
+          {unavailable.includes("follow_ups") ? (
+            <p role="alert">Follow-ups are unavailable.</p>
+          ) : follow_ups.length ? (
+            follow_ups.map((step) => (
+              <div key={step.step_id}>
+                <button type="button" onClick={() => selectFollowUp(step.step_id)}>
+                  {step.name} · Follow up
+                </button>
+                {step.early && <p>{step.early.label}</p>}
+                {step.research_only && <p>Do not contact · Research only</p>}
+              </div>
+            ))
+          ) : (
+            <p>No follow-ups to review.</p>
+          )}
+        </section>
+        <section>
+          <h3>Offers ready</h3>
+          {unavailable.includes("prepared") ? (
+            <p role="alert">Prepared work is unavailable.</p>
+          ) : prepared.length ? (
+            prepared.map((item) => (
+              <a key={item.id} href={item.href}>
+                {item.name} · Review prepared work
+              </a>
+            ))
+          ) : (
+            <p>No prepared offers to review.</p>
+          )}
+        </section>
+        <section>
+          <h3>Replies</h3>
+          {unavailable.includes("replies") ? (
+            <p role="alert">Replies are unavailable.</p>
+          ) : replies.length ? (
+            replies.map((reply) => (
+              <a key={reply.id} href={reply.href}>
+                {reply.name} · {reply.on}
+              </a>
+            ))
+          ) : (
+            <p>No replies to review.</p>
+          )}
+        </section>
+        <section>
+          <a href="/leads?tab=campaigns#campaign-scorecard">See what paid off</a>
+        </section>
+        <section>
+          <a href="/leads?coverage=1">Explore territory coverage</a>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export const timingLabel = {
+  confirmed: "Confirmed timing",
+  possible: "Possible timing",
+  unknown: "Timing unknown",
+} as const;
+export const contactLabel = {
+  reachable: "Reachable",
+  research: "Research needed",
+  do_not_contact: "Do not contact",
+} as const;

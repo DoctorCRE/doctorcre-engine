@@ -236,3 +236,11 @@
 }
 /* Manual enrollment waits behind its summary so Campaigns opens on the rosters and the queue. */
 .lead-management-manual > summary { display: flex; align-items: center; min-block-size: var(--touch); cursor: pointer; font-weight: var(--font-weight-strong); }
+
+.lead-opportunity > summary { cursor: pointer; min-block-size: 44px; }
+.lead-opportunity-actions, .lead-opportunity-facts { display: flex; flex-wrap: wrap; gap: var(--space-3, 12px); align-items: center; }
+.lead-opportunity-facts > div { flex: 1 1 10rem; }
+.lead-opportunity-facts dd { margin-inline-start: 0; }
+.lead-opportunity-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3, 12px); }
+.lead-opportunity-options form, .lead-opportunity-options label { display: grid; gap: var(--space-2, 8px); }
+.lead-opportunity button { min-block-size: 44px; }

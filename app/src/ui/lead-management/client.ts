@@ -34,6 +34,14 @@ import {
   SOP_IDS,
   WALK_IN_OUTCOMES,
 } from "../../../../shared/lead-management-wire.ts";
+import {
+  type DeliverableName,
+  type OpportunityPractice,
+  opportunityOutcomesSchema,
+  opportunityProfileSchema,
+  opportunityWeekSchema,
+  type reviewActivityInput,
+} from "../../../../shared/opportunities.ts";
 import { setDocFocus } from "../doc-companion.ts";
 import { marketingAttributionSchema } from "../marketing-ads-model.ts";
 
@@ -520,6 +528,7 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     });
   }
   return {
+    opportunity: createOpportunityClient(request),
     categories: (signal: AbortSignal) =>
       read(`/categories?contract=${LEAD_HUB_CATEGORIES_V2_VERSION}`, leadHubCategoriesSchema, signal),
     candidates: (query: ProspectQuery, signal: AbortSignal) =>
@@ -759,3 +768,90 @@ export function leadTime(value: string) {
 export function leadProfileHref(id: string) {
   return `/leads/${encodeURIComponent(id)}`;
 }
+
+const opportunityMessage = z.object({ subject: z.string(), body: z.string() });
+const comparisonSchema = z.object({
+  revision: z.number().nullable(),
+  draft: opportunityMessage.nullable(),
+  consultation: opportunityMessage,
+  offer: opportunityMessage,
+  preview: z.object({
+    name: z.string(),
+    rows: z.array(
+      z.object({
+        label: z.string(),
+        value: z.union([z.string(), z.number()]),
+        source: z.object({ href: z.string(), label: z.string(), on: z.string() }).nullable(),
+      }),
+    ),
+    calculation: z.object({ label: z.string(), value: z.number() }).nullable(),
+  }),
+});
+
+export function createOpportunityClient(request: SessionRequest = sessionRequest) {
+  async function send(path: string, init: RequestInit) {
+    const response = await request(`/api/engine${path}`, init);
+    if (response.ok) return response;
+    const failure = leadErrorCode.safeParse(await response.json().catch(() => null)).data?.error;
+    if (response.status === 409) throw new Error("This record changed. Open the latest version and review it again.");
+    if (response.status === 422 && failure === "lead_not_linkable")
+      throw new Error("This lead’s current restrictions prevent outreach.");
+    throw new Error("This opportunity information is unavailable.");
+  }
+  async function read<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal) {
+    return schema.parse(await (await send(path, { signal })).json());
+  }
+  async function post(path: string, fields: object) {
+    return send(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ idempotency_key: crypto.randomUUID(), ...fields }),
+    });
+  }
+  const profilePath = (id: string) => `/opportunities/profile/${encodeURIComponent(id)}`;
+  const periodPath = (path: string, from: string, through: string) =>
+    `${path}?${new URLSearchParams({ from, through })}`;
+  return {
+    week: (signal: AbortSignal) => read("/opportunities/week", opportunityWeekSchema, signal),
+    profile: (id: string, signal: AbortSignal) => read(profilePath(id), opportunityProfileSchema, signal),
+    comparison: (id: string, deliverable: DeliverableName, signal: AbortSignal) =>
+      read(`${profilePath(id)}/comparison?${new URLSearchParams({ deliverable })}`, comparisonSchema, signal),
+    openDeliverableChat: async (id: string) => {
+      const response = await post(`/doc/skill-sessions/lead/${encodeURIComponent(id)}/lead_outreach`, {});
+      const session = z
+        .object({
+          skill: z.literal("lead_outreach"),
+          record: z.object({ ref: z.object({ kind: z.literal("lead"), id: z.literal(id) }) }),
+          conversation_id: z.uuid(),
+        })
+        .parse(await response.json());
+      return `/doc-chats?chat=${session.conversation_id}`;
+    },
+    saveComparison: (
+      id: string,
+      input: { deliverable: DeliverableName; seen_revision: number | null; subject: string; body: string },
+    ) => post(`${profilePath(id)}/comparison`, input),
+    reviewActivity: (id: string, input: z.infer<typeof reviewActivityInput>) =>
+      post(`${profilePath(id)}/reviews`, input),
+    outcomes: (from: string, through: string, signal: AbortSignal) =>
+      read(periodPath("/opportunities/outcomes", from, through), opportunityOutcomesSchema, signal),
+    lesson: (id: string, from: string, through: string, signal: AbortSignal) =>
+      read(
+        periodPath(`/opportunities/outcomes/${encodeURIComponent(id)}/lesson`, from, through),
+        z.object({ revision: z.object({ title: z.string(), notes: z.string() }) }),
+        signal,
+      ),
+    saveLesson: async (id: string, from: string, through: string) =>
+      z
+        .object({ href: z.string() })
+        .parse(
+          await (await post(`/opportunities/outcomes/${encodeURIComponent(id)}/lesson`, { from, through })).json(),
+        ),
+    reviewWeek: (row: OpportunityPractice, week_of: string) =>
+      row.review?.id && row.review.own
+        ? post(`/weekly-reviews/${row.review.id}/remove`, { seen_change_id: row.review.version })
+        : post("/weekly-reviews", { party_id: row.id, week_of, seen_change_id: row.review?.version ?? 0 }),
+  };
+}
+
+export type OpportunityClient = ReturnType<typeof createOpportunityClient>;

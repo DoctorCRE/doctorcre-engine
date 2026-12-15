@@ -12,6 +12,7 @@ import { wholeDollars } from "./briefing.ts";
 import { DocSpark } from "./doc-spark.tsx";
 import { object } from "./inbox.tsx";
 import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
+import { WeeklyReview } from "./weekly-review.tsx";
 
 let previousDesktopMoveId: string | null = null;
 
@@ -166,6 +167,7 @@ export function MoveFocus({
   fee,
   actions,
   request,
+  weeklyReview,
   children,
 }: {
   move: HomeMove;
@@ -178,6 +180,7 @@ export function MoveFocus({
   fee?: number | undefined;
   actions?: ReactNode;
   request?: DocLinkRequest | undefined;
+  weeklyReview?: { selectFollowUp: (stepId: string) => void };
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
@@ -307,7 +310,7 @@ export function MoveFocus({
   const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
   const suggestion = askDocSuggestion(move);
   useLayoutEffect(() => {
-    if (!selected) return;
+    if (!selected || weeklyReview) return;
     const label =
       move.kind === "prep"
         ? "Prepare for this meeting"
@@ -322,19 +325,25 @@ export function MoveFocus({
       href,
       suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
     });
-  }, [selected, href, move.id, move.title, move.kind, move.filter, suggestion]);
+  }, [selected, href, move.id, move.title, move.kind, move.filter, suggestion, weeklyReview]);
   return (
     <div className="home-focus-host" ref={anchor}>
-      {createPortal(children, details)}
-      {createPortal(
-        <>
-          {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
-            <DocWatches request={request} move home scope={watchScope(move)} />
-          )}
-          <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />
-        </>,
-        doc,
-      )}
+      {createPortal(weeklyReview ? <WeeklyReview selectFollowUp={weeklyReview.selectFollowUp} /> : children, details)}
+      {!weeklyReview &&
+        createPortal(
+          <>
+            {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
+              <DocWatches request={request} move home scope={watchScope(move)} />
+            )}
+            <MoveDoc
+              move={move}
+              scope={scope}
+              key={scope ? `${scope.kind}:${scope.id}` : undefined}
+              request={request}
+            />
+          </>,
+          doc,
+        )}
       {createPortal(
         <>
           {(fee !== undefined || metadata.length > 0) && (
@@ -367,7 +376,7 @@ export function MoveFocus({
       {createPortal(
         <>
           {actions}
-          {!phone && (
+          {!phone && !weeklyReview && (
             <a
               href={href}
               className="v2-btn v2-btn--secondary home-talk-doc"

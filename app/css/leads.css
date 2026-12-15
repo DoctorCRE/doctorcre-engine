@@ -458,3 +458,9 @@
 
 .inquiry-response, .inquiry-response form, .inquiry-response label { display: grid; gap: var(--space-2); min-inline-size: 0; }
 .inquiry-response input, .inquiry-response select { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
+
+.territory-coverage { padding: 12px 0; }
+.territory-coverage summary, .territory-coverage a { min-block-size: 44px; align-content: center; }
+.territory-coverage summary { cursor: pointer; }
+.territory-coverage-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.territory-coverage-filters label { display: grid; gap: 4px; }

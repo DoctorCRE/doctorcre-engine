@@ -1302,3 +1302,24 @@ test('lead correspondence leads with the topic and keeps the original in Details
   assert.equal(await details.locator('time').getAttribute('datetime'), entry.occurred_at);
   assert.equal(await details.locator('.original-entry').textContent(), entry.detail);
 });
+
+test('territory coverage keeps the board filters and clears its private result when closed', async (t) => {
+  const { mountTerritoryCoverage } = await import('../js/leads-territory-map.js');
+  const dom = new JSDOM('<main></main>');
+  t.after(() => dom.window.close());
+  const root = dom.window.document.querySelector('main');
+  let release;
+  const requested = new Promise(resolve => { release = resolve; });
+  const reads = [];
+  const coverage = mountTerritoryCoverage(root, (path, { signal }) => {
+    reads.push({ path, signal });
+    release();
+    return Promise.resolve(Response.json({ known: [], upcoming: [], gaps: [] }));
+  }, () => ({ market: 'Santa Rosa', specialty: 'Dental' }));
+  coverage.open();
+  await requested;
+  assert.equal(reads[0].path, '/api/engine/opportunities/coverage?market=Santa+Rosa&specialty=Dental');
+  coverage.close();
+  assert.equal(reads[0].signal.aborted, true);
+  assert.equal(root.querySelector('[aria-live]').textContent, '');
+});

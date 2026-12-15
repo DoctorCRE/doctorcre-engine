@@ -14,6 +14,7 @@ import {
   useLeadRead,
   verticalLabels,
 } from "./client.ts";
+import { OpportunitySection } from "./opportunity-section.tsx";
 
 const outcomes = {
   spoke_staff: "Spoke with staff",
@@ -387,6 +388,35 @@ function TimelineEntry({
   }
 }
 
+function SourcingProvenance({ profile }: { profile: Awaited<ReturnType<LeadClient["profile"]>> }) {
+  return (
+    <section className="lead-management-card">
+      <h3>Sourcing provenance</h3>
+      <p>{profile.provenance.source ?? "Unknown source"}</p>
+      {profile.provenance.first_seen_at && <p>First seen {leadTime(profile.provenance.first_seen_at)} CT</p>}
+      {profile.provenance.promotion && (
+        <p>
+          Promoted {leadTime(profile.provenance.promotion.promoted_at)} CT
+          {profile.provenance.promotion.changed_by_job &&
+            ` · ${profile.provenance.promotion.changed_by_job.replaceAll("_", " ")}`}
+        </p>
+      )}
+      {profile.provenance.signals.length > 0 ? (
+        <ul className="lead-management-list">
+          {profile.provenance.signals.map((signal) => (
+            <li key={signal.id}>
+              {signal.source_url ? <a href={signal.source_url}>{signal.summary}</a> : <strong>{signal.summary}</strong>}
+              <small>{[signal.source_id, signal.signal_date].filter(Boolean).join(" · ")}</small>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No corroborating signals recorded.</p>
+      )}
+    </section>
+  );
+}
+
 function ProfileView({
   profile,
   client,
@@ -420,6 +450,13 @@ function ProfileView({
         <LeadActions client={client} record={profile} surface="profile" onSaved={onSaved} mode={mode} />
       </header>
       <div className="lead-management-grid">
+        {profile.party_id && (
+          <OpportunitySection
+            client={client.opportunity}
+            id={profile.party_id}
+            held={profile.do_not_contact === true}
+          />
+        )}
         <section className="lead-management-card">
           <h3>Bio &amp; lease window</h3>
           <dl className="lead-management-facts">
@@ -481,34 +518,7 @@ function ProfileView({
             <dd>{profile.address || "No address on file"}</dd>
           </dl>
         </section>
-        <section className="lead-management-card">
-          <h3>Sourcing provenance</h3>
-          <p>{profile.provenance.source ?? "Unknown source"}</p>
-          {profile.provenance.first_seen_at && <p>First seen {leadTime(profile.provenance.first_seen_at)} CT</p>}
-          {profile.provenance.promotion && (
-            <p>
-              Promoted {leadTime(profile.provenance.promotion.promoted_at)} CT
-              {profile.provenance.promotion.changed_by_job &&
-                ` · ${profile.provenance.promotion.changed_by_job.replaceAll("_", " ")}`}
-            </p>
-          )}
-          {profile.provenance.signals.length > 0 ? (
-            <ul className="lead-management-list">
-              {profile.provenance.signals.map((signal) => (
-                <li key={signal.id}>
-                  {signal.source_url ? (
-                    <a href={signal.source_url}>{signal.summary}</a>
-                  ) : (
-                    <strong>{signal.summary}</strong>
-                  )}
-                  <small>{[signal.source_id, signal.signal_date].filter(Boolean).join(" · ")}</small>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No corroborating signals recorded.</p>
-          )}
-        </section>
+        <SourcingProvenance profile={profile} />
         <section className="lead-management-card">
           <h3>Nearby Territory Radar signals</h3>
           {profile.territory_radar.length ? (
