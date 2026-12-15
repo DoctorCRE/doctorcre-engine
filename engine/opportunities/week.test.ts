@@ -346,7 +346,7 @@ test("coverage scales in constant queries and preserves missing-location and mis
 		insert into candidate (source, source_key, name, qualification, source_row)
 		select 'public-registry', 'bulk-' || i, 'Bulk Practice ' || i, 'Research',
 			jsonb_build_object('vertical', 'dental', 'city', 'Othertown', 'county', 'Other', 'state', 'FL')
-		from generate_series(1, 520) i;
+		from generate_series(1, 1020) i;
 		insert into candidate (source, source_key, name, qualification, source_row) values
 			('public-registry', 'no-location-dental', 'No Location Dental', 'Research', '{"vertical":"dental"}'),
 			('public-registry', 'no-specialty-santa-rosa', 'No Specialty Clinic', 'Research', '{"city":"Pace","county":"Santa Rosa","state":"FL"}');
@@ -396,6 +396,6 @@ test("coverage scales in constant queries and preserves missing-location and mis
 		queries = 0;
 		const all = await readOpportunityCoverage(counted, f.avery, f.at);
 		assert.equal(queries, 2);
-		assert.ok(all.known.length >= 522);
+		assert.ok(all.known.length >= 1022);
 	});
 });
