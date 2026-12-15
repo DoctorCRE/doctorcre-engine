@@ -126,6 +126,7 @@ export const UI_ENTRIES = {
   'ui-name-match': 'name-match',
   'ui-party-editor': 'party-editor',
   'ui-date-reminder-settings': 'date-reminder-settings',
+  'ui-commission-split-settings': 'commission-split-settings',
   'ui-since-last-visit': 'since-last-visit',
   'ui-deal-field-history': 'deal-field-history',
   'ui-territory-radar': 'territory-radar',

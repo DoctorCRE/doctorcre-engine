@@ -56,6 +56,7 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 /* The links slide sideways and clip, so each draws its ring inside its own edge; this outranks the shell's outside ring. */
 #appActionsSlot > .settings-nav .v2-tab:focus-visible { outline-offset: -2px; }
 body:has(#dateReminderSettings:empty) .settings-nav a[href="#dateReminderSettings"],
+body:has(#commissionSplits:empty) .settings-nav a[href="#commissionSplits"],
 body:has(#signIns:empty) .settings-nav a[href="#signIns"],
 body:has(#claudeConnections:empty) .settings-nav a[href="#claudeConnections"],
 body:has(#phonePush:empty) .settings-nav a[href="#phonePush"],
@@ -218,6 +219,36 @@ label.setting-row { cursor: pointer; }
 #prefForm .pref-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-inline-start: auto; }
 .pref-message { margin-block-start: var(--space-2); color: var(--warn-ink); overflow-wrap: anywhere; }
 .pref-message:empty { display: none; }
+
+.commission-split-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--space-3);
+}
+.commission-split-card {
+  min-inline-size: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-2);
+}
+.commission-split-card fieldset {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.commission-split-card legend { margin-block-end: var(--space-1); padding: 0; font-weight: var(--font-weight-strong); }
+.commission-split-card p { margin: 0; }
+.commission-split-card .pref-message { margin-block: var(--space-2); }
+.commission-split-card .pref-act { padding-block-start: var(--space-1); }
+.commission-split-rate { white-space: nowrap; }
+.commission-split-brokerage { display: grid; gap: var(--space-1); }
+.commission-split-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.commission-split-field { display: inline-flex; align-items: center; gap: var(--space-1); }
+.commission-split-field input { inline-size: 8ch; }
+.commission-split-field .commission-split-threshold { inline-size: 14ch; }
 
 .doc-preference-settings .pref-act { flex-basis: 100%; padding-block-start: 0; }
 .doc-preference-settings [role="status"]:empty { display: none; }

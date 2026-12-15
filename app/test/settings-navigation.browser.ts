@@ -232,15 +232,19 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
           );
       assert.equal(await lines("#deviceOptInHint"), 1, "Device push hint uses one line");
       await page.locator('.settings-nav a[href="#phonePush"]').waitFor();
-      const navFit = await page.locator(".settings-nav").evaluate((bar) =>
-        [...bar.querySelectorAll("a")]
-          .filter((item) => item.checkVisibility())
-          .map((item) => {
-            const { right, height, width } = item.getBoundingClientRect();
-            return right <= bar.getBoundingClientRect().right && height >= 44 && width >= 44;
-          }),
-      );
-      assert.deepEqual(navFit, [true, true, true, true]);
+      const tabBar = page.getByRole("navigation", { name: "Settings sections" });
+      await tabBar.getByRole("link", { name: "Commission splits" }).waitFor();
+      const tabs = await tabBar.getByRole("link").all();
+      assert.equal(tabs.length, 5);
+      for (const tab of tabs) {
+        await tab.scrollIntoViewIfNeeded();
+        const reachable = await tab.evaluate((link) => {
+          const { left, right, height, width } = link.getBoundingClientRect();
+          const bar = link.parentElement?.getBoundingClientRect();
+          return Boolean(bar && left >= bar.left && right <= bar.right && height >= 44 && width >= 44);
+        });
+        assert.ok(reachable, `${await tab.textContent()} fits within the scrolled tab bar with a 44px touch target`);
+      }
       assert.equal(await lines("#quietHoursHint"), 1, "Quiet hours hint uses one line");
       const save = await page.getByRole("button", { name: "Save preferences" }).boundingBox();
       const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
@@ -532,9 +536,14 @@ test("The settings band marks the section in view as its selected tab", async (t
   assert.equal(shape.labelHeight, 28);
   assert.ok(shape.offset <= 0.5);
 
+  await page.getByRole("region", { name: "Commission splits" }).getByRole("form", { name: "Joe" }).waitFor();
   await band.getByRole("link", { name: "Notifications", exact: true }).click();
-  await page.waitForFunction(
-    () => document.querySelector('.settings-nav [aria-current="true"]')?.textContent === "Notifications",
+  await page.waitForFunction(() => {
+    const sheet = document.getElementById("appMainSlot");
+    return sheet && sheet.scrollTop > 0 && sheet.scrollHeight - sheet.clientHeight - sheet.scrollTop <= 1;
+  });
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   );
   assert.deepEqual(await current(), ["Notifications"], "one tab is selected at a time");
 });

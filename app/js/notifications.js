@@ -316,11 +316,16 @@ function mountSectionTabs() {
   const sync = () => {
     const shown = shownLinks().filter(section);
     const scroller = [$("appMainSlot"), document.scrollingElement].find((node) => node && node.scrollHeight > node.clientHeight + 1);
-    // The last sections may never reach the band; at the end of the page the last one shown is current.
-    const atEnd = scroller && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
-    const line = nav.getBoundingClientRect().bottom + 48;
+    const bandBottom = nav.getBoundingClientRect().bottom;
+    if (scroller && scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) {
+      // Several jump links can land at the same scroll limit.
+      const target = shown.find((link) => link.hash === location.hash && section(link).getBoundingClientRect().top >= bandBottom);
+      mark(target ?? shown.at(-1));
+      return;
+    }
+    const line = bandBottom + 48;
     const reached = shown.filter((link) => section(link).getBoundingClientRect().top <= line);
-    mark((atEnd && scroller.scrollTop > 0 ? shown.at(-1) : reached.at(-1)) ?? shown[0]);
+    mark(reached.at(-1) ?? shown[0]);
   };
   document.addEventListener("scroll", sync, { capture: true, passive: true });
   nav.addEventListener("click", (event) => {
@@ -438,6 +443,19 @@ async function boot() {
   client = boot_.mode === "live"
     ? createLiveClient()
     : await (await import("./fixture-client.js")).createFixtureClient({ ...boot_.options, ...(outage ? { outage } : {}) });
+  const commissionSplits = $("commissionSplits");
+  if (commissionSplits && (boot_.mode === "fixture" || document.documentElement.dataset.partnerSignIn === "engine")) {
+    void import("./ui-commission-split-settings.generated.js").then(async ({ mountCommissionSplitSettings }) => {
+      if (session) {
+        await session.verify();
+        if (!session.engineSignIn) return;
+      }
+      const dispose = mountCommissionSplitSettings(commissionSplits, client);
+      window.addEventListener("doctorcre-session-invalidated", dispose, { once: true });
+    }).catch(() => {
+      if (!session?.revoked) commissionSplits.textContent = "Couldn’t load commission splits.";
+    });
+  }
   mountAutoRefresh({ document, window: globalThis.window, refresh: takePreference });
   await takePreference();
 }

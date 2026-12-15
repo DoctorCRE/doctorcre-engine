@@ -91,6 +91,8 @@
  * @property {ConflictPayload} [conflict]
  *
  * @typedef {Object} DealRoomClient
+ * @property {import('../src/ui/commission-split-model.ts').SplitClient['commissionSplits']} commissionSplits
+ * @property {import('../src/ui/commission-split-model.ts').SplitClient['saveCommissionSplits']} saveCommissionSplits
  * @property {(args:{deal_id:string,limit?:number,cursor?:string}, options?:{signal?:AbortSignal}) => Promise<{ok:true,schema_version:'deal-documents.v1',documents:{id:string,display_name:string,stored_at:string}[],has_more:boolean,next_cursor:string|null}>} listDealDocuments
  * @property {(args?:{signal?:AbortSignal,step?:string,activity?:string}) => Promise<Object>} getRelationshipNetwork authenticated relationship-network.v1 snapshot, with observed_at and valid_until
  * @property {(args:Object) => Promise<Object>} readAssuranceHealth read-only assurance-health.v1 for an exact workflow scope

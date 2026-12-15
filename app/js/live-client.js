@@ -823,6 +823,12 @@ export function createLiveClient(opts = {}) {
       if (answer?.ok !== true) throw new Error('Invalid preferences receipt');
       return { ok: true, replayed: answer.replayed === true, preference: parseEnginePreference(answer) };
     },
+    commissionSplits() { return engineRead('/api/engine/commission-splits'); },
+    async saveCommissionSplits(user, body) {
+      const answer = await engineSave(`/api/engine/commission-splits/${encodeURIComponent(user)}`, body);
+      if (answer?.ok !== true) throw new Error('Invalid commission split receipt');
+      return answer;
+    },
     async updateChanges(before = null) {
       return parseChangesPage(await engineRead(`/api/engine/updates/changes${before ? `?before=${encodeURIComponent(before)}` : ''}`));
     },

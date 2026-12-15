@@ -7,6 +7,9 @@ import type {
   DateWarningPreferences as WarningPreferences,
 } from "../../../shared/updates.ts";
 import { reportAppFailure } from "./failure-report.ts";
+import { nextIdempotencyKey, type PendingSaveKey } from "./settings-save.ts";
+
+export { nextIdempotencyKey } from "./settings-save.ts";
 
 // Settings run on pages whose Content Security Policy blocks eval.
 z.config({ jitless: true });
@@ -128,11 +131,6 @@ type MorningSaveFeedback =
   | { kind: "conflict"; message: string }
   | { kind: "failed"; message: string };
 
-type PendingSaveKey = {
-  signature: string;
-  key: string;
-};
-
 export type DateReminderRequest = (path: string, init: RequestInit) => Promise<Response>;
 
 export type DateReminderSettingsOptions = {
@@ -225,15 +223,6 @@ export function parseWarningPreferences(data: unknown): WarningPreferences {
 
 export function parseMorningSummaryPreferences(data: unknown): MorningSummaryPreferences {
   return morningSummaryPreferencesSchema.parse(data);
-}
-
-export function nextIdempotencyKey(
-  previous: PendingSaveKey | null,
-  signature: string,
-  generate: () => string = () => crypto.randomUUID(),
-): PendingSaveKey {
-  if (previous?.signature === signature) return previous;
-  return { signature, key: generate() };
 }
 
 function draftFromSaved(saved: WarningPreferences): DraftState {
