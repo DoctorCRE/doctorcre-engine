@@ -549,7 +549,7 @@ flowchart LR
   a-activity["Activity"]
   a-leads ---|3| a-activity
   a-users-jobs["Users and jobs"]
-  a-leads ---|38| a-users-jobs
+  a-leads ---|41| a-users-jobs
   click a-leads href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-leads.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"

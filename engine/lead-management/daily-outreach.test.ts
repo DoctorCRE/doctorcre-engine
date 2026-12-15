@@ -247,7 +247,9 @@ async function setup(t: TestContext) {
 		);
 	const daily = async (response: Response | Promise<Response>) =>
 		leadDailyOutreachSchema.parse(await expectJson(await response));
-	return { ...database, partner, job, daily };
+	const colleague = (path: string, body?: unknown) =>
+		send(api + path, { "Example-Partner": "example_colleague" }, body);
+	return { ...database, partner, colleague, job, daily };
 }
 
 async function expectJson(response: Response, status = 200): Promise<unknown> {
@@ -379,6 +381,111 @@ test("the daily batch drafts the likeliest prospects once, one campaign at a tim
 		names(await daily(partner("/outreach/daily-batch/prepare", {}))),
 		["Blair Dental", "Casey Dental", "Devon Dental", "Harper Expansion"],
 	);
+});
+
+test("a partner's saved Touch 1 wording replaces the draft, changes the fingerprint and is what approval queues", async (t) => {
+	const { partner, colleague, daily, db } = await setup(t);
+	const ready = await daily(partner("/outreach/daily-batch/prepare", {}));
+	const avery = ready.drafts.find(({ name }) => name === "Avery Dental");
+	const finley = ready.drafts.find(({ name }) => name === "Finley Transition");
+	assert.ok(avery && finley);
+	const subject = "A suite near Example City";
+	const body =
+		"Avery,\n\nA *suite* just opened near you.\n\nBest regards,\nExample Partner";
+	const editDraft = (patch: Record<string, unknown>) =>
+		partner("/outreach/daily-batch/edit", {
+			enrollment_id: avery.enrollment_id,
+			subject,
+			body,
+			...patch,
+		});
+
+	for (const invalid of [
+		{ subject: "  " },
+		{ body: "\n " },
+		{ subject: "Two\nlines" },
+		{ enrollment_id: "not-a-uuid" },
+		{ step_order: 2 },
+	])
+		await expectJson(await editDraft(invalid), 400);
+	await expectJson(
+		await colleague("/outreach/daily-batch/edit", {
+			enrollment_id: avery.enrollment_id,
+			subject,
+			body,
+		}),
+		404,
+	);
+
+	const edited = await daily(
+		editDraft({ subject: `  ${subject} `, body: `${body}\n` }),
+	);
+	const saved = edited.drafts.find(({ name }) => name === "Avery Dental");
+	assert.deepEqual(
+		saved?.touches.map(({ step_order, subject, body }) => [
+			step_order,
+			subject,
+			body,
+		]),
+		[
+			[1, subject, body],
+			...avery.touches
+				.slice(1)
+				.map(({ step_order, subject, body }) => [step_order, subject, body]),
+		],
+		"only Touch 1 takes the partner's wording, exactly as typed",
+	);
+	assert.notEqual(edited.preview_fingerprint, ready.preview_fingerprint);
+	assert.deepEqual(
+		await daily(partner("/outreach/daily-batch")),
+		edited,
+		"the saved wording survives a reload",
+	);
+
+	await daily(
+		partner("/outreach/daily-batch/skip", {
+			enrollment_id: finley.enrollment_id,
+		}),
+	);
+	await expectJson(
+		await partner("/outreach/daily-batch/edit", {
+			enrollment_id: finley.enrollment_id,
+			subject,
+			body,
+		}),
+		404,
+	);
+	const current = await daily(partner("/outreach/daily-batch"));
+	assert.deepEqual(
+		await expectJson(
+			await partner("/outreach/daily-batch/approve", {
+				preview_fingerprint: ready.preview_fingerprint,
+			}),
+			409,
+		),
+		{ error: "batch_preview_changed" },
+	);
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await partner("/outreach/daily-batch/approve", {
+				preview_fingerprint: current.preview_fingerprint,
+			}),
+		),
+		{ approved: 4, sends_queued: 12, excluded: [] },
+	);
+	const { rows: queued } = await db.query(`
+		select s.step_order, s.subject, s.body from lead_outreach_send s
+		where s.enrollment_id = '${avery.enrollment_id}' order by s.step_order
+	`);
+	assert.deepEqual(
+		queued,
+		saved?.touches.map(({ step_order, subject, body }) => ({
+			step_order,
+			subject,
+			body,
+		})),
+	);
+	await expectJson(await editDraft({}), 404);
 });
 
 test("a paused partner, a weekend and the daily cap bound the daily batch", async (t) => {

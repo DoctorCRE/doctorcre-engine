@@ -175,6 +175,14 @@ export const recordTopics: ReadonlyMap<string, RecordTopic> = new Map<
 			audience: "user_tabs",
 		},
 	],
+	[
+		"lead_outreach_draft_edit",
+		{
+			topic: "lead_outreach_draft_edit",
+			key: "enrollment_id",
+			audience: "user_tabs",
+		},
+	],
 	["payment_receipt_email", { topic: "invoice", audience: "tabs" }],
 	["party_role", { topic: "party", key: "party_id", audience: "tabs" }],
 	["post_review", { topic: "post", key: "post_id", audience: "tabs" }],

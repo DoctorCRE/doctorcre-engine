@@ -5,7 +5,7 @@ import { fileURLToPath, URL } from "node:url";
 import { promisify } from "node:util";
 import { loadNextSection } from "../../scripts/test-database.ts";
 import { LEAD_RADAR_SOURCE_IDS } from "../../shared/lead-management-wire.ts";
-import { copyTest } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 
 const tables = [
 	["lead_radar_source", "id"],
@@ -16,6 +16,7 @@ const tables = [
 	["lead_sequence_step", "id"],
 	["lead_sequence_enrollment", "id"],
 	["lead_outreach_send", "id"],
+	["lead_outreach_draft_edit", "enrollment_id"],
 	["lead_outreach_control", "owner_user_id"],
 	["lead_walkin_log", "id"],
 ] as const;
@@ -212,6 +213,36 @@ test("migration installs on the prior schema and reruns without replacing partne
 	}
 });
 
+test("the draft wording migration installs the table next.sql defines and reruns", async () => {
+	const shape = `
+		select 'column' as kind, column_name || ' ' || data_type || ' ' || is_nullable as definition
+		from information_schema.columns where table_schema = 'next' and table_name = 'lead_outreach_draft_edit'
+		union all select 'constraint', conname || ' ' || pg_get_constraintdef(oid)
+		from pg_constraint where conrelid = 'lead_outreach_draft_edit'::regclass
+		union all select 'trigger', pg_get_triggerdef(oid)
+		from pg_trigger where tgrelid = 'lead_outreach_draft_edit'::regclass and not tgisinternal
+		union all select 'grant', grantee || ' ' || privilege_type
+		from information_schema.role_table_grants where table_schema = 'next' and table_name = 'lead_outreach_draft_edit'
+		union all select 'column grant', grantee || ' ' || privilege_type || ' ' || column_name
+		from information_schema.column_privileges where table_schema = 'next' and table_name = 'lead_outreach_draft_edit'
+			and privilege_type = 'UPDATE'
+		order by 1, 2
+	`;
+	const prior = copyTest();
+	await prior.setup();
+	try {
+		await prior.db.query("drop table lead_outreach_draft_edit");
+		const migration = await readSchema("add-lead-outreach-draft-edit.sql");
+		await prior.db.query(migration);
+		await prior.db.query(migration);
+		const installed = (await prior.db.query(shape)).rows;
+		assert.ok(installed.length > 10);
+		assert.deepEqual(installed, (await db.query(shape)).rows);
+	} finally {
+		await prior.cleanup();
+	}
+});
+
 test("engine can set a daily cap of 0, 5 or 15 and cannot set -1 or 16", () =>
 	rolledBack(async () => {
 		await seedPartner();
@@ -340,7 +371,7 @@ test("promotion requires a partner even when outreach performs it", () =>
 		);
 	}));
 
-test("engine_reader can read all ten tables and cannot insert or update any", () =>
+test("engine_reader can read every Lead Management table and cannot insert or update any", () =>
 	rolledBack(async () => {
 		await db.query("set local role engine_reader");
 		for (const [table, key] of tables) {

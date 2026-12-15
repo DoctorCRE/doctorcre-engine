@@ -2,24 +2,24 @@
 
 ## Columns
 
-| Name                | Type                     | Default             | Nullable | Children                                              | Parents                                     | Comment |
-| ------------------- | ------------------------ | ------------------- | -------- | ----------------------------------------------------- | ------------------------------------------- | ------- |
-| approved_at         | timestamp with time zone |                     | true     |                                                       |                                             |         |
-| approved_by_user_id | uuid                     |                     | true     |                                                       | [next.app_user](next.app_user.md)           |         |
-| batch_id            | uuid                     |                     | false    |                                                       |                                             |         |
-| candidate_id        | uuid                     |                     | true     |                                                       | [next.candidate](next.candidate.md)         |         |
-| changed_at          | timestamp with time zone |                     | false    |                                                       |                                             |         |
-| changed_by_job      | text                     |                     | true     |                                                       | [next.job](next.job.md)                     |         |
-| changed_by_user_id  | uuid                     |                     | true     |                                                       | [next.app_user](next.app_user.md)           |         |
-| changed_for_user_id | uuid                     |                     | true     |                                                       | [next.app_user](next.app_user.md)           |         |
-| id                  | uuid                     | gen_random_uuid()   | false    | [next.lead_outreach_send](next.lead_outreach_send.md) |                                             |         |
-| owner_user_id       | uuid                     |                     | false    |                                                       | [next.app_user](next.app_user.md)           |         |
-| party_id            | uuid                     |                     | true     |                                                       | [next.party](next.party.md)                 |         |
-| recipient_email     | text                     |                     | false    |                                                       |                                             |         |
-| sequence_id         | uuid                     |                     | false    |                                                       | [next.lead_sequence](next.lead_sequence.md) |         |
-| status              | text                     | 'draft_batch'::text | false    |                                                       |                                             |         |
-| stop_reason         | text                     |                     | true     |                                                       |                                             |         |
-| stopped_at          | timestamp with time zone |                     | true     |                                                       |                                             |         |
+| Name                | Type                     | Default             | Nullable | Children                                                                                                                | Parents                                     | Comment |
+| ------------------- | ------------------------ | ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ------- |
+| approved_at         | timestamp with time zone |                     | true     |                                                                                                                         |                                             |         |
+| approved_by_user_id | uuid                     |                     | true     |                                                                                                                         | [next.app_user](next.app_user.md)           |         |
+| batch_id            | uuid                     |                     | false    |                                                                                                                         |                                             |         |
+| candidate_id        | uuid                     |                     | true     |                                                                                                                         | [next.candidate](next.candidate.md)         |         |
+| changed_at          | timestamp with time zone |                     | false    |                                                                                                                         |                                             |         |
+| changed_by_job      | text                     |                     | true     |                                                                                                                         | [next.job](next.job.md)                     |         |
+| changed_by_user_id  | uuid                     |                     | true     |                                                                                                                         | [next.app_user](next.app_user.md)           |         |
+| changed_for_user_id | uuid                     |                     | true     |                                                                                                                         | [next.app_user](next.app_user.md)           |         |
+| id                  | uuid                     | gen_random_uuid()   | false    | [next.lead_outreach_draft_edit](next.lead_outreach_draft_edit.md) [next.lead_outreach_send](next.lead_outreach_send.md) |                                             |         |
+| owner_user_id       | uuid                     |                     | false    |                                                                                                                         | [next.app_user](next.app_user.md)           |         |
+| party_id            | uuid                     |                     | true     |                                                                                                                         | [next.party](next.party.md)                 |         |
+| recipient_email     | text                     |                     | false    |                                                                                                                         |                                             |         |
+| sequence_id         | uuid                     |                     | false    |                                                                                                                         | [next.lead_sequence](next.lead_sequence.md) |         |
+| status              | text                     | 'draft_batch'::text | false    |                                                                                                                         |                                             |         |
+| stop_reason         | text                     |                     | true     |                                                                                                                         |                                             |         |
+| stopped_at          | timestamp with time zone |                     | true     |                                                                                                                         |                                             |         |
 
 ## Viewpoints
 

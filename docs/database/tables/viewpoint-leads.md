@@ -167,6 +167,23 @@ flowchart LR
   center --- n0
 ```
 
+### Lead outreach draft edit
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Lead outreach draft edit"]
+  n0["Lead sequence enrollment"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Lead outreach send
 
 ```mermaid
@@ -248,14 +265,16 @@ flowchart LR
   center["Lead sequence enrollment"]
   n0["Candidate"]
   center --- n0
-  n1["Lead outreach send"]
+  n1["Lead outreach draft edit"]
   center --- n1
-  n2["Lead sequence"]
+  n2["Lead outreach send"]
   center --- n2
-  n3["People (area)"]
+  n3["Lead sequence"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["People (area)"]
   center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
 ```
 
 ### Lead sequence step
@@ -362,6 +381,10 @@ flowchart LR
 | [lead_outreach_control](next.lead_outreach_control.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                        |
 | [lead_outreach_control](next.lead_outreach_control.md) (`owner_user_id`)                                    | [app_user](next.app_user.md) (`id`)                                        |
 | [lead_outreach_control](next.lead_outreach_control.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                |
+| [lead_outreach_draft_edit](next.lead_outreach_draft_edit.md) (`changed_by_user_id`)                         | [app_user](next.app_user.md) (`id`)                                        |
+| [lead_outreach_draft_edit](next.lead_outreach_draft_edit.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                                        |
+| [lead_outreach_draft_edit](next.lead_outreach_draft_edit.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                                                |
+| [lead_outreach_draft_edit](next.lead_outreach_draft_edit.md) (`enrollment_id`)                              | [lead_sequence_enrollment](next.lead_sequence_enrollment.md) (`id`)        |
 | [lead_outreach_send](next.lead_outreach_send.md) (`changed_by_user_id`)                                     | [app_user](next.app_user.md) (`id`)                                        |
 | [lead_outreach_send](next.lead_outreach_send.md) (`changed_for_user_id`)                                    | [app_user](next.app_user.md) (`id`)                                        |
 | [lead_outreach_send](next.lead_outreach_send.md) (`owner_user_id`)                                          | [app_user](next.app_user.md) (`id`)                                        |
@@ -406,7 +429,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (3) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (7) · [Relationships](viewpoint-relationships.md) (5) · [Users and jobs](viewpoint-users-jobs.md) (38)
+[Activity](viewpoint-activity.md) (3) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (7) · [Relationships](viewpoint-relationships.md) (5) · [Users and jobs](viewpoint-users-jobs.md) (41)
 
 ## Tables
 
@@ -419,6 +442,7 @@ Numbers count foreign keys between the two areas.
 - [Lead email source](next.lead_email_source.md)
 - [Lead lane](next.lead_lane.md)
 - [Lead outreach control](next.lead_outreach_control.md)
+- [Lead outreach draft edit](next.lead_outreach_draft_edit.md)
 - [Lead outreach send](next.lead_outreach_send.md)
 - [Lead radar run](next.lead_radar_run.md)
 - [Lead radar source](next.lead_radar_source.md)

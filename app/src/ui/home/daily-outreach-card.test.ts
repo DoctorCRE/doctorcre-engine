@@ -5,7 +5,6 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act, createElement, Fragment } from "react";
-import { createRoot } from "react-dom/client";
 import type { LeadDailyOutreach } from "../../../../shared/lead-management-wire.ts";
 import { createLeadClient, type LeadClient } from "../lead-management/client.ts";
 
@@ -41,6 +40,8 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https
 for (const key of ["window", "document", "navigator", "HTMLElement", "Element", "Node"] as const) {
   Object.defineProperty(globalThis, key, { value: dom.window[key], configurable: true, writable: true });
 }
+// React DOM decides at load whether the page fires input events, so it loads once the page exists.
+const { createRoot } = await import("react-dom/client");
 
 const api = "/api/engine/lead-management/outreach/daily-batch";
 const fingerprint = "a".repeat(64);
@@ -96,7 +97,13 @@ function Desk(props: { client: LeadClient; store: Pick<Storage, "getItem" | "set
   return createElement(
     Fragment,
     null,
-    createElement("div", { className: "queue" }, createElement(DailyOutreachList, { outreach, locked: false })),
+    createElement(
+      "div",
+      { className: "queue" },
+      createElement(DailyOutreachList, { outreach, locked: false }),
+      // Picking any other move clears the outreach pick, as Home's selectMove does.
+      createElement("button", { type: "button", className: "other-move", onClick: () => outreach.pick(null) }),
+    ),
     createElement("div", { className: "pane" }, createElement(DailyOutreachDetail, { outreach, phone: false })),
   );
 }
@@ -138,6 +145,18 @@ async function mount(answer: (call: Call) => Reply | Promise<Reply>, readOnly = 
       assert.ok(target, `${selector} is shown`);
       await flush(() => target.click());
     },
+    async type(selector: string, value: string) {
+      const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+      assert.ok(field, `${selector} is shown`);
+      // React tracks the value through the element's own setter, so typing sets it there before the input event.
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set;
+      await flush(() => {
+        setter?.call(field, value);
+        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+    },
+    value: (selector: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)?.value,
+    disabled: (selector: string) => host.querySelector<HTMLButtonElement>(selector)?.disabled,
     async refresh() {
       await flush(() => queries.refetchQueries({ queryKey: ["home-daily-outreach"] }));
     },
@@ -411,5 +430,157 @@ test("a late approval names the next send window and a new day's batch replaces 
   assert.match(home.text(), /Today’s outreach 1 ready/);
   assert.match(home.text(), /Casey Example/);
   assert.doesNotMatch(home.text(), /approved\./);
+  await home.unmount();
+});
+
+const subjectField = ".pane input[name=subject]";
+const bodyField = ".pane textarea[name=body]";
+const save = ".pane .home-daily-outreach-save";
+const lockedWhileEditing = [
+  approve,
+  ".pane .home-daily-outreach-skip",
+  ".pane [aria-label='Previous draft']",
+  ".pane [aria-label='Next draft']",
+];
+
+test("the partner edits the open draft, saves it, and approves the saved text under its new fingerprint", async () => {
+  let current = batch();
+  const home = await mount(({ method, path, body }) => {
+    if (method === "GET") return { status: 200, body: current };
+    if (path === `${api}/edit`) {
+      assert.deepEqual(body, {
+        enrollment_id: draft(1, "").enrollment_id,
+        subject: "A suite near you",
+        body: "Avery,\n\nA suite just opened.",
+      });
+      const [first, second] = current.drafts;
+      assert.ok(first && second);
+      const edited = {
+        ...first,
+        touches: first.touches.map((touch) =>
+          touch.step_order === 1
+            ? { ...touch, subject: "A suite near you", body: "Avery,\n\nA suite just opened." }
+            : touch,
+        ),
+      };
+      current = batch({ drafts: [edited, second], preview_fingerprint: "d".repeat(64) });
+      return { status: 200, body: current };
+    }
+    if (path === `${api}/approve`) {
+      assert.deepEqual(body, { preview_fingerprint: "d".repeat(64) });
+      return {
+        status: 200,
+        body: {
+          batch_id: draft(9, "").enrollment_id,
+          approved: 2,
+          sends_queued: 6,
+          first_scheduled_at: null,
+          excluded: [],
+        },
+      };
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  });
+  await home.click(row);
+  await home.click(".pane .home-daily-outreach-edit");
+  assert.equal(home.value(subjectField), "Example subject 1", "the editor starts from the draft shown");
+  assert.equal(home.value(bodyField), "Example note 1 for Avery Example.");
+  for (const locked of lockedWhileEditing) assert.equal(home.disabled(locked), true, `${locked} waits for the edit`);
+  assert.ok(home.all(row).every((button) => button.getAttribute("aria-disabled") === "true"));
+
+  await home.type(subjectField, "A suite near you");
+  await home.type(bodyField, "Avery,\n\nA suite just opened.");
+  await home.click(save);
+  assert.equal(home.all(subjectField).length, 0, "the pane leaves the editor once saved");
+  assert.match(home.pane(), /A suite near youAvery,\s+A suite just opened\./);
+  assert.equal(home.disabled(approve), false);
+  assert.equal(home.disabled(".pane [aria-label='Next draft']"), false);
+
+  await home.click(approve);
+  assert.match(home.text(), /2 approved\./);
+  assert.deepEqual(
+    home.calls.map(({ method, path }) => `${method} ${path.slice(api.length) || "/"}`),
+    ["GET /", "POST /edit", "POST /approve"],
+  );
+  await home.unmount();
+});
+
+test("Cancel puts the draft back without saving, and blank fields cannot be saved", async () => {
+  const home = await mount(({ method, path }) => {
+    if (method === "GET")
+      return {
+        status: 200,
+        body: batch({ drafts: [draft(1, "Avery Example"), draft(2, "Blair Example"), draft(3, "Casey Example")] }),
+      };
+    throw new Error(`unexpected ${method} ${path}`);
+  });
+  const blair = home.all(row)[1];
+  assert.ok(blair);
+  await flush(() => blair.click());
+  await home.click(".pane .home-daily-outreach-edit");
+  for (const locked of lockedWhileEditing) assert.equal(home.disabled(locked), true, `${locked} waits for the edit`);
+  await home.type(subjectField, "   ");
+  assert.equal(home.disabled(save), true);
+  assert.match(home.pane(), /Add a subject and an email before saving\./);
+  await home.type(subjectField, "Changed subject");
+  await home.type(bodyField, "");
+  assert.equal(home.disabled(save), true);
+  await home.click(".pane .home-daily-outreach-cancel");
+  assert.equal(home.all(subjectField).length, 0);
+  assert.match(home.pane(), /Example subject 1Example note 1 for Blair Example\./);
+  assert.doesNotMatch(home.pane(), /Changed subject/);
+  for (const unlocked of lockedWhileEditing) assert.equal(home.disabled(unlocked), false);
+  assert.deepEqual(
+    home.calls.map(({ method }) => method),
+    ["GET"],
+  );
+  await home.unmount();
+});
+
+test("a failed save keeps the typed text in the editor and Approve stays locked", async () => {
+  const home = await mount(({ method }) =>
+    method === "GET" ? { status: 200, body: batch() } : { status: 503, body: { error: "database_unavailable" } },
+  );
+  await home.click(row);
+  await home.click(".pane .home-daily-outreach-edit");
+  await home.type(subjectField, "Kept subject");
+  await home.type(bodyField, "Kept note.");
+  await home.click(save);
+  assert.match(home.pane(), /Lead Management is temporarily unavailable\./);
+  assert.equal(home.value(subjectField), "Kept subject");
+  assert.equal(home.value(bodyField), "Kept note.");
+  assert.equal(home.disabled(approve), true);
+  await home.unmount();
+});
+
+test("moving on discards an open edit, and a save that answers after the partner moved on does not reopen the draft", async () => {
+  let answer = (_reply: Reply) => {};
+  const edited = batch({ preview_fingerprint: "e".repeat(64) });
+  const home = await mount(({ method }) =>
+    method === "GET"
+      ? { status: 200, body: batch() }
+      : new Promise<Reply>((resolve) => {
+          answer = resolve;
+        }),
+  );
+  await home.click(row);
+  await home.click(".pane .home-daily-outreach-edit");
+  await home.type(subjectField, "Left behind");
+  await home.click(".other-move");
+  assert.ok(
+    home.all(row).every((button) => !button.hasAttribute("aria-disabled")),
+    "moving on discards the edit",
+  );
+  await home.click(row);
+  assert.equal(home.all(subjectField).length, 0);
+  assert.match(home.pane(), /Example subject 1/);
+
+  await home.click(".pane .home-daily-outreach-edit");
+  await home.click(save);
+  await home.click(".other-move");
+  assert.equal(home.pane(), "");
+  await flush(() => answer({ status: 200, body: edited }));
+  assert.equal(home.pane(), "", "the answer does not reopen the closed draft");
+  assert.ok(home.all(row).every((button) => button.getAttribute("aria-pressed") === "false"));
   await home.unmount();
 });

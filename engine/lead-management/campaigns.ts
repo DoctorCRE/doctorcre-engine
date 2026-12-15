@@ -264,7 +264,7 @@ export async function sequences(tx: Transaction<DB>, id?: string) {
 	}));
 }
 
-const storedText = z
+export const storedText = z
 	.string()
 	.trim()
 	.min(1)
@@ -503,6 +503,44 @@ export function personalize(
 			body: plainBody(fill(body_template), partner),
 		}),
 	);
+}
+
+type Wording = { subject: string; body: string };
+type SavedWording = ReadonlyMap<string, Wording>;
+const wordingKey = (enrollmentId: string, stepOrder: number) =>
+	`${enrollmentId}:${stepOrder}`;
+
+/** Wording partners saved over their drafted touches, kept exactly as typed. */
+export async function savedWording(
+	tx: Transaction<DB>,
+	enrollmentIds: readonly string[],
+): Promise<SavedWording> {
+	const { rows } = await sql<
+		Wording & { enrollment_id: string; step_order: number }
+	>`
+		select enrollment_id, step_order, subject, body from lead_outreach_draft_edit
+		where enrollment_id = any(${enrollmentIds}::uuid[])
+	`.execute(tx);
+	return new Map(
+		rows.map(({ enrollment_id, step_order, subject, body }) => [
+			wordingKey(enrollment_id, step_order),
+			{ subject, body },
+		]),
+	);
+}
+
+/** The touches a partner reviews and approves: the filled templates, with any wording the partner saved instead. */
+export function reviewedTouches(
+	sequence: Pick<Sequence, "steps">,
+	person: Parameters<typeof personalize>[1] & { enrollment_id: string },
+	partner: string,
+	saved: SavedWording,
+) {
+	return personalize(sequence, person, partner).map((touch) => ({
+		...touch,
+		...saved.get(wordingKey(person.enrollment_id, touch.step_order)),
+		enrollment_id: person.enrollment_id,
+	}));
 }
 
 export function previewFingerprint(
@@ -1018,6 +1056,10 @@ export async function approveCampaign(
 			limit 5000
 		`.execute(tx),
 	]);
+	const saved = await savedWording(
+		tx,
+		draft.map(({ enrollment_id }) => enrollment_id),
+	);
 	if (!control.daily_cap)
 		throw new LeadManagementError(409, "outreach_cap_zero");
 	if (daily && control.paused)
@@ -1045,12 +1087,7 @@ export async function approveCampaign(
 		daily ? draft : rows.filter((row) => row.stop_reason !== "draft_superseded")
 	).flatMap((row) => {
 		const sequence = available.get(row.sequence_id);
-		return sequence
-			? personalize(sequence, row, partner).map((touch) => ({
-					...touch,
-					enrollment_id: row.enrollment_id,
-				}))
-			: [];
+		return sequence ? reviewedTouches(sequence, row, partner, saved) : [];
 	});
 	const fingerprint = previewFingerprint(input.batch_id, allowMxOnly, reviewed);
 	const sameRecipients = draft.every((row) => {

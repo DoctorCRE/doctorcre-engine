@@ -37,7 +37,7 @@ before(async () => {
 			next.territory_radar_partner_state, next.territory_radar_run,
 			next.territory_radar_snapshot, next.territory_radar_source;
 		drop table if exists next.lead_walkin_log, next.lead_outreach_control,
-			next.lead_outreach_send, next.lead_sequence_enrollment,
+			next.lead_outreach_draft_edit, next.lead_outreach_send, next.lead_sequence_enrollment,
 			next.lead_sequence_step, next.lead_sequence,
 			next.candidate_email_check, next.candidate_signal,
 			next.lead_radar_run, next.lead_radar_source;

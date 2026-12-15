@@ -550,6 +550,10 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       const response = await post("/outreach/daily-batch/skip", { enrollment_id: enrollmentId });
       return dailyOutreach.parse(await response.json());
     },
+    async editDailyDraft(enrollmentId: string, subject: string, body: string) {
+      const response = await post("/outreach/daily-batch/edit", { enrollment_id: enrollmentId, subject, body });
+      return dailyOutreach.parse(await response.json());
+    },
     async approveDailyOutreach(fingerprint: string) {
       const response = await post("/outreach/daily-batch/approve", { preview_fingerprint: fingerprint });
       return dailyApproval.parse(await response.json());
