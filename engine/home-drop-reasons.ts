@@ -49,6 +49,7 @@ const dropCategories = {
 type DropCategory = keyof typeof dropCategories;
 const isCategory = (value: string | null): value is DropCategory =>
 	value !== null && Object.hasOwn(dropCategories, value);
+export const reasonlessDrop = "Dropped without a reason";
 const CHOICES = 5;
 // A typed reason becomes a choice once it has been used twice, so a one-off never crowds out the starters.
 const REPEATED = 2;
@@ -127,6 +128,7 @@ async function readDropReasons(
 				select ${tidy("reason")} as text, at, change_id
 				from dropped where source = any(${[...drops]}::text[])
 			) normalized
+			where lower(text) <> lower(${reasonlessDrop})
 			order by lower(text), at desc, change_id desc nulls last, text collate "C"
 		), starter as (
 			select s.text, s.position from unnest(${[...starters]}::text[]) with ordinality s(text, position)
