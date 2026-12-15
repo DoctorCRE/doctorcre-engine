@@ -2,6 +2,10 @@ import { sql, type Transaction } from "kysely";
 import { DatabaseError } from "pg";
 import { z } from "zod";
 import { CRITICAL_DATE_KINDS } from "../shared/deals.ts";
+import {
+	deleteGeneratedNotes,
+	lockGeneratedNotes,
+} from "./activity/handled-notes.ts";
 import { recordActivity } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
@@ -102,6 +106,67 @@ export async function saveDocNote(
 	});
 	return activity_id;
 }
+
+const debriefNoteLink = sql`
+	l.table_name = 'activity_about' and l.action = 'insert'
+	and l.saved_in = n.saved_in and l.changed_by_user_id = n.changed_by_user_id
+	and l.record->>'activity_id' = n.record->>'id'
+`;
+
+export async function debriefNoteChanges(
+	tx: Transaction<DB>,
+	note: string,
+	deal: string,
+) {
+	const {
+		rows: [changes],
+	} = await sql<{ note_change_id: string; link_change_id: string }>`
+		select n.id as note_change_id, l.id as link_change_id
+		from change n join change l on ${debriefNoteLink}
+		where n.table_name = 'activity' and n.action = 'insert'
+			and n.record = jsonb_build_object('id', ${note}::uuid)
+			and l.record->>'deal_id' = ${deal}
+			and n.changed_by_user_id = ${ACTING_USER}
+			and n.saved_in = pg_current_xact_id()
+	`.execute(tx);
+	if (!changes) throw new SaveRefusal(new Refusal(409, "version_conflict"));
+	return changes;
+}
+
+export async function requireUnchangedDebriefNote(
+	tx: Transaction<DB>,
+	note: {
+		id: string;
+		deal: string;
+		insert: string;
+		link: string;
+		ask: string | null;
+	},
+) {
+	await lockGeneratedNotes(tx, [note.id]);
+	const { rows } = await sql`
+		select n.id
+		from change n join change l on ${debriefNoteLink}
+		join activity live on live.id = ${note.id} and live.kind = 'note'
+		join activity_about a on a.activity_id = live.id and a.deal_id = ${note.deal}
+			and a.created_at = (l.record->>'created_at')::timestamptz
+		where n.id = ${note.insert} and l.id = ${note.link}
+			and n.table_name = 'activity' and n.action = 'insert'
+			and n.record = jsonb_build_object('id', live.id) and l.record->>'deal_id' = ${note.deal}
+			and n.changed_by_user_id = ${ACTING_USER}
+			and n.changed_by_job is null
+			and not exists (
+				select from change h where (h.table_name = 'activity' and h.record = n.record and h.id > n.id)
+					or (h.table_name = 'activity_about' and h.record->>'activity_id' = live.id::text and h.id > l.id)
+			)
+			and not exists (select from activity_document_citation c where c.activity_id = live.id)
+			and not next.doc_note_has_other_ask(live.id, ${note.ask}::uuid)
+	`.execute(tx);
+	if (!rows.length) throw new SaveRefusal(new Refusal(409, "version_conflict"));
+}
+
+export const deleteDebriefNote = (tx: Transaction<DB>, note: string) =>
+	deleteGeneratedNotes(tx, [note]);
 
 export async function saveDocRecord(
 	tx: Transaction<DB>,

@@ -22,6 +22,16 @@ import {
 	hasDocSource,
 	visibleDocSources,
 } from "./doc-continuity.ts";
+import {
+	allowsDebrief,
+	debriefDay,
+	debriefMailActions,
+	debriefOptions,
+	debriefProposal,
+	debriefToolFields,
+	groundDebrief,
+	previewDebrief,
+} from "./doc-debrief.ts";
 import { docEmailContext, documentIds, validateDocEmail } from "./doc-email.ts";
 import {
 	draftFromFileTemplate,
@@ -126,7 +136,7 @@ import {
 	pathKey,
 } from "./ontology/connections.ts";
 import { openDealsScope } from "./ontology/open-deals.ts";
-import { sortedHash } from "./save.ts";
+import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import {
 	radarSearchInput,
@@ -351,6 +361,23 @@ const knowledgeProposalTool = proposal.extend({
 		.shape,
 	kind: z.enum([...proposal.shape.kind.options, "knowledge_draft"]),
 });
+const debriefToolInput = debriefToolFields.extend({
+	kind: z.literal("debrief"),
+	source: source.optional(),
+	target: z.unknown().optional(),
+});
+const debriefProposalTool = proposal.extend({
+	...debriefToolFields.shape,
+	kind: z.enum([...proposal.shape.kind.options, "debrief"]),
+});
+const allProposalTools = knowledgeProposalTool.extend({
+	...debriefToolFields.shape,
+	kind: z.enum([...knowledgeProposalTool.shape.kind.options, "debrief"]),
+});
+function saveProposalTool(knowledgeDraft: boolean, debrief: boolean) {
+	if (debrief) return knowledgeDraft ? allProposalTools : debriefProposalTool;
+	return knowledgeDraft ? knowledgeProposalTool : proposal;
+}
 const answer = z
 	.strictObject({
 		kind: z.enum(["answer", "clarification", "refusal"]),
@@ -869,11 +896,52 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	}
 }
 
+function selectedDebriefDeal(
+	state: DocClaimState,
+	context: unknown,
+	reference: unknown,
+) {
+	const record = sourceFor(state, reference);
+	if (
+		!allowsDebrief(context) ||
+		!isArguments(context) ||
+		!isUuid(context.id) ||
+		record?.ref.kind !== "deal" ||
+		record.ref.id !== context.id.toLowerCase()
+	)
+		throw new DocAnswerRefusal("proposal_target_not_cited", {
+			hint: "Read and cite the deal selected for this debrief.",
+		});
+	requireRecordReads(state, [docSourceKey(record.ref)]);
+	return {
+		ref: { kind: "deal" as const, id: record.ref.id },
+		label: record.label,
+	};
+}
+
+async function checkDebrief<T>(read: () => Promise<T>) {
+	try {
+		return await read();
+	} catch (error) {
+		if (!(error instanceof SaveRefusal)) throw error;
+		throw new DocAnswerRefusal(error.refusal.error, {
+			hint: "Check the tour dates, stops, broker addresses and partner before proposing this debrief.",
+		});
+	}
+}
+
 function parseProposal(
 	payload: unknown,
 	state: DocClaimState,
 	context: unknown,
 ) {
+	if (isArguments(payload) && payload.kind === "debrief") {
+		const parsed = debriefProposal.parse(payload);
+		return {
+			...parsed,
+			target: selectedDebriefDeal(state, context, parsed.target),
+		};
+	}
 	if (isArguments(payload) && payload.kind === "knowledge_draft") {
 		if (!allowsKnowledgeDraft(context))
 			throw new Error("Knowledge draft unavailable");
@@ -1349,25 +1417,28 @@ async function enforceProposalRules(
 	);
 	if (missing_rules.length)
 		throw new DocAnswerRefusal("mandatory_rules_unread", { missing_rules });
-	const refusal = await checkMandatoryProposalTemplate(
-		db,
-		proposal,
-		context,
-		state.template_drafts,
-		question,
-	);
-	if (refusal) {
-		const { error, status: _status, ...details } = refusal;
-		throw new DocAnswerRefusal(error, details);
-	}
-	const unconfirmed = await checkRepresentationBeforeOutreach(
-		db,
-		proposal,
-		context,
-	);
-	if (unconfirmed) {
-		const { error, ...details } = unconfirmed;
-		throw new DocAnswerRefusal(error, details);
+	const debrief = debriefProposal.safeParse(proposal).data;
+	for (const action of debrief ? debriefMailActions(debrief) : [proposal]) {
+		const refusal = await checkMandatoryProposalTemplate(
+			db,
+			action,
+			context,
+			debrief ? undefined : state.template_drafts,
+			question,
+		);
+		if (refusal) {
+			const { error, status: _status, ...details } = refusal;
+			throw new DocAnswerRefusal(error, details);
+		}
+		const unconfirmed = await checkRepresentationBeforeOutreach(
+			db,
+			action,
+			context,
+		);
+		if (unconfirmed) {
+			const { error, ...details } = unconfirmed;
+			throw new DocAnswerRefusal(error, details);
+		}
 	}
 }
 
@@ -1563,6 +1634,28 @@ export async function validateDocAnswerAsync(
 		if (!basisRefs.every((ref) => hasDocSource(visible, ref)))
 			throw new DocAnswerRefusal("reply_evidence_unavailable", {});
 	}
+	if (validated.proposal?.kind === "debrief") {
+		const reviewed = validated.proposal;
+		const actor = await sql<{
+			owner: string | null;
+		}>`select knowledge_partner() as owner`.execute(sourceDb ?? db);
+		const owner = actor.rows[0]?.owner;
+		if (!owner || !state.guidance_digest)
+			throw new DocAnswerRefusal("proposal_target_not_cited", {});
+		const current = await checkDebrief(() =>
+			groundDebrief(
+				sourceDb ?? db,
+				owner,
+				reviewed.target,
+				reviewed.lines,
+				state.guidance_digest ?? "",
+			),
+		);
+		if (sortedHash(current) !== sortedHash(reviewed))
+			throw new DocAnswerRefusal("target_changed", {
+				hint: "Read the current tour and propose the debrief again.",
+			});
+	}
 	if (validated.proposal != null)
 		await enforceProposalRules(
 			db,
@@ -1602,6 +1695,36 @@ const toolResult = (value: unknown) => ({
 
 export function isDocSecondOpinion(context: unknown) {
 	return isArguments(context) && Object.hasOwn(context, "second_opinion_of");
+}
+
+function registerDebriefReadTool(
+	server: McpServer,
+	enabled: boolean,
+	deal: string | undefined,
+	ownerDb: Transaction<DB> | undefined,
+	partnerId: string,
+	state: DocClaimState,
+	read: (
+		run: () => Promise<unknown>,
+	) => ReturnType<typeof toolResult> | Promise<ReturnType<typeof toolResult>>,
+) {
+	if (!enabled || !deal || !ownerDb) return;
+	server.registerTool(
+		"read_debrief",
+		{
+			description:
+				"Read the selected deal’s visit options, open tours, broker contacts for the proposed day, and the partner available for a heads-up. Read the deal first.",
+			inputSchema: z.strictObject({ day: debriefDay }),
+			annotations: { readOnlyHint: true },
+		},
+		({ day }) =>
+			read(async () => {
+				requireRecordReads(state, [`deal:${deal}`]);
+				return checkDebrief(() =>
+					debriefOptions(ownerDb, partnerId, deal, day),
+				);
+			}),
+	);
 }
 
 export function registerDocTools(
@@ -1645,6 +1768,7 @@ export function registerDocTools(
 	).data;
 	const readOnly = isDocSecondOpinion(context);
 	const knowledgeDraft = allowsKnowledgeDraft(context);
+	const debrief = allowsDebrief(context);
 	function recordOntology(observed: OntologyObservation[]) {
 		const publication = state.ontology_publication;
 		if (!turnId || !publication || !observed.length) return;
@@ -1890,6 +2014,33 @@ export function registerDocTools(
 
 	function proposeSave(args: unknown) {
 		return answerTool(async () => {
+			if (debrief && isArguments(args) && args.kind === "debrief") {
+				const parsed = debriefToolInput.safeParse(args);
+				if (!parsed.success) throw invalidShape(parsed.error, "proposal");
+				const { kind: _kind, source, target, ...lines } = parsed.data;
+				const selected = selectedDebriefDeal(state, context, target ?? source);
+				if (
+					(target !== undefined &&
+						source !== undefined &&
+						sourceKey(state, source) !== sourceKey(state, target)) ||
+					!ownerDb ||
+					!state.guidance_digest
+				)
+					throw new DocAnswerRefusal("proposal_target_not_cited", {});
+				const proposal = await checkDebrief(() =>
+					previewDebrief(
+						ownerDb,
+						partnerId,
+						selected,
+						lines,
+						state.guidance_digest ?? "",
+					),
+				);
+				await readTransaction((db) =>
+					enforceProposalRules(db, proposal, context, state, question, ownerDb),
+				);
+				return proposal;
+			}
 			const proposal = propose(args, state, context);
 			await readTransaction((db) =>
 				enforceProposalRules(db, proposal, context, state, question, ownerDb),
@@ -2992,13 +3143,22 @@ export function registerDocTools(
 		},
 		(input) => read((db) => searchLeadReservoir(db, input), { optional: true }),
 	);
+	registerDebriefReadTool(
+		server,
+		debrief,
+		deal,
+		ownerDb,
+		partnerId,
+		state,
+		read,
+	);
 	if (!readOnly)
 		server.registerTool(
 			"propose_save",
 			{
 				description:
 					"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. Use new_email with the exact skill source, or without a skill a deal, lead or vendor source as target, plus recipients, subject, body and optional document_ids of documents found this turn. Use new_email_revision with only the fields requested for that revision. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead, client, or company contact source as contact. A critical_date line takes fields {kind, due_on, source, note?}. A plan may include one requirement_email line with fields {recipients, subject, body}. For client_contact, critical_date, and requirement_email, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. The requirement_email line creates a separate draft review on confirmation.",
-				inputSchema: knowledgeDraft ? knowledgeProposalTool : proposal,
+				inputSchema: saveProposalTool(knowledgeDraft, debrief),
 			},
 			proposeSave,
 		);

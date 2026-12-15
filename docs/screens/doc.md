@@ -80,6 +80,14 @@ Show the exact proposed action and its reviewed evidence. Separate approval of a
 
 Each proposal is one decision card: the finding, the change and its source, then Confirm and Not now. Only the latest open card's Confirm is orange. Not now folds the card to one line that reopens it, and a confirmed card becomes its saved line. Show the reviewed target, data and effect before the partner confirms. Distinguish work prepared in the chat from changes already made. If an ordered save leaves a partial result, show precisely what landed before proposing another action. A saved mail draft is available for the separate mailbox review. It is not a sent email. [Confirmed saves and receipts](../new-database.md#confirmed-saves-and-receipts)
 
+### Tour debrief
+
+On a selected deal, describe or dictate the visits. Review the shared note, any heads-up to the other partner, the ordered tour stops and each broker’s own message. Removing a stop removes a broker’s message when they have no visits left. Restore the stop to restore its message. Review affected wording again when a visit changes.
+
+**Confirm** saves the whole debrief together. The addressed partner sees the reviewed note in Home. The broker text stays private until you choose **Prepare draft** for that line. Each draft opens in its own conversation for review and approval. Confirm leaves delivery, calendar bookings and itinerary publishing for separate actions.
+
+**Undo** reverses an unchanged debrief together. A partner reply, a task made from the heads-up, a changed note or tour, a published itinerary or a prepared draft blocks the reversal. Reopening the original confirmation shows **Undone** after a successful reversal.
+
 ## Run several lead jobs in one chat
 
 A lead job can wait for input without stopping the main conversation. Show the target and the reason it needs the partner's attention. Retry or cancel operates on the selected work and does not act on an adjacent lead.
