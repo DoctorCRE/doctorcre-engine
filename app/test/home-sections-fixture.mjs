@@ -12,6 +12,8 @@ const closeReview = /^(Close review|Back)$/;
 const snoozedToast = title => new RegExp(`Snoozed until \\w{3}, \\w{3} \\d+: ${title}\\.`);
 
 async function refreshOnReturn(page) {
+  // The schedule can render before the inbox read that blocks return refreshes finishes.
+  await page.locator('#homeRoot[data-home-ready]').waitFor({ state: 'attached' });
   await page.clock.fastForward(1000);
   await returnToTab(page);
 }
