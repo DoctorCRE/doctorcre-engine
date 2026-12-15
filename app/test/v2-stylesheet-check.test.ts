@@ -6,14 +6,18 @@ const paths = ["tokens.css", "primitives.css", "app-shell.css", "record-panel.cs
 const edge = /\bborder-(?:top|bottom|left|right|(?:inline|block)-(?:start|end))\b/;
 const accent = /--(?:accent|focus|status-|tag-mark|ok\b|warn\b|danger\b|info\b|hold\b)/;
 const rawColor = /#[\da-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(/i;
+const gradient = /\b(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+const daylightTokens = new Set(["--surface-daylight", "--surface-rail-glow"]);
 const ramp = new Set([12, 13, 14, 16, 18, 24]);
 
 for (const path of paths) {
-  test(`${path} uses the v2 type ramp, flat colour and full state rings`, async () => {
+  test(`${path} uses the v2 type ramp, palette tokens and full state rings`, async () => {
     const css = (await readFile(new URL(`../css/${path}`, import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
-    assert.doesNotMatch(css, /\b(?:repeating-)?(?:linear|radial|conic)-gradient\(/i);
     for (const [, property, value] of css.matchAll(/(?:^|[;{])\s*([\w-]+)\s*:\s*([^;{}]+)/gm)) {
       if (!property || !value) continue;
+      if (path !== "tokens.css" || !daylightTokens.has(property)) {
+        assert.doesNotMatch(value, gradient, `${path}: ${property}: ${value}`);
+      }
       if (edge.test(property)) {
         assert.doesNotMatch(value, accent, `${path}: ${property}: ${value}`);
         assert.doesNotMatch(value, rawColor, `${path}: ${property}: ${value}`);

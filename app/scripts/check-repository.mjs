@@ -51,8 +51,9 @@ const RAW_COLOUR_EXCEPTIONS = new Map([
   ["tours/itinerary-map.js", "MapLibre placeholder basemap background"],
 ]);
 const HEX = "#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})";
+const daylightTokenGradient = /^([ \t]*--surface-(?:daylight|rail-glow):[ \t]*)radial-gradient(?=\()/gm;
 const v2Tells = [
-  [/(?<!repeating-linear-)gradient\(|<(?:linear|radial)Gradient\b|create(?:Linear|Radial)Gradient\(/, "gradient (only repeating-linear-gradient pattern encoding is allowed)"],
+  [/(?<!repeating-linear-)gradient\(|<(?:linear|radial)Gradient\b|create(?:Linear|Radial)Gradient\(/, "gradient outside the daylight tokens or repeating-linear-gradient pattern encoding"],
   [/backdrop-filter/, "backdrop-filter"],
   [/Barlow|Oswald|Montserrat/, "font family other than the token faces"],
   // In CSS any hex is a colour. In pages and scripts a colour is a quoted literal or a style
@@ -69,9 +70,10 @@ for (const path of sourceFiles) {
   if (!TELL_EXTENSIONS.has(extname(path)) || notFirstParty(repositoryPath) || repositoryPath === "scripts/check-repository.mjs") continue;
   tellFiles++;
   const source = withoutComments(await readFile(path, "utf8"));
+  const checkedSource = repositoryPath === "css/tokens.css" ? source.replace(daylightTokenGradient, "$1") : source;
   for (const [pattern, label, applies = () => true] of v2Tells) {
     if (!applies(repositoryPath)) continue;
-    assert.doesNotMatch(source, pattern, `${repositoryPath} contains a V2 tell: ${label}`);
+    assert.doesNotMatch(checkedSource, pattern, `${repositoryPath} contains a V2 tell: ${label}`);
   }
 }
 assert.ok(tellFiles > 100, "the V2 tells rule must reach the whole first-party tree");

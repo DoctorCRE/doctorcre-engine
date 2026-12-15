@@ -56,20 +56,17 @@ body {
 :is(.v2-row, .v2-menu-item, .v2-day, :where(.v2-chip) button):is(:focus-visible, [data-preview-state="focus"]) {
   outline-offset: -2px;
 }
-/* Cards sit flush in scrolling lanes, so their ring is drawn inside the edge and never clipped. */
-.v2-card:is(:focus-visible, [data-preview-state="focus"]) { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
-
-.v2-btn--secondary { background-color: var(--fill); color: var(--fg-1); }
+.v2-btn--secondary { background-color: var(--fill); color: var(--fg-1); box-shadow: inset 0 1px 0 var(--edge-highlight); }
 .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) {
   background-color: var(--fill);
-  box-shadow: inset 0 0 0 99px var(--hover);
+  box-shadow: inset 0 1px 0 var(--edge-highlight), inset 0 0 0 99px var(--hover);
 }
 .v2-btn--secondary:is(:active, [data-preview-state="active"]) {
   background-color: var(--fill);
-  box-shadow: inset 0 0 0 99px var(--pressed);
+  box-shadow: inset 0 1px 0 var(--edge-highlight), inset 0 0 0 99px var(--pressed);
 }
 /* The decision button keeps its orange fill and its ink in every state; the state layers above never reach it. */
-.v2-btn--primary { background-color: var(--accent); color: var(--on-accent); }
+.v2-btn--primary { background-color: var(--accent); color: var(--on-accent); box-shadow: inset 0 1px 0 var(--edge-highlight-accent); }
 .v2-btn--primary:is(:hover, [data-preview-state="hover"]) { background-color: var(--accent-hover); color: var(--on-accent); }
 .v2-btn--primary:is(:active, [data-preview-state="active"]) {
   background-color: var(--accent-pressed);
@@ -230,7 +227,7 @@ select.v2-field {
 .v2-card {
   padding: var(--space-2);
   background-color: var(--bg-raised);
-  box-shadow: inset 0 0 0 1px var(--card-edge);
+  box-shadow: inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--edge-highlight);
 }
 .v2-card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .v2-card-meta { justify-content: space-between; margin-block-start: var(--space-2); }
@@ -243,6 +240,8 @@ select.v2-field {
   --fg-3: var(--fg-2);
   --ring: var(--ring-on-state);
 }
+/* Cards sit flush in scrolling lanes, so their ring is drawn inside the edge and never clipped. */
+.v2-card:is(:focus-visible, [data-preview-state="focus"]) { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .v2-card[aria-grabbed="true"] { box-shadow: var(--shadow); }
 /* Busy and disabled cards follow the row: a dimmed title with an inline spinner, or dimmed throughout. */
 .v2-card[aria-busy="true"] { cursor: progress; }

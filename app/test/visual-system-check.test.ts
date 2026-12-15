@@ -241,6 +241,58 @@ test("contrast arithmetic matches the WCAG reference values", () => {
   assert.throws(() => contrastRatio("navy", "#fff"), TypeError);
 });
 
+test("graphite surfaces have material tokens, with ambient effects off in light mode and Color Assist", async () => {
+  const css = await readFile(new URL("../css/tokens.css", import.meta.url), "utf8");
+  const dark = readTokens(css, ":root {");
+  const light = readTokens(css, ':root[data-theme="light"]');
+  const assist = readTokens(css, ':root[data-color-assist="on"]');
+
+  for (const [token, pattern] of [
+    ["--bg-well", /^#/],
+    ["--bg-folio", /^#/],
+    ["--edge-highlight", /^rgba\(/],
+    ["--edge-highlight-strong", /^rgba\(/],
+    ["--surface-daylight", /^radial-gradient\(/],
+    ["--surface-rail-glow", /^radial-gradient\(/],
+    ["--surface-grain", /^url\("data:image\/svg\+xml,/],
+    ["--shadow-sheet", /^0 /],
+    ["--shadow-folio", /^inset /],
+  ] as const) {
+    assert.match(required(dark[token]), pattern, token);
+  }
+  const grainOpacity = Number(dark["--surface-grain-opacity"]);
+  assert.ok(grainOpacity >= 0.02 && grainOpacity <= 0.035, "dark grain is a faint matte texture");
+  for (const token of [
+    "--bg-well",
+    "--bg-folio",
+    "--edge-highlight",
+    "--edge-highlight-strong",
+    "--shadow-sheet",
+    "--shadow-folio",
+  ]) {
+    assert.ok(light[token] && light[token] !== dark[token], `light ${token} has its own value`);
+  }
+  for (const tokens of [light, assist]) {
+    assert.equal(tokens["--surface-daylight"], "none");
+    assert.equal(tokens["--surface-rail-glow"], "none");
+    assert.equal(tokens["--surface-grain-opacity"], "0");
+  }
+});
+
+test("primary, secondary and tertiary text meet WCAG AA across dark and light surfaces", async () => {
+  const css = await readFile(new URL("../css/tokens.css", import.meta.url), "utf8");
+  const dark = readTokens(css, ":root {");
+  const light = { ...dark, ...readTokens(css, ':root[data-theme="light"]') };
+  for (const [theme, tokens] of Object.entries({ dark, light })) {
+    for (const surface of ["--bg-app", "--bg-well", "--bg-sheet", "--bg-folio", "--bg-raised"]) {
+      for (const text of ["--fg-1", "--fg-2", "--fg-3"]) {
+        const ratio = contrastRatio(required(tokens[text]), required(tokens[surface]));
+        assert.ok(ratio >= 4.5, `${theme} ${text} on ${surface} has ${ratio}:1 contrast`);
+      }
+    }
+  }
+});
+
 test("only css/tokens.css declares palette or type tokens", async () => {
   const { readdir } = await import("node:fs/promises");
   for (const name of await readdir(new URL("../css/", import.meta.url))) {
@@ -250,6 +302,11 @@ test("only css/tokens.css declares palette or type tokens", async () => {
       source,
       /--(?:surface-\d|hairline(?:-strong)?|fg(?:-muted|-quiet)?|accent(?:-ink|-hover)?|font-size-\d|font-text)\s*:/,
       `css/${name} redeclares a V2 token`,
+    );
+    assert.doesNotMatch(
+      source,
+      /--(?:bg-(?:app|well|sheet|folio|raised|overlay)|fg-[1-4]|line-[12]|ring(?:-on-state)?|edge-highlight(?:-strong|-accent)?|surface-(?:daylight|rail-glow|grain(?:-opacity)?)|shadow-(?:sheet|folio))\s*:\s*(?!(?:var|color-mix)\()[^\s;]/,
+      `css/${name} hardcodes a surface or palette token`,
     );
   }
 });
