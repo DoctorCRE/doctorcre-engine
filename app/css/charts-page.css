@@ -132,6 +132,7 @@
   #chartCoverage { grid-area: cv; }
   #chartAccounts { grid-area: ac; }
   #chartAccounts .chart-scroll > table { width: 100%; }
+  #chartAccounts .chart-table tbody th { overflow-wrap: anywhere; }
   #chartAccounts .chart-table :is(th, td) { padding-inline-end: var(--space-1); }
   #chartOwners { grid-area: ow; }
   .charts-fit { grid-area: fit; }
