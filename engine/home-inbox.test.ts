@@ -2,8 +2,20 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
 import { Hono } from "hono";
+import { sql } from "kysely";
+import {
+	RADAR_INGEST_VERSION,
+	type RadarIngestItem,
+} from "../shared/territory-radar.ts";
 import { docRoutes } from "./doc.ts";
+import { readHomeInbox } from "./home-inbox.ts";
+import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
+import {
+	opportunityDatabase,
+	weeklyFixture as weekly,
+} from "./opportunities/fixture.ts";
 import { isArguments } from "./save-door.ts";
+import { saveRadarBatch } from "./territory-radar/ingest.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -1986,4 +1998,112 @@ test("A client's own task joins Home with its one active deal and keeps that dea
 		"a second open deal, even parked, leaves the client task unmatched",
 	);
 	assert.equal(doubtful(dealTask).length, 1);
+});
+
+test("Home shows the same dated lead reminder before and after snooze and keeps held work research only", async (t) => {
+	const fixture = await opportunityDatabase(t);
+	const dashboard = async (slug: string, userId: string, at: string) => {
+		const result = await nextPartnerRead(fixture.connectionString, slug, (tx) =>
+			readHomeInbox(tx, userId, "home-inbox.v6", at),
+		);
+		assert.equal(result.schema_version, "home-inbox.v6");
+		return result;
+	};
+	const avery = (at = weekly.at) => dashboard("avery", weekly.avery, at);
+	const blake = (at = weekly.at) => dashboard("blake", weekly.blake, at);
+	const harborKey = `next_action:${weekly.proposal}`;
+	const bayouKey = `next_action:${weekly.held}`;
+	const followUp = (read: Awaited<ReturnType<typeof dashboard>>, key: string) =>
+		read.reminders.items.filter(({ item_id }) => item_id === key);
+
+	const first = await avery();
+	const early = followUp(first, harborKey);
+	const source = {
+		label: "Surfaced early: Navarre location added Dec 9",
+		href: "https://public.example.test/announcement",
+		on: "2026-12-09",
+	};
+	assert.equal(early.length, 1);
+	assert.partialDeepStrictEqual(early[0], {
+		card_id: harborKey,
+		action_id: weekly.proposal,
+		title: "Follow up",
+		due_on: "2027-03-01",
+		open_url: `/leads/${weekly.harbor}?step=${weekly.proposal}`,
+		surfaced_early: source,
+	});
+	assert.ok(
+		!first.quiet_follow_ups?.some(({ party_id }) => party_id === weekly.harbor),
+	);
+	const {
+		rows: [announcement],
+	} = await fixture.db.query<RadarIngestItem>(
+		`select fingerprint, story_key, source_id, external_id, corridor, market_id, jurisdiction, category, stage,
+			signal_tier, confidence, relevance, title, summary, location_text, source_url, source_name,
+			published_at::text, detected_at::text from territory_radar_item where id = $1`,
+		[weekly.radar],
+	);
+	assert.ok(announcement);
+	await fixture.db.query(
+		`update territory_radar_source set access = 'open', enabled = true, adapter = 'rss',
+			url = 'https://public.example.test/announcements', jurisdiction = 'Santa Rosa',
+			corridors = '{santa-rosa}', signal_tier = 1, default_confidence = 'official' where id = $1`,
+		[announcement.source_id],
+	);
+	const replay = await nextTransaction(
+		fixture.connectionString,
+		"save",
+		async (tx) => {
+			await sql`set local engine.job = 'territory_radar'`.execute(tx);
+			return saveRadarBatch(
+				tx,
+				{
+					schema_version: RADAR_INGEST_VERSION,
+					run_key: randomUUID(),
+					collector_version: "test",
+					started_at: "2026-12-11T15:00:00Z",
+					finished_at: "2026-12-11T15:10:00Z",
+					sources: [],
+					items: [{ ...announcement, detected_at: "2026-12-11T15:05:00Z" }],
+				},
+				"d".repeat(64),
+			);
+		},
+	);
+	assert.partialDeepStrictEqual(replay, {
+		items_new: 0,
+		items_updated: 1,
+		stage_changes: 0,
+	});
+	assert.deepEqual(followUp(await avery(), harborKey), early);
+	assert.deepEqual(followUp(await blake(), bayouKey), []);
+	assert.deepEqual(followUp(await blake(), harborKey), []);
+
+	await fixture.db.query(`
+		set engine.user_id = '${weekly.avery}';
+		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
+		values ('${weekly.avery}', '${weekly.proposal}', 'snoozed', '2026-12-21T15:00Z')
+	`);
+	const snoozed = await avery();
+	assert.deepEqual(followUp(snoozed, harborKey), []);
+	assert.equal(
+		snoozed.waiting.items.filter(({ item_id }) => item_id === harborKey).length,
+		1,
+	);
+	const returned = followUp(await avery("2026-12-21T15:00Z"), harborKey);
+	assert.equal(returned.length, 1);
+	assert.partialDeepStrictEqual(returned[0], { surfaced_early: source });
+
+	const due = followUp(await blake("2027-01-11T15:00Z"), bayouKey);
+	assert.equal(due.length, 1);
+	assert.partialDeepStrictEqual(due[0], {
+		title: "Follow up",
+		research_only: true,
+		due_on: "2027-01-11",
+		contact: null,
+	});
+	const held = due[0];
+	assert.ok(held && "why" in held && typeof held.why === "string");
+	assert.match(held.why, /Do not contact · Research only/);
+	assert.ok(!("surfaced_early" in held));
 });

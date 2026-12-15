@@ -52,6 +52,12 @@ Mark done advances to the next lead in the current filter after the Engine confi
 
 **Doc watch** appears when the current partner has a [watch result](doc.md#watch-this) that needs attention. A matching source takes priority. The cell opens the watch dialog. Doc-only and snoozed results stay out of the Home suggestion. An active watch leaves the business task count and the original move as they are.
 
+## Weekly opportunities
+
+**Weekly opportunities** stays in **Today** under **All** and **Tasks**. Review the ranked practices, follow-ups, offers ready and replies. Each partner sees the other partner’s review marks in Monday review. Undo removes your mark for both partners. A section that fails to load leaves the other sections available.
+
+A confirmed lead step appears as **Follow up** when due. Relevant new evidence can bring the same move back early with a dated reason and a link to the source. Snooze holds the move until its return time. The weekly review opens that same move, and **Mark done** clears it. A lead under a contact hold shows **Do not contact · Research only** when its reminder appears.
+
 ## Daily outreach
 
 **Leads** shows **Today’s outreach** and the count of ready drafts. On desktop it opens the first draft when no save is in flight. **All** lists the drafts as **Lead · Draft ready** rows after the other moves in **Today** and includes them in its count. **Email** and **Tasks** omit them. **Inquiries** appears in **All** and **Leads** when the partner has an unanswered request assigned to them or available to claim. Reading a request leaves the reminder in place.

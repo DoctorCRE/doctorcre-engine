@@ -30,7 +30,7 @@ async function withRollback(run: (tx: Reader) => Promise<void>) {
 		await sql`set local search_path = next; set local time zone 'UTC'`.execute(
 			tx,
 		);
-		await run(tx);
+		await run(tx as Reader);
 	} finally {
 		await tx.rollback().execute();
 	}

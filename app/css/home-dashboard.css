@@ -760,5 +760,5 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-weekly-review { display: grid; gap: 12px; }
 .home-weekly-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .home-weekly-list > li { display: grid; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line, currentColor); }
-.home-weekly-review a, .home-weekly-review button { display: inline-flex; align-items: center; min-block-size: 44px; justify-self: start; }
+.home-weekly-review a, .home-weekly-review button { display: inline-flex; align-items: center; min-block-size: 44px; min-inline-size: 44px; justify-self: start; }
 .home-weekly-sections { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }

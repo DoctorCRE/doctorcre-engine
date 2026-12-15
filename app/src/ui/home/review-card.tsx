@@ -83,6 +83,11 @@ type State =
   | { phase: "step-conflict"; review: Review; id: string }
   | { phase: "proposal-refused"; review: Review; message: string; id: string; filing: FilingReasonRefusal | null }
   | { phase: "refused" | "done"; message: string };
+const stepConflictMessage = (proposal: Suggestion) =>
+  proposal.leadStep
+    ? "The lead’s next step changed before you saved. Review the current next step before accepting again."
+    : callStepConflict;
+
 const labels: Record<Operation["verb"], string> = {
   "complete-one-action": "Mark done",
   "edit-email-draft": "Save draft",
@@ -857,9 +862,9 @@ export function ReviewCard<Item extends ReviewItem>({
       if (
         request.verb === "decide-engine-home-proposal" &&
         typeof request.args.id === "string" &&
-        "seen_current_step" in request.args &&
         payload?.http_status === 409 &&
-        payload.error === "version_conflict"
+        (("seen_current_step" in request.args && payload.error === "version_conflict") ||
+          (payload.error === "open_step_exists" && object(payload.current_step)))
       ) {
         setState({ phase: "step-conflict", review: detail, id: request.args.id });
         setMessage("");
@@ -1122,7 +1127,12 @@ export function ReviewCard<Item extends ReviewItem>({
             !ownerEdit &&
             typeof what === "string" &&
             proposal.currentStep !== undefined && {
-              seen_current_step: seenCallStep(proposal.currentStep, what),
+              seen_current_step: proposal.leadStep
+                ? proposal.currentStep && {
+                    next_step_id: proposal.currentStep.next_step_id,
+                    change_id: proposal.currentStep.change_id,
+                  }
+                : seenCallStep(proposal.currentStep, what),
             }),
         },
       },
@@ -1159,7 +1169,7 @@ export function ReviewCard<Item extends ReviewItem>({
             )}
             {state.phase === "step-conflict" && state.id === proposal.id && (
               <>
-                <p role="alert">{callStepConflict}</p>
+                <p role="alert">{stepConflictMessage(proposal)}</p>
                 <button type="button" disabled={waiting} onClick={() => void refreshCallStep()}>
                   Refresh current next step
                 </button>

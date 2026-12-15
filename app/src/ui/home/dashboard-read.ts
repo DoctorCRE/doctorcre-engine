@@ -137,6 +137,19 @@ const categories: readonly HomeTaskCategory[] = [
 ];
 const day = (value: unknown): value is string => typeof value === "string" && dayPattern.test(value);
 
+export function dashboardWeek(centralDay: string) {
+  const monday = new Date(`${centralDay}T00:00:00Z`);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  return monday.toISOString().slice(0, 10);
+}
+
+function surfacedEarly(value: unknown): HomeDashboardCard["surfaced_early"] {
+  if (!object(value) || !text(value.label) || !day(value.on) || !text(value.href)) return undefined;
+  const href = value.href;
+  if (!/^\/[a-z]/.test(href) && !(/^https?:\/\//.test(href) && URL.canParse(href))) return undefined;
+  return { label: value.label, on: value.on, href };
+}
+
 /** A quiet lead or vendor from the Engine, or null when the row is malformed. An unknown contact kind reads as none. */
 function quietFollowUp(row: unknown): HomeQuietFollowUp | null {
   if (
@@ -317,9 +330,12 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       // A review about a known contact names the contact's domain; it keeps its own wording and actions.
       const reviewCategory = !parsed.action_id && parsed.source_type === "email_proposal" && category;
       const stepDirection = parsed.action_id && readHomeStepDirection(item);
+      const early = parsed.action_id && surfacedEarly(item.surfaced_early);
       return {
         ...reconcilePrep(parsed, preps),
         dashboard_tile: tile,
+        ...(early && { surfaced_early: early }),
+        ...(parsed.action_id && item.research_only === true && { research_only: true }),
         ...(stepDirection && { stepDirection }),
         ...(reviewCategory && { taskCategory: reviewCategory }),
         ...(taskCategory && {

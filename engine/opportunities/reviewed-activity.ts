@@ -97,18 +97,18 @@ export async function recordOpportunityReview(
 	const timing = review.kind === "trial" ? review.timing : null;
 	const {
 		rows: [created],
-	} = await sql<{ activity_id: string }>`
+	} = await sql<{ reviewed_at: string }>`
 		insert into lead_opportunity_review (activity_id, review_kind, party_id, reviewer_id, evidence_on, reason, arm, timing)
 		values (${review.activity_id}, ${review.kind}, ${party}, ${viewer}, ${review.evidence_on}, ${reason}, ${arm}, ${timing})
-		on conflict (activity_id, review_kind) do nothing returning activity_id
+		on conflict (activity_id, review_kind) do nothing returning reviewed_at
 	`.execute(tx);
 	if (!created) {
 		const {
 			rows: [same],
-		} = await sql<{ activity_id: string }>`
-			select activity_id from lead_opportunity_review
+		} = await sql<{ reviewed_at: string }>`
+			select reviewed_at from lead_opportunity_review
 			where activity_id = ${review.activity_id}::uuid and review_kind = ${review.kind} and party_id = ${party}::uuid
-				and reviewer_id = ${viewer}::uuid and evidence_on = ${review.evidence_on}::date
+				and (reviewer_id, reviewer_is_partner) = (${viewer}::uuid, true) and evidence_on = ${review.evidence_on}::date
 				and reason is not distinct from ${reason} and arm is not distinct from ${arm}
 				and timing is not distinct from ${timing}
 		`.execute(tx);

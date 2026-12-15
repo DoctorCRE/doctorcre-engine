@@ -3187,6 +3187,12 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	lead_opportunity_review: [
+		"delivered_send_id",
+		"qualification_activity_id",
+		"reviewed_at",
+		"reviewer_is_partner",
+	],
 	doc_preference_learning: ["user_id"],
 	doc_preference_signal: ["observed_at", "user_id"],
 	deal_mail_change: ["created_at", "decided_at", "decided_by", "id"],

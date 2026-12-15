@@ -36,6 +36,7 @@ import { useComingUpDates } from "./coming-up-tile";
 import { DailyOutreachDetail, DailyOutreachRows, useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
   type AskAction,
+  dashboardWeek,
   readCoveredDashboard,
   readDashboard,
   readPartnerAskCard,
@@ -1016,6 +1017,7 @@ function Inbox({
       snapshotPreps(snapshot),
       snapshotWarmReplies(snapshot),
       work.decisions,
+      snapshot && dashboardWeek(meetingDay),
     ).filter((move) => filter !== "leads" && moveMatches(move, filter));
     const kept = live.find(
       (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
@@ -1571,6 +1573,7 @@ function Inbox({
     meetingPreps,
     snapshotWarmReplies(query.data),
     workbench.decisions,
+    redesigned && homeLoaded ? dashboardWeek(meetingDay) : undefined,
   );
   const leadsOnly = filter === "leads";
   const showOutreach = filter === "all" || leadsOnly;
@@ -2490,6 +2493,15 @@ function Inbox({
       </div>
     );
   }
+  function selectWeeklyFollowUp(stepId: string) {
+    const id = `next_action:${stepId}`;
+    const followUp = visibleMoves.find((move) => move.id === id);
+    const opener = root.current?.querySelector<HTMLButtonElement>(
+      `[data-inbox-row="${CSS.escape(id)}"] .home-move-row`,
+    );
+    if (followUp && opener) selectMove(followUp, opener, true);
+  }
+
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
       return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
@@ -2530,6 +2542,7 @@ function Inbox({
         take={briefingMoves && docsTake(move, briefingMoves, meetingDay, glance?.next?.text)}
         fee={moveDealFee(move)?.estimatedFee}
         request={docLinkRequest}
+        {...(move.kind === "weekly_review" && { weeklyReview: { selectFollowUp: selectWeeklyFollowUp } })}
         actions={activeItem && renderRow(activeItem, { actionsOnly: true })}
       >
         {phone && noticeBanner}
@@ -2537,6 +2550,11 @@ function Inbox({
           <p className="home-queue-delivery">
             <SendOutcomeBadge outcome="pending" />
           </p>
+        )}
+        {item?.surfaced_early && (
+          <a className="v2-btn v2-btn--secondary" href={item.surfaced_early.href}>
+            Open practice change
+          </a>
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true, detailFacts: record.facts })}
         <OutreachDraft move={move} actor={actor} />
@@ -2819,7 +2837,7 @@ function Inbox({
                   const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
                   const todayOutreach = filter === "all" && group === "Today";
                   const count = moveCount(rows) + (todayOutreach ? outreachDraftCount : 0);
-                  if (!count && !(todayOutreach && outreach.confirmed)) return null;
+                  if (!rows.length && !count && !(todayOutreach && outreach.confirmed)) return null;
                   return (
                     <section key={group} aria-label={group} className="home-move-group">
                       <h3 className="home-group-heading">

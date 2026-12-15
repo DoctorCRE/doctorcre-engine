@@ -1,5 +1,5 @@
 import type { TestContext } from "node:test";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 
 const id = (number: number) =>
 	`00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
@@ -33,10 +33,6 @@ export async function opportunityDatabase(t: TestContext) {
 	const database = copyTest();
 	t.after(database.cleanup);
 	await database.setup();
-	const migration = await readSchema("add-weekly-opportunities.sql");
-	await database.db.query(migration);
-	await database.db.query(migration);
-	await database.db.query("set search_path = next, pg_temp");
 	const f = weeklyFixture;
 	await database.db.query(`
 		begin;

@@ -26,6 +26,7 @@ function moveKindTag(move: QueueMove): HTMLElement {
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
   const { pathname, searchParams: params } = new URL(href, location.origin);
+  if (pathname.startsWith("/leads/")) return { kind: "lead", id: pathname.slice("/leads/".length) };
   if (pathname === "/clients") {
     const client = params.get("record");
     if (client) return { kind: "client", id: client };
@@ -47,6 +48,13 @@ export function watchScope(move: QueueMove | undefined): string | undefined {
 }
 
 const conversationHref = (id: string) => `/doc-chats?chat=${encodeURIComponent(id)}`;
+
+function moveDocLabel(move: HomeMove) {
+  if (move.kind === "prep") return "Prepare for this meeting";
+  if (move.kind === "date") return "Check this deadline";
+  if (move.kind === "item" && move.item.research_only) return "Research this practice";
+  return move.filter === "email" ? "Draft a reply" : "Draft a follow-up";
+}
 
 function MoveDoc({
   move,
@@ -309,23 +317,16 @@ export function MoveFocus({
   const scope = record.docScope ?? scopeFrom(record.openHref);
   const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
   const suggestion = askDocSuggestion(move);
+  const label = moveDocLabel(move);
   useLayoutEffect(() => {
     if (!selected || weeklyReview) return;
-    const label =
-      move.kind === "prep"
-        ? "Prepare for this meeting"
-        : move.kind === "date"
-          ? "Check this deadline"
-          : move.filter === "email"
-            ? "Draft a reply"
-            : "Draft a follow-up";
     return setDocFocus({
       key: `move:${move.id}`,
       label: move.title,
       href,
       suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
     });
-  }, [selected, href, move.id, move.title, move.kind, move.filter, suggestion, weeklyReview]);
+  }, [selected, href, move.id, move.title, label, suggestion, weeklyReview]);
   return (
     <div className="home-focus-host" ref={anchor}>
       {createPortal(weeklyReview ? <WeeklyReview selectFollowUp={weeklyReview.selectFollowUp} /> : children, details)}

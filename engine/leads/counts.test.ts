@@ -33,7 +33,7 @@ async function withRollback(run: (tx: Reader) => Promise<void>) {
 	const tx = await db.startTransaction().execute();
 	try {
 		await sql`set local search_path = next`.execute(tx);
-		await run(tx);
+		await run(tx as Reader);
 	} finally {
 		await tx.rollback().execute();
 	}

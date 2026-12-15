@@ -2,6 +2,7 @@ import type { DealDecisions } from "../../../../shared/doc-deal-decisions.ts";
 import type {
   CoveredByMeeting,
   HomeContact,
+  HomeDashboardCard,
   HomeDealStakes,
   HomeDisplayDeal,
   HomeInbox,
@@ -86,6 +87,7 @@ export type AutomaticResolution = Readonly<{ next_step_id: string; change_id: nu
 export type HomeTileName = "reminders" | "inbox" | "waiting";
 export type InboxItem = BaseItem &
   Partial<HomeDealStakes> &
+  Pick<HomeDashboardCard, "surfaced_early" | "research_only"> &
   Readonly<{
     waiting_version?: number;
     partnerAsk?: PartnerAsk;

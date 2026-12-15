@@ -325,6 +325,7 @@ export type Suggestion = {
   what: string | null;
   dueOn: string | null;
   currentStep?: CallSuggestionStep | null;
+  leadStep?: true;
   editable: boolean;
   owner?: { defaultId: string; options: StepOwner[] };
   completion: boolean;
@@ -356,6 +357,8 @@ function parseProposal(value: Record<string, unknown>, { id, emailId, member }: 
     !leadCandidate && (Array.isArray(value.thread) || activity?.kind === "email") ? emailThread(value) : null;
   const choices = filingChoices(value.filing_choices);
   const newDeal = value.kind === "possible_new_deal";
+  const leadStep =
+    kind === "next_step" && Boolean(string(value.party_id)) && !string(value.deal_id) && "current_step" in value;
   const proposal: Suggestion = {
     id,
     kind,
@@ -368,11 +371,10 @@ function parseProposal(value: Record<string, unknown>, { id, emailId, member }: 
     source: thread ? null : source(activity),
     what: string(value.what) || change?.replaceAll("_", " ") || null,
     dueOn: string(value.due_on),
-    ...(kind === "next_step" &&
-      activity?.kind === "call" &&
-      string(value.deal_id) && {
-        currentStep: parseCallSuggestionStep(value.current_step),
-      }),
+    ...(leadStep && { leadStep: true }),
+    ...((leadStep || (kind === "next_step" && activity?.kind === "call" && string(value.deal_id))) && {
+      currentStep: parseCallSuggestionStep(value.current_step),
+    }),
     editable: value.kind === "next_step",
     completion: value.kind === "next_step_done",
     canAccept,

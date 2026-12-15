@@ -338,6 +338,9 @@ test("the owner can apply the opportunity migration twice without superuser acce
 			lead_outreach_send, lead_sequence_enrollment to neondb_owner;
 		grant references on activity, app_user, lead_outreach_send, party to neondb_owner;
 		grant execute on function knowledge_partner() to neondb_owner;
+		alter table lead_opportunity_review owner to neondb_owner;
+		alter function check_opportunity_review_source() owner to neondb_owner;
+		alter function opportunity_review_source_accessible(uuid) owner to neondb_owner;
 		set engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${f.avery}', 'person', 'Avery Example'), ('${f.harbor}', 'company', 'Harbor Example');
@@ -368,6 +371,8 @@ test("the owner can apply the opportunity migration twice without superuser acce
 		(await db.db.query("select * from next.lead_opportunity_review")).rows;
 	const before = await reviews();
 	assert.equal(before.length, 1);
+	assert.equal(before[0].reviewer_is_partner, true);
+	assert.ok(before[0].reviewed_at instanceof Date);
 	await db.db.query(migration);
 	assert.deepEqual(await reviews(), before);
 	const { rows } = await db.db.query(`
