@@ -5,6 +5,7 @@ import { URL } from "node:url";
 import { sql } from "kysely";
 import { withSnapshot } from "../../scripts/test-database.ts";
 import { BusinessRefusal } from "../clients/read.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
@@ -411,6 +412,193 @@ test("the network answers GET and an empty HEAD from the database", () =>
 			[200, ""],
 		);
 	}));
+
+test("the network connects the recorded deal team without manual links", async (t) => {
+	const { db, setup, cleanup, readerUrl } = doorTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label, category_of) values
+			('client', 'Client', null), ('vendor', 'Vendor', null),
+			('attorney', 'Attorney', 'vendor'), ('lender', 'Lender', 'vendor'),
+			('contractor', 'Contractor', 'vendor'), ('listing_agent', 'Listing broker', null);
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values
+			('${ME}', 'person', 'Example Partner', null),
+			('${id(1)}', 'company', 'Example Practice', 'referral'),
+			('${id(2)}', 'person', 'Example Counsel', null),
+			('${id(3)}', 'person', 'Example Lender', null),
+			('${id(4)}', 'person', 'Example Builder', null),
+			('${id(5)}', 'person', 'Example Broker', null),
+			('${id(6)}', 'person', 'Example Employee', null),
+			('${id(7)}', 'person', 'Example Notifications', null),
+			('${id(8)}', 'person', ' ', null);
+		insert into app_user (id, slug, is_account_partner) values ('${ME}', 'joe', true);
+		insert into party_company (company_id, person_id) values ('${id(1)}', '${id(6)}');
+		insert into party_email (party_id, address, label) values ('${id(7)}', 'noreply@example.test', 'work');
+		insert into party_role (party_id, role) values ('${id(1)}', 'client');
+		insert into deal (id, name, owner_user_id) values
+			('${id(11)}', 'Example Lease', '${ME}'), ('${id(12)}', 'Example Renewal', '${ME}');
+		insert into phase (slug, label) values ('closed', 'Closed');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${id(11)}', '2026-01-15 12:00Z', 'closed');
+		insert into deal_party (deal_id, party_id, role, created_at) values
+			('${id(11)}', '${id(1)}', 'client', '2026-01-01'),
+			('${id(11)}', '${id(2)}', 'attorney', '2026-01-02'),
+			('${id(11)}', '${id(3)}', 'lender', '2026-01-03'),
+			('${id(11)}', '${id(4)}', 'contractor', '2026-01-04'),
+			('${id(11)}', '${id(5)}', 'listing_agent', '2026-01-05'),
+			('${id(11)}', '${id(7)}', 'contractor', '2026-01-06'),
+			('${id(11)}', '${id(8)}', 'contractor', '2026-01-07'),
+			('${id(12)}', '${id(2)}', 'attorney', '2026-02-01'),
+			('${id(12)}', '${id(3)}', 'lender', '2026-02-02'),
+			('${id(12)}', '${id(3)}', 'contractor', '2026-02-03');
+		commit`);
+	const snapshot = await nextPartnerRead(readerUrl, "joe", readNextNetwork);
+	const graph = projectNetwork(snapshot, NOW);
+	const party = (n: number) => `party:${id(n)}`;
+	const team = graph.edges.filter((edge) => edge.to.startsWith("party:"));
+	await t.test("all five teammates connect and retain their deal roles", () => {
+		assert.deepEqual(
+			graph.edges
+				.filter((edge) => edge.to === `deal:${id(11)}`)
+				.map(({ from, kind }) => [from, kind]),
+			[
+				[party(1), "client_deal"],
+				[party(2), "worked"],
+				[party(3), "worked"],
+				[party(4), "worked"],
+				[party(5), "works_with"],
+			],
+		);
+		assert.deepEqual(graph.referrals, []);
+		assert.deepEqual(graph.relationship_outcomes?.referrals, []);
+		assert.equal(team.length, 10);
+		const members = [1, 2, 3, 4, 5].map(party);
+		for (const member of members) {
+			const neighbors = team
+				.filter(({ from, to }) => from === member || to === member)
+				.map(({ from, to, kind, via }) => {
+					assert.equal(kind, "works_with");
+					assert.equal(via, null);
+					return from === member ? to : from;
+				});
+			assert.deepEqual(
+				neighbors.sort(),
+				members.filter((other) => other !== member),
+			);
+		}
+		assert.equal(
+			team.find((edge) => edge.to === party(4))?.when?.slice(0, 10),
+			"2026-01-15",
+		);
+	});
+	await t.test("repeat teammates share one connection with both deals", () => {
+		const pair = team.filter(
+			(edge) => edge.from === party(2) && edge.to === party(3),
+		);
+		assert.equal(pair.length, 1);
+		assert.equal(pair[0]?.id, `team:${id(2)}:${id(3)}`);
+		assert.equal(pair[0]?.summary, "Example Lease, Example Renewal");
+		assert.equal(
+			pair[0]?.detail,
+			"Example Lease (Attorney & Lender)\nExample Renewal (Attorney & Contractor, Lender)",
+		);
+		assert.equal(pair[0]?.when?.slice(0, 10), "2026-02-02");
+	});
+	const link = (from: number, to: number, kind: string) => ({
+		id: `link:${from}:${to}`,
+		from: party(from),
+		to: party(to),
+		kind,
+		via: null,
+		when: "2026-02-10",
+		summary: "Example note",
+		detail: "Example note",
+	});
+	await t.test(
+		"an explicit reverse link keeps its note and the shared deal",
+		() => {
+			const manual = link(4, 1, "works_with");
+			const { edges } = projectNetwork(
+				{ ...snapshot, edges: [...snapshot.edges, manual] },
+				NOW,
+			);
+			assert.equal(edges.length, graph.edges.length);
+			assert.equal(
+				edges.find(({ id }) => id === manual.id)?.detail,
+				"Example Lease (Client & Contractor)\nExample note",
+			);
+		},
+	);
+	await t.test("only shared work on a deal supports an introduction", () => {
+		const { suggestions } = projectNetwork(
+			{
+				...snapshot,
+				edges: [
+					...snapshot.edges,
+					link(1, 5, "works_with"),
+					link(2, 5, "works_with"),
+					link(1, 2, "can_introduce"),
+					link(2, 3, "can_introduce"),
+				],
+			},
+			NOW,
+		);
+		assert.deepEqual(
+			suggestions.map(({ reason }) => reason),
+			[
+				"Example Counsel offered an introduction. Shared work recorded 2026-01-15.",
+				"Example Practice offered an introduction.",
+			],
+		);
+	});
+});
+
+test("a large deal team fills only the space left by recorded relationships", async (t) => {
+	const { db, setup, cleanup, readerUrl } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const deal = id(501);
+	const vendors = Array.from({ length: 199 }, (_, i) => id(i + 1));
+	const client = id(200);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor');
+		insert into party (id, kind, name) values ('${ME}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${ME}', 'joe', true);
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Client', 'referral');
+		insert into party (id, kind, name) values
+			${vendors.map((vendor, i) => `('${vendor}', 'person', 'Example Vendor ${i}')`).join(", ")};
+		insert into party_role (party_id, role)
+			select id, case when id = '${client}' then 'client' else 'vendor' end from party where id <> '${ME}';
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Lease', '${ME}');
+		insert into deal_party (deal_id, party_id, role, created_at)
+			select '${deal}', party_id, role,
+				case when party_id = '${id(199)}' then date '2026-02-01'
+					when party_id in ('${id(198)}', '${client}') then date '2025-12-01'
+					else date '2026-01-01' end
+			from party_role;
+		insert into party_link (id, party_id, other_party_id, kind) values ('${id(601)}', '${id(1)}', '${id(2)}', 'knows');
+		insert into introduction (id, vendor_id, made_by, introduced_party_id)
+			values ('${id(602)}', '${id(1)}', 'vendor', '${client}');
+		commit`);
+	const snapshot = await nextPartnerRead(readerUrl, "joe", readNextNetwork);
+	const { edges } = projectNetwork(snapshot, NOW);
+	assert.equal(edges.length, 20_000);
+	const ids = new Set(edges.map((edge) => edge.id));
+	assert.ok(ids.has(`link:${id(601)}`));
+	assert.ok(ids.has(`introduction:${id(602)}`));
+	assert.ok(ids.has(`deal-credit:${client}:${deal}:client_deal`));
+	for (const vendor of vendors)
+		assert.ok(ids.has(`deal-credit:${vendor}:${deal}:worked`));
+	// Of 19,900 pairs, 102 must give way. Keep the client, then newest, then lowest IDs.
+	assert.ok(ids.has(`team:${id(198)}:${client}`));
+	assert.ok(ids.has(`team:${id(198)}:${id(199)}`));
+	assert.ok(ids.has(`team:${id(184)}:${id(187)}`));
+	assert.ok(!ids.has(`team:${id(184)}:${id(188)}`));
+});
 
 test("the switched graph shows current owners and opens Home steps and notes", async (t) => {
 	const { db, setup, cleanup, request, readerUrl } = doorTest();

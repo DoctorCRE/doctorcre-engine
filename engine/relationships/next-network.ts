@@ -1,8 +1,9 @@
 import { sql, type Transaction } from "kysely";
+import type { RelationshipEdge } from "../../shared/relationships.ts";
 import { heldParties } from "../contact-holds.ts";
 import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
-import type { Snapshot } from "./network.ts";
+import { MAX_EDGES, type Snapshot } from "./network.ts";
 import { relationshipOutcomes } from "./next-network-outcomes.ts";
 import { activeDates, warmEvidence } from "./next-network-paths.ts";
 
@@ -58,6 +59,12 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				string_agg(distinct summary, ', ' order by summary) as summary,
 				string_agg(distinct detail, chr(10) order by detail) as detail
 			from credits group by party_id, deal_id, kind
+		), team_members as (
+			select p.deal_id, p.party_id, min(p.created_at) as joined_at,
+				string_agg(r.label, ', ' order by r.label) as roles
+			from deal_party p join parties party on party.id = p.party_id
+			join role r on r.slug = p.role
+			group by p.deal_id, p.party_id
 		), vendor_types as (
 			select distinct on (cr.party_id) cr.party_id, r.label
 			from party_role cr join role r on r.slug = cr.role
@@ -102,6 +109,15 @@ export async function readNextNetwork(db: Transaction<DB>) {
 			select 'deal-credit:' || e.party_id || ':' || e.deal_id || ':' || e.kind,
 				'party:' || e.party_id, 'deal:' || e.deal_id, null, e.kind, e.happened_at, e.summary, e.detail
 			from deal_edges e
+			union all
+			select 'team:' || a.party_id || ':' || b.party_id,
+				'party:' || a.party_id, 'party:' || b.party_id, null, 'works_with',
+				max(coalesce(d.closed_on::timestamptz, greatest(a.joined_at, b.joined_at))),
+				left(string_agg(d.name, ', ' order by d.name, d.id), 180),
+				string_agg(concat(d.name, ' (', a.roles, ' & ', b.roles, ')'), chr(10) order by d.name, d.id)
+			from team_members a join team_members b on a.deal_id = b.deal_id and a.party_id < b.party_id
+			join deals d on d.id = a.deal_id
+			group by a.party_id, b.party_id
 		), nodes as (
 			select jsonb_build_object(
 				'id', 'party:' || p.id, 'record_id', p.id, 'name', p.name,
@@ -167,7 +183,25 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				where r.kind = 'referred' group by r.party_id
 			) t), '[]')))
 	`;
-	return (
-		await db.selectNoFrom(network.as("snapshot")).executeTakeFirstOrThrow()
-	).snapshot;
+	const { snapshot } = await db
+		.selectNoFrom(network.as("snapshot"))
+		.executeTakeFirstOrThrow();
+	if (snapshot.edges.length <= MAX_EDGES) return snapshot;
+
+	const { base = [], team = [] } = Object.groupBy(snapshot.edges, (edge) =>
+		edge.id.startsWith("team:") ? "team" : "base",
+	);
+	const clients = new Set(
+		base.filter((edge) => edge.kind === "client_deal").map((edge) => edge.from),
+	);
+	const involvesClient = (edge: RelationshipEdge) =>
+		Number(clients.has(edge.from) || clients.has(edge.to));
+	team.sort(
+		(a, b) =>
+			involvesClient(b) - involvesClient(a) ||
+			(b.when ?? "").localeCompare(a.when ?? "") ||
+			a.id.localeCompare(b.id),
+	);
+	const remaining = Math.max(0, MAX_EDGES - base.length);
+	return { ...snapshot, edges: base.concat(team.slice(0, remaining)) };
 }
