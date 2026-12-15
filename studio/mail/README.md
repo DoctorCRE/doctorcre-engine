@@ -148,3 +148,15 @@ uv run --with pypdf --with websockets==16.0 python3 -B -m unittest discover -s s
 ```
 
 The jobs use the existing Engine HTTP and WebSocket routes and macOS utilities. The WebSocket client uses the same pinned dependency as CARR #3330. Python's standard library supplies the HTTP client and state storage. [WebSocket client API](https://websockets.readthedocs.io/en/16.0/reference/sync/client.html)
+
+## Replay an inbound filing against the Engine
+
+From the Engine checkout, install the locked Node dependencies with `npm ci`. Use `uv`, OpenSSL, and the Node version in `.node-version`. Start Docker, or set `TEST_DATABASE_URL` to a disposable local PostgreSQL 18 server with permission to create databases and extensions.
+
+```sh
+uv run --with-requirements studio/mail/requirements.txt python3 -B -m studio.mail.replay
+```
+
+The replay starts the Engine on a free loopback HTTPS port. It uses synthetic Outlook input, classifier output, and a fixed Studio clock for the run. It drops its test database, stops its Engine process, and stops the PostgreSQL container when it starts one.
+
+The command emits one JSON object. `fixture` names the golden scenario and `status` is `passed` or `failed`. Each entry in `steps` records the observed result and ordered HTTP operations as `[caller, method, route, status, reason]`. The durable readback includes the filing, PDF versions, offers, recipients, and delivery counts. A mismatch exits with status 1 and names the first failing step in `failure`.
