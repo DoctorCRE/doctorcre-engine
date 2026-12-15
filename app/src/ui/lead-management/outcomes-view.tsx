@@ -46,6 +46,7 @@ function Lesson({
       ) : (
         <button
           type="button"
+          className="v2-btn v2-btn--primary"
           disabled={busy}
           onClick={() => {
             setBusy(true);
@@ -76,7 +77,7 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
     return (
       <p role="alert">
         {state.message}{" "}
-        <button type="button" onClick={refresh}>
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={refresh}>
           Retry
         </button>
       </p>
@@ -132,7 +133,7 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
                   </>
                 )}
                 {item.kind === "won" && origin && (
-                  <button type="button" onClick={() => setLesson(item)}>
+                  <button type="button" className="v2-btn v2-btn--secondary" onClick={() => setLesson(item)}>
                     Draft a lesson
                   </button>
                 )}
@@ -195,12 +196,14 @@ export function OutcomesView({ client = defaultClient }: { client?: OpportunityC
             }}
           >
             <label>
-              From <input type="date" name="from" defaultValue={period.from} required />
+              From <input className="v2-field" type="date" name="from" defaultValue={period.from} required />
             </label>
             <label>
-              Through <input type="date" name="through" defaultValue={period.through} required />
+              Through <input className="v2-field" type="date" name="through" defaultValue={period.through} required />
             </label>
-            <button type="submit">Apply dates</button>
+            <button type="submit" className="v2-btn v2-btn--primary">
+              Apply dates
+            </button>
           </form>
           <Results key={`${period.from}:${period.through}`} client={client} {...period} />
         </>

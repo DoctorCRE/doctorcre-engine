@@ -243,7 +243,9 @@
 .lead-opportunity-facts dd { margin-inline-start: 0; }
 .lead-opportunity-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3, 12px); }
 .lead-opportunity-options form, .lead-opportunity-options label { display: grid; gap: var(--space-2, 8px); }
-.lead-opportunity button { min-block-size: 44px; }
+.lead-opportunity :is(.v2-btn, .v2-field) { min-block-size: 44px; min-inline-size: 44px; }
+.lead-opportunity .v2-field { max-inline-size: 100%; }
+.lead-opportunity textarea.v2-field { padding-block: var(--space-2); resize: vertical; }
 .lead-opportunity a, .lead-sourcing-provenance a {
   display: inline-flex;
   align-items: center;

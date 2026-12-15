@@ -30,7 +30,7 @@ function CompareOutreach({
     return (
       <p role="alert">
         {state.message}{" "}
-        <button type="button" onClick={refresh}>
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={refresh}>
           Retry
         </button>
       </p>
@@ -72,6 +72,7 @@ function CompareOutreach({
               <label>
                 Subject{" "}
                 <input
+                  className="v2-field"
                   required
                   name="subject"
                   value={message.subject}
@@ -84,6 +85,7 @@ function CompareOutreach({
               <label>
                 Message{" "}
                 <textarea
+                  className="v2-field"
                   required
                   name="body"
                   value={message.body}
@@ -92,7 +94,7 @@ function CompareOutreach({
                   onChange={(event) => setEdits({ ...edits, [name]: { ...message, body: event.currentTarget.value } })}
                 />
               </label>
-              <button type="submit" disabled={busy}>
+              <button type="submit" className="v2-btn v2-btn--primary" disabled={busy}>
                 Save draft
               </button>
             </form>
@@ -137,6 +139,7 @@ function CompareOutreach({
         </dl>
         <button
           type="button"
+          className="v2-btn v2-btn--secondary"
           disabled={busy}
           onClick={() => {
             setBusy(true);
@@ -234,7 +237,12 @@ function ReviewActivity({
         >
           <label>
             Activity{" "}
-            <select required value={selected} onChange={(event) => setSelected(event.currentTarget.value)}>
+            <select
+              className="v2-field"
+              required
+              value={selected}
+              onChange={(event) => setSelected(event.currentTarget.value)}
+            >
               <option value="">Choose an activity</option>
               {sources.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -253,7 +261,7 @@ function ReviewActivity({
                 </p>
               )}
               <label>
-                Real estate need <textarea required name="reason" maxLength={2000} />
+                Real estate need <textarea className="v2-field" required name="reason" maxLength={2000} />
               </label>
             </>
           )}
@@ -261,7 +269,7 @@ function ReviewActivity({
             <>
               <label>
                 Delivered approach{" "}
-                <select name="arm" required defaultValue="">
+                <select className="v2-field" name="arm" required defaultValue="">
                   <option value="">Choose the approach</option>
                   {["Consultation", ...deliverables].map((name) => (
                     <option key={name}>{name}</option>
@@ -270,7 +278,7 @@ function ReviewActivity({
               </label>
               <label>
                 Timing at delivery{" "}
-                <select key={source.id} name="timing" defaultValue="">
+                <select className="v2-field" key={source.id} name="timing" defaultValue="">
                   <option value="">{timingLabel.unknown}</option>
                   {source.timing_sources.map(({ id, band, label, on }) => (
                     <option key={id} value={id}>
@@ -293,7 +301,7 @@ function ReviewActivity({
             </>
           )}
           {source && (
-            <button type="submit" disabled={busy}>
+            <button type="submit" className="v2-btn v2-btn--primary" disabled={busy}>
               {source.kind === "qualification" ? "Qualify conversation" : "Save trial review"}
             </button>
           )}
@@ -313,7 +321,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
     return (
       <p role="alert">
         {state.message}{" "}
-        <button type="button" onClick={refresh}>
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={refresh}>
           Retry
         </button>
       </p>
@@ -336,14 +344,15 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
       <div className="lead-opportunity-actions">
         <span className="v2-tag">{timingLabel[practice.timing.band]}</span>
         <span className="v2-tag">{contactLabel[practice.contact]}</span>
-        <button type="button" onClick={() => ask(false)}>
+        <button type="button" className="v2-btn v2-btn--primary" onClick={() => ask(false)}>
           Brief me
         </button>
-        <button type="button" onClick={() => ask(true)}>
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={() => ask(true)}>
           Refresh research
         </button>
         <button
           type="button"
+          className="v2-btn v2-btn--secondary"
           onClick={() =>
             openDoc(`/doc-chats?lead=${id}`, {
               label: practice.name,
@@ -428,6 +437,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
           <label>
             Deliverable{" "}
             <select
+              className="v2-field"
               value={deliverable}
               onChange={(event) => {
                 const value = deliverables.find((item) => item === event.currentTarget.value);
@@ -439,7 +449,12 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
               ))}
             </select>
           </label>
-          <button type="button" aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
+          <button
+            type="button"
+            className="v2-btn v2-btn--secondary"
+            aria-expanded={comparing}
+            onClick={() => setComparing(!comparing)}
+          >
             Compare outreach
           </button>
           {comparing && <CompareOutreach client={client} id={id} deliverable={deliverable} />}
