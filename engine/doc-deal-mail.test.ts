@@ -578,110 +578,157 @@ test("a new outbound broker follow-up loses dispatch to a recipient change", asy
 	});
 });
 
-test("an approved non-mail nudge loses dispatch when the owner pauses its watch", async () => {
-	await withDealMailValidation(validate, async () => {
-		const source = await inbound();
-		const target = `stalled:${source.deal_id}` as const;
-		const brokerFields = {
-			recipient_party_id: broker,
-			recipient: brokerAddress,
-			...brokerWords,
-		};
-		const digest = await asOwner((tx) =>
-			readDealDigest(tx, {
-				kind: "nudge",
-				deal_id: source.deal_id,
-				target,
-				recipient: brokerAddress,
-			}),
-		);
-		assert.ok(digest);
-		const approvedSource = {
-			kind: "nudge" as const,
-			owner_user_id: owner,
+async function scheduledNudge() {
+	const source = await inbound();
+	const target = `stalled:${source.deal_id}` as const;
+	const brokerFields = {
+		recipient_party_id: broker,
+		recipient: brokerAddress,
+		...brokerWords,
+	};
+	const digest = await asOwner((tx) =>
+		readDealDigest(tx, {
+			kind: "nudge",
 			deal_id: source.deal_id,
 			target,
-			digest,
-		};
-		const refused = await asOwner((tx) =>
-			prepareDealEmail(tx, approvedSource, "broker", brokerFields),
-		);
-		assert.deepEqual(refused, {
-			kind: "refused",
-			reason: "representation_required",
+			recipient: brokerAddress,
+		}),
+	);
+	assert.ok(digest);
+	const approvedSource = {
+		kind: "nudge" as const,
+		owner_user_id: owner,
+		deal_id: source.deal_id,
+		target,
+		digest,
+	};
+	const refused = await asOwner((tx) =>
+		prepareDealEmail(tx, approvedSource, "broker", brokerFields),
+	);
+	assert.deepEqual(refused, {
+		kind: "refused",
+		reason: "representation_required",
+	});
+	await db.query(
+		"insert into document_kind(slug,label) values ('signed_representation_agreement','Signed agreement') on conflict do nothing",
+	);
+	await db.query(
+		`insert into document(name,r2_key,deal_id,kind,content_type,sha256,bytes)
+		values ('Agreement.pdf',$1,$2,'signed_representation_agreement','application/pdf',repeat('c',64),80)`,
+		[randomUUID(), source.deal_id],
+	);
+	const { turn, nudge } = await asOwner(async (tx) => {
+		const current = await readDealDigest(tx, {
+			...approvedSource,
+			recipient: brokerAddress,
 		});
-		await db.query(
-			"insert into document_kind(slug,label) values ('signed_representation_agreement','Signed agreement') on conflict do nothing",
-		);
-		await db.query(
-			`insert into document(name,r2_key,deal_id,kind,content_type,sha256,bytes)
-			values ('Agreement.pdf',$1,$2,'signed_representation_agreement','application/pdf',repeat('c',64),80)`,
-			[randomUUID(), source.deal_id],
-		);
-		const release = await asOwner(async (tx) => {
-			const current = await readDealDigest(tx, {
-				...approvedSource,
-				recipient: brokerAddress,
+		assert.ok(current);
+		const nudge = { ...approvedSource, digest: current };
+		const result = await prepareDealEmail(tx, nudge, "broker", brokerFields);
+		assert.equal(result.kind, "prepared", JSON.stringify(result));
+		await tx
+			.insertInto("doc_nudge_draft")
+			.values({
+				owner_user_id: owner,
+				deal_id: source.deal_id,
+				target,
+				basis_hash: current,
+				draft_turn_id: result.draft.turn_id,
+			})
+			.execute();
+		return { turn: result.draft.turn_id, nudge };
+	});
+	return {
+		release: await scheduledCopy(turn, brokerAddress),
+		nudge,
+		brokerFields,
+	};
+}
+
+for (const change of [
+	"paused watch",
+	"quiet hours",
+	"competing draft",
+	"unchanged",
+]) {
+	test(`an approved non-mail nudge checks the dispatch snapshot: ${change}`, async (t) => {
+		await withDealMailValidation(validate, async () => {
+			const { release, nudge, brokerFields } = await scheduledNudge();
+			const route = `reply-drafts/${release.draft_id}`;
+			const [claimed, claim] = await post(job, `${route}/claim`, {
+				version: release.version,
 			});
-			assert.ok(current);
-			const result = await prepareDealEmail(
-				tx,
-				{ ...approvedSource, digest: current },
-				"broker",
-				brokerFields,
-			);
-			assert.equal(result.kind, "prepared", JSON.stringify(result));
-			await tx
-				.insertInto("doc_nudge_draft")
-				.values({
-					owner_user_id: owner,
-					deal_id: source.deal_id,
-					target,
-					basis_hash: current,
-					draft_turn_id: result.draft.turn_id,
-				})
-				.execute();
-			return result.draft.turn_id;
-		}).then((turn) => scheduledCopy(turn, brokerAddress));
-		const route = `reply-drafts/${release.draft_id}`;
-		const [claimed, claim] = await post(job, `${route}/claim`, {
-			version: release.version,
-		});
-		assert.equal(claimed, 200, JSON.stringify(claim));
-		const response = await dispatchAfter(
-			route,
-			{
+			assert.equal(claimed, 200, JSON.stringify(claim));
+			const args = {
 				version: release.version,
 				claim_token: claim.claim_token,
 				manifest_sha256: release.manifest_sha256,
 				attempt_id: randomUUID(),
-			},
-			async () => {
-				await asOwner((tx) =>
-					tx
-						.insertInto("doc_watch")
-						.values({
-							owner_user_id: owner,
-							target,
-							paused: true,
-							settings: { key: target },
-						})
-						.execute(),
+			};
+			const response = await dispatchAfter(route, args, async () => {
+				if (change === "quiet hours") {
+					await db.query(
+						`insert into user_preference(user_id,time_zone,quiet_from,quiet_until)
+						select $1, 'UTC', (local_now - interval '1 hour')::time, (local_now + interval '1 hour')::time
+						from (select now() at time zone 'UTC' local_now) clock`,
+						[owner],
+					);
+					t.after(async () => {
+						await db.query("delete from user_preference where user_id=$1", [
+							owner,
+						]);
+					});
+				}
+				if (change === "competing draft") {
+					const competing = await asOwner((tx) =>
+						prepareDealEmail(tx, nudge, "broker", {
+							...brokerFields,
+							subject: "Tour details",
+						}),
+					);
+					assert.equal(competing.kind, "prepared");
+				}
+				if (change === "paused watch") {
+					const { target } = nudge;
+					await asOwner((tx) =>
+						tx
+							.insertInto("doc_watch")
+							.values({
+								owner_user_id: owner,
+								target,
+								paused: true,
+								settings: { key: target },
+							})
+							.execute(),
+					);
+				}
+			});
+			const {
+				rows: [saved],
+			} = await db.query(
+				"select dispatched_at, review_required_at, manifest from reply_draft_release where draft_id=$1",
+				[release.draft_id],
+			);
+			assert.deepEqual(saved.manifest, claim.manifest);
+			if (change === "unchanged") {
+				assert.equal(response.status, 200, await response.clone().text());
+				assert.equal(
+					(await response.json<{ granted: boolean }>()).granted,
+					true,
 				);
-			},
-		);
-		assert.equal(response.status, 409, await response.clone().text());
-		const {
-			rows: [saved],
-		} = await db.query(
-			"select dispatched_at, review_required_at, manifest from reply_draft_release where draft_id=$1",
-			[release.draft_id],
-		);
-		assert.equal(saved.dispatched_at, null);
-		assert.ok(saved.review_required_at);
-		assert.deepEqual(saved.manifest, claim.manifest);
+				assert.ok(saved.dispatched_at);
+				assert.equal(saved.review_required_at, null);
+				const [status, duplicate] = await post(job, `${route}/dispatch`, args);
+				assert.equal(status, 200);
+				assert.equal(duplicate.granted, false);
+			} else {
+				assert.equal(response.status, 409, await response.clone().text());
+				assert.equal(saved.dispatched_at, null);
+				assert.ok(saved.review_required_at);
+			}
+		});
 	});
-});
+}
 
 test("a rewrite result and direct approval refuse changed evidence while retaining the owner's text", async () => {
 	await withDealMailValidation(validate, async () => {
