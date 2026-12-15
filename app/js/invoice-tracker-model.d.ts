@@ -9,4 +9,6 @@ export declare function daysPastDue(
 export declare function projectInvoices(
   payload: InvoiceSnapshot,
   options: { today: string },
-): { status: string; age: number | null; overdue: boolean; canMarkPaid: boolean; key: string }[] | null;
+):
+  | { status: string; age: number | null; overdue: boolean; canMarkPaid: boolean; key: string; splitLabel: string }[]
+  | null;

@@ -1,3 +1,4 @@
+import type { NextDealTimeline } from "../../../shared/deals.ts";
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
 import {
   chartRow,
@@ -64,6 +65,8 @@ type WorkflowItem = {
  * The live client nests the read's deal fields under `deal`, so client channels, vitals and the summary are read from either level.
  */
 export type CommandCenterInput = DealFacts & {
+  commission?: NextDealTimeline["commission"];
+  commission_split?: NextDealTimeline["commission_split"];
   today: string;
   deal: PeopleDeal &
     DealFacts & {

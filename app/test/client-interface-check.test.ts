@@ -62,6 +62,7 @@ type Client = {
   find: Read;
   findAndCatchUp: Read;
   createDeal: (args: Args) => Promise<unknown>;
+  saveDealCommission(id: string, body: Args): Promise<unknown>;
   savePartnerRecordOnce: (path: string, resultKey: string, args: Args) => Promise<unknown>;
 };
 type Read = (args: Args, options?: { signal?: AbortSignal }) => Promise<unknown>;
@@ -305,6 +306,19 @@ for (const failure of ["network", "json", "http", "rpc", "tool"])
     await client.setProspectEngagementStatus(args);
     assert.deepEqual(calls, [args, args]);
   });
+
+test("fixture deal commission persists and rejects a stale edit", async () => {
+  const client = await createFixtureClient({
+    seedUrl: `data:application/json,${encodeURIComponent(JSON.stringify(seedFixture))}`,
+  });
+  const draft = { gross: "400", expected: null, closing_share: null, agent_share: null, base_version: null };
+  assert.partialDeepStrictEqual(await client.saveDealCommission("d05", draft), { ok: true });
+  assert.partialDeepStrictEqual(await client.saveDealCommission("d05", { ...draft, gross: "100" }), {
+    ok: false,
+    problem: { error: "version_conflict" },
+  });
+  assert.partialDeepStrictEqual(await client.getDeal("d05"), { commission: { ...draft, base_version: 1 } });
+});
 
 test("fixture engagement preserves deal history, shares client state and replays the same key", async () => {
   const seed = structuredClone(seedFixture);

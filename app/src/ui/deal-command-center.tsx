@@ -22,6 +22,7 @@ import {
   type StepView,
   type TrackPhase,
 } from "./deal-command-center-model.ts";
+import { DealCommission, type SaveCommission } from "./deal-commission-card.tsx";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { DealSurvey } from "./market-survey.tsx";
@@ -34,6 +35,7 @@ export type DealDocPorts = {
 export type CommandCenterPorts = {
   mailReview?: MailReviewPort;
   request?: DealDocPorts["request"];
+  saveCommission?: SaveCommission;
   editDeal(): void;
   draftEmail(step: StepView | null): void;
   logUpdate(step: StepView | null): void;
@@ -921,7 +923,7 @@ export function mountDealReplySteering(host: HTMLElement) {
   };
 }
 
-function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+function Rail({ view, ports, input }: { view: CommandCenter; ports: CommandCenterPorts; input: CommandCenterInput }) {
   const chip = (icon: IconName, label: string, run: () => void, title?: string) => (
     <button key={label} className="dcc-chip" type="button" title={title} onClick={run}>
       <Icon name={icon} />
@@ -947,6 +949,14 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
         </div>
       </section>
       <Contacts view={view} ports={ports} />
+      {input.commission !== undefined && (
+        <DealCommission
+          deal={input.deal.id}
+          saved={input.commission}
+          parts={input.commission_split ?? []}
+          save={view.canSave ? ports.saveCommission : undefined}
+        />
+      )}
       <section className="dcc-panel" aria-labelledby="dcc-touch-heading">
         <div className="dcc-panel-head">
           <h2 id="dcc-touch-heading">Touchpoints</h2>
@@ -1012,7 +1022,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}
           <Properties view={view} ports={ports} input={input} />
         </section>
-        <Rail view={view} ports={ports} />
+        <Rail view={view} ports={ports} input={input} />
       </div>
       <StepsDrawer phases={view.phases} focus={drawer} close={() => setDrawer(null)} />
     </div>

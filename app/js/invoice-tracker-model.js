@@ -10,7 +10,12 @@ export function validInvoiceTracker(payload) {
   return validateInvoiceSnapshot(payload, date, invoiceKey);
 }
 
-export const SPLIT_PENDING = 'Split pending';
+function splitLabel(payload, row) {
+  const take = payload.your_take_by_deal?.[row.deal_id];
+  if (take != null) return `Your take ${invoiceMoney(take)} (deal)`;
+  const pending = take === null || payload.invoice_status_by_deal?.[row.deal_id]?.allocation === 'pending';
+  return row.commission_id && pending ? 'Split pending' : '';
+}
 export const daysPastDue = (row, today) => row.due_on ? Math.floor((Date.parse(today) - Date.parse(row.due_on)) / DAY) : null;
 
 export function invoiceInstallmentVersion(rows, deal) {
@@ -31,7 +36,7 @@ export function projectInvoices(payload, { today = localToday(), scope = 'team' 
     const bucket = age === null ? null : age > 90 ? 3 : age > 60 ? 2 : age > 30 ? 1 : 0;
     return { ...row, key: invoiceKey(row), invoiceDay, status, age, bucket,
       amount: row.gross_amount === null ? null : Number(row.gross_amount), national: nationalAccount(row),
-      splitPending: Boolean(row.commission_id) && payload.invoice_status_by_deal?.[row.deal_id]?.allocation === 'pending',
+      splitLabel: splitLabel(payload, row),
       overdue: status === 'unpaid' && row.due_on !== null && row.due_on < today,
       canMarkPaid: status === 'unpaid' && Boolean(row.commission_id) };
   }).sort((a, b) => Number(b.overdue) - Number(a.overdue) || (b.age ?? -1) - (a.age ?? -1) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));

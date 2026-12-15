@@ -41,7 +41,7 @@ type ProjectedInvoice = {
   amount: number | null;
   bucket: number | null;
   owner: string;
-  splitPending: boolean;
+  splitLabel: string;
   national: boolean;
 };
 type InvoiceInit = { body: string; signal: AbortSignal; credentials: string };
@@ -384,6 +384,26 @@ test("reversed payment chronology refuses the snapshot while genuine same-day pa
   assert.equal(projectInvoices(data, { today }), null);
 });
 
+test("each viewer sees the same deal take on both installments, including zero and pending", () => {
+  const data = payload();
+  const first = required(data.entries[0]);
+  const id = dealId(first);
+  data.entries = [first, { ...first, commission_id: "second", gross_amount: "123.45" }];
+  for (const [actor, take, label] of [
+    ["joe", "4125.00", "Your take $4,125.00 (deal)"],
+    ["dell", "2500.00", "Your take $2,500.00 (deal)"],
+    ["joe", "0.00", "Your take $0.00 (deal)"],
+    ["dell", null, "Split pending"],
+  ] as const) {
+    data.actor = actor;
+    data.your_take_by_deal = { [id]: take };
+    assert.deepEqual(
+      required(projectInvoices(data, { today })).map((row) => row.splitLabel),
+      [label, label],
+    );
+  }
+});
+
 test("split pending is shown only for an installment with a pending Engine allocation", () => {
   const data = payload();
   const payment = required(data.entries[0]),
@@ -402,12 +422,12 @@ test("split pending is shown only for an installment with a pending Engine alloc
     [dealId(awaiting)]: pending,
   };
   const byDeal = new Map(required(projectInvoices(data, { today })).map((row) => [row.deal_id, row]));
-  assert.equal(required(byDeal.get(dealId(payment))).splitPending, true);
-  assert.equal(required(byDeal.get(dealId(ready))).splitPending, false);
-  assert.equal(required(byDeal.get(dealId(awaiting))).splitPending, false);
+  assert.equal(required(byDeal.get(dealId(payment))).splitLabel, "Split pending");
+  assert.equal(required(byDeal.get(dealId(ready))).splitLabel, "");
+  assert.equal(required(byDeal.get(dealId(awaiting))).splitLabel, "");
   delete data.invoice_status_by_deal;
   assert.equal(
-    required(projectInvoices(data, { today })).some((row) => row.splitPending),
+    required(projectInvoices(data, { today })).some((row) => row.splitLabel),
     false,
   );
 });

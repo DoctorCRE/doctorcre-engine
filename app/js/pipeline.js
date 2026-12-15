@@ -73,7 +73,7 @@ import { boardPreload } from './ui-deals-board-preload.generated.js';
 
 // Deal-pane code loads when a deal first opens, so the board paints without downloading it.
 let repeatDateMessage, repeatOptionNodes, writeStep, createSharedNote, sharedNotesOn, mountDealPlan, signingCaption,
-  mountCommissionInstallment, invoiceInstallmentVersion, projectInvoices, SPLIT_PENDING,
+  mountCommissionInstallment, invoiceInstallmentVersion, projectInvoices,
   emailConversation, redactEmailAddresses, suggestionEmail,
   clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy,
   mountDealItemSheet, foldEmailBody, filedSendOutcome, mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering,
@@ -107,7 +107,7 @@ function loadDealPane() {
     ({ createSharedNote, sharedNotesOn } = sharedNotes);
     ({ mountDealPlan, signingCaption } = plan);
     ({ mountCommissionInstallment } = installment);
-    ({ invoiceInstallmentVersion, projectInvoices, SPLIT_PENDING } = invoices);
+    ({ invoiceInstallmentVersion, projectInvoices } = invoices);
     ({ emailConversation, redactEmailAddresses, suggestionEmail } = emails);
     ({ clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy } = portal);
     ({ mountDealItemSheet } = itemSheetModule);
@@ -2574,7 +2574,8 @@ function mountDealInvoiceInstallments(host, { client, deal, today, canSave, onSa
       const projected = projectInvoices(data, { today: today() });
       if (!projected) throw Error('Invalid invoice tracker read');
       rows = projected.filter(row => row.deal_id === deal);
-      status.textContent = rows.some(row => row.splitPending) ? SPLIT_PENDING : '';
+      status.textContent = rows[0]?.splitLabel ?? '';
+      status.toggleAttribute('data-ready', data.your_take_by_deal?.[deal] != null);
       status.hidden = !status.textContent;
     } catch {
       if (controller.signal.aborted) return;
@@ -2664,6 +2665,13 @@ function commandCenterPorts(engineMode) {
       refresh: deal => { if (state.panelDeal === deal) void refreshPanel({ changed: true }); },
     } : undefined,
     request: engineMode ? dealFetch : undefined,
+    async saveCommission(deal, body) {
+      const result = await state.client.saveDealCommission(deal, body);
+      if (state.panelDeal === deal && (result.ok || result.problem?.error === 'version_conflict')) {
+        await refreshPanel({ fresh: true });
+      }
+      return result;
+    },
     editDeal: () => openOverviewDialog('dealDetailsDialog'),
     draftEmail: step => askDocAboutDeal(step ? `Draft an email that moves this step forward: ${step.title}.` : 'Draft an email for this deal.'),
     logUpdate: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
