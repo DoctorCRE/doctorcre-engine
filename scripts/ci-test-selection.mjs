@@ -63,6 +63,21 @@ const screens = {
 		browser: /^marketing[-.]/,
 		regression: /^marketing-spatial\.e2e\.ts$/,
 	},
+	invoices: {
+		source:
+			/^app\/(?:invoices\.html|css\/invoice-tracker\.css|js\/invoice-tracker\.js)$/,
+		browser: /^(?:invoices?[-.]|prove-invoice-)/,
+		regression:
+			/^(?:invoices-spatial|spatial-(?:density|overflow|surfaces))\.e2e\.ts$/,
+	},
+	settings: {
+		source:
+			/^app\/(?:settings\.html|css\/(?:date-reminder-)?settings\.css|src\/ui\/(?:app-status|commission-split-(?:model|settings)|date-reminder-settings|doc-(?:preference|standing-job)-settings|phone-push(?:-model)?|settings-save|source-health)\.[jt]sx?)$/,
+		browser:
+			/^(?:settings-|commission-splits\.|date-reminder-settings\.|doc-settings\.|phone-push\.|prove-notification-device-delivery-unknown\.|source-health\.)/,
+		regression:
+			/^(?:qa-001-account-menu|settings-spatial|spatial-surfaces)\.e2e\.ts$/,
+	},
 };
 
 const sharedSource =
@@ -131,17 +146,23 @@ function isDocumentation(path) {
 }
 
 export function runApp(event, changes) {
-	if (event !== "pull_request" || !changes) return true;
+	if (!usesChangeSelection(event) || !changes) return true;
 	return changes.some(
-		({ path }) => !isDocumentation(path) && !/^(?:engine|scripts)\//.test(path),
+		({ path }) =>
+			!isDocumentation(path) &&
+			!/^(?:engine|schema|scripts|studio)\//.test(path),
 	);
 }
 
 export function runEngine(event, changes) {
-	if (event !== "pull_request" || !changes) return true;
+	if (!usesChangeSelection(event) || !changes) return true;
 	return changes.some(
 		({ path }) => !path.startsWith("app/") && !isDocumentation(path),
 	);
+}
+
+function usesChangeSelection(event) {
+	return event === "pull_request" || event === "merge_group";
 }
 
 export const regressionFiles = (root = process.cwd()) =>

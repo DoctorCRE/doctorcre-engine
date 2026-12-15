@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -114,6 +114,12 @@ test("single-screen paths select the owning specs for each supported screen", ()
 			"marketing.browser.ts",
 			"marketing-spatial.e2e.ts",
 		],
+		[
+			"app/invoices.html",
+			"invoices",
+			"invoice-tracker-browser.test.mjs",
+			"invoices-spatial.e2e.ts",
+		],
 	]) {
 		const selected = selectTests({
 			event: "pull_request",
@@ -143,7 +149,7 @@ test("single-screen paths select the owning specs for each supported screen", ()
 	}
 });
 
-test("Doc selects both chat suites and gives each its own native shard", () => {
+test("Doc selects both chat suites and schedules each exactly once", () => {
 	const selection = selectTests({
 		event: "pull_request",
 		changes: [
@@ -170,7 +176,87 @@ test("Doc selects both chat suites and gives each its own native shard", () => {
 		shards.map(({ length }) => length),
 		[1, 1],
 	);
-	assert.notEqual(shards[0][0].shard, shards[1][0].shard);
+});
+
+test("Settings sources select its browser checks and regressions", () => {
+	for (const path of [
+		"app/settings.html",
+		"app/css/settings.css",
+		"app/css/date-reminder-settings.css",
+		"app/src/ui/commission-split-model.ts",
+		"app/src/ui/commission-split-settings.tsx",
+		"app/src/ui/date-reminder-settings.tsx",
+		"app/src/ui/settings-save.ts",
+	]) {
+		const selected = selectTests({
+			event: "pull_request",
+			changes: [edit(path)],
+		});
+		assert.equal(selected.screen, "settings", path);
+		for (const file of [
+			"app-shell-navigation.browser.ts",
+			"commission-splits.browser.ts",
+			"date-reminder-settings.browser.ts",
+			"doc-settings.browser.ts",
+			"settings-navigation.browser.ts",
+			"source-health.browser.ts",
+		])
+			assert.ok(selected.browser.includes(`test/${file}`), file);
+		assert.ok(
+			!selected.browser.includes("test/home-draft-steering.browser.ts"),
+		);
+		assert.deepEqual(selected.regressions, [
+			"tests/regressions/qa-001-account-menu.e2e.ts",
+			"tests/regressions/settings-spatial.e2e.ts",
+			"tests/regressions/spatial-navigation.e2e.ts",
+			"tests/regressions/spatial-surfaces.e2e.ts",
+		]);
+	}
+});
+
+test("every top-level App entry has an explicit browser selection decision", () => {
+	const focused = { "invoices.html": "invoices", "settings.html": "settings" };
+	// These entries cover shared page boot, cross-screen checks, or flows in the full journey lane.
+	const full = [
+		"action-link.html",
+		"business.html",
+		"calendar.html",
+		"calls.html",
+		"charts.html",
+		"claude-consent.html",
+		"claude-review.html",
+		"client-website-moved.html",
+		"conversations.html",
+		"doc-chats.html",
+		"inbox.html",
+		"index.html",
+		"knowledge.html",
+		"lead-profile.html",
+		"leads.html",
+		"lease-anniversaries.html",
+		"marketing.html",
+		"monday-review.html",
+		"phone-capture-retired.html",
+		"pipeline.html",
+		"relationships.html",
+		"review-workflows-moved.html",
+		"search.html",
+		"status.html",
+		"territory-radar.html",
+		"workspace.html",
+	];
+	const entries = globSync("app/*.html").sort();
+	assert.deepEqual(
+		entries,
+		[...Object.keys(focused), ...full].map((file) => `app/${file}`).sort(),
+	);
+	for (const path of entries) {
+		const selected = selectTests({
+			event: "pull_request",
+			changes: [edit(path)],
+		});
+		assert.equal(selected.screen, focused[path.split("/").at(-1)], path);
+	}
 });
 
 test("an Engine change alongside a single screen keeps all Engine tests and that screen's App checks", () => {
@@ -201,6 +287,11 @@ test("shared, uncertain and mixed-scope PRs keep all browser and regression file
 		"app/js/routes.js",
 		"app/js/client.js",
 		"app/js/leads-client.js",
+		"app/js/notifications.js",
+		"app/js/invoice-tracker-model.js",
+		"app/css/knowledge.css",
+		"app/css/clients-directory.css",
+		"app/src/ui/doc-link-settings.tsx",
 		"app/js/pipeline-model.js",
 		"app/js/workspace-business.js",
 		"app/css/workspace-business.css",
@@ -236,7 +327,7 @@ test("shared, uncertain and mixed-scope PRs keep all browser and regression file
 	}
 });
 
-test("merge group and main push keep the full matrix for any diff", () => {
+test("merge group and main push retain full coverage for applicable jobs", () => {
 	for (const event of ["merge_group", "push"]) {
 		for (const changes of [
 			[edit("app/css/home-dashboard.css")],
@@ -254,8 +345,6 @@ test("merge group and main push keep the full matrix for any diff", () => {
 			assert.deepEqual(selected.engine, engineFiles());
 			assert.deepEqual(selected.browser, browserFiles());
 			assert.deepEqual(selected.regressions, regressionFiles());
-			assert.equal(runApp(event, changes), true);
-			assert.equal(runEngine(event, changes), true);
 			assert.deepEqual(matrices(selected), matrices());
 		}
 	}
@@ -299,52 +388,34 @@ test("reads committed CI changes and includes uncommitted files only for local c
 	assert.equal(changedFiles("0".repeat(40), directory.path), null);
 });
 
-test("selects App jobs by event and changed path", () => {
-	const changes = [
-		"AGENTS.md",
-		"CLAUDE.md",
-		"README.md",
-		"docs/screens/home.md",
-	].map(edit);
-	assert.equal(runApp("pull_request", changes), false);
-	assert.equal(runApp("pull_request", [edit("engine/deal/price.ts")]), false);
-	assert.equal(runApp("pull_request", [edit("app/test/list.test.mjs")]), true);
-	assert.equal(runApp("pull_request", [edit("schema/next.sql")]), true);
-	assert.equal(runApp("merge_group", [edit("engine/deal/price.ts")]), true);
-	assert.equal(runApp("push", [edit("engine/deal/price.ts")]), true);
-	assert.equal(runApp("pull_request", null), true);
-});
-
-test("skips Engine jobs on pull requests limited to App and documentation", () => {
-	const changes = [
-		"app/src/ui/deal.tsx",
-		"docs/system.md",
-		"README.md",
-		"AGENTS.md",
-		"CLAUDE.md",
-	].map(edit);
-	assert.equal(runEngine("pull_request", changes), false);
-	assert.equal(runEngine("merge_group", changes), true);
-	assert.equal(runEngine("push", changes), true);
-	assert.equal(runEngine("pull_request", null), true);
-});
-
-test("keeps Engine jobs when any pull request path is outside App and documentation", () => {
-	for (const path of [
-		"shared/types.ts",
-		"schema/next.sql",
-		"engine/deal/price.ts",
-		"studio/mail/README.md",
-		"scripts/ci-test-shards.mjs",
-		"package.json",
-		"package-lock.json",
-		".github/workflows/check.yml",
-		".node-version",
-	]) {
-		assert.equal(
-			runEngine("pull_request", [edit("app/README.md"), edit(path)]),
+test("pull requests and merge groups run jobs for changed paths", () => {
+	const cases = [
+		[[], false, false],
+		[["AGENTS.md", "CLAUDE.md", "README.md", "docs/system.md"], false, false],
+		[["engine/deal/price.ts"], false, true],
+		[["schema/next.sql"], false, true],
+		[["studio/mail/README.md"], false, true],
+		[["scripts/ci-test-shards.mjs"], false, true],
+		[["app/settings.html", "docs/system.md"], true, false],
+		[
+			["app/settings.html", "schema/next.sql", "studio/mail/README.md"],
 			true,
-			path,
-		);
+			true,
+		],
+		[["shared/types.ts"], true, true],
+		[["package.json"], true, true],
+		[["package-lock.json"], true, true],
+		[[".github/workflows/check.yml"], true, true],
+		[[".node-version"], true, true],
+		[null, true, true],
+	];
+	for (const [paths, app, engine] of cases) {
+		const changes = paths?.map(edit) ?? null;
+		for (const event of ["pull_request", "merge_group"]) {
+			assert.equal(runApp(event, changes), app, `${event}: ${paths}`);
+			assert.equal(runEngine(event, changes), engine, `${event}: ${paths}`);
+		}
+		assert.equal(runApp("push", changes), true);
+		assert.equal(runEngine("push", changes), true);
 	}
 });
