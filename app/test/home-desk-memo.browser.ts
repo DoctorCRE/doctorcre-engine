@@ -157,8 +157,9 @@ test("S01–S02 open Desk on the fee lead, show the schedule and stakes, and kee
     "All 4",
     "Email 2",
     "Tasks 2",
+    "Leads 0",
   ]);
-  await expect(queue.getByRole("region", { name: "Deal Board" }).locator(".home-snapshot-count")).toHaveText([
+  await expect(page.getByRole("region", { name: "Deal Board" }).locator(".home-snapshot-count")).toHaveText([
     "0 Negotiating",
     "1 Site Selection",
     "2 Closing Soon",
@@ -275,6 +276,7 @@ test("S05 refreshes the fee lead, briefing, counts and stakes after a Snooze com
     "All 3",
     "Email 1",
     "Tasks 2",
+    "Leads 0",
   ]);
 });
 

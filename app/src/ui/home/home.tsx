@@ -122,7 +122,6 @@ import { SnoozeMenu } from "./snooze-menu.tsx";
 import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
-import { TerritoryRadarHomeCard } from "./territory-radar-card.tsx";
 import type { MeetingRow } from "./today-lines.ts";
 import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useTodayTours } from "./today-meetings.tsx";
 
@@ -805,7 +804,7 @@ function Inbox({
   const engineHome = document.documentElement.hasAttribute("data-home-today-from-engine");
   const redesigned = home && engineHome;
   const partner = actor === "joe" ? "Dell" : actor === "dell" ? "Joe" : "partner";
-  const [filter, setFilter] = useState<MoveFilter>("all");
+  const [filter, setFilter] = useState<MoveFilter | "leads">("all");
   const [moveId, setMoveId] = useState<string | null>(null);
   const [phone, setPhone] = useState(() => matchMedia(TOUCH_LAYOUT).matches);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -974,7 +973,7 @@ function Inbox({
         partner,
         snapshotPreps(snapshot),
         snapshotWarmReplies(snapshot),
-      ).filter((move) => moveMatches(move, filter));
+      ).filter((move) => filter !== "leads" && moveMatches(move, filter));
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
       );
@@ -1176,10 +1175,6 @@ function Inbox({
       if (redesigned) {
         void meetings.refetch({ cancelRefetch: false });
         void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" }, { cancelRefetch: false });
-        void cache.refetchQueries(
-          { queryKey: ["home-territory-radar"], exact: true, type: "active" },
-          { cancelRefetch: false },
-        );
       }
     };
     const update = () => {
@@ -1537,8 +1532,15 @@ function Inbox({
     meetingPreps,
     snapshotWarmReplies(query.data),
   );
-  const visibleMoves = moves.filter((move) => moveMatches(move, filter));
-  const emptyText = filter === "email" ? "No open email moves" : filter === "tasks" ? "No open tasks" : "No open moves";
+  const leadsOnly = filter === "leads";
+  const showOutreach = filter === "all" || leadsOnly;
+  const visibleMoves = leadsOnly ? [] : moves.filter((move) => moveMatches(move, filter));
+  const emptyText = {
+    all: "No open moves",
+    email: "No open email moves",
+    tasks: "No open tasks",
+    leads: "No outreach drafts ready.",
+  }[filter];
   const selectedMove = visibleMoves.find(({ id }) => id === moveId);
   const chosenMove = selectedMove ?? leadMove(visibleMoves, meetingDay)?.move;
   if (redesigned && moveId && !selectedMove) setMoveId(null);
@@ -1603,6 +1605,13 @@ function Inbox({
   );
   const picked = items.filter((item) => selected.has(item.item_id) && canSnooze(item));
   const openingLocked = busy || !!pending || switchingBlocked || !!dropping || !!snooze;
+  const { drafts: outreachDrafts, pick: pickOutreach, picked: pickedOutreach } = outreach;
+  const outreachDraftCount = outreachDrafts.length;
+  const firstDraftId = outreachDrafts[0]?.enrollment_id;
+  const showEmpty = leadsOnly ? !outreachDraftCount && !outreach.confirmed : !chosenMove && queueKnown;
+  useLayoutEffect(() => {
+    if (leadsOnly && !phone && !openingLocked && !pickedOutreach && firstDraftId) pickOutreach(firstDraftId);
+  }, [firstDraftId, leadsOnly, openingLocked, phone, pickOutreach, pickedOutreach]);
   const closeSheet = useCallback(() => {
     setSheetOpen(false);
     setReviewing(null);
@@ -2449,7 +2458,6 @@ function Inbox({
       </MoveFocus>
     );
   }
-  // Fixed figures lead the desktop queue so the moves scroll under them; a phone reads its moves first.
   const boards = (
     <div className="home-board-figures">
       <DealBoardSnapshot
@@ -2462,8 +2470,33 @@ function Inbox({
         readItem={readHomeEvidence}
       />
       <LeadBoardSnapshot enabled={redesigned} />
-      <TerritoryRadarHomeCard enabled={redesigned} />
     </div>
+  );
+  const inboxError = query.isError && !query.data && (
+    <div className="inbox-empty" role="alert">
+      <h2>{home ? "Reminders and Inbox unavailable" : "Inbox unavailable"}</h2>
+      <p>{message(query.error)}</p>
+      {home ? (
+        <button type="button" disabled={!online || query.isFetching} onClick={() => void query.refetch()}>
+          Retry
+        </button>
+      ) : (
+        <p>Refresh to try again.</p>
+      )}
+    </div>
+  );
+  const readStatus = home && ((query.isError && query.data) || !online) && (
+    <p className="home-read-status" role="status">
+      <span>{!online ? "Offline. Showing the last available update." : "Reminders and Inbox unavailable."}</span>
+      {online && (
+        <>
+          {" "}
+          <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            Retry
+          </button>
+        </>
+      )}
+    </p>
   );
   const commandsSlot = !home && document.getElementById("inboxCommands");
   const freshnessSlot = !home && document.getElementById("inboxFreshness");
@@ -2503,7 +2536,6 @@ function Inbox({
               void meetings.refetch();
               void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
-              void cache.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-daily-outreach"], exact: true, type: "active" });
             }}
           />
@@ -2553,23 +2585,13 @@ function Inbox({
           Automatic settlement unavailable. Showing the earlier inbox; completed items may still need review.
         </p>
       )}
-      {!(redesigned && phone && sheetOpen) && noticeBanner}
+      {(!redesigned || (phone && !sheetOpen)) && noticeBanner}
       {query.isPending ? (
         <p className={home ? "sr-only" : "inbox-empty"} role="status">
           Loading your inbox…
         </p>
       ) : query.isError && !query.data ? (
-        <div className="inbox-empty" role="alert">
-          <h2>{home ? "Reminders and Inbox unavailable" : "Inbox unavailable"}</h2>
-          <p>{message(query.error)}</p>
-          {home ? (
-            <button type="button" disabled={!online || query.isFetching} onClick={() => void query.refetch()}>
-              Retry
-            </button>
-          ) : (
-            <p>Refresh to try again.</p>
-          )}
-        </div>
+        (!redesigned || phone) && inboxError
       ) : (
         <>
           {item_id && !placed.current && <p role="status">This card is not in your current inbox snapshot.</p>}
@@ -2617,8 +2639,8 @@ function Inbox({
               </section>
             )}
           </DayRibbon>
+          {!phone && boards}
           <section className="home-queue" aria-label="Your Moves">
-            {!phone && boards}
             {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
             {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
             {settled && (
@@ -2630,9 +2652,14 @@ function Inbox({
                       ["all", "All"],
                       ["email", "Email"],
                       ["tasks", "Tasks"],
+                      ["leads", "Leads"],
                     ] as const
                   ).map(([value, label]) => {
-                    const count = moves.filter((move) => moveMatches(move, value)).length;
+                    const count =
+                      value === "leads"
+                        ? outreachDraftCount
+                        : moves.filter((move) => moveMatches(move, value)).length +
+                          (value === "all" ? outreachDraftCount : 0);
                     return (
                       <button
                         key={value}
@@ -2646,7 +2673,7 @@ function Inbox({
                           if (openingLocked || value === filter) return;
                           setFilter(value);
                           setMoveId(null);
-                          outreach.pick(null);
+                          if (value !== "leads") pickOutreach(null);
                           setSheetOpen(false);
                           setReviewing(null);
                         }}
@@ -2660,8 +2687,8 @@ function Inbox({
             )}
             {settled && (
               <div className="home-move-list">
-                <DailyOutreachList outreach={outreach} locked={openingLocked} />
-                {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
+                {showOutreach && <DailyOutreachList outreach={outreach} locked={openingLocked} />}
+                {query.data && "inquiry_count" in query.data && query.data.inquiry_count && showOutreach && (
                   <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                     Inquiries awaiting a response ({query.data.inquiry_count})
                   </a>
@@ -2698,7 +2725,7 @@ function Inbox({
                     {label} unavailable.
                   </p>
                 ))}
-                {!chosenMove && queueKnown && <p className="home-read-message">{emptyText}</p>}
+                {showEmpty && <p className="home-read-message">{emptyText}</p>}
               </div>
             )}
             {phone && boards}
@@ -2706,7 +2733,7 @@ function Inbox({
           <section className="home-focus" aria-label="Selected move">
             <div>
               <div className="home-move-detail">
-                {settled && outreach.picked ? (
+                {settled && showOutreach && pickedOutreach ? (
                   <DailyOutreachDetail outreach={outreach} phone={phone} />
                 ) : (
                   settled && chosenMove && paneShown && renderMoveFocus(chosenMove)
@@ -2714,6 +2741,13 @@ function Inbox({
               </div>
             </div>
           </section>
+          {!phone && (noticeBanner || inboxError || readStatus) && (
+            <div className="home-status">
+              {noticeBanner}
+              {inboxError}
+              {readStatus}
+            </div>
+          )}
         </div>
       )}
       {redesigned && <dialog id="homeDealRecord" ref={recordDialog} className="shared-record-panel home-deal-record" />}
@@ -2752,19 +2786,7 @@ function Inbox({
           </div>
         </HomeGrid>
       )}
-      {home && ((query.isError && query.data) || !online) && (
-        <p className="home-read-status" role="status">
-          <span>{!online ? "Offline. Showing the last available update." : "Reminders and Inbox unavailable."}</span>
-          {online && (
-            <>
-              {" "}
-              <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
-                Retry
-              </button>
-            </>
-          )}
-        </p>
-      )}
+      {(!redesigned || phone) && readStatus}
       {!home && !query.data?.engine_marks && picked.length > 0 && (
         <div role="toolbar" className="inbox-bulk" aria-label="Selected cards">
           <strong>{picked.length} selected</strong>

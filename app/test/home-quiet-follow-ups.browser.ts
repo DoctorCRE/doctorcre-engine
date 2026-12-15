@@ -175,14 +175,14 @@ async function openHome(browser: Awaited<ReturnType<typeof chromium.launch>>, wi
   return { page, region };
 }
 
-test("Home filters moves by All, Email and Tasks, and a quiet lead is a task", async (t) => {
+test("Home keeps a quiet lead in Tasks and reserves the Leads filter for outreach drafts", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page, region } = await openHome(browser);
   const filters = region.getByRole("group", { name: "Filter Your Moves" }).getByRole("button");
   assert.deepEqual(
     (await filters.allTextContents()).map((text) => text.replace(/\s*\d+$/, "").trim()),
-    ["All", "Email", "Tasks"],
+    ["All", "Email", "Tasks", "Leads"],
   );
   assert.equal(await region.getByRole("button", { name: /Demo Offsite/ }).count(), 0, "a malformed row stays out");
   const rows = region.locator(".home-move-row .v2-row-title");
@@ -192,6 +192,9 @@ test("Home filters moves by All, Email and Tasks, and a quiet lead is a task", a
   assert.deepEqual(await rows.allTextContents(), ["Send the sample floor plan", title, vendorTitle]);
   await filters.filter({ hasText: "Email" }).click();
   assert.deepEqual(await rows.allTextContents(), ["Send your reply to the sample practice"]);
+  await filters.filter({ hasText: "Leads" }).click();
+  await region.getByText("No outreach drafts ready.").waitFor();
+  assert.equal(await rows.count(), 0);
   assert.equal(await page.locator('#appShellNavigation a[href="/updates"]').count(), 0, "Updates left the sidebar");
 });
 
