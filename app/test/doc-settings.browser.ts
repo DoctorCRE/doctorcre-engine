@@ -836,7 +836,7 @@ test("Home does not fetch or display the Doc suggestion", async (t) => {
   const requests: string[] = [];
   page.on("request", (request) => requests.push(new URL(request.url()).pathname));
   await page.goto(new URL("/?mode=live", page.url()).href);
-  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await page.locator("#homeRoot[data-home-ready]").waitFor();
   await expect(page.getByRole("heading", { name: homeReminder.title, exact: true })).toBeVisible();
   await expect(page.getByText("Use shorter drafts?", { exact: true })).toHaveCount(0);
   assert.ok(!requests.includes(suggestionPath));
