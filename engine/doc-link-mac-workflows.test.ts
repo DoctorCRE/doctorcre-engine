@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { z } from "zod";
 import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
-import { macDocPrompt, withDocPublication } from "./doc-prompt.ts";
+import {
+	docPublicationInput,
+	macDocPrompt,
+	withDocPublicationInstructions,
+} from "./doc-prompt.ts";
 import {
 	claude,
 	codex,
@@ -145,10 +149,9 @@ function followUpPairs() {
 					proposal: null,
 					text: expected[comparison - 1],
 					question: `Compare fixture follow-up ${comparison}`,
-					prompt: withDocPublication(
-						macDocPrompt,
-						mapped ? pairMap : undefined,
-					),
+					ontology_publication: mapped
+						? { ...pairMap, paths: pairPaths.map((key) => ({ key })) }
+						: undefined,
 					expectedKind: new Set([2, 3, 4, 6]).has(comparison)
 						? "clarification"
 						: "answer",
@@ -395,12 +398,16 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 					10_000,
 					{
 						input: JSON.stringify({
+							ontology_publication:
+								"ontology_publication" in next
+									? docPublicationInput(next.ontology_publication)
+									: undefined,
 							turn: {
 								question: next.question ?? "Work with this exact record",
 								context: next.launch,
 							},
 						}),
-						prompt: "prompt" in next ? next.prompt : macDocPrompt,
+						prompt: withDocPublicationInstructions(macDocPrompt),
 						allowTools: false,
 						chat: {
 							url: `${origin}/api/engine/doc/mcp`,
