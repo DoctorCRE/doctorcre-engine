@@ -1,3 +1,17 @@
+export type PendingSaveKey = {
+  signature: string;
+  key: string;
+};
+
+export function nextIdempotencyKey(
+  previous: PendingSaveKey | null,
+  signature: string,
+  generate: () => string = () => crypto.randomUUID(),
+): PendingSaveKey {
+  if (previous?.signature === signature) return previous;
+  return { signature, key: generate() };
+}
+
 const fieldValues = (form: HTMLFormElement) =>
   JSON.stringify(
     Array.from(form.elements, (field) =>

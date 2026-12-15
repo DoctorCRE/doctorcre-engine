@@ -398,6 +398,22 @@ export async function createFixtureClient(opts = {}) {
 
   const partnerActor = seed.actors?.partner || 'dell';
 
+  const splitStorageKey = 'doctorcre.fixture.commission-splits';
+  const exampleBrokerage = { party_id: '00000000-0000-4000-8000-000000000011', name: 'Example Grove Realty' };
+  /** @type {import('../src/ui/commission-split-model.ts').PartnerSplit[]} */
+  const splitPlans = JSON.parse(globalThis.sessionStorage?.getItem(splitStorageKey) ?? 'null') ?? [
+    {
+      user: 'joe', partner_user: 'dell', partner_share: '0.25', brokerage: exampleBrokerage,
+      tiers: [{ from_volume: '0', agent_share: '0.55' }, { from_volume: null, agent_share: '0.65' }],
+      closed_volume: '1234.50', next_agent_share: '0.55', base_version: 1,
+    },
+    {
+      user: 'dell', partner_user: 'joe', partner_share: '0.25', brokerage: exampleBrokerage,
+      tiers: [{ from_volume: '0', agent_share: '0.65' }],
+      closed_volume: '0.00', next_agent_share: '0.65', base_version: 1,
+    },
+  ];
+
   const dealStore = opts.dealStore || createFixtureDealStore(seed);
   const { deals, threads, history, events, leases, idem, conflicts, criticalDates, lastFieldEvent } = dealStore;
   const fixtureAccountId = 'demo-account-001';
@@ -2434,6 +2450,29 @@ export async function createFixtureClient(opts = {}) {
     async notificationPreferences() {
       refuseIfOutage('notifications', 'read-notification-preferences');
       return { ...preferencePayload(), quiet_now: quietNow() };
+    },
+
+    async commissionSplits() { return { partners: structuredClone(splitPlans) }; },
+
+    async saveCommissionSplits(user, body) {
+      return withIdem(body.idempotency_key, () => {
+        const plan = splitPlans.find((plan) => plan.user === user);
+        if (!plan) throw new Error('Unknown partner');
+        if (body.base_version !== plan.base_version) {
+          throw Object.assign(new Error('version_conflict'), { status: 409 });
+        }
+        const requested = body.brokerage;
+        const brokerage = 'name' in requested
+          ? { party_id: uuidv4(), name: requested.name }
+          : splitPlans.find((plan) => plan.brokerage?.party_id === requested.party_id)?.brokerage;
+        if (!brokerage) throw new Error('Unknown brokerage');
+        const { partner_user, partner_share, tiers } = body;
+        const next = tiers.findLast((tier) => tier.from_volume !== null && Number(tier.from_volume) <= Number(plan.closed_volume));
+        const base_version = (plan.base_version ?? 0) + 1;
+        Object.assign(plan, { brokerage, partner_user, partner_share, tiers, next_agent_share: next?.agent_share ?? null, base_version });
+        globalThis.sessionStorage?.setItem(splitStorageKey, JSON.stringify(splitPlans));
+        return { ok: true, base_version };
+      });
     },
 
     // Apply 0527 refusals in order before mutation, then compare-and-swap with current_version on conflict.

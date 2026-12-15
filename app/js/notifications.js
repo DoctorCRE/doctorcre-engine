@@ -438,6 +438,19 @@ async function boot() {
   client = boot_.mode === "live"
     ? createLiveClient()
     : await (await import("./fixture-client.js")).createFixtureClient({ ...boot_.options, ...(outage ? { outage } : {}) });
+  const commissionSplits = $("commissionSplits");
+  if (commissionSplits && (boot_.mode === "fixture" || document.documentElement.dataset.partnerSignIn === "engine")) {
+    void import("./ui-commission-split-settings.generated.js").then(async ({ mountCommissionSplitSettings }) => {
+      if (session) {
+        await session.verify();
+        if (!session.engineSignIn) return;
+      }
+      const dispose = mountCommissionSplitSettings(commissionSplits, client);
+      window.addEventListener("doctorcre-session-invalidated", dispose, { once: true });
+    }).catch(() => {
+      if (!session?.revoked) commissionSplits.textContent = "Couldn’t load commission splits.";
+    });
+  }
   mountAutoRefresh({ document, window: globalThis.window, refresh: takePreference });
   await takePreference();
 }
