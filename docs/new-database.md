@@ -307,6 +307,10 @@ Apply the [mail filing policy migration](../schema/add-doc-filing-policy-read.sq
 
 [Doc preferences](../schema/add-doc-preferences.sql), [Approve doc preferences](../schema/approve-doc-preferences.sql).
 
+### Doc deal decisions
+
+A shared filing or timeline note can support separate private messages. The deal owner reviews each audience independently. [Deal decisions](../schema/add-doc-deal-decisions.sql) keep the drafts and their evidence separate from shared history. A direct filing resolves the partner's earlier alternatives only when the email has one deal. A later suggestion remains a correction.
+
 ### Doc action approvals
 
 A file or side effect requires a partner's approval for the exact proposed action where the surface calls for review. An approved action stays bound to the evidence and version the partner reviewed.
