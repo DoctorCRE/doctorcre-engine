@@ -1,0 +1,208 @@
+{
+  "name": "inbound-loi-revisions",
+  "ids": {
+    "owner": "00000000-0000-4000-8000-000000000001",
+    "other": "00000000-0000-4000-8000-000000000002",
+    "broker": "00000000-0000-4000-8000-000000000003",
+    "client": "00000000-0000-4000-8000-000000000004",
+    "deal": "00000000-0000-4000-8000-000000000005",
+    "property": "00000000-0000-4000-8000-000000000006"
+  },
+  "mail": {
+    "id": "replay-1@mail.example.test",
+    "conversation": "Example inbound LOI",
+    "from": "broker@mail.example.test",
+    "to": "owner@studio.example.test",
+    "other": "partner@studio.example.test",
+    "client": "client@mail.example.test",
+    "subject": "Example LOI",
+    "body": "We propose $32 per square foot per year.",
+    "evidence": "We propose $32 per square foot per year."
+  },
+  "property": "Fictional Tower",
+  "rents": [
+    32,
+    33,
+    34
+  ],
+  "steps": {
+    "sign-in": {
+      "wire": [
+        ["joe", "GET", "/auth/session", 200, null],
+        ["dell", "GET", "/auth/session", 200, null]
+      ],
+      "result": ["joe", "dell"]
+    },
+    "capture-mail": {
+      "wire": [
+        ["studio", "GET", "/jobs/leads/sources", 200, null],
+        ["studio", "POST", "/jobs/activities", 201, "no_match"],
+        ["studio", "GET", "/jobs/invoice-emails/senders", 200, null],
+        ["studio", "PUT", "/jobs/files/{sha256}", 201, null],
+        ["studio", "POST", "/jobs/attachments", 202, "waiting_for_link"],
+        ["studio", "GET", "/jobs/filed-emails?limit=200", 200, null],
+        ["studio", "PUT", "/jobs/calendar/agenda", 200, null]
+      ],
+      "result": true
+    },
+    "interrupt-after-filing": {
+      "wire": [
+        ["studio", "GET", "/jobs/router-queue?days=3&limit=200", 200, null],
+        ["studio", "POST", "/jobs/activities/{id}/about", 200, null]
+      ],
+      "result": "interrupted"
+    },
+    "resume-checkpoint": {
+      "wire": [
+        ["studio", "GET", "/jobs/router-queue?days=3&limit=200", 200, null],
+        ["studio", "POST", "/jobs/deals/{id}/auto-offers", 200, "saved"]
+      ],
+      "result": {"route": "complete", "pending": 0, "review": {}, "routed": true}
+    },
+    "one-durable-filing": {
+      "wire": [
+        ["harness", "GET", "/replay/durable", 200, null]
+      ],
+      "result": {"emails": 1, "mailboxes": 1, "filings": ["00000000-0000-4000-8000-000000000005"]}
+    },
+    "extract-32": {
+      "wire": [
+        ["studio", "GET", "/jobs/leads/sources", 200, null],
+        ["studio", "GET", "/jobs/invoice-emails/senders", 200, null],
+        ["studio", "POST", "/jobs/attachments", 201, "filed"],
+        ["studio", "GET", "/jobs/documents/{id}", 200, null],
+        ["studio", "POST", "/jobs/deals/{id}/documents/{id}/extractions", 201, null],
+        ["studio", "GET", "/jobs/filed-emails?limit=200", 200, null],
+        ["studio", "PUT", "/jobs/calendar/agenda", 200, null]
+      ],
+      "result": true
+    },
+    "prepare-decision": {
+      "wire": [
+        ["harness", "POST", "/replay/tick", 200, null]
+      ],
+      "result": true
+    },
+    "owner-reads-32": {
+      "wire": [
+        ["owner", "GET", "/api/engine/doc/deal-decisions", 200, null]
+      ],
+      "result": {"rents": ["32"], "drafts": [["broker", "reply", "review"], ["client", "doc_email", "review"]]}
+    },
+    "replace-with-33": {
+      "wire": [
+        ["studio", "GET", "/jobs/leads/sources", 200, null],
+        ["studio", "GET", "/jobs/invoice-emails/senders", 200, null],
+        ["studio", "PUT", "/jobs/files/{sha256}", 201, null],
+        ["studio", "POST", "/jobs/attachments", 201, "filed"],
+        ["studio", "POST", "/jobs/deals/{id}/documents/{id}/extractions", 201, null],
+        ["studio", "GET", "/jobs/filed-emails?limit=200", 200, null],
+        ["studio", "PUT", "/jobs/calendar/agenda", 200, null],
+        ["owner", "GET", "/api/engine/deals/{id}/mail-changes", 200, null]
+      ],
+      "result": [{"email": "32", "file": "33", "version": 2, "page": 2}]
+    },
+    "replace-with-34": {
+      "wire": [
+        ["studio", "GET", "/jobs/leads/sources", 200, null],
+        ["studio", "GET", "/jobs/invoice-emails/senders", 200, null],
+        ["studio", "PUT", "/jobs/files/{sha256}", 201, null],
+        ["studio", "POST", "/jobs/attachments", 201, "filed"],
+        ["studio", "POST", "/jobs/deals/{id}/documents/{id}/extractions", 201, null],
+        ["studio", "GET", "/jobs/filed-emails?limit=200", 200, null],
+        ["studio", "PUT", "/jobs/calendar/agenda", 200, null],
+        ["owner", "GET", "/api/engine/deals/{id}/mail-changes", 200, null]
+      ],
+      "result": [{"email": "32", "file": "34", "version": 3, "page": 2}]
+    },
+    "refuse-stale-choice": {
+      "wire": [
+        ["owner", "POST", "/api/engine/deals/{id}/mail-changes/{id}/decision", 422, "file_not_on_email"]
+      ],
+      "result": "file_not_on_email"
+    },
+    "settle-current-choice": {
+      "wire": [
+        ["owner", "POST", "/api/engine/deals/{id}/mail-changes/{id}/decision", 200, "saved"]
+      ],
+      "result": 3
+    },
+    "owner-readback": {
+      "wire": [
+        ["owner", "GET", "/api/engine/doc/deal-decisions", 200, null],
+        ["owner", "GET", "/api/engine/deals/{id}/mail-changes", 200, null]
+      ],
+      "result": {"rents": ["34"], "drafts": [["broker", "reply", "changed"], ["client", "doc_email", "changed"]]}
+    },
+    "other-partner-readback": {
+      "wire": [
+        ["other", "GET", "/api/engine/doc/deal-decisions", 200, null]
+      ],
+      "result": {"decisions": [], "withdrawn": [], "handled": []}
+    },
+    "durable-readback": {
+      "wire": [
+        ["harness", "GET", "/replay/durable", 200, null]
+      ],
+      "result": {
+        "emails": 1,
+        "mailboxes": 1,
+        "filings": [
+          "00000000-0000-4000-8000-000000000005"
+        ],
+        "notes": 1,
+        "releases": 0,
+        "sent_captures": 0,
+        "outbound_deliveries": 0,
+        "extractions": 3,
+        "decisions": 1,
+        "offers": [
+          [
+            1,
+            30,
+            "00000000-0000-4000-8000-000000000003"
+          ],
+          [
+            2,
+            32,
+            "00000000-0000-4000-8000-000000000003"
+          ],
+          [
+            3,
+            34,
+            "00000000-0000-4000-8000-000000000003"
+          ]
+        ],
+        "broker": {
+          "party": "00000000-0000-4000-8000-000000000003",
+          "status": "pending",
+          "address": "broker@mail.example.test"
+        },
+        "client": {
+          "party": "00000000-0000-4000-8000-000000000004",
+          "approved": false,
+          "recipients": [
+            "client@mail.example.test"
+          ]
+        },
+        "attachments": [
+          {
+            "version": 1,
+            "supersedes": null,
+            "page_text": "Premises: Fictional Tower\nBase rent: $32 per square foot per year"
+          },
+          {
+            "version": 2,
+            "supersedes": 1,
+            "page_text": "Premises: Fictional Tower\nBase rent: $33 per square foot per year"
+          },
+          {
+            "version": 3,
+            "supersedes": 2,
+            "page_text": "Premises: Fictional Tower\nBase rent: $34 per square foot per year"
+          }
+        ]
+      }
+    }
+  }
+}

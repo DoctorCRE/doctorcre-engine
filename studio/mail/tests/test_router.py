@@ -2,12 +2,15 @@ import json
 import subprocess
 import unittest
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from studio.mail.engine import JobError, Reply
+from studio.mail.replay import Replay, ReplayFailure, pending_sources, route_checkpoint
 from studio.mail.router import PROMPT, classify, pending_plan, proposed_writes, route, thread_predecessor
-from studio.mail.state import key
+from studio.mail.state import key, read
 
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
 
@@ -1411,6 +1414,61 @@ class TypedMailTests(unittest.TestCase):
                         classify("example-cli", "example-model", mail, [], [], TODAY)
         listed = {**STEP_ROW, "duty": {**STEP_ROW["duty"], "act": ["request"]}}
         self.assertEqual(writes(mail, owned(), proposals=[listed]), [])
+
+
+class InboundReplayTests(unittest.TestCase):
+    def test_interrupt_keeps_the_filing_request_and_restart_recovers_without_refiling(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        mail = {**email(), "mailbox_user": CONFIG.owner}
+        snapshot = {"emails": [mail], "open_deals": list(owned(parties=[CLIENT]).values())}
+
+        def accept(request):
+            mail["about"] = request["about"]
+            return Reply(200, {"about": request["about"]})
+
+        door = Engine(**{queue: snapshot, ABOUT_PATH: accept})
+        with TemporaryDirectory() as work:
+            checkpoint = Path(work) / "router.json"
+            def model(*_):
+                return {"proposals": [FILE_ROW]}
+
+            self.assertEqual(route_checkpoint(CONFIG, checkpoint, door, model, NOW, ABOUT_PATH), "interrupted")
+            pending = read(checkpoint)["studio_pending"][DRAFT]["remaining"]
+            self.assertEqual(pending, [[ABOUT_PATH, door.calls[-1][2]]])
+            self.assertEqual(route_checkpoint(CONFIG, checkpoint, door, self.fail, NOW), "complete")
+            self.assertEqual(read(checkpoint)["studio_pending"], {})
+            self.assertIn(DRAFT, read(checkpoint)["routed"])
+            self.assertEqual([path for _, path, _ in door.calls], [queue, ABOUT_PATH, queue])
+
+    def test_stale_choice_refusal_is_checked_at_the_wire_step(self):
+        expected = {"stale-choice": {"wire": [["owner", "POST", "/api/choice", 422, "file_not_on_email"]],
+                                     "result": "file_not_on_email"}}
+        path = "/api/choice"
+        for reply in (Reply(422, {"error": "file_not_on_email"}), Reply(200, {"status": "saved"})):
+            with self.subTest(reply=reply):
+                proof = Replay(expected)
+                choose = proof.observe("owner", lambda *_: reply)
+
+                def action():
+                    return choose("POST", path, {}).error
+
+                if reply.status == 422:
+                    self.assertEqual(proof.step("stale-choice", action), "file_not_on_email")
+                else:
+                    with self.assertRaisesRegex(ReplayFailure, "^stale-choice: wire operation 1"):
+                        proof.step("stale-choice", action)
+
+    def test_an_earlier_supersession_reading_fails_at_the_second_replacement(self):
+        def change(value, version):
+            return {"sources": [{"file": value, "version": version, "page": 2, "email": "32"}]}
+
+        current = {"email": "32", "file": "34", "version": 3, "page": 2}
+        expected = {"replace-with-34": {"wire": [], "result": [current]}}
+        proof = Replay(expected)
+        with self.assertRaisesRegex(ReplayFailure, "^replace-with-34: result"):
+            proof.step("replace-with-34", lambda: pending_sources({"changes": [change("33", 2)]}))
+        result = Replay(expected).step("replace-with-34", lambda: pending_sources({"changes": [change("34", 3)]}))
+        self.assertEqual(result, [current])
 
 
 if __name__ == "__main__":
