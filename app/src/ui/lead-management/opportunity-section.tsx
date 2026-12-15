@@ -311,7 +311,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
     );
   const { practice, warm_paths, referral_gaps, review_sources, outreach_restriction } = state.data;
   const contactHeld = held || practice.contact === "do_not_contact";
-  const researchOnly = contactHeld || outreach_restriction !== null;
+  const researchOnly = contactHeld || practice.contact === "research" || outreach_restriction !== null;
   const deliverable = chosen ?? practice.suggestion?.deliverable ?? deliverables[0];
   const ask = (research: boolean) =>
     openDoc(`/doc-chats?lead=${id}`, {

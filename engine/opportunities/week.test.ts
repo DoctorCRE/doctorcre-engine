@@ -262,3 +262,40 @@ test("an eligible client introduction opens review of its specific offer", async
 		);
 	});
 });
+
+test("private mail cannot reorder the shared introduction offers", async (t) => {
+	const db = await opportunityDatabase(t);
+	const mail = "00000000-0000-4000-8000-000000000228";
+	await db.db.query(`
+		set engine.job = 'old_system';
+		insert into party_link (party_id, other_party_id, kind, started_on, note) values
+			('${f.pine}', '${f.emerald}', 'can_introduce', '2026-10-01', 'Offered a practice introduction'),
+			('${f.bank}', '${f.emerald}', 'can_introduce', '2026-10-01', 'Offered a practice introduction');
+		with contact as (
+			insert into activity (kind, happened_at, summary) values ('meeting', '2026-11-20T15:00Z', 'Filed meeting')
+			returning id
+		)
+		insert into activity_about (activity_id, party_id) select id, '${f.pine}' from contact;
+	`);
+	const order = () =>
+		nextPartnerRead(db.connectionString, "avery", async (tx) =>
+			(
+				await readOpportunityProfile(tx, f.avery, f.emerald, f.week, f.at)
+			)?.warm_paths.map(({ id }) => id),
+		);
+	assert.deepEqual(await order(), [f.pine, f.bank]);
+	await db.db.query(`
+		insert into activity (id, kind, happened_at, from_party_id, summary)
+		values ('${mail}', 'email', '2026-12-03T15:00Z', '${f.blake}', 'Private example');
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${f.bank}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${mail}', 'private-bank@example.test', 'blake@example.test', 'Private example', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${f.blake}');
+	`);
+	assert.deepEqual(await order(), [f.pine, f.bank]);
+	await db.db.query(
+		"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+		[mail, f.avery],
+	);
+	assert.deepEqual(await order(), [f.bank, f.pine]);
+});

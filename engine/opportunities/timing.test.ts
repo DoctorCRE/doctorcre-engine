@@ -69,3 +69,23 @@ test("does not confirm a lease window from a question or unconfirmed estimate", 
 		);
 	}
 });
+
+for (const [text, band] of [
+	["Tentative: our lease ends next fall.", "unknown"],
+	["Our lease ends next fall, pending confirmation.", "unknown"],
+	["We doubt the lease ends next fall.", "unknown"],
+	["Our lease ends next fall. Unconfirmed rent.", "confirmed"],
+] as const) {
+	test(`classifies timing in its own sentence: ${text}`, () => {
+		const fact = practiceEvidence({
+			id: "call",
+			kind: "conversation",
+			label: "Filed call",
+			href: "/leads",
+			on: "2026-11-20",
+			observed_at: "2026-11-20T15:00Z",
+			text,
+		});
+		assert.equal(evidenceTiming([fact], "2026-12-15").band, band);
+	});
+}

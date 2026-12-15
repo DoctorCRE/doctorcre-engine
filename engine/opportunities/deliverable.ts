@@ -9,9 +9,13 @@ import { Refusal } from "../answer.ts";
 import { fileLeadVersion } from "../attachments.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
-import { prospectBlock } from "../prospect-eligibility.ts";
+import {
+	prospectBlock,
+	recentPartnerContact,
+} from "../prospect-eligibility.ts";
 import { SaveRefusal } from "../save.ts";
 import { centralDay, practiceRadar } from "./timing.ts";
+import { practiceContactHeld, reachablePracticeEmail } from "./week.ts";
 
 const outlines: Record<DeliverableName, { fields: string[]; offer: string }> = {
 	"Startup budget": {
@@ -148,6 +152,7 @@ export async function readComparisonLead(
 	tx: Transaction<DB>,
 	viewer: string,
 	id: string,
+	at: string,
 ) {
 	const {
 		rows: [lead],
@@ -167,15 +172,17 @@ export async function readComparisonLead(
 			case when d.owner_user_id = ${viewer}::uuid then d.revision end as revision,
 			case when d.owner_user_id = ${viewer}::uuid then d.subject end as subject,
 			case when d.owner_user_id = ${viewer}::uuid then d.body end as body,
-			coalesce(${prospectBlock({
-				party: sql.ref("p.id"),
-				email: sql.ref("primary_email.address"),
-				phone: sql`null`,
-				npi: sql`null`,
-			})}, case
-				when primary_email.address is null or check_email.status in ('invalid', 'role_address')
-					or exists (select from party_email other where other.party_id <> p.id and other.address = primary_email.address)
-					then 'research_only'
+			coalesce(case when ${practiceContactHeld(sql.ref("p.id"))} then 'do_not_contact' end,
+			${prospectBlock(
+				{
+					party: sql.ref("p.id"),
+					email: sql.ref("primary_email.address"),
+					phone: sql`null`,
+					npi: sql`null`,
+				},
+				"shared",
+			)}, case
+				when not ${reachablePracticeEmail(sql.ref("p.id"), at)} then 'research_only'
 				when r.stage <> 'qualified'
 					or (d.id is not null and (d.owner_user_id is distinct from ${viewer}::uuid or d.approved))
 					or exists (select from lead_sequence_enrollment e left join candidate c on c.id = e.candidate_id
@@ -184,7 +191,6 @@ export async function readComparisonLead(
 		from party p join party_role r on p.id = r.party_id and r.role = 'lead'
 		left join lead_contact_draft d on d.party_id = p.id
 		left join party_email primary_email on primary_email.party_id = p.id and primary_email.is_primary
-		left join candidate_email_check check_email on check_email.email = primary_email.address
 		where p.id = ${id}::uuid and r.owner_user_id = ${viewer}::uuid
 			and not exists (select from merged_party old where old.id = p.id)
 	`.execute(tx);
@@ -237,17 +243,28 @@ async function recordedLeaseFacts(
 		charges: number | null;
 		escalation: number | null;
 		total: number | null;
+		options: string | null;
+		notices: string | null;
 	}>`
 		select l.deal_id, l.executed_on::text, l.expiration_on::text, terms.area::float8,
 			round(l.rent_per_sf_yr * terms.area, 2)::float8 as rent,
 			round(l.nnn_per_sf_yr * terms.area, 2)::float8 as charges, l.escalation_pct::float8 as escalation,
-			round((l.rent_per_sf_yr + l.nnn_per_sf_yr) * terms.area, 2)::float8 as total
+			round((l.rent_per_sf_yr + l.nnn_per_sf_yr) * terms.area, 2)::float8 as total,
+			options.kinds as options, options.notices
 		from current_lease l
 		cross join lateral (
 			select case when bool_and(s.area_basis = 'rentable' and s.area_sf is not null)
 				and count(*) = count(s.area_sf) then sum(s.area_sf) end as area
 			from lease_suite ls join suite s on s.id = ls.suite_id where ls.lease_version_id = l.id
 		) terms
+		cross join lateral (
+			select string_agg(option.kind, '; ' order by option.number) as kinds,
+				string_agg(option.kind || ' by ' || option.notice_on || ': ' || option.terms, '; ' order by option.number) as notices
+			from (
+				select number, initcap(replace(kind, '_', ' ')) as kind, notice_on, terms
+				from lease_option where lease_version_id = l.id and created_at <= ${at}::timestamptz
+			) option
+		) options
 		where l.party_id = ${id}::uuid and l.executed_on <= ${centralDay(at)}::date
 			and l.created_at <= ${at}::timestamptz
 		order by l.expiration_on desc, l.id limit 1
@@ -262,6 +279,8 @@ async function recordedLeaseFacts(
 	};
 	const values = {
 		"Lease expiration": lease.expiration_on,
+		Options: lease.options,
+		"Notice terms": lease.notices,
 		"Square footage": lease.area,
 		"Annual rent": lease.rent,
 		"Annual charges": lease.charges,
@@ -305,6 +324,7 @@ export async function reviewedDeliverable(
 	if (
 		name === "Lease timeline audit" ||
 		name === "Lease math review" ||
+		name === "Own-versus-lease model" ||
 		name === "Second-location comparison"
 	)
 		Object.assign(facts, await recordedLeaseFacts(tx, id, at));
@@ -345,7 +365,7 @@ export async function uploadDeliverable(
 		actor,
 		async (tx, viewer) => {
 			if (!viewer) throw new SaveRefusal(new Refusal(404, "not_found"));
-			const lead = await comparisonAccess(tx, viewer, id);
+			const lead = await comparisonAccess(tx, viewer, id, at);
 			return reviewedDeliverable(tx, id, at, input.deliverable, lead);
 		},
 	);
@@ -369,7 +389,7 @@ export async function fileDeliverable(
 	input: z.infer<typeof fileDeliverableInput>,
 	upload: Awaited<ReturnType<typeof uploadDeliverable>>,
 ) {
-	const lead = await comparisonAccess(tx, viewer, id, true);
+	const lead = await comparisonAccess(tx, viewer, id, at, true);
 	const { sha256 } = await reviewedDeliverable(
 		tx,
 		id,
@@ -402,6 +422,7 @@ export async function comparisonAccess(
 	tx: Transaction<DB>,
 	viewer: string,
 	id: string,
+	at: string,
 	lock = false,
 ) {
 	const unavailable = () => new SaveRefusal(new Refusal(404, "not_found"));
@@ -413,11 +434,20 @@ export async function comparisonAccess(
 		`.execute(tx);
 		if (!rows.length) throw unavailable();
 	}
-	const lead = await readComparisonLead(tx, viewer, id);
+	const lead = await readComparisonLead(tx, viewer, id, at);
 	if (!lead) throw unavailable();
 	if (lead.blocked)
 		throw new SaveRefusal(
 			new Refusal(422, "lead_not_linkable", { rule: lead.blocked }),
+		);
+	const {
+		rows: [contact],
+	} = await sql<{ recent: boolean }>`
+		select ${recentPartnerContact(sql.val(id))} as recent
+	`.execute(tx);
+	if (contact?.recent)
+		throw new SaveRefusal(
+			new Refusal(422, "lead_not_linkable", { rule: "contact_restricted" }),
 		);
 	return lead;
 }
@@ -427,8 +457,9 @@ export async function saveComparison(
 	viewer: string,
 	id: string,
 	input: z.infer<typeof comparisonSaveInput>,
+	at: string,
 ) {
-	const lead = await comparisonAccess(tx, viewer, id, true);
+	const lead = await comparisonAccess(tx, viewer, id, at, true);
 	if (lead.revision !== input.seen_revision)
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", { current_version: lead.revision }),

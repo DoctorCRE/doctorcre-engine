@@ -158,7 +158,7 @@ opportunityRoutes.get(
 			);
 			if (!profile) return null;
 			const { warm_paths, referral_gaps, ...practice } = profile;
-			const lead = await readComparisonLead(tx, viewer, id);
+			const lead = await readComparisonLead(tx, viewer, id, at);
 			const outreach_restriction = lead ? lead.blocked : "research_only";
 			return {
 				practice:
@@ -186,7 +186,7 @@ opportunityRoutes.get(
 		const input = comparisonInput.safeParse(c.req.query());
 		if (!input.success) return refuse(c, invalid("deliverable"));
 		return read(c, async (tx, { viewer, at }) => {
-			const lead = await comparisonAccess(tx, viewer, id);
+			const lead = await comparisonAccess(tx, viewer, id, at);
 			const deliverable = input.data.deliverable;
 			const { preview, sha256 } = await reviewedDeliverable(
 				tx,
@@ -226,7 +226,14 @@ opportunityRoutes.post(
 			"save-opportunity-comparison",
 			(body) =>
 				comparisonSaveInput.safeParse(body).data ?? invalid("comparison"),
-			async (tx, input) => saveComparison(tx, await partner(tx), id, input),
+			async (tx, input) =>
+				saveComparison(
+					tx,
+					await partner(tx),
+					id,
+					input,
+					new Date().toISOString(),
+				),
 		);
 	},
 );

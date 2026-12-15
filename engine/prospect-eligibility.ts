@@ -28,13 +28,26 @@ export const held = (party: RawBuilder<unknown>) =>
 export const isProspect = (party: RawBuilder<unknown>) =>
 	sql<boolean>`not ${clientRelationship(party)} and not ${archivedLead(party)} and not ${held(party)}`;
 
+export const sharedActivity = (
+	id: RawBuilder<unknown>,
+	kind: RawBuilder<unknown>,
+) => sql<boolean>`(${kind} <> 'email' or not exists (
+	select from app_user u where u.is_account_partner and not exists (
+		select from email_mailbox box where box.activity_id = ${id} and box.user_id = u.id
+	)
+))`;
+
 // Outreach sends are not a partner's own contact.
-const recentPartnerContact = (party: RawBuilder<unknown>) =>
+export const recentPartnerContact = (
+	party: RawBuilder<unknown>,
+	scope: "all" | "shared" = "all",
+) =>
 	sql`exists (select from activity_about link join activity a on a.id = link.activity_id
 		where link.party_id = ${party} and a.kind in ('email', 'call', 'meeting')
 			and a.happened_at > now() - make_interval(days => ${RECENT_CONTACT_DAYS})
 			and a.changed_by_job is distinct from 'lead_outreach'
-			and (a.changed_by_user_id is not null or a.from_party_id in (select id from app_user)))`;
+			and (a.changed_by_user_id is not null or a.from_party_id in (select id from app_user))
+			${scope === "shared" ? sql`and ${sharedActivity(sql.ref("a.id"), sql.ref("a.kind"))}` : sql``})`;
 
 // The same E.164 form as contactPhone, so a source phone finds a saved one.
 const e164 = (phone: RawBuilder<unknown>) =>
@@ -111,10 +124,10 @@ const prospect = {
 // sharing its address, since holds already follow the address. One without is
 // judged by whoever its email, phone or NPI already names; a phone that
 // names several people is a shared line someone has to review.
-export const prospectBlock = ({
-	party,
-	...identity
-}: { party: RawBuilder<unknown> } & Identity) => sql<ProspectBlock | null>`(
+export const prospectBlock = (
+	{ party, ...identity }: { party: RawBuilder<unknown> } & Identity,
+	contactScope: "all" | "shared" = "all",
+) => sql<ProspectBlock | null>`(
 	select case
 		when coalesce(${prospect.email} in (select address from (${contactHolds}) h where address is not null), false)
 			then 'do_not_contact'
@@ -124,7 +137,7 @@ export const prospectBlock = ({
 			when ${held(prospect.party)} then 'do_not_contact'
 			when ${clientRelationship(prospect.party)} or ${clientAtAddress(prospect.email)} then 'existing_client'
 			when ${archivedLead(prospect.party)} then 'archived_lead'
-			when ${recentPartnerContact(prospect.party)} then 'recently_contacted' end
+			when ${recentPartnerContact(prospect.party, contactScope)} then 'recently_contacted' end
 		when ${namesSomeone(prospect)} then (
 			select case
 				when bool_or(m.definite and ${held(sql.ref("m.party_id"))}) then 'do_not_contact'

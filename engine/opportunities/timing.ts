@@ -137,12 +137,11 @@ export const practiceRadar = (party: RawBuilder<unknown>) => sql`
 
 export function practiceEvidence(item: TimingEvidence): TimingEvidence {
 	if (item.kind !== "conversation") return item;
-	if (/\bunconfirmed\b/i.test(item.text)) return item;
 	const window = item.text
-		.match(/[^.!?]+[.!?]?/g)
+		.match(/[^.!?;]+[.!?;]?/g)
 		?.filter(
 			(sentence) =>
-				!/\?|\b(?:whether|verify|estimated?|possibly|probably|maybe|might|may|think|believe|unsure|uncertain|not|if|guess|assume)\b/i.test(
+				!/\?|\b(?:whether|verify|estimated?|tentativ(?:e|ely)|unconfirmed|pending confirmation|doubts?|possibly|probably|maybe|might|may|think|believe|unsure|uncertain|not|if|guess|assume)\b/i.test(
 					sentence,
 				),
 		)

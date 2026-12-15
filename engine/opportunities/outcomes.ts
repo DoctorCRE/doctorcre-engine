@@ -7,6 +7,12 @@ import type {
 import type { DB } from "../next-database.d.ts";
 
 import { sharedConversation } from "./reviewed-activity.ts";
+import { supportedTrialTiming } from "./week.ts";
+
+type TrialOrigin = OpportunityOrigin & { touch_id: string | null };
+type OutcomeRow = Omit<OpportunityOutcome, "origins"> & {
+	origins: TrialOrigin[];
+};
 
 const chicago = (column: string) =>
 	sql`(${sql.ref(column)} at time zone 'America/Chicago')::date`;
@@ -19,7 +25,7 @@ export async function readOpportunityOutcomes(
 	const {
 		rows: [report],
 	} = await sql<{
-		items: OpportunityOutcome[];
+		items: OutcomeRow[];
 		trial: OpportunityOutcomes["trial"];
 	}>`
 		with delivered as materialized (
@@ -100,17 +106,17 @@ export async function readOpportunityOutcomes(
 					and ${chicago("t.sent_at")} >= i."on" order by t.sent_at, t.id limit 1
 			) t on true
 		), origin_rows as (
-			select deal_id, id, "on", label, href, offer, timing, channel, introducer from introduction_origins
+			select deal_id, id, "on", label, href, offer, timing, channel, introducer, touch_id from introduction_origins
 			union all
 			select link.deal_id, attr.post_id::text, ${chicago("post.published_at")}, 'Marketing post',
-				'/marketing?post=' || attr.post_id, null, null, post.platform, null
+				'/marketing?post=' || attr.post_id, null, null, post.platform, null, null
 			from deal_endpoints d join deal_party link on link.deal_id = d.deal_id
 			join marketing_attribution attr on attr.party_id = link.party_id
 			join post on post.id = attr.post_id
 			where link.role in ('lead', 'client', 'client_contact') and post.published_at is not null
 			union all
 			select t.deal_id, t.id::text, ${chicago("t.sent_at")},
-				'Delivered outreach', '/leads/' || t.party_id, t.arm, t.timing, 'email', null
+				'Delivered outreach', '/leads/' || t.party_id, t.arm, t.timing, 'email', null, t.id
 			from deal_touches t
 			where not exists (
 				select from introduction_origins i where i.deal_id = t.deal_id and i.touch_id = t.id
@@ -124,7 +130,7 @@ export async function readOpportunityOutcomes(
 					from (select distinct * from origin_rows o where o.deal_id = e.deal_id and o."on" <= e."on") o
 				), case when reply.id is not null then jsonb_build_array(jsonb_build_object(
 					'id', reply.id, 'on', ${chicago("reply.sent_at")}, 'label', 'Delivered outreach',
-					'href', e.href, 'offer', reply.arm, 'timing', reply.timing, 'channel', 'email', 'introducer', null
+					'href', e.href, 'offer', reply.arm, 'timing', reply.timing, 'channel', 'email', 'introducer', null, 'touch_id', reply.id
 				)) else '[]' end)
 			) order by e."on" desc, e.kind, e.id)
 			from period e left join delivered reply on reply.id = e.send_id
@@ -135,6 +141,26 @@ export async function readOpportunityOutcomes(
 		) as trial
 	`.execute(tx);
 	if (!report) throw new Error("Missing opportunity outcomes");
+	const timingClaims = new Set(
+		report.items.flatMap(({ origins }) =>
+			origins.flatMap(({ touch_id, timing }) =>
+				touch_id && (timing === "confirmed" || timing === "possible")
+					? [touch_id]
+					: [],
+			),
+		),
+	);
+	const supported = timingClaims.size
+		? await supportedTrialTiming(tx, [...timingClaims])
+		: new Set<string>();
+	const items = report.items.map(({ origins, ...item }) => ({
+		...item,
+		origins: origins.map(({ touch_id, ...origin }) =>
+			touch_id && timingClaims.has(touch_id) && !supported.has(touch_id)
+				? { ...origin, timing: "unknown" as const }
+				: origin,
+		),
+	}));
 	const counts: OpportunityOutcomes["counts"] = {
 		response: 0,
 		qualified: 0,
@@ -144,11 +170,11 @@ export async function readOpportunityOutcomes(
 		collected: 0,
 	};
 	let received_cents = 0;
-	for (const item of report.items) {
+	for (const item of items) {
 		counts[item.kind] += 1;
 		received_cents += item.cents;
 	}
-	return { from, through, counts, received_cents, ...report };
+	return { from, through, counts, received_cents, items, trial: report.trial };
 }
 
 type LessonCase = {

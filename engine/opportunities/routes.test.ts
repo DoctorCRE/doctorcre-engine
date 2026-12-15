@@ -177,6 +177,8 @@ test("an explicit filing stores the exact shareable deliverable and versions a r
 		insert into suite (id, property_id, area_sf, area_basis) values ('${suite}', '${property}', 2000, 'rentable');
 		insert into lease_suite (lease_version_id, lease_id, property_id, suite_id)
 		values ('${version}', '${lease}', '${property}', '${suite}');
+		insert into lease_option (lease_version_id, number, created_at, kind, notice_on, terms)
+		values ('${version}', 1, '2026-02-03', 'renewal', '2027-03-01', 'One five-year extension by written notice');
 	`);
 	const base = `profile/${f.harbor}`;
 	const read = async (deliverable: string) => {
@@ -204,10 +206,10 @@ test("an explicit filing stores the exact shareable deliverable and versions a r
 		/Current annual occupancy cost.*50000.*Additional annual occupancy cost.*Needed from the practice/,
 	);
 	assert.equal(files.size, 0);
-	const file = (sha256: string) =>
+	const file = (sha256: string, name = deliverable) =>
 		request(`${base}/deliverable`, "avery", {
 			idempotency_key: randomUUID(),
-			deliverable,
+			deliverable: name,
 			sha256,
 		});
 	const saved = await file(first.sha256);
@@ -236,4 +238,141 @@ test("an explicit filing stores the exact shareable deliverable and versions a r
 	assert.equal(rows.length, 2);
 	assert.equal(rows[1].version, 2);
 	assert.equal(rows[1].supersedes_id, rows[0].document_id);
+	const audit = await read("Lease timeline audit");
+	const model = await read("Own-versus-lease model");
+	for (const [name, report, expected] of [
+		[
+			"Lease timeline audit",
+			audit,
+			[
+				{ label: "Options", value: "Renewal" },
+				{
+					label: "Notice terms",
+					value:
+						"Renewal by 2027-03-01: One five-year extension by written notice",
+				},
+			],
+		],
+		["Own-versus-lease model", model, [{ label: "Annual rent", value: 40000 }]],
+	] as const) {
+		for (const fact of expected) {
+			assert.partialDeepStrictEqual(
+				report.preview.rows.find(
+					(row) =>
+						z.object({ label: z.string() }).parse(row).label === fact.label,
+				),
+				fact,
+			);
+		}
+		const filed = await file(report.sha256, name);
+		assert.equal(filed.status, 200, await filed.clone().text());
+		for (const { label, value } of expected)
+			assert.ok(
+				files.get(`sha256/${report.sha256}`)?.includes(`${label}: ${value}`),
+			);
+	}
+});
+
+for (const [scenario, id, setup, contact, rule] of [
+	[
+		"a held secondary address",
+		f.harbor,
+		`insert into party_email (party_id, address, label) values
+			('${f.harbor}', 'shared-hold@example.test', 'work'),
+			('${f.bayou}', 'shared-hold@example.test', 'work')`,
+		"do_not_contact",
+		"do_not_contact",
+	],
+	[
+		"an unverified primary with no successful contact",
+		f.coastal,
+		`insert into party_email (party_id, address, label, is_primary)
+			values ('${f.coastal}', 'coastal@example.test', 'work', true)`,
+		"research",
+		"research_only",
+	],
+] as const) {
+	test(`Opportunity and comparison respect ${scenario}`, async (t) => {
+		const { database, request } = await opportunityApi(t);
+		await database.db.query(`set engine.user_id = '${f.avery}'; ${setup}`);
+		const base = `profile/${id}`;
+		const comparison = `${base}/comparison`;
+		const result = await request(base, "avery");
+		assert.equal(result.status, 200);
+		const profile = await result.json();
+		const deliverable = "Lease timeline audit";
+		for (const response of [
+			await request(
+				`${comparison}?${new URLSearchParams({ deliverable })}`,
+				"avery",
+			),
+			await request(comparison, "avery", {
+				idempotency_key: randomUUID(),
+				deliverable,
+				seen_revision: null,
+				subject: "Lease review",
+				body: "Example draft",
+			}),
+		]) {
+			assert.equal(response.status, 422);
+			assert.partialDeepStrictEqual(await response.json(), { rule });
+		}
+		assert.partialDeepStrictEqual(profile, {
+			practice: { contact },
+			outreach_restriction: rule,
+		});
+		assert.equal(
+			(await database.db.query("select from lead_contact_draft")).rowCount,
+			0,
+		);
+	});
+}
+
+test("private outgoing mail leaves the shared contact badge intact and blocks drafts without stating why", async (t) => {
+	const { database, request } = await opportunityApi(t);
+	const base = `profile/${f.harbor}`;
+	const comparison = `${base}/comparison`;
+	const deliverable = "Lease timeline audit";
+	const preview = () =>
+		request(`${comparison}?${new URLSearchParams({ deliverable })}`, "avery");
+	const badge = async () => {
+		const response = await request(base, "avery");
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			practice: { contact: "reachable" },
+			outreach_restriction: null,
+		});
+	};
+	await badge();
+	assert.equal((await preview()).status, 200);
+	const mail = "00000000-0000-4000-8000-000000000227";
+	await database.db.query(`
+		set engine.user_id = '${f.blake}';
+		insert into activity (id, kind, happened_at, from_party_id, summary)
+		values ('${mail}', 'email', now() - interval '1 day', '${f.blake}', 'Private example');
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${f.harbor}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${mail}', 'private-outgoing@example.test', 'blake@example.test', 'Private example', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${f.blake}');
+	`);
+	for (const response of [
+		await preview(),
+		await request(comparison, "avery", {
+			idempotency_key: randomUUID(),
+			deliverable,
+			seen_revision: null,
+			subject: "Lease review",
+			body: "Example draft",
+		}),
+	]) {
+		assert.equal(response.status, 422);
+		assert.partialDeepStrictEqual(await response.json(), {
+			rule: "contact_restricted",
+		});
+	}
+	await badge();
+	assert.equal(
+		(await database.db.query("select from lead_contact_draft")).rowCount,
+		0,
+	);
 });

@@ -1072,6 +1072,29 @@ test("a cleared reservoir prospect can open Opportunity for internal research", 
   assert.doesNotMatch(details.textContent, /Compare outreach/);
 });
 
+test("a research contact stays in internal review without a separate outreach restriction", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`);
+  const host = view.document.createElement("div");
+  view.document.body.append(host);
+  const client = createLeadClient(async (path) => {
+    if (path.startsWith("/api/engine/lead-management/profile/"))
+      return Response.json({ ...profile, party_id: candidateId });
+    assert.equal(path, `/api/engine/opportunities/profile/${candidateId}`);
+    return Response.json(opportunityFixture(null, "research"));
+  });
+  const mounted = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => mounted.unmount());
+  const details = host.querySelector<HTMLDetailsElement>(".lead-opportunity");
+  assert.ok(details);
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
+  });
+  assert.match(details.textContent, /Brief me.*Refresh research/);
+  assert.match(details.textContent, /Research only/);
+  assert.doesNotMatch(details.textContent, /Compare outreach/);
+});
+
 function opportunityFixture(outreach_restriction: string | null, contact: "research" | "reachable") {
   return {
     practice: {

@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import {
 	QUIET_FOLLOW_UPS_VERSION,
 	type QuietFollowUp,
@@ -43,10 +43,11 @@ export const dueQuietSubjects = (
 	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 	scope: "all" | "lead" = "all",
-	viewer = agendaReader,
+	homeOwner?: RawBuilder<unknown>,
 ) => sql`with open_steps as materialized (
 		select n.party_id,
-			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date
+			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date,
+			bool_or(hint.party_id is null or edited.record is not null) as has_regular_step
 		from (${openPartySteps()}) n
 		-- Only an untouched copied date overrides lead cadence.
 		left join outside_id hint on hint.party_id = n.party_id and hint.source = 'old_system_lead'
@@ -80,14 +81,18 @@ export const dueQuietSubjects = (
 				-- A fresh inbound request already has its own callback cadence.
 				and p.id not in (select i.party_id from marketing_inquiry i where i.party_id is not null
 					and i.received_at between now() - interval '15 days' and now())
-				and not exists (select 1 ${datedPartnerSteps()}
-					and s.party_id = p.id and s.owner_party_id = r.owner_user_id
-					and ${visibleLeadReminder()}))
+				${
+					homeOwner
+						? sql`and not exists (select 1 ${datedPartnerSteps()}
+						and s.party_id = r.party_id and s.owner_party_id = r.owner_user_id
+						and ${visibleLeadReminder()})`
+						: sql`and steps.has_regular_step is not true`
+				})
 			${
 				scope === "all"
 					? sql`or (r.role = 'vendor' and not ${held(sql.ref("p.id"))}
 				and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}
-				and p.id not in (select vendor_id from (${bookedVendorVisits(viewer)}) visits))`
+				and p.id not in (select vendor_id from (${bookedVendorVisits(homeOwner ?? agendaReader)}) visits))`
 					: sql``
 			})
 	), due as (

@@ -205,11 +205,13 @@ export async function seedOpportunityOutcomes(
 			('${id(73)}', 'trial', '${f.seaside}', '${f.avery}', '2026-05-22', 'Consultation', 'unknown'),
 			('${id(74)}', 'trial', '${f.emerald}', '${f.avery}', '2026-05-22', 'Consultation', 'unknown');
 		insert into activity (id, kind, happened_at, reached, summary) values
+			('${id(110)}', 'call', '2026-05-01T16:00Z', true, 'Our lease ends next fall.'),
 			('${id(111)}', 'call', '2026-06-05T16:00Z', true, 'Discussed a space requirement.'),
 			('${id(112)}', 'call', '2026-06-06T16:00Z', true, 'Discussed a space requirement.'),
 			('${id(113)}', 'call', '2026-06-07T16:00Z', true, 'Discussed a space requirement.'),
 			('${id(114)}', 'call', '2026-06-08T16:00Z', true, 'Discussed a space requirement.');
-		insert into activity_about (activity_id, party_id) values ('${id(111)}', '${f.sound}'),
+		insert into activity_about (activity_id, party_id) values ('${id(110)}', '${f.sound}'),
+			('${id(111)}', '${f.sound}'),
 			('${id(112)}', '${f.pine}'), ('${id(113)}', '${f.seaside}'), ('${id(114)}', '${f.coastal}');
 		insert into lead_opportunity_review (activity_id, review_kind, party_id, reviewer_id, evidence_on, reason)
 		values ('${id(111)}', 'qualification', '${f.sound}', '${f.avery}', '2026-06-05', 'Space requirement reviewed'),

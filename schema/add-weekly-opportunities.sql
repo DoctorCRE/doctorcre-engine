@@ -56,10 +56,25 @@ create trigger opportunity_review_source before insert or update on lead_opportu
 create index if not exists lead_opportunity_review_party on lead_opportunity_review (party_id);
 comment on table lead_opportunity_review is 'A partner-reviewed qualification or trial classification of one recorded activity.';
 
+create or replace function opportunity_review_source_accessible(source_id uuid) returns boolean
+language sql stable security definer set search_path = next, pg_temp as $$
+	select exists (
+		select from activity a where a.id = source_id and
+			(a.kind <> 'email' or exists (
+				select from email_mailbox box where box.activity_id = a.id
+					and box.user_id = next.knowledge_partner()
+			))
+	)
+$$;
+
+revoke all on function opportunity_review_source_accessible(uuid) from public;
+grant execute on function opportunity_review_source_accessible(uuid) to engine, engine_reader;
+
 alter table lead_opportunity_review enable row level security;
 drop policy if exists opportunity_review_read on lead_opportunity_review;
 create policy opportunity_review_read on lead_opportunity_review for select to engine, engine_reader
-	using (next.knowledge_partner() is not null);
+	using (next.knowledge_partner() is not null and
+		(review_kind = 'trial' or next.opportunity_review_source_accessible(qualification_activity_id)));
 drop policy if exists opportunity_review_add on lead_opportunity_review;
 create policy opportunity_review_add on lead_opportunity_review for insert to engine
 	with check (reviewer_id = next.knowledge_partner());
