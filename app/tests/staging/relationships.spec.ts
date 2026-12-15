@@ -20,7 +20,7 @@ test("Relationships switch referrals/list and inspect a connection", async ({ pa
 
 test("Relationships search and clear filters", async ({ page }) => {
   await page.goto("/relationships?view=map");
-  await expect(page.locator("#networkCanvas [data-node]").first()).toBeVisible();
+  await expect(page.getByRole("list", { name: "Categories" }).getByRole("button").first()).toBeVisible();
   await page.getByRole("tab", { name: "List", exact: true }).click();
   await page.locator("#networkFilter").click();
   await page.locator("#networkSearch").fill("V2 no connection 35f9009c");

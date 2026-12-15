@@ -351,7 +351,7 @@ export function mountRelationshipNetwork({
       trail = [centre.id];
       collapseSides();
     }
-    const nodes = new Map(network.nodes.map((node) => [node.id, node]));
+    const nodes = new Map(filtered.nodes.map((node) => [node.id, node]));
     const rendered = renderLens(builders, {
       deals: (network.connectionsByNode.get(centre.id) ?? []).filter(({ other }) => other.kind === "deal" && !other.outcome).length,
       lens, paths: warmPaths(network, centre.id), trail: trail.map((id) => nodes.get(id)).filter(Boolean),
@@ -411,6 +411,7 @@ export function mountRelationshipNetwork({
       select(button.dataset.node, button, { sheet: !browsing });
       if (browsing) {
         canvas.scrollTop = 0;
+        $("networkCategoriesBack").scrollIntoView({ block: "start", behavior: "instant" });
         canvas.querySelector(".rel-lens-focus")?.focus({ preventScroll: true });
       }
     }
@@ -706,6 +707,7 @@ export function mountRelationshipNetwork({
     address();
     render();
     canvas.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: "instant" });
     const tile = [...canvas.querySelectorAll("[data-category]")].find((button) => button.dataset.category === previous);
     (tile ?? $("networkHeading")).focus({ preventScroll: true });
   };

@@ -76,7 +76,7 @@ const surfaces: Record<string, Surface> = {
     },
   },
   Relationships: {
-    path: "/relationships",
+    path: "/relationships?view=list",
     topic: "introduction",
     endpoint: "/api/v1/business/relationships",
     refreshButton: "Refresh relationships",

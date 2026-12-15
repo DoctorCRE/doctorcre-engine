@@ -261,6 +261,87 @@ for (const [width, height] of [
   }
 }
 
+test("Tapping a scrolled category row brings the focused card and All categories into view at 390x844", async (t) => {
+  const page = await openRelationships(
+    t,
+    390,
+    844,
+    26,
+    "",
+    (network) => {
+      const extra = network.nodes.filter((node) => node.id.startsWith("party:demo-many-"));
+      const vendors = new Map(extra.slice(-6).map((node, i) => [node.id, `Demo vendor type ${i + 1}`]));
+      network.nodes = network.nodes.map((node) => {
+        if (!extra.includes(node)) return node;
+        const vendor_type = vendors.get(node.id);
+        return vendor_type ? { ...node, kind: "vendor", vendor_type } : { ...node, kind: "client" };
+      });
+      const [edge] = network.edges;
+      if (!edge) throw Error("Missing relationship fixture");
+      network.edges.push(
+        ...extra.slice(0, 20).flatMap(({ id: to }) =>
+          Array.from(vendors.keys(), (from) => ({
+            ...edge,
+            id: `${from}-introduced-${to}`,
+            from,
+            to,
+            kind: "introduced",
+          })),
+        ),
+      );
+      return network;
+    },
+    "",
+  );
+  const clients = page.getByRole("button", { name: "Clients 25" });
+  const allCategories = page.getByRole("button", { name: "All categories" });
+  const row = page.getByRole("button", { name: /Demo Practice 019.*6 connections/ });
+  await clients.tap();
+  await row.evaluate((button) => button.scrollIntoView({ block: "center", behavior: "instant" }));
+  const listScroll = await page.evaluate(() => scrollY);
+  assert.ok(listScroll > 300, `the category list scrolled down the page: ${listScroll}px`);
+  await row.tap();
+
+  const card = page.locator(".rel-lens-focus");
+  await expect(card).toContainText("Demo Practice 019");
+  await animationsSettled(page);
+  await expect(allCategories).toBeInViewport({ ratio: 1 });
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await expect(card).toBeFocused();
+  assert.ok(
+    await card.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }),
+    "the focused card is above the phone navigation",
+  );
+
+  await page.evaluate(() => window.scrollTo({ top: 160, behavior: "instant" }));
+  assert.ok(await page.evaluate(() => scrollY > 0));
+  await expect(allCategories).toBeInViewport({ ratio: 1 });
+  await allCategories.tap();
+  await expect(clients).toBeInViewport({ ratio: 1 });
+  assert.equal(await page.evaluate(() => scrollY), 0);
+});
+
+test("Pivoting from a deal to its referring lender keeps a breadcrumb back to the deal", async (t) => {
+  const page = await openRelationships(t, 390, 844, 0, "", networkWithVendorTypes, "");
+  const map = page.getByRole("tabpanel", { name: "Network" });
+  const card = map.locator(".rel-lens-focus");
+  await map.getByRole("button", { name: "Deals 3" }).tap();
+  await map.getByRole("button", { name: /Demo Dental Relocation/ }).tap();
+  await expect(card).toContainText("Demo Dental Relocation");
+  await map.getByRole("button", { name: "Demo Healthcare Lending, Lender · Demo Coast, Referred" }).tap();
+  await expect(card).toContainText("Demo Healthcare Lending");
+  await expect(map.locator('.rel-lens-grid [data-node="deal:demo-won"]')).toHaveCount(0);
+
+  const trail = map.getByRole("navigation", { name: "Trail" });
+  await expect(trail.getByRole("button")).toHaveText(["Demo Dental Relocation", "Demo Healthcare Lending"]);
+  await trail.getByRole("button", { name: "Demo Dental Relocation" }).tap();
+  await expect(card).toContainText("Demo Dental Relocation");
+  assert.equal(new URL(page.url()).searchParams.get("node"), "deal:demo-won");
+});
+
 test("Warm paths display all three routes to the same record", async (t) => {
   const centre = "party:demo-lender";
   const target = "party:demo-therapy";
