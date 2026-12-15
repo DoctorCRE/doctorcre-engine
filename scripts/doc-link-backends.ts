@@ -1429,10 +1429,10 @@ const codexInteractiveChatThread = z.object({
 	}),
 });
 const codexTurnStart = z.object({ turn: z.object({ id: z.string().min(1) }) });
-const codexChatMessage = z.object({
-	type: z.literal("agentMessage"),
-	text: z.string(),
-});
+const codexChatResponse = z.discriminatedUnion("type", [
+	z.object({ type: z.literal("agentMessage"), text: z.string() }),
+	z.object({ type: z.literal("mcpToolCall") }),
+]);
 
 async function runCodexChat(
 	binary: string,
@@ -1507,7 +1507,7 @@ async function runCodexChat(
 				let turnId: string | undefined;
 				let prior: Counts | undefined;
 				let inferredUsage: Counts | undefined;
-				let text: string | undefined;
+				let response: z.infer<typeof codexChatResponse> | undefined;
 				let partial = "";
 				let partialItem: unknown;
 				const beforePrompt = task.beforePrompt;
@@ -1592,9 +1592,11 @@ async function runCodexChat(
 						// A plan limit can replay the previous response's usage under this turn ID.
 						if (
 							inferredUsage &&
-							(turn.status === "completed" || text || partial)
+							(turn.status === "completed" || response || partial)
 						)
 							observation.usage = inferredUsage;
+						const text =
+							response?.type === "agentMessage" ? response.text : undefined;
 						const sessionFields = !ephemeral && { nativeSessionId: threadId };
 						const answer =
 							turn.status === "completed" && text !== undefined
@@ -1623,10 +1625,14 @@ async function runCodexChat(
 						} else observation.usage = total;
 					}
 					if (event.method === "item/completed") {
-						const item = codexChatMessage.safeParse(notice.item).data;
+						const item = codexChatResponse.safeParse(notice.item).data;
 						if (!item) return;
-						text = item.text;
-						const progress = partialAnswer(text);
+						if (item.type === "mcpToolCall") {
+							response ??= item;
+							return;
+						}
+						response = item;
+						const progress = partialAnswer(item.text);
 						if (progress !== undefined) task.onProgress?.(progress);
 					}
 					if (
