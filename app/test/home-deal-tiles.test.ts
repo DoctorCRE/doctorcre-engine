@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type BoardRules, comingUp, dealsAtAGlance, parseCriticalDates } from "../src/ui/home/deal-tiles.ts";
+import { type BoardRules, comingUp, dealContext, parseCriticalDates } from "../src/ui/home/deal-tiles.ts";
 
 const rules: BoardRules = {
-  ...(await import("../js/" + "deal-items.js")),
   ...(await import("../js/" + "deal-review-model.js")),
   ...(await import("../js/" + "pipeline-model.js")),
 };
@@ -53,71 +52,8 @@ const deal = (id: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 });
 
-test("Home lists the deals the engine says need attention, with the board's reason", () => {
-  const reason = "A next step is late.";
-  const board = {
-    deals: [
-      deal("a", { attention: { reason, since: "2026-11-02" } }),
-      deal("b", { attention: true }),
-      deal("c", { attention: { reason: " ", since: "2026-11-02" } }),
-      deal("d"),
-      deal("e", {
-        attention: { reason: "A suggestion has waited 2 days.", since: "2026-11-01" },
-        next_step_required: true,
-        open_actions: [],
-      }),
-    ],
-  };
-  const glance = dealsAtAGlance(board, rules);
-  assert.deepEqual(glance.attention, [
-    { id: "a", name: "Example a", reason },
-    { id: "e", name: "Example e", reason: "A suggestion has waited 2 days." },
-  ]);
-  assert.equal(rules.attentionReason(deal("b", { attention: true })), null, "a stored flag is not attention");
-});
-
-test("Deal Board stages count active local deals from Research onward, and Active is their sum", () => {
-  const board = {
-    deals: [
-      deal("research", { phase: "Research" }),
-      deal("site", { phase: "Site selection" }),
-      deal("site-2", { phase: "Site selection" }),
-      deal("loi", { phase: "Negotiation" }),
-      deal("legal", { phase: "Legal" }),
-      deal("diligence", { phase: "Diligence" }),
-      deal("closing", { phase: "Closing" }),
-      deal("prospect", { phase: "On Deck" }),
-      deal("parked", { phase: "Negotiation", operating_state: "parked" }),
-      deal("paused", { phase: "Legal", operating_state: "paused" }),
-      deal("closed", { phase: "Closed" }),
-      deal("national", { phase: "Research", workspace_kind: "national_account" }),
-      deal("account", { phase: "Closing", account_client_id: "client-1" }),
-    ],
-  };
-  const { stages } = dealsAtAGlance(board, rules);
-  assert.deepEqual(stages, { active: 7, siteSelection: 3, negotiating: 1, closingSoon: 3 });
-  assert.equal(stages.active, stages.siteSelection + stages.negotiating + stages.closingSoon);
-});
-
-test("Deal Board stages are all zero when every deal is a prospect, parked, closed or a National Account", () => {
-  const board = {
-    deals: [
-      deal("prospect", { phase: "On Deck" }),
-      deal("parked", { phase: "Research", operating_state: "parked" }),
-      deal("closed", { phase: "Closed" }),
-      deal("national", { phase: "Negotiation", workspace_kind: "national_account" }),
-    ],
-  };
-  assert.deepEqual(dealsAtAGlance(board, rules).stages, {
-    active: 0,
-    siteSelection: 0,
-    negotiating: 0,
-    closingSoon: 0,
-  });
-});
-
 test("Home gets move context from the open Local Deals columns", () => {
-  const glance = dealsAtAGlance(
+  const glance = dealContext(
     {
       deals: [
         deal("site", {
@@ -145,7 +81,7 @@ test("Home gets move context from the open Local Deals columns", () => {
     },
     rules,
   );
-  assert.deepEqual(glance.context, {
+  assert.deepEqual(glance, {
     site: {
       stage: "Site Selection",
       next: { text: "Call the landlord", due: "2026-11-27" },

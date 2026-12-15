@@ -185,7 +185,7 @@ test("Home approves today's drafted outreach in one tap, then settles", {
   await screen.getByRole("button", "Leads 5").click();
   const card = screen.getByRole("region", "Today’s outreach");
   await expect(card.getByRole("heading", "Today’s outreach 5 ready")).toBeVisible();
-  expect(await browser.locator(".home-daily-outreach details, .home-daily-outreach input").count()).toBe(0);
+  await expect(browser.locator('[aria-label="Today’s outreach"] :is(details, input)')).toHaveCount(0);
   const phone = await isPhone(browser);
   if (phone) await card.getByRole("button", /Avery Example/).click();
   const pane = phone ? screen.getByRole("dialog") : browser.locator(".home-focus");
@@ -211,7 +211,7 @@ test("Home approves today's drafted outreach in one tap, then settles", {
 
   today = { ...ready, state: "settled", preview_fingerprint: null, approved: 4, drafts: [] };
   await app.open("/");
-  await expect(screen.getByRole("region", "Lead Board")).toBeVisible();
+  await expect(screen.getByRole("button", "Leads 0")).toBeVisible();
   expect(await screen.getByRole("region", "Today’s outreach").count()).toBe(0);
 });
 

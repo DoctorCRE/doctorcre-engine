@@ -31,10 +31,9 @@ import type { RecordDetail } from "../primitives/pane.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
-import { DisclosureChevron } from "./board-snapshot.tsx";
-import { docActivity, docsRead, docsTake, docWork, stakesInPlay, wholeDollars } from "./briefing.ts";
+import { docActivity, docsRead, docsTake, docWork, wholeDollars } from "./briefing.ts";
 import { useComingUpDates } from "./coming-up-tile";
-import { DailyOutreachDetail, DailyOutreachList, useDailyOutreach } from "./daily-outreach-card.tsx";
+import { DailyOutreachDetail, DailyOutreachRows, useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
   type AskAction,
   readCoveredDashboard,
@@ -46,8 +45,8 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
+import { useHomeDealContext } from "./deal-context-read.ts";
 import type { DealGlance } from "./deal-tiles.ts";
-import { DealBoardSnapshot, useHomeDeals } from "./deals-tile";
 import { DocSpark } from "./doc-spark.tsx";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
@@ -61,6 +60,7 @@ import {
   hasEngineReview,
   openStepRefusal,
 } from "./engine-review.ts";
+import { HomeEvidencePanel } from "./evidence-panel.tsx";
 import {
   type Action,
   askRecordUrl,
@@ -83,7 +83,6 @@ import {
   type TaskReceipt,
   taskCommand,
 } from "./inbox";
-import { LeadBoardSnapshot } from "./lead-snapshot.tsx";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { MoveFocus, watchScope } from "./move-focus.tsx";
@@ -101,6 +100,7 @@ import {
   type WarmReplyMove,
 } from "./move-queue.ts";
 import { OutreachDraft } from "./outreach-draft.tsx";
+import { DisclosureChevron } from "./queue-icons.tsx";
 import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
@@ -139,7 +139,6 @@ const liveTileKeys = [
   ["home-meetings"],
   ["home-tours", homeToursQueryKey],
   ["home-deals"],
-  ["home-leads"],
   ["home-coming-up"],
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
@@ -821,7 +820,8 @@ function Inbox({
     return () => layout.removeEventListener("change", update);
   }, []);
   const recordPanel = useRef<ReturnType<typeof mountRecordPanel>>(null);
-  const recordDialog = useRef<HTMLDialogElement>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+  const reopenEvidence = useRef<HTMLButtonElement>(null);
   const readHomeEvidence = useCallback(
     async (itemId: string, signal: AbortSignal) => {
       if (itemId.startsWith("partner_ask:")) {
@@ -867,7 +867,7 @@ function Inbox({
     enabled: home && engineHome,
   });
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
-  const deals = useHomeDeals(redesigned);
+  const dealContext = useHomeDealContext(redesigned);
   const comingUpDates = useComingUpDates(redesigned, meetingDay, actor);
   // The ribbon follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
   const agenda = meetings.data?.agenda;
@@ -1172,10 +1172,7 @@ function Inbox({
         return;
       lastRefresh = Date.now();
       void query.refetch({ cancelRefetch: false });
-      if (redesigned) {
-        void meetings.refetch({ cancelRefetch: false });
-        void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" }, { cancelRefetch: false });
-      }
+      if (redesigned) void meetings.refetch({ cancelRefetch: false });
     };
     const update = () => {
       setOnline(navigator.onLine);
@@ -1608,7 +1605,8 @@ function Inbox({
   const { drafts: outreachDrafts, pick: pickOutreach, picked: pickedOutreach } = outreach;
   const outreachDraftCount = outreachDrafts.length;
   const firstDraftId = outreachDrafts[0]?.enrollment_id;
-  const showEmpty = leadsOnly ? !outreachDraftCount && !outreach.confirmed : !chosenMove && queueKnown;
+  const hasOutreach = showOutreach && (outreachDraftCount > 0 || !!outreach.confirmed);
+  const showEmpty = !hasOutreach && (leadsOnly || (!chosenMove && queueKnown));
   useLayoutEffect(() => {
     if (leadsOnly && !phone && !openingLocked && !pickedOutreach && firstDraftId) pickOutreach(firstDraftId);
   }, [firstDraftId, leadsOnly, openingLocked, phone, pickOutreach, pickedOutreach]);
@@ -1799,6 +1797,10 @@ function Inbox({
             : (namedRecord && item.context_label) || `Open ${sourcePage}`}
       </a>
     );
+    const compactCall = redesigned && !reviewClient && activity?.kind === "call";
+    const contact = typeof activity?.contact === "string" ? `Call with ${activity.contact}` : null;
+    const sourceTime = activityAt && <time dateTime={activityAt}>{snoozeDate.format(new Date(activityAt))}</time>;
+    const callDeal = deal && sourcePage === "call" && <a href={deal}>{item.context_label || "Open deal"}</a>;
     const titleLink = canOpen ? (
       <Link
         data-shortcut-open={home ? "" : undefined}
@@ -2043,7 +2045,7 @@ function Inbox({
               </div>
             )}
             {isDoneStep(item) && <p>{completionLabel(item)}</p>}
-            {(!redesigned || sourcePage === "call") && linkedRecord}
+            {(!redesigned || (sourcePage === "call" && !compactCall)) && linkedRecord}
             {!redesigned && !finishedElsewhere && tourDone && (
               <div className="inbox-actions">
                 <button
@@ -2060,18 +2062,29 @@ function Inbox({
               </div>
             )}
             {activity && !reviewClient && (
-              <>
-                {typeof activity.contact === "string" && <p>Call with {activity.contact}</p>}
-                {activityAt && (
-                  <p>
-                    <time dateTime={activityAt}>{snoozeDate.format(new Date(activityAt))}</time>
-                  </p>
+              <div className={compactCall ? "home-call-summary" : undefined}>
+                {compactCall ? (
+                  <>
+                    <h3>Call summary</h3>
+                    {(contact || sourceTime || callDeal) && (
+                      <p className="home-call-meta">
+                        {contact && <span>{contact}</span>}
+                        {sourceTime}
+                        {callDeal}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {contact && <p>{contact}</p>}
+                    {sourceTime && <p>{sourceTime}</p>}
+                  </>
                 )}
                 {typeof activity.summary === "string" && <p>{sourceExcerptText(activity.summary)}</p>}
                 {typeof activity.quote === "string" && <blockquote>{sourceExcerptText(activity.quote)}</blockquote>}
-              </>
+              </div>
             )}
-            {deal && sourcePage !== "deal" && (
+            {deal && sourcePage !== "deal" && !(compactCall && sourcePage === "call") && (
               <p>
                 <a className="inbox-source" href={deal}>
                   {sourcePage === "call" && item.context_label ? item.context_label : "Open deal"}
@@ -2421,7 +2434,7 @@ function Inbox({
       return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
     const dealId = moveDealId(move);
-    const glance = dealId ? deals.data?.context[dealId] : undefined;
+    const glance = dealId ? dealContext.data?.[dealId] : undefined;
     const record = moveRecord(move, today, move.record, glance);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
@@ -2458,20 +2471,6 @@ function Inbox({
       </MoveFocus>
     );
   }
-  const boards = (
-    <div className="home-board-figures">
-      <DealBoardSnapshot
-        data={deals.data}
-        unavailable={deals.isError}
-        isPending={deals.isPending}
-        partner={actor ?? null}
-        controller={recordPanel}
-        panelRef={recordDialog}
-        readItem={readHomeEvidence}
-      />
-      <LeadBoardSnapshot enabled={redesigned} />
-    </div>
-  );
   const inboxError = query.isError && !query.data && (
     <div className="inbox-empty" role="alert">
       <h2>{home ? "Reminders and Inbox unavailable" : "Inbox unavailable"}</h2>
@@ -2535,7 +2534,6 @@ function Inbox({
               void query.refetch();
               void meetings.refetch();
               void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
-              void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-daily-outreach"], exact: true, type: "active" });
             }}
           />
@@ -2621,7 +2619,7 @@ function Inbox({
         </>
       )}
       {redesigned && (
-        <div className="home-workspace" data-settling={!settled || undefined}>
+        <div className="home-workspace" ref={workspace} data-settling={!settled || undefined}>
           <DayRibbon
             rows={scheduleRows}
             today={scheduleDay}
@@ -2630,8 +2628,6 @@ function Inbox({
             pending={meetings.isPending || todayTours.isPending}
             failed={meetings.isError}
             toursError={todayTours.isError}
-            stakes={stakesInPlay(briefingMoves)}
-            stakesPending={!settled}
           >
             {docLinkRequest && (
               <section className="home-ribbon-watch" aria-label="Doc watch">
@@ -2639,7 +2635,6 @@ function Inbox({
               </section>
             )}
           </DayRibbon>
-          {!phone && boards}
           <section className="home-queue" aria-label="Your Moves">
             {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
             {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
@@ -2685,23 +2680,37 @@ function Inbox({
                 </fieldset>
               </header>
             )}
+            <button type="button" hidden ref={reopenEvidence} className="v2-btn v2-btn--quiet">
+              Reopen record
+            </button>
             {settled && (
               <div className="home-move-list">
-                {showOutreach && <DailyOutreachList outreach={outreach} locked={openingLocked} />}
                 {query.data && "inquiry_count" in query.data && query.data.inquiry_count && showOutreach && (
                   <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                     Inquiries awaiting a response ({query.data.inquiry_count})
                   </a>
                 )}
+                {leadsOnly && (outreachDraftCount > 0 || outreach.confirmed) && (
+                  <section className="home-move-group" aria-label="Today’s outreach">
+                    <h3 className="home-group-heading">
+                      Today’s outreach{" "}
+                      {outreachDraftCount > 0 && <span className="v2-count">{outreachDraftCount} ready</span>}
+                    </h3>
+                    <DailyOutreachRows outreach={outreach} locked={openingLocked} />
+                  </section>
+                )}
                 {moveGroups.map((group) => {
                   const rows = visibleMoves.filter((move) => move.group === group);
-                  if (!rows.length) return null;
+                  const todayOutreach = filter === "all" && group === "Today";
+                  const count = rows.length + (todayOutreach ? outreachDraftCount : 0);
+                  if (!count && !(todayOutreach && outreach.confirmed)) return null;
                   return (
-                    <section key={group} className="home-move-group">
+                    <section key={group} aria-label={group} className="home-move-group">
                       <h3 className="home-group-heading">
-                        {group} <span className="v2-count">{rows.length}</span>
+                        {group} {count > 0 && <span className="v2-count">{count}</span>}
                       </h3>
                       {rows.map(renderMove)}
+                      {todayOutreach && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
                     </section>
                   );
                 })}
@@ -2728,7 +2737,6 @@ function Inbox({
                 {showEmpty && <p className="home-read-message">{emptyText}</p>}
               </div>
             )}
-            {phone && boards}
           </section>
           <section className="home-focus" aria-label="Selected move">
             <div>
@@ -2750,7 +2758,15 @@ function Inbox({
           )}
         </div>
       )}
-      {redesigned && <dialog id="homeDealRecord" ref={recordDialog} className="shared-record-panel home-deal-record" />}
+      {redesigned && (
+        <HomeEvidencePanel
+          hostRef={workspace}
+          reopenRef={reopenEvidence}
+          controller={recordPanel}
+          partner={actor ?? null}
+          readItem={readHomeEvidence}
+        />
+      )}
       {home && !redesigned && (
         <HomeGrid snapshot={query.data}>
           <div className="home-column">

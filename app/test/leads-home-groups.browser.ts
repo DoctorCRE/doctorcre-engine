@@ -11,7 +11,7 @@ const groups = [
 ] as const;
 
 for (const width of [1440, 390]) {
-  test(`Home opens the leads behind each total at ${width}px`, async (t) => {
+  test(`Leads opens each saved group filter at ${width}px`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 844 } });
@@ -25,7 +25,6 @@ for (const width of [1440, 390]) {
     let hasSentLead = true;
     await routeLeads(page, {
       engineSignIn: true,
-      leadCounts: { schema_version: "lead-counts.v1", hot_leads: 2, engaged: 2, etl_sent: 1 },
       getBoard: () => ({ ...workspace(), leads }),
       getGroupedBoard: (group) => {
         const members = groups.find(([key]) => key === group)?.[2];
@@ -39,11 +38,7 @@ for (const width of [1440, 390]) {
     const board = page.locator("#leadBoard");
 
     for (const [key, label, members] of groups) {
-      await page.goto("http://localhost/");
-      await page
-        .getByRole("region", { name: "Lead Board", exact: true })
-        .getByRole("link", { name: new RegExp(label) })
-        .click();
+      await page.goto(`http://localhost/leads?group=${key}`);
       await expect(names).toHaveText(members.map((n) => `Dr. Example ${n}`));
       await expect(page.getByRole("button", { name: `Remove filter: ${label}` })).toBeVisible();
       await expect(page).toHaveURL(new RegExp(`/leads\\?group=${key}$`));

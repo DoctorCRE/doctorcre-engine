@@ -18,7 +18,7 @@ import {
 prepareHomeColumnsArtifact();
 
 test("Home opens in Desk with no view switch, even on a device that saved Memo", async (t) => {
-  const page = await openHome(t, 1280, 640, [], [], undefined, undefined, {
+  const page = await openHome(t, 1280, 640, [], [], undefined, {
     configure: async (page) => {
       await page.addInitScript(() => localStorage.setItem("doctorcre.home.view", "memo"));
     },
@@ -116,7 +116,6 @@ const scenarioReads = new Map([[id(302), readBrightwater]]);
 const fixture = { now: morning, meetings, reviewReads: scenarioReads };
 const dashboardPath = "**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const briefing = (page: Page) => page.locator(".home-docs-read p");
-const stakes = (page: Page) => page.locator(".home-stakes");
 const workbench = (page: Page) => page.getByRole("region", { name: "Selected move" });
 const widths = (page: Page) =>
   page.locator("#appMainSlot").evaluate((main) => ({
@@ -140,12 +139,11 @@ const rpcResult = (id: string, value: unknown) => ({
   result: { content: [{ type: "text", text: JSON.stringify(value) }] },
 });
 
-test("S01–S02 open Desk on the fee lead, show the schedule and stakes, and keep the board counts", async (t) => {
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, fixture);
+test("S01–S02 open Desk on the fee lead, and show the schedule and filter counts", async (t) => {
+  const page = await openHome(t, 1280, 640, [], [], scenario, fixture);
   const ribbon = page.getByRole("region", { name: "Day Ribbon" });
   await expect(ribbon.locator(".home-schedule-chip")).toHaveText(["Next10:30 AMExpansion call", "1:30 PMLease review"]);
   await expect(ribbon.locator("[data-next]")).toContainText("Expansion call");
-  await expect(stakes(page)).toContainText("$135,000 in 3 deals, none overdue");
   await expect(ribbon.getByRole("region", { name: "Doc watch" })).toHaveCount(0);
   await expect(workbench(page).getByRole("heading", { name: brightwater.title })).toBeVisible();
   const queue = page.getByRole("region", { name: "Your Moves" });
@@ -159,11 +157,6 @@ test("S01–S02 open Desk on the fee lead, show the schedule and stakes, and kee
     "Tasks 2",
     "Leads 0",
   ]);
-  await expect(page.getByRole("region", { name: "Deal Board" }).locator(".home-snapshot-count")).toHaveText([
-    "0 Negotiating",
-    "1 Site Selection",
-    "2 Closing Soon",
-  ]);
   await expect(page.locator(".home-day-rail")).toHaveCount(0);
   assert.deepEqual(await widths(page), { horizontal: 0, vertical: 0 });
   await queue.getByRole("button", { name: "Tasks 2" }).click();
@@ -176,7 +169,7 @@ test("S01–S02 open Desk on the fee lead, show the schedule and stakes, and kee
 test("S03 a timed prep outranks fee, and an explicit move stays open on readback", async (t) => {
   const writes: string[] = [];
   let withPrep = true;
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+  const page = await openHome(t, 1280, 640, [], [], scenario, {
     ...fixture,
     configure: async (page) => {
       await page.route(dashboardPath, (route) =>
@@ -206,11 +199,11 @@ test("S03 a timed prep outranks fee, and an explicit move stays open on readback
   assert.deepEqual(writes, []);
 });
 
-test("S05 refreshes the fee lead, briefing, counts and stakes after a Snooze command", async (t) => {
+test("S05 refreshes the fee lead, briefing, and counts after a Snooze command", async (t) => {
   const write = Promise.withResolvers<Record<string, unknown>>();
   const confirmed = Promise.withResolvers<void>();
   let snoozed: Record<string, unknown> | undefined;
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+  const page = await openHome(t, 1280, 640, [], [], scenario, {
     ...fixture,
     configure: async (page) => {
       await page.route(dashboardPath, (route) =>
@@ -271,7 +264,6 @@ test("S05 refreshes the fee lead, briefing, counts and stakes after a Snooze com
     "3 moves. Start with Harborview Family Dental: largest fee today. Next meeting 10:30 AM.",
   );
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
-  await expect(stakes(page)).toContainText("$80,800 in 2 deals, none overdue");
   await expect(page.getByRole("group", { name: "Filter Your Moves" }).getByRole("button")).toHaveText([
     "All 3",
     "Email 1",
@@ -280,8 +272,8 @@ test("S05 refreshes the fee lead, briefing, counts and stakes after a Snooze com
   ]);
 });
 
-test("A failed meetings read leaves the queue and stakes usable and omits the meeting from Doc's read", async (t) => {
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+test("A failed meetings read leaves the queue usable and omits the meeting from Doc's read", async (t) => {
+  const page = await openHome(t, 1280, 640, [], [], scenario, {
     ...fixture,
     configure: async (page) => {
       await page.route("**/api/engine/home/today", (route) => route.fulfill({ status: 503 }));
@@ -294,13 +286,12 @@ test("A failed meetings read leaves the queue and stakes usable and omits the me
     "Meeting reviews unavailable.",
   );
   await expect(briefing(page)).toHaveText("4 moves. Start with Brightwater Pediatrics: largest fee today.");
-  await expect(stakes(page)).toContainText("$135,000 in 3 deals");
   await expect(workbench(page).getByRole("heading", { name: brightwater.title })).toBeVisible();
 });
 
 test("The ribbon follows tomorrow's agenda date and marks its first meeting", async (t) => {
   const tomorrow = "2026-12-15";
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+  const page = await openHome(t, 1280, 640, [], [], scenario, {
     ...fixture,
     meetings: [{ title: "Tomorrow walkthrough", start: `${tomorrow}T16:00:00Z`, end: `${tomorrow}T16:30:00Z` }],
     agenda: { agenda_day: "tomorrow", agenda_date: tomorrow },
@@ -349,7 +340,7 @@ async function expectTouchTargets(page: Page, scope: string) {
 
 for (const theme of ["light", "dark"] as const) {
   test(`S06 fits Desk beside Doc at 1280 × 640 in ${theme}`, async (t) => {
-    const page = await openHome(t, 1280, 640, [], [], scenario, undefined, { ...fixture, theme });
+    const page = await openHome(t, 1280, 640, [], [], scenario, { ...fixture, theme });
     await installAxe(page);
     await expectAccessible(page);
     const queue = page.getByRole("region", { name: "Your Moves" });
@@ -380,20 +371,15 @@ for (const theme of ["light", "dark"] as const) {
   });
 
   test(`S07 fits Desk on a 390 × 844 touch screen in ${theme}`, async (t) => {
-    const page = await openHome(t, 390, 844, [], [], scenario, undefined, { ...fixture, theme });
+    const page = await openHome(t, 390, 844, [], [], scenario, { ...fixture, theme });
     await installAxe(page);
     await expectAccessible(page);
     await expectTouchTargets(page, "#homeRoot, .home-topbar-slot");
     assert.equal((await widths(page)).horizontal, 0);
     const positions = await page.evaluate(() =>
-      [
-        ".home-next-meeting",
-        ".home-stakes",
-        ".home-docs-read",
-        ".home-band",
-        ".home-move-list",
-        ".home-board-figures",
-      ].map((selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1),
+      [".home-next-meeting", ".home-docs-read", ".home-band", ".home-move-list"].map(
+        (selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1,
+      ),
     );
     assert.ok(positions.every((top, index) => (index === 0 ? top >= 0 : top > (positions[index - 1] ?? -1))));
     const move = page.getByRole("button", { name: /Send the revised floor plan/ });
@@ -427,7 +413,7 @@ test("Desk marks a step done, selects the next lead, and offers Undo", async (t)
     source_state: "done",
     completed_at: morning,
   };
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+  const page = await openHome(t, 1280, 640, [], [], scenario, {
     ...fixture,
     configure: async (page) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -488,7 +474,7 @@ test("Drop and Send reply give way to the next lead", async (t) => {
       const inbox = () => (saved ? [] : [brightwater]);
       const calls: unknown[] = [];
       const name = sending ? "submit-engine-home-draft" : "dismiss-engine-home-draft";
-      const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+      const page = await openHome(t, 1280, 640, [], [], scenario, {
         ...fixture,
         configure: async (page) => {
           await page.route(dashboardPath, (route) =>
@@ -538,8 +524,8 @@ test("Drop and Send reply give way to the next lead", async (t) => {
   }
 });
 
-test("A failed dashboard read leaves the schedule and boards available without a briefing or stakes", async (t) => {
-  const page = await openHome(t, 1280, 640, [], [], scenario, undefined, {
+test("A failed dashboard read leaves the schedule available without a briefing", async (t) => {
+  const page = await openHome(t, 1280, 640, [], [], scenario, {
     ...fixture,
     configure: async (page) => {
       await page.route(dashboardPath, (route) => route.fulfill({ status: 503 }));
@@ -549,8 +535,6 @@ test("A failed dashboard read leaves the schedule and boards available without a
   await expect(page.getByRole("region", { name: "Today's Schedule" }).locator("[data-next]")).toContainText(
     "Expansion call",
   );
-  await expect(page.getByRole("region", { name: "Deal Board" })).toBeVisible();
   await expect(briefing(page)).toHaveCount(0);
-  await expect(stakes(page)).toHaveCount(0);
   await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
 });

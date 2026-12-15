@@ -271,12 +271,10 @@ test("contact hold notices refresh outreach and relationship views only", (t) =>
   const home = t.mock.fn();
   const relationships = t.mock.fn();
   const leads = t.mock.fn();
-  const homeLeads = t.mock.fn();
   const calendar = t.mock.fn();
   mountLiveRefresh(page.document, ["home-inbox"], home);
   mountLiveRefresh(page.document, ["relationships"], relationships);
   mountLiveRefresh(page.document, ["leads"], leads);
-  mountLiveRefresh(page.document, ["home-leads"], homeLeads);
   mountLiveRefresh(page.document, ["calendar"], calendar);
   page.mount();
   const socket = page.latest();
@@ -285,20 +283,14 @@ test("contact hold notices refresh outreach and relationship views only", (t) =>
 
   for (const seq of [4, 5]) socket.receive({ ...deal, seq, topic: "do_not_contact" });
   assert.deepEqual(
-    [home, relationships, leads, homeLeads, calendar].map((read) => read.mock.callCount()),
-    [3, 3, 3, 3, 1],
+    [home, relationships, leads, calendar].map((read) => read.mock.callCount()),
+    [3, 3, 3, 1],
   );
 });
 
 test("tab topics refresh the views that read their records", (t) => {
   const page = tab(t);
   const examples = [
-    ["lead", "home-leads"],
-    ["client", "home-leads"],
-    ["deal", "home-leads"],
-    ["do_not_contact", "home-leads"],
-    ["activity", "home-leads"],
-    ["next_step", "home-leads"],
     ["deal", "leads"],
     ["client", "leads"],
     ["do_not_contact", "leads"],

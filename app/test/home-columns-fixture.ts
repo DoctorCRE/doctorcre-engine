@@ -157,17 +157,6 @@ const deals = [
   deal(4, "Research", { operating_state: "parked", attention: true }),
   deal(5, "Research", { workspace_kind: "national_account" }),
 ];
-// Ten active Local Deals across the stages, plus a Prospect, a parked deal, a closed deal and a National Account.
-const stagedDeals = [
-  ...["Research", "Site selection", "Site selection", "Negotiation", "Negotiation", "Negotiation"],
-  ...["Legal", "Diligence", "Closing", "Closing"],
-  "On Deck",
-].map((phase, n) => deal(10 + n, phase));
-stagedDeals.push(
-  deal(30, "Negotiation", { operating_state: "parked" }),
-  deal(31, "Closed"),
-  deal(32, "Legal", { workspace_kind: "national_account" }),
-);
 const criticalDate = (n: number, due_on: string) => ({
   id: id(300 + n),
   deal_id: id(101),
@@ -181,9 +170,6 @@ type DateRow = ReturnType<typeof criticalDate> & { status?: "proposed" | "confir
 const comingUpDates = [criticalDate(1, "2026-11-27"), criticalDate(2, today), criticalDate(3, "2026-12-10")];
 const sampleMeeting = { title: "Sample site visit", start: "2026-11-25T20:00:00Z", end: "2026-11-25T21:00:00Z" };
 
-// Names of any Leads board or Quiet list read Home makes.
-const leadReads: string[] = [];
-
 async function openHome(
   t: TestContext,
   width: number,
@@ -191,7 +177,6 @@ async function openHome(
   tours: unknown[] = [],
   dates: DateRow[] = comingUpDates,
   home: typeof dashboard = dashboard,
-  leadCounts: unknown = { schema_version: "lead-counts.v1", hot_leads: 2, engaged: 1, etl_sent: 0 },
   right: {
     deals?: typeof deals;
     meetings?: (typeof sampleMeeting & { context_label?: string })[];
@@ -201,7 +186,7 @@ async function openHome(
     theme?: "light" | "dark";
     actor?: "joe" | "dell";
     reviewReads?: ReadonlyMap<string, unknown>;
-    failedRead?: "deals board" | "critical dates";
+    failedRead?: "critical dates";
     now?: string;
     timezone?: string;
     configure?: (page: Page) => Promise<void>;
@@ -277,13 +262,8 @@ async function openHome(
         : { json: { schema_version: "calendar-critical-dates.v1", critical_dates: dates } },
     ),
   );
-  await page.route("**/api/engine/leads/counts", (route) => route.fulfill({ json: leadCounts }));
   await page.route("**/mcp", async (route) => {
     const call = route.request().postDataJSON();
-    if (right.failedRead === "deals board" && call.params.name === "deal-room-board") {
-      return route.fulfill({ status: 503 });
-    }
-    if (["lead-board", "quiet-follow-ups"].includes(call.params.name)) leadReads.push(call.params.name);
     await route.fulfill({
       json: {
         jsonrpc: "2.0",
@@ -346,14 +326,6 @@ async function waitForHome(page: Page) {
   await Promise.all([
     page.locator("#homeRoot[data-home-ready]").waitFor(),
     page.locator(".home-schedule").filter({ hasNotText: "Loading schedule…" }).waitFor({ state: "attached" }),
-    page
-      .locator('.home-snapshot[aria-label="Deal Board"]')
-      .filter({ hasNotText: "Loading deals…" })
-      .waitFor({ state: "attached" }),
-    page
-      .locator('.home-snapshot[aria-label="Lead Board"]')
-      .filter({ hasNotText: "Loading leads…" })
-      .waitFor({ state: "attached" }),
   ]);
 }
 
@@ -469,14 +441,12 @@ export {
   earlierText,
   group,
   id,
-  leadReads,
   longInstruction,
   longTitle,
   openHome,
   partnerAsk,
   reply,
   sampleMeeting,
-  stagedDeals,
   today,
   waitForHome,
 };

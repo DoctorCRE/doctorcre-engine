@@ -62,9 +62,17 @@ for (const { label, rowId, detailSource, hasJump } of [
       },
     ]);
     const reviewReads = new Map([[busyReplyId, { ...busyReplyRead, source_activity: detailSource }]]);
-    const page = await openHome(t, 1440, 900, [], comingUpDates, { ...dashboard, inbox }, undefined, {
-      reviewReads,
-    });
+    const page = await openHome(
+      t,
+      1440,
+      900,
+      [],
+      comingUpDates,
+      { ...dashboard, inbox },
+      {
+        reviewReads,
+      },
+    );
     await page.getByRole("button", { name: busyReplyTitle }).click();
     const review = page.getByRole("region", { name: `Details for ${busyReplyTitle}` });
     await review.getByRole("button", { name: "Send reply", exact: true }).waitFor();
@@ -134,7 +142,7 @@ for (const [width, height] of [
     for (const input of ["keyboard", "touch"] as const) {
       test(`Busy Home keeps reply controls reachable at ${width}x${height} in ${theme} with ${input}`, async (t) => {
         const touch = input === "touch";
-        const page = await openHome(t, width, height, [], comingUpDates, busyHome, undefined, {
+        const page = await openHome(t, width, height, [], comingUpDates, busyHome, {
           theme,
           touch: touch || width === 390,
           reviewReads: busyReviewReads,
@@ -300,7 +308,7 @@ for (const [width, theme, actor] of [
   [1440, "dark", "joe"],
 ] as const) {
   test(`Covered Home takes only exact shared steps at ${width}px in ${theme}`, async (t) => {
-    const page = await openHome(t, width, 900, [], comingUpDates, busyHome, undefined, { theme, actor });
+    const page = await openHome(t, width, 900, [], comingUpDates, busyHome, { theme, actor });
     const partner = actor === "joe" ? "Dell" : "Joe";
     const actorId = id(actor === "joe" ? 1 : 2);
     const coveredHome = page.getByRole("region", { name: "Covered Home" });
@@ -445,7 +453,7 @@ for (const [width, theme, actor] of [
   });
 
   test(`Covered Home opens a held exact card and keeps private links unavailable at ${width}px in ${theme}`, async (t) => {
-    const page = await openHome(t, width, 900, [], comingUpDates, busyHome, undefined, { theme, actor });
+    const page = await openHome(t, width, 900, [], comingUpDates, busyHome, { theme, actor });
     const coveredHome = page.getByRole("region", { name: "Covered Home" });
     const paths: string[] = [];
     const exactId = coveredHold.item_id;
@@ -527,7 +535,7 @@ for (const [width, height] of [
           action_version: progress.version + Number(done),
           ...(done && { source_state: "done", section: "done", completed_at: "2026-11-25T18:00:00Z" }),
         });
-      const page = await openHome(t, width, height, [], [], dashboard, undefined, {
+      const page = await openHome(t, width, height, [], [], dashboard, {
         theme,
         configure: async (page) => {
           await page.route(ownDashboardUrl, (route) =>
@@ -614,7 +622,7 @@ for (const [width, height, touch] of [
   [1440, 900, false],
 ] as const)
   test(`Home shows one Quick add control in its bar at ${width}x${height}`, async (t) => {
-    const page = await openHome(t, width, height, [], comingUpDates, dashboard, undefined, { touch });
+    const page = await openHome(t, width, height, [], comingUpDates, dashboard, { touch });
     const shown = await page.evaluate(() =>
       [...document.querySelectorAll("[data-quick-add-trigger]")]
         .filter((control) => {
@@ -638,7 +646,6 @@ for (const theme of ["dark", "light"] as const)
         [],
         comingUpDates,
         { ...dashboard, reminders: group([...dashboard.reminders.items, call]) },
-        undefined,
         {
           theme,
           configure: async (page) => {

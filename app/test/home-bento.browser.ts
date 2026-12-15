@@ -24,17 +24,6 @@ after(async () => {
 
 const today = "2026-11-30";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const leadCounts = {
-  schema_version: "lead-counts.v1",
-  new_from_email: 9,
-  follow_ups_late: 3,
-  outreach_active: 4,
-  hot_leads: 7,
-  engaged: 5,
-  etl_sent: 2,
-};
-const leadSnapshot = ["7 Hot Leads", "5 Engaged", "2 ETL Sent"];
-
 type CardRecord = Record<string, unknown> & {
   item_id: string;
   action_id?: string | null;
@@ -199,7 +188,6 @@ type OpenOptions = {
   dates?: unknown[];
   deals?: unknown[];
   meetings?: unknown[];
-  leadCounts?: unknown;
   onMark?: (body: Record<string, unknown>) => void;
   failMark?: (body: Record<string, unknown>) => number | null;
   beforeDashboardResponse?: () => Promise<void> | undefined;
@@ -211,19 +199,11 @@ function asRecord(value: unknown): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value));
 }
 
-/** Home has settled once Your Moves, the schedule and both board snapshots have their reads. */
+/** Home has settled once Your Moves and the schedule have loaded. */
 async function waitForColumns(page: Page) {
   await Promise.all([
     page.getByRole("region", { name: "Your Moves", exact: true }).waitFor(),
     page.locator(".home-schedule").filter({ hasNotText: "Loading schedule…" }).waitFor({ state: "attached" }),
-    page
-      .locator('.home-snapshot[aria-label="Deal Board"]')
-      .filter({ hasNotText: "Loading deals…" })
-      .waitFor({ state: "attached" }),
-    page
-      .locator('.home-snapshot[aria-label="Lead Board"]')
-      .filter({ hasNotText: "Loading leads…" })
-      .waitFor({ state: "attached" }),
   ]);
 }
 
@@ -362,11 +342,6 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
   );
   await page.route("**/api/engine/calendar/meetings*", (route) =>
     route.fulfill({ json: { ok: true, schema_version: "calendar-meetings.v1", meetings: [], tours: [] } }),
-  );
-  await page.route("**/api/engine/leads/counts", (route) =>
-    route.fulfill({
-      json: options.leadCounts ?? leadCounts,
-    }),
   );
   await page.route("**/api/engine/home/marks", async (route) => {
     const body = asRecord(route.request().postDataJSON());
@@ -526,9 +501,8 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const meetings = "/api/engine/home/today";
   const tours = "/api/engine/calendar/meetings";
   const board = "deal-room-board";
-  const leads = "/api/engine/leads/counts";
   const dates = "/api/engine/calendar/critical-dates";
-  const tiles = [dashboard, meetings, tours, board, leads, dates];
+  const tiles = [dashboard, meetings, tours, board, dates];
   const reads: string[] = [];
   let inboxReads = 0;
   let connections = 0;
@@ -611,11 +585,10 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   await expect(editor).toBeFocused();
 
   for (const [seq, topic, expected] of [
-    [5, "deal", [dashboard, meetings, board, dates, tours, leads]],
+    [5, "deal", [dashboard, meetings, board, dates, tours]],
     [6, "calendar_agenda", [dashboard, meetings]],
     [7, "tour_plan", [tours]],
-    [8, "lead", [dashboard, leads, board]],
-    [9, "candidate", [leads]],
+    [8, "lead", [dashboard, board]],
   ] as const) {
     reads.length = 0;
     const responses = expected.map(readResponse);
@@ -637,14 +610,14 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
 
   for (const event of ["visibilitychange", "focus"]) {
     await page.clock.runFor(1000);
-    const wakeReads = [dashboard, meetings, leads].map(readResponse);
+    const wakeReads = [dashboard, meetings].map(readResponse);
     if (event === "visibilitychange") await returnToTab(page);
     else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await Promise.all((await Promise.all(wakeReads)).map((response) => response.finished()));
   }
 
   await page.clock.runFor(1000);
-  const onlineReads = [dashboard, meetings, leads].map(readResponse);
+  const onlineReads = [dashboard, meetings].map(readResponse);
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     window.dispatchEvent(new Event("offline"));
@@ -806,9 +779,11 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   });
   const pane = page.locator(".home-focus-host");
   const facts = pane.locator(".v2-pane-facts");
-  const value = (label: string) => facts.getByText(label, { exact: true }).locator("+ dd");
+  const metadata = pane.locator(".home-focus-meta");
+  const value = (label: string) =>
+    (label === "Stage" ? metadata : facts).getByText(label, { exact: true }).locator("+ dd");
   await expect(pane.getByRole("heading", { name: firstTitle })).toBeVisible();
-  await expect(facts.locator("dt")).toHaveText(["Why now", "Due", "Stage", "Next step", "Last contact"]);
+  await expect(facts.locator("dt")).toHaveText(["Why now", "Next step", "Last contact"]);
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toContainText(last);
@@ -827,102 +802,6 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
   assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
-});
-
-const dealSnapshot = ["1 Negotiating", "1 Site Selection", "2 Closing Soon"];
-
-test("Deal Board snapshot shows the board's real counts and each count links to Deals", async (t) => {
-  const page = await openBentoHome(t, { width: 1440, height: 900 });
-  const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
-  // Research, Negotiation, Legal and Closing count; Prospects, parked deals and National Accounts do not.
-  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
-  await expect(snapshot.locator(".home-snapshot-count")).toHaveText(dealSnapshot);
-  // The full Deals Needing Attention list is no longer on Home.
-  assert.equal(await page.getByRole("region", { name: "Deals Needing Attention" }).count(), 0);
-  await snapshot.getByRole("link", { name: "1 Negotiating" }).click();
-  await page.waitForURL((url) => url.pathname === "/deals");
-});
-
-test("Lead Board snapshot shows funnel counts and clicking a metric opens Leads", async (t) => {
-  const page = await openBentoHome(t, { width: 1440, height: 900 });
-  const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
-  const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(leadSnapshot);
-  await snapshot.getByRole("link", { name: "7 Hot Leads" }).click();
-  await page.waitForURL((url) => url.pathname === "/leads");
-});
-
-// The live channel's first hello rereads every Home tile.
-async function rereadEveryTile(t: TestContext, prepare: (page: Page) => Promise<unknown>) {
-  const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
-  const page = await openBentoHome(t, {
-    width: 1440,
-    height: 900,
-    prepare: async (page) => {
-      await prepare(page);
-      await page.routeWebSocket((url) => url.pathname === "/api/engine/live", connect);
-    },
-  });
-  return { page, reread: async () => (await connected).send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 })) };
-}
-
-test("A failed Lead Board refresh keeps the counts it had and says they may be out of date", async (t) => {
-  let reads = 0;
-  const { page, reread } = await rereadEveryTile(t, (page) =>
-    page.route("**/api/engine/leads/counts", (route) =>
-      ++reads === 1
-        ? route.fulfill({ json: leadCounts })
-        : route.fulfill({ status: 503, json: { error: "temporary_failure" } }),
-    ),
-  );
-  const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
-  const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(leadSnapshot);
-  await reread();
-  await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
-  await expect(counts).toHaveText(leadSnapshot);
-});
-
-test("A failed Deal Board refresh keeps its counts and says they may be out of date", async (t) => {
-  let reads = 0;
-  const { page, reread } = await rereadEveryTile(t, (page) =>
-    page.route("**/mcp", (route) =>
-      route.request().postDataJSON().params?.name === "deal-room-board" && ++reads > 1
-        ? route.fulfill({ status: 503, json: { error: "temporary_failure" } })
-        : route.fallback(),
-    ),
-  );
-  const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
-  const counts = snapshot.locator(".home-snapshot-count");
-  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
-  await expect(counts).toHaveText(dealSnapshot);
-  await reread();
-  await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
-  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
-  await expect(counts).toHaveText(dealSnapshot);
-});
-
-test("Lead Board snapshot says counts are unavailable rather than showing wrong numbers", async (t) => {
-  const page = await openBentoHome(t, { width: 1440, height: 900, leadCounts: { schema_version: "lead-counts.v0" } });
-  const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
-  await expect(snapshot.getByRole("status")).toHaveText("Lead counts unavailable.");
-  assert.equal(await snapshot.locator(".home-snapshot-count").count(), 0);
-});
-
-test("Home reports deals unavailable when the board read fails", async (t) => {
-  const page = await openBentoHome(t, {
-    width: 1440,
-    height: 900,
-    prepare: async (page) => {
-      await page.route("**/mcp", (route) =>
-        route.request().postDataJSON().params?.name === "deal-room-board"
-          ? route.fulfill({ status: 500, json: { error: "temporary_failure" } })
-          : route.fallback(),
-      );
-    },
-  });
-  const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
-  await expect(snapshot.getByRole("status")).toHaveText("Deals unavailable.");
 });
 
 test("Today’s Schedule retains answered ended meetings after Outlook drops them", async (t) => {

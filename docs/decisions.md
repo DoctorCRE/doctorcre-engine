@@ -108,7 +108,7 @@
 
 **Keep both Desk work areas when Doc docks.** The workbench gives up its outer space first. At narrow desktop widths the queue has a 300 px floor and the card reflows.
 
-**Keep the Home boards outside the desktop scroll panes.** Deal Board and Lead Board share the strip below the Day Ribbon. Today's outreach appears in All and has its own Leads filter. Read Territory Radar on its dedicated page. [#3282](https://github.com/DoctorCRE/doctorcre-engine/issues/3282)
+**Give the Home work areas the space below the Day Ribbon.** Schedule fills the ribbon through Calendar, with space for a Doc watch when it needs attention. The queue and workbench sit directly below. All includes outreach drafts in Today, and Leads shows only outreach drafts. Read Territory Radar on its dedicated page. [#3293](https://github.com/DoctorCRE/doctorcre-engine/issues/3293)
 
 ## Sign-in, live and Doc
 

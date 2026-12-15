@@ -36,7 +36,7 @@ for (const [width, height] of [
     test(`Home opens tomorrow's connected meeting prep at ${width} × ${height} in ${theme}`, async (t) => {
       const errors: string[] = [];
       const questions: { question?: string }[] = [];
-      const page = await openHome(t, width, height, [], [], home, undefined, {
+      const page = await openHome(t, width, height, [], [], home, {
         theme,
         now: "2026-11-26T00:30:00Z",
         timezone: "America/Los_Angeles",

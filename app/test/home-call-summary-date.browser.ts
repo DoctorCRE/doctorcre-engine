@@ -57,7 +57,7 @@ const dashboard = {
   waiting: empty,
 };
 
-test("an opened call reminder keeps Call summary and the call date from running together", {
+test("an opened call reminder keeps Call summary and the call date on separate lines", {
   timeout: 180_000,
 }, async (t) => {
   const server = await startWorkerFixture({
@@ -101,11 +101,12 @@ test("an opened call reminder keeps Call summary and the call date from running 
   await page.getByRole("button", { name: title }).click();
   const pane = page.getByRole("region", { name: `Details for ${title}`, exact: true });
   await pane.waitFor();
-  const link = pane.getByRole("link", { name: "Call summary", exact: true });
+  const heading = pane.getByRole("heading", { name: "Call summary", exact: true });
+  const link = page.getByRole("region", { name: "Selected move" }).getByRole("link", { name: "Open record" });
   const date = pane.locator("time");
   assert.equal(await link.getAttribute("href"), `/calls?session=${callId}`);
   assert.equal(await date.textContent(), dateLabel);
-  const linkBox = (await link.boundingBox()) ?? assert.fail("Call summary is not drawn");
+  const linkBox = (await heading.boundingBox()) ?? assert.fail("Call summary is not drawn");
   const dateBox = (await date.boundingBox()) ?? assert.fail("the call date is not drawn");
   const ownLine = dateBox.y >= linkBox.y + linkBox.height - 1;
   const visibleGap = dateBox.x >= linkBox.x + linkBox.width + 4;

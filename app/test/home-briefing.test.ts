@@ -18,7 +18,7 @@ const hook = registerHooks({
     };
   },
 });
-const { docsRead, stakesInPlay } = await import("../src/ui/home/briefing.ts");
+const { docsRead } = await import("../src/ui/home/briefing.ts");
 const { parseEngineDashboardCard } = await import("../src/ui/home/inbox.tsx");
 const { queueMoves } = await import("../src/ui/home/move-queue.ts");
 test.after(() => hook.deregister());
@@ -120,31 +120,4 @@ test("Doc's read waits for the dashboard and omits the meeting line when its rea
     "1 move. Start with Brightwater Pediatrics: largest fee today.",
   );
   assert.equal(docsRead([], today, now), null);
-});
-
-test("Stakes in play includes work in motion, counts a deal once, and updates after a completed move leaves", () => {
-  const duplicate = card(6, { deal_id: uuid(12), estimated_fee: 54_200 });
-  const nullFee = card(7, { deal_id: uuid(14), estimated_fee: null });
-  const missingFee = card(8, { deal_id: uuid(15) });
-  assert.deepEqual(
-    stakesInPlay(feed([harborview, brightwater, duplicate, noFee, nullFee, missingFee], [cypress], [prep])),
-    {
-      estimatedFee: 135_000,
-      dealCount: 3,
-      overdueCount: 0,
-    },
-  );
-  assert.deepEqual(stakesInPlay(feed([harborview, noFee])), { estimatedFee: 80_800, dealCount: 2, overdueCount: 0 });
-});
-
-test("Stakes in play waits for the dashboard and counts overdue moves separately from today's fees", () => {
-  const late = card(9, { deal_id: uuid(16), due_on: "2026-12-12", days_late: 2, estimated_fee: 42_000 });
-  const later = card(10, { deal_id: uuid(17), due_on: "2026-12-16", estimated_fee: 52_000 });
-  assert.equal(stakesInPlay(undefined), null);
-  assert.deepEqual(stakesInPlay(feed([late, later, harborview], [])), {
-    estimatedFee: 18_400,
-    dealCount: 1,
-    overdueCount: 1,
-  });
-  assert.deepEqual(stakesInPlay([]), { estimatedFee: 0, dealCount: 0, overdueCount: 0 });
 });

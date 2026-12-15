@@ -277,11 +277,11 @@ test("changed route contract source is refused after the build", async (t) => {
 
 test("shared wire code changes browser bytes and must match the source commit", async (t) => {
   const { root, outDir, commit, built } = await committedFixture(t);
-  const path = join(root, "../shared/leads.ts");
+  const path = join(root, "../shared/lead-management-wire.ts");
   const source = await readFile(path, "utf8");
   const fingerprint = await artifactInputFingerprint(root);
-  const originalVersion = "lead-counts.v1";
-  const version = "lead-counts.synthetic";
+  const originalVersion = "lead-daily-outreach.v1";
+  const version = "lead-daily-outreach.synthetic";
   assert.ok(built.archive.includes(originalVersion));
   assert.ok(built.manifest.files.every((file) => !file.path.startsWith("../shared/")));
 
@@ -289,7 +289,7 @@ test("shared wire code changes browser bytes and must match the source commit", 
   assert.notEqual(await artifactInputFingerprint(root), fingerprint);
   const changed = await buildArtifact({ root, outDir, commit });
   assert.ok(changed.archive.includes(version));
-  await assert.rejects(runCli(root, ["verify"]), /source input mismatch: \.\.\/shared\/leads\.ts/);
+  await assert.rejects(runCli(root, ["verify"]), /source input mismatch: \.\.\/shared\/lead-management-wire\.ts/);
 
   await writeFile(path, source);
   await assert.rejects(runCli(root, ["verify"]), /artifact does not match committed source/);
