@@ -503,7 +503,8 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const board = "deal-room-board";
   const dates = "/api/engine/calendar/critical-dates";
   const tiles = [dashboard, meetings, tours, board, dates];
-  const reads: string[] = [];
+  const reads = new Map<Request, string>();
+  const readPaths = () => [...reads.values()].sort();
   let inboxReads = 0;
   let connections = 0;
   const { promise: snapshotTaken, resolve: confirmSnapshot } = Promise.withResolvers<void>();
@@ -538,20 +539,23 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
       );
       page.on("request", (request) => {
         const read = tileRead(request);
-        if (tiles.includes(read)) reads.push(read);
+        if (tiles.includes(read)) reads.set(request, read);
         if (isInboxRead(request)) inboxReads++;
       });
     },
   });
   let socket = await connected;
-  function readResponse(path: string) {
-    return page.waitForResponse((response) => tileRead(response.request()) === path, { timeout: 5000 });
+  async function readResponse(path: string) {
+    const response = await page.waitForResponse((response) => reads.get(response.request()) === path, {
+      timeout: 5000,
+    });
+    await response.finished();
   }
+  reads.clear();
   const rereads = tiles.map(readResponse);
-  reads.length = 0;
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
   await Promise.all(rereads);
-  assert.deepEqual(reads.sort(), [...tiles].sort());
+  assert.deepEqual(readPaths(), [...tiles].sort());
 
   const email = page.getByRole("region", { name: "Your Moves", exact: true });
   await email.getByRole("button", { name: "Send reply on tour times" }).click();
@@ -565,7 +569,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     socket.send(JSON.stringify({ type: "notice", seq, topic, id: id(100), version: seq }));
   }
   holdNextDashboard = true;
-  reads.length = 0;
+  reads.clear();
   sendNotice(1, "reply_draft");
   try {
     await snapshotTaken;
@@ -575,12 +579,12 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     sendNotice(3, "reply_draft");
     sendNotice(4, "critical_date");
     await refreshedDealsAndDates;
-    assert.deepEqual(reads.toSorted(), [dashboard, dates, board].sort());
+    assert.deepEqual(readPaths(), [dashboard, dates, board].sort());
   } finally {
     releaseRead();
   }
   await email.getByRole("button", { name: "Review revised availability" }).waitFor({ timeout: 5000 });
-  assert.deepEqual(reads.toSorted(), [dashboard, dates, board, dashboard].sort());
+  assert.deepEqual(readPaths(), [dashboard, dates, board, dashboard].sort());
   await expect(editor).toHaveValue("Unsaved reply");
   await expect(editor).toBeFocused();
 
@@ -590,11 +594,11 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     [7, "tour_plan", [tours]],
     [8, "lead", [dashboard, board]],
   ] as const) {
-    reads.length = 0;
+    reads.clear();
     const responses = expected.map(readResponse);
     sendNotice(seq, topic);
-    await Promise.all((await Promise.all(responses)).map((response) => response.finished()));
-    assert.deepEqual(reads.sort(), [...expected].sort(), topic);
+    await Promise.all(responses);
+    assert.deepEqual(readPaths(), [...expected].sort(), topic);
   }
   await page.keyboard.press("Escape");
   steps.push(stepCard(102, "Send updated tour plan"));
@@ -604,19 +608,21 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     .getByRole("button", { name: "Send updated tour plan" })
     .waitFor({ timeout: 5000 });
 
-  reads.length = 0;
+  reads.clear();
   await page.clock.runFor(61_000);
-  assert.deepEqual(reads, [], "a quiet minute reads no Home tiles");
+  assert.deepEqual(readPaths(), [], "a quiet minute reads no Home tiles");
 
   for (const event of ["visibilitychange", "focus"]) {
     await page.clock.runFor(1000);
+    reads.clear();
     const wakeReads = [dashboard, meetings].map(readResponse);
     if (event === "visibilitychange") await returnToTab(page);
     else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await Promise.all((await Promise.all(wakeReads)).map((response) => response.finished()));
+    await Promise.all(wakeReads);
   }
 
   await page.clock.runFor(1000);
+  reads.clear();
   const onlineReads = [dashboard, meetings].map(readResponse);
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
@@ -628,6 +634,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   socket = await reconnected;
   assert.equal(new URL(socket.url()).searchParams.get("after"), "test:10");
   await Promise.all(onlineReads);
+  reads.clear();
   const replayReads = [board, dates, tours].map(readResponse);
   sendNotice(11, "deal");
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 11 }));
