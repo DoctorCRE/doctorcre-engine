@@ -8,6 +8,7 @@ import type {
 	DraftRewriteTarget,
 } from "../shared/doc.ts";
 import { Refusal, refuse } from "./answer.ts";
+import { checkDecisionDraft, decisionDraftRefusal } from "./doc-deal-mail.ts";
 import { docEmailRewriteRestriction } from "./doc-email.ts";
 import type { DocChoice } from "./doc-models.ts";
 import { retainedRewrite as retained } from "./doc-preference-learning.ts";
@@ -59,10 +60,16 @@ async function restriction(
 	tx: Tx,
 	target: DraftRewriteTarget,
 	reader: string | undefined,
+	phase: "claim" | "result",
 ) {
 	if (target.kind === "local") return null;
 	if (target.kind === "doc_email")
-		return docEmailRewriteRestriction(tx, target.draft_id, target.version);
+		return docEmailRewriteRestriction(
+			tx,
+			target.draft_id,
+			target.version,
+			phase,
+		);
 	if (target.kind === "daily") {
 		const { owner } = await tx
 			.selectNoFrom(ACTING_USER.as("owner"))
@@ -105,7 +112,15 @@ async function restriction(
 		}))
 	)
 		return changed;
-	return null;
+	const ref = {
+		kind: "reply",
+		id: draft.id,
+		revision: draft.revision,
+	} as const;
+	return decisionDraftRefusal(
+		await checkDecisionDraft(tx, ref, draft.owner_user_id, phase),
+		ref,
+	);
 }
 
 async function readRewrite(
@@ -121,7 +136,12 @@ async function readRewrite(
 		.where(retained)
 		.executeTakeFirst();
 	if (!job) throw new SaveRefusal(missing);
-	const refusal = await restriction(tx, targetSchema.parse(job.target), reader);
+	const refusal = await restriction(
+		tx,
+		targetSchema.parse(job.target),
+		reader,
+		"result",
+	);
 	if (refusal) throw new SaveRefusal(refusal);
 	if (job.state === "answered")
 		return { state: "answered", ...rewriteText.parse(job.result) };
@@ -146,6 +166,7 @@ export const draftRewriteRoutes = new Hono<
 					tx,
 					target,
 					c.env.DATABASE?.connectionString,
+					"claim",
 				);
 				if (refusal) throw new SaveRefusal(refusal);
 				const inserted = await tx
@@ -242,7 +263,12 @@ export async function claimRewrite(
 		.forUpdate()
 		.executeTakeFirst();
 	if (!row) return;
-	const refusal = await restriction(tx, targetSchema.parse(row.target), reader);
+	const refusal = await restriction(
+		tx,
+		targetSchema.parse(row.target),
+		reader,
+		"claim",
+	);
 	const job = tx.updateTable("doc_draft_rewrite").where("id", "=", id);
 	if (refusal) {
 		await job.set(failed).execute();
@@ -294,7 +320,12 @@ export async function finishRewrite(
 		.executeTakeFirst();
 	if (!row) return 404;
 	const job = tx.updateTable("doc_draft_rewrite").where("id", "=", row.id);
-	const refusal = await restriction(tx, targetSchema.parse(row.target), reader);
+	const refusal = await restriction(
+		tx,
+		targetSchema.parse(row.target),
+		reader,
+		"result",
+	);
 	const result = answer.safeParse(outcome).data?.result;
 	if (!refusal) {
 		const done = await job
