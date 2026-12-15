@@ -3,6 +3,13 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect, type Locator } from "@playwright/test";
+import {
+  A1,
+  type ConfirmDebrief,
+  type DebriefResult,
+  type MaterializeDebrief,
+  type UndoDebrief,
+} from "../../shared/doc-debrief.ts";
 import { pausedClock } from "./browser-harness.mjs";
 import {
   answeredTurn,
@@ -1633,4 +1640,291 @@ test("Settings shows the linked Mac's reported folder and refreshes after it is 
   await card.getByRole("button", { name: "Refresh Doc status" }).click();
   await expect(card.getByText(/No synced folder reported/)).toBeVisible();
   await expect(card.getByText(canonical_root)).toHaveCount(0);
+});
+
+const debriefPath = confirmationPath.replace("/confirmation", "/debrief");
+const proposalHash = "a5e5b662017e24e335a7e29371f101acaca8f96649cd12b2d9aeeed30a5185a6";
+
+async function debriefFixture(t: TestContext, width: number, proposal = A1) {
+  const { ref, label } = A1.target;
+  const turn = {
+    ...answeredTurn,
+    context: ref,
+    idempotency_key: savedId,
+    answer: { ...answeredTurn.answer, proposal, sources: [{ ref, label, href: `/deals?deal=${ref.id}` }] },
+  };
+  const confirmations: ConfirmDebrief[] = [];
+  const drafts: MaterializeDebrief[] = [];
+  const reversals: UndoDebrief[] = [];
+  const optIns: (string | null)[] = [];
+  let result: DebriefResult | undefined;
+  let undone = false;
+  let lines: ((typeof A1.lines.brokers)[number] & { line_hash: string; draft_turn_id: string | null })[] = [];
+  const { page, origin } = await docChatFixture(
+    t,
+    async (request) => {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === detailPath || pathname === "/api/engine/doc/turns") optIns.push(searchParams.get("debrief"));
+      if (pathname.startsWith(debriefPath) || pathname === confirmationPath) {
+        assert.equal(request.method, "POST");
+        assert.equal(request.headers.get("x-carr-csrf"), "joe-test");
+      }
+      switch (pathname) {
+        case "/api/engine/doc/link":
+          return Response.json({ status: "ready" });
+        case "/api/engine/doc/conversations":
+          return Response.json({ conversations: [conversation], next_before: null });
+        case `/api/engine/deals/${ref.id}`:
+          return Response.json({
+            deal_id: ref.id,
+            properties: A1.lines.tour?.stops.map(({ property_id }, index) => ({
+              id: property_id,
+              name: index ? "West building" : "East building",
+              address: "Example plaza",
+            })),
+          });
+        case "/api/engine/doc/turns": {
+          const ask = await request.json();
+          assert.deepEqual(ask.context, ref);
+          return Response.json({ conversation_id: id, turn: { ...turn, idempotency_key: ask.idempotency_key } });
+        }
+        case detailPath:
+          return Response.json({
+            conversation,
+            turns: [
+              {
+                ...turn,
+                ...(result && { confirmation: result, lines }),
+                ...(undone && {
+                  answer: { ...turn.answer, proposal: null },
+                  confirmation: { ...result, undone, draft_line_ids: [] },
+                  lines: [],
+                }),
+              },
+            ],
+          });
+        case confirmationPath: {
+          const command: ConfirmDebrief = await request.json();
+          confirmations.push(command);
+          if (confirmations.length === 1)
+            return Response.json({ error: "invalid_field_value", fields: ["lines"] }, { status: 400 });
+          const { note, ask, brokers } = command.edits.lines;
+          result ??= {
+            kind: "debrief",
+            confirmation_id: command.idempotency_key,
+            deal_id: ref.id,
+            note_id: note ? savedId : null,
+            note_change_id: note ? "901" : null,
+            link_change_id: note ? "902" : null,
+            ask_id: ask ? id : null,
+            recipient_id: ask?.recipient_id ?? null,
+            tour_id: savedId,
+            tour_revision: 7,
+            draft_line_ids: brokers.map(({ line_id }) => line_id),
+          };
+          lines = brokers.map((broker) => ({
+            ...broker,
+            line_hash: (broker.line_id === "late" ? "d" : "e").repeat(64),
+            draft_turn_id: null,
+          }));
+          return Response.json({ result });
+        }
+        case `${debriefPath}/late/draft`:
+          drafts.push(await request.json());
+          for (const line of lines) if (line.line_id === "late") line.draft_turn_id = editedTurnId;
+          return Response.json({
+            result: {
+              kind: "prepared",
+              conversation_id: editedChatId,
+              draft: { kind: "doc_email", turn_id: editedTurnId, version: 1 },
+            },
+          });
+        case `${debriefPath}/undo`:
+          reversals.push(await request.json());
+          if (drafts.length) return Response.json({ error: "version_conflict" }, { status: 409 });
+          undone = true;
+          return Response.json({ result: { kind: "debrief_undo", confirmation_id: result?.confirmation_id, undone } });
+        default:
+          return new Response(null, { status: 404 });
+      }
+    },
+    undefined,
+    { viewport: { width, height: 844 } },
+  );
+  page.setDefaultTimeout(5000);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const drop = (path: string) =>
+    page.route(
+      origin + path,
+      async (route) => {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+  return { page, origin, button, drop, confirmations, drafts, reversals, optIns, receipt: () => result };
+}
+
+for (const width of [390, 1440]) {
+  test(`Doc debrief keeps the whole review through refusal and lost responses at ${width}px`, async (t) => {
+    const { page, origin, button, drop, confirmations, drafts, reversals, optIns, receipt } = await debriefFixture(
+      t,
+      width,
+    );
+    await page.goto(`${origin}/doc-chats?mode=live&deal=${A1.target.ref.id}`);
+    const question = page.getByLabel("Question for Doc");
+    await question.fill("Plan two visits and give Dell a heads-up.");
+    await question.press("Enter");
+    const note = page.getByLabel("Shared deal note");
+    await expect(note).toHaveValue("Two visits planned for Friday.");
+    assert.deepEqual(optIns, ["1"]);
+    await page.reload();
+    await expect(note).toBeVisible();
+    assert.equal(optIns[1], "1");
+    await note.fill("Two visits this Friday.");
+    const preview = page.getByRole("region", { name: "Review debrief" });
+    await expect(preview).toContainText("Dell will see");
+    await expect(preview).toContainText("Two visits this Friday.");
+    await expect(preview).toContainText("West building");
+    await expect(preview).toContainText("never sends email or publishes tour invitations");
+    assert.ok(await preview.evaluate((element) => element.scrollWidth <= element.clientWidth));
+    const late = page.getByLabel("Message for second@example.test", { exact: true });
+    await late.fill("Please reserve 11:00.");
+    await button("Remove stop 2").click();
+    await expect(preview).not.toContainText("second@example.test");
+    await expect(page.getByLabel("Message for first@example.test", { exact: true })).toHaveValue(
+      "Can we visit at 09:00?",
+    );
+    await button("Restore stop 2").click();
+    await expect(late).toHaveValue("Please reserve 11:00.");
+    await page.getByLabel("Stop 2 time").fill("11:30");
+    await expect(late).toHaveValue("Please reserve 11:00.");
+    await expect(button("Confirm")).toBeDisabled();
+    await expect(preview).toContainText("Review this message");
+    await late.fill("Please reserve 11:30.");
+    await preview.getByText("Wording before the visit changed").click();
+    await expect(preview.getByText("Please reserve 11:00.", { exact: true })).toBeVisible();
+    await button("Confirm").click();
+    await expect(preview.getByRole("alert")).toBeVisible();
+    await expect(late).toHaveValue("Please reserve 11:30.");
+    await expect(note).toHaveValue("Two visits this Friday.");
+    await late.fill("Can we visit at 11:30 on Friday?");
+    await drop(confirmationPath);
+    await button("Confirm").click();
+    await expect(button("Retry save")).toBeVisible();
+    await expect(late).toBeDisabled();
+    await button("Retry save").click();
+    const saved = page.getByRole("region", { name: "Saved together" });
+    await expect(saved).toHaveCount(1);
+    await expect(saved).toContainText("Shared deal note");
+    await expect(saved).toContainText("revision 7");
+    await expect(saved).toContainText("Heads-up for Dell");
+    await expect(saved).toContainText("Can we visit at 11:30 on Friday?");
+    await expect(button("Prepare draft")).toHaveCount(2);
+    const [refused, accepted, replay] = confirmations;
+    assert.ok(refused && accepted);
+    assert.equal(confirmations.length, 3);
+    assert.notEqual(accepted.idempotency_key, refused.idempotency_key);
+    assert.deepEqual(replay, accepted);
+    const expected = structuredClone(A1.lines);
+    assert.ok(expected.tour?.stops[1] && expected.note && expected.brokers[1]);
+    expected.tour.stops[1].time = "11:30";
+    expected.note.summary = "Two visits this Friday.";
+    expected.brokers[1].body = "Can we visit at 11:30 on Friday?";
+    assert.deepEqual(accepted.edits, {
+      kind: "debrief",
+      proposal_hash: proposalHash,
+      sources: A1.sources,
+      lines: expected,
+    });
+    await drop(`${debriefPath}/late/draft`);
+    await button("Prepare draft").last().click();
+    await button("Retry draft").click();
+    await expect(saved.getByRole("link", { name: "Open draft" })).toHaveAttribute(
+      "href",
+      `/doc-chats?chat=${editedChatId}&turn=${editedTurnId}`,
+    );
+    assert.deepEqual(drafts[1], drafts[0]);
+    assert.deepEqual(drafts[0], {
+      confirmation_id: accepted.idempotency_key,
+      idempotency_key: drafts[0]?.idempotency_key,
+      line_hash: "d".repeat(64),
+    });
+    await button("Undo together").click();
+    await expect(saved.getByRole("alert")).toContainText("prepared draft");
+    assert.deepEqual(reversals[0]?.result, receipt());
+    for (const intent of [...confirmations, ...drafts, ...reversals])
+      assert.match(intent.idempotency_key, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    assert.equal(
+      new Set([accepted.idempotency_key, drafts[0]?.idempotency_key, reversals[0]?.idempotency_key]).size,
+      3,
+    );
+    await expect(saved.getByRole("link", { name: "Open draft" })).toBeVisible();
+  });
+
+  test(`Doc debrief removes dependent lines and undoes unchanged work at ${width}px`, async (t) => {
+    const { page, origin, button, confirmations, reversals, drop, receipt } = await debriefFixture(t, width);
+    await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+    await button("Remove note").click();
+    await expect(page.getByText(/Dell will see/)).toHaveCount(0);
+    await button("Remove stop 1").click();
+    await expect(page.getByLabel("Stop 1 time")).toHaveValue("11:00");
+    await expect(page.getByText(/West building/).first()).toBeVisible();
+    await button("Add stop").click();
+    await expect(page.getByLabel("Question for Doc")).toHaveValue(/West building.*11:00.*add a stop/i);
+    await button("Confirm").click();
+    await expect(page.getByRole("region", { name: "Review debrief" }).getByRole("alert")).toBeVisible();
+    await button("Confirm").click();
+    await expect(button("Prepare draft")).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Saved together" })).not.toContainText("first@example.test");
+    assert.deepEqual(confirmations[0], confirmations[1]);
+    const submitted = confirmations[1]?.edits.lines;
+    assert.equal(submitted?.note, null);
+    assert.equal(submitted?.ask, null);
+    assert.deepEqual(submitted?.tour?.stops, A1.lines.tour?.stops.slice(1));
+    assert.deepEqual(submitted?.brokers, A1.lines.brokers.slice(1));
+    await drop(`${debriefPath}/undo`);
+    await button("Undo together").click();
+    await button("Retry undo").click();
+    await expect(page.getByText("Undone", { exact: true })).toBeVisible();
+    assert.deepEqual(reversals[0], reversals[1]);
+    assert.deepEqual(reversals[0]?.result, receipt());
+    assert.equal(reversals[0]?.confirmation_id, receipt()?.confirmation_id);
+    await page.reload();
+    await expect(page.getByText("Undone", { exact: true })).toBeVisible();
+    await expect(page.getByText("second@example.test")).toHaveCount(0);
+    await expect(button("Prepare draft")).toHaveCount(0);
+  });
+}
+
+test("Doc debrief edits one plan, keeps a shared broker and retries after reopening", async (t) => {
+  const proposal = structuredClone(A1);
+  const { tour, brokers } = proposal.lines;
+  assert.ok(tour && brokers[0]);
+  tour.plan = { id: savedId, revision: 5 };
+  proposal.sources.open_plans = [tour.plan];
+  proposal.lines.brokers = [{ ...brokers[0], stop_ids: ["first", "second"] }];
+  const { page, origin, confirmations, button } = await debriefFixture(t, 390, proposal);
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  await expect(page.getByText(/Edit tour plan.*revision 5/)).toBeVisible();
+  await button("Remove stop 2").click();
+  await expect(button("Confirm")).toBeDisabled();
+  await page.getByLabel("Subject for first@example.test").fill("One stop");
+  await page.getByLabel("Tour notes").fill("Meet in the lobby.");
+  await button("Confirm").click();
+  await expect(page.getByRole("region", { name: "Review debrief" }).getByRole("alert")).toBeVisible();
+  const lost = page.waitForRequest((request) => new URL(request.url()).pathname === confirmationPath);
+  await page.route(origin + confirmationPath, (route) => route.abort(), { times: 1 });
+  await button("Confirm").click();
+  const pending = (await lost).postDataJSON();
+  await expect(button("Retry save")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Tour notes")).toHaveValue("Meet in the lobby.");
+  await expect(page.getByLabel("Tour notes")).toBeDisabled();
+  await button("Retry save").click();
+  await expect(button("Prepare draft")).toHaveCount(1);
+  assert.deepEqual(confirmations[1], pending);
+  assert.deepEqual(confirmations[1]?.edits.lines.brokers[0]?.stop_ids, ["first"]);
+  assert.deepEqual(confirmations[1]?.edits.lines.tour?.plan, tour.plan);
 });
