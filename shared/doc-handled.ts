@@ -1,22 +1,45 @@
 type MailLinkEffect = { kind: "mail_link"; change_id: string };
+type VendorFactsEffect = { kind: "vendor_facts"; source_activity_id: string };
+type CallEffect = {
+	kind: "call_effect";
+	source_session_id: string;
+	effect_key: string;
+};
 
-export type HandledMail = {
-	effect: MailLinkEffect;
+export type HandledEffect = MailLinkEffect | VendorFactsEffect | CallEffect;
+export type HandledState = "applied" | "undone" | "changed";
+
+type HandledUpdate = {
 	time: string;
 	subject: string;
-	destination: { deal_id: string; name: string };
-	reason: "conversation" | "compound" | "client" | "studio" | "judgment";
 	source: { activity_id: string; href: string };
-	state: "applied" | "undone" | "changed";
+	state: HandledState;
 };
 
-export type DocHandled = { day: string; count: number; items: HandledMail[] };
-export type UndoHandledMail = {
-	idempotency_key: string;
+export type HandledMail = HandledUpdate & {
 	effect: MailLinkEffect;
+	destination: { deal_id: string; name: string };
+	reason: "conversation" | "compound" | "client" | "studio" | "judgment";
 };
-export type HandledMailReceipt = {
-	effect: MailLinkEffect;
+
+export type HandledVendorFacts = HandledUpdate & {
+	effect: VendorFactsEffect;
+	destinations: { vendor_id: string; name: string }[];
+	reason: "vendor_facts";
+};
+
+export type HandledCall = HandledUpdate & {
+	effect: CallEffect;
+	destination: { deal_id: string; name: string };
+	reason: "log_call" | "phase_move" | "next_step";
+};
+
+export type HandledItem = HandledMail | HandledVendorFacts | HandledCall;
+export type DocHandled = { day: string; count: number; items: HandledItem[] };
+
+export type UndoHandled = { idempotency_key: string; effect: HandledEffect };
+export type HandledReceipt = {
+	effect: HandledEffect;
 	state: "undone";
 	replayed?: true;
 };

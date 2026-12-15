@@ -1,27 +1,45 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
+  HandledEffect,
   DocHandled as HandledFeed,
-  HandledMail,
-  HandledMailReceipt,
-  UndoHandledMail,
+  HandledItem,
+  HandledReceipt,
+  UndoHandled,
 } from "../../../../shared/doc-handled.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import { DisclosureChevron } from "./queue-icons.tsx";
 
 const path = "/api/engine/doc/handled";
 const queryKey = ["home-doc-handled"] as const;
-const reasons: Record<HandledMail["reason"], string> = {
+const reasons: Record<HandledItem["reason"], string> = {
   conversation: "Same thread",
   compound: "Matched deal",
   client: "Client deal",
   studio: "Auto-filed",
   judgment: "Doc judgment",
+  vendor_facts: "Verified vendor facts",
+  log_call: "Logged from the call",
+  next_step: "Saved from the call",
+  phase_move: "Updated from the call",
 };
 const unavailable = "Doc's handled updates are unavailable right now.";
 
 type Period = "today" | "yesterday";
-type UndoAttempt = { state: "uncertain"; request: UndoHandledMail } | { state: "saving" | "changed" | "refused" };
+type UndoAttempt = { state: "uncertain"; request: UndoHandled } | { state: "saving" | "changed" | "refused" };
+const mailErrors = {
+  changed: "This filing changed after Doc handled it. Open the email to review the current filing.",
+  refused: "Could not undo this filing. Open the email to review it.",
+};
+const updateErrors = {
+  changed: "This update changed after Doc handled it. Open the source to review it.",
+  refused: "Could not undo this update. Open the source to review it.",
+};
+
+function undoError(state: UndoAttempt["state"] | undefined, kind: HandledEffect["kind"]) {
+  if (state === "uncertain") return "Could not confirm Undo. Retry to check the same request.";
+  if (state === "refused" || state === "changed") return (kind === "mail_link" ? mailErrors : updateErrors)[state];
+}
 
 async function request(url: string, init: RequestInit): Promise<Response> {
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
@@ -33,7 +51,8 @@ async function request(url: string, init: RequestInit): Promise<Response> {
 }
 
 async function readHandled(signal: AbortSignal, day?: string): Promise<HandledFeed> {
-  const response = await request(day ? `${path}?day=${day}` : path, { signal });
+  const params = new URLSearchParams({ view: "updates", ...(day && { day }) });
+  const response = await request(`${path}?${params}`, { signal });
   if (!response.ok) throw Error(unavailable);
   const result: HandledFeed = await response.json();
   if (!Array.isArray(result?.items) || typeof result.count !== "number" || !/^\d{4}-\d{2}-\d{2}$/.test(result.day))
@@ -41,7 +60,18 @@ async function readHandled(signal: AbortSignal, day?: string): Promise<HandledFe
   return result;
 }
 
-async function saveUndo(input: UndoHandledMail) {
+function effectId(effect: HandledEffect) {
+  switch (effect.kind) {
+    case "mail_link":
+      return `mail:${effect.change_id}`;
+    case "vendor_facts":
+      return `vendor:${effect.source_activity_id}`;
+    case "call_effect":
+      return `call:${effect.source_session_id}:${effect.effect_key}`;
+  }
+}
+
+async function saveUndo(input: UndoHandled) {
   try {
     const response = await request(`${path}/undo`, {
       method: "POST",
@@ -53,12 +83,8 @@ async function saveUndo(input: UndoHandledMail) {
     if (response.status >= 500 || response.status === 408) return "uncertain";
     if (!response.ok) return "refused";
 
-    const receipt: HandledMailReceipt = await response.json();
-    if (
-      receipt?.state === "undone" &&
-      receipt.effect?.kind === input.effect.kind &&
-      receipt.effect.change_id === input.effect.change_id
-    )
+    const receipt: HandledReceipt = await response.json();
+    if (receipt?.state === "undone" && receipt.effect && effectId(receipt.effect) === effectId(input.effect))
       return "undone";
   } catch {
     return "uncertain";
@@ -94,32 +120,35 @@ function HandledRow({
   readOnly,
   undo,
 }: {
-  item: HandledMail;
+  item: HandledItem;
   attempt?: UndoAttempt | undefined;
   readOnly: boolean;
   undo: (control: HTMLButtonElement) => void;
 }) {
+  const subjectId = useId();
   const phase = attempt?.state;
+  const call = item.effect.kind === "call_effect";
   const badge = item.state === "undone" ? "Undone" : item.state === "changed" || phase === "changed" ? "Changed" : null;
-  const error =
-    phase === "changed"
-      ? "This filing changed after Doc handled it. Open the email to review the current filing."
-      : phase === "uncertain"
-        ? "Could not confirm Undo. Retry to check the same request."
-        : phase === "refused"
-          ? "Could not undo this filing. Open the email to review it."
-          : null;
+  const error = undoError(phase, item.effect.kind);
   return (
     <li className="home-handled-row">
-      <strong>{item.subject}</strong>
+      <strong id={subjectId}>{item.subject}</strong>
       <div>
-        <a href={`/deals?deal=${encodeURIComponent(item.destination.deal_id)}`}>{item.destination.name}</a>
+        {"destinations" in item ? (
+          item.destinations.map((vendor) => (
+            <div key={vendor.vendor_id}>
+              <a href={`/vendors?record=${encodeURIComponent(vendor.vendor_id)}`}>{vendor.name}</a>
+            </div>
+          ))
+        ) : (
+          <a href={`/deals?deal=${encodeURIComponent(item.destination.deal_id)}`}>{item.destination.name}</a>
+        )}
       </div>
       <div className="home-handled-meta">
         {reasons[item.reason]} · <time dateTime={item.time}>{formatClock(new Date(item.time))} CT</time>
       </div>
       <div className="home-handled-actions">
-        <a href={item.source.href}>Open email</a>
+        <a href={item.source.href}>{call ? "Open call" : "Open email"}</a>
         {badge && <span className="home-handled-badge">{badge}</span>}
         {!badge && (
           <button
@@ -127,6 +156,7 @@ function HandledRow({
             className="v2-btn v2-btn--quiet"
             disabled={readOnly}
             aria-disabled={phase === "saving" || undefined}
+            aria-describedby={item.reason === "log_call" ? subjectId : undefined}
             onClick={(event) => undo(event.currentTarget)}
           >
             {phase === "saving" ? "Undoing…" : phase === "uncertain" ? "Retry Undo" : "Undo"}
@@ -149,7 +179,7 @@ function HandledList({
   period: Period;
   readOnly: boolean;
   attempts: ReadonlyMap<string, UndoAttempt>;
-  undo: (effect: HandledMail["effect"], control: HTMLButtonElement) => Promise<void>;
+  undo: (effect: HandledEffect, control: HTMLButtonElement) => Promise<void>;
 }) {
   if (feed.isPending) return <p role="status">Loading handled updates…</p>;
   if (!feed.data?.items.length) return feed.isSuccess ? <p role="status">No handled updates {period}.</p> : null;
@@ -159,9 +189,9 @@ function HandledList({
       <ul aria-label="Handled updates">
         {feed.data.items.map((item) => (
           <HandledRow
-            key={item.effect.change_id}
+            key={effectId(item.effect)}
             item={item}
-            attempt={attempts.get(item.effect.change_id)}
+            attempt={attempts.get(effectId(item.effect))}
             readOnly={readOnly || feed.isError}
             undo={(control) => void undo(item.effect, control)}
           />
@@ -187,7 +217,7 @@ export function DocHandled({
   const cache = useQueryClient();
   const [period, setPeriod] = useState<Period | null>(null);
   const [attempts, setAttempts] = useState<ReadonlyMap<string, UndoAttempt>>(() => new Map());
-  const [filingUnavailable, setFilingUnavailable] = useState(false);
+  const [missingUpdate, setMissingUpdate] = useState<"filing" | "update" | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -211,7 +241,7 @@ export function DocHandled({
 
   function close() {
     setPeriod(null);
-    setFilingUnavailable(false);
+    setMissingUpdate(null);
     trigger.current?.focus();
   }
 
@@ -224,8 +254,8 @@ export function DocHandled({
     });
   }
 
-  async function undo(effect: HandledMail["effect"], control: HTMLButtonElement) {
-    const id = effect.change_id;
+  async function undo(effect: HandledEffect, control: HTMLButtonElement) {
+    const id = effectId(effect);
     const prior = attempts.get(id);
     if (readOnly || prior?.state === "saving" || prior?.state === "changed") return;
     const input = prior?.state === "uncertain" ? prior.request : { idempotency_key: crypto.randomUUID(), effect };
@@ -243,7 +273,7 @@ export function DocHandled({
     }
     if (state === "unavailable") {
       cache.setQueriesData<HandledFeed>({ queryKey }, (feed) => {
-        const missing = feed?.items.find((item) => item.effect.change_id === id);
+        const missing = feed?.items.find((item) => effectId(item.effect) === id);
         if (!feed || !missing) return undefined;
         return {
           ...feed,
@@ -251,7 +281,7 @@ export function DocHandled({
           items: feed.items.filter((item) => item !== missing),
         };
       });
-      setFilingUnavailable(true);
+      setMissingUpdate(effect.kind === "mail_link" ? "filing" : "update");
     }
     await Promise.all([cache.invalidateQueries({ queryKey }), refreshHome()]);
     remember(id);
@@ -280,7 +310,7 @@ export function DocHandled({
           </button>
         ))}
       </fieldset>
-      {filingUnavailable && <p role="alert">This filing is no longer available.</p>}
+      {missingUpdate && <p role="alert">This {missingUpdate} is no longer available.</p>}
       {active.isError && <Unavailable reload={() => void active.refetch()} />}
       <HandledList feed={active} period={period} readOnly={readOnly} attempts={attempts} undo={undo} />
     </>

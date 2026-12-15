@@ -307,7 +307,7 @@ function collapseRepeats(items: ActivityItem[], digests: unknown): ActivityItem[
 
 export function activityItems(
   detail: unknown,
-  options: { planTours?: boolean; now?: Date; fold?: EmailFold; ports: ActivityPorts },
+  options: Pick<ActivityOptions, "planTours" | "now" | "fold" | "open" | "ports">,
 ): ActivityItem[] {
   const source: ActivityDetail = record<NextDealTimeline>(detail) ?? {};
   const now = options.now ?? new Date();
@@ -428,6 +428,7 @@ export function activityItems(
       call &&
       id &&
       (activity.note_id || noteIds.has(id) || notes.some((note) => note.activity_id === id || note.call_id === id));
+    const focusedCall = kind === "call" && id && (options.open === `notes:${id}` || options.open === `calls:${id}`);
     push(
       items,
       {
@@ -438,7 +439,7 @@ export function activityItems(
         title: email
           ? emailActivity({ summary: cleaned, contacts, properties })
           : call
-            ? cleaned.split("\n")[0] || (linked ? (kind === "call" ? "Call" : "Meeting") : "")
+            ? cleaned.split("\n")[0] || (linked || focusedCall ? (kind === "call" ? "Call" : "Meeting") : "")
             : cleaned,
         ...activityOf(id),
         ...(email && { text: cleaned, displayWho: activitySender(mailSender, contacts) }),
@@ -583,8 +584,11 @@ function callNotes(items: ActivityItem[]) {
       targets.set(callNoteOpener(item.key), linked.key);
       return [item];
     }
-    if (!item.callText) return [item];
     const key = `notes:${item.key.slice("calls:".length)}`;
+    if (!item.callText) {
+      targets.set(key, item.key);
+      return [item];
+    }
     targets.set(callNoteOpener(item.key), key);
     return [item, { ...item, key, filter: "notes", text: item.callText }];
   });

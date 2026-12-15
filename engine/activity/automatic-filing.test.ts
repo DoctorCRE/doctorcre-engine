@@ -1172,6 +1172,109 @@ test("judgment can file to a vendor the sender worked for on the sent date", asy
 	);
 });
 
+test("handled vendor facts undo together and keep the intake association and receipt", async () => {
+	for (const [intakeLink, edited] of [
+		[true, false],
+		[false, false],
+		[true, true],
+	]) {
+		const message = mail(
+			`fact-undo-${intakeLink}-${edited}`,
+			"Example vendor facts",
+			[{ party_id: vendor }],
+		);
+		message.email.sender = "vendor-contact@example.test";
+		const activity = await captureForJudgment(message);
+		assert.equal(await captureForJudgment(message, secondMailbox), activity);
+		if (!intakeLink)
+			await db.query(`begin; set local engine.job = 'mail_capture';
+				delete from activity_about where activity_id = '${activity}' and party_id = '${vendor}'; commit`);
+		const facts = [
+			fact("vendor", vendor, "Send the floor plan"),
+			fact("vendor", vendor, "Include the suite dimensions"),
+		];
+		assert.equal(
+			await (await claimFiling(partnerA, activity)).answer(facts),
+			204,
+		);
+		const {
+			rows: [receipt],
+		} = await db.query<{ notes: string[] }>(
+			`select array(select f->>'activity_id' from jsonb_array_elements(answer->'facts') f) as notes
+			 from save_receipt where verb = 'file-email-facts' and answer->>'source_activity_id' = $1`,
+			[activity],
+		);
+		assert.equal(receipt?.notes.length, 2);
+		const vendorLink = () =>
+			db.query(
+				"select from activity_about where activity_id = $1 and party_id = $2",
+				[activity, vendor],
+			);
+		assert.equal((await vendorLink()).rowCount, 1);
+		const effect = { kind: "vendor_facts", source_activity_id: activity };
+		const lookup = async (caller = partner) => {
+			const [status, feed] = await save(
+				caller,
+				"doc/handled?view=updates",
+				{},
+				"GET",
+			);
+			assert.equal(status, 200);
+			assert.ok(Array.isArray(feed.items));
+			return feed.items.filter(
+				(item) =>
+					isArguments(item) &&
+					isArguments(item.effect) &&
+					item.effect.source_activity_id === activity,
+			);
+		};
+		const undo = (caller = partner) =>
+			save(caller, "doc/handled/undo", {
+				idempotency_key: randomUUID(),
+				effect,
+			});
+		assert.equal((await lookup()).length, 1);
+		const [, legacy] = await save(partner, "doc/handled", {}, "GET");
+		assert.ok(Array.isArray(legacy.items));
+		assert.ok(
+			legacy.items.every(
+				(item) =>
+					isArguments(item) &&
+					isArguments(item.effect) &&
+					item.effect.kind === "mail_link",
+			),
+		);
+		assert.deepEqual(await lookup({ user: "partner_b" }), []);
+		assert.equal((await undo({ user: "partner_b" }))[0], 404);
+		if (edited) {
+			await db.query(`begin; set local engine.user_id = '${partnerB}';
+				update activity set summary = 'Corrected dimensions' where id = '${receipt.notes[1]}'; commit`);
+		}
+		assert.equal((await undo())[0], edited ? 409 : 200);
+		assert.partialDeepStrictEqual(await lookup(), [
+			{ effect, state: edited ? "changed" : "undone" },
+		]);
+		assert.equal(
+			(
+				await db.query("select from activity where id = any($1::uuid[])", [
+					receipt.notes,
+				])
+			).rowCount,
+			edited ? 2 : 0,
+		);
+		assert.equal((await vendorLink()).rowCount, intakeLink ? 1 : 0);
+		assert.equal(
+			(
+				await db.query(
+					"select from save_receipt where verb = 'file-email-facts' and answer->>'source_activity_id' = $1",
+					[activity],
+				)
+			).rowCount,
+			1,
+		);
+	}
+});
+
 test("a completed judgment's vendor destination follows a vendor merge", async () => {
 	const message = mail("merge-judgment", "Merge filing vendor");
 	message.email.sender = "vendor-contact@example.test";

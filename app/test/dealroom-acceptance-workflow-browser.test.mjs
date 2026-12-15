@@ -854,7 +854,7 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
     occurred_at: '2025-01-03T10:00:00.000001Z', recorded_at: '2025-01-03T10:00:00.000003Z' });
   const detail = { ...row, thread, events, imported_deal_history, email_follow_ups: [], correspondence: [],
     phase_started_on: { legal: '2026-11-17' },
-    activities: [{ id: 'empty-call', kind: 'call', summary: ' ', occurred_at: beforeDocument }],
+    activities: [{ id: crypto.randomUUID(), kind: 'call', summary: ' ', occurred_at: beforeDocument }],
     documents: [{ id: 'file', name: 'Example plan.pdf', actor: 'mail_capture', prepared_at: '2026-11-16T14:00:00Z' }],
     next_actions: [
       { id: 'step', owner: 'dell', actor: 'joe', description: 'Check the floor plan', status: 'open', updated_at: '2026-11-17T18:00:00Z' },
@@ -909,12 +909,14 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   await page.getByRole('button', { name: 'All activity' }).click();
   await timeline.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
   const chips = timeline.getByRole('group', { name: 'Activity filter' });
+  const rows = timeline.locator('.activity-row:not([hidden])');
+  await chips.getByRole('button', { name: 'Calls and meetings', exact: true }).click();
+  assert.equal(await rows.count(), 0);
   await chips.getByRole('button', { name: 'Changes', exact: true }).click();
   assert.equal(await timeline.getByLabel('Filter by kind').count(), 0);
   assert.equal(await timeline.getByText('Phase timeline', { exact: true }).count(), 0);
   assert.equal(await oldHistory.count(), 0);
   assert.equal(await timeline.getByText('Dated events', { exact: true }).count(), 0);
-  const rows = timeline.locator('.activity-row:not([hidden])');
   const line = async row => (await row.innerText()).replace(/\s+/g, ' ');
   const titles = () => timeline.locator('.activity-title').allTextContents();
   assert.equal(await rows.count(), 18);

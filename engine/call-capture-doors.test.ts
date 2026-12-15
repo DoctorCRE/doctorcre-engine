@@ -30,6 +30,7 @@ const job = { job: "call_capture", for_user: "partner_a" };
 
 before(async () => {
 	await setup();
+	await db.query(await readSchema("add-call-capture-sessions.sql"));
 	await db.query(await readSchema("add-call-review-step-merge.sql"));
 	await db.query(await readSchema("add-private-call-log.sql"));
 	await db.query(await readSchema("add-private-call-log.sql"));
@@ -708,4 +709,218 @@ test("a waiting replacement cancels the step committed ahead of it", {
 		await db.query("rollback");
 		await pending;
 	}
+});
+
+test("handled calls keep the report and refuse Undo after a concurrent step replacement", {
+	timeout: 10000,
+}, async (t) => {
+	const source = randomUUID();
+	const claim = randomUUID();
+	const target = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values ('${target}', 'Example call target', '${ALEX}'); commit`);
+	const transfer_hash = "1".repeat(64);
+	const capture = async (suffix: string, body: object) => {
+		const reply = await request(job, `call-captures/${source}${suffix}`, {
+			method: "POST",
+			headers: { "Capture-Claim": claim },
+			body: JSON.stringify(body),
+		});
+		return [reply.status, await reply.json()] as const;
+	};
+	assert.equal(
+		(
+			await capture("", {
+				started_at: "2026-01-07T16:00:00Z",
+				deal_ids: [target],
+			})
+		)[0],
+		201,
+	);
+	const candidates = ["note", "edited", "step"].map((effect_key) => ({
+		effect_key,
+		kind: effect_key === "step" ? "next_step" : "log_call",
+		deal_id: target,
+		automatic: true,
+		evidence: "Reviewed the office plan.",
+		what: `Example call note ${effect_key}`,
+	}));
+	const upload = { transfer_hash, candidates, consent: "all_participants" };
+	assert.equal(
+		(await capture("/candidates", { ...upload, consent: "not_obtained" }))[0],
+		422,
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from call_capture_effect where source_session_id = $1",
+				[source],
+			)
+		).rowCount,
+		0,
+	);
+	assert.equal((await capture("/candidates", upload))[0], 201);
+	assert.equal((await capture("/candidates", upload))[0], 200);
+	const report = {
+		transfer_hash,
+		deal_ids: [target],
+		summary: "Original call report",
+		consent: "all_participants",
+	};
+	assert.equal(
+		(await capture("/report", { ...report, consent: "not_obtained" }))[0],
+		422,
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from call_capture_effect where source_session_id = $1 and applied is not null",
+				[source],
+			)
+		).rowCount,
+		0,
+	);
+	const [status, filed] = await capture("/report", report);
+	assert.equal(status, 201);
+	assert.deepEqual(await capture("/report", report), [200, filed]);
+	const applied = z
+		.object({
+			activity_id: z.uuid(),
+			effects: z.array(
+				z.object({
+					effect_key: z.string(),
+					applied: z.discriminatedUnion("kind", [
+						z.object({ kind: z.literal("log_call"), activity_id: z.uuid() }),
+						z.object({ kind: z.literal("next_step"), next_step_id: z.uuid() }),
+					]),
+				}),
+			),
+		})
+		.parse(filed);
+	assert.equal(applied.effects.length, 3);
+	const user = { user: "partner_a" };
+	const other = { user: "partner_b" };
+	const [, review] = await save(user, `call-captures/${source}`, {}, "GET");
+	assert.ok(Array.isArray(review.effects));
+	assert.equal(review.effects.length, 3);
+	const getItems = async (caller = user, day = "") => {
+		const [loaded, feed] = await save(
+			caller,
+			`doc/handled?view=updates${day}`,
+			{},
+			"GET",
+		);
+		assert.equal(loaded, 200);
+		return z
+			.array(
+				z.object({
+					effect: z.object({
+						kind: z.string(),
+						source_session_id: z.string().optional(),
+						effect_key: z.string().optional(),
+					}),
+					subject: z.string(),
+					state: z.string(),
+				}),
+			)
+			.parse(feed.items)
+			.filter((item) => item.effect.source_session_id === source);
+	};
+	const undo = (
+		effect_key: string,
+		caller = user,
+		idempotency_key = randomUUID(),
+	) =>
+		save(caller, "doc/handled/undo", {
+			idempotency_key,
+			effect: { kind: "call_effect", source_session_id: source, effect_key },
+		});
+	assert.deepEqual(
+		(await getItems()).map(({ effect, subject }) => [
+			effect.effect_key,
+			subject,
+		]),
+		[
+			["edited", "Example call note edited"],
+			["note", "Example call note note"],
+			["step", "Call follow-up"],
+		],
+	);
+	assert.deepEqual(await getItems(other), []);
+	assert.deepEqual(await getItems(user, "&day=2026-01-07"), []);
+	assert.equal((await undo("note", other))[0], 404);
+	const edited = applied.effects.find((item) => item.effect_key === "edited");
+	assert.ok(edited?.applied.kind === "log_call");
+	await db.query(`begin; set local engine.user_id = '${BLAIR}';
+		update activity set summary = 'Partner correction' where id = '${edited.applied.activity_id}'; commit`);
+	assert.equal((await undo("edited"))[0], 409);
+	const key = randomUUID();
+	const result = await undo("note", user, key);
+	assert.equal(result[0], 200);
+	assert.deepEqual(await undo("note", user, key), [
+		200,
+		{ ...result[1], replayed: true },
+	]);
+	const step = applied.effects.find((item) => item.effect_key === "step");
+	assert.ok(step?.applied.kind === "next_step");
+	const newer = randomUUID();
+	await db.query(`begin; set local engine.user_id = '${ALEX}';
+		select from deal where id = '${target}' for no key update;
+		update next_step set resolution = 'cancelled', resolved_at = now(), resolution_reason = 'New plan'
+			where id = '${step.applied.next_step_id}';
+		insert into next_step (id, deal_id, owner_party_id, what)
+			values ('${newer}', '${target}', '${ALEX}', 'Newer follow-up');`);
+	let settled = false;
+	const pending = undo("step").finally(() => {
+		settled = true;
+	});
+	try {
+		let waiting = false;
+		while (!waiting && !settled) {
+			t.signal.throwIfAborted();
+			waiting = (
+				await db.query(`select exists (
+				select from pg_locks where not granted
+				and pg_backend_pid() = any(pg_blocking_pids(pid))
+			) as waiting`)
+			).rows[0].waiting;
+		}
+		await db.query("commit");
+		assert.ok(waiting);
+		assert.equal((await pending)[0], 409);
+	} finally {
+		await db.query("rollback");
+		await pending;
+	}
+	assert.deepEqual(
+		(await db.query("select status from next_step where id = $1", [newer]))
+			.rows,
+		[{ status: "open" }],
+	);
+	assert.deepEqual(
+		(await getItems())
+			.map(({ effect, subject, state }) => [effect.effect_key, subject, state])
+			.sort(),
+		[
+			["edited", "Example call note edited", "changed"],
+			["note", "Example call note note", "undone"],
+			["step", "Call follow-up", "changed"],
+		],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select summary from activity where id = any($1::uuid[]) order by summary",
+				[
+					[
+						applied.activity_id,
+						...applied.effects.flatMap(({ applied }) =>
+							applied.kind === "log_call" ? [applied.activity_id] : [],
+						),
+					],
+				],
+			)
+		).rows,
+		[{ summary: "Original call report" }, { summary: "Partner correction" }],
+	);
 });
