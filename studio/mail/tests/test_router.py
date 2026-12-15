@@ -1,7 +1,10 @@
 import json
 import subprocess
 import unittest
+from contextlib import redirect_stderr
 from datetime import timedelta
+from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -71,6 +74,137 @@ def writes(mail, deals=None, steps=(), proposals=(STEP_ROW, REPLY_ROW), reconcil
 
 def kinds(rows):
     return [body.get("kind") or path.rsplit("/", 1)[1] for path, body in rows]
+
+
+class ClassifierUsageTests(unittest.TestCase):
+    def observations(self, stderr):
+        rows = [json.loads(line) for line in stderr.getvalue().splitlines()]
+        ids = [row.pop("correlation_id") for row in rows]
+        self.assertEqual(len(ids), len(set(ids)))
+        for ident in ids:
+            self.assertRegex(ident, r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+        for row in rows:
+            self.assertGreaterEqual(row.pop("elapsed_ms"), 0)
+        return rows
+
+    def expected(self, branch="ordinary", outcome="ok", model="haiku", **counts):
+        return {"event": "doc_usage", "job": "mail_routing", "mode": "cli", "branch": branch,
+                "provider": "claude", "model": model, "outcome": outcome, "input_tokens": None,
+                "cache_read_input_tokens": None, "cache_creation_input_tokens": None,
+                "cache_creation_5m_input_tokens": None, "cache_creation_1h_input_tokens": None,
+                "output_tokens": None, "reasoning_tokens": None, **counts}
+
+    def test_logs_disjoint_counts_once_and_preserves_zero_and_unknown(self):
+        usage = {"input_tokens": 11, "cache_read_input_tokens": 23, "cache_creation_input_tokens": 7,
+                 "cache_creation": {"ephemeral_5m_input_tokens": 7, "ephemeral_1h_input_tokens": 0},
+                 "output_tokens": 53, "output_tokens_details": {"thinking_tokens": 19},
+                 "unexpected": "private-provider-value"}
+        zeros = dict.fromkeys(("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
+                              "output_tokens"), 0)
+        cases = [({"usage": usage}, self.expected(input_tokens=11, cache_read_input_tokens=23,
+                  cache_creation_input_tokens=7, cache_creation_5m_input_tokens=7, cache_creation_1h_input_tokens=0,
+                  output_tokens=53, reasoning_tokens=19)),
+                 ({}, self.expected()),
+                 ({"usage": None}, self.expected()),
+                 ({"usage": {"input_tokens": True, "output_tokens": "private-token-value"}}, self.expected()),
+                 ({"usage": {**zeros, "output_tokens_details": {"thinking_tokens": 0}}},
+                  self.expected(branch="resolved_filing", **zeros, reasoning_tokens=0))]
+        with patch("studio.mail.router.subprocess.run") as call, redirect_stderr(StringIO()) as stderr:
+            for envelope, expected in cases:
+                mail = email(subject="Private subject marker", body="Private message marker")
+                if expected["branch"] == "resolved_filing":
+                    mail["link_change_id"] = "private-filing-id"
+                output = {"response": HUMAN, "proposals": [], "offers": []}
+                call.return_value = SimpleNamespace(stdout=json.dumps({
+                    "structured_output": output, "session_id": "private-session-id", **envelope,
+                }))
+                classify("/private/cli", "haiku", mail, [{"deal_id": DEAL}], [], TODAY)
+        self.assertEqual(call.call_count, len(cases))
+        self.assertEqual(self.observations(stderr), [expected for _, expected in cases])
+        for private in (DRAFT, DEAL, SENDER, "Private subject marker", "Private message marker", "/private/cli",
+                        "private-provider-value", "private-token-value", "private-session-id", "private-filing-id"):
+            self.assertNotIn(private, stderr.getvalue())
+
+    def test_malformed_output_leaves_no_writes_and_logs_available_usage_once(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        for branch in ("ordinary", "resolved_filing"):
+            with self.subTest(branch=branch):
+                mail = {**email(deal=DEAL), "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+                page = {"emails": [mail], "open_deals": list(owned().values())}
+                raw = "private-broken-json"
+                expected = self.expected(outcome="invalid_response", model=None)
+                if branch == "resolved_filing":
+                    page["reviewed"] = [{**mail, "link_change_id": "private-filing-id"}]
+                    raw = json.dumps({"structured_output": {"offers": "private-offer"}, "usage": {"input_tokens": 4}})
+                    expected = self.expected(branch=branch, outcome="invalid_response", model=None, input_tokens=4)
+                door = Engine(**{queue: page})
+                state = {}
+                with patch("studio.mail.router.subprocess.run", return_value=SimpleNamespace(stdout=raw)) as call, \
+                        redirect_stderr(StringIO()) as stderr:
+                    self.assertFalse(route(CONFIG, state, lambda: None, door,
+                                           lambda *args: classify("/private/cli", "private@outside.test", *args), NOW))
+                call.assert_called_once()
+                self.assertEqual([entry for entry in door.calls if entry[0] == "POST"], [])
+                self.assertEqual(state["studio_pending"], {})
+                self.assertEqual(self.observations(stderr), [expected])
+                for private in ("private-broken-json", "private-offer", "private@outside.test", "private-filing-id"):
+                    self.assertNotIn(private, stderr.getvalue())
+
+    def test_cli_failures_log_once_without_exposing_errors(self):
+        failed = subprocess.CalledProcessError(1, ["/private/cli"], output=json.dumps({
+            "is_error": True, "error": "private-provider-error", "usage": {"output_tokens": 0},
+        }), stderr="private-stderr")
+        broken = subprocess.CalledProcessError(1, ["/private/cli"], output="private-invalid-json")
+        timed_out = subprocess.TimeoutExpired(["/private/cli"], 180, stderr=b"private-stderr")
+        rejected = SimpleNamespace(stdout=failed.stdout)
+        with patch("studio.mail.router.subprocess.run", side_effect=[failed, broken, timed_out, rejected]) as call, \
+                redirect_stderr(StringIO()) as stderr:
+            for failure in (failed, broken, timed_out):
+                with self.assertRaises(type(failure)) as caught:
+                    classify("/private/cli", "claude-haiku-example", email(), [], [], TODAY)
+                self.assertIs(caught.exception, failure)
+            with self.assertRaises(JobError):
+                classify("/private/cli", "claude-haiku-example", email(), [], [], TODAY)
+        self.assertEqual(call.call_count, 4)
+        self.assertEqual(self.observations(stderr), [
+            self.expected(outcome="request_failed", model="claude-haiku-example", output_tokens=0),
+            self.expected(outcome="request_failed", model="claude-haiku-example"),
+            self.expected(outcome="timeout", model="claude-haiku-example"),
+            self.expected(outcome="request_failed", model="claude-haiku-example", output_tokens=0),
+        ])
+        self.assertNotIn("private", stderr.getvalue())
+
+    def test_request_keeps_each_system_and_schema_pair_frozen_and_truncates_at_12001(self):
+        variants = [(email(), [], TODAY),
+                    (email(to=(ACCOUNT, SENDER), cc=("copied@outside.test",), subject="Other example subject",
+                           body="x" * 12000 + "!"), [{"id": STEP, "what": "Send the survey"}], TODAY + timedelta(days=1))]
+        frozen = {
+            "ordinary": ("a53f76c7f98aa0c4297163d78ea03113ac5effe540eee6087c70647c3a2748aa",
+                         "4b12ebb0a6313f40f40a641e2d0ad9c1ec415b8a15b8426abe31dec5f469f00d"),
+            "resolved_filing": ("1ccb02fa9e5cbbb59dc1e6d5af28a574bcd40231d6c323290af22d100f22d44c",
+                                "9eb7d63342562d33f46d92e88cc0877ba09d67b4b684a9eb02e5c8bf0d4c88b6"),
+        }
+        response = SimpleNamespace(stdout=json.dumps({
+            "structured_output": {"response": HUMAN, "proposals": [], "offers": []},
+        }))
+        for branch, digests in frozen.items():
+            with self.subTest(branch=branch), patch("studio.mail.router.subprocess.run", return_value=response) as call, \
+                    redirect_stderr(StringIO()):
+                for variant, steps, day in variants:
+                    mail = {**variant, "link_change_id": "1"} if branch == "resolved_filing" else variant
+                    classify("example-cli", "haiku", mail, list(owned().values()), steps, day)
+                    args = call.call_args.args[0]
+                    actual = tuple(sha256(args[args.index(flag) + 1].encode()).hexdigest()
+                                   for flag in ("--system-prompt", "--json-schema"))
+                    self.assertEqual(actual, digests)
+                    sent = json.loads(call.call_args.kwargs["input"])
+                    self.assertEqual(sent["today"], day.isoformat())
+                    self.assertEqual(sent["open_steps"], steps)
+                    self.assertEqual(sent["mail"]["subject"], mail["subject"])
+                    self.assertEqual(sent["mail"]["recipients"], mail["recipients"])
+                self.assertEqual(sent["mail"]["body"], "x" * 12000)
+                self.assertEqual(sent["mail"]["authored"], [[0, 12000]])
+                self.assertTrue(sent["mail"]["truncated"])
 
 
 class FiledIntroductionTests(unittest.TestCase):
