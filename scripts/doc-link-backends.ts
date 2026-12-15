@@ -119,6 +119,8 @@ const docTools = [
 	"read_playbook",
 	"read_guidance",
 	"search_territory_radar",
+	"search_lead_reservoir",
+	"read_debrief",
 	"search_knowledge",
 	"read_knowledge_items",
 	"draft_from_template",
@@ -142,6 +144,123 @@ export function readJson(text: string): unknown {
 }
 
 const fields = z.record(z.string(), z.unknown());
+
+function count(value: unknown) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+		? value
+		: null;
+}
+
+function claudeCounts(value?: unknown) {
+	const usage = fields.safeParse(value).data;
+	return {
+		input_tokens: count(usage?.input_tokens),
+		cache_read_input_tokens: count(usage?.cache_read_input_tokens),
+		cache_creation_input_tokens: count(usage?.cache_creation_input_tokens),
+		output_tokens: count(usage?.output_tokens),
+	};
+}
+
+type Counts = ReturnType<typeof claudeCounts>;
+type CliTurn = { model: ModelTask["model"]; usage: Counts };
+
+function combine(left: Counts, right: Counts, sign: 1 | -1) {
+	function calculate(key: keyof Counts) {
+		const a = left[key];
+		const b = right[key];
+		return a === null || b === null ? null : count(a + sign * b);
+	}
+	return {
+		input_tokens: calculate("input_tokens"),
+		cache_read_input_tokens: calculate("cache_read_input_tokens"),
+		cache_creation_input_tokens: calculate("cache_creation_input_tokens"),
+		output_tokens: calculate("output_tokens"),
+	};
+}
+
+function codexCounts(value: unknown): Counts {
+	const usage = fields.safeParse(value).data;
+	const input = count(usage?.input_tokens ?? usage?.inputTokens);
+	const cached = count(usage?.cached_input_tokens ?? usage?.cachedInputTokens);
+	const written = count(
+		usage?.cache_write_input_tokens ?? usage?.cacheWriteInputTokens,
+	);
+	return {
+		input_tokens:
+			input === null || cached === null
+				? null
+				: count(input - cached - (written ?? 0)),
+		cache_read_input_tokens: cached,
+		cache_creation_input_tokens: written,
+		output_tokens: count(usage?.output_tokens ?? usage?.outputTokens),
+	};
+}
+
+function cliJob(task: ModelTask) {
+	if (task.chat) return "chat";
+	const input = fields.safeParse(readJson(task.input)).data;
+	if (input?.job) return "child";
+	if (input?.instruction !== undefined) return "rewrite";
+	return "judgment";
+}
+
+function observedRun(
+	provider: "claude" | "codex",
+	run: (
+		binary: string,
+		timeout: number,
+		task: ModelTask,
+		turn: CliTurn,
+	) => Promise<LinkOutcome>,
+): Backend["run"] {
+	return async (binary, timeout, task) => {
+		const started = performance.now();
+		const turn: CliTurn = { model: task.model, usage: claudeCounts() };
+		let firstProgress: number | null = null;
+		const report = task.onProgress;
+		const progress = (text: string) => {
+			firstProgress ??= Math.round(performance.now() - started);
+			report?.(text);
+		};
+		let result: LinkOutcome | undefined;
+		try {
+			result = await run(
+				binary,
+				timeout,
+				report ? { ...task, onProgress: progress } : task,
+				turn,
+			);
+			return result;
+		} finally {
+			const outcome = task.signal?.aborted
+				? "aborted"
+				: result?.processFailure?.cause === "timeout"
+					? "timeout"
+					: result?.kind === "answered"
+						? "ok"
+						: (result?.kind ?? "failed");
+			console.warn(
+				JSON.stringify({
+					event: "doc_usage",
+					mode: "cli",
+					correlation_id: randomUUID(),
+					job: cliJob(task),
+					provider,
+					model:
+						turn.model &&
+						/^(?:gpt-|claude-|o[1-9])[a-z0-9.-]{1,80}$/.test(turn.model)
+							? turn.model
+							: null,
+					effort: task.effort ?? null,
+					outcome,
+					elapsed_ms: Math.round(performance.now() - started),
+					first_progress_ms: firstProgress,
+					...turn.usage,
+				}),
+			);
+		}
+	};
+}
 
 function readAnswer(text: string) {
 	const trimmed = text.trim();
@@ -561,6 +680,7 @@ function gateClaudeChat(
 function claudeOutcome(
 	result: Awaited<ReturnType<typeof runClaude>>,
 	{ chat, nativeSession: session }: ModelTask,
+	turn: CliTurn,
 ): LinkOutcome {
 	const { ok, stdout, stderr, released, gateRejected, freshId } = result;
 	if (!released)
@@ -580,11 +700,26 @@ function claudeOutcome(
 	let initialized = false;
 	let sessionId: string | undefined;
 	let readinessIssue: string | undefined;
+	const messages = new Map<string, Counts>();
+	let current = "";
 	for (const line of stdout.split("\n")) {
 		const event = fields.safeParse(readJson(line)).data;
 		if (!event) continue;
+		if (event.type === "assistant" || event.type === "stream_event") {
+			const frame =
+				event.type === "assistant" ? event : fields.safeParse(event.event).data;
+			const message = fields.safeParse(frame?.message).data;
+			if (typeof message?.id === "string") current = message.id;
+			if (message?.usage) messages.set(current, claudeCounts(message.usage));
+			if (frame?.type === "message_delta" && frame.usage) {
+				const previous = messages.get(current);
+				const delta = fields.safeParse(frame.usage).data;
+				messages.set(current, claudeCounts({ ...previous, ...delta }));
+			}
+		}
 		if (!initialized && event.type === "system" && event.subtype === "init") {
 			initialized = true;
+			if (typeof event.model === "string") turn.model = event.model;
 			sessionId = nativeSessionId.safeParse(event.session_id).data;
 			if (
 				chat &&
@@ -604,6 +739,11 @@ function claudeOutcome(
 			blocker = { kind: "signed_out" };
 		if (event.type === "result") completed = event;
 	}
+	if (completed?.usage) turn.usage = claudeCounts(completed.usage);
+	else if (messages.size)
+		turn.usage = [...messages.values()].reduce((sum, next) =>
+			combine(sum, next, 1),
+		);
 	if (
 		ok &&
 		completed?.subtype === "success" &&
@@ -1090,7 +1230,11 @@ export function codexReset(message: string, nowMs = Date.now()) {
 	return milliseconds / 1_000;
 }
 
-function codexOutcome(result: CliResult, chat: boolean): LinkOutcome {
+function codexOutcome(
+	result: CliResult,
+	chat: boolean,
+	turn: CliTurn,
+): LinkOutcome {
 	const { ok, stdout, stderr } = result;
 	let started = false;
 	let completed = false;
@@ -1098,6 +1242,13 @@ function codexOutcome(result: CliResult, chat: boolean): LinkOutcome {
 	for (const line of stdout.split("\n")) {
 		const event = fields.safeParse(readJson(line)).data;
 		if (!event) continue;
+		if (
+			event.usage &&
+			(event.type === "turn.completed" ||
+				event.type === "turn.failed" ||
+				event.type === "turn.updated")
+		)
+			turn.usage = codexCounts(event.usage);
 		if (event.type === "thread.started") started = true;
 		if (event.type === "item.completed") {
 			const message = codexMessage.safeParse(event.item).data;
@@ -1197,10 +1348,16 @@ async function resolveCodexTask(task: ModelTask) {
 	return { home, model };
 }
 
-async function runCodex(binary: string, timeout: number, task: ModelTask) {
+async function runCodex(
+	binary: string,
+	timeout: number,
+	task: ModelTask,
+	turn: CliTurn,
+) {
 	if (task.nativeSession)
-		return runCodexChat(binary, timeout, task, task.nativeSession);
+		return runCodexChat(binary, timeout, task, task.nativeSession, turn);
 	const { home, model } = await resolveCodexTask(task);
+	turn.model = model;
 	if (!task.allowTools && task.chat && !home)
 		return { kind: "startup_failed", reason: codexHomeIssue } as const;
 	const env = codexEnvironment(home);
@@ -1238,6 +1395,7 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 			},
 		),
 		Boolean(task.chat),
+		turn,
 	);
 	if (task.beforePrompt && outcome.kind === "startup_failed")
 		return {
@@ -1249,6 +1407,7 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 
 const codexIsolatedChatThread = z.object({
 	thread: z.object({ id: nativeSessionId, ephemeral: z.boolean() }),
+	model: z.unknown().optional(),
 	cwd: z.literal("/"),
 	approvalPolicy: z.literal("never"),
 	modelProvider: z.literal("openai"),
@@ -1260,6 +1419,7 @@ const codexIsolatedChatThread = z.object({
 });
 const codexInteractiveChatThread = z.object({
 	thread: z.object({ id: nativeSessionId, ephemeral: z.boolean() }),
+	model: z.unknown().optional(),
 	cwd: z.string().min(1),
 	approvalPolicy: z.literal("never"),
 	modelProvider: z.literal("openai"),
@@ -1279,9 +1439,11 @@ async function runCodexChat(
 	timeout: number,
 	task: ModelTask,
 	session: NativeSession,
+	observation: CliTurn,
 ): Promise<LinkOutcome> {
 	if (!task.chat || !task.beforePrompt) return { kind: "startup_failed" };
 	const { home, model } = await resolveCodexTask(task);
+	observation.model = model;
 	if (!task.allowTools && !home)
 		return { kind: "startup_failed", reason: codexHomeIssue };
 	const env = codexEnvironment(home);
@@ -1343,6 +1505,7 @@ async function runCodexChat(
 				const stop = () => child.kill("SIGKILL");
 				let threadId: string | undefined;
 				let turnId: string | undefined;
+				let prior: Counts | undefined;
 				let text: string | undefined;
 				let partial = "";
 				let partialItem: unknown;
@@ -1385,6 +1548,8 @@ async function runCodexChat(
 							return finish();
 						}
 						const { id } = opened.thread;
+						if (typeof opened.model === "string")
+							observation.model = opened.model;
 						if (
 							opened.thread.ephemeral !== ephemeral ||
 							(session.mode === "resume" && id !== session.id) ||
@@ -1440,6 +1605,14 @@ async function runCodexChat(
 						return;
 					}
 					if (notice.turnId !== turnId) return;
+					if (event.method === "thread/tokenUsage/updated") {
+						const snapshot = fields.safeParse(notice.tokenUsage).data;
+						if (!snapshot?.total) return;
+						const total = codexCounts(snapshot.total);
+						// Resumed and forked threads include older turns in the cumulative total.
+						if (reuse) prior ??= combine(total, codexCounts(snapshot.last), -1);
+						observation.usage = prior ? combine(total, prior, -1) : total;
+					}
 					if (event.method === "item/completed") {
 						const item = codexChatMessage.safeParse(notice.item).data;
 						if (!item) return;
@@ -1475,11 +1648,13 @@ async function runCodexChat(
 export const backends = {
 	claude: {
 		signIn: signInStatus,
-		run: async (binary, timeout, task) =>
+		run: observedRun("claude", async (binary, timeout, task, turn) =>
 			claudeOutcome(
 				await runClaude(binary, timeout, task.allowTools, task),
 				task,
+				turn,
 			),
+		),
 		personalPlanMessage: ownClaudePlanMessage,
 		settingsMessage: "Check your Claude Code settings, then rerun setup.",
 		policyMessage: "Doc link needs a Mac without managed Claude Code settings.",
@@ -1494,7 +1669,7 @@ export const backends = {
 			if (status === "invalid_home") return { reason: codexHomeIssue };
 			return status;
 		},
-		run: runCodex,
+		run: observedRun("codex", runCodex),
 		models: listCodexModels,
 		personalPlanMessage: "Doc needs your own ChatGPT plan.",
 		settingsMessage:
