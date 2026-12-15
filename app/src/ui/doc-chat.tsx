@@ -7,6 +7,7 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -19,6 +20,7 @@ import {
   type DocConversationDetail,
   type DocConversationList,
   type DocTurn,
+  type DraftText,
 } from "../../../shared/doc.ts";
 import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
@@ -92,6 +94,7 @@ import {
 } from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
 import { DocWatches } from "./doc-watches.tsx";
+import { DraftSteering } from "./draft-steering.tsx";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
 import { sourceExcerptText } from "./home/source-excerpt.ts";
@@ -514,6 +517,7 @@ const emailCopy = z.object({
   // eslint-disable-next-line no-restricted-syntax -- The Engine flag only permits a manual retry of a proven-unsent copy.
   retry_eligible: z.boolean(),
   refusal_reason: z.string().nullish(),
+  review_required_at: z.string().nullish(),
   failure_reason: z.string().nullish(),
 });
 const docEmailDraft = emailValues.extend({
@@ -523,6 +527,7 @@ const docEmailDraft = emailValues.extend({
   target_id: z.guid(),
   version: draftVersion,
   approved: z.boolean(),
+  cc: z.string().nullish(),
   copies: z.array(emailCopy),
 });
 const emailRetryReceipt = emailCopy.pick({ draft_id: true, version: true }).extend({ attempt_id: z.guid() });
@@ -2530,7 +2535,7 @@ type EmailInputs = Record<EmailField, string>;
 type EmailEdits = { version: number; values: Partial<EmailInputs> };
 const emailCommand = z.object({ idempotency_key: z.guid(), version: draftVersion });
 const pendingEmailAction = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("approval"), body: emailCommand.extend(emailValues.shape) }),
+  z.object({ kind: z.literal("approval"), body: emailCommand.extend({ ...emailValues.shape, cc: z.string().min(1) }) }),
   z.object({
     kind: z.literal("retry"),
     copyId: z.guid(),
@@ -2538,7 +2543,9 @@ const pendingEmailAction = z.discriminatedUnion("kind", [
   }),
 ]);
 type PendingEmailAction = z.infer<typeof pendingEmailAction>;
-type EmailAction = { kind: "edit"; body: z.infer<typeof emailCommand> & Partial<EmailValues> } | PendingEmailAction;
+type EmailAction =
+  | { kind: "edit"; body: z.infer<typeof emailCommand> & Partial<EmailValues>; revise: boolean }
+  | PendingEmailAction;
 type EmailNotice =
   | { kind: "message" | "stale"; text: string }
   | { kind: "recipient_blocked"; holdReason: string | null }
@@ -2578,7 +2585,7 @@ function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraf
     return action?.kind === "approval" ? action : undefined;
   }
   for (const copy of draft.copies) {
-    if (copy.outcome !== "failed") continue;
+    if (copy.outcome !== "failed" || copy.review_required_at) continue;
     const action = readPendingEmailAction(storage(copy.draft_id));
     if (
       action?.kind === "retry" &&
@@ -2659,13 +2666,17 @@ function EmailDraftCard({
     );
   });
   const [busy, setBusy] = useState(false);
+  const [previous, setPrevious] = useState<{ text: DraftText; applied: DraftText }>();
   const request = useRef<AbortController>(null);
   const fieldId = useId();
   const card = updated && updated.version >= draft.version ? updated : draft;
   const path = `/email-drafts/${card.id}`;
   const destination = emailDestination[card.target_kind] + card.target_id;
-  const pending = card.copies.some(({ outcome }) => outcome === "pending");
+  const pending = card.copies.some(({ outcome, review_required_at }) => outcome === "pending" && !review_required_at);
   const inputs = { recipients: card.recipients.join(", "), subject: card.subject, body: card.body, ...edits?.values };
+  const text = useMemo(() => ({ subject: inputs.subject, body: inputs.body }), [inputs.subject, inputs.body]);
+  const undo =
+    previous?.applied.subject === text.subject && previous.applied.body === text.body ? previous.text : undefined;
   const locked = disabled || busy || notice?.kind === "uncertain" || notice?.kind === "stale";
   const chooseVendorRecipients = card.target_kind === "vendor" && !card.approved;
   const eligibleContacts = vendorOutreach?.eligible_contacts ?? [];
@@ -2684,7 +2695,7 @@ function EmailDraftCard({
       const action = readPendingEmailAction(slot);
       if (
         action?.kind === "retry" &&
-        (copy.outcome !== "failed" || copy.attempt_id !== action.body.previous_attempt_id)
+        (copy.outcome !== "failed" || copy.review_required_at || copy.attempt_id !== action.body.previous_attempt_id)
       ) {
         slot.write("");
       }
@@ -2706,6 +2717,7 @@ function EmailDraftCard({
   }, [path, pending, busy, notice?.kind]);
 
   function change(field: EmailField, value: string) {
+    setPrevious(undefined);
     setEdits((previous) => ({
       version: previous?.version ?? card.version,
       values: { ...previous?.values, [field]: value },
@@ -2724,6 +2736,12 @@ function EmailDraftCard({
       request.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
+  }
+
+  function applyRewrite(next: DraftText, restore?: DraftText) {
+    setPrevious(restore && { text: restore, applied: next });
+    setEdits({ version, values: { ...edits?.values, ...next } });
+    setNotice(undefined);
   }
 
   function submit(action: EmailAction) {
@@ -2759,7 +2777,8 @@ function EmailDraftCard({
           setUpdated(saved);
           setEdits(undefined);
           if (action.kind === "edit") {
-            if (!saved.approved) onRevise?.(saved);
+            if (action.revise && !saved.approved) onRevise?.(saved);
+            else setNotice({ kind: "message", text: "Draft saved." });
             return;
           }
         }
@@ -2788,7 +2807,7 @@ function EmailDraftCard({
     });
   }
 
-  function save(kind: "edit" | "approval") {
+  function save(kind: "edit" | "approval", revise = false) {
     if (locked || card.approved || (chooseVendorRecipients && !recipientsEligible)) return;
     const recipients = selectedRecipients;
     if (!recipients.length || !inputs.subject.trim() || !inputs.body.trim()) {
@@ -2797,10 +2816,12 @@ function EmailDraftCard({
     }
     const command = { idempotency_key: crypto.randomUUID(), version };
     if (kind === "approval") {
-      submit({ kind, body: { ...command, recipients, subject: inputs.subject, body: inputs.body } });
+      if (!card.cc) return;
+      submit({ kind, body: { ...command, recipients, subject: inputs.subject, body: inputs.body, cc: card.cc } });
     } else if (edits) {
       submit({
         kind,
+        revise,
         body: {
           ...command,
           ...(edits.values.recipients !== undefined && { recipients }),
@@ -2808,7 +2829,7 @@ function EmailDraftCard({
           ...(edits.values.body !== undefined && { body: inputs.body }),
         },
       });
-    } else {
+    } else if (revise) {
       onRevise?.(card);
     }
   }
@@ -2834,10 +2855,28 @@ function EmailDraftCard({
   }
 
   const check = notice?.kind === "uncertain" ? notice.action : undefined;
+  const reviewedCc = check?.kind === "approval" ? check.body.cc : card.cc;
   const noticeText =
     notice?.kind === "recipient_blocked"
       ? notice.holdReason || vendorOutreach?.hold_reason || recipientBlocked
       : notice?.text;
+  function emailInput(field: EmailField) {
+    const id = `${fieldId}-${field}`;
+    const props = {
+      id,
+      value: inputs[field],
+      readOnly: card.approved,
+      onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+        change(field, event.currentTarget.value),
+    };
+    return (
+      <div className="doc-chat__email-field">
+        <label htmlFor={id}>{emailFieldLabels[field]}</label>
+        {field === "body" ? <textarea {...props} /> : <input {...props} />}
+      </div>
+    );
+  }
+
   return (
     <section className="v2-decision-card doc-chat__proposal doc-chat__email" aria-label="Email draft">
       <h3>Email draft</h3>
@@ -2879,24 +2918,32 @@ function EmailDraftCard({
         </fieldset>
       )}
       <fieldset disabled={!card.approved && locked}>
-        {emailField.options.map((field) => {
-          if (field === "recipients" && chooseVendorRecipients) return null;
-          const id = `${fieldId}-${field}`;
-          const props = {
-            id,
-            value: inputs[field],
-            readOnly: card.approved,
-            onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-              change(field, event.currentTarget.value),
-          };
-          return (
-            <div className="doc-chat__email-field" key={field}>
-              <label htmlFor={id}>{emailFieldLabels[field]}</label>
-              {field === "body" ? <textarea {...props} /> : <input {...props} />}
-            </div>
-          );
-        })}
+        {!chooseVendorRecipients && emailInput("recipients")}
+        {!card.approved && (
+          <div className="doc-chat__email-field">
+            <label htmlFor={`${fieldId}-cc`}>Cc</label>
+            <input
+              id={`${fieldId}-cc`}
+              value={reviewedCc ?? ""}
+              placeholder="Partner work address unavailable"
+              readOnly
+            />
+          </div>
+        )}
+        {emailInput("subject")}
+        {emailInput("body")}
       </fieldset>
+      {!card.approved && (
+        <DraftSteering
+          target={{ kind: "doc_email", draft_id: card.id, version }}
+          liveVersion={String(card.version)}
+          owner={edits ?? card}
+          text={text}
+          disabled={locked || version !== card.version}
+          apply={(next) => applyRewrite(next, text)}
+          undo={undo && (() => applyRewrite(undo))}
+        />
+      )}
       {noticeText && <p role="alert">{noticeText}</p>}
       {notice?.kind === "stale" && (
         <div className="doc-chat__waiting-actions">
@@ -2911,10 +2958,20 @@ function EmailDraftCard({
             <button
               type="button"
               className="v2-btn v2-btn--secondary"
-              onClick={() => save("edit")}
+              onClick={() => save("edit", true)}
               disabled={locked || (chooseVendorRecipients && !recipientsEligible)}
             >
               Ask Doc to revise
+            </button>
+          )}
+          {edits && !check && (
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              onClick={() => save("edit")}
+              disabled={locked || (chooseVendorRecipients && !recipientsEligible)}
+            >
+              Save draft
             </button>
           )}
           {check && check.kind !== "retry" ? (
@@ -2931,7 +2988,7 @@ function EmailDraftCard({
               type="button"
               className={primary}
               onClick={() => save("approval")}
-              disabled={locked || (chooseVendorRecipients && !recipientsEligible)}
+              disabled={!reviewedCc || locked || (chooseVendorRecipients && !recipientsEligible)}
             >
               Approve and send
             </button>
@@ -2941,7 +2998,9 @@ function EmailDraftCard({
       {card.copies.length > 0 && (
         <ul className="doc-chat__email-copies" aria-label="Send outcomes">
           {card.copies.map((copy) => {
-            const { label, icon } = emailOutcomes[copy.outcome];
+            const { label, icon } = copy.review_required_at
+              ? { label: "Needs review", icon: icons.clock }
+              : emailOutcomes[copy.outcome];
             const previous = copy.attempt_id;
             const filedEmail = copy.email_activity_id;
             const filedLink = filedEmail
@@ -2950,7 +3009,10 @@ function EmailDraftCard({
             const failure = copy.failure_reason || copy.refusal_reason;
             const reason = failure && (emailFailureReasons.get(failure) ?? failure);
             const replay =
-              copy.outcome === "failed" && check?.kind === "retry" && check.copyId === copy.draft_id
+              !copy.review_required_at &&
+              copy.outcome === "failed" &&
+              check?.kind === "retry" &&
+              check.copyId === copy.draft_id
                 ? check
                 : undefined;
             return (
@@ -2975,7 +3037,7 @@ function EmailDraftCard({
                   >
                     Check retry
                   </button>
-                ) : copy.outcome === "failed" && copy.retry_eligible && previous ? (
+                ) : !copy.review_required_at && copy.outcome === "failed" && copy.retry_eligible && previous ? (
                   <button
                     type="button"
                     className="v2-btn v2-btn--secondary"
@@ -4279,6 +4341,8 @@ function ProposalEditor({
     draft.idempotency_key ? { text: saveUncertain } : null,
   );
   const [saving, setSaving] = useState(false);
+  const [editorId] = useState(() => crypto.randomUUID());
+  const [previous, setPrevious] = useState<DraftText>();
   const request = useRef<AbortController | null>(null);
   const { edits, idempotency_key } = draft;
   const { kind } = suggestion;
@@ -4289,7 +4353,8 @@ function ProposalEditor({
 
   useEffect(() => () => request.current?.abort(), []);
 
-  function writeDraft(next: ProposalDraft) {
+  function writeDraft(next: ProposalDraft, undo?: DraftText) {
+    setPrevious(undo);
     setDraft(next);
     storage.write(JSON.stringify(next));
   }
@@ -4455,6 +4520,20 @@ function ProposalEditor({
             </>
           )}
         </fieldset>
+      )}
+      {kind === "reply_draft" && "subject" in edits && edits.subject !== undefined && edits.body !== undefined && (
+        <DraftSteering
+          target={{ kind: "local", editor_id: editorId }}
+          liveVersion={undefined}
+          owner={draft}
+          text={{ subject: edits.subject, body: edits.body }}
+          disabled={saving || Boolean(idempotency_key)}
+          apply={(next) => {
+            if (edits.subject !== undefined && edits.body !== undefined)
+              writeDraft({ edits: next }, { subject: edits.subject, body: edits.body });
+          }}
+          undo={previous && (() => writeDraft({ edits: previous }))}
+        />
       )}
       {notice && !notice.fields && (
         <p role="alert">

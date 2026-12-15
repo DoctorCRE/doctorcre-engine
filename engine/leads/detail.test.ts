@@ -335,6 +335,7 @@ test("Lead Activity marks only the exact outgoing email for its sending partner"
 			insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
 				('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead');
 			insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
+			insert into party_email (party_id, address, label, is_primary) values ('${dell}', 'copy@example.test', 'work', true);
 			insert into how_found (slug, label) values ('sample', 'Example');
 			update party set how_found = 'sample' where id = '${lead}';
 			insert into role (slug, label) values ('lead', 'Lead');

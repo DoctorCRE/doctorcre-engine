@@ -568,8 +568,9 @@ test("reply approval freezes the other partner's work address and attached docum
 	const d = await draft(21);
 	assert.equal(
 		(await submit(d, { cc: "frozen@example.test", document_ids: [id(50)] }))[0],
-		200,
+		409,
 	);
+	assert.equal((await submit(d, { document_ids: [id(50)] }))[0], 200);
 	const [status, detail] = await save(
 		{ user: "alex" },
 		`reply-drafts/${d}`,
@@ -617,7 +618,7 @@ test("an approved draft refuses edits and repeat approval and still records its 
 
 test("an invalid-recipient failure can be approved with corrected recipients and sent", async () => {
 	const d = await draft(20);
-	const [status, a] = await submit(d, { cc: "wrong@example.com" });
+	const [status, a] = await submit(d);
 	assert.equal(status, 200);
 	const path = `reply-drafts/${d}/delivery`;
 	assert.equal(
@@ -1976,7 +1977,11 @@ commit;`);
 
 	test("managed approval freezes the exact manifest and both legacy doors exclude it", async () => {
 		const d = await managedDraft(200);
-		const approved = await managedRelease(d, { cc: "wrong@example.test" });
+		assert.equal(
+			(await submit(d, { ...managed, cc: "wrong@example.test" }))[0],
+			409,
+		);
+		const approved = await managedRelease(d);
 		const [ready, queue] = await save(
 			managedJob,
 			"reply-draft-releases",
@@ -2056,6 +2061,68 @@ commit;`);
 			)[0],
 			409,
 		);
+	});
+
+	test("a reply held after a partner Cc change shows the live address for fresh approval", async () => {
+		const d = await managedDraft(329);
+		const approved = await managedRelease(d);
+		const nextCc = "new-partner-copy@example.test";
+		const setCc = (address: string) =>
+			db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				update party_email set address = $1 from stamp where party_id = $2 and is_primary and label = 'work'`,
+				[address, id(3)],
+			);
+		await setCc(nextCc);
+		try {
+			const [claimed, refusal] = await releaseJob(d, "claim", {
+				version: approved.version,
+			});
+			assert.equal(claimed, 409);
+			assert.equal(refusal.reason, "partner_cc_changed");
+			const [status, held] = await save(
+				managedOwner,
+				`reply-drafts/${d}`,
+				{},
+				"GET",
+			);
+			assert.equal(status, 200);
+			assert.partialDeepStrictEqual(held, {
+				version: approved.version,
+				review_required: true,
+				review_activity_id: id(329),
+				cc: nextCc,
+			});
+			const refreshed = await managedRelease(d, {
+				version: held.version,
+				review_activity_id: held.review_activity_id,
+				cc: held.cc,
+			});
+			assert.equal(refreshed.version, 3);
+			assert.deepEqual(
+				(
+					await db.query(
+						`select approved_revision, manifest_sha256, manifest ->> 'cc' as cc
+						from reply_draft_release where draft_id = $1 order by approved_revision`,
+						[d],
+					)
+				).rows,
+				[
+					{
+						approved_revision: 2,
+						manifest_sha256: approved.manifest_sha256,
+						cc: mail.cc,
+					},
+					{
+						approved_revision: 3,
+						manifest_sha256: refreshed.manifest_sha256,
+						cc: nextCc,
+					},
+				],
+			);
+		} finally {
+			await setCc(mail.cc);
+		}
 	});
 
 	test("HM12 blocks on exact current reply with access-checked evidence and permits explicit fresh review", async () => {

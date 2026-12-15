@@ -23,11 +23,14 @@ import type { DocTurnClaim } from "./doc-queue.ts";
 import { homeInbox } from "./home-inbox.ts";
 import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
+import { sortedHash } from "./save.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import { exampleReplySender } from "./test-worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const owner = randomUUID();
 const other = randomUUID();
+const docPartnerCc = "partner-copy@example.test";
 const nonPartner = randomUUID();
 
 const question = {
@@ -51,6 +54,8 @@ before(async () => {
 			('${nonPartner}', 'person', 'Example Three');
 		insert into app_user (id, slug, is_account_partner) values
 			('${owner}', 'joe', true), ('${other}', 'dell', true), ('${nonPartner}', 'former_partner', default);
+		insert into party_email (party_id, address, label, is_primary) values
+			('${owner}', 'mailbox-owner@example.test', 'work', true), ('${other}', '${docPartnerCc}', 'work', true);
 		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client');
 		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
 		insert into how_found (slug, label) values ('referral', 'Referral');
@@ -244,6 +249,7 @@ function docClientRequest(
 			DATABASE_WRITER: { connectionString: writer },
 			DATABASE: { connectionString },
 			HOME_INBOX_READ_SCHEMA: "next",
+			OUTLOOK_REPLY_SENDER: exampleReplySender,
 			...bindings,
 			partnerSlug: user,
 		});
@@ -695,6 +701,7 @@ const docEmailCard = z.object({
 	recipients: z.array(z.string()),
 	subject: z.string(),
 	body: z.string(),
+	cc: z.string().nullable(),
 	copies: z.array(
 		z.object({
 			draft_id: z.uuid(),
@@ -706,9 +713,44 @@ const docEmailCard = z.object({
 			retry_eligible: z.boolean(),
 			failure_reason: z.string().nullable(),
 			refusal_reason: z.string().nullable(),
+			review_required_at: z.string().nullable(),
 		}),
 	),
 });
+
+function setDocPartnerCc(address: string, isPrimary = true) {
+	return db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update party_email set address = $1, is_primary = $2 from stamp where party_id = $3`,
+		[address, isPrimary, other],
+	);
+}
+
+async function setHistoricalDocCopy(id: string) {
+	const {
+		rows: [copy],
+	} = await db.query<{ manifest: Record<string, string> }>(
+		"select manifest from reply_draft_release where draft_id = $1",
+		[id],
+	);
+	assert.ok(copy);
+	const manifest = { ...copy.manifest, cc: "" };
+	await db.query(
+		"begin; alter table reply_draft_release disable trigger reply_draft_release_schedule",
+	);
+	try {
+		await db.query(
+			"update reply_draft_release set manifest = $1, manifest_sha256 = $2 where draft_id = $3",
+			[manifest, sortedHash(manifest), id],
+		);
+		await db.query(
+			"alter table reply_draft_release enable trigger reply_draft_release_schedule; commit",
+		);
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+}
 
 function docEmailJobResponse(
 	path: string,
@@ -728,6 +770,7 @@ function docEmailJobResponse(
 		{
 			DATABASE_WRITER: { connectionString },
 			DATABASE: { connectionString },
+			OUTLOOK_REPLY_SENDER: exampleReplySender,
 			...bindings,
 		},
 	);
@@ -764,6 +807,7 @@ export {
 	docEmailJob,
 	docEmailJobResponse,
 	docEmailValues,
+	docPartnerCc,
 	exampleClient,
 	exampleLead,
 	expire,
@@ -788,6 +832,8 @@ export {
 	reply,
 	replyEmail,
 	secondOpinion,
+	setDocPartnerCc,
+	setHistoricalDocCopy,
 	setup,
 	sharedDeal,
 	sharePreview,

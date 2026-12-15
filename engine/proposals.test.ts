@@ -39,6 +39,7 @@ before(async () => {
  insert into outside_id (source, value, party_id) values ('old_system', 'example-import', '${IMPORTED}');
  insert into party_role (party_id, role) values ('${CLIENT}', 'client');
  insert into party_email (party_id, address, label) values ('${USER}', 'alex@example.test', 'work'), ('${CLIENT}', 'clinic@example.test', 'work');
+ insert into party_email (party_id, address, label, is_primary) values ('${PARTNER}', 'partner-copy@example.test', 'work', true);
  insert into deal (id, name, kind, owner_user_id) values ('${DEAL}', 'Example Deal', 'lease', '${USER}'), ('${OTHER}', 'Other Example', 'purchase', '${USER}');
  insert into deal_party (deal_id, party_id, role) values ('${DEAL}', '${CLIENT}', 'client');
  insert into deal_phase_change (deal_id, happened_at, phase) values ('${DEAL}', now() - interval '2 days', 'research');
@@ -324,6 +325,7 @@ test("a requirement draft line uses its exact existing deal and releases nothing
 		0,
 	);
 	const sendApproval = {
+		cc: "partner-copy@example.test",
 		...fields,
 		body,
 		version: 1,

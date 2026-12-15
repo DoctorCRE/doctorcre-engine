@@ -26,6 +26,7 @@ const unavailableExtractionId = randomUUID();
 const otherDealExtractionId = randomUUID();
 
 const joe = { user: "joe" };
+const cc = "partner-copy@example.test";
 const dell = { user: "dell" };
 const docHash = "a".repeat(64);
 const otherHash = "b".repeat(64);
@@ -91,6 +92,7 @@ before(async () => {
 			('${attorneyId}', 'vendor'), ('${attorneyId}', 'attorney'),
 			('${blockedAttorneyId}', 'vendor'), ('${blockedAttorneyId}', 'attorney');
 		insert into party_email (party_id, address, label, is_primary) values
+			('${dellId}', '${cc}', 'work', true),
 			('${attorneyId}', 'counsel@example.com', 'work', true),
 			('${blockedAttorneyId}', 'blocked@example.com', 'work', true);
 		insert into do_not_contact (party_id, reason) values
@@ -493,6 +495,7 @@ test("two comments on distinct clauses are shared with both partners, editable a
 		{
 			method: "POST",
 			body: JSON.stringify({
+				cc,
 				idempotency_key: randomUUID(),
 				version: 2,
 				recipients: card.recipients,
@@ -1031,6 +1034,7 @@ test("withholds derived draft subject and body and refuses approval when a bound
 		{
 			method: "POST",
 			body: JSON.stringify({
+				cc,
 				idempotency_key: randomUUID(),
 				version: 1,
 				recipients: ["counsel@example.com"],
@@ -1247,6 +1251,7 @@ test("refuses mail_capture dispatch with 409 draft_changed when a bound clause e
 		{
 			method: "POST",
 			body: JSON.stringify({
+				cc,
 				idempotency_key: randomUUID(),
 				version: 1,
 				recipients: ["counsel@example.com"],

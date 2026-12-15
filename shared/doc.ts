@@ -299,6 +299,7 @@ type WhyDocActed = {
 
 export type DraftRewriteTarget =
 	| { kind: "reply"; draft_id: string; version: number }
+	| { kind: "doc_email"; draft_id: string; version: number }
 	| { kind: "daily"; enrollment_id: string; preview_fingerprint: string }
 	| { kind: "local"; editor_id: string };
 export type DraftText = { subject: string; body: string };

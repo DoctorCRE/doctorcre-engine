@@ -26,6 +26,7 @@ import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
+import { otherPartnerEmail, readOtherPartnerEmail } from "./partner-email.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
@@ -36,6 +37,9 @@ const version = z.int().positive().max(2147483647);
 const edits = docEmailValues
 	.partial()
 	.refine((value) => Object.keys(value).length > 0);
+const approval = docEmailValues.extend({
+	cc: docEmailValues.shape.recipients.element,
+});
 const emailField = z.enum(["recipients", "subject", "body"]);
 const docEmailRevision = z.strictObject({
 	draft_id: uuid,
@@ -257,13 +261,18 @@ export async function applyDocEmailRevision(
 	return true;
 }
 
-type Copy = SendOutcome & { recipient: string; refusal_reason: string | null };
+type Copy = SendOutcome & {
+	recipient: string;
+	refusal_reason: string | null;
+	review_required_at: string | null;
+};
 type Card = Omit<
 	DocEmailDraft,
 	"owner_user_id" | "approval_id" | "plan_line_key" | "document_ids"
 > & {
 	mailbox_user_id: string;
 	approved: boolean;
+	cc: string | null;
 	attachments: { document_id: string; name: string; bytes: number }[];
 	copies: Copy[];
 };
@@ -276,6 +285,7 @@ export async function readDocEmailCards(
 		select d.id, d.conversation_id, d.owner_user_id as mailbox_user_id,
 			d.target_kind, d.target_id, d.recipients::text[], d.subject, d.body, d.version,
 			d.approval_id is not null as approved,
+			case when d.approval_id is null then ${otherPartnerEmail(sql.ref("d.owner_user_id"))} end as cc,
 			coalesce((
 				select jsonb_agg(jsonb_build_object('document_id', doc.id, 'name', doc.name, 'bytes', doc.bytes)
 					order by attached.position)
@@ -284,7 +294,8 @@ export async function readDocEmailCards(
 			), '[]'::jsonb) as attachments,
 			coalesce((
 				select jsonb_agg(${sendOutcome()} || jsonb_build_object(
-					'recipient', recipient.address, 'refusal_reason', release.doc_refusal_reason)
+					'recipient', recipient.address, 'refusal_reason', release.doc_refusal_reason,
+					'review_required_at', release.review_required_at)
 					order by recipient.position)
 				from unnest(d.recipients) with ordinality recipient(address, position)
 				join lateral (
@@ -373,6 +384,7 @@ export async function freezeDocEmailCopy(
 		id: string;
 		version: number;
 		recipient: string;
+		cc: string;
 		attachments: ReplyAttachment[];
 	},
 	retry?: { attempt_id: string; previous_attempt_id: string },
@@ -389,7 +401,7 @@ export async function freezeDocEmailCopy(
 		subject: draft.subject,
 		body: draft.body,
 		to: copy.recipient,
-		cc: "",
+		cc: copy.cc,
 		attachments: copy.attachments,
 	};
 	const manifest_sha256 = sortedHash(manifest);
@@ -442,6 +454,70 @@ export async function lockDocEmailCopy(tx: Transaction<DB>, id: string) {
 
 const change = z.strictObject({ idempotency_key: uuid, version });
 
+async function currentDocEmailGuidance(
+	tx: Transaction<DB>,
+	draft: DocEmailDraft,
+) {
+	const turns = await tx
+		.selectFrom("doc_turn")
+		.select([
+			"id",
+			"context",
+			sql<string | null>`answer->>'guidance_digest'`.as("digest"),
+		])
+		.where("conversation_id", "=", draft.conversation_id)
+		.where("owner_user_id", "=", ACTING_USER)
+		.where("state", "=", "answered")
+		.where(sql<boolean>`id = ${draft.id} or (
+			context #>> '{email_revision,draft_id}' = ${draft.id}
+			and answer #>> '{proposal,kind}' = 'new_email_revision'
+		)`)
+		.orderBy("position")
+		.execute();
+	if (!turns.some(({ id }) => id === draft.id)) return false;
+	for (const origin of turns) {
+		if (
+			!(await currentProposalGuidance(
+				tx,
+				origin.id,
+				origin.context,
+				{
+					kind: "new_email",
+					target: {
+						ref: { kind: draft.target_kind, id: draft.target_id },
+					},
+				},
+				origin.digest,
+			))
+		)
+			return false;
+	}
+	return true;
+}
+
+export async function docEmailRewriteRestriction(
+	tx: Transaction<DB>,
+	id: string,
+	version: number,
+) {
+	const draft = await draftRow(tx, id);
+	if (!draft) return new Refusal(404, "not_found");
+	if (draft.approval_id || draft.version !== version)
+		return new Refusal(409, "draft_changed", { version: draft.version });
+	const { live } = await tx
+		.selectFrom("doc_email_draft")
+		.select(sql<boolean>`doc_email_destination(doc_email_draft)`.as("live"))
+		.where("id", "=", id)
+		.executeTakeFirstOrThrow();
+	if (!live)
+		return new Refusal(409, "draft_changed", {
+			reason: "destination_unavailable",
+		});
+	return (await currentDocEmailGuidance(tx, draft))
+		? null
+		: new Refusal(409, "guidance_changed");
+}
+
 export function changeDocEmail(action: "edit" | "approve") {
 	return (c: Context<AttachmentEnv>) =>
 		answerNextSave(
@@ -452,58 +528,39 @@ export function changeDocEmail(action: "edit" | "approve") {
 				if (!id) return new Refusal(404, "not_found");
 				const { idempotency_key, version, ...fields } = body;
 				const args = change.safeParse({ idempotency_key, version });
-				const content = (
-					action === "approve" ? docEmailValues : edits
-				).safeParse(fields);
-				return args.success && content.success
-					? { id, ...args.data, ...content.data }
-					: new Refusal(400, "invalid_field_value");
+				const content = (action === "approve" ? approval : edits).safeParse(
+					fields,
+				);
+				if (!args.success || !content.success)
+					return new Refusal(400, "invalid_field_value");
+				const cc = "cc" in content.data ? content.data.cc : undefined;
+				return {
+					id,
+					...args.data,
+					...content.data,
+					...(typeof cc === "string" && { cc }),
+				};
 			},
-			async (tx, { id, idempotency_key, version, ...content }) => {
+			async (tx, { id, idempotency_key, version, cc, ...content }) => {
 				const draft = await lockDraft(tx, id);
 				exactVersion(draft, version);
 				if (action === "approve") {
+					if (
+						!cc ||
+						cc !== (await readOtherPartnerEmail(tx, draft.owner_user_id))
+					)
+						fail(409, "draft_changed", {
+							reason: "partner_cc_changed",
+							version,
+						});
 					const refusal = await checkDocEmailDestination(
 						tx,
 						draft,
 						content.recipients ?? draft.recipients,
 					);
 					if (refusal) fail(409, "draft_changed", { ...refusal, version });
-					const turns = await tx
-						.selectFrom("doc_turn")
-						.select([
-							"id",
-							"context",
-							sql<string | null>`answer->>'guidance_digest'`.as("digest"),
-						])
-						.where("conversation_id", "=", draft.conversation_id)
-						.where("owner_user_id", "=", ACTING_USER)
-						.where("state", "=", "answered")
-						.where(sql<boolean>`id = ${draft.id} or (
-							context #>> '{email_revision,draft_id}' = ${draft.id}
-							and answer #>> '{proposal,kind}' = 'new_email_revision'
-						)`)
-						.orderBy("position")
-						.execute();
-					if (!turns.some(({ id }) => id === draft.id))
+					if (!(await currentDocEmailGuidance(tx, draft)))
 						fail(409, "guidance_changed");
-					for (const origin of turns) {
-						if (
-							!(await currentProposalGuidance(
-								tx,
-								origin.id,
-								origin.context,
-								{
-									kind: "new_email",
-									target: {
-										ref: { kind: draft.target_kind, id: draft.target_id },
-									},
-								},
-								origin.digest,
-							))
-						)
-							fail(409, "guidance_changed");
-					}
 					requireFilledEmail(content, version);
 				} else if (draft.target_kind === "deal") {
 					const comments = await projectClauseEmailDraftComments(tx, draft.id);
@@ -524,7 +581,7 @@ export function changeDocEmail(action: "edit" | "approve") {
 					.returningAll()
 					.returning(sql<string[]>`recipients::text[]`.as("recipients"))
 					.executeTakeFirstOrThrow();
-				if (saved.approval_id) {
+				if (cc) {
 					const attachments = await checkedAttachments(
 						tx,
 						c.env,
@@ -536,6 +593,7 @@ export function changeDocEmail(action: "edit" | "approve") {
 							id: crypto.randomUUID(),
 							version: saved.version,
 							recipient,
+							cc,
 							attachments,
 						});
 				}

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql, type Transaction } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type {
 	ActivityLink as About,
 	ActivityLinksReceipt,
@@ -585,7 +586,8 @@ export async function recordEmail(
 	const filedAbout = await linkActivity(tx, activity_id, links, reason);
 	if (withheld)
 		await requestDealFiling(tx, activity_id, withheld, filingReviewEvidence);
-	if (email.sent_capture) await recordSentCapture(tx, email, activity_id);
+	if (email.sent_capture)
+		await recordSentCapture(tx, email, activity_id, stored !== undefined);
 	if (
 		autoFile &&
 		mailboxAdded &&
@@ -645,26 +647,40 @@ export async function recordEmail(
 
 function sentCaptureCandidates(
 	tx: Transaction<DB>,
-	{ recipients }: CapturedEmail,
 	binding: string,
+	unboundMatch = sql<boolean>`true`,
 ) {
-	const to = recipients
-		.filter(({ kind }) => kind === "to")
-		.map(({ address }) => address);
 	return tx
 		.selectFrom("reply_draft_release")
 		.where("mailbox_user_id", "=", ACTING_USER)
 		.where((eb) =>
 			eb.or([
 				eb("binding_id", "=", binding),
-				eb.and([
-					eb("binding_id", "is", null),
-					eb("outcome", "=", "pending"),
-					eb("dispatched_at", "is not", null),
-					sql<boolean>`lower(manifest ->> 'to') = any(${to}::text[])`,
-				]),
+				eb.and([eb("binding_id", "is", null), unboundMatch]),
 			]),
 		);
+}
+
+function docSentCaptureCandidates(tx: Transaction<DB>, binding: string) {
+	return sentCaptureCandidates(tx, binding)
+		.where("doc_email_draft_id", "is not", null)
+		.where("outcome", "=", "pending")
+		.where("dispatched_at", "is not", null);
+}
+
+function matchesDocSentEnvelope({
+	recipients,
+	subject,
+}: {
+	recipients: { kind: string; address: string }[];
+	subject: string;
+}) {
+	const to = recipients.find(({ kind }) => kind === "to");
+	const cc = recipients.find(({ kind }) => kind === "cc");
+	if (!to || recipients.length !== (cc ? 2 : 1)) return sql<boolean>`false`;
+	return sql<boolean>`(manifest ->> 'subject' = ${subject}
+		and manifest ->> 'to' = ${to.address}
+		and manifest ->> 'cc' = ${cc?.address ?? ""}) is true`;
 }
 
 async function keepUnfiledDocSentCopy(
@@ -672,15 +688,10 @@ async function keepUnfiledDocSentCopy(
 	email: CapturedEmail,
 ) {
 	const binding = email.sent_capture?.binding_id;
-	const [recipient] = email.recipients;
-	if (!binding || email.recipients.length !== 1 || recipient?.kind !== "to")
-		return false;
+	if (!binding) return false;
 	await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
-	const candidate = await sentCaptureCandidates(tx, email, binding)
-		.where("doc_email_draft_id", "is not", null)
-		.where("outcome", "=", "pending")
-		.where(sql<boolean>`manifest ->> 'subject' = ${email.subject}
-			and manifest ->> 'to' = ${recipient.address}`)
+	const candidate = await docSentCaptureCandidates(tx, binding)
+		.where(matchesDocSentEnvelope(email))
 		.select("draft_id")
 		.limit(1)
 		.executeTakeFirst();
@@ -766,17 +777,49 @@ async function recordSentCapture(
 	tx: Transaction<DB>,
 	email: CapturedEmail,
 	activity_id: string | null,
+	existing = false,
 ) {
 	const { sent_capture } = email;
 	if (!sent_capture || sent_capture.binding_id === null) return false;
 	const { sent_item_id, binding_id, sent_at } = sent_capture;
-	if (activity_id === null) {
+	if (existing || activity_id === null)
 		await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
-		const release = await sentCaptureCandidates(tx, email, binding_id)
+	if (activity_id === null) {
+		const to = email.recipients
+			.filter(({ kind }) => kind === "to")
+			.map(({ address }) => address);
+		const release = await sentCaptureCandidates(
+			tx,
+			binding_id,
+			sql<boolean>`outcome = 'pending' and dispatched_at is not null
+				and lower(manifest ->> 'to') = any(${to}::text[])`,
+		)
 			.select("draft_id")
 			.limit(1)
 			.executeTakeFirst();
 		if (!release) return false;
+	} else if (existing) {
+		// A shared Message-ID can carry different envelopes in the two mailboxes.
+		const stored = await tx
+			.selectFrom("email")
+			.where("email.activity_id", "=", activity_id)
+			.select("email.subject")
+			.select((eb) =>
+				jsonArrayFrom(
+					eb
+						.selectFrom("email_recipient")
+						.whereRef("email_recipient.activity_id", "=", "email.activity_id")
+						.select(["kind", "address"]),
+				).as("recipients"),
+			)
+			.executeTakeFirstOrThrow();
+		const mismatch = await docSentCaptureCandidates(tx, binding_id)
+			.where(matchesDocSentEnvelope(stored))
+			.where((eb) => eb.not(matchesDocSentEnvelope(email)))
+			.select("draft_id")
+			.limit(1)
+			.executeTakeFirst();
+		if (mismatch) activity_id = null;
 	}
 	await sql`select next.record_reply_sent_capture(
 		${ACTING_USER}, ${sent_item_id}, ${binding_id}, ${sent_at}, ${activity_id}

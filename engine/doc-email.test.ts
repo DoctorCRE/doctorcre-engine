@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { z } from "zod";
 import { validateDocEmail } from "./doc-email.ts";
 import { saveKnowledgeDraftConfirmation } from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { normalizeDocSavePlan } from "./doc-record-save.ts";
+import { readSchema } from "./test-copy.ts";
 import {
 	approveContinuityKnowledge,
 	claim,
@@ -13,7 +15,10 @@ import {
 	connectionString,
 	db,
 	docClientRequest,
+	docEmailCard,
+	docEmailJob,
 	docEmailJobResponse,
+	docPartnerCc,
 	exampleLead,
 	fixtureReplyReview,
 	issue,
@@ -21,8 +26,11 @@ import {
 	opinionTool,
 	owner,
 	replyEmail,
+	setDocPartnerCc,
+	setHistoricalDocCopy,
 	sharedDeal,
 } from "./test-doc.ts";
+import { exampleReplySender } from "./test-worker.ts";
 
 const fields = {
 	recipients: ["review@example.test"],
@@ -117,6 +125,7 @@ test("a plan saves and edits markers verbatim and approval freezes a copy only a
 	assert.deepEqual(await docState(turn), state);
 	const key = randomUUID();
 	const [blocked, refusal] = await post(`${path}/approval`, {
+		cc: docPartnerCc,
 		...fields,
 		body,
 		version: 2,
@@ -146,7 +155,40 @@ test("a plan saves and edits markers verbatim and approval freezes a copy only a
 		subject: "Offer allowance",
 		body: "Term: 5 years\nEscrow: Example Escrow",
 	};
+	const [previousApp] = await post(`${path}/approval`, {
+		recipients: fields.recipients,
+		...filled,
+		version: 2,
+	});
+	assert.equal(previousApp, 400);
+	assert.deepEqual(await docState(turn), state);
+	assert.equal((await copies(turn)).rowCount, 0);
+	const attempt = {
+		...filled,
+		recipients: fields.recipients,
+		version: 2,
+		cc: docPartnerCc,
+	};
+	const preview = await request(`/${path}`);
+	assert.partialDeepStrictEqual(await preview.json(), { cc: docPartnerCc });
+	try {
+		for (const [address, primary] of [
+			[docPartnerCc, false],
+			["changed-copy@example.test", true],
+		] as const) {
+			await setDocPartnerCc(address, primary);
+			assert.partialDeepStrictEqual(await post(`${path}/approval`, attempt), [
+				409,
+				{ error: "draft_changed", reason: "partner_cc_changed" },
+			]);
+			assert.deepEqual(await docState(turn), state);
+			assert.equal((await copies(turn)).rowCount, 0);
+		}
+	} finally {
+		await setDocPartnerCc(docPartnerCc, true);
+	}
 	const [approved, reply] = await post(`${path}/approval`, {
+		cc: docPartnerCc,
 		recipients: fields.recipients,
 		...filled,
 		version: 2,
@@ -154,7 +196,10 @@ test("a plan saves and edits markers verbatim and approval freezes a copy only a
 	assert.equal(approved, 200, JSON.stringify(reply));
 	const { rows } = await copies(turn);
 	assert.equal(rows.length, 1);
-	assert.partialDeepStrictEqual(rows[0]?.manifest, filled);
+	assert.partialDeepStrictEqual(rows[0]?.manifest, {
+		...filled,
+		cc: docPartnerCc,
+	});
 });
 
 test("replacing guidance after a proposal blocks approval without freezing any email copies", async () => {
@@ -210,6 +255,7 @@ test("replacing guidance after a proposal blocks approval without freezing any e
 	);
 	await approveContinuityKnowledge(item, 2);
 	const [status, result] = await post(`email-drafts/${turn}/approval`, {
+		cc: docPartnerCc,
 		...fields,
 		subject: "Revised terms",
 		body: "Review the terms.",
@@ -263,6 +309,7 @@ test("unavailable clause comments still block both deal draft edits and approval
 		const [status, refusal] = await post(`email-drafts/${turn}/${action}`, {
 			version: 1,
 			...fields,
+			...(action === "approval" && { cc: docPartnerCc }),
 		});
 		assert.equal(status, 409);
 		assert.partialDeepStrictEqual(refusal, {
@@ -514,6 +561,7 @@ async function approve(turn: string, body: object) {
 	const response = await filesRequest(`/email-drafts/${turn}/approval`, {
 		idempotency_key: randomUUID(),
 		version: 1,
+		cc: docPartnerCc,
 		...body,
 	});
 	return [response.status, await response.json()] as const;
@@ -816,4 +864,189 @@ test("a later prospect opt-out stops the exact Doc email approval without exposi
 		hold_reason: null,
 	});
 	assert.equal((await copies(draft)).rowCount, 0);
+});
+
+test("Doc copy cutover revokes blank leases and checks CC throughout release", async () => {
+	const address = "recipient@example.test";
+	const target = await dealWithContact(address, "Example Release");
+	const fields = {
+		recipients: [address],
+		subject: "Review exact copy",
+		body: "Example message",
+	};
+	const send = client();
+	async function approvedCopy() {
+		const draft = await chatDraft(
+			{ target, ...fields },
+			{ kind: "deal", id: target.ref.id },
+		);
+		const path = `/email-drafts/${draft}` as const;
+		const {
+			copies: [copy],
+		} = docEmailCard.parse(
+			await send(`${path}/approval`, 200, {
+				...fields,
+				idempotency_key: randomUUID(),
+				version: 1,
+				cc: docPartnerCc,
+			}),
+		);
+		assert.ok(copy);
+		return { ...copy, path, release: `/reply-drafts/${copy.draft_id}` };
+	}
+	async function claimed(copy: Awaited<ReturnType<typeof approvedCopy>>) {
+		const { version, release } = copy;
+		const lease = await docEmailJob(`${release}/claim`, 200, { version });
+		return {
+			version,
+			claim_token: lease.claim_token,
+			manifest_sha256: lease.manifest_sha256,
+			attempt_id: randomUUID(),
+		};
+	}
+	const read = (id: string) =>
+		db
+			.query(
+				"select dispatched_at, claim_token, claim_expires_at, outcome, review_required_at, manifest, manifest_sha256 from reply_draft_release where draft_id = $1",
+				[id],
+			)
+			.then(({ rows }) => rows[0]);
+	async function assertHeld(copy: Awaited<ReturnType<typeof approvedCopy>>) {
+		const row = await read(copy.draft_id);
+		assert.partialDeepStrictEqual(row, {
+			dispatched_at: null,
+			claim_token: null,
+			claim_expires_at: null,
+			outcome: "pending",
+		});
+		assert.ok(row.review_required_at);
+		assert.ok(
+			docEmailCard.parse(await send(copy.path, 200)).copies[0]
+				?.review_required_at,
+		);
+		return row;
+	}
+
+	const unclaimed = await approvedCopy();
+	const live = await approvedCopy();
+	const oldToken = await claimed(live);
+	for (const copy of [unclaimed, live])
+		await setHistoricalDocCopy(copy.draft_id);
+	const old = await read(live.draft_id);
+	for (const _ of [1, 2])
+		await db.query(await readSchema("add-doc-email-partner-cc.sql"));
+	await assertHeld(unclaimed);
+	assert.partialDeepStrictEqual(await assertHeld(live), {
+		manifest: old.manifest,
+		manifest_sha256: old.manifest_sha256,
+	});
+	await docEmailJob(`${unclaimed.release}/claim`, 409, {
+		version: unclaimed.version,
+	});
+	await docEmailJob(`${live.release}/dispatch`, 409, {
+		...oldToken,
+		manifest_sha256: old.manifest_sha256,
+	});
+
+	const waiting = await approvedCopy();
+	const fenced = await approvedCopy();
+	const failed = await approvedCopy();
+	const fence = await claimed(fenced);
+	const failure = await claimed(failed);
+	await docEmailJob(`${failed.release}/failure`, 200, {
+		version: failure.version,
+		attempt_id: failure.attempt_id,
+		claim_token: failure.claim_token,
+		kind: "not_submitted",
+		reason: "Synthetic preparation failure",
+		failed_at: "2026-01-02T12:00:00Z",
+	});
+	await setDocPartnerCc("new-copy@example.test");
+	try {
+		for (const [copy, action, args] of [
+			[waiting, "claim", { version: waiting.version }],
+			[fenced, "dispatch", fence],
+		] as const) {
+			assert.partialDeepStrictEqual(
+				await docEmailJob(`${copy.release}/${action}`, 409, args),
+				{
+					reason: "partner_cc_changed",
+				},
+			);
+			await assertHeld(copy);
+		}
+		const retry = await send(`${failed.release}/retry`, 409, {
+			idempotency_key: randomUUID(),
+			version: failed.version,
+			attempt_id: randomUUID(),
+			previous_attempt_id: failure.attempt_id,
+		});
+		assert.partialDeepStrictEqual(retry, { reason: "partner_cc_changed" });
+		assert.equal(
+			(await copies(docEmailCard.parse(await send(failed.path, 200)).id))
+				.rowCount,
+			1,
+		);
+	} finally {
+		await setDocPartnerCc(docPartnerCc);
+	}
+	const duringSenderCheck = await approvedCopy();
+	const args = await claimed(duringSenderCheck);
+	try {
+		const dispatch = await docEmailJobResponse(
+			`${duringSenderCheck.release}/dispatch`,
+			args,
+			{
+				OUTLOOK_REPLY_SENDER: {
+					async profiles(mailbox: string) {
+						await setDocPartnerCc("new-copy@example.test");
+						return exampleReplySender.profiles(mailbox);
+					},
+				},
+			},
+		);
+		assert.equal(dispatch.status, 409);
+		assert.partialDeepStrictEqual(await dispatch.json(), {
+			reason: "partner_cc_changed",
+		});
+		await assertHeld(duringSenderCheck);
+	} finally {
+		await setDocPartnerCc(docPartnerCc);
+	}
+});
+
+test("Doc email rewrites go stale when the reviewed draft changes", async () => {
+	const email = "rewrite@example.test";
+	const target = await dealWithContact(email, "Example Rewrite");
+	const fields = {
+		recipients: [email],
+		subject: "Original wording",
+		body: "Original message",
+	};
+	const draft_id = await chatDraft(
+		{ ...fields, target },
+		{ kind: "deal", id: target.ref.id },
+	);
+	const input = {
+		target: { kind: "doc_email", draft_id, version: 1 },
+		subject: "Local subject",
+		body: "Local edits",
+		instruction: "Make it shorter",
+	};
+	const [status, { id }] = await post("draft-rewrites", input);
+	assert.equal(status, 202);
+	const get = `/draft-rewrites/${z.uuid().parse(id)}`;
+	assert.equal((await request(get)).status, 200);
+	assert.equal((await docClientRequest("dell")(get)).status, 404);
+	assert.equal(
+		(
+			await post(`email-drafts/${draft_id}/edit`, {
+				version: 1,
+				subject: "Saved edit",
+			})
+		)[0],
+		200,
+	);
+	assert.equal((await request(get)).status, 409);
+	assert.equal((await post("draft-rewrites", input))[0], 409);
 });

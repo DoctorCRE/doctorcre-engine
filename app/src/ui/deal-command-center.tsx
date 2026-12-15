@@ -23,6 +23,7 @@ import {
   type TrackPhase,
 } from "./deal-command-center-model.ts";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
+import { DraftSteering } from "./draft-steering.tsx";
 import { DealSurvey } from "./market-survey.tsx";
 
 export type DealDocPorts = {
@@ -905,6 +906,16 @@ export function mountDealPaneAsk() {
     host,
     update(key: string, prompt: string, askDoc: CommandCenterPorts["askDoc"]) {
       flushSync(() => root.render(<AskDocBox key={key} prompt={prompt} askDoc={askDoc} />));
+    },
+    dispose: () => root.unmount(),
+  };
+}
+
+export function mountDealReplySteering(host: HTMLElement) {
+  const root = createRoot(host);
+  return {
+    update(props: Parameters<typeof DraftSteering>[0]) {
+      flushSync(() => root.render(<DraftSteering {...props} />));
     },
     dispose: () => root.unmount(),
   };

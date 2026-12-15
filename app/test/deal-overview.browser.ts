@@ -1736,3 +1736,135 @@ test("Overview records an installment and shows the Engine's pending split", asy
     0,
   );
 });
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+  [390, 844],
+] as const) {
+  test(`Deal reply rewrites in place and keeps the exact attachment at ${width}×${height}`, async (t) => {
+    const activity_id = "00000000-0000-4000-8000-00000000e150";
+    const draft_id = "00000000-0000-4000-8000-00000000e151";
+    const document_id = "00000000-0000-4000-8000-00000000e152";
+    const source = "Please confirm the timeline for the example suite.";
+    const replyPath = `/api/engine/reply-drafts/${draft_id}`;
+    const rewritePath = "/api/engine/doc/draft-rewrites";
+    const attempts: { idempotency_key: string }[] = [];
+    const writes: [string, unknown][] = [];
+    let saved = { version: 7, subject: "Re: Example suite", body: "Original reply." };
+    const lateResult = Promise.withResolvers<void>();
+    const latePoll = Promise.withResolvers<void>();
+    const { page } = await openDeal(
+      t,
+      width,
+      height,
+      [],
+      fourDates(),
+      {
+        unanswered_email: { activity_id, draft_id, happened_at: "2026-11-21T02:30:00Z" },
+        rejectNote: async () => undefined,
+      },
+      { touch: width === 390 },
+      {
+        actor: () => "joe",
+        async respond(request) {
+          const path = new URL(request.url).pathname;
+          if (path === `/api/engine/deals/${dealId}/emails/${activity_id}`)
+            return Response.json({ thread: [{ activity_id, subject: "Example suite", body: source }] });
+          if (path === replyPath)
+            return Response.json({
+              draft_id,
+              ...saved,
+              status: "pending",
+              to: "client@example.test",
+              cc: "copy@example.test",
+              source_activity: { activity_id, body: source },
+              attachments: [{ document_id, name: "Example plan.pdf" }],
+              managed_sender: { state: "ready" },
+            });
+          if (path === rewritePath) {
+            const intent = await request.json();
+            attempts.push(intent);
+            return Response.json({ id: intent.idempotency_key }, { status: 202 });
+          }
+          if (path.startsWith(`${rewritePath}/`)) {
+            if (attempts.length === 2) {
+              latePoll.resolve();
+              await lateResult.promise;
+            }
+            return Response.json({ state: "answered", subject: "Timeline", body: "Thursday works." });
+          }
+          if (path.startsWith(`${replyPath}/`)) {
+            const payload = await request.json();
+            writes.push([path, payload]);
+            const editing = path.endsWith("/edit");
+            if (editing) saved = { version: payload.version + 1, subject: payload.subject, body: payload.body };
+            return Response.json({
+              draft_id,
+              version: editing ? saved.version : saved.version + 1,
+              status: editing ? "pending" : "approved",
+            });
+          }
+        },
+      },
+    );
+    const open = () => page.getByRole("button", { name: /Email unanswered/ }).click();
+    await open();
+    const dialog = page.getByRole("dialog", { name: "Email unanswered" });
+    await expect(dialog.getByText(source)).toBeVisible();
+    await expect(dialog.getByText(/Example plan.pdf/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+    await dialog.getByLabel("Subject", { exact: true }).fill("My unsaved subject");
+    await dialog.getByLabel("Reply", { exact: true }).fill("My unsaved body");
+    const instruction = dialog.getByLabel("Ask Doc to rewrite");
+    await instruction.fill("Make this shorter");
+    await instruction.press("Enter");
+    await expect(dialog.getByLabel("Reply", { exact: true })).toHaveValue("Thursday works.");
+    assert.partialDeepStrictEqual(attempts[0], {
+      target: { kind: "reply", draft_id, version: 7 },
+      subject: "My unsaved subject",
+      body: "My unsaved body",
+      instruction: "Make this shorter",
+    });
+    assert.equal(writes.length, 0);
+    await page.screenshot({ path: `${shots}/reply-steering-${width}x${height}.png` });
+    await dialog.getByRole("button", { name: "Save draft" }).click();
+    await expect(dialog.getByText("Draft saved.")).toBeVisible();
+
+    await instruction.fill("Try a warmer tone");
+    await instruction.press("Enter");
+    await latePoll.promise;
+    const failed = page.waitForEvent("requestfailed", (request) => request.url().includes(`${rewritePath}/`));
+    await page.evaluate((otherDeal) => {
+      const url = new URL(location.href);
+      url.searchParams.set("deal", otherDeal);
+      history.pushState({ doctorcreDealWorkspace: true }, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, otherDealId);
+    try {
+      await expect(dialog).toHaveCount(0);
+      await failed;
+    } finally {
+      lateResult.resolve();
+    }
+    assert.partialDeepStrictEqual(attempts[1], { target: { kind: "reply", draft_id, version: 8 } });
+    assert.deepEqual(
+      writes.map(([path]) => path),
+      [`${replyPath}/edit`],
+    );
+    await page.goBack();
+    await open();
+    await expect(dialog.getByText("Thursday works.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog.getByText("Reply submitted. Delivery is pending.")).toBeVisible();
+    assert.partialDeepStrictEqual(writes[1], [
+      `${replyPath}/submission`,
+      {
+        version: 8,
+        body: "Thursday works.",
+        cc: "copy@example.test",
+        document_ids: [document_id],
+      },
+    ]);
+  });
+}

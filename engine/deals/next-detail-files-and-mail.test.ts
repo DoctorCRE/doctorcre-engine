@@ -36,6 +36,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found)
 			values ('${id(3)}', 'company', 'Example Clinic', 'inbound');
 		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true), ('${id(2)}', 'partner_b', true);
+		insert into party_email (party_id, address, label, is_primary) values ('${id(2)}', 'copy@example.test', 'work', true);
 		insert into role (slug, label) values ('client', 'Client'), ('listing_agent', 'Listing agent');
 		insert into party_role (party_id, role) values ('${id(3)}', 'client');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');

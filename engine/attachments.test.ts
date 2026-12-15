@@ -1368,6 +1368,11 @@ test("outbox attachment bytes require the exact mailbox, live claim and manifest
 			evidence: "Example body",
 		}),
 	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		update app_user set is_account_partner = true where id in ('${id(1)}', '${id(6)}');
+		insert into party_email (party_id, address, label, is_primary)
+			values ('${id(6)}', 'copy@example.test', 'work', true);
+		commit;`);
 	const path = `reply-drafts/${draft.draft_id}`;
 	assert.equal(
 		(

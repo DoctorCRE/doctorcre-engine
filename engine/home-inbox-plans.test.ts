@@ -34,6 +34,7 @@ before(async () => {
 			('${joe}', 'joe', true),
 			('${dell}', 'dell', true),
 			('${third}', 'third', default);
+		insert into party_email (party_id, address, label, is_primary) values ('${dell}', 'copy@example.test', 'work', true);
 		insert into deal (id, name, owner_user_id) values
 			('${deal1}', 'Example Home Deal 1', '${joe}'),
 			('${deal2}', 'Example Home Deal 2', '${joe}'),
