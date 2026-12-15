@@ -55,3 +55,24 @@ test("Ask Doc counts the full match, caps results and keeps contact data private
 		},
 	);
 });
+
+test("the opportunity brief keeps nearby material out of the case and offers research for a held practice", async (t) => {
+	const { opportunityDatabase, weeklyFixture } = await import(
+		"../opportunities/fixture.ts"
+	);
+	const { readOpportunityProfile } = await import("../opportunities/week.ts");
+	const { briefOpportunity } = await import("./doc-tool.ts");
+	const database = await opportunityDatabase(t);
+	await nextPartnerRead(database.connectionString, "blake", async (tx) => {
+		const { blake, bayou, week, at } = weeklyFixture;
+		const profile = await readOpportunityProfile(tx, blake, bayou, week, at);
+		assert.ok(profile);
+		const brief = briefOpportunity(profile);
+		assert.match(brief.next_step, /research/);
+		assert.ok(brief.support.some(({ text }) => /PECOS/.test(text)));
+		assert.doesNotMatch(
+			JSON.stringify(brief),
+			/Private spring wording|Navarre medical office permit/,
+		);
+	});
+});

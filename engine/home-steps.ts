@@ -1,6 +1,7 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import type { StepPurpose } from "../shared/deals.ts";
 import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
+import { heldParties } from "./contact-holds.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import type { DB, Json } from "./next-database.d.ts";
@@ -9,6 +10,11 @@ import {
 	nameOldRecords,
 	type OldRecordNames,
 } from "./old-record-names.ts";
+import {
+	confirmedLeadStep,
+	earlyLeadChange,
+	earlyOpportunity,
+} from "./opportunities/timing.ts";
 import {
 	type ActivityContact,
 	activitySender,
@@ -413,6 +419,37 @@ export const stepOnHeldDeal = sql<boolean>`s.id in (
 			(coalesce(state.closed_on, state.invoiced_on) + 1)::timestamp at time zone 'America/Chicago', 'infinity')))
 )`;
 
+export function opportunityStepFields(
+	db: Transaction<DB>,
+	now: RawBuilder<unknown>,
+) {
+	return sql`${stepTargetFields(db, homeDayAt(now))},
+		case when ${confirmedLeadStep} then jsonb_build_object(
+			'research_only', s.party_id in (select party_id from (${heldParties}) h),
+			'early', case when s.due_on > ${homeDayAt(now)} then ${earlyLeadChange(now)} end
+		) end as lead_reminder`;
+}
+
+export const opportunityStepDate = (now: RawBuilder<unknown>) =>
+	sql`(s.due_on <= ${homeDayAt(now)} or ${earlyLeadChange(now)} is not null)`;
+
+export function leadReminderCopy(
+	reminder: NonNullable<HomeStepTarget["lead_reminder"]>,
+) {
+	const early = reminder.early ? earlyOpportunity(reminder.early) : null;
+	return {
+		title: "Follow up",
+		why: [
+			early?.label,
+			reminder.research_only ? "Do not contact · Research only" : null,
+		]
+			.filter(Boolean)
+			.join(" · "),
+		...(early && { surfaced_early: early }),
+		...(reminder.research_only && { research_only: true as const }),
+	};
+}
+
 export const datedPartnerSteps = (now = sql`now()`) => sql`
 	from next_step s
 	join app_user u on u.id = s.owner_party_id and u.is_account_partner
@@ -433,17 +470,22 @@ export type HomeStepTarget = {
 	property_id: string | null;
 	has_vendor_role: boolean;
 	display_deal?: HomeDisplayDeal | null;
+	lead_reminder?: {
+		research_only: boolean;
+		early: Parameters<typeof earlyOpportunity>[0] | null;
+	} | null;
 };
 
 export function homeStepTarget(step: HomeStepTarget) {
 	if (step.deal_id || step.building_deal_id || step.display_deal) return "deal";
+	if (step.lead_reminder) return "lead";
 	if (step.has_vendor_role) return "vendor";
 	if (step.property_id) return "building";
 	return "other";
 }
 
 export const homeStepShown = (step: HomeStepTarget) =>
-	["deal", "vendor", "building"].includes(homeStepTarget(step));
+	["deal", "vendor", "building", "lead"].includes(homeStepTarget(step));
 
 export function homeStepEligible(
 	step: HomeStepTarget & { due_on: string | null },
@@ -464,7 +506,7 @@ export function dealStepUrl(dealId: string, stepId: string) {
 
 type StepTarget = Pick<
 	HomeStepTarget,
-	"deal_id" | "building_deal_id" | "has_vendor_role"
+	"deal_id" | "building_deal_id" | "has_vendor_role" | "lead_reminder"
 > & {
 	id: string;
 	party_id: string | null;
@@ -474,6 +516,7 @@ type StepTarget = Pick<
 export function stepRecordUrl(step: StepTarget) {
 	if (step.deal_id) return dealStepUrl(step.deal_id, step.id);
 	if (step.party_id) {
+		if (step.lead_reminder) return `/leads/${step.party_id}?step=${step.id}`;
 		return step.prospect && !step.has_vendor_role
 			? `/deals?prospect=${step.party_id}&focus=follow-up&step=${step.id}`
 			: `/relationships?node=party:${step.party_id}&step=${step.id}`;

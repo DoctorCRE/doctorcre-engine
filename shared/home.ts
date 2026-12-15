@@ -1,5 +1,6 @@
 import { STEP_PURPOSES, type StepPurpose } from "./deals.ts";
 import type { QuietContactKind } from "./leads.ts";
+import type { OpportunitySource } from "./opportunities.ts";
 
 type HomeInboxCapabilities = {
 	home_mark_drop: boolean;
@@ -30,6 +31,8 @@ export type HomeDashboardCard = Partial<HomeDealStakes> & {
 	card_id: string;
 	item_id: string;
 	display_deal?: HomeDisplayDeal;
+	surfaced_early?: OpportunitySource;
+	research_only?: true;
 };
 
 export type HomeCardGroup<Card> = { count: number; items: Card[] };

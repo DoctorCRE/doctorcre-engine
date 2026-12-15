@@ -662,3 +662,29 @@ test("meeting matches scan deals in one pass however many are open", async () =>
 			delete from deal where name like 'Example open deal %'; commit;`);
 	}
 });
+
+test("Today projects the existing early lead step with its own Home action", async (t) => {
+	const { opportunityDatabase, weeklyFixture: f } = await import(
+		"./opportunities/fixture.ts"
+	);
+	const { readHomeToday } = await import("./home-today.ts");
+	const { nextPartnerRead } = await import("./next-connection.ts");
+	const database = await opportunityDatabase(t);
+	const result = await nextPartnerRead(
+		database.connectionString,
+		"avery",
+		(tx) => readHomeToday(tx, f.avery, "avery", f.at),
+	);
+	assert.ok(!("error" in result));
+	assert.ok("upcoming" in result.reminders);
+	assert.equal(result.reminders.upcoming.length, 1);
+	assert.equal(result.reminders.upcoming[0]?.title, "Follow up");
+	assert.equal(
+		result.reminders.upcoming[0]?.why,
+		"Surfaced early: Navarre location added Dec 9",
+	);
+	assert.match(
+		result.reminders.upcoming[0]?.home_item_id ?? "",
+		new RegExp(f.proposal),
+	);
+});

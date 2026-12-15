@@ -149,3 +149,34 @@ export async function readOutreachResearch(
 		reason: signals[0] ?? null,
 	};
 }
+
+export function briefOpportunity(
+	profile: import("../../shared/opportunities.ts").OpportunityProfile,
+) {
+	const cited = profile.timing.evidence.filter(({ kind }) => kind !== "nearby");
+	return {
+		name: profile.name,
+		why_now:
+			profile.changes[0]?.text ??
+			profile.timing.window?.label ??
+			"Decision timing needs research.",
+		support: cited.map(({ label, href, on, text }) => ({
+			label,
+			href,
+			on,
+			text,
+		})),
+		unknowns: [
+			...profile.research,
+			...(profile.timing.window &&
+			profile.timing.window.from !== profile.timing.window.through
+				? ["Exact decision date"]
+				: []),
+		],
+		next_step:
+			profile.contact === "do_not_contact"
+				? "Review the existing evidence and research the missing practice facts."
+				: (profile.suggestion?.reason ??
+					"Verify the practice's decision window using a recorded source."),
+	};
+}

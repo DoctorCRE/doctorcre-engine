@@ -177,3 +177,43 @@ export async function saveKnowledgeDraftConfirmation(
 	}
 	return { ...item, action, status };
 }
+
+export function opportunityLessonDraft(
+	item: { id: string; name: string; on: string },
+	origin: {
+		label: string;
+		offer: string | null;
+		timing: string | null;
+		channel: string | null;
+		introducer: string | null;
+	},
+	trial: {
+		deliverable: { delivered: number; replies: number };
+		consultation: { delivered: number; replies: number };
+		unknown_replies: number;
+	},
+) {
+	const details = [
+		origin.introducer,
+		origin.offer,
+		origin.timing,
+		origin.channel,
+	]
+		.filter(Boolean)
+		.join(", ");
+	return {
+		kind: "knowledge_draft",
+		knowledge_kind: "lesson",
+		revision: {
+			title: `${item.name}: opportunity case note`,
+			notes: [
+				`Won on ${item.on}. Recorded origin: ${origin.label}${details ? ` (${details})` : ""}.`,
+				`In the report period, deliverables drew ${trial.deliverable.replies} replies from ${trial.deliverable.delivered} deliveries, and consultations drew ${trial.consultation.replies} from ${trial.consultation.delivered}. ${trial.unknown_replies} responses have no matching reviewed trial arm in the period.`,
+				"One case supports a dated observation. The comparison does not establish why the deal was won.",
+			].join("\n\n"),
+		},
+		sources: [{ deal_id: item.id, observed_on: item.on }],
+		scopes: [],
+		topics: [],
+	} satisfies Proposal;
+}

@@ -545,3 +545,20 @@ test("more than 1000 due rows refuse the whole list", () =>
 			error: "limit_exceeded",
 		});
 	}));
+
+test("a confirmed lead follow-up leaves no competing Home quiet nudge", async (t) => {
+	const { opportunityDatabase, weeklyFixture: f } = await import(
+		"../opportunities/fixture.ts"
+	);
+	const { nextPartnerRead } = await import("../next-connection.ts");
+	const database = await opportunityDatabase(t);
+	await nextPartnerRead(database.connectionString, "avery", async (tx) => {
+		const {
+			rows: [result],
+		} = await sql<{ quiet: { party_id: string }[] }>`
+			select (${partnerQuietFollowUps(f.avery, 100)}) as quiet
+		`.execute(tx);
+		assert.ok(result);
+		assert.ok(!result.quiet.some(({ party_id }) => party_id === f.harbor));
+	});
+});
