@@ -43,6 +43,7 @@
 		},
 		"interrupt-after-filing": {
 			"wire": [
+				["studio", "POST", "/jobs/router-queue/recheck-filings", 200, null],
 				["studio", "GET", "/jobs/router-queue?days=3&limit=200", 200, null],
 				["studio", "POST", "/jobs/activities/{id}/about", 200, null]
 			],
@@ -50,6 +51,7 @@
 		},
 		"resume-checkpoint": {
 			"wire": [
+				["studio", "POST", "/jobs/router-queue/recheck-filings", 200, null],
 				["studio", "GET", "/jobs/router-queue?days=3&limit=200", 200, null],
 				["studio", "POST", "/jobs/deals/{id}/auto-offers", 200, "saved"]
 			],

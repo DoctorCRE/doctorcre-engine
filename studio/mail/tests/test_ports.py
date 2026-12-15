@@ -384,7 +384,8 @@ class FilingTests(unittest.TestCase):
                   "recipients": [{"address": ACCOUNT, "kind": "to", "internal": True}],
                   "mail_source": {"revision": "c" * 64, "authored": [{"start": 0, "end": len(question)}]}}
         statuses = iter([503, 200])
-        door = Engine(**{"/jobs/router-queue?days=3&limit=200": {"emails": [source], "open_deals": []},
+        door = Engine(**{"/jobs/router-queue/recheck-filings": {"examined": 0, "filed": 0, "next": None},
+                         "/jobs/router-queue?days=3&limit=200": {"emails": [source], "open_deals": []},
                          "/jobs/reply-drafts": lambda _: Reply(next(statuses), {})})
         state = {}
         model_calls = []

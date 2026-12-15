@@ -15,7 +15,17 @@ from studio.mail.replay import FIXTURE, Replay, ReplayFailure, pending_sources, 
 from studio.mail.router import PROMPT, classify, pending_plan, proposed_writes, route, thread_predecessor
 from studio.mail.state import key, read, save
 
-from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
+from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine as TestEngine, NOW, PARTNER, SENDER
+
+
+RECHECK = "/jobs/router-queue/recheck-filings"
+
+
+class Engine(TestEngine):
+    def __call__(self, method, path, payload=None):
+        if path == RECHECK and path not in self.routes:
+            return Reply(200, {"examined": 0, "filed": 0, "next": None})
+        return super().__call__(method, path, payload)
 
 
 CLIENT = "00000000-0000-4000-8000-000000000010"
@@ -366,6 +376,37 @@ RESULT_PATH = f"/jobs/deals/{DEAL}/workflow/todos/market_survey/result"
 
 
 class DealFilingTests(unittest.TestCase):
+    def test_repeat_counterparties_do_not_block_direct_or_resumed_filing(self):
+        for role in ("lender", "attorney", "listing_agent", "landlord_rep", "vendor"):
+            with self.subTest(role=role):
+                mail = {**email(), "mailbox_user": CONFIG.owner}
+                deals = {**owned(parties=[CLIENT]), **owned(deal=STEP, parties=[CLIENT])}
+                for deal in deals.values():
+                    deal["participants"] = [{"party_id": CLIENT, "role": role}]
+                queue = {"emails": [mail], "open_deals": list(deals.values())}
+                door = Engine(**{"/jobs/router-queue?days=3&limit=200": queue, ABOUT_PATH: lambda _: Reply(503)})
+                state = {}
+                self.assertFalse(route(CONFIG, state, lambda: None, door, lambda *_: {"proposals": [FILE_ROW]}, NOW))
+                door.routes[ABOUT_PATH] = {"about": [{"deal_id": DEAL}]}
+                self.assertTrue(route(CONFIG, state, lambda: None, door, self.fail, NOW))
+                posts = [payload for _, path, payload in door.calls if path == ABOUT_PATH]
+                self.assertEqual(len(posts), 2)
+                self.assertEqual(posts[0], posts[1])
+                deals[STEP]["participants"].append({"party_id": CLIENT, "role": "client_contact"})
+                self.assertEqual(kinds(writes(mail, deals, proposals=[FILE_ROW])), ["file_to_deal"])
+
+    def test_recheck_pages_before_dedup_and_reuses_only_the_uncertain_key(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        answers = iter([Reply(503), Reply(200, {"examined":50,"filed":0,"next":STEP}),
+                        Reply(200, {"examined":1,"filed":1,"next":None})])
+        door = Engine(**{queue: {"emails": [], "open_deals":[]}, RECHECK: lambda _: next(answers)})
+        self.assertTrue(route(CONFIG, {}, lambda: None, door, self.fail, NOW))
+        self.assertEqual([path for _,path,_ in door.calls], [RECHECK, RECHECK, RECHECK, queue])
+        first, retry, following, _ = [payload for _,_,payload in door.calls]
+        self.assertEqual(first, retry)
+        self.assertEqual(following["after"], STEP)
+        self.assertNotEqual(first["idempotency_key"], following["idempotency_key"])
+
     def test_proposal_and_direct_filing_thresholds(self):
         for score, expected in ((.59, []), (.60, ["file_to_deal"]), (.849, ["file_to_deal"]), (.85, ["about"])):
             with self.subTest(score=score):
@@ -398,6 +439,7 @@ class DealFilingTests(unittest.TestCase):
         for party in (CLIENT, COMPANY, STEP, OTHER_STEP):
             with self.subTest(party=party):
                 deals = {**target, **owned(deal="00000000-0000-4000-8000-000000000099", parties=[party])}
+                deals["00000000-0000-4000-8000-000000000099"]["client_party_id"] = party
                 rows = writes(mail, deals, proposals=[{**FILE_ROW, "confidence": .99}], todo_results=[TODO_ROW])
                 self.assertEqual([path for path, _ in rows], ["/jobs/proposals"])
                 self.assertEqual((rows[0][1]["kind"], rows[0][1]["deal_id"]), ("file_to_deal", DEAL))
@@ -444,6 +486,11 @@ class NewEngagementTests(unittest.TestCase):
         mail = self.third_site(filing_choices=SITE_CHOICES[:1], filing_review=False)
         [(path, _)] = writes(mail, owned(parties=[CLIENT]), proposals=[{**FILE_ROW, "evidence": THIRD_SITE_BODY}])
         self.assertEqual(path, ABOUT_PATH)
+
+    def test_a_different_unique_choice_blocks_the_model_target(self):
+        mail = self.third_site(filing_choices=[{**SITE_CHOICES[0], "id": STEP}], filing_review=False)
+        rows = writes(mail, owned(), proposals=[{**FILE_ROW, "evidence": THIRD_SITE_BODY}])
+        self.assertEqual(kinds(rows), ["file_to_deal"])
 
     def test_two_competing_deals_never_file_directly(self):
         choices = [SITE_CHOICES[0], {**SITE_CHOICES[0], "id": STEP, "score": 3}]

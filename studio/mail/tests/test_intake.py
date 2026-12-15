@@ -154,6 +154,21 @@ class MailBatchTests(unittest.TestCase):
                 self.assertEqual(requests[0], requests[2])
                 self.assertEqual(pending["outcome"], "filed")
 
+    def test_internal_floor_plan_preserves_empty_envelope_and_authored_split_after_wait(self):
+        door = Engine(**{"/jobs/activities": {"activity_id": DRAFT}})
+        worker = self.intake({}, door)
+        mail = message("floor", sender=f"team@{CONFIG.internal_domain}", subject="Floor plan",
+                       body="742 North Fable Rd", authored="742 North Fable Rd", history="")
+        worker.stage(snapshot(mail), {}, Counter())
+        worker.at += 7200
+        worker.stage(snapshot(mail), {}, Counter())
+        worker.send_mail({})
+        [(method, path, payload)] = door.calls
+        self.assertEqual((method, path), ("POST", "/jobs/activities"))
+        self.assertEqual(payload["email"]["recipients"], [])
+        self.assertEqual(payload["email"]["authored"], mail["body"])
+        self.assertEqual(worker.emails[mail["message_id"]]["outcome"], "stored")
+
     def test_twenty_emails_overlap_and_flush_once(self):
         joined = Barrier(4, timeout=3)
         threads = set()

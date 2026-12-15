@@ -614,3 +614,147 @@ test("reviewed mail pages by filing time for the owner only and rechecks competi
 		{ activity_id: second.reviewed[0].activity_id },
 	]);
 });
+
+test("recheck pages past unanswered mail, honors owner holds and only settles matching capture requests", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID(),
+		deal = randomUUID(),
+		other = randomUUID();
+	const caller = { job: "mail_capture", for_user: "example" };
+	const path = "router-queue/recheck-filings";
+	const key = randomUUID();
+	const id = (n: number) =>
+		`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party(id, kind, name) values ('${owner}', 'person', 'Example Partner'), ('${other}', 'person', 'Other Partner');
+		insert into app_user(id, slug, is_account_partner) values ('${owner}', 'example', true), ('${other}', 'another', true);
+		insert into deal(id, name, owner_user_id) values ('${deal}', 'Original Name', '${owner}');
+		insert into party_email(party_id, address, label) values ('${owner}', 'owner@internal.test', 'work');
+		set local engine.user_id='${owner}'; set local engine.job='mail_capture';
+		create temp table cases as select n, gen_random_uuid() as source, ('00000000-0000-4000-8000-'||lpad(n::text, 12, '0'))::uuid as request from generate_series(1, 59) n;
+		insert into activity(id, kind, happened_at) select source, 'email', now()-interval '60 days' from cases;
+		insert into email(activity_id, message_id, sender, subject, body)
+			select source, source::text, case when n = 51 then 'owner@internal.test' else 'guest@sample.test' end,
+				case when n<=50 then 'No match' else 'Executed lease for Silverwing Annex' end, 'Please review.' from cases;
+		insert into email_mailbox(activity_id, user_id) select source, '${owner}' from cases;
+		insert into proposal(id, kind, activity_id, activity_kind, proposed_by_job, evidence, filing_scope)
+			select request, 'possible_new_deal', source, 'email', 'mail_capture', case when n = 55 then 'New transaction' else 'Needs filing review.' end,
+				case when n=54 then 'both' else 'deal' end from cases where n not in (51,57,58);
+		insert into proposal(id, kind, activity_id, activity_kind, proposed_by_job, evidence, deal_id)
+			select request, 'file_to_deal', source, 'email', 'mail_capture', 'Please review.', '${deal}' from cases where n in (51, 57);
+		set local engine.job='old_system';
+		insert into proposal(id, kind, activity_id, activity_kind, proposed_by_job, evidence)
+			select request, 'possible_new_deal', source, 'email', 'old_system', 'Needs filing review.' from cases where n = 58;
+		update deal set name='Silverwing Annex' where id='${deal}';
+		insert into attention_release_assignment(recipient_id, source_kind, source_id, tier, release_at)
+			values ('${owner}', 'proposal', '${id(53)}', 2, now()+interval '1 day');
+		set local engine.job='';
+		-- Reproduce a historical ask without the modern handoff changing the revision.
+		set constraints all immediate;
+		alter table partner_ask disable trigger keep_proposal_ask;
+		insert into partner_ask(id, proposal_id, author_id, recipient_id, target_kind)
+			values (gen_random_uuid(), '${id(59)}', '${other}', '${owner}', 'proposal');
+		alter table partner_ask enable trigger keep_proposal_ask;
+		insert into home_mark(user_id, proposal_id, waiting_on_party_id, waiting_reason) values ('${owner}', '${id(56)}', '${other}', 'Waiting');
+		insert into home_mark(user_id, proposal_id, disposition, snoozed_until) values ('${owner}', '${id(57)}', 'snoozed', now()+interval '1 day');
+		commit`);
+	const [status, first] = await save(caller, path, { idempotency_key: key });
+	assert.equal(status, 200, JSON.stringify(first));
+	assert.deepEqual(first, { examined: 50, filed: 0, next: id(50) });
+	const page = { idempotency_key: randomUUID(), after: first.next };
+	assert.deepEqual((await save(caller, path, page))[1], {
+		examined: 8,
+		filed: 2,
+		next: null,
+	});
+	assert.equal((await save(caller, path, page))[1].replayed, true);
+	const run = () =>
+		save(caller, path, { ...page, idempotency_key: randomUUID() });
+	assert.equal((await run())[1].filed, 0);
+	await db.query(
+		"delete from attention_release_assignment where source_id=$1",
+		[id(53)],
+	);
+	assert.equal((await run())[1].filed, 1);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select id from proposal where status = 'superseded' order by id",
+			)
+		).rows,
+		[51, 52, 53].map((n) => ({ id: id(n) })),
+	);
+	assert.equal((await db.query("select from doc_handled_mail")).rowCount, 2);
+});
+
+test("only a fresh same-owner named capture request can file imported mail", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID(),
+		other = randomUUID(),
+		deal = randomUUID();
+	const capture = { job: "mail_capture", for_user: "example" };
+	const path = "router-queue/recheck-filings";
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party(id, kind, name) values ('${owner}', 'person', 'Example Partner'), ('${other}', 'person', 'Other Partner');
+		insert into app_user(id, slug, is_account_partner) values ('${owner}', 'example', true), ('${other}', 'another', true);
+		insert into deal(id, name, owner_user_id) values ('${deal}', 'Silverwing Annex', '${owner}');
+		create temp table cases as select n, gen_random_uuid() as source from generate_series(1, 31) n;
+		set local engine.job='agent'; set local engine.user_id='${owner}';
+		insert into activity(id, kind, happened_at) select source, 'email', now()-interval '1 year' from cases where n <> 2;
+		set local engine.user_id='${other}';
+		insert into activity(id, kind, happened_at) select source, 'email', now()-interval '1 year' from cases where n = 2;
+		set local engine.user_id='${owner}'; set local engine.job='old_system';
+		insert into email(activity_id, message_id, sender, subject, body)
+			select source, source::text, 'guest@sample.test', case when n = 4 then 'No evidence' else 'Executed lease at Silverwing Annex' end, 'Please review.' from cases;
+		insert into email_mailbox(activity_id, user_id) select source, '${owner}' from cases;
+		insert into activity_about(activity_id, party_id) select source, '${other}' from cases;
+		insert into activity_about(activity_id, deal_id) select source, '${deal}' from cases where n > 18;
+		-- These legacy questions predate automatic settlement on insert.
+		set constraints all immediate;
+		alter table proposal disable trigger settle_answered_request;
+		insert into proposal(kind, activity_id, activity_kind, proposed_by_job, evidence, created_at)
+			select 'possible_new_deal', source, 'email', 'old_system', 'Needs filing review.', now()-interval '1 month' from cases where n > 4;
+		alter table proposal enable trigger settle_answered_request;
+		set local engine.job='mail_capture';
+		insert into proposal(kind, activity_id, activity_kind, proposed_by_job, evidence, deal_id)
+			select 'file_to_deal', source, 'email', 'mail_capture', 'Please review.', '${deal}' from cases where n in (1, 2, 4);
+		insert into proposal(kind, activity_id, activity_kind, proposed_by_job, evidence, filing_scope)
+			select 'possible_new_deal', source, 'email', 'mail_capture', 'Needs filing review.', 'deal' from cases where n = 3;
+		insert into doc_action_preference(owner_user_id, action_kind, choice) values ('${owner}', 'filing', 'always_ask');
+		commit`);
+	const run = () => save(capture, path, { idempotency_key: randomUUID() });
+	assert.equal(
+		(
+			await save({ job: "agent", for_user: "example" }, path, {
+				idempotency_key: randomUUID(),
+			})
+		)[0],
+		403,
+	);
+	assert.equal((await run())[1].filed, 0);
+	await db.query(
+		"update doc_action_policy set locked_choice='current_rules' where action_kind='filing'",
+	);
+	assert.deepEqual((await run())[1], { examined: 4, filed: 1, next: null });
+	assert.equal((await run())[1].filed, 0);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select n from cases join activity_about on activity_id=source where deal_id is not null and n<=18",
+			)
+		).rows,
+		[{ n: 1 }],
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from proposal where proposed_by_job='old_system' and status='pending'",
+			)
+		).rowCount,
+		27,
+	);
+});

@@ -88,6 +88,20 @@ export async function saveFilingJudgment(
 		).rows.length === vendorIds.length;
 	const ask = await docActionAsks(tx, "filing", false);
 	const autoFileVendors = vendors.length > 0 && verifiedVendors && !ask;
+	let answered = false;
+	if (!deal && job.destinations.some((d) => d.kind === "deal")) {
+		await stampMailFiling(tx);
+		const decision = await decideAutomaticFiling(tx, source, null);
+		if (decision.outcome === "file") {
+			await linkActivity(
+				tx,
+				source,
+				[{ deal_id: decision.dealId }],
+				"judgment",
+			);
+		}
+		answered = decision.outcome !== "review";
+	}
 	if (deal) {
 		const original = new Set(
 			job.destinations.filter((d) => d.kind === "deal").map((d) => d.id),
@@ -119,7 +133,14 @@ export async function saveFilingJudgment(
 	if (!autoFileVendors) {
 		const destinations = facts.length
 			? links
-			: await eligibleMailLinks(tx, source, job.destinations.map(about), true);
+			: await eligibleMailLinks(
+					tx,
+					source,
+					job.destinations
+						.filter((d) => !answered || d.kind !== "deal")
+						.map(about),
+					true,
+				);
 		if (!destinations.length) return;
 		const offersDeal = destinations.some(
 			(destination) => "deal_id" in destination,
