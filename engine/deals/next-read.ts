@@ -1,4 +1,5 @@
 import { type Expression, sql, type Transaction } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type { DB } from "../next-database.d.ts";
 import { attentionFrom } from "./attention.ts";
 import type { invoiceStatusOf } from "./invoice-occurrence.ts";
@@ -37,13 +38,13 @@ export function selectOpenDeals(
 		.where("state.cohort", "=", "open");
 }
 
-export async function readFilingDeals(db: Transaction<DB>) {
+export function readFilingDeals(db: Transaction<DB>) {
 	// The open-name index already accounts for invoicing, so sorting can skip the invoice joins in deal_state.
 	const attention = attentionFrom({
 		active: sql<boolean>`d.parking_reason is null`,
 		lastPhase: sql`(select max(happened_at) from deal_phase_change where deal_id = d.id)`,
 	});
-	const deals = await db
+	const deals = db
 		.selectFrom("deal as d")
 		.innerJoin("deal_open_name as open", "open.deal_id", "d.id")
 		.innerJoin("deal_party as c", (join) =>
@@ -54,9 +55,10 @@ export async function readFilingDeals(db: Transaction<DB>) {
 		.select(["d.id", "d.name"])
 		.orderBy(sql`${attention} is not null`, "desc")
 		.orderBy(sql`next.due_on::text`, (order) => order.asc().nullsLast())
-		.orderBy("d.name")
-		.execute();
-	return { deals };
+		.orderBy("d.name");
+	return db
+		.selectNoFrom(jsonArrayFrom(deals).as("deals"))
+		.executeTakeFirstOrThrow();
 }
 
 // Callers correlate on their own `d`, so these aliases must not shadow it.
