@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { HomeDashboard, HomeDashboardCard } from "../shared/home.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { doorTest } from "./test-door.ts";
@@ -122,6 +123,23 @@ async function statuses(ids: string[]) {
 	return rows;
 }
 
+async function dashboardCards() {
+	const response = await request(
+		caller,
+		"home/inbox?view=dashboard&contract=home-inbox.v6",
+		{ method: "GET" },
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const dashboard = (await response.json()) as HomeDashboard<HomeDashboardCard>;
+	assert.equal(dashboard.schema_version, "home-inbox.v6");
+	return [
+		...dashboard.reminders.items,
+		...dashboard.inbox.items,
+		...dashboard.waiting.items,
+	];
+}
+
 test("drops a reply and both exact filing members atomically, replays, and preserves source links", async () => {
 	const first = await mail();
 	const second = await mail(first.thread, "", "11:00");
@@ -219,19 +237,40 @@ test("rejects an incomplete, injected, stale, or inaccessible target without cha
 	);
 });
 
-test("drops a draft alone and rejects an older draft that lost its conversation's review", async () => {
+test("dropping the conversation's draft does not revive an older draft or its dismissal", async () => {
 	const first = await mail();
 	const old = await intent(first.draft);
+	const hidden = await statuses([first.draft]);
 	const second = await mail(first.thread, randomUUID(), "11:00");
 	assert.equal((await save(caller, endpoint, old))[0], 409);
 	const fresh = await intent(second.draft);
 	assert.equal((await save(caller, endpoint, fresh))[0], 200);
-	assert.deepEqual(
-		(await statuses([first.draft, second.draft]))
-			.map((row) => row.status)
-			.sort(),
-		["dismissed", "pending"],
+	const visible = (await dashboardCards()).filter(
+		({ card_id }) => card_id === old.card_id,
 	);
+	const [stale, refusal] = await save(caller, endpoint, {
+		...old,
+		idempotency_key: randomUUID(),
+	});
+	assert.deepEqual(
+		{ items: visible.map(({ item_id }) => item_id), stale },
+		{ items: [], stale: 409 },
+	);
+	assert.equal(refusal.error, "version_conflict");
+	assert.deepEqual(await statuses([first.draft]), hidden);
+	assert.equal((await statuses([second.draft]))[0]?.status, "dismissed");
+
+	const later = await mail(first.thread, randomUUID(), "10:30");
+	assert.ok(
+		(await dashboardCards()).some(
+			({ item_id }) => item_id === `reply_draft:${later.draft}`,
+		),
+	);
+	assert.equal(
+		(await save(caller, endpoint, await intent(later.draft)))[0],
+		200,
+	);
+	assert.deepEqual(await statuses([first.draft]), hidden);
 });
 
 test("drops one call decision and all its eligible same-person step copies", async () => {
