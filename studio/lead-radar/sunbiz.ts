@@ -118,7 +118,7 @@ function readCorpFile(text: string) {
 					signal_date: date,
 					summary:
 						"Healthcare entity filed with the Florida Division of Corporations",
-					source_url: null,
+					source_url: `https://search.sunbiz.org/Inquiry/CorporationSearch/ByDocumentNumber?directionType=Initial&inquirytype=DocumentNumber&searchNameOrder=${encodeURIComponent(document)}`,
 					payload: { document_number: document },
 				},
 			],

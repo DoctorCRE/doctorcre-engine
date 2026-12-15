@@ -360,6 +360,29 @@ for (const [scenario, id, setup, contact, rule] of [
 	});
 }
 
+test("a clean primary MX check allows comparison without a reached conversation", async (t) => {
+	const { database, request } = await opportunityApi(t);
+	await database.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into party_email (party_id, address, label, is_primary)
+		values ('${f.coastal}', 'coastal@example.test', 'work', true);
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('coastal@example.test', 'mx_ok', 'fixture', '${f.at}');
+	`);
+	const base = `profile/${f.coastal}`;
+	const profile = await request(base, "avery");
+	assert.equal(profile.status, 200);
+	assert.partialDeepStrictEqual(await profile.json(), {
+		practice: { contact: "reachable" },
+		outreach_restriction: null,
+	});
+	const options = new URLSearchParams({ deliverable: "Lease timeline audit" });
+	assert.equal(
+		(await request(`${base}/comparison?${options}`, "avery")).status,
+		200,
+	);
+});
+
 test("private outgoing mail leaves the shared contact badge intact and blocks drafts without stating why", async (t) => {
 	const { database, request } = await opportunityApi(t);
 	const base = `profile/${f.harbor}`;
