@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize as normalizePath, relative, resolve, sep } from "node:path";
@@ -3338,7 +3338,7 @@ function baselineFingerprints(baseline) {
 }
 
 function checkBaselineSubset(root, baselinePath, baseline, commit) {
-  const path = relative(root, resolve(baselinePath));
+  const path = relative(root, baselinePath);
   if (isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`)) return;
   const blob = git(root, ["--literal-pathspecs", "ls-tree", "--object-only", commit, "--", path.split(sep).join("/")]).trim();
   if (!blob) return;
@@ -3365,12 +3365,14 @@ export async function auditRepository(options = {}) {
   const config = loadConfig(root, options.config, options.overrides);
   const ids = probeIds(options.probes);
   const warnings = [];
-  const baseline = options.baseline ? baselineFingerprints(readJson(resolve(options.baseline))) : new Set();
+  const absoluteBaseline = options.baseline ? resolve(options.baseline) : null;
+  const baselinePath = absoluteBaseline ? join(realpathSync(dirname(absoluteBaseline)), basename(absoluteBaseline)) : null;
+  const baseline = baselinePath ? baselineFingerprints(readJson(baselinePath)) : new Set();
   const parser = await targetParser(root, warnings);
-  const exclude = new Set([options.out, options.baseline, options.writeBaseline].filter(Boolean).map((path) => resolve(path)));
+  const exclude = new Set([options.out, baselinePath, options.writeBaseline].filter(Boolean).map((path) => resolve(path)));
   const { files, paths } = scanRepository(root, config, parser, warnings, exclude);
   const blast = blastRadius(root, config, options, paths);
-  if (options.diff !== undefined && options.baseline) checkBaselineSubset(root, options.baseline, baseline, blast.commit);
+  if (options.diff !== undefined && baselinePath) checkBaselineSubset(root, baselinePath, baseline, blast.commit);
   if (options.featureMap) {
     const explicit = resolve(options.featureMap);
     const local = relative(root, explicit);
@@ -3941,9 +3943,12 @@ function selfTestMode(parser) {
 }
 
 async function selfTestBaselineSubset() {
-  const dir = mkdtempSync(join(tmpdir(), "code-probe-"));
+  const temp = mkdtempSync(join(tmpdir(), "code-probe-"));
   try {
-    const name = ".code-audit-baseline.json";
+    mkdirSync(join(temp, "real", "repo"), { recursive: true });
+    symlinkSync("real", join(temp, "alias"), "dir");
+    const dir = join(temp, "alias", "repo");
+    const name = "baseline.md";
     const baseline = join(dir, name);
     const [retained, removed, added] = ["retained", "removed", "added"].map(hash);
     git(dir, ["init", "--quiet", "--template="]);
@@ -3953,11 +3958,13 @@ async function selfTestBaselineSubset() {
 
     const options = { dir, diff: "HEAD", baseline };
     saveJson(baseline, { version: rubric.version, fingerprints: [retained] });
-    assert.equal((await auditRepository(options)).summary.new_findings, 0);
+    const shrunk = await auditRepository(options);
+    assert.equal(shrunk.summary.new_findings, 0);
     saveJson(baseline, { version: rubric.version, fingerprints: [retained, added] });
     await assert.rejects(auditRepository(options), new RegExp(`outside the comparison baseline.*${added}`));
+    assert.equal(shrunk.summary.files_scanned, 0);
   } finally {
-    rmSync(dir, { recursive: true });
+    rmSync(temp, { recursive: true });
   }
 }
 
