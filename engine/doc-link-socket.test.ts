@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempDisposable } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { runDocLink } from "../scripts/doc-link.ts";
+import { connectDocSocket, runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import type { DocLinkReadiness } from "./doc-link.ts";
 import { type DocLiveReady, docCatalogReport } from "./doc-models.ts";
@@ -158,6 +160,44 @@ function readinessFrame(
 ) {
 	return JSON.stringify({ type: "readiness", readiness, ready });
 }
+
+test("Node opens the Doc socket only with the exact bearer header", async () => {
+	const expected = `Bearer ${credential}`;
+	await using server = createServer();
+	let received: string[] | undefined;
+	server.on("upgrade", (request, socket) => {
+		received = request.headersDistinct.authorization;
+		if (request.headers.authorization !== expected) {
+			socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
+			return;
+		}
+		const accept = createHash("sha1")
+			.update(
+				`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`,
+			)
+			.digest("base64");
+		socket.end(
+			`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+		);
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	assert.ok(address && typeof address === "object");
+	const url = `ws://127.0.0.1:${address.port}/api/engine/doc/link/live`;
+	for (const authorization of [expected, undefined, "Bearer wrong"]) {
+		const socket = connectDocSocket(
+			url,
+			authorization ? { Authorization: authorization } : {},
+		);
+		const outcome = await new Promise<string>((resolve) => {
+			socket.addEventListener("open", () => resolve("open"));
+			socket.addEventListener("error", () => resolve("error"));
+		});
+		assert.deepEqual(received, authorization ? [authorization] : undefined);
+		assert.equal(outcome, authorization === expected ? "open" : "error");
+		if (outcome === "error") assert.equal(socket.readyState, WebSocket.CLOSED);
+	}
+});
 
 test("the Mac opens an authenticated socket and claims once before going idle", async (t) => {
 	const link = start(t);
