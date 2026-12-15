@@ -86,8 +86,13 @@ async function fixture(t: TestContext) {
 }
 type Rig = Awaited<ReturnType<typeof fixture>>;
 
-async function extractedOffer(f: Rig, activity_id: string) {
-	const file = await attach(f, activity_id);
+async function extractedOffer(
+	f: Rig,
+	activity_id: string,
+	rent = 32,
+	prior?: string,
+) {
+	const file = await attach(f, activity_id, prior);
 	await f.post(
 		job,
 		`deals/${deal}/documents/${file}/extractions`,
@@ -98,7 +103,7 @@ async function extractedOffer(f: Rig, activity_id: string) {
 			text_format_version: "v1",
 			pages: [
 				"LETTER OF INTENT",
-				"Premises: Fixture property\nBase rent: $32 per square foot per year",
+				`Premises: Fixture property\nBase rent: $${rent} per square foot per year`,
 			],
 		},
 		201,
@@ -204,8 +209,8 @@ async function attach(f: Rig, activity: string, prior?: string) {
 	const id = randomUUID();
 	await f.db.query(
 		`insert into document(id,name,r2_key,deal_id,kind,content_type,sha256,bytes,version,supersedes_id)
- values ($1,'Example.pdf',$2,$3,'offer','application/pdf',repeat($4,64),18,$5,$6)`,
-		[id, id, deal, prior ? "c" : "b", prior ? 2 : 1, prior ?? null],
+ values ($1,'Example.pdf',$2,$3,'offer','application/pdf',$4,18,coalesce((select version+1 from document where id=$5),1),$5)`,
+		[id, id, deal, randomBytes(32).toString("hex"), prior ?? null],
 	);
 	await f.db.query(
 		"insert into email_document(email_activity_id,document_id) values($1,$2)",
@@ -1020,36 +1025,39 @@ for (const change of [
 			);
 	});
 
-for (const [use, rent] of [
-	["file", "33"],
-	["email", "32"],
+for (const [latest, use, dismissPrevious] of [
+	[33, "file", false],
+	[33, "email", false],
+	[34, "file", false],
+	[34, "email", true],
 ] as const)
-	test(`a replacement offer can be settled through mail review and both messages re-reviewed using the ${use}`, async (t) => {
+	test(`replacement offer at ${latest} lets both drafts be reviewed using the ${use}${dismissPrevious ? " after dismissing 33" : ""}`, async (t) => {
 		const f = await fixture(t);
 		const { activity_id, card, original, drafts } = await inbound(f, true);
 		assert.ok(original);
-		const file = await attach(f, activity_id, original);
-		await f.post(
-			job,
-			`deals/${deal}/documents/${file}/extractions`,
-			{
-				method: "pdf_text",
-				model: null,
-				extractor_version: "test",
-				text_format_version: "v1",
-				pages: [
-					"LETTER OF INTENT",
-					"Premises: Fixture property\nBase rent: $33 per square foot per year",
-				],
-			},
-			201,
-		);
+		const rent = use === "file" ? String(latest) : "32";
+		const first = await extractedOffer(f, activity_id, 33, original);
+		const mail = `deals/${deal}/mail-changes`;
+		let file = first;
+		if (latest === 34) {
+			await f.refresh();
+			const [before] = (await f.read()).decisions;
+			assert.ok(before?.kind === "inbound");
+			const previous = before.effects.find((e) => e.kind === "mail_change");
+			assert.ok(previous);
+			file = await extractedOffer(f, activity_id, 34, first);
+			if (dismissPrevious)
+				await f.post(partner, `${mail}/${previous.id}/decision`, {
+					version: previous.version,
+					action: "dismiss",
+				});
+		}
 		await f.refresh();
 		const [conflict] = (await f.read()).decisions;
 		assert.ok(conflict?.kind === "inbound" && conflict.questions.length);
 		assert.deepEqual(
 			conflict.comparisons.map((c) => c.proposed),
-			["32", "33"],
+			["32", String(latest)],
 		);
 		const pending = conflict.effects.find((e) => e.kind === "mail_change");
 		assert.ok(pending);
@@ -1070,7 +1078,7 @@ for (const [use, rent] of [
 			{ ...input, current_hash: conflict.digest },
 			409,
 		);
-		await f.post(partner, `deals/${deal}/mail-changes/${pending.id}/decision`, {
+		await f.post(partner, `${mail}/${pending.id}/decision`, {
 			version: pending.version,
 			action: "round",
 			use: { rent_per_sf_yr: use },
@@ -1079,6 +1087,17 @@ for (const [use, rent] of [
 		const [resolved] = (await f.read()).decisions;
 		assert.ok(resolved?.kind === "inbound");
 		assert.deepEqual(resolved.questions, []);
+		assert.deepEqual(await (await f.request(partner, mail, {})).json(), {
+			changes: [],
+		});
+		const diagnostics = await f.request(
+			partner,
+			"job-runs/practice-diagnostics",
+			{},
+		);
+		assert.partialDeepStrictEqual(await diagnostics.json(), {
+			counts: { pending_reviews: 0 },
+		});
 		assert.deepEqual(
 			resolved.comparisons.map((c) => c.proposed),
 			[rent],
