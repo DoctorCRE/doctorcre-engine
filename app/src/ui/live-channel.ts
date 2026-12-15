@@ -11,7 +11,7 @@ const directory = ["clients", "vendors", "relationships", "contact-reasons", "se
 const dealViews = ["deals-board", "deal", "pipeline", "home-deals", "home-drop-reasons"] as const;
 const invoiceViews = ["invoices", "deal"] as const;
 const tours = ["calendar", "home-tours", "deal"] as const;
-const leadViews = ["leads", "home-leads"] as const;
+const leadViews = ["leads"] as const;
 
 const topics = {
   deal: [

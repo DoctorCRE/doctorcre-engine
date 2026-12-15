@@ -145,10 +145,18 @@ const dayShare = (at: string) => (Date.parse(at) - sevenAm) / (12 * 3_600_000);
 
 for (const theme of ["light", "dark"] as const)
   test(`The Day Ribbon draws today's meetings as bars on a 7 AM to 7 PM scale and lists them below in ${theme}`, async (t) => {
-    const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, { theme, meetings });
+    const page = await openHome(t, 1440, 900, [], [], dashboard, { theme, meetings });
     const ribbon = page.getByRole("region", { name: "Day Ribbon" });
     const track = ribbon.locator(".home-schedule-track");
     await ribbon.locator(".home-schedule-chips > li").nth(3).waitFor();
+    const [ribbonBox, scheduleBox, calendarBox] = await Promise.all([
+      ribbon.boundingBox(),
+      ribbon.getByRole("region", { name: "Today's Schedule" }).boundingBox(),
+      ribbon.getByRole("link", { name: "Open Calendar for today's schedule" }).boundingBox(),
+    ]);
+    assert.ok(ribbonBox && scheduleBox && calendarBox);
+    assert.equal(scheduleBox.width, ribbonBox.width);
+    assert.ok(ribbonBox.x + ribbonBox.width - calendarBox.x - calendarBox.width <= 12);
     const painted = await paintedRibbon(page);
     const width = painted.track.right - painted.track.left;
     assert.ok(width > 480, `the scale spans the ribbon: ${width}`);
@@ -224,7 +232,7 @@ for (const theme of ["light", "dark"] as const)
 
 for (const theme of ["light", "dark"] as const)
   test(`A day with no meetings keeps the 48px Day Ribbon with no bars or list in ${theme}`, async (t) => {
-    const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, { theme, meetings: [] });
+    const page = await openHome(t, 1440, 900, [], [], dashboard, { theme, meetings: [] });
     const ribbon = page.getByRole("region", { name: "Day Ribbon" });
     await ribbon.getByText("Nothing scheduled today.").waitFor();
     assert.equal(await ribbon.evaluate((node) => node.getBoundingClientRect().height), 48);
@@ -239,7 +247,7 @@ test("Tomorrow's ribbon places meetings on the same scale, all-day ones before i
     start: meeting.start.replace("2026-11-25", "2026-11-26"),
     end: meeting.end.replace("2026-11-26", "2026-11-27").replace("2026-11-25", "2026-11-26"),
   }));
-  const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, {
+  const page = await openHome(t, 1440, 900, [], [], dashboard, {
     meetings: [...tomorrow, { ...conference, start: "2026-11-26T06:00:00Z", end: "2026-11-27T06:00:00Z" }],
     agenda: { agenda_day: "tomorrow", agenda_date: "2026-11-26" },
   });
@@ -271,7 +279,7 @@ const crowded = [
 
 for (const theme of ["light", "dark"] as const)
   test(`A crowded Day Ribbon keeps every meeting's bar and chip apart, reachable and readable in ${theme}`, async (t) => {
-    const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, { theme, meetings: crowded });
+    const page = await openHome(t, 1440, 900, [], [], dashboard, { theme, meetings: crowded });
     await page
       .locator(".home-schedule-chips > li")
       .nth(crowded.length - 1)
@@ -309,7 +317,7 @@ const quarterHours = (starts: string[]) =>
 
 test("Four back-to-back 15-minute meetings each keep a bar and a full chip", async (t) => {
   const quarters = quarterHours(["15:00", "15:15", "15:30", "15:45"].map((time) => `2026-11-25T${time}:00Z`));
-  const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, { meetings: quarters });
+  const page = await openHome(t, 1440, 900, [], [], dashboard, { meetings: quarters });
   await page.locator(".home-schedule-chips > li").nth(3).waitFor();
   const painted = await paintedRibbon(page);
   assert.equal(new Set(painted.bars.map(({ box }) => box.top)).size, 1, "back-to-back quarters share one lane");
@@ -335,7 +343,7 @@ for (const [now, next] of [
   ["2026-11-25T23:30:00Z", "6:45 PM"],
 ] as const)
   test(`Across the changeover to ${next} as Next, every late-afternoon meeting stays readable and reachable`, async (t) => {
-    const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, { meetings: changeover, now });
+    const page = await openHome(t, 1440, 900, [], [], dashboard, { meetings: changeover, now });
     await page.locator(".home-schedule-chips > li").nth(3).waitFor();
     const painted = await paintedRibbon(page);
     assertReadable(painted);
@@ -357,7 +365,7 @@ for (const [now, next] of [
   ["2026-11-25T23:30:00Z", "6:45 PM"],
 ] as const)
   test(`At 1024 px beside an all-day meeting, the ${next} Next chip and the rest show their whole times and titles`, async (t) => {
-    const page = await openHome(t, 1024, 900, [], [], dashboard, undefined, { meetings: workday, now });
+    const page = await openHome(t, 1024, 900, [], [], dashboard, { meetings: workday, now });
     const ribbon = page.getByRole("region", { name: "Day Ribbon" });
     await ribbon.locator(".home-schedule-chips > li").nth(2).waitFor();
     const painted = await paintedRibbon(page);
@@ -371,7 +379,7 @@ test("Focusing a long late title at 1366 px keeps its chip and time in the list"
   const title =
     "Confirm the updated site plan and review the next steps for the office relocation with the leasing team and project leads before the walkthrough";
   const late = crowded.map((meeting, index) => (index === 6 ? { ...meeting, title } : meeting));
-  const page = await openHome(t, 1366, 900, [], [], dashboard, undefined, {
+  const page = await openHome(t, 1366, 900, [], [], dashboard, {
     meetings: late,
     now: "2026-11-25T23:30:00Z",
   });
@@ -392,7 +400,7 @@ test("Focusing a long late title at 1366 px keeps its chip and time in the list"
 for (const width of [320, 390] as const)
   for (const theme of ["light", "dark"] as const)
     test(`A ${width} px phone shows the Next meeting whole and readable in ${theme}`, async (t) => {
-      const page = await openHome(t, width, 844, [], [], dashboard, undefined, { theme, meetings: crowded });
+      const page = await openHome(t, width, 844, [], [], dashboard, { theme, meetings: crowded });
       const next = page.locator(".home-day-ribbon .home-next-meeting");
       await next.locator("time").waitFor();
       assert.equal(await next.locator("time").textContent(), "10:30 AM");
@@ -416,7 +424,7 @@ test("Home lists a step's items as toggles, never checkboxes, and still saves ea
       card(179, stepTitle, { ...progress.read(), due_on: "2026-11-25", action_version: progress.version }),
     ]),
   });
-  const page = await openHome(t, 1440, 900, [], [], home(), undefined, {
+  const page = await openHome(t, 1440, 900, [], [], home(), {
     configure: async (page) => {
       await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
         route.fulfill({ json: home() }),

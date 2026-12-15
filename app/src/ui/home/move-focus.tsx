@@ -195,14 +195,16 @@ export function MoveFocus({
     host.className = "home-focus-lead";
     return host;
   });
-  const initial = useRef({ record, move });
+  const metadata = phone ? [] : record.facts.filter(({ label }) => label === "Due" || label === "Stage");
+  const facts = phone ? record.facts : record.facts.filter((fact) => !metadata.includes(fact));
+  const initial = useRef({ record, facts, move });
   const surfaceRef = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
     const first = initial.current;
     const config = {
       record: {
-        facts: first.record.facts,
+        facts: first.facts,
         ...(first.record.openHref && { openHref: first.record.openHref }),
         title: first.move.title,
         eyebrow: "",
@@ -273,14 +275,14 @@ export function MoveFocus({
       if (!context && eyebrow) eyebrow.after(label);
       else if (!context) band.prepend(label);
     } else context?.remove();
-    const key = JSON.stringify([phone, move.title, move.category, move.status, record.facts]);
+    const key = JSON.stringify([phone, move.title, move.category, move.status, facts]);
     if (!surface || !title || key === shown.current) return;
     const switched = shown.current !== "";
     shown.current = key;
     surface.setAttribute("aria-label", move.title);
     title.textContent = move.title;
     surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(moveKindTag(move));
-    const next = paneFacts(record.facts);
+    const next = paneFacts(facts);
     const current = surface.querySelector(".v2-pane-facts");
     if (current && next.childElementCount) current.replaceWith(next);
     else if (current) current.remove();
@@ -299,7 +301,7 @@ export function MoveFocus({
         band.dataset.entering = "";
       }
     }
-  }, [move, record.facts, phone, lead]);
+  }, [move, facts, phone, lead]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
   const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
@@ -335,13 +337,21 @@ export function MoveFocus({
       )}
       {createPortal(
         <>
-          {fee !== undefined && (
-            <p className="home-focus-meta">
-              Est. fee <strong>{wholeDollars.format(fee)}</strong>
-              {!(move.kind === "item" && move.item.stepDirection && !move.item.due_on) && move.due && (
-                <span data-tone={move.group === "Overdue" ? "danger" : undefined}> · {move.due}</span>
+          {(fee !== undefined || metadata.length > 0) && (
+            <dl className="home-focus-meta">
+              {fee !== undefined && (
+                <div>
+                  <dt>Est. fee</dt>
+                  <dd>{wholeDollars.format(fee)}</dd>
+                </div>
               )}
-            </p>
+              {metadata.map(({ label, value, tone }) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd data-tone={tone}>{value}</dd>
+                </div>
+              ))}
+            </dl>
           )}
           {take && (
             <p className="home-doc-take">

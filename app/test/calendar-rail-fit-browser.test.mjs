@@ -16,7 +16,7 @@ for (const theme of ['light', 'dark']) for (const count of [0, 1, 2, 3, 6]) {
       start: new Date(fixtureTime + 3600000 * (index + 1)).toISOString(),
       end: new Date(fixtureTime + 3600000 * (index + 2)).toISOString(),
     }));
-    const page = await openHome(t, 1440, 900, [], [], undefined, undefined, { theme, meetings });
+    const page = await openHome(t, 1440, 900, [], [], undefined, { theme, meetings });
     const schedule = page.getByRole("region", { name: "Today's Schedule", exact: true });
     for (const [width, height] of [[1440, 900], [1280, 640], [390, 844], [1440, 900]]) {
       await page.setViewportSize({ width, height });

@@ -101,9 +101,9 @@ const budgets: Budget[] = [
     id: "B1 Home",
     path: "/",
     first: ".home-day-ribbon",
-    // Day Ribbon schedule/stakes, Doc's read, moves, board counts, and the open focus card are all Home data.
+    // The schedule, Doc's read, moves, and the open focus card are all Home data.
     records:
-      ".home-workspace :is([data-inbox-row], .home-schedule-chip, .home-next-meeting, .home-stakes, .home-docs-read, .home-board-figures, .home-focus .v2-pane-body)",
+      ".home-workspace :is([data-inbox-row], .home-schedule-chip, .home-next-meeting, .home-docs-read, .home-focus .v2-pane-body)",
     firstRecord: contentTop + headingRow,
     // Two-zone Desk centers the 680px Decision Workbench with calm outer margin that becomes the Doc docking bay.
     data: 25,

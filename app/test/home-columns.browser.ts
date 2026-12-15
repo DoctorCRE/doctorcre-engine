@@ -28,6 +28,82 @@ const step = card(12, "Send the revised floor plan");
 const email = reply(13, "File the confirmation email");
 const home = { ...dashboard, reminders: group([overdue, step]), inbox: group([email]), waiting: group([]) };
 
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+] as const) {
+  test(`The full call follow-up workbench fits at ${width} × ${height}`, async (t) => {
+    const quote =
+      "Please ask for the drawing with measurements and mark where the ramp would meet the existing sidewalk. " +
+      "We can review it with our architect before the next tour.";
+    const call = {
+      ...card(14, "Confirm the accessibility changes with the landlord", {
+        why: `${quote} Call with Riley Example yesterday.`,
+      }),
+      source_type: "capture_post_call_action",
+      item_id: `capture_post_call_action:${id(14)}`,
+      card_id: `capture_post_call_action:${id(14)}`,
+      kind_label: "Call follow-up",
+      deal_id: id(101),
+      due_on: today,
+      estimated_fee: 12500,
+      open_url: `/calls?session=${id(15)}`,
+      source_activity: {
+        kind: "call",
+        id: id(15),
+        happened_at: "2026-11-24T16:00:00Z",
+        contact: "Riley Example",
+        summary:
+          "The practice wants to confirm access from the visitor parking area to reception before reviewing the lease. " +
+          "The landlord can send a revised drawing with the layout of the ramp and the location of the door controls.",
+        quote,
+      },
+      step_items: [
+        { id: id(16), bullet: "Confirm who is drawing the revised entrance plan", completed_at: null },
+        { id: id(17), bullet: "Get a date for the landlord’s response", completed_at: null },
+      ],
+    };
+    const page = await openHome(
+      t,
+      width,
+      height,
+      [],
+      [],
+      {
+        ...dashboard,
+        reminders: group([call]),
+        inbox: group([]),
+        waiting: group([]),
+      },
+      { theme: "dark" },
+    );
+
+    const focus = page.getByRole("region", { name: "Selected move" });
+    await expect(focus).toContainText("Doc's take:");
+    for (const fact of ["Why now", "Due", "Stage", "Next step", "Last contact", "Est. fee"])
+      await expect(focus).toContainText(fact);
+    await expect(focus.getByText(`${quote} Call with Riley Example yesterday.`, { exact: true })).toBeVisible();
+    for (const item of call.step_items) await expect(focus.getByRole("button", { name: item.bullet })).toBeVisible();
+    await expect(focus.getByText(call.source_activity.summary)).toBeVisible();
+    await expect(focus.getByRole("textbox", { name: "Ask Doc" })).toBeVisible();
+    const ask = focus.locator(".home-ask-doc-host");
+    const actions = focus.locator(".v2-pane-actions");
+    for (const action of ["Mark done", "Snooze", "Drop"])
+      await expect(actions.getByRole("button", { name: action })).toBeVisible();
+    await expect(actions.getByRole("link", { name: "Talk to Doc" })).toBeVisible();
+    const askBox = await ask.boundingBox();
+    const actionBox = await actions.boundingBox();
+    assert.ok(askBox && actionBox);
+    assert.equal(await focus.evaluate((el) => el.scrollHeight - el.clientHeight), 0);
+    assert.ok(askBox.y >= 0 && askBox.y + askBox.height <= height, JSON.stringify(askBox));
+    assert.ok(
+      askBox.y + askBox.height <= actionBox.y && actionBox.y + actionBox.height <= height,
+      JSON.stringify({ askBox, actionBox }),
+    );
+    await expect(focus.getByText(quote)).toHaveCount(1);
+  });
+}
+
 test("Read-only Home stays open when today's outreach is unprepared", async (t) => {
   const api = "/api/engine/lead-management/outreach/daily-batch";
   const loaded = Promise.withResolvers<void>();
@@ -41,7 +117,7 @@ test("Read-only Home stays open when today's outreach is unprepared", async (t) 
   };
   let reads = 0;
   let prepares = 0;
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
     async configure(page) {
       await page.route("**/auth/session", (route) =>
         route.fulfill({
@@ -104,9 +180,54 @@ const outreachBatch = {
 
 for (const [width, height] of [
   [1440, 900],
+  [1280, 800],
+] as const) {
+  test(`Today starts with the visible priority move at ${width} × ${height}`, async (t) => {
+    const call = {
+      ...card(32, "Call about the lease terms", { due_on: today, estimated_fee: 12500 }),
+      item_id: `capture_post_call_action:${id(32)}`,
+      card_id: `capture_post_call_action:${id(32)}`,
+      source_type: "capture_post_call_action",
+      kind_label: "Call follow-up",
+    };
+    const newerReminders = Array.from({ length: 12 }, (_, index) =>
+      card(20 + index, `Send floor plan ${index + 1}`, { due_on: today, activity_at: "2026-11-25T15:00:00Z" }),
+    );
+    const page = await openHome(
+      t,
+      width,
+      height,
+      [],
+      [],
+      { ...home, reminders: group([...newerReminders, call]), inbox: group([]) },
+      {
+        async configure(page) {
+          await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: outreachBatch }));
+        },
+      },
+    );
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const todayGroup = queue.getByRole("region", { name: "Today", exact: true });
+    await expect(todayGroup.getByRole("heading", { name: "Today 15" })).toBeVisible();
+    const selected = todayGroup.getByRole("button", { pressed: true });
+    await expect(selected).toContainText(call.title);
+    await expect(selected).toContainText("$12,500");
+    const row = await selected.boundingBox();
+    const lane = await queue.boundingBox();
+    assert.ok(row && lane);
+    assert.ok(
+      row.y >= lane.y && row.y >= 0 && row.y + row.height <= Math.min(lane.y + lane.height, height),
+      JSON.stringify({ row, lane, height }),
+    );
+    await expect(todayGroup.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
+  });
+}
+
+for (const [width, height] of [
+  [1440, 900],
   [390, 844],
 ] as const) {
-  test(`Populated Home keeps boards, filters, and status legible in dark mode at ${width} × ${height}`, async (t) => {
+  test(`Populated Home keeps filters, moves, and status legible in dark mode at ${width} × ${height}`, async (t) => {
     const batch = {
       ...outreachBatch,
       drafts: [
@@ -117,7 +238,7 @@ for (const [width, height] of [
       ],
     };
     let radarReads = 0;
-    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+    const page = await openHome(t, width, height, [], comingUpDates, home, {
       theme: "dark",
       async configure(page) {
         await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: batch }));
@@ -138,35 +259,25 @@ for (const [width, height] of [
     const tabs = filters.getByRole("button");
     const outreach = queue.getByRole("region", { name: "Today’s outreach" });
     const first = queue.getByRole("button", { name: overdue.title });
-    const draft = outreach.getByRole("button", { name: /Avery Example/ });
-    const dealBoard = page.getByRole("region", { name: "Deal Board" });
-    const leadBoard = page.getByRole("region", { name: "Lead Board" });
-
-    await expect(outreach.getByRole("button")).toHaveCount(5);
-    await expect(first).toBeVisible();
-    const [deal, lead, row, filter, lane, status, ribbon, strip] = await Promise.all(
-      [
-        dealBoard,
-        leadBoard,
-        first,
-        filters,
-        queue,
-        notice,
-        page.locator(".home-day-ribbon"),
-        page.locator(".home-board-figures"),
-      ].map((el) => el.boundingBox()),
+    const draft = queue.getByRole("button", { name: /Avery Example/ });
+    await expect(page.getByRole("region", { name: /^(Deal|Lead) Board$/ })).toHaveCount(0);
+    await expect(page.getByText("Stakes in play", { exact: true })).toHaveCount(0);
+    await expect(outreach).toHaveCount(0);
+    await expect(queue.getByRole("region", { name: "Today", exact: true }).getByText("Lead · Draft ready")).toHaveCount(
+      5,
     );
-    assert.ok(deal && lead && row && filter && lane && status && ribbon && strip);
+    await expect(
+      queue.getByRole("region", { name: "Today", exact: true }).getByRole("heading", { name: "Today 8" }),
+    ).toBeVisible();
+    await expect(first).toBeInViewport();
     if (width === 1440) {
-      assert.ok(deal.y === ribbon.y + ribbon.height && deal.y === lead.y && deal.x + deal.width === lead.x);
-      assert.ok(Math.abs(deal.width - lead.width) <= 1 && strip.height <= 80 && lane.y === strip.y + strip.height);
-      assert.ok(filter.y + filter.height < 320 && row.y < 650, JSON.stringify({ filter, row }));
+      const [filter, lane, status, ribbon] = await Promise.all(
+        [filters, queue, notice, page.locator(".home-day-ribbon")].map((el) => el.boundingBox()),
+      );
+      assert.ok(filter && lane && status && ribbon);
+      assert.equal(lane.y, ribbon.y + ribbon.height);
+      assert.ok(filter.y + filter.height < 320);
       assert.ok(status.x >= lane.x + lane.width && status.y >= lane.y, JSON.stringify({ lane, status }));
-      const surface = await notice.evaluate((el) => getComputedStyle(el).backgroundColor);
-      assert.match(surface, /^rgb\(/);
-      t.diagnostic(`Filters y=${filter.y}, first move y=${row.y}, overview height=${strip.height}`);
-    } else {
-      assert.ok(row.y < deal.y && deal.y < lead.y);
     }
     await expect(page.locator("#homeRoot").getByRole("region", { name: "Territory Radar" })).toHaveCount(0);
     assert.equal(radarReads, 0);
@@ -182,6 +293,7 @@ for (const [width, height] of [
     if (screenshots) await page.screenshot({ path: `${screenshots}/home-all-1440-dark.png`, animations: "disabled" });
 
     await filters.getByRole("button", { name: "Leads 5" }).click();
+    await expect(outreach.getByRole("heading", { name: "Today’s outreach 5 ready" })).toBeVisible();
     await expect(outreach.getByRole("button")).toHaveCount(5);
     await expect(queue.locator(".home-move-group")).toHaveCount(1);
     if (width === 390) {
@@ -204,6 +316,7 @@ for (const [width, height] of [
     for (const label of ["Email", "Tasks"]) {
       await filters.getByRole("button", { name: new RegExp(`^${label} `) }).click();
       await expect(outreach).toHaveCount(0);
+      await expect(draft).toHaveCount(0);
     }
   });
 }
@@ -212,10 +325,10 @@ for (const [width, height] of [
   [1440, 900],
   [390, 844],
 ] as const)
-  test(`Today's outreach leads the queue and opens each written draft in the detail pane at ${width} × ${height}`, async (t) => {
+  test(`Today's outreach opens each written draft from Today at ${width} × ${height}`, async (t) => {
     let current = outreachBatch;
     const writes: string[] = [];
-    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+    const page = await openHome(t, width, height, [], comingUpDates, home, {
       async configure(page) {
         await page.route(`**${outreachApi}**`, (route) => {
           const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
@@ -238,23 +351,14 @@ for (const [width, height] of [
       },
     });
     const queue = page.getByRole("region", { name: "Your Moves" });
-    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    const outreach = queue.getByRole("region", { name: "Today", exact: true });
     const avery = outreach.getByRole("button", { name: /Avery Example/ });
-    await expect(outreach.getByRole("heading", { name: "Today’s outreach 2 ready" })).toBeVisible();
+    await expect(queue.getByRole("region", { name: "Today’s outreach" })).toHaveCount(0);
+    await expect(outreach.getByRole("heading", { name: "Today 5" })).toBeVisible();
+    await expect(outreach.getByRole("button").first()).toHaveText(/Due diligence ends/);
+    await expect(outreach.getByRole("button").last()).toHaveText(/Blair Example/);
     await expect(avery).toContainText("Dental · Example Beach · Dental and Optometry Associates");
     await expect(queue.locator("details")).toHaveCount(0);
-    const order = await page.evaluate(() => {
-      const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1;
-      return {
-        boards: top(".home-board-figures"),
-        filters: top(".home-queue .home-band"),
-        outreach: top(".home-daily-outreach"),
-        moves: top(".home-move-group:not(.home-daily-outreach)"),
-      };
-    });
-    assert.ok(order.outreach < order.moves, JSON.stringify(order));
-    if (width === 390) assert.ok(order.boards > order.moves, `a phone reads its moves first ${JSON.stringify(order)}`);
-    else assert.ok(order.boards < order.filters, `the overview precedes the queue ${JSON.stringify(order)}`);
 
     if (width === 390) {
       await avery.click();
@@ -278,7 +382,7 @@ for (const [width, height] of [
 
     await detail.getByRole("button", { name: "Skip this lead" }).click();
     await expect(detail.getByRole("heading", { name: "Blair Example" })).toBeVisible();
-    await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
+    await expect(outreach.getByRole("heading", { name: "Today 4" })).toBeVisible();
     await detail.getByRole("button", { name: "Approve all 1 & send" }).click();
     await expect(
       outreach.getByText("1 approved. Touch 1 starts today through Outlook; Touch 2 and 3 follow automatically."),
@@ -295,7 +399,7 @@ for (const [width, height] of [
   });
 
 test("Picking a move after a draft returns the pane to that move", async (t) => {
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
     async configure(page) {
       await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: outreachBatch }));
     },
@@ -310,7 +414,7 @@ test("Picking a move after a draft returns the pane to that move", async (t) => 
   await floorPlan.click();
   await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
   await expect(floorPlan).toHaveAttribute("aria-pressed", "true");
-  await expect(queue.locator(".home-daily-outreach [aria-pressed=true]")).toHaveCount(0);
+  await expect(queue.locator('[data-inbox-row^="outreach:"] [aria-pressed=true]')).toHaveCount(0);
 
   await blair.click();
   await queue
@@ -323,7 +427,7 @@ test("Picking a move after a draft returns the pane to that move", async (t) => 
 
 test("E on a picked draft leaves the outreach batch alone", async (t) => {
   const writes: string[] = [];
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
     async configure(page) {
       await page.route(`**${outreachApi}**`, (route) => {
         const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
@@ -333,19 +437,19 @@ test("E on a picked draft leaves the outreach batch alone", async (t) => {
       });
     },
   });
-  const outreach = page.getByRole("region", { name: "Today’s outreach" });
+  const outreach = page.getByRole("region", { name: "Today", exact: true });
   const avery = outreach.getByRole("button", { name: /Avery Example/ });
   await avery.click();
   await expect(avery).toBeFocused();
   await page.keyboard.press("e");
   // Skip posts after any approval E might have sent, so its answer proves no approval went first.
   await page.locator(".home-focus").getByRole("button", { name: "Skip this lead" }).click();
-  await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
+  await expect(outreach.getByRole("heading", { name: "Today 4" })).toBeVisible();
   assert.deepEqual(writes, ["/skip"]);
 });
 
 test("A draft waits while a move's save is in flight", async (t) => {
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
     async configure(page) {
       await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: outreachBatch }));
       await page.route("**/mcp", async (route) => {
@@ -377,7 +481,7 @@ for (const [width, height] of [
 ] as const)
   test(`A late Skip answer updates the drafts without reopening one the partner left at ${width} × ${height}`, async (t) => {
     let answer = () => {};
-    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+    const page = await openHome(t, width, height, [], comingUpDates, home, {
       async configure(page) {
         await page.route(`**${outreachApi}**`, async (route) => {
           if (route.request().method() === "GET") return route.fulfill({ json: outreachBatch });
@@ -391,7 +495,7 @@ for (const [width, height] of [
       },
     });
     const queue = page.getByRole("region", { name: "Your Moves" });
-    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    const outreach = queue.getByRole("region", { name: "Today", exact: true });
     await outreach.getByRole("button", { name: /Avery Example/ }).click();
     const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
     const skip = detail.getByRole("button", { name: "Skip this lead" });
@@ -405,8 +509,8 @@ for (const [width, height] of [
       await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
     }
     answer();
-    await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
-    await expect(outreach.locator("[aria-pressed=true]")).toHaveCount(0);
+    await expect(outreach.getByRole("heading", { name: "Today 4" })).toBeVisible();
+    await expect(outreach.locator('[data-inbox-row^="outreach:"] [aria-pressed=true]')).toHaveCount(0);
     if (width === 390) await expect(page.getByRole("dialog")).toHaveCount(0);
     else await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
   });
@@ -421,7 +525,7 @@ for (const [width, height, filter] of [
     const writes: { path: string; body: unknown }[] = [];
     const subject = "A suite near Example Beach";
     const body = "A *suite* just opened near you.\n\nBest regards,\nExample Partner";
-    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+    const page = await openHome(t, width, height, [], comingUpDates, home, {
       async configure(page) {
         await page.route(`**${outreachApi}**`, (route) => {
           const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
@@ -444,7 +548,10 @@ for (const [width, height, filter] of [
       },
     });
     const queue = page.getByRole("region", { name: "Your Moves" });
-    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    const outreach =
+      filter === "Leads"
+        ? queue.getByRole("region", { name: "Today’s outreach" })
+        : queue.getByRole("region", { name: "Today", exact: true });
     if (filter === "Leads") await queue.getByRole("button", { name: "Leads 2" }).click();
     await outreach.getByRole("button", { name: /Avery Example/ }).click();
     const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
@@ -509,7 +616,7 @@ for (const [width, height] of [
   for (const theme of ["light", "dark"] as const) {
     test(`Home queue, focus, and schedule at ${width} × ${height} in ${theme}`, async (t) => {
       const tours = width === 1440 ? [{ id: id(40), planned_on: today, deal_name: "Example tour", stop_count: 1 }] : [];
-      const page = await openHome(t, width, height, tours, comingUpDates, home, undefined, {
+      const page = await openHome(t, width, height, tours, comingUpDates, home, {
         theme,
         meetings: [
           {
@@ -576,7 +683,7 @@ for (const [width, height] of [
         await t.test("The pane combines the due date and timing", async () => {
           const facts = Object.fromEntries(
             await pane
-              .locator(".v2-pane-facts dt")
+              .locator(":is(.v2-pane-facts, .home-focus-meta) dt")
               .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
           );
           assert.equal(facts.Date, undefined);
@@ -625,8 +732,6 @@ for (const [width, height] of [
           return {
             queue: bounds(".home-queue")?.width,
             ribbon: bounds(".home-day-ribbon")?.bottom,
-            boardsTop: bounds(".home-board-figures")?.top,
-            boardsBottom: bounds(".home-board-figures")?.bottom,
             queueTop: bounds(".home-queue")?.top,
             focusTop: bounds(".home-focus")?.top,
             scroll: main.scrollHeight - main.clientHeight,
@@ -634,9 +739,8 @@ for (const [width, height] of [
         });
         assert.ok(sizes.queue && sizes.queue >= 360 && sizes.queue <= 380);
         assert.equal(sizes.scroll, 0);
-        assert.equal(sizes.boardsTop, sizes.ribbon);
-        assert.equal(sizes.queueTop, sizes.boardsBottom);
-        assert.equal(sizes.focusTop, sizes.boardsBottom);
+        assert.equal(sizes.queueTop, sizes.ribbon);
+        assert.equal(sizes.focusTop, sizes.ribbon);
         const edges = await page.evaluate(() => {
           const filter = document.querySelector(".home-queue .home-band .v2-segmented");
           const row = document.querySelector(".home-move-row");
@@ -652,12 +756,6 @@ for (const [width, height] of [
       await expect(first).toHaveCount(0);
       await queue.getByRole("button", { name: /^Tasks/ }).click();
       await expect(queue.getByText("Deal · Dates", { exact: true }).first()).toBeVisible();
-      await expect(
-        page.getByRole("region", { name: "Deal Board" }).getByRole("link", { name: /Site Selection/ }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("region", { name: "Lead Board" }).getByRole("link", { name: /Hot Leads/ }),
-      ).toBeVisible();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     });
   }
@@ -687,7 +785,7 @@ const shortRailMeetings = [
 ].map((meeting) => ({ ...meeting, context_label: "Example practice" }));
 
 test("Home marks one upcoming schedule chip and lays out meetings in order", async (t) => {
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, { meetings: shortRailMeetings });
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, { meetings: shortRailMeetings });
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
   const chips = schedule.locator("li.home-schedule-chip");
   await expect(chips).toHaveCount(4);
@@ -748,52 +846,19 @@ test("Home separates moves with hairlines and uses quiet styling for empty filte
   });
 });
 
-async function expectBoardColumns(boards: Locator) {
-  const counts = boards.locator(".home-snapshot-count");
-  await expect(counts).toHaveCount(6);
-  const cells = await counts.evaluateAll((counts) =>
-    counts.map((count) => {
-      const number = count.querySelector("strong");
-      const label = count.querySelector("span");
-      if (!number || !label) throw Error("Missing the count or label");
-      const range = document.createRange();
-      range.selectNodeContents(label);
-      return {
-        x: label.getBoundingClientRect().x,
-        y: number.getBoundingClientRect().y,
-        stacked: label.getBoundingClientRect().top >= number.getBoundingClientRect().bottom,
-        labelLines: range.getClientRects().length,
-        labelFits: range.getBoundingClientRect().right <= count.getBoundingClientRect().right,
-      };
-    }),
-  );
-  assert.ok(
-    cells.every(({ stacked, labelLines, labelFits }) => stacked && labelLines === 1 && labelFits),
-    JSON.stringify(cells),
-  );
-  const [dealColumns, leadColumns] = [cells.slice(0, 3), cells.slice(3)];
-  assert.equal(new Set(dealColumns.map(({ x }) => x)).size, 3);
-  assert.equal(new Set(leadColumns.map(({ x }) => x)).size, 3);
-  assert.equal(new Set(cells.map(({ y }) => y)).size, 1);
-}
-
 for (const theme of ["light", "dark"] as const) {
-  test(`The boards stay fixed as the queue scrolls at 1280 × 640 in ${theme}`, async (t) => {
-    const page = await openHome(t, 1280, 640, [], comingUpDates, busyHome, undefined, {
+  test(`Schedule stays fixed as the queue scrolls at 1280 × 640 in ${theme}`, async (t) => {
+    const page = await openHome(t, 1280, 640, [], comingUpDates, busyHome, {
       theme,
       meetings: shortRailMeetings,
     });
     const queue = page.getByRole("region", { name: "Your Moves" });
-    const boards = page.locator(".home-board-figures");
-    await expectBoardColumns(boards);
-    await expect(boards.getByRole("link", { name: /ETL Sent/ })).toBeInViewport();
-    const boardTops = () =>
-      boards.getByRole("region").evaluateAll((panels) => panels.map((el) => el.getBoundingClientRect().top));
-    const before = await boardTops();
-    assert.equal(before.length, 2);
+    const ribbon = page.getByRole("region", { name: "Day Ribbon" });
+    await expect(ribbon).toBeInViewport();
+    const before = await ribbon.boundingBox();
     await queue.locator(".home-move-row").last().scrollIntoViewIfNeeded();
     assert.ok(await queue.evaluate((el) => el.scrollTop > 0));
-    assert.deepEqual(await boardTops(), before);
+    assert.deepEqual(await ribbon.boundingBox(), before);
     assert.equal(await page.locator(".home-focus").evaluate((el) => el.scrollTop), 0);
     assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
   });
@@ -810,7 +875,7 @@ test("The Day Ribbon stays visible with the sidebar expanded at 1280 × 640", as
 
 test("Doc submits only on Enter and uses the selected deal", async (t) => {
   const calls: { question?: string }[] = [];
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
     configure: (page) => answerMoveQuestion(page, id(85), calls),
   });
   page.setDefaultTimeout(5000);
@@ -847,7 +912,7 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
 
 test("Ask Doc sits under a move's details with a suggestion that fills the question", async (t) => {
   const calls: { question?: string }[] = [];
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
     configure: (page) => answerMoveQuestion(page, id(86), calls),
   });
   page.setDefaultTimeout(5000);
@@ -875,7 +940,7 @@ for (const [width, height] of [
   [390, 844],
 ] as const) {
   test(`Home rolls the schedule ribbon to tomorrow when the Engine says so at ${width} × ${height}`, async (t) => {
-    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+    const page = await openHome(t, width, height, [], comingUpDates, home, {
       now: "2026-11-26T00:30:00Z",
       meetings: [
         { title: "Morning call", start: "2026-11-25T14:00:00Z", end: "2026-11-25T15:00:00Z" },
@@ -899,7 +964,7 @@ for (const [width, height] of [
 }
 
 test("Home keeps today's Schedule when the Engine sends no agenda day", async (t) => {
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
     meetings: [{ title: "Tomorrow tour", start: "2026-11-26T15:00:00Z", end: "2026-11-26T16:00:00Z" }, sampleMeeting],
   });
   page.setDefaultTimeout(5000);
@@ -912,7 +977,7 @@ test("Home restores a completed step with the toast's Undo", async (t) => {
   const stepId = overdue.action_id;
   let completed = false;
   const calls: { name: string; version: number }[] = [];
-  const page = await openHome(t, 1440, 900, [], [], home, undefined, {
+  const page = await openHome(t, 1440, 900, [], [], home, {
     configure: async (page) => {
       const current = () =>
         completed
@@ -976,7 +1041,7 @@ function homeShell(page: Page) {
 }
 
 test("Home keeps Cover in the account menu and opens Reports from the sidebar", async (t) => {
-  const page = await openHome(t, 1440, 900, [], [], home, undefined, {
+  const page = await openHome(t, 1440, 900, [], [], home, {
     configure: async (page) => {
       await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6&cover=other", (route) =>
         route.fulfill({
@@ -1084,7 +1149,7 @@ test("Shared critical dates show proposals on Calendar and confirmed dates on Ho
 });
 
 test("The critical-date and schedule reads remain available when the move read fails", async (t) => {
-  const page = await openHome(t, 1440, 900, [], comingUpDates, dashboard, undefined, {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, dashboard, {
     configure: async (page) => {
       await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
         route.fulfill({ status: 503, json: { error: "temporary_failure" } }),
@@ -1144,10 +1209,18 @@ for (const width of [1440, 1280, 390]) {
         { ...step, party_id: id(71), task_category: "Deals", contact },
       ]);
       const actor = theme === "light" ? PARTNERS[0] : PARTNERS[1];
-      const page = await openHome(t, width, 844, [], [], { ...home, reminders, inbox: group([]) }, undefined, {
-        theme,
-        actor,
-      });
+      const page = await openHome(
+        t,
+        width,
+        844,
+        [],
+        [],
+        { ...home, reminders, inbox: group([]) },
+        {
+          theme,
+          actor,
+        },
+      );
       const rows = page.locator(".home-move-row");
       await expect(rows).toHaveCount(3);
       assert.deepEqual(await rows.locator(".v2-tag").allTextContents(), ["Vendor Outreach", "Vendor Nurture", "Deal"]);
@@ -1229,7 +1302,7 @@ for (const width of [1440, 1280, 390]) {
 
 test("An incomplete decision list keeps the failure visible and never claims all clear", async (t) => {
   const empty = { ...home, reminders: group([]), inbox: group([]) };
-  const page = await openHome(t, 1440, 900, [], [], empty, undefined, { failedRead: "critical dates" });
+  const page = await openHome(t, 1440, 900, [], [], empty, { failedRead: "critical dates" });
   await expect(page.getByText("Critical dates unavailable.", { exact: true })).toBeVisible();
   await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
   await page.route("**/api/engine/calendar/critical-dates", (route) =>
@@ -1266,7 +1339,7 @@ test("Snoozed work stays off Home until it returns, with no Waiting section", as
 
 for (const width of [390, 1440])
   test(`Doc watches a thread in place, holds stale edits, and drops private wording with access at ${width}px`, async (t) => {
-    const page = await openHome(t, width, 900, [], comingUpDates, home, undefined, {
+    const page = await openHome(t, width, 900, [], comingUpDates, home, {
       configure: async (page) => {
         await answerMoveQuestion(page, id(85), []);
       },
@@ -1382,7 +1455,7 @@ test("Home Watch this starts from the email or lease behind the move", async (t)
     source_activity: { kind: "email", id: id(60), happened_at: "2026-11-25T15:00:00Z" },
   };
   const homeData = { ...dashboard, reminders: group([]), inbox: group([emailMove]), waiting: group([]) };
-  const page = await openHome(t, 1440, 900, [], [criticalDate(4, today)], homeData, undefined, {
+  const page = await openHome(t, 1440, 900, [], [criticalDate(4, today)], homeData, {
     meetings: [],
     configure: async (page) => {
       await page.route("**/api/engine/doc/watches*", (route) =>
@@ -1436,7 +1509,7 @@ test("A typed step says who owes it and never claims an unstated due date", asyn
     await expect(pane.getByRole("heading", { name: title, exact: true })).toBeVisible();
     return Object.fromEntries(
       await pane
-        .locator(".v2-pane-facts dt")
+        .locator(":is(.v2-pane-facts, .home-focus-meta) dt")
         .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
     );
   };
@@ -1445,7 +1518,7 @@ test("A typed step says who owes it and never claims an unstated due date", asyn
   const owedFacts = await facts(owed.title);
   assert.equal(owedFacts.Purpose, "Action owed");
   assert.equal(owedFacts.Due, undefined);
-  await expect(pane.locator(".home-focus-meta")).toHaveText("Est. fee $24,000");
+  await expect(pane.locator(".home-focus-meta dd").first()).toHaveText("$24,000");
   const chaseFacts = await facts(chase.title);
   assert.equal(chaseFacts.Purpose, "Follow up");
   assert.match(chaseFacts.Due ?? "", /^Nov 27/);
@@ -1472,7 +1545,6 @@ test("Home waits for delayed critical dates before opening the lead and keeps an
     [],
     [],
     { ...dashboard, reminders: group([todayTask]), inbox: group([]), waiting: group([]) },
-    undefined,
     {
       configure: async (page) => {
         await page.route("**/api/engine/calendar/critical-dates", async (route) => {

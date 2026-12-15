@@ -30,7 +30,7 @@ assert.ok(output);
 const moduleBag: { exports: unknown } = { exports: {} };
 new Function("require", "module", "exports", output.text)(createRequire(import.meta.url), moduleBag, moduleBag.exports);
 // Built directly from app/src/ui/home/daily-outreach-card.tsx in this checkout.
-const { DailyOutreachDetail, DailyOutreachList, useDailyOutreach } = moduleBag.exports as CardModule;
+const { DailyOutreachDetail, DailyOutreachRows, useDailyOutreach } = moduleBag.exports as CardModule;
 
 // eslint-disable-next-line no-restricted-syntax -- Query runs each notice once on a microtask instead of a timer, so answers settle before assertions.
 notifyManager.setScheduler((callback) => queueMicrotask(callback));
@@ -100,7 +100,7 @@ function Desk(props: { client: LeadClient; store: Pick<Storage, "getItem" | "set
     createElement(
       "div",
       { className: "queue" },
-      createElement(DailyOutreachList, { outreach, locked: false }),
+      createElement(DailyOutreachRows, { outreach, locked: false }),
       // Picking any other move clears the outreach pick, as Home's selectMove does.
       createElement("button", { type: "button", className: "other-move", onClick: () => outreach.pick(null) }),
     ),
@@ -168,7 +168,7 @@ async function mount(answer: (call: Call) => Reply | Promise<Reply>, readOnly = 
   };
 }
 
-const row = ".home-daily-outreach .home-move-row";
+const row = ".queue .home-move-row";
 const approve = ".home-daily-outreach-approve";
 
 test("Home lists today's drafts as rows, opens each written draft in the pane, skips one, then approves the rest", async () => {
@@ -195,7 +195,7 @@ test("Home lists today's drafts as rows, opens each written draft in the pane, s
     }
     throw new Error(`unexpected ${method} ${path}`);
   });
-  assert.match(home.text(), /Today’s outreach 2 ready/);
+  assert.equal(home.all(".queue .home-move-row").length, 2);
   assert.equal(home.all("details").length, 0, "no draft hides behind an expander");
   assert.equal(home.all("input[type=checkbox]").length, 0);
   assert.deepEqual(
@@ -233,7 +233,7 @@ test("Home lists today's drafts as rows, opens each written draft in the pane, s
   assert.ok(home.all(".pane [aria-label='Next draft']")[0]?.hasAttribute("disabled"));
 
   await home.click(".pane .home-daily-outreach-skip");
-  assert.match(home.text(), /Today’s outreach 1 ready/);
+  assert.equal(home.all(".queue .home-move-row").length, 1);
   assert.doesNotMatch(home.text(), /Blair Example/);
   assert.match(home.pane(), /Avery Example/, "skipping the last draft opens the one before it");
 
@@ -292,7 +292,7 @@ test("a Skip that answers after the partner opened another draft leaves that dra
   await flush(() => casey.click());
   assert.match(home.pane(), /Casey Example/);
   await flush(() => answer({ status: 200, body: current }));
-  assert.match(home.text(), /Today’s outreach 2 ready/);
+  assert.equal(home.all(".queue .home-move-row").length, 2);
   assert.match(home.pane(), /Casey Example/, "the answer does not pull the pane back to the skipped draft's place");
   await home.unmount();
 });
@@ -329,7 +329,7 @@ test("Home drafts today's batch once a day in a writable session", async () => {
     drafted.calls.map(({ method, path }) => `${method} ${path}`),
     [`GET ${api}`, `POST ${api}/prepare`],
   );
-  assert.match(drafted.text(), /Today’s outreach 2 ready/);
+  assert.equal(drafted.all(".queue .home-move-row").length, 2);
   assert.equal(drafted.values.get("doctorcre-daily-outreach:2026-12-15"), "1");
 
   await drafted.refresh();
@@ -426,7 +426,7 @@ test("a late approval names the next send window and a new day's batch replaces 
 
   current = batch({ date: "2026-12-16", drafts: [draft(3, "Casey Example")], preview_fingerprint: "c".repeat(64) });
   await home.refresh();
-  assert.match(home.text(), /Today’s outreach 1 ready/);
+  assert.equal(home.all(".queue .home-move-row").length, 1);
   assert.match(home.text(), /Casey Example/);
   assert.doesNotMatch(home.text(), /approved\./);
   await home.unmount();

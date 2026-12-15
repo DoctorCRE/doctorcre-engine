@@ -8,9 +8,9 @@ import {
   useLeadMutation,
   verticalLabels,
 } from "../lead-management/client.ts";
-import { DisclosureChevron, OpenArrow } from "./board-snapshot.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { outreachPreview } from "./outreach-text.ts";
+import { DisclosureChevron, OpenArrow } from "./queue-icons.tsx";
 
 const OUTREACH_QUERY_KEY = ["home-daily-outreach"] as const;
 const defaultClient = createLeadClient();
@@ -119,27 +119,22 @@ function draftMeta(draft: OutreachDraft, city: string | null) {
   return [verticalLabels[draft.vertical], city, draft.sequence_name].filter(Boolean).join(" · ");
 }
 
-/** Today's drafts as queue rows at the top of Your Moves, or the day's confirmation once approved. */
-export function DailyOutreachList({ outreach, locked }: { outreach: DailyOutreach; locked: boolean }) {
+export function DailyOutreachRows({ outreach, locked }: { outreach: DailyOutreach; locked: boolean }) {
   const { drafts, confirmed, picked, pick, edit } = outreach;
   if (confirmed)
     return (
-      <section className="home-move-group home-daily-outreach" aria-label="Today’s outreach">
-        <h3 className="home-group-heading">Today’s outreach</h3>
+      <>
         <p className="home-read-message" role="status">
           {confirmed.count} approved. {touchOneTiming(confirmed)}; Touch 2 and 3 follow automatically.
         </p>
         <a className="v2-btn v2-btn--quiet home-daily-outreach-link" href="/leads?tab=campaigns">
           Follow campaigns
         </a>
-      </section>
+      </>
     );
   if (!drafts.length) return null;
   return (
-    <section className="home-move-group home-daily-outreach" aria-label="Today’s outreach">
-      <h3 className="home-group-heading">
-        Today’s outreach <span className="v2-count">{drafts.length} ready</span>
-      </h3>
+    <>
       {drafts.map((draft) => {
         const { name, city } = outreachPreview(draft);
         return (
@@ -165,7 +160,7 @@ export function DailyOutreachList({ outreach, locked }: { outreach: DailyOutreac
           </div>
         );
       })}
-    </section>
+    </>
   );
 }
 

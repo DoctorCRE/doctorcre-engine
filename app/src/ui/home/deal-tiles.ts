@@ -66,10 +66,6 @@ export function comingUp(dates: readonly CriticalDate[], today: string, viewer?:
 
 type BoardDeal = {
   id: string;
-  name: unknown;
-  attention?: unknown;
-  operating_state?: unknown;
-  phase?: unknown;
   open_actions?: unknown;
   last_step?: unknown;
   last_touch?: unknown;
@@ -78,11 +74,8 @@ type BoardDeal = {
 export type BoardRules = {
   localDeals: (deals: unknown[]) => BoardDeal[];
   groupByColumn: (deals: BoardDeal[]) => {
-    columns: { slug: string; label: string; deals: BoardDeal[] }[];
+    columns: { label: string; deals: BoardDeal[] }[];
   };
-  attentionReason: (deal: BoardDeal) => string | null;
-  missingNextStep: (deal: BoardDeal) => boolean;
-  dealName: (name: unknown) => string;
 };
 
 export type DealGlance = Readonly<{
@@ -113,39 +106,12 @@ function lastContact({ last_step, last_touch }: BoardDeal): DealGlance["last"] {
   return isDay(last_touch) ? { text: null, day: last_touch } : null;
 }
 
-// The board's phases from Research onward, by the stage the Deal Board counts them under; Prospects are left out.
-const STAGES = {
-  research: "siteSelection",
-  site_selection: "siteSelection",
-  negotiation: "negotiating",
-  legal: "closingSoon",
-  due_diligence: "closingSoon",
-  closing: "closingSoon",
-} as const;
-type Stage = (typeof STAGES)[keyof typeof STAGES];
-const isStaged = (slug: string): slug is keyof typeof STAGES => Object.hasOwn(STAGES, slug);
-
-/** Local Deals needing attention by name and reason, and active non-parked deals from Research onward by stage. */
-export function dealsAtAGlance(board: unknown, rules: BoardRules) {
+export function dealContext(board: unknown, rules: BoardRules): Readonly<Record<string, DealGlance>> {
   if (!record(board) || !Array.isArray(board.deals)) throw Error("Deals unavailable");
   const { columns } = rules.groupByColumn(rules.localDeals(board.deals));
-  const open = columns.flatMap((column) => column.deals);
-  const attention = open.flatMap((deal) => {
-    const reason = rules.attentionReason(deal) ?? (rules.missingNextStep(deal) ? "No next step" : null);
-    return reason ? [{ id: deal.id, name: rules.dealName(deal.name), reason }] : [];
-  });
-  const context: Readonly<Record<string, DealGlance>> = Object.fromEntries<DealGlance>(
+  return Object.fromEntries<DealGlance>(
     columns.flatMap(({ label, deals }) =>
       deals.map((deal) => [deal.id, { stage: label, next: nextStep(deal.open_actions), last: lastContact(deal) }]),
     ),
   );
-  const stages: Record<Stage, number> = { siteSelection: 0, negotiating: 0, closingSoon: 0 };
-  for (const { slug, deals } of columns)
-    if (isStaged(slug))
-      stages[STAGES[slug]] += deals.filter((deal) => (deal.operating_state ?? "active") === "active").length;
-  return {
-    attention,
-    context,
-    stages: { active: stages.siteSelection + stages.negotiating + stages.closingSoon, ...stages },
-  };
 }

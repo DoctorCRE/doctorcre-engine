@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
-import { OpenArrow } from "./board-snapshot.tsx";
-import { type stakesInPlay, wholeDollars } from "./briefing.ts";
 import type { MeetingRead } from "./meetings";
+import { OpenArrow } from "./queue-icons.tsx";
 import {
   ended,
   type MeetingRow,
@@ -59,18 +58,6 @@ export function useTodayTours(enabled: boolean, today: string) {
 
 function formatMeetingTime(meeting: MeetingRow["meeting"]): string {
   return meeting.all_day === true ? "All day" : clock.format(new Date(meeting.start));
-}
-
-function stakesMeta(stakes: NonNullable<ReturnType<typeof stakesInPlay>>): string {
-  const deals = stakes.dealCount
-    ? `${stakes.dealCount} ${stakes.dealCount === 1 ? "deal" : "deals"}`
-    : "No fees listed";
-  const overdue = stakes.overdueCount
-    ? stakes.dealCount
-      ? `${stakes.overdueCount} overdue`
-      : `${stakes.overdueCount} ${stakes.overdueCount === 1 ? "move" : "moves"} overdue`
-    : "none overdue";
-  return `${deals}, ${overdue}`;
 }
 
 /** Preserves answered ended meetings across refreshes for the same actor so tile and Focus Modal agree. */
@@ -234,8 +221,6 @@ export function DayRibbon({
   pending,
   failed,
   toursError,
-  stakes,
-  stakesPending,
   children,
 }: {
   rows: readonly MeetingRow[];
@@ -245,8 +230,6 @@ export function DayRibbon({
   pending: boolean;
   failed: boolean;
   toursError: boolean;
-  stakes: ReturnType<typeof stakesInPlay>;
-  stakesPending: boolean;
   children: ReactNode;
 }) {
   const now = useScheduleClock(rows);
@@ -314,21 +297,6 @@ export function DayRibbon({
         unavailable={failed}
         pending={pending}
       />
-      {stakes ? (
-        <div className="home-stakes" data-empty={!stakes.dealCount || undefined}>
-          <strong>Stakes in play</strong>
-          {stakes.dealCount > 0 && (
-            <>
-              <span className="home-stakes-figure">{wholeDollars.format(stakes.estimatedFee)}</span>
-              <span className="sr-only"> in </span>
-            </>
-          )}
-          <span className="home-stakes-meta">{stakesMeta(stakes)}</span>
-        </div>
-      ) : (
-        // Holds the cell's place until the queue answers, so the rail never slides over.
-        stakesPending && <div className="home-stakes" aria-hidden="true" data-pending="" />
-      )}
       {children}
     </section>
   );

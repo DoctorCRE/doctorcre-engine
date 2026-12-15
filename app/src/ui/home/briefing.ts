@@ -1,7 +1,7 @@
 import { centralToday } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import { draftReference } from "./engine-review.ts";
-import { type LeadMove, leadMove, moveDealFee, paneHeader, type QueueMove } from "./move-queue.ts";
+import { type LeadMove, leadMove, paneHeader, type QueueMove } from "./move-queue.ts";
 import { tileOf } from "./sections.tsx";
 import { type MeetingRow, nowLine } from "./today-lines.ts";
 
@@ -11,27 +11,6 @@ export const wholeDollars = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 0,
   maximumFractionDigits: 0,
 });
-
-type Stakes = {
-  estimatedFee: number;
-  dealCount: number;
-  overdueCount: number;
-};
-
-export function stakesInPlay(moves: readonly QueueMove[] | undefined): Stakes | null {
-  if (!moves) return null;
-  const deals = new Map<string, number>();
-  let overdueCount = 0;
-  for (const move of moves) {
-    if (move.group === "Overdue") overdueCount++;
-    if (move.group !== "Today") continue;
-    const stake = moveDealFee(move);
-    if (stake && !deals.has(stake.dealId)) deals.set(stake.dealId, Math.round(Number(stake.estimatedFee) * 100));
-  }
-  let totalCents = 0;
-  for (const feeCents of deals.values()) totalCents += feeCents;
-  return { estimatedFee: totalCents / 100, dealCount: deals.size, overdueCount };
-}
 
 function leadReason({ move, reason }: LeadMove): string {
   switch (reason.kind) {
