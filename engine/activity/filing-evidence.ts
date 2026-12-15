@@ -4,9 +4,15 @@ import {
 	sql,
 	type Transaction,
 } from "kysely";
+import { beforeEmailHistory } from "../leads/email-history.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
-import type { LinkFacts } from "./link-ladder.ts";
+import {
+	type LinkFacts,
+	linkLadder,
+	needsFilingReview,
+	rankFilingChoices,
+} from "./link-ladder.ts";
 
 export type About =
 	| { deal_id: string }
@@ -121,6 +127,14 @@ export async function eligibleMailLinks(
 			and (${allowConflictingDeals} or not exists (
 				select from activity_about filed
 				where filed.activity_id = ${activityId} and filed.deal_id <> candidate.deal_id
+			))
+			and (${allowConflictingDeals} or candidate.deal_id is null or not exists (
+				select from proposal p where p.activity_id = ${activityId}
+					and (p.kind = 'file_to_deal' or p.kind = 'possible_new_deal' and coalesce(${filingScope("p")}, 'deal') <> 'vendor')
+					and (p.status in ('accepted', 'dismissed') or p.status = 'pending' and (
+						p.deal_id is distinct from candidate.deal_id or p.changed_for_user_id is distinct from ${ACTING_USER}
+						or p.ball_user_id is distinct from ${ACTING_USER}
+					))
 			))
 			and not exists (
 				select from proposal p
@@ -368,4 +382,131 @@ export async function firstDeliveryVendor(tx: Transaction<DB>, sender: string) {
 		select party_id from sender_vendors
 	`.execute(tx);
 	return another ? undefined : vendor;
+}
+
+const SIGNATURE_TAIL_LINES = 8;
+const closing =
+	/^(?:--|(?:thanks|thank you|best|best regards|kind regards|regards|sincerely|cheers)[,.!]?|sent from my .*)$/i;
+
+// A sign-off address is the sender's office, not a site the email is about.
+function beforeSignature(text: string) {
+	const lines = text.split("\n");
+	const cut = lines.findIndex((line, index) => {
+		const mark = line.trim();
+		return (
+			mark === "--" ||
+			(closing.test(mark) && lines.length - index <= SIGNATURE_TAIL_LINES)
+		);
+	});
+	return cut < 0 ? text : lines.slice(0, cut).join("\n");
+}
+
+type FilingMail = { subject: string; body: string; authored: string | null };
+type FilingDeals = Parameters<typeof rankFilingChoices>[0]["deals"];
+
+export function rankMailFiling(mail: FilingMail, deals: FilingDeals) {
+	return rankFilingChoices({
+		text: `${mail.subject}\n${beforeSignature(mail.authored ?? beforeEmailHistory(mail.body))}`,
+		deals,
+		vendors: [],
+		leads: [],
+	});
+}
+
+export async function mailFilingAllowed(tx: Transaction<DB>) {
+	const {
+		rows: [storage],
+	} = await sql<{
+		installed: boolean;
+	}>`select to_regprocedure('next.mail_filing_choice()') is not null as installed`.execute(
+		tx,
+	);
+	if (!storage?.installed) return false;
+	const {
+		rows: [policy],
+	} = await sql<{
+		choice: string | null;
+	}>`select mail_filing_choice() as choice`.execute(tx);
+	return policy?.choice === "current_rules";
+}
+
+export const filingDealJoins = sql`
+    left join lateral (select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1) ph on true
+    left join lateral (select p.id as party_id, p.name from deal_party dp join party p on p.id = dp.party_id
+      where dp.deal_id = d.id and dp.role = 'client' order by p.id limit 1) cl on true
+    left join lateral (select jsonb_agg(jsonb_build_object('property_id', p.id, 'address', p.address, 'name', p.name)
+      order by dp.created_at, p.id) as properties from deal_property dp join property p on p.id = dp.property_id
+      where dp.deal_id = d.id) prop on true
+    where coalesce(ph.phase, '') not in ('closed', 'dead')`;
+
+export async function filingConflict(
+	tx: Transaction<DB>,
+	mail: FilingMail,
+	target: string,
+	requireActive = false,
+) {
+	const {
+		rows: [open],
+	} = await sql<{
+		deals: (FilingDeals[number] & { parked: boolean })[] | null;
+	}>`
+		select jsonb_agg(candidate) as deals from (
+			select d.id as deal_id, d.name, d.parked_at is not null as parked, cl.name as client_name,
+				coalesce(prop.properties, '[]') as properties
+			from deal d ${filingDealJoins}
+		) candidate
+	`.execute(tx);
+	const deals = open?.deals ?? [];
+	if (requireActive && !deals.some((d) => d.deal_id === target && !d.parked))
+		return true;
+	const choices = rankMailFiling(mail, deals);
+	return (
+		needsFilingReview(choices) ||
+		choices.some((c) => c.kind === "deal" && c.id !== target)
+	);
+}
+
+// Callers hold the email lock across both this read and the link insert.
+export async function decideAutomaticFiling(
+	tx: Transaction<DB>,
+	source: string,
+	proposedDeal: string,
+) {
+	const review = { outcome: "review" } as const;
+	const {
+		rows: [mail],
+	} = await sql<
+		FilingMail & {
+			filed: boolean;
+			conversation_id: string | null;
+			happened_at: string;
+		}
+	>`
+		select e.subject, e.body, e.authored, e.conversation_id, a.happened_at::text,
+			exists (select from activity_about aa where aa.activity_id = e.activity_id and aa.deal_id = ${proposedDeal}) as filed
+		from email e join activity a on a.id = e.activity_id join email_mailbox m using (activity_id)
+		where a.id = ${source} and m.user_id = ${ACTING_USER}
+			and a.changed_by_job = 'mail_capture' and a.changed_for_user_id = m.user_id
+			and not exists (select from lead_email_source l where l.activity_id = e.activity_id)
+			and not exists (select from lead_source_sender l where lower(l.address) = e.sender or l.domain = split_part(e.sender, '@', 2))
+	`.execute(tx);
+	if (!mail) return review;
+	if (mail.filed) return { outcome: "unchanged" } as const;
+	if (!(await mailFilingAllowed(tx))) return review;
+	const match = linkLadder(
+		await linkFacts(tx, {
+			...mail,
+			activity_id: source,
+			addresses: [],
+			explicit_deal_id: null,
+		}),
+	);
+	if (match.outcome !== "linked" || match.deal_id !== proposedDeal)
+		return review;
+	if (await filingConflict(tx, mail, proposedDeal, true)) return review;
+	if (
+		!(await eligibleMailLinks(tx, source, [{ deal_id: proposedDeal }])).length
+	)
+		return review;
+	return { outcome: "file", dealId: proposedDeal, reason: match.rule } as const;
 }

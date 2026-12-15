@@ -1298,13 +1298,16 @@ export async function saveDocJudgment(
 			id: string;
 			source_hash: string;
 			message_id: string | null;
+			authored: string | null;
+			history: string | null;
 		}
 	>`
-		select j.id, e.message_id, 'sha256:' || encode(j.claim_source_hash, 'hex') as source_hash,
+		select j.id, e.message_id, e.authored, e.history, 'sha256:' || encode(j.claim_source_hash, 'hex') as source_hash,
 			${judgmentInput}
 		from doc_judgment_job j join email e using (activity_id)
 		where j.owner_user_id = ${owner} and j.claim_id = ${claim_id} and ${unexpired}
 		  and (j.claim_source_hash = ${sourceHash} or ${outcome.kind} <> 'answered')
+		limit 1
 	`.execute(tx);
 	if (!job) return 404;
 	const result =

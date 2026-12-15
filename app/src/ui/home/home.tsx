@@ -95,6 +95,7 @@ import {
   moveGroups,
   moveMatches,
   moveTone,
+  outstandingDecisions,
   paneHeader,
   type QueueMove,
   queueMoves,
@@ -1519,7 +1520,7 @@ function Inbox({
     waiting: useTileRows(tiles.waiting, !redesigned && pinnedTile === "waiting" ? reviewing : null),
   };
   const homeLoaded = query.data != null;
-  useHomeTabBadge(home, homeLoaded ? tiles.reminders.length + tiles.inbox.length : null);
+  useHomeTabBadge(home, homeLoaded ? outstandingDecisions([...tiles.reminders, ...tiles.inbox]) : null);
   const moves = queueMoves(
     drawn,
     comingUpDates.rows,

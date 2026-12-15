@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	type Expression,
 	type RawBuilder,
@@ -53,7 +54,16 @@ import { activityDay, activityWhen, emailTopic } from "./plain-activity.ts";
 import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
 
+type FilingReference = SuggestionReference & {
+	activity_id: string;
+	subject: string;
+	scope: string | null;
+	mailbox: string | null;
+	groupable: boolean;
+};
+
 type ReviewRow = {
+	filing_members: FilingReference[] | null;
 	id: string;
 	source_version: string;
 	source_change_id: string;
@@ -507,6 +517,11 @@ function visibleSuggestions(
 				end as suggestion_title,
 				coalesce(${senderLabel("e")}, nullif(btrim(candidate.name), ''), candidate.source_row->>'address') as email_sender,
 				e.subject as email_subject,
+				case when p.kind in ('file_to_deal', 'possible_new_deal') and p.activity_kind = 'email' then
+					jsonb_build_object('subject', e.subject, 'scope', ${mailFilingScope(userId)},
+						'mailbox', p.changed_for_user_id, 'groupable', e.conversation_id is not null and ask.id is null
+							and not exists (select from activity_about filed where filed.activity_id = p.activity_id and filed.deal_id is not null))
+				end as filing,
 				case when p.kind in ('file_to_deal', 'possible_new_deal') and not exists (
 					select from activity_about where activity_id = e.activity_id and deal_id is not null
 				) then e.sender end as unfiled_sender,
@@ -566,6 +581,41 @@ function visibleSuggestions(
 	`;
 }
 
+function filingMembers(card: ReviewRow) {
+	if (!card.filing_members) return {};
+	const candidates = new Map<string, string[]>();
+	for (const member of card.filing_members) {
+		const options = candidates.get(member.activity_id) ?? [];
+		options.push(JSON.stringify([member.kind, member.deal_id, member.scope]));
+		candidates.set(member.activity_id, options);
+	}
+	return {
+		filing_members: card.filing_members.map(
+			({ id, scope, mailbox, groupable, ...member }) => ({
+				...member,
+				proposal_id: id,
+				filing_choices: filingChoices(scope),
+				...(groupable &&
+					mailbox &&
+					card.mail_card_id && {
+						display_group: createHash("sha256")
+							.update(
+								JSON.stringify([
+									mailbox,
+									card.mail_card_id,
+									member.kind,
+									member.deal_id,
+									scope,
+									candidates.get(member.activity_id)?.sort(),
+								]),
+							)
+							.digest("hex"),
+					}),
+			}),
+		),
+	};
+}
+
 function suggestionRows(dashboard: boolean) {
 	return sql`
 		with grouped as (
@@ -577,6 +627,7 @@ function suggestionRows(dashboard: boolean) {
 				array_agg(id) over all_members as member_ids,
 				array_agg(id) filter (where status = 'pending' and kind <> 'email_lead') over all_members as pending_member_ids,
 				md5(string_agg(id::text, ':') filter (where status = 'pending') over all_members) as source_version,
+				jsonb_agg(reference || filing) filter (where status = 'pending' and filing is not null) over all_members as filing_members,
 				jsonb_agg(reference)
 					filter (where status = 'pending' and decision_position = 1 ${dashboard ? sql`and kind <> 'email_lead'` : sql``}) over all_members as suggestions
 			from visible_suggestions visible
@@ -633,7 +684,7 @@ function homeReviewGroups(
 		suggestion_groups as (${suggestionRows(dashboard)}),
 		draft_cards as (
 			select d.*, greatest(d.draft_change_id, s.suggestion_change_id)::text as source_change_id,
-				s.suggestions, s.member_ids, s.pending_member_ids, s.due_on, coalesce(s.late_target, false) as late_target
+				s.suggestions, s.filing_members, s.member_ids, s.pending_member_ids, s.due_on, coalesce(s.late_target, false) as late_target
 			from draft_groups d
 			left join suggestion_groups s on s.mail_group = d.mail_group and not d.sent_confirmed
 			where d.status = 'pending' or s.id is null
@@ -1226,6 +1277,7 @@ export async function readHomeReviewCards(
 				...(draft.suggestions?.map(({ id }) => id) ?? []),
 			],
 			...(draft.suggestions && { suggestions: draft.suggestions }),
+			...filingMembers(draft),
 			reply_draft_id: draft.id,
 			reply_draft_status: draft.status,
 			failure_reason: draft.failure_reason,
@@ -1282,6 +1334,7 @@ export async function readHomeReviewCards(
 				partner_ask_id: suggestion.partner_ask_id,
 				merged_source_ids: suggestion.suggestions.map(({ id }) => id),
 				suggestions: suggestion.suggestions,
+				...filingMembers(suggestion),
 				...(fallback && { fallback_reply_draft: fallback }),
 				source_activity: suggestion.activity_id
 					? {

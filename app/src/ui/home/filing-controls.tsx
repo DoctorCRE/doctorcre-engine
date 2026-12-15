@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { DealPicker } from "../deal-picker.tsx";
 import type { TextDraft } from "./draft-edits.ts";
-import type { FilingChoice, FilingReasonRefusal } from "./engine-review.ts";
+import type { FilingChoice, FilingReasonRefusal, Suggestion } from "./engine-review.ts";
 import { type InboxClient, object } from "./inbox.tsx";
 
 export type FilingDestination = { deal_id: string } | { vendor_id: string };
@@ -295,5 +295,25 @@ export function FilingControls({
       )}
       {active?.kind === "vendor" && <VendorPicker file={file} />}
     </>
+  );
+}
+
+export function renderFilingGroups(proposals: Suggestion[], render: (proposal: Suggestion) => ReactNode) {
+  const rows = new Map<string, Suggestion[]>();
+  for (const proposal of proposals) {
+    const key = proposal.member?.group || proposal.id;
+    const group = rows.get(key);
+    if (group) group.push(proposal);
+    else rows.set(key, [proposal]);
+  }
+  return [...rows].map(([key, group]) =>
+    group.length === 1 ? (
+      group.map(render)
+    ) : (
+      <details key={key}>
+        <summary>{group.length} emails to file</summary>
+        {group.map(render)}
+      </details>
+    ),
   );
 }

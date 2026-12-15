@@ -42,26 +42,53 @@ export function draftCardStatus(item: InboxItem) {
   return draft ? draftStatus(draft.status, draft.failureReason) : null;
 }
 
-type ProposalReference = { id: string; emailId: string | null };
+type FilingMember = {
+  raw: Record<string, unknown>;
+  id: string;
+  emailId: string;
+  subject: string;
+  group: string | null;
+};
+type ProposalReference = { id: string; emailId: string | null; member?: FilingMember };
+
+export function filingMembers(item: ReviewItem) {
+  if (!("filing_members" in item) || !Array.isArray(item.filing_members)) return;
+  const members = new Map<string, FilingMember>();
+  for (const row of item.filing_members) {
+    if (!isRecord(row) || typeof row.proposal_id !== "string" || typeof row.activity_id !== "string")
+      throw unreadable();
+    members.set(row.proposal_id, {
+      raw: row,
+      id: row.proposal_id,
+      emailId: row.activity_id,
+      subject: string(row.subject)?.trim() || "No subject",
+      group: string(row.display_group),
+    });
+  }
+  return members;
+}
+
+function isEmailFiling(row: Record<string, unknown>) {
+  return row.activity_kind === "email" && (row.kind === "file_to_deal" || row.kind === "possible_new_deal");
+}
 
 function proposalReferences(item: ReviewItem): ProposalReference[] {
   const review = "completion_review" in item ? item.completion_review : null;
   if (isRecord(review) && typeof review.proposal_id === "string") return [{ id: review.proposal_id, emailId: null }];
   const suggestions = "suggestions" in item ? item.suggestions : null;
-  return Array.isArray(suggestions)
-    ? suggestions.flatMap((row: unknown) =>
-        isRecord(row) && typeof row.id === "string"
-          ? [{ id: row.id, emailId: row.activity_kind === "email" ? string(row.activity_id) : null }]
-          : [],
-      )
-    : [];
+  const members = filingMembers(item);
+  const refs = new Map<string, ProposalReference>();
+  for (const row of Array.isArray(suggestions) ? suggestions : []) {
+    if (!isRecord(row) || typeof row.id !== "string") continue;
+    if (members && isEmailFiling(row)) continue;
+    refs.set(row.id, { id: row.id, emailId: row.activity_kind === "email" ? string(row.activity_id) : null });
+  }
+  for (const member of members?.values() ?? []) refs.set(member.id, { id: member.id, emailId: member.emailId, member });
+  return [...refs.values()];
 }
 
 export function proposalIds(item: ReviewItem) {
   return proposalReferences(item).map(({ id }) => id);
-}
-function matchesProposal(item: ReviewItem, id: string) {
-  return proposalIds(item).includes(id);
 }
 
 export function draftReference(item: ReviewItem) {
@@ -264,6 +291,7 @@ export type Suggestion = {
   canAccept: boolean;
   filingChoices: FilingChoice[] | undefined;
   filingEmailId: string | null;
+  member?: FilingMember;
 };
 
 // Header, greeting and "On … wrote:" lines say nothing about the deal.
@@ -277,7 +305,7 @@ function firstLine(text: string) {
   return line && line.length > 160 ? `${line.slice(0, 159)}…` : line || null;
 }
 
-function parseProposal(value: Record<string, unknown>, { id, emailId }: ProposalReference, canAccept: boolean) {
+function parseProposal(value: Record<string, unknown>, { id, emailId, member }: ProposalReference, canAccept: boolean) {
   const kind = string(value.kind) ?? "";
   const label = kinds.get(kind);
   if (value.proposal_id !== id || typeof value.evidence !== "string" || !label) throw unreadable();
@@ -310,6 +338,7 @@ function parseProposal(value: Record<string, unknown>, { id, emailId }: Proposal
     canAccept,
     filingChoices: choices,
     filingEmailId: choices?.length ? emailId : null,
+    ...(member && { member }),
   };
   return { proposal, thread, ownerId: string(value.owner_party_id) };
 }
@@ -496,12 +525,13 @@ export async function saveEngineReview(
 ) {
   const { args, verb } = request;
   if (verb === "decide-engine-home-proposal") {
-    if (typeof args.id !== "string" || !matchesProposal(item, args.id)) throw unreadable();
-    const result = await answer(rpc, verb, args);
+    const ref = proposalReferences(item).find(({ id }) => id === args.id);
+    if (!ref) throw unreadable();
+    const result = await answer(rpc, verb, ref.member ? { ...args, activity_id: ref.member.emailId } : args);
     if (result.error === "already_decided") return "already_decided";
     if (result.proposal_id !== args.id || result.status !== (args.decision === "accept" ? "accepted" : "dismissed"))
       throw unreadable();
-    if (args.decision === "accept") clearFilingReasons?.(args.id);
+    if (args.decision === "accept") clearFilingReasons?.(ref.id);
     return undefined;
   }
   const draft = draftReference(item);

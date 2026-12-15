@@ -1,15 +1,12 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql } from "kysely";
 import { z } from "zod";
-import {
-	needsFilingReview,
-	rankFilingChoices,
-} from "./activity/link-ladder.ts";
+import { filingDealJoins, rankMailFiling } from "./activity/filing-evidence.ts";
+import { needsFilingReview } from "./activity/link-ladder.ts";
 import { authoredRanges, mailRevision } from "./activity/mail-task.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { sourceInMailbox } from "./home-email-thread.ts";
-import { beforeEmailHistory } from "./leads/email-intake.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import {
@@ -48,23 +45,6 @@ const queuedText = z.object({
 	mail_revision: z.string().optional(),
 });
 
-const SIGNATURE_TAIL_LINES = 8;
-const closing =
-	/^(?:--|(?:thanks|thank you|best|best regards|kind regards|regards|sincerely|cheers)[,.!]?|sent from my .*)$/i;
-
-// A sign-off address is the sender's office, not a site the email is about.
-function beforeSignature(text: string) {
-	const lines = text.split("\n");
-	const cut = lines.findIndex((line, index) => {
-		const mark = line.trim();
-		return (
-			mark === "--" ||
-			(closing.test(mark) && lines.length - index <= SIGNATURE_TAIL_LINES)
-		);
-	});
-	return cut < 0 ? text : lines.slice(0, cut).join("\n");
-}
-
 // Ranked places to file each email, so a router that cannot pick one never files by guess.
 function withFilingChoices(answer: JsonObject): JsonObject {
 	const deals = queuedDeals.safeParse(answer.open_deals);
@@ -91,12 +71,7 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 				revision === undefined
 					? null
 					: authoredRanges(body, authored, history ?? null);
-			const filing_choices = rankFilingChoices({
-				text: `${text.data.subject}\n${beforeSignature(text.data.authored ?? beforeEmailHistory(text.data.body))}`,
-				deals: deals.data,
-				vendors: [],
-				leads: [],
-			});
+			const filing_choices = rankMailFiling(text.data, deals.data);
 			return {
 				...queued,
 				...(revision !== undefined && {
@@ -200,14 +175,9 @@ export const routerQueue = new Hono<NextSaveEnv>()
       union select pc.company_id from deal_party dp join party_company pc on pc.person_id = dp.party_id and pc.ended_on is null
       where dp.deal_id = d.id) linked), '[]') as party_ids,
      coalesce(participants.participants, '[]') as participants
-    from deal d left join market m on m.id = d.market_id left join lateral (select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1) ph on true
+    from deal d left join market m on m.id = d.market_id
     left join deal_participants participants on participants.deal_id = d.id
-    left join lateral (select p.id as party_id, p.name from deal_party dp join party p on p.id = dp.party_id
-      where dp.deal_id = d.id and dp.role = 'client' order by p.id limit 1) cl on true
-    left join lateral (select jsonb_agg(jsonb_build_object('property_id', p.id, 'address', p.address, 'name', p.name)
-      order by dp.created_at, p.id) as properties from deal_property dp join property p on p.id = dp.property_id
-      where dp.deal_id = d.id) prop on true
-    where coalesce(ph.phase, '') not in ('closed', 'dead')
+    ${filingDealJoins}
    ), queued_mail as (
     select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body, e.authored, e.history
     from email_mailbox m join email e using (activity_id) join activity a on a.id = e.activity_id

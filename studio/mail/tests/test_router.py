@@ -229,6 +229,12 @@ RESULT_PATH = f"/jobs/deals/{DEAL}/workflow/todos/market_survey/result"
 
 
 class DealFilingTests(unittest.TestCase):
+    def test_proposal_and_direct_filing_thresholds(self):
+        for score, expected in ((.59, []), (.60, ["file_to_deal"]), (.849, ["file_to_deal"]), (.85, ["about"])):
+            with self.subTest(score=score):
+                rows = writes(email(), owned(parties=[CLIENT]), proposals=[{**FILE_ROW, "confidence": score}])
+                self.assertEqual(kinds(rows), expected)
+
     def test_clear_match_files_directly_and_lower_confidence_stays_a_proposal(self):
         mail = email()
         deals = {**owned(parties=[CLIENT]), **owned(deal=STEP, parties=[OTHER_STEP])}
@@ -255,7 +261,7 @@ class DealFilingTests(unittest.TestCase):
         for party in (CLIENT, COMPANY, STEP, OTHER_STEP):
             with self.subTest(party=party):
                 deals = {**target, **owned(deal="00000000-0000-4000-8000-000000000099", parties=[party])}
-                rows = writes(mail, deals, proposals=[FILE_ROW], todo_results=[TODO_ROW])
+                rows = writes(mail, deals, proposals=[{**FILE_ROW, "confidence": .99}], todo_results=[TODO_ROW])
                 self.assertEqual([path for path, _ in rows], ["/jobs/proposals"])
                 self.assertEqual((rows[0][1]["kind"], rows[0][1]["deal_id"]), ("file_to_deal", DEAL))
 
@@ -291,7 +297,7 @@ class NewEngagementTests(unittest.TestCase):
         return {**email(body=THIRD_SITE_BODY), "filing_choices": SITE_CHOICES, "filing_review": True, **fields}
 
     def test_a_clear_deal_match_with_a_new_site_goes_to_review_with_the_exact_passage(self):
-        row = {**FILE_ROW, "evidence": THIRD_SITE_BODY}
+        row = {**FILE_ROW, "confidence": .99, "evidence": THIRD_SITE_BODY}
         rows = writes(self.third_site(), owned(parties=[CLIENT]), proposals=[row])
         self.assertEqual([(path, body["kind"], body.get("deal_id"), body["evidence"]) for path, body in rows],
                          [("/jobs/proposals", "file_to_deal", DEAL, THIRD_SITE_BODY),
@@ -305,7 +311,7 @@ class NewEngagementTests(unittest.TestCase):
     def test_two_competing_deals_never_file_directly(self):
         choices = [SITE_CHOICES[0], {**SITE_CHOICES[0], "id": STEP, "score": 3}]
         rows = writes(self.third_site(filing_choices=choices), owned(parties=[CLIENT]),
-                      proposals=[{**FILE_ROW, "evidence": THIRD_SITE_BODY}])
+                      proposals=[{**FILE_ROW, "confidence": .99, "evidence": THIRD_SITE_BODY}])
         self.assertEqual([path for path, _ in rows], ["/jobs/proposals"])
 
     def test_the_new_engagement_replays_with_one_key_per_passage(self):
@@ -1069,6 +1075,25 @@ class RecoveryTests(unittest.TestCase):
 
     def thread_filings(self):
         return [(body["about"], body["idempotency_key"]) for _, path, body in self.door.calls if path == ABOUT_PATH]
+
+    def test_a_replayed_receipt_after_undo_cannot_release_dependent_work(self):
+        self.mail.update(about=[])
+        self.door.routes[ABOUT_PATH] = lambda _: Reply(503)
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door,
+                               lambda *_: {"response": HUMAN, "proposals": [FILE_ROW, REPLY_ROW]}, NOW))
+        self.door.routes[ABOUT_PATH] = {"about": [{"deal_id": DEAL}], "replayed": True}
+        self.door.routes["/jobs/reply-drafts"] = {}
+        self.assertTrue(self.resume())
+        self.assertNotIn("/jobs/reply-drafts", [path for _, path, _ in self.door.calls])
+        self.assertIn(DRAFT, self.state["routing_review"])
+
+    def test_withheld_thread_link_keeps_one_filing_question(self):
+        self.thread_mail()
+        self.door.routes[ABOUT_PATH] = {"link": {"outcome": "review"}, "about": []}
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door,
+                              lambda *_: {"response": HUMAN, "proposals": [FILE_ROW, STEP_ROW, REPLY_ROW]}, NOW))
+        self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, ABOUT_PATH])
+        self.assertIn(DRAFT, self.state["routing_review"])
 
     def test_an_unanswered_thread_filing_keeps_retrying_with_its_original_key(self):
         self.thread_mail()

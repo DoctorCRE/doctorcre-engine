@@ -60,6 +60,8 @@ Each outreach row names the prospect with specialty, city and campaign, and open
 
 ## Email and Inbox
 
+Emails in the same mailbox and thread can share a filing move when they have the same choices. Expand the move to see each subject. Filing or dropping one leaves the other messages and any reply available. The Home badge counts the decisions still open, including each message in a group.
+
 Home shows the latest email first and summarizes earlier emails in dated bullets. Expand the list to read those emails from newest to oldest.
 
 Email reviews separate the latest sender's words from quoted history and link to the exact source. The mailbox owner edits and authorizes the draft and recipients. The Engine checks the mailbox’s Outlook sender before scheduling and again before release. If the sender is unavailable, the draft stays editable. A scheduled reply can still be cancelled before dispatch. Existing direct mailbox delivery remains separate. A reply with an uncertain outcome stays pending until it can be checked. [Reply drafts](../new-database.md#reply-drafts)

@@ -33,6 +33,7 @@ export type LinkResult =
 	| {
 			outcome: "review";
 			reason:
+				| "always_ask"
 				| "remembered_decision"
 				| "participants_expanded"
 				| "several_deals"

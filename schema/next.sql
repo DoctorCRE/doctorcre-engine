@@ -10590,6 +10590,18 @@ grant select on doc_action_policy, doc_action_preference to engine;
 grant update (locked_choice) on doc_action_policy to engine;
 grant insert (owner_user_id, action_kind, choice), update (choice), delete on doc_action_preference to engine;
 
+create or replace function mail_filing_choice() returns text
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	select coalesce(a.locked_choice, p.choice, 'current_rules')
+	from app_user u cross join doc_action_policy a
+	left join doc_action_preference p on p.action_kind = a.action_kind and p.owner_user_id = u.id
+	where current_setting('engine.job', true) = 'mail_capture'
+		and u.id = nullif(current_setting('engine.user_id', true), '')::uuid
+		and u.is_account_partner and a.action_kind = 'filing'
+$$;
+revoke execute on function mail_filing_choice() from public, engine_reader;
+grant execute on function mail_filing_choice() to engine;
+
 create table if not exists doc_turn_attachment (
 	id uuid primary key default gen_random_uuid(),
 	turn_id uuid not null,

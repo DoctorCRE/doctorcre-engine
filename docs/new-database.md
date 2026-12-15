@@ -297,6 +297,8 @@ Resuming work should preserve which exact record and prior result the partner wa
 
 Doc judges which personal preferences apply to the task. A preference can guide the owner's work without becoming company policy or granting save or mailbox authority.
 
+Apply the [mail filing policy migration](../schema/add-doc-filing-policy-read.sql) before releasing automatic filing. **Always ask** keeps inferred deal links in review. A partner can still file explicitly.
+
 [Doc preferences](../schema/add-doc-preferences.sql), [Approve doc preferences](../schema/approve-doc-preferences.sql).
 
 ### Doc action approvals

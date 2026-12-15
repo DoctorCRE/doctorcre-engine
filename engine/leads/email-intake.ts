@@ -33,8 +33,6 @@ import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { beforeEmailHistory } from "./email-history.ts";
 
-export { beforeEmailHistory } from "./email-history.ts";
-
 const kinds = new Set([
 	"direct_inquiry",
 	"lead_source",

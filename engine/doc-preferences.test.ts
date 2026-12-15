@@ -15,6 +15,7 @@ import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork, finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import { doorTest } from "./test-door.ts";
 import app, { partnerApp } from "./worker.ts";
 
 const appOrigin = "https://app.example.test";
@@ -1176,4 +1177,121 @@ test("Assistant action choices preserve current rules, obey owner locks and alwa
 		),
 		{ code: "23514", constraint: "doc_action_preference_choice" },
 	);
+});
+
+test("mail intake, Studio and Mac results honor the stamped partner's filing policy", async (t) => {
+	const { db, setup, cleanup, save, writerUrl } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const deal = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+ insert into party(id,kind,name) values ('${users.joe}','person','Partner One'),('${users.dell}','person','Partner Two');
+ insert into app_user(id,slug,is_account_partner) values ('${users.joe}','joe',true),('${users.dell}','dell',true);
+ insert into deal(id,name,owner_user_id) values ('${deal}','Sample suite','${users.joe}');
+ insert into doc_action_preference(owner_user_id,action_kind,choice) values ('${users.joe}','filing','always_ask'); commit`);
+	for (const mode of ["personal", "current", "locked"]) {
+		const owner = mode === "personal" ? "joe" : "dell";
+		const job = { job: "mail_capture", for_user: owner };
+		if (mode === "locked")
+			await db.query(
+				"update doc_action_policy set locked_choice='always_ask' where action_kind='filing'",
+			);
+		const capture = (parent: boolean, conversation = mode) =>
+			save(job, "activities", {
+				idempotency_key: randomUUID(),
+				kind: "email",
+				happened_at: parent ? "2026-01-01T12:00:00Z" : "2026-01-02T12:00:00Z",
+				about: parent
+					? [{ deal_id: deal }]
+					: conversation === mode
+						? []
+						: [{ party_id: users[owner] }],
+				email: {
+					message_id: `${randomUUID()}@example.test`,
+					conversation_id: conversation,
+					sender: "outside@example.test",
+					recipients: [],
+					subject: "Suite",
+					body: "Here is the suite plan.",
+				},
+			});
+		assert.equal((await capture(true))[0], 201);
+		const [status, mail] = await capture(false);
+		assert.equal(status, 201, JSON.stringify(mail));
+		const asked = mode !== "current";
+		assert.deepEqual(mail.about, asked ? [] : [{ deal_id: deal }]);
+		const [studioStatus, studio] = await save(
+			job,
+			`activities/${mail.activity_id}/about`,
+			{ idempotency_key: randomUUID(), about: [{ deal_id: deal }] },
+		);
+		assert.equal(studioStatus, 200);
+		assert.deepEqual(studio.about, mail.about);
+		if (mode === "personal") {
+			await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${users.dell}';
+ insert into email_mailbox values ('${mail.activity_id}', '${users.dell}'); commit`);
+			const [status, other] = await save(
+				{ job: "mail_capture", for_user: "dell" },
+				`activities/${mail.activity_id}/about`,
+				{ idempotency_key: randomUUID(), about: [{ deal_id: deal }] },
+			);
+			assert.equal(status, 200);
+			assert.deepEqual(other.about, []);
+			assert.partialDeepStrictEqual(other, { link: { outcome: "review" } });
+		}
+		const conversation = `Mac ${mode}`;
+		const [macStatus, source] = await capture(false, conversation);
+		assert.equal(macStatus, 201);
+		assert.ok(typeof source.activity_id === "string");
+		assert.equal((await capture(true, conversation))[0], 201);
+		const mailbox = users[owner];
+		await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${mailbox}';
+ update doc_judgment_job set state='failed' where kind='email_summary' and state='queued';
+ select queue_email_filing('${source.activity_id}');commit`);
+		await docLinkOwnerTransaction(writerUrl, mailbox, async (tx) => {
+			const claim = await claimDocWork(tx, mailbox, "mac_with_judgment");
+			assert.equal(claim?.kind, "email_filing");
+			assert.equal(claim.activity_id, source.activity_id);
+			assert.equal(
+				await finishDocJudgment(tx, mailbox, claim.claim_id, {
+					kind: "answered",
+					result: {
+						facts: [
+							{
+								destination: { kind: "deal", id: deal },
+								quote: "Suite",
+								text: "Plan provided.",
+							},
+						],
+					},
+				}),
+				204,
+			);
+		});
+		const { rows: outcomes } = await db.query(
+			`select exists(select from activity_about where activity_id=$1 and deal_id=$2) as filed,
+ exists(select from proposal where activity_id=$1 and status='pending') as pending`,
+			[source.activity_id, deal],
+		);
+		assert.deepEqual(outcomes, [{ filed: !asked, pending: asked }]);
+		if (asked) {
+			assert.partialDeepStrictEqual(studio, { link: { outcome: "review" } });
+			const { rows } = await db.query(
+				"select id from proposal where activity_id=$1 and status='pending'",
+				[mail.activity_id],
+			);
+			assert.equal(rows.length, 1);
+			const [accepted, answer] = await save(
+				{ user: owner },
+				`proposals/${rows[0].id}/decision`,
+				{
+					idempotency_key: randomUUID(),
+					activity_id: mail.activity_id,
+					decision: "accept",
+					reason: "Confirmed the suite.",
+				},
+			);
+			assert.equal(accepted, 200, JSON.stringify(answer));
+		}
+	}
 });
