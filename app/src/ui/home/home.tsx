@@ -893,8 +893,8 @@ function Inbox({
   const item_id = home ? new URLSearchParams(route.search).get("card") || undefined : inboxItemId;
   const cache = useQueryClient();
   // Saves in flight, read synchronously; `saving` mirrors it so the refresh schedule pauses and resumes with it.
-  const inFlight = useRef(new Set<Save>());
-  const [saving, setSaving] = useState<ReadonlySet<Save>>(() => new Set());
+  const inFlight = useRef(new Map<Save, number>());
+  const [saving, setSaving] = useState<ReadonlyMap<Save, number>>(() => new Map());
   const mounted = useRef(true);
   const query = useQuery({
     queryKey,
@@ -1083,15 +1083,17 @@ function Inbox({
   const busy = saving.has("card");
   function beginSave(save: Save) {
     const alone = !inFlight.current.size;
-    inFlight.current.add(save);
+    inFlight.current.set(save, (inFlight.current.get(save) ?? 0) + 1);
     if (redesigned && chosenMove) setMoveId(chosenMove.id);
-    setSaving(new Set(inFlight.current));
+    setSaving(new Map(inFlight.current));
     // A read running during another save is that save's own follow-up; cancelling it would strand its result.
     return alone ? cache.cancelQueries({ queryKey }) : Promise.resolve();
   }
   function endSave(save: Save) {
-    inFlight.current.delete(save);
-    setSaving(new Set(inFlight.current));
+    const count = inFlight.current.get(save) ?? 0;
+    if (count > 1) inFlight.current.set(save, count - 1);
+    else inFlight.current.delete(save);
+    setSaving(new Map(inFlight.current));
   }
   const [notice, setNotice] = useState("");
   const [noticeAlert, setNoticeAlert] = useState(false);
