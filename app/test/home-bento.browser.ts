@@ -494,7 +494,13 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
 
 test("Home live notices refresh matching tiles and preserve an open draft until Home unmounts", async (t) => {
   const inbox = [replyDraftCard(11, "Send reply on tour times")];
-  const steps = [stepCard(100, "Check the first tour plan")];
+  const plan = stepCard(100, "Check the first tour plan");
+  const steps = [plan];
+  const meeting = {
+    title: "Example Dental Site Visit Prep",
+    start: "2026-11-30T17:00:00Z",
+    end: "2026-11-30T17:30:00Z",
+  };
   const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
   const { promise: reconnected, resolve: reconnect } = Promise.withResolvers<WebSocketRoute>();
   const dashboard = "/api/engine/home/inbox";
@@ -503,7 +509,8 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const board = "deal-room-board";
   const dates = "/api/engine/calendar/critical-dates";
   const tiles = [dashboard, meetings, tours, board, dates];
-  const reads: string[] = [];
+  const reads = new Map<Request, string>();
+  const readPaths = () => [...reads.values()].sort();
   let inboxReads = 0;
   let connections = 0;
   const { promise: snapshotTaken, resolve: confirmSnapshot } = Promise.withResolvers<void>();
@@ -519,6 +526,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     height: 900,
     inbox,
     reminders: steps,
+    meetings: [meeting],
     beforeDashboardResponse: () => {
       if (!holdNextDashboard) return;
       holdNextDashboard = false;
@@ -538,20 +546,32 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
       );
       page.on("request", (request) => {
         const read = tileRead(request);
-        if (tiles.includes(read)) reads.push(read);
+        if (tiles.includes(read)) reads.set(request, read);
         if (isInboxRead(request)) inboxReads++;
       });
     },
   });
   let socket = await connected;
-  function readResponse(path: string) {
-    return page.waitForResponse((response) => tileRead(response.request()) === path, { timeout: 5000 });
+  async function readResponse(path: string) {
+    const response = await page.waitForResponse((response) => reads.get(response.request()) === path, {
+      timeout: 5000,
+    });
+    await response.finished();
   }
+  await expect.poll(readPaths).toEqual([...tiles].sort());
+  await Promise.all(
+    [...reads.keys()].map(async (request) => {
+      const response = await request.response();
+      assert.ok(response);
+      assert.ok(response.ok());
+      assert.equal(await response.finished(), null);
+    }),
+  );
+  reads.clear();
   const rereads = tiles.map(readResponse);
-  reads.length = 0;
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
   await Promise.all(rereads);
-  assert.deepEqual(reads.sort(), [...tiles].sort());
+  assert.deepEqual(readPaths(), [...tiles].sort());
 
   const email = page.getByRole("region", { name: "Your Moves", exact: true });
   await email.getByRole("button", { name: "Send reply on tour times" }).click();
@@ -565,7 +585,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     socket.send(JSON.stringify({ type: "notice", seq, topic, id: id(100), version: seq }));
   }
   holdNextDashboard = true;
-  reads.length = 0;
+  reads.clear();
   sendNotice(1, "reply_draft");
   try {
     await snapshotTaken;
@@ -575,12 +595,12 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     sendNotice(3, "reply_draft");
     sendNotice(4, "critical_date");
     await refreshedDealsAndDates;
-    assert.deepEqual(reads.toSorted(), [dashboard, dates, board].sort());
+    assert.deepEqual(readPaths(), [dashboard, dates, board].sort());
   } finally {
     releaseRead();
   }
   await email.getByRole("button", { name: "Review revised availability" }).waitFor({ timeout: 5000 });
-  assert.deepEqual(reads.toSorted(), [dashboard, dates, board, dashboard].sort());
+  assert.deepEqual(readPaths(), [dashboard, dates, board, dashboard].sort());
   await expect(editor).toHaveValue("Unsaved reply");
   await expect(editor).toBeFocused();
 
@@ -590,11 +610,11 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     [7, "tour_plan", [tours]],
     [8, "lead", [dashboard, board]],
   ] as const) {
-    reads.length = 0;
+    reads.clear();
     const responses = expected.map(readResponse);
     sendNotice(seq, topic);
-    await Promise.all((await Promise.all(responses)).map((response) => response.finished()));
-    assert.deepEqual(reads.sort(), [...expected].sort(), topic);
+    await Promise.all(responses);
+    assert.deepEqual(readPaths(), [...expected].sort(), topic);
   }
   await page.keyboard.press("Escape");
   steps.push(stepCard(102, "Send updated tour plan"));
@@ -604,30 +624,40 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     .getByRole("button", { name: "Send updated tour plan" })
     .waitFor({ timeout: 5000 });
 
-  reads.length = 0;
+  reads.clear();
   await page.clock.runFor(61_000);
-  assert.deepEqual(reads, [], "a quiet minute reads no Home tiles");
+  assert.deepEqual(readPaths(), [], "a quiet minute reads no Home tiles");
 
-  for (const event of ["visibilitychange", "focus"]) {
+  async function wakeHome(label: string, wake: () => Promise<void>) {
     await page.clock.runFor(1000);
+    reads.clear();
+    const planTitle = `Review the ${label} tour plan`;
+    plan.title = planTitle;
+    meeting.title = `Example Dental ${label} meeting`;
     const wakeReads = [dashboard, meetings].map(readResponse);
-    if (event === "visibilitychange") await returnToTab(page);
-    else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await Promise.all((await Promise.all(wakeReads)).map((response) => response.finished()));
+    await wake();
+    await Promise.all(wakeReads);
+    // Home waits for the dashboard's separate held-steps read before applying the snapshot.
+    await Promise.all([
+      email.getByRole("button", { name: planTitle }).waitFor(),
+      page.getByRole("list", { name: "Meetings", exact: true }).getByText(meeting.title, { exact: true }).waitFor(),
+    ]);
   }
 
-  await page.clock.runFor(1000);
-  const onlineReads = [dashboard, meetings].map(readResponse);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
-    window.dispatchEvent(new Event("offline"));
-    Reflect.deleteProperty(navigator, "onLine");
-    window.dispatchEvent(new Event("online"));
-  });
+  await wakeHome("tab return", () => returnToTab(page));
+  await wakeHome("window focus", () => page.evaluate(() => void window.dispatchEvent(new Event("focus"))));
+  await wakeHome("reconnect", () =>
+    page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+      window.dispatchEvent(new Event("offline"));
+      Reflect.deleteProperty(navigator, "onLine");
+      window.dispatchEvent(new Event("online"));
+    }),
+  );
   await expect.poll(() => connections).toBe(2);
   socket = await reconnected;
   assert.equal(new URL(socket.url()).searchParams.get("after"), "test:10");
-  await Promise.all(onlineReads);
+  reads.clear();
   const replayReads = [board, dates, tours].map(readResponse);
   sendNotice(11, "deal");
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 11 }));
