@@ -8031,22 +8031,23 @@ returns table (workflow_id uuid, version integer, selector text, template_state 
 	phase text, "position" integer, todo_key text, label text)
 language sql stable security definer
 begin atomic
-	with subject as (
+	with subject as materialized (
 		select d.id, w.id as workflow_id, w.selector, client.party_id as client_id,
-			pt.slug as practice_type, role.practice_stage
+			pt.slug as practice_type, role.practice_stage, r.version
 		from deal d
 		cross join lateral workflow_for_deal(d.id) w
+		cross join lateral current_knowledge_revision(w.id) r
 		left join deal_party client on client.deal_id = d.id and client.role = 'client'
 		left join party_role role on role.party_id = client.party_id and role.role = 'client'
 		left join client_vertical cv on cv.party_id = client.party_id
 		left join practice_type pt on pt.label = cv.vertical
 		where d.id = wanted_deal
 	)
-	select s.workflow_id, r.version, s.selector,
+	select s.workflow_id, s.version, s.selector,
 		case when s.selector = 'fallback' then 'deal_type_unknown' else 'current' end,
 		p.phase, p.position, p.todo_key, p.label
-	from subject s cross join lateral current_knowledge_revision(s.workflow_id) r
-	join playbook_step p on (p.workflow_id, p.version) = (s.workflow_id, r.version)
+	from subject s
+	join playbook_step p on (p.workflow_id, p.version) = (s.workflow_id, s.version)
 	where p.track in ('main', 'alongside') and (p.common or exists (select from knowledge_scope scope
 		where (scope.item_id, scope.version, scope.todo_key) = (p.workflow_id, p.version, p.todo_key)
 			and (scope.client_party_id is null or scope.client_party_id = s.client_id)
