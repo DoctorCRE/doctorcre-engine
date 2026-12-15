@@ -5,7 +5,7 @@ import type { StepChangeRequest } from "../shared/deals.ts";
 import { PARTNERS } from "./clients/read.ts";
 import { nextSteps } from "./next-steps.ts";
 import { isArguments } from "./save-door.ts";
-import { readSchema } from "./test-copy.ts";
+import { PRE_PARTY_MAIL_FILING, readSchema } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
@@ -1898,6 +1898,7 @@ test("a failed successor insert rolls back completion and its Activity line", as
 
 // The repeat migration predates the mail task purpose, so it replays on the shape it was written for.
 const WITHOUT_MAIL_TASK_PURPOSE = `
+	${PRE_PARTY_MAIL_FILING}
 	do $$
 	declare
 		step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'), ',[[:space:]]+(s[.])?purpose', '');
@@ -1966,6 +1967,7 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 	await db.query(WITHOUT_MAIL_TASK_PURPOSE);
 	for (const file of [migration, migration, ...later, ...later])
 		await apply(file);
+	await apply(await readSchema("add-party-mail-filing.sql"));
 	assert.deepEqual(await snapshot(), before);
 });
 

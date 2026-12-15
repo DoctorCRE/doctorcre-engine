@@ -36,6 +36,10 @@ import {
 	decisionSource,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
+import {
+	eligibleFilingParty,
+	homeFilingQuestions,
+} from "./home-filing-options.ts";
 import { readProposal, replacedStepReason } from "./home-inbox-review.ts";
 import { stagePartnerPing } from "./live/partner-ping.ts";
 import {
@@ -149,6 +153,8 @@ const decision = {
 	),
 	deal_id: optional(isUuid),
 	vendor_id: optional(isUuid),
+	client_id: optional(isUuid),
+	lead_id: optional(isUuid),
 	reason: optional(isText),
 };
 const handoff = {
@@ -552,8 +558,9 @@ async function lockDecision(
 	id: string,
 	{
 		grouped = false,
+		exact = false,
 		sourceUser = null,
-	}: { grouped?: boolean; sourceUser?: string | null },
+	}: { grouped?: boolean; exact?: boolean; sourceUser?: string | null },
 ) {
 	const { rows } = await sql<{ id: string; message_id: string | null }>`
 		select sibling.id, coalesce(e.message_id, e.activity_id::text) as message_id
@@ -572,6 +579,18 @@ async function lockDecision(
 		...new Set(rows.map((row) => row.message_id)),
 	].sort())
 		if (messageId) await lockEmail(tx, messageId);
+	if (exact) {
+		const { rows: locked } = await sql<{
+			id: string;
+		}>`select sibling.id from proposal clicked
+			join proposal sibling on sibling.activity_id = clicked.activity_id
+			where clicked.id = ${id}::uuid and clicked.kind in ('file_to_deal', 'possible_new_deal')
+				and sibling.kind in ('file_to_deal', 'possible_new_deal')
+			order by sibling.id for update of sibling`.execute(tx);
+		return locked
+			.filter((row) => row.id === id.toLowerCase())
+			.map((row) => row.id);
+	}
 	const { rows: locked } = await sql<{ id: string }>`
 		select sibling.id from proposal sibling
 		where sibling.id = any(${rows.map((row) => row.id)}::uuid[])
@@ -724,6 +743,30 @@ export const proposalHandoffs = new Hono<NextSaveEnv>().post(
 	},
 );
 
+async function filingAlternatives(
+	tx: Transaction<DB>,
+	user: string,
+	activity: string,
+	selected: string,
+	scope: "deal" | "vendor",
+) {
+	const questions = await homeFilingQuestions(tx, user, activity)
+		.where(sql<boolean>`(p.id = ${selected}::uuid or not exists (
+			select from partner_ask ask where ask.proposal_id = p.id and ask.resolved_at is null
+		))`)
+		.where(sql<boolean>`not exists (
+			select from activity_about filed
+			where ${scope} = 'deal' and filed.activity_id = p.activity_id and filed.deal_id is not null
+				and filed.created_at <= p.created_at
+				and p.created_at > (select created_at from proposal where id = ${selected}::uuid)
+		)`)
+		.execute();
+	if (!questions.some((q) => q.id === selected)) return fail(404, "not_found");
+	return questions
+		.filter((q) => q.id !== selected && q.scope === scope)
+		.map((q) => q.id);
+}
+
 export const proposalDecisions = new Hono<NextSaveEnv>().post(
 	"/proposals/:id/decision",
 	(c) =>
@@ -731,6 +774,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 			c,
 			"proposal-decide",
 			(b) => {
+				if (new URL(c.req.url).searchParams.has("cover"))
+					return new Refusal(403, "AUTHORIZATION_REFUSED");
 				const proposal_id = c.req.param("id");
 				if (!isUuid(proposal_id)) return new Refusal(404, "not_found");
 				const parsed = fit(b, decision, ["idempotency_key", "decision"]);
@@ -743,6 +788,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					.where("id", "=", r.proposal_id)
 					.executeTakeFirst();
 				const members = await lockDecision(tx, r.proposal_id, {
+					exact: !!r.activity_id,
 					grouped:
 						!r.activity_id &&
 						!!clicked &&
@@ -755,6 +801,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					.leftJoin("activity as a", "a.id", "p.activity_id")
 					.leftJoin("next_step as step", "step.id", "p.next_step_id")
 					.selectAll("p")
+					.select(ACTING_USER.as("actor"))
 					.select(copiedCallStep.as("copied_call_step"))
 					.select(
 						sql<boolean>`exists (select from party_role r where r.party_id = p.party_id and r.role = 'lead')`.as(
@@ -876,18 +923,46 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					return fail(400, "invalid_field_value", {
 						fields: ["seen_current_step"],
 					});
+				const party: { role: "client" | "lead"; id: string } | null =
+					r.client_id
+						? { role: "client", id: r.client_id }
+						: r.lead_id
+							? { role: "lead", id: r.lead_id }
+							: null;
+				const destinations = [
+					r.deal_id,
+					r.vendor_id,
+					r.client_id,
+					r.lead_id,
+				].filter(Boolean).length;
 				if (
 					(r.edits && !opensStep(p.kind)) ||
-					(r.deal_id && !filing) ||
-					(r.vendor_id &&
-						(!accepts ||
-							!p.filing_scope ||
-							p.filing_scope === "deal" ||
-							r.deal_id)) ||
+					(destinations && (!accepts || !filing || destinations !== 1)) ||
+					(accepts && r.activity_id && !destinations) ||
+					(party && !r.activity_id) ||
+					(r.vendor_id && (!p.filing_scope || p.filing_scope === "deal")) ||
 					(accepts && p.filing_scope === "vendor" && !r.vendor_id) ||
-					(r.reason && accepts && !filing)
+					(r.reason && accepts && (!filing || party || r.vendor_id))
 				)
 					return fail(422, "invalid_field_value");
+				const alternatives =
+					accepts && r.activity_id
+						? await filingAlternatives(
+								tx,
+								p.actor,
+								r.activity_id,
+								p.id,
+								r.vendor_id ? "vendor" : "deal",
+							)
+						: [];
+				if (party) {
+					const { rows } =
+						await sql`select from party_role r where r.party_id = ${party.id}::uuid
+						and r.role = ${party.role} and ${eligibleFilingParty} for share`.execute(
+							tx,
+						);
+					if (!rows.length) return fail(422, "invalid_field_value");
+				}
 				if (r.decision === "accept" && p.kind === "phase_move" && p.deal_id) {
 					const d = await dealNow(tx, p.deal_id);
 					if (
@@ -915,7 +990,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 							current_stage: lead?.stage ?? null,
 						});
 				}
-				const filingDeal = r.deal_id ?? p.deal_id;
+				const filingDeal =
+					party || r.vendor_id ? null : (r.deal_id ?? p.deal_id);
 				if (r.decision === "accept" && filing && filingDeal) {
 					await dealNow(tx, filingDeal);
 				}
@@ -931,7 +1007,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						? members.filter((id) => id !== p.id)
 						: [];
 				if (filing) {
-					const settlement = r.activity_id && !accepts ? "selected_only" : "on";
+					const settlement = r.activity_id ? "selected_only" : "on";
 					await sql`select set_config('engine.attention_holder_settlement', ${settlement}, true)`.execute(
 						tx,
 					);
@@ -947,6 +1023,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
    set status = case when id = any(${replaced}::uuid[]) then 'dismissed' else ${accepts ? "accepted" : "dismissed"} end,
     filed_deal_id = ${accepts ? (r.deal_id ?? null) : null}::uuid,
 	${r.vendor_id ? sql`filed_vendor_id = ${r.vendor_id}::uuid,` : sql``}
+	${party ? sql`filed_party_id = ${party.id}::uuid, filed_party_role = ${party.role},` : sql``}
     filing_reason = ${accepts ? (r.reason ?? null) : null},
     dismiss_reason = case when id = any(${replaced}::uuid[]) then ${replacedStepReason}
      else ${accepts ? null : (r.reason?.trim() ?? null)} end where id = any(${members}::uuid[])
@@ -1076,6 +1153,18 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 							)
 						: await updateDecision();
 				const decided = rows.find((row) => row.id === p.id);
+				if (!decided && r.activity_id) return fail(409, "version_conflict");
+				if (alternatives.length) {
+					const settled = await tx
+						.updateTable("proposal")
+						.set({ status: "superseded" })
+						.where("id", "in", alternatives)
+						.where("status", "=", "pending")
+						.where("ball_user_id", "=", p.actor)
+						.executeTakeFirstOrThrow();
+					if (settled.numUpdatedRows !== BigInt(alternatives.length))
+						return fail(409, "version_conflict");
+				}
 				const stepId = decided?.merged_step_id ?? p.id;
 				let stepDue = due_on;
 				if (decided?.merged_step_id) {

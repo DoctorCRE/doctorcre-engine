@@ -20,6 +20,15 @@ select c.party_id, case
 	else c.status end as status
 from next.client c`;
 
+export const PRE_PARTY_MAIL_FILING = `
+create or replace trigger decide_proposal before insert or update of status, filed_deal_id, filed_vendor_id, filing_reason, dismiss_reason on next.proposal
+	for each row when (new.status not in ('superseded', 'withdrawn') and new.filed_vendor_id is null) execute function next.decide_proposal();
+create or replace trigger decide_vendor_filing before insert or update of status, filed_deal_id, filed_vendor_id, filing_reason, dismiss_reason on next.proposal
+	for each row when (new.filed_vendor_id is not null) execute function next.decide_vendor_filing();
+drop trigger decide_party_filing on next.proposal;
+drop function next.decide_party_filing();
+alter table next.proposal drop column filed_party_id, drop column filed_party_role;`;
+
 // Filing settlement before a deal link settled the requests it answers (#3081).
 export const PRE_DIRECT_FILING_SETTLEMENT = `
 drop trigger settle_answered_request on next.proposal;

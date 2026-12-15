@@ -324,7 +324,7 @@ test("Lead detail returns the older shared note by ID alongside the latest note"
 	);
 });
 
-test("Lead Activity marks only the exact outgoing email for its sending partner", async () => {
+test("Lead Activity shares a directly filed message and reserves send results for the sender", async () => {
 	const { db, setup, cleanup, request, save } = doorTest();
 	await setup();
 	try {
@@ -349,10 +349,24 @@ test("Lead Activity marks only the exact outgoing email for its sending partner"
 			insert into email_mailbox (activity_id, user_id)
 				values ('${source}', '${joe}'), ('${outgoing}', '${joe}'), ('${sibling}', '${joe}');
 			insert into activity_about (activity_id, party_id)
-				values ('${source}', '${lead}'), ('${outgoing}', '${lead}'), ('${sibling}', '${lead}');
+				values ('${source}', '${lead}'), ('${outgoing}', '${lead}'), ('${sibling}', '${joe}');
+			set local engine.user_id = '${joe}';
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job)
+				values ('${sibling}', 'possible_new_deal', '${sibling}', 'email', 'Same body', 'old_system');
 			insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
 				values ('${draft}', '${source}', '${joe}', 'old_system', 'Same subject', 'Same body', 'Example evidence');
 			commit;`);
+		const [filed, receipt] = await save(
+			{ user: "joe" },
+			`proposals/${sibling}/decision`,
+			{
+				idempotency_key: randomUUID(),
+				decision: "accept",
+				activity_id: sibling,
+				lead_id: lead,
+			},
+		);
+		assert.equal(filed, 200, JSON.stringify(receipt));
 		const [approved] = await save(
 			{ user: "joe" },
 			`reply-drafts/${draft}/submission`,

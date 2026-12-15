@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { promisify } from "node:util";
 import pg from "pg";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { copyTest, PRE_PARTY_MAIL_FILING, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const migrated = copyTest();
@@ -36,6 +36,7 @@ before(async () => {
 	const { db } = migrated;
 	// Production added these columns after every other, so the replay does too.
 	await db.query(`
+		${PRE_PARTY_MAIL_FILING}
 		drop schema next_partner cascade;
 		alter table next_step drop column purpose;
 		alter table proposal drop column mail_event;
@@ -202,6 +203,7 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	const purposeMigration = await readSchema("add-mail-task-purpose.sql");
 	await db.query(purposeMigration);
 	await db.query(purposeMigration);
+	await db.query(await readSchema("add-party-mail-filing.sql"));
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

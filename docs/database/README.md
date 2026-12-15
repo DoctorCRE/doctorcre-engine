@@ -35,7 +35,7 @@ flowchart LR
   a-leases["Leases"]
   a-people ---|1| a-leases
   a-offers["Offers"]
-  a-people ---|3| a-offers
+  a-people ---|4| a-offers
   a-commissions["Commissions"]
   a-people ---|2| a-commissions
   a-documents["Documents"]

@@ -100,7 +100,7 @@ function parseQuery(params: URLSearchParams): FilingQuery | Refusal {
 	};
 }
 
-function filingQuestion(tx: Tx, user: string, query: FilingQuery) {
+export function homeFilingQuestions(tx: Tx, user: string, activityId: string) {
 	const now = new Date().toISOString();
 	return tx
 		.selectFrom("proposal as p")
@@ -111,8 +111,7 @@ function filingQuestion(tx: Tx, user: string, query: FilingQuery) {
 				.onRef("route.proposal_id", "=", "p.id")
 				.on("route.ball_user_id", "=", user),
 		)
-		.where("p.id", "=", query.proposal_id)
-		.where("p.activity_id", "=", query.activity_id)
+		.where("p.activity_id", "=", activityId)
 		.where("p.activity_kind", "=", "email")
 		.where("p.kind", "in", mailFilingKinds)
 		.where(visibleProposalDetail(user, true))
@@ -128,17 +127,20 @@ function filingQuestion(tx: Tx, user: string, query: FilingQuery) {
 			sql<boolean>`not ${homeFilingIsMarked(
 				user,
 				sql.ref("p.id"),
-				query.activity_id,
+				activityId,
 				now,
 			)}`,
 		)
 		.select([
+			"p.id",
 			"p.deal_id",
 			"route.routing_revision",
 			sql<string>`coalesce(${filingScope("p")}, 'deal')`.as("scope"),
-		])
-		.executeTakeFirst();
+		]);
 }
+
+export const eligibleFilingParty = sql<boolean>`(${searchableLead}
+	or (r.role = 'client' and exists (select from client where party_id = r.party_id)))`;
 
 async function partyPage(
 	tx: Tx,
@@ -160,8 +162,7 @@ async function partyPage(
 				and (pc.ended_on is null or pc.ended_on > current_date)
 		) employer on true
 		where r.role = any(${kind === null ? kinds : kinds.filter((role) => role === kind)}::text[])
-			and (r.role = 'vendor' or ${searchableLead}
-				or (r.role = 'client' and exists (select from client where party_id = p.id)))
+			and (r.role = 'vendor' or ${eligibleFilingParty})
 			${
 				q === null
 					? sql``
@@ -222,7 +223,7 @@ async function rankedDeals(
 ): Promise<Ranked[]> {
 	const fileable = directory.filter((row) => row.fileable).map(({ id }) => id);
 	const { rows } = await sql<Parameters<typeof rankMailFiling>[1][number]>`
-		select d.id as deal_id, d.name, cl.name as client_name,
+		select d.id as deal_id, d.name, ph.parked, cl.name as client_name, cl.clients, cl.practices, cl.client_addresses,
 			coalesce(prop.properties, '[]') as properties
 		from deal d ${filingDealJoins} and d.id = any(${fileable}::uuid[])
 		order by d.id limit ${fileable.length}
@@ -245,43 +246,52 @@ async function rankedDeals(
 	);
 }
 
-async function rankedVendors(
+async function rankedParties(
 	tx: Tx,
 	mail: { subject: string; sender: string },
+	kinds: readonly Match["kind"][],
 ): Promise<Ranked[]> {
-	const verified = await firstDeliveryVendor(tx, mail.sender);
-	const { rows } = await sql<{
-		id: string;
-		name: string;
-		distinctive: boolean;
-	}>`
-		select p.id, p.name, count(*) over (partition by lower(p.name)) = 1 as distinctive
-		from party_role r join party p on p.id = r.party_id where r.role = 'vendor' order by p.id
+	const vendor = kinds.includes("vendor")
+		? await firstDeliveryVendor(tx, mail.sender)
+		: null;
+	const { rows } = await sql<
+		Pick<Match, "id" | "name" | "kind"> & {
+			distinctive: boolean;
+			verified: boolean;
+		}
+	>`
+		with sender as (select party_id from party_email where address = ${mail.sender})
+		select p.id, p.name, r.role as kind, count(*) over (partition by lower(p.name)) = 1 as distinctive,
+			case when r.role = 'vendor' then p.id is not distinct from ${vendor?.party_id ?? null}::uuid
+				else (select count(*) from sender) = 1 and p.id in (select party_id from sender) end as verified
+		from party_role r join party p on p.id = r.party_id
+		where r.role = any(${kinds}::text[]) and (r.role = 'vendor' or ${eligibleFilingParty})
+		order by p.id, r.role
 	`.execute(tx);
-	const named = rankFilingChoices({
+	const named = rows.filter((row) => row.distinctive && !row.verified);
+	const choices = rankFilingChoices({
 		text: mail.subject,
 		deals: [],
-		leads: [],
-		vendors: rows.filter(
-			({ id, distinctive }) => distinctive && id !== verified?.party_id,
-		),
+		leads: named.filter((row) => row.kind !== "vendor"),
+		vendors: named.filter((row) => row.kind === "vendor"),
 	});
-	return [
-		...rows
-			.filter(({ id }) => id === verified?.party_id)
-			.map(({ id, name }) => ({
-				kind: "vendor" as const,
-				id,
-				name,
-				why: "Verified sender",
-				score: Number.POSITIVE_INFINITY,
-			})),
-		...named.flatMap(({ kind, id, name, score }) =>
-			kind === "vendor" && id
-				? [{ kind, id, name, score, why: "Named in the subject" }]
-				: [],
-		),
-	];
+	const scores = new Map(choices.map((choice) => [choice.id, choice.score]));
+	return rows.flatMap(({ id, name, kind, verified, distinctive }) => {
+		const score = verified
+			? Number.POSITIVE_INFINITY
+			: distinctive && scores.get(id);
+		return score
+			? [
+					{
+						id,
+						name,
+						kind,
+						score,
+						why: verified ? "Verified sender" : "Named in the subject",
+					},
+				]
+			: [];
+	});
 }
 
 async function initialOptions(
@@ -325,7 +335,11 @@ async function initialOptions(
 		...(allowed.includes("deal")
 			? await rankedDeals(tx, message, directory, proposedDeal)
 			: []),
-		...(allowed.includes("vendor") ? await rankedVendors(tx, message) : []),
+		...(await rankedParties(
+			tx,
+			message,
+			allowed.filter((kind) => kind !== "deal"),
+		)),
 	];
 	ranked.sort(
 		(a, b) =>
@@ -350,7 +364,9 @@ async function readOptions(
 	user: string,
 	query: FilingQuery,
 ): Promise<HomeFilingOptions | Refusal> {
-	const filing = await filingQuestion(tx, user, query);
+	const filing = await homeFilingQuestions(tx, user, query.activity_id)
+		.where("p.id", "=", query.proposal_id)
+		.executeTakeFirst();
 	if (!filing) return new Refusal(404, "not_found");
 	const { scope, routing_revision } = filing;
 	const { proposal_id, activity_id, q, kind, after } = query;
@@ -366,15 +382,9 @@ async function readOptions(
 	if (after && after.query !== fingerprint)
 		return new Refusal(400, "invalid_field_value", { fields: ["after"] });
 	const allowed: HomeFilingOptions["allowed"] = [];
-	const kinds: Match["kind"][] = [];
-	if (scope !== "vendor") {
-		allowed.push("deal");
-		kinds.push("client", "lead");
-	}
-	if (scope !== "deal") {
-		allowed.push("vendor");
-		kinds.push("vendor");
-	}
+	if (scope !== "vendor") allowed.push("deal");
+	if (scope !== "deal") allowed.push("vendor");
+	if (scope !== "vendor") allowed.push("client", "lead");
 	const initial =
 		q === null && kind === null && !after
 			? await initialOptions(tx, user, query, filing.deal_id, allowed)
@@ -386,7 +396,12 @@ async function readOptions(
 		routing_revision,
 		allowed,
 		...initial,
-		...(await partyPage(tx, kinds, query, fingerprint)),
+		...(await partyPage(
+			tx,
+			allowed.filter((kind) => kind !== "deal"),
+			query,
+			fingerprint,
+		)),
 	};
 }
 

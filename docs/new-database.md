@@ -200,6 +200,8 @@ A call can record an attempt, a reached conversation and an outcome supported by
 
 File mail when evidence ties it to a business record. The original mailbox retains the complete thread. One captured message can appear on multiple appropriate timelines. A summary is derived evidence and keeps its attribution.
 
+[Filing directly to a Client or Lead](../schema/add-party-mail-filing.sql) shares that message on the record with both partners. It preserves existing deal links and records the role chosen at filing time, even if the lead later becomes a client. Access to the original mailbox, thread, attachments and drafts stays private.
+
 When both mailboxes receive a message, only the partner whose copy triggered the [automatic filing](../schema/add-doc-handled-mail.sql) can undo it. Later decisions and work that depends on the filing take precedence.
 
 [Deal filing reason](../schema/add-deal-filing-reason.sql), [Queue email filing](../schema/add-queue-email-filing.sql), [Queue email summary](../schema/add-queue-email-summary.sql), [Updates filing checks](../schema/add-updates-filing-checks.sql).
