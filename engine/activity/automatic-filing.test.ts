@@ -1883,3 +1883,34 @@ test("a locked Always ask overrides a partner's current rules on a unique target
 		);
 	}
 });
+
+test("a shared practice domain keeps Studio direct and proposed filings pending", async () => {
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party_email(party_id,address,label) values
+			('${singleClient}','first@shared.example.test','work'),
+			('${multiClient}','second@shared.example.test','work'); commit`);
+	const receive = async () => {
+		const message = mail(randomUUID(), randomUUID());
+		message.email.sender = "staff@shared.example.test";
+		message.email.recipients.push({
+			address: "contact@example.test",
+			kind: "to",
+		});
+		return (await store(message)).activity_id;
+	};
+	const direct = await receive(),
+		proposed = await receive();
+	const [status] = await save(capture, `activities/${direct}/about`, {
+		idempotency_key: randomUUID(),
+		about: [{ deal_id: clientDeal }],
+	});
+	assert.equal(status, 200);
+	await propose(proposed, clientDeal);
+	const { rows } = await db.query(
+		"select deal_id from activity_about where activity_id=any($1::uuid[]) and deal_id is not null",
+		[[direct, proposed]],
+	);
+	assert.deepEqual(rows, []);
+	for (const activity of [direct, proposed])
+		assert.equal((await filingProposals(activity)).length, 1);
+});

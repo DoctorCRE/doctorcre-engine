@@ -527,3 +527,92 @@ test("a calendar venue or contact block cannot supply or contradict the transact
 	])
 		assert.equal(needsFilingReview(rank(body)), true, body);
 });
+
+test("a street direction after the suffix distinguishes sites and accepts abbreviations", () => {
+	for (const [short, long] of [
+		["N", "North"],
+		["S", "South"],
+		["E", "East"],
+		["W", "West"],
+		["NE", "Northeast"],
+		["NW", "Northwest"],
+		["SE", "Southeast"],
+		["SW", "Southwest"],
+	] as const) {
+		const rank = (direction: string) =>
+			rankFilingChoices({
+				...franchise,
+				deals: [
+					{
+						...annex,
+						properties: [
+							{ name: null, address: `742 Fable Rd. ${short}, Suite 4` },
+						],
+					},
+				],
+				text: `Floor plan 742 Fable Road ${direction}`,
+			});
+		assert.deepEqual(
+			rank(long).map((c) => c.id),
+			[annex.deal_id],
+		);
+		const other = short === "SE" ? "NW" : "SE";
+		assert.deepEqual(
+			rank(other).map((c) => [c.kind, c.name]),
+			[["new_engagement", `742 Fable Road ${other}`]],
+		);
+	}
+});
+
+test("a signature without a sign-off cannot supply a building or practice", () => {
+	for (const alias of ["Meadowlark Medical Plaza", "Thornapple Smiles LLC"]) {
+		assert.deepEqual(
+			rankFilingChoices({
+				...franchise,
+				deals: [annex],
+				subject: "Update",
+				text: `See you then.\n\nAlex Example\n${alias}\nexample@broker.test`,
+			}),
+			[],
+		);
+	}
+});
+
+test("a wrapped transaction street still conflicts with the subject near contact details", () => {
+	for (const cue of ["New site:", "Floor plan for", "Tour:"]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [annex],
+			subject: "Silverwing Annex",
+			text: `${cue}\n17 Novel Ave\ncoordinator@calendar.example.test`,
+		});
+		assert.equal(needsFilingReview(choices), true, cue);
+		assert.equal(
+			choices.find((c) => c.kind === "new_engagement")?.name,
+			"17 Novel Ave",
+		);
+	}
+});
+
+test("a shared work domain keeps competing practices in review", () => {
+	const domain = "shared.example.test";
+	const choices = rankFilingChoices({
+		...franchise,
+		subject: "Update",
+		text: "Please confirm.",
+		sender: `staff@${domain}`,
+		deals: ["first", "second"].map((id) => ({
+			...annex,
+			deal_id: id,
+			practices: [{ domain, id }],
+		})),
+	});
+	assert.deepEqual(
+		choices.map((c) => c.id),
+		["first", "second"],
+	);
+	assert.deepEqual(linkLadder({ ...conversation, conversation: [], choices }), {
+		outcome: "review",
+		reason: "several_deals",
+	});
+});
