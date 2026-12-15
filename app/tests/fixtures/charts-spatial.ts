@@ -103,7 +103,9 @@ export const fullCharts = board(
       name: `Demo Practice ${index} — Demo Second Location Relocation (2027)`,
     }),
   ),
-  Array.from({ length: 8 }, (_, index) => account(index + 1, `Demo National Dental Partners Network ${index + 1}`)),
+  Array.from({ length: 8 }, (_, index) =>
+    account(index + 1, index === 1 ? "Demo Orthodontics" : `Demo National Dental Partners Network ${index + 1}`),
+  ),
 );
 
 export const historicalFit: Json = {

@@ -98,7 +98,7 @@ for (const [state, board] of boards)
     release();
   });
 
-test("Charts keeps Accounts review text in view at desktop widths", {
+test("Charts keeps Accounts text in view at desktop widths", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -110,15 +110,13 @@ test("Charts keeps Accounts review text in view at desktop widths", {
     const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
     localStorage.setItem(key, JSON.stringify({ ...preferences, walkthroughSeen: { joe: true } }));
   });
-  for (const viewport of [
-    { width: 1280, height: 800 },
-    { width: 1440, height: 900 },
-  ]) {
+  for (const viewport of computerSizes) {
     await browser.setViewport(viewport);
     await app.open(chartsPath);
-    await expect(browser.locator("#chartAccounts tbody tr").first()).toBeVisible();
+    await expect(browser.locator('#chartAccounts tbody th:text-is("Demo Orthodontics")')).toBeVisible();
     await settled(browser);
-    const accounts = await browser.evaluate(() => {
+    const accounts = await browser.evaluate(async () => {
+      await document.fonts.ready;
       const scroll = document.querySelector("#chartAccounts .chart-scroll");
       const table = scroll?.querySelector("table");
       const column = [...(table?.querySelectorAll("thead th") ?? [])].findIndex(
@@ -131,10 +129,14 @@ test("Charts keeps Accounts review text in view at desktop widths", {
         .map((row) => row.cells[column])
         .filter((cell) => cell !== undefined);
       const range = document.createRange();
-      const clipped = reviews.filter((cell) => {
-        range.selectNodeContents(cell);
+      const clipped = [...table.querySelectorAll("th, td")].filter((cell) => {
+        const content = cell.querySelector("summary") ?? cell;
         const box = cell.getBoundingClientRect();
-        return [...range.getClientRects()].some((line) => line.right > Math.min(box.right, viewport.right) + 1);
+        return [...content.childNodes].some((node) => {
+          if (node.nodeType !== Node.TEXT_NODE) return false;
+          range.selectNodeContents(node);
+          return [...range.getClientRects()].some((line) => line.right > Math.min(box.right, viewport.right));
+        });
       });
       return {
         overflow: scroll.scrollWidth - scroll.clientWidth,
@@ -148,7 +150,7 @@ test("Charts keeps Accounts review text in view at desktop widths", {
       report,
     ).toBe(true);
     expect(accounts.clipped, report).toEqual([]);
-    expect(accounts.overflow, report).toBeLessThanOrEqual(1);
+    expect(accounts.overflow, report).toBe(0);
   }
 });
 

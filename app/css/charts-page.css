@@ -157,6 +157,12 @@
     }
     #chartsSelection { justify-content: flex-end; }
   }
+  /* Accounts needs a sixth track on the narrower 12-column surface to show Last review and Details. */
+  @container charts (880px <= width < 1100px) {
+    #chartAccounts { grid-column-end: 7; }
+    #chartOwners { grid-column: 7 / 10; }
+    .charts-fit { grid-column-start: 10; }
+  }
   /* Beside an open side panel the tiles pair up, two to a row. */
   @container charts (max-width: 879.98px) {
     .charts-surface {
