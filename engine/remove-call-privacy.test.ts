@@ -218,6 +218,7 @@ test("the watch migration delivers a save blocked inside the old audit trigger",
 	await setup();
 	t.after(cleanup);
 	await db.query(`
+		drop table next.doc_handled_mail;
 		drop view next_partner.deal_watch_change;
 		alter table change drop column saved_in;
 		do $$ begin

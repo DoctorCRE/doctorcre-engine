@@ -123,6 +123,7 @@
 | [next.doc_child_job](next.doc_child_job.md)                                                   | 18      |         | BASE TABLE |
 | [next.doc_conversation](next.doc_conversation.md)                                             | 10      |         | BASE TABLE |
 | [next.doc_email_draft](next.doc_email_draft.md)                                               | 12      |         | BASE TABLE |
+| [next.doc_handled_mail](next.doc_handled_mail.md)                                             | 4       |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                             | 6       |         | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                             | 14      |         | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                                 | 3       |         | BASE TABLE |

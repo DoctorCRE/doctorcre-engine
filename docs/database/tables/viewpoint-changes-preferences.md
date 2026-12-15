@@ -15,14 +15,16 @@ flowchart LR
   center["Change"]
   n0["Deals (area)"]
   center --- n0
-  n1["Home and calendar (area)"]
+  n1["Doc (area)"]
   center --- n1
-  n2["Invoices (area)"]
+  n2["Home and calendar (area)"]
   center --- n2
-  n3["People (area)"]
+  n3["Invoices (area)"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["People (area)"]
   center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
 ```
 
 ### Contract date warning preference
@@ -164,6 +166,7 @@ flowchart LR
 | [deal_field_restore](next.deal_field_restore.md) (`deal_change_id`)                                            | [change](next.change.md) (`id`)                                            |
 | [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                     | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
 | [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                                   | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
+| [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                     | [change](next.change.md) (`id`)                                            |
 | [doc_turn](next.doc_turn.md) (`confirmation_key`)                                                              | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
 | [imported_change](next.imported_change.md) (`changed_by_user_id`)                                              | [app_user](next.app_user.md) (`id`)                                        |
 | [imported_change](next.imported_change.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                        |
@@ -188,7 +191,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17)
+[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17)
 
 ## Tables
 

@@ -9,6 +9,7 @@ import type {
 	RecordActivityRequest,
 	SentActivityCapture,
 } from "../../shared/deals.ts";
+import type { HandledMail } from "../../shared/doc-handled.ts";
 import { Refusal, unregisteredFields } from "../answer.ts";
 import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
@@ -296,17 +297,49 @@ async function requireRecords(tx: Transaction<DB>, about: About[]) {
 		);
 }
 
+async function recordHandledMail(
+	tx: Transaction<DB>,
+	activityId: string,
+	deals: string[],
+	reason: HandledMail["reason"],
+) {
+	// The history trigger runs after the insert, outside its RETURNING snapshot.
+	await sql`
+		insert into doc_handled_mail (change_id, owner_user_id, activity_id, reason)
+		select c.id, c.changed_for_user_id, a.activity_id, ${reason}
+		from activity_about a join change c on c.table_name = 'activity_about'
+			and c.record = jsonb_build_object('activity_id', a.activity_id, 'deal_id', a.deal_id,
+				'party_id', null, 'property_id', null, 'created_at', a.created_at)
+		join email e on e.activity_id = a.activity_id
+		where a.activity_id = ${activityId} and a.deal_id = any(${deals}::uuid[])
+			and c.saved_in = pg_current_xact_id() and c.action = 'insert'
+			and c.changed_by_job = 'mail_capture' and c.changed_for_user_id = ${ACTING_USER}
+			and not exists (
+				select from party_email p join app_user u on u.id = p.party_id
+				where p.address = e.sender and u.is_account_partner
+			)
+	`.execute(tx);
+}
+
 export async function linkActivity(
 	tx: Transaction<DB>,
 	activity_id: string,
 	about: About[],
+	reason?: HandledMail["reason"],
 ) {
-	if (about.length)
-		await tx
+	if (about.length) {
+		const insert = tx
 			.insertInto("activity_about")
 			.values(about.map((link) => ({ activity_id, ...link, ...STAMPED })))
-			.onConflict((conflict) => conflict.doNothing())
-			.execute();
+			.onConflict((conflict) => conflict.doNothing());
+		if (reason) {
+			const inserted = await insert.returning("deal_id").execute();
+			const deals = inserted.flatMap(({ deal_id }) =>
+				deal_id ? [deal_id] : [],
+			);
+			if (deals.length) await recordHandledMail(tx, activity_id, deals, reason);
+		} else await insert.execute();
+	}
 	const { rows } = await sql<{ link: About }>`
 		select jsonb_strip_nulls(jsonb_build_object('deal_id', deal_id, 'party_id', party_id, 'property_id', property_id)) as link
 		from activity_about where activity_id = ${activity_id}
@@ -498,7 +531,14 @@ export async function recordEmail(
 		split: email.split,
 		created: !stored,
 	});
-	const filedAbout = await linkActivity(tx, activity_id, links);
+	const reason =
+		!email.sent_capture &&
+		link?.outcome === "linked" &&
+		link.rule !== "explicit" &&
+		link.rule !== "reviewed"
+			? link.rule
+			: undefined;
+	const filedAbout = await linkActivity(tx, activity_id, links, reason);
 	if (email.sent_capture) await recordSentCapture(tx, email, activity_id);
 	if (
 		autoFile &&
@@ -801,11 +841,19 @@ async function addLinks(
 			);
 	}
 	await requireRecords(tx, about);
-	const links =
-		stamp.job === "mail_capture" && stored.kind === "email"
-			? await eligibleMailLinks(tx, activity_id, about)
-			: about;
-	return { activity_id, about: await linkActivity(tx, activity_id, links) };
+	const studio = stamp.job === "mail_capture" && stored.kind === "email";
+	const links = studio
+		? await eligibleMailLinks(tx, activity_id, about)
+		: about;
+	return {
+		activity_id,
+		about: await linkActivity(
+			tx,
+			activity_id,
+			links,
+			studio ? "studio" : undefined,
+		),
+	};
 }
 
 export const activityDoor = new Hono<

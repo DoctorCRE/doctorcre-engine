@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { sql } from "kysely";
 import { docLinkOwnerTransaction } from "../doc-link.ts";
 import { claimDocWork, finishDocJudgment } from "../doc-queue.ts";
+import { nextTransaction } from "../next-connection.ts";
+import { stampNextSave } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { recordEmail } from "./next-record.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
 const partnerA = "00000000-0000-4000-8000-000000000001";
@@ -110,8 +114,8 @@ async function store(message: ReturnType<typeof mail>, caller = capture) {
 	return { activity_id, about, replayed, link };
 }
 
-async function propose(activity_id: string, deal_id = deal) {
-	const [status, proposal] = await save(capture, "proposals", {
+async function propose(activity_id: string, deal_id = deal, caller = capture) {
+	const [status, proposal] = await save(caller, "proposals", {
 		idempotency_key: randomUUID(),
 		kind: "file_to_deal",
 		activity_id,
@@ -146,17 +150,33 @@ async function mailboxCards(caller: { user: string }, ...ids: string[]) {
 		);
 }
 
-test("a single-deal thread files once across retries and mailboxes, leaving its reply", async () => {
-	const message = mail("reply", "Outlook-reply");
-	await store(mail("earlier", "Outlook-reply", [{ deal_id: deal }], true));
-	const first = await store(message);
-	const filing = await propose(first.activity_id);
+for (const [winner, loser, owner] of [
+	[capture, secondMailbox, partnerA],
+	[secondMailbox, capture, partnerB],
+] as const) {
+	test(`a single-deal thread files once for ${winner.for_user} across retries and mailboxes, leaving its reply`, () =>
+		checkCopies(winner, loser, owner));
+}
+
+async function checkCopies(
+	winner: typeof capture,
+	loser: typeof capture,
+	owner: string,
+) {
+	const thread = `Outlook-reply-${winner.for_user}`;
+	const message = mail(thread, thread);
+	await store(
+		mail(`earlier-${thread}`, thread, [{ deal_id: deal }], true),
+		winner,
+	);
+	const first = await store(message, winner);
+	const filing = await propose(first.activity_id, deal, winner);
 	assert.deepEqual(first.link, {
 		outcome: "linked",
 		rule: "conversation",
 		deal_id: deal,
 	});
-	const [draftStatus, draft] = await save(capture, "reply-drafts", {
+	const [draftStatus, draft] = await save(winner, "reply-drafts", {
 		idempotency_key: randomUUID(),
 		activity_id: first.activity_id,
 		evidence,
@@ -166,25 +186,26 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 	assert.equal(draftStatus, 201);
 	assert.ok(typeof draft.draft_id === "string");
 	await store(
-		mail("earlier-other", "Outlook-other", [{ deal_id: otherDeal }], true),
+		mail(`other-${thread}`, "Outlook-other", [{ deal_id: otherDeal }], true),
+		loser,
 	);
 	const retry = { ...message, idempotency_key: randomUUID() };
 	const copies = await Promise.all([
-		store(retry),
+		store(retry, winner),
 		store(
 			{
 				...message,
 				idempotency_key: randomUUID(),
 				email: { ...message.email, conversation_id: "Outlook-other" },
 			},
-			secondMailbox,
+			loser,
 		),
 	]);
 	for (const copy of copies) {
 		assert.equal(copy.activity_id, first.activity_id);
 		assert.deepEqual(copy.about, [{ deal_id: deal }, { party_id: contact }]);
 	}
-	assert.equal((await store(retry)).replayed, true);
+	assert.equal((await store(retry, winner)).replayed, true);
 	assert.deepEqual(
 		(
 			await db.query(
@@ -196,7 +217,20 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 		).rows,
 		[{ links: 1, mailboxes: 2 }],
 	);
-	const [reply, extra] = await cards(filing, draft.draft_id);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select owner_user_id,reason from doc_handled_mail where activity_id=$1",
+				[first.activity_id],
+			)
+		).rows,
+		[{ owner_user_id: owner, reason: "conversation" }],
+	);
+	const [reply, extra] = await mailboxCards(
+		{ user: winner.for_user },
+		filing,
+		draft.draft_id,
+	);
 	assert.ok(reply);
 	assert.equal(extra, undefined);
 	assert.equal(reply.reply_draft_id, draft.draft_id);
@@ -205,7 +239,7 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 		filing,
 	]);
 	assert.deepEqual(rows, [{ status: "superseded" }]);
-});
+}
 
 test("conversation filing needs the exact conversation ID and accepts a new outside participant", async () => {
 	const parent = mail(
@@ -759,6 +793,58 @@ test("judgment proposes the deal and files verified vendor facts once across mai
 	);
 });
 
+test("Undo keeps the settled proposal and blocks delivery, Studio and late judgment", async () => {
+	const thread = "Undo while judging";
+	await store(mail("undo-parent", thread, [{ deal_id: deal }], true));
+	const reply = mail("judge-undo", thread);
+	const activity = await captureForJudgment(reply);
+	const claim = await claimFiling(partnerA, activity);
+	const filing = await propose(activity);
+	const {
+		rows: [effect],
+	} = await db.query(
+		"select 'mail_link' as kind, change_id from doc_handled_mail where activity_id = $1",
+		[activity],
+	);
+	const [status] = await save(partner, "doc/handled/undo", {
+		idempotency_key: randomUUID(),
+		effect,
+	});
+	assert.equal(status, 200);
+	const copy = await store(reply);
+	assert.deepEqual(copy.link, {
+		outcome: "review",
+		reason: "remembered_decision",
+	});
+	assert.deepEqual(copy.about, [{ party_id: contact }]);
+	const [, studio] = await save(capture, `activities/${activity}/about`, {
+		idempotency_key: randomUUID(),
+		about: [{ deal_id: deal }],
+	});
+	assert.deepEqual(studio.about, [{ party_id: contact }]);
+	assert.equal(
+		await claim.answer([fact("deal", deal, "Floor plan requested")]),
+		204,
+	);
+	assert.deepEqual(
+		(
+			await db.query("select id, status from proposal where activity_id = $1", [
+				activity,
+			])
+		).rows,
+		[{ id: filing, status: "superseded" }],
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from activity_about where activity_id = $1 and deal_id = $2",
+				[activity, deal],
+			)
+		).rowCount,
+		0,
+	);
+});
+
 for (const reason of ["unlink", "dismissal", "conflict", "unverified"]) {
 	test(`judgment saves no facts after ${reason}`, async () => {
 		const conflict = reason === "conflict";
@@ -1222,4 +1308,96 @@ test("mail sent by either partner still queues filing but asks neither partner",
 		[0, 0],
 		[1, 0],
 	]);
+});
+
+test("a failed capture rolls back the link and its effect", async () => {
+	const message = clientMail("rollback", "Rollback");
+	let activity = "";
+	await assert.rejects(
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await stampNextSave(tx, capture);
+			const result = await recordEmail(
+				tx,
+				{
+					kind: "email",
+					summary: null,
+					from_party_id: null,
+					reached: null,
+					happened_at: message.happened_at,
+				},
+				[],
+				{ ...message.email, sender_name: null },
+				true,
+			);
+			activity = result.activity_id;
+			await sql`set local engine.job = ''`.execute(tx);
+			const effect = await tx
+				.selectFrom("doc_handled_mail")
+				.select("reason")
+				.where("activity_id", "=", activity)
+				.executeTakeFirstOrThrow();
+			assert.equal(effect.reason, "client");
+			throw new Error("abort capture");
+		}),
+		/abort capture/,
+	);
+	const { rows } = await db.query(
+		`select from doc_handled_mail where activity_id = $1
+		union all select from activity_about where activity_id = $1`,
+		[activity],
+	);
+	assert.deepEqual(rows, []);
+});
+
+test("Undo can leave a captured email with just its mailbox", async () => {
+	const thread = "Only record";
+	const parent = mail("only-parent", thread, [{ deal_id: deal }], true);
+	parent.email.sender = "unknown@example.test";
+	await store(parent);
+	const reply = mail("only-child", thread);
+	reply.email.sender = parent.email.sender;
+	const { activity_id, about } = await store(reply);
+	assert.deepEqual(about, [{ deal_id: deal }]);
+	const {
+		rows: [effect],
+	} = await db.query(
+		"select 'mail_link' as kind, change_id from doc_handled_mail where activity_id = $1",
+		[activity_id],
+	);
+	const [status] = await save(partner, "doc/handled/undo", {
+		idempotency_key: randomUUID(),
+		effect,
+	});
+	assert.equal(status, 200);
+	const { rows } = await db.query(
+		`select e.subject from email e join email_mailbox m using(activity_id)
+		where e.activity_id = $1 and m.user_id = $2 and not exists (select from activity_about where activity_id = e.activity_id)`,
+		[activity_id, partnerA],
+	);
+	assert.deepEqual(rows, [{ subject: reply.email.subject }]);
+});
+
+test("a Sent observation does not earn an automatic filing", async () => {
+	const message = clientMail("sent-observation", "Sent observation");
+	const email = {
+		...message.email,
+		sent_capture: {
+			sent_item_id: "sent-example",
+			binding_id: null,
+			sent_at: null,
+		},
+	};
+	const { activity_id, about } = await store({ ...message, email });
+	assert.deepEqual(about, [
+		{ deal_id: clientDeal },
+		{ party_id: singleClient },
+	]);
+	assert.equal(
+		(
+			await db.query("select from doc_handled_mail where activity_id=$1", [
+				activity_id,
+			])
+		).rowCount,
+		0,
+	);
 });

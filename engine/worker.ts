@@ -56,6 +56,7 @@ import { typicalLengths } from "./deals/typical-lengths.ts";
 import { dealWatch } from "./deals/watch.ts";
 import { workflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { docRoutes } from "./doc.ts";
+import { docHandledRoutes } from "./doc-handled.ts";
 import {
 	approveDocLinkFileWrite,
 	claimDocLink,
@@ -281,6 +282,7 @@ const engine = new Hono<WorkerEnv>()
 
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
+partnerApi.route("/api/engine/doc", docHandledRoutes);
 partnerApi.route("/api/engine", territoryRadar);
 partnerApi.route("/api/engine", leadManagement);
 partnerApi.route("/api/engine", dealTours);
