@@ -108,6 +108,47 @@ test('Home handled filings load independently and Undo refreshes the selected wo
   await expect(selected).toContainText('Ask the surveyor for pricing');
 });
 
+for (const width of [1440, 390]) {
+  test(`Home opens and undoes verified facts and call notes at ${width}px`, async t => {
+    const vendor = filing(70, {
+      effect: { kind: 'vendor_facts', source_activity_id: id(70) },
+      destinations: [{ vendor_id: id(97), name: 'Example Vendor' }],
+      reason: 'vendor_facts',
+    });
+    const call = filing(71, {
+      effect: { kind: 'call_effect', source_session_id: id(96), effect_key: 'log:1' },
+      subject: 'Call note',
+      source: { activity_id: id(71), href: `/deals?deal=${id(99)}&tab=activity` },
+      reason: 'log_call',
+    });
+    const { page, open, reads } = await handledHome(t, { width, items: [vendor, call] });
+    const writes = [];
+    await page.route(`**${handledPath}/undo`, route => {
+      const request = route.request().postDataJSON();
+      writes.push(request);
+      const item = [vendor, call].find(({ effect }) => effect.kind === request.effect.kind);
+      assert.deepEqual(request.effect, item.effect);
+      item.state = 'undone';
+      return route.fulfill({ json: { effect: item.effect, state: 'undone' } });
+    });
+    await open();
+    await page.getByRole('button', { name: 'Doc handled 2 updates today' }).click();
+    const list = page.getByRole('list', { name: 'Handled updates' });
+    await expect(list.getByRole('link', { name: 'Example Vendor' })).toHaveAttribute('href', `/vendors?record=${id(97)}`);
+    await expect(list.getByRole('link', { name: 'Open call' })).toHaveAttribute('href', call.source.href);
+    await expect(list.getByText('Verified vendor facts', { exact: false })).toBeVisible();
+    await list.getByRole('button', { name: 'Undo' }).first().click();
+    await expect(list.getByText('Undone', { exact: true })).toHaveCount(1);
+    await list.getByRole('button', { name: 'Undo' }).click();
+    await expect(list.getByText('Undone', { exact: true })).toHaveCount(2);
+    assert.deepEqual(writes.map(({ effect }) => effect), [vendor.effect, call.effect]);
+    for (const { idempotency_key } of writes)
+      assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
+    assert.notEqual(writes[0].idempotency_key, writes[1].idempotency_key);
+    assert.ok(reads.length >= 3);
+  });
+}
+
 test('Home handled Undo retries the same intent and reports a changed filing', async t => {
   const first = filing(70);
   const second = filing(71, { subject: 'Lease comments' });

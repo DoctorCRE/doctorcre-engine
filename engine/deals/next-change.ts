@@ -562,19 +562,12 @@ const UNDO_PHASE_MOVE = {
 	base_version: isChangeId,
 };
 
-export async function undoAutomaticPhaseMove(
+function currentAutomaticPhase(
 	tx: Transaction<DB>,
-	{
-		deal_id,
-		event_id,
-		base_version,
-	}: DealPhaseUndoRequest & {
-		deal_id: string;
-	},
-): Promise<DealPhaseUndoReceipt> {
-	await lockDeal(tx, deal_id);
-	const current_version = (await latestChange(tx, "deal", deal_id)) ?? 0;
-	const current = await tx
+	deal_id: string,
+	event_id: string,
+) {
+	return tx
 		.selectFrom(latestDealPhase(tx, deal_id).as("latest"))
 		.innerJoinLateral(
 			(eb) =>
@@ -598,6 +591,36 @@ export async function undoAutomaticPhaseMove(
 			eb.not(isLostDeal(eb.ref("latest.phase"), eb.ref("latest.happened_at"))),
 		)
 		.executeTakeFirst();
+}
+
+export async function capturedPhaseIsCurrent(
+	tx: Transaction<DB>,
+	dealId: string,
+	applied: Pick<DealPhaseUndoRequest, "event_id" | "base_version">,
+) {
+	const current = await currentAutomaticPhase(tx, dealId, applied.event_id);
+	return (
+		!!current?.prior_phase &&
+		current.recent &&
+		current.undoable &&
+		!ENDED_PHASES.includes(current.prior_phase) &&
+		((await latestChange(tx, "deal", dealId)) ?? 0) === applied.base_version
+	);
+}
+
+export async function undoAutomaticPhaseMove(
+	tx: Transaction<DB>,
+	{
+		deal_id,
+		event_id,
+		base_version,
+	}: DealPhaseUndoRequest & {
+		deal_id: string;
+	},
+): Promise<DealPhaseUndoReceipt> {
+	await lockDeal(tx, deal_id);
+	const current_version = (await latestChange(tx, "deal", deal_id)) ?? 0;
+	const current = await currentAutomaticPhase(tx, deal_id, event_id);
 	if (!current?.prior_phase || current_version !== base_version)
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", { current_version }),

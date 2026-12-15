@@ -981,7 +981,7 @@ type AppliedEffect = {
   effect_key: string;
   deal_id: string;
   undone: boolean;
-  applied: { kind: "phase_move"; to: string } | { kind: "next_step"; what: string };
+  applied: { kind: "phase_move"; to: string } | { kind: "next_step" | "log_call"; what: string };
 };
 type EngineCallOptions = {
   applied?: AppliedEffect[];

@@ -188,6 +188,24 @@ test("two tabs undo the same filing once, and only an identical request replays"
 		await undo({ ...effect, change_id: "1" }, key),
 		[409, { error: "key_reuse" }],
 	);
+	assert.partialDeepStrictEqual(
+		await undo({ kind: "vendor_facts", source_activity_id: id }, key),
+		[409, { error: "key_reuse" }],
+	);
+	for (const invalid of [
+		{
+			kind: "vendor_facts",
+			source_activity_id: id,
+			change_id: effect.change_id,
+		},
+		{ kind: "call_effect", source_session_id: id, effect_key: "bad key" },
+		{ kind: "call_effect", source_session_id: "missing", effect_key: "note" },
+	]) {
+		assert.partialDeepStrictEqual(await undo(invalid), [
+			400,
+			{ error: "invalid_field_value", fields: ["effect"] },
+		]);
+	}
 	const [, afterUndo] = await feed(day);
 	assert.equal(afterUndo.count, Number(view.count) - 1);
 	assert.ok(Array.isArray(afterUndo.items));

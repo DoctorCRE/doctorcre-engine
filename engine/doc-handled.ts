@@ -2,20 +2,31 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type {
 	DocHandled,
+	HandledEffect,
 	HandledMail,
-	HandledMailReceipt,
-	UndoHandledMail,
+	HandledReceipt,
+	UndoHandled,
 } from "../shared/doc-handled.ts";
+import {
+	handledVendorFacts,
+	undoVendorFacts,
+} from "./activity/handled-vendor-facts.ts";
 import { lockEmail } from "./activity/next-record.ts";
 import { isoMillis, Refusal, refuse } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
+import {
+	handledCalls,
+	hasCallCapture,
+	isCallEffectKey,
+	undoEffect,
+} from "./deals/call-capture.ts";
 import { failureKind } from "./failure.ts";
 import { homeDayAt } from "./home-steps.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
-import { fit, fitting, isUuid } from "./request-shape.ts";
+import { fit, fitting, isOneOf, isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 
 const visibleMail = sql`
@@ -55,7 +66,8 @@ const state = sql<HandledMail["state"]>`case
 
 async function handled(
 	tx: Transaction<DB>,
-	requested?: string,
+	requested: string | undefined,
+	includeUpdates: boolean,
 ): Promise<DocHandled> {
 	const day =
 		requested ??
@@ -64,7 +76,7 @@ async function handled(
 				.selectNoFrom(sql<string>`${homeDayAt()}::text`.as("day"))
 				.executeTakeFirstOrThrow()
 		).day;
-	const { rows: items } = await sql<HandledMail>`
+	const { rows: mail } = await sql<HandledMail>`
 		select jsonb_build_object('kind', 'mail_link', 'change_id', c.id::text) as effect,
 			${isoMillis(sql.ref("c.changed_at"))} as time, coalesce(nullif(btrim(e.subject), ''), 'Email') as subject,
 			jsonb_build_object('deal_id', d.id, 'name', d.name) as destination, h.reason,
@@ -76,6 +88,27 @@ async function handled(
 			and c.changed_at < (${day}::date + 1)::timestamp at time zone 'America/Chicago'
 		order by c.changed_at desc, c.id desc
 	`.execute(tx);
+	if (!includeUpdates)
+		return {
+			day,
+			count: mail.filter((item) => item.state === "applied").length,
+			items: mail,
+		};
+	const { start, end } = await tx
+		.selectNoFrom([
+			sql<string>`(${day}::date::timestamp at time zone 'America/Chicago')::text`.as(
+				"start",
+			),
+			sql<string>`((${day}::date + 1)::timestamp at time zone 'America/Chicago')::text`.as(
+				"end",
+			),
+		])
+		.executeTakeFirstOrThrow();
+	const items = [
+		...mail,
+		...(await handledVendorFacts(tx, start, end)),
+		...(await handledCalls(tx, start, end)),
+	].sort((a, b) => b.time.localeCompare(a.time));
 	return {
 		day,
 		count: items.filter((item) => item.state === "applied").length,
@@ -83,21 +116,43 @@ async function handled(
 	};
 }
 
+const mailLink = fitting({
+	kind: (value: unknown): value is "mail_link" => value === "mail_link",
+	change_id: (value: unknown): value is string =>
+		typeof value === "string" &&
+		/^[1-9]\d{0,18}$/.test(value) &&
+		BigInt(value) <= 9223372036854775807n,
+});
+const vendorFacts = fitting({
+	kind: (value: unknown): value is "vendor_facts" => value === "vendor_facts",
+	source_activity_id: isUuid,
+});
+const callEffect = fitting({
+	kind: (value: unknown): value is "call_effect" => value === "call_effect",
+	source_session_id: isUuid,
+	effect_key: isCallEffectKey,
+});
 const undoShape = {
 	idempotency_key: isUuid,
-	effect: fitting({
-		kind: (value): value is "mail_link" => value === "mail_link",
-		change_id: (value): value is string =>
-			typeof value === "string" &&
-			/^[1-9]\d{0,18}$/.test(value) &&
-			BigInt(value) <= 9223372036854775807n,
-	}),
+	effect: (value: unknown): value is HandledEffect =>
+		mailLink(value) || vendorFacts(value) || callEffect(value),
 };
 
-async function undo(
+function parseUndo(body: Parameters<typeof fit>[0]): Refusal | UndoHandled {
+	const parsed = fit(body, undoShape, ["idempotency_key", "effect"]);
+	if (parsed instanceof Refusal) return parsed;
+	const { effect } = parsed;
+	if (effect.kind === "vendor_facts")
+		effect.source_activity_id = effect.source_activity_id.toLowerCase();
+	if (effect.kind === "call_effect")
+		effect.source_session_id = effect.source_session_id.toLowerCase();
+	return parsed;
+}
+
+async function undoMailLink(
 	tx: Transaction<DB>,
-	{ effect }: UndoHandledMail,
-): Promise<HandledMailReceipt> {
+	effect: HandledMail["effect"],
+) {
 	const target = sql`where h.change_id = ${effect.change_id} and h.owner_user_id = knowledge_partner()`;
 	const {
 		rows: [source],
@@ -125,12 +180,38 @@ async function undo(
 	if (!current) throw new SaveRefusal(new Refusal(404, "not_found"));
 	if (!current.removed && current.state !== "undone")
 		throw new SaveRefusal(new Refusal(409, "version_conflict"));
+}
+
+async function undo(
+	tx: Transaction<DB>,
+	{ effect }: UndoHandled,
+): Promise<HandledReceipt> {
+	switch (effect.kind) {
+		case "mail_link":
+			await undoMailLink(tx, effect);
+			break;
+		case "vendor_facts":
+			await undoVendorFacts(tx, effect.source_activity_id);
+			break;
+		case "call_effect":
+			if (!(await hasCallCapture(tx)))
+				throw new SaveRefusal(new Refusal(404, "not_found"));
+			await undoEffect(tx, effect.source_session_id, effect.effect_key);
+			break;
+	}
 	return { effect, state: "undone" };
 }
 
 export const docHandledRoutes = new Hono<NextSaveEnv>()
 	.get("/handled", async (c) => {
 		const day = c.req.query("day");
+		// The preceding App expects every row to be an email filing.
+		const view = c.req.query("view");
+		if (view !== undefined && !isOneOf(["updates"], view))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["view"] }),
+			);
 		if (day !== undefined && (!isCalendarDate(day) || day.startsWith("0000")))
 			return refuse(
 				c,
@@ -144,24 +225,18 @@ export const docHandledRoutes = new Hono<NextSaveEnv>()
 				"job",
 				async (tx) => {
 					await stampNextSave(tx, c.get("stamp"));
-					return handled(tx, day);
+					return handled(tx, day, view === "updates");
 				},
 			);
 			return c.json(result);
 		} catch (error) {
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
-			console.warn("Handled mail read failed:", failureKind(error));
+			console.warn("Handled updates read failed:", failureKind(error));
 			return refuse(c, new Refusal(503, "database_unavailable"));
 		}
 	})
 	.post("/handled/undo", (c) =>
-		answerNextSave(
-			c,
-			"undo-handled-mail",
-			(body) => fit(body, undoShape, ["idempotency_key", "effect"]),
-			undo,
-			200,
-			undefined,
-			{ partnerReceipt: true },
-		),
+		answerNextSave(c, "undo-handled-mail", parseUndo, undo, 200, undefined, {
+			partnerReceipt: true,
+		}),
 	);

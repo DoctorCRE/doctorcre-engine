@@ -3,8 +3,9 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { HandledCall, HandledState } from "../../shared/doc-handled.ts";
 import { recordActivity } from "../activity/next-record.ts";
-import { Refusal, refuse } from "../answer.ts";
+import { isoMillis, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
@@ -15,8 +16,19 @@ import { storeProposal } from "../proposals.ts";
 import { isInstant, isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
 import { readCallContext } from "./call-context.ts";
-import { applyCapturedStep, undoCapturedStep } from "./call-effects.ts";
-import { applyCapturedPhase, undoAutomaticPhaseMove } from "./next-change.ts";
+import {
+	applyCapturedStep,
+	callReportInsert,
+	capturedNote,
+	capturedStepIsCurrent,
+	undoCapturedNote,
+	undoCapturedStep,
+} from "./call-effects.ts";
+import {
+	applyCapturedPhase,
+	capturedPhaseIsCurrent,
+	undoAutomaticPhaseMove,
+} from "./next-change.ts";
 
 const uuid = z
 	.string()
@@ -24,7 +36,10 @@ const uuid = z
 	.transform((id) => id.toLowerCase());
 const dealIds = z.array(uuid).min(1).max(50).refine(unique);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
-const effectKey = z.string().regex(/^[a-zA-Z0-9_:-]{1,100}$/);
+export const isCallEffectKey = (value: unknown): value is string =>
+	typeof value === "string" && /^[a-zA-Z0-9_:-]{1,100}$/.test(value);
+const effectKey = z.string().refine(isCallEffectKey);
+const undoableCall = sql`e.applied is not null and e.kind in ('phase_move', 'next_step', 'log_call')`;
 const text = (max: number) => z.string().max(max).refine(isStoredText);
 const day = z.string().refine(isCalendarDate);
 const claimInput = z.strictObject({
@@ -538,7 +553,11 @@ async function proposeCandidate(
 	}
 }
 
-async function undoEffect(tx: Transaction<DB>, source: string, effect: string) {
+export async function undoEffect(
+	tx: Transaction<DB>,
+	source: string,
+	effect: string,
+) {
 	const {
 		rows: [item],
 	} = await sql<{ deal_id: string; applied: Applied; undone: boolean }>`
@@ -546,7 +565,7 @@ async function undoEffect(tx: Transaction<DB>, source: string, effect: string) {
 		join call_capture_session s using (source_session_id)
 		where e.source_session_id = ${source} and e.effect_key = ${effect}
 			and s.owner_user_id = knowledge_partner() and s.activity_id is not null
-			and e.applied is not null and e.kind in ('phase_move', 'next_step')
+			and ${undoableCall}
 		for update of e`.execute(tx);
 	if (!item) return stop(404, "not_found");
 	const body = { effect_key: effect, status: "undone" };
@@ -563,8 +582,78 @@ async function undoEffect(tx: Transaction<DB>, source: string, effect: string) {
 			});
 		else if (item.applied.kind === "next_step")
 			await undoCapturedStep(tx, item.deal_id, item.applied);
+		else await undoCapturedNote(tx, source, effect, item.applied.activity_id);
 		return { body };
 	});
+}
+
+// Call capture is installed by a separate migration.
+export async function hasCallCapture(tx: Transaction<DB>) {
+	const {
+		rows: [schema],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('call_capture_effect') is not null as installed
+	`.execute(tx);
+	return schema?.installed === true;
+}
+
+async function callState(
+	tx: Transaction<DB>,
+	deal: string,
+	applied: Applied,
+	note: HandledState,
+): Promise<HandledState> {
+	switch (applied.kind) {
+		case "log_call":
+			return note === "applied" ? "applied" : "changed";
+		case "next_step":
+			return (await capturedStepIsCurrent(tx, applied)) ? "applied" : "changed";
+		case "phase_move":
+			return (await capturedPhaseIsCurrent(tx, deal, applied))
+				? "applied"
+				: "changed";
+	}
+}
+
+export async function handledCalls(
+	tx: Transaction<DB>,
+	start: string,
+	end: string,
+) {
+	if (!(await hasCallCapture(tx))) return [];
+	const { rows } = await sql<
+		Omit<HandledCall, "state"> & {
+			applied: Applied;
+			undone: boolean;
+			note_state: HandledState;
+		}
+	>`
+		select jsonb_build_object('kind', 'call_effect', 'source_session_id', s.source_session_id,
+			'effect_key', e.effect_key) as effect,
+			${isoMillis(sql.ref("r.changed_at"))} as time,
+			case e.kind when 'log_call' then 'Call note' when 'next_step' then 'Call follow-up'
+				else 'Deal phase updated' end as subject,
+			jsonb_build_object('deal_id', d.id, 'name', d.name) as destination,
+			jsonb_build_object('activity_id', s.activity_id,
+				'href', '/deals?deal=' || d.id || '&tab=activity&activity=' || s.activity_id) as source,
+			e.kind as reason, e.applied, e.undone_at is not null as undone, note.state as note_state
+		from call_capture_session s
+		join change r on ${callReportInsert}
+		join call_capture_effect e using (source_session_id)
+		join deal d on d.id = e.deal_id
+		${capturedNote}
+		where s.owner_user_id = knowledge_partner() and ${undoableCall}
+			and r.changed_at >= ${start}::timestamptz and r.changed_at < ${end}::timestamptz
+		order by r.id desc, e.effect_key
+	`.execute(tx);
+	const items: HandledCall[] = [];
+	for (const { applied, undone, note_state, ...item } of rows) {
+		const state = undone
+			? "undone"
+			: await callState(tx, item.destination.deal_id, applied, note_state);
+		items.push({ ...item, state });
+	}
+	return items;
 }
 
 async function filedDraft(
@@ -685,14 +774,18 @@ export const callCaptureReview = new Hono<NextSaveEnv>()
 			const { rows: effects } = await sql<{
 				effect_key: string;
 				deal_id: string;
-				applied: Applied | null;
+				applied:
+					| (Applied | { kind: "log_call"; activity_id: string; what: string })
+					| null;
 				undone: boolean;
 				content_hash: string | null;
-			}>`select effect_key, deal_id, applied - 'prior' as applied,
+			}>`select effect_key, deal_id,
+				case when kind = 'log_call' then applied || jsonb_build_object('what', payload->'what')
+					else applied - 'prior' end as applied,
 				undone_at is not null as undone, content_hash
-				from call_capture_effect where source_session_id = ${source}
+				from call_capture_effect e where source_session_id = ${source}
 					and case kind when 'email_draft' then true
-						else applied is not null and kind in ('phase_move', 'next_step') end
+						else ${undoableCall} end
 				order by effect_key`.execute(tx);
 			return { body: { ...capture, effects } };
 		}),
