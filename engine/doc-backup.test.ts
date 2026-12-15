@@ -1032,6 +1032,128 @@ test("backup does not spend a correction on a conflicting pending draft", async 
 	});
 });
 
+function publicationRows(release_key: string) {
+	if (!release_key) return [];
+	const concept = {
+		release_key,
+		label: "Example",
+		definition: "Example concept",
+		version: 1,
+		kind: "concept",
+	};
+	return [
+		{ ...concept, key: "deal" },
+		{ ...concept, key: "activity" },
+		{
+			...concept,
+			kind: "relationship",
+			key: "deal_recent_activity",
+			definition: `Activity for ${release_key}`,
+			read_key: "read",
+			direction: "forward",
+			source_key: "deal",
+			target_key: "activity",
+			minimum: 0,
+			maximum: null,
+			selector:
+				release_key === "fixture-first"
+					? { limit: 5, exclude_kind: "email" }
+					: { exclude_kind: "email", limit: 5 },
+		},
+	];
+}
+
+for (const storage of [false, true]) {
+	test(`backup caches identical system bytes across releases and corrections (storage ${storage})`, async (t) => {
+		const env = storage
+			? { ...backupEnv, ...bucketMemory().bindings }
+			: backupEnv;
+		let release = "";
+		const acquire = PostgresDriver.prototype.acquireConnection;
+		t.mock.method(
+			PostgresDriver.prototype,
+			"acquireConnection",
+			async function (this: PostgresDriver) {
+				const connection = await acquire.call(this);
+				const execute = connection.executeQuery.bind(connection);
+				t.mock.method(
+					connection,
+					"executeQuery",
+					async <Row>(query: CompiledQuery) => {
+						if (
+							!query.sql.includes(
+								"from ontology_release p join ontology_release_revision",
+							)
+						)
+							return execute<Row>(query);
+						return { rows: publicationRows(release) };
+					},
+				);
+				return connection;
+			},
+		);
+		const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+		let baseline: string | undefined;
+		let conversation_id: string | undefined;
+		for (const [index, key] of [
+			"",
+			"fixture-first",
+			"fixture-next",
+		].entries()) {
+			release = key;
+			const queued = await client()("/turns", 202, {
+				conversation_id,
+				idempotency_key: randomUUID(),
+				question: `Review ${index} deals`,
+			});
+			conversation_id = queued.conversation_id;
+			await db.query("update doc_turn set created_at = $2 where id = $1", [
+				queued.turn.id,
+				`2026-01-1${index}T12:00Z`,
+			]);
+			fetch.mock.mockImplementationOnce(async () => reply({ invalid: index }));
+			await tick(env);
+			assert.equal((await chatTurn(queued.conversation_id))?.state, "answered");
+			assert.equal(fetch.mock.callCount(), 2 * (index + 1));
+			for (const [round, call] of fetch.mock.calls.slice(-2).entries()) {
+				const { system, messages } = backupRequest(call.arguments[1]);
+				baseline ??= JSON.stringify(system);
+				assert.equal(JSON.stringify(system), baseline);
+				assert.equal(system.length, 1);
+				assert.deepEqual(system[0].cache_control, { type: "ephemeral" });
+				assert.match(
+					system[0].text,
+					/An unavailable path cannot establish that a role is empty/,
+				);
+				const content = messages[0].content;
+				const input = JSON.parse(content);
+				assert.equal(input.turn.id, queued.turn.id);
+				assert.equal(input.history.length, index);
+				assert.equal(input.calendar.asked_on, `2026-01-1${index}`);
+				assert.equal("correction" in input, round === 1);
+				if (!release) {
+					assert.ok(!("ontology_publication" in input));
+					continue;
+				}
+				assert.equal(input.ontology_publication.release_key, release);
+				assert.equal(content.split(`Activity for ${release}`).length, 2);
+				assert.equal(
+					input.ontology_publication.paths[0].relationship.definition,
+					`Activity for ${release}`,
+				);
+				assert.equal(
+					JSON.stringify(input.ontology_publication.paths[0].selector),
+					'{"exclude_kind":"email","limit":5}',
+				);
+				assert.deepEqual(Object.keys(input.ontology_publication), [
+					"paths",
+					"release_key",
+				]);
+			}
+		}
+	});
+}
+
 for (const recovers of [true, false]) {
 	test(`backup ${recovers ? "repairs" : "stops after"} malformed chat JSON with one correction`, async (t) => {
 		const { conversation_id } = await askDoc();
@@ -1187,6 +1309,54 @@ test("a backend-only Codex poll clears stale presence so backup can take fresh w
 	assert.equal(fetch.mock.callCount(), 1);
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
+
+for (const outcome of ["empty", "denied_or_expired", "cancelled"] as const) {
+	test(`backup records one tool call with outcome ${outcome}`, async (t) => {
+		const { conversation_id, turn } = await askDoc();
+		const log = t.mock.method(console, "info", () => {});
+		const observations = () =>
+			log.mock.calls.flatMap(({ arguments: [line] }) =>
+				typeof line === "string" && line.includes('"event":"doc_tool_call"')
+					? [JSON.parse(line)]
+					: [],
+			);
+		const fetch = t.mock.method(globalThis, "fetch", async () => {
+			if (fetch.mock.callCount() > 0) return reply();
+			assert.deepEqual(observations(), []);
+			if (outcome === "denied_or_expired") await expire(turn.id);
+			if (outcome === "cancelled")
+				await client()(`/turns/${turn.id}/cancel`, 200, {});
+			return modelReply(
+				[
+					{
+						type: "tool_use",
+						id: "synthetic-find",
+						name: "find",
+						input: { kind: "deal", query: "Synthetic absent backup deal" },
+					},
+				],
+				"tool_use",
+			);
+		});
+
+		await tick();
+
+		const saved = await chatTurn(conversation_id);
+		const entries = observations();
+		assert.equal(fetch.mock.callCount(), outcome === "empty" ? 2 : 1);
+		assert.deepEqual(
+			entries.map(({ mode, tool, outcome }) => ({ mode, tool, outcome })),
+			[{ mode: "backup", tool: "find", outcome }],
+		);
+		if (outcome === "empty") {
+			assert.equal(saved?.answered_by, "backup");
+			assert.ok(entries[0]?.output_bytes > 0);
+		} else {
+			assert.equal(saved?.answer, null);
+			assert.equal(entries[0]?.output_bytes, 0);
+		}
+	});
+}
 
 test("backup waits for an active Mac and an expired backup claim cannot be taken over", async (t) => {
 	const { conversation_id, turn } = await askDoc();

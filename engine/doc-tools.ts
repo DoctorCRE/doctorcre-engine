@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
@@ -116,6 +117,7 @@ import {
 	stageSkillResult,
 } from "./doc-skill-results.ts";
 import { docText as text } from "./doc-text.ts";
+import type { DocToolOutcome } from "./doc-tool-session.ts";
 import {
 	draftFromTemplate,
 	normalizeTemplateEmail,
@@ -639,6 +641,19 @@ export class DocAnswerRefusal extends Error {
 	}
 }
 
+class DocSaveProposalError extends Error {
+	readonly outcome;
+
+	constructor(outcome: "refusal" | "malformed") {
+		super(
+			outcome === "refusal"
+				? "Choose an authorized source first"
+				: "Invalid save proposal",
+		);
+		this.outcome = outcome;
+	}
+}
+
 function parseVisuals(payload: unknown) {
 	const parsed = visualsSchema.safeParse(payload);
 	if (parsed.success) return parsed.data;
@@ -878,7 +893,7 @@ function invalidShape(error: z.ZodError, root?: "proposal") {
 function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.filing) throw new Error("Open Home to decide this filing");
-	if (state.choices) throw new Error("Choose an authorized source first");
+	if (state.choices) throw new DocSaveProposalError("refusal");
 	if (
 		isArguments(payload) &&
 		payload.source !== undefined &&
@@ -983,7 +998,7 @@ function recordEditTarget(state: DocClaimState, source: unknown) {
 		isKnowledgeEvidence(record) ||
 		isFilingSource(record)
 	)
-		throw new Error("Choose an authorized source first");
+		throw new DocSaveProposalError("refusal");
 	return record;
 }
 
@@ -1007,7 +1022,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 		recipients !== undefined ||
 		document_ids !== undefined
 	)
-		throw new Error("Invalid save proposal");
+		throw new DocSaveProposalError("malformed");
 	const record = recordEditTarget(state, source ?? ref);
 	const replyOnly =
 		text === undefined && what === undefined && due_on === undefined;
@@ -1025,7 +1040,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 			body !== undefined
 		)
 			return { kind, target, subject, body, basis };
-		throw new Error("Invalid save proposal");
+		throw new DocSaveProposalError("malformed");
 	}
 	const target = citation(record);
 	if (
@@ -1041,7 +1056,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 			...(body !== undefined && { body }),
 		};
 	if ("version" in target || subject !== undefined || body !== undefined)
-		throw new Error("Invalid save proposal");
+		throw new DocSaveProposalError("malformed");
 	if (kind === "note" && text && what === undefined && due_on === undefined)
 		return { kind, target, text };
 	if (
@@ -1051,7 +1066,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 		text === undefined
 	)
 		return { kind, target, what, due_on };
-	throw new Error("Invalid save proposal");
+	throw new DocSaveProposalError("malformed");
 }
 
 const liveVerification =
@@ -1689,9 +1704,77 @@ export async function validateDocAnswerAsync(
 
 const readLimits = { reads: 16, knowledge_reads: 4 };
 
-const toolResult = (value: unknown) => ({
-	content: [{ type: "text" as const, text: JSON.stringify(value) }],
-});
+class DocReadDeadline extends Error {}
+
+const transportCodes = new Set([
+	"25P04",
+	"57014",
+	"ECONNREFUSED",
+	"ECONNRESET",
+	"ETIMEDOUT",
+]);
+
+export function docToolException(error: unknown): DocToolOutcome {
+	if (error instanceof DocSaveProposalError) return error.outcome;
+	if (error instanceof DocVisualRefusal) return "refusal";
+	if (error instanceof DocAnswerRefusal)
+		return error.body.error === "invalid_answer_shape"
+			? "malformed"
+			: "refusal";
+	if (error instanceof DocReadDeadline) return "transport_or_timeout";
+	if (!(error instanceof Error)) return "exception";
+	if (error.message === "Doc knowledge read limit exceeded")
+		return "limit_exhausted";
+	if (error.name === "AbortError") return "cancelled";
+	if (
+		error.name === "TimeoutError" ||
+		("code" in error &&
+			typeof error.code === "string" &&
+			(transportCodes.has(error.code) || /^08[0-9A-Z]{3}$/.test(error.code)))
+	)
+		return "transport_or_timeout";
+	return "exception";
+}
+
+function toolValueOutcome(value: unknown): DocToolOutcome {
+	if (value === undefined) return "malformed";
+	if (value === null || (Array.isArray(value) && value.length === 0))
+		return "empty";
+	if (!isArguments(value)) return "ok";
+	if (
+		value.kind === "clarification" ||
+		value.status === "unavailable" ||
+		value.status === "restart" ||
+		value.status === "ambiguous_variant" ||
+		value.status === "choose_variant" ||
+		value.status === "choose_template" ||
+		value.status === "no_template" ||
+		value.status === "not_loaded" ||
+		(Array.isArray(value.reviews) && value.reviews.length > 1) ||
+		(value.extraction_id === null &&
+			Array.isArray(value.pages) &&
+			value.pages.length === 0) ||
+		(Array.isArray(value.playbooks) &&
+			value.playbooks.length > 0 &&
+			value.playbooks.every(
+				(entry) => isArguments(entry) && Array.isArray(entry.choices),
+			))
+	)
+		return "expected_absence";
+	if (
+		(Array.isArray(value.items) && value.items.length === 0) ||
+		(Array.isArray(value.cards) && value.cards.length === 0) ||
+		(Array.isArray(value.candidates) && value.candidates.length === 0) ||
+		(Array.isArray(value.guidance) &&
+			value.guidance.length === 0 &&
+			!value.financing) ||
+		(Array.isArray(value.playbooks) &&
+			value.playbooks.length === 0 &&
+			!value.workflow)
+	)
+		return "empty";
+	return "ok";
+}
 
 export function isDocSecondOpinion(context: unknown) {
 	return isArguments(context) && Object.hasOwn(context, "second_opinion_of");
@@ -1706,7 +1789,7 @@ function registerDebriefReadTool(
 	state: DocClaimState,
 	read: (
 		run: () => Promise<unknown>,
-	) => ReturnType<typeof toolResult> | Promise<ReturnType<typeof toolResult>>,
+	) => CallToolResult | Promise<CallToolResult>,
 ) {
 	if (!enabled || !deal || !ownerDb) return;
 	server.registerTool(
@@ -1747,7 +1830,16 @@ export function registerDocTools(
 		state,
 		timeout,
 	}: ClaimRead,
+	markOutcome?: (outcome: DocToolOutcome) => void,
 ) {
+	function toolResult(value: unknown, outcome?: DocToolOutcome) {
+		const text = JSON.stringify(value);
+		markOutcome?.(outcome ?? toolValueOutcome(value));
+		return {
+			content: [{ type: "text" as const, text }],
+		};
+	}
+
 	const deadline = timeout === null ? null : Date.now() + timeout;
 	const skill = recordSkill.safeParse(context).data;
 	const tour = catchUpContext.safeParse(context).data;
@@ -1986,7 +2078,8 @@ export function registerDocTools(
 		return nextTransaction(readConnection, "read", async (db) => {
 			if (deadline !== null) {
 				const remaining = deadline - Date.now();
-				if (remaining <= 0) throw new Error("Doc read deadline passed");
+				if (remaining <= 0)
+					throw new DocReadDeadline("Doc read deadline passed");
 				await sql`select set_config('transaction_timeout', ${String(remaining)}, true)`.execute(
 					db,
 				);
@@ -2008,7 +2101,10 @@ export function registerDocTools(
 				throw error;
 			if (state.continuity && "missing_rules" in error.body)
 				state.continuity.evidence.incomplete = true;
-			return { ...toolResult(error.body), isError: true };
+			return {
+				...toolResult(error.body, docToolException(error)),
+				isError: true,
+			};
 		}
 	}
 
@@ -2067,14 +2163,19 @@ export function registerDocTools(
 		} = {},
 	) {
 		if (state.failed) throw new Error("A Doc read failed");
-		if (state.choices) throw new Error("Choose a record to continue");
+		if (state.choices) {
+			markOutcome?.("expected_absence");
+			throw new Error("Choose a record to continue");
+		}
 		const used = state[pool] ?? 0;
-		if (used >= readLimits[pool])
+		if (used >= readLimits[pool]) {
+			markOutcome?.("limit_exhausted");
 			throw new Error(
 				pool === "reads"
 					? "Doc read limit exceeded"
 					: "Doc knowledge read limit exceeded",
 			);
+		}
 		if (Object.keys(state.sources).length) state.returned_record = true;
 		state[pool] = used + 1;
 		const continuity = state.continuity;
@@ -2151,10 +2252,12 @@ export function registerDocTools(
 				}
 				return result;
 			})
-			.catch(() => {
+			.catch((error: unknown) => {
 				if (before) Object.assign(state, before);
 				if (state.continuity) state.continuity.evidence.incomplete = true;
-				if (before) return toolResult({ status: "unavailable" });
+				const outcome = docToolException(error);
+				if (before) return toolResult({ status: "unavailable" }, outcome);
+				markOutcome?.(outcome);
 				state.failed = true;
 				throw new Error("A Doc read failed");
 			});
@@ -2484,8 +2587,14 @@ export function registerDocTools(
 							),
 					});
 					if (state.continuity) state.continuity.evidence.incomplete = true;
-					const response = toolResult(result);
-					return "error" in result ? { ...response, isError: true } : response;
+					if (!("error" in result)) return toolResult(result);
+					const outcome =
+						result.status === 404
+							? "expected_absence"
+							: result.status === 503
+								? "transport_or_timeout"
+								: "refusal";
+					return { ...toolResult(result, outcome), isError: true };
 				},
 			);
 	}

@@ -5,8 +5,11 @@ MaxRevision == 4
 Revisions == 1..MaxRevision
 Tokens == 1..2
 
-VARIABLES revision, releases, grants
-vars == <<revision, releases, grants>>
+Idle == [basis |-> 1, condition |-> "idle"]
+Reviewed == [basis |-> 1, condition |-> "clear"]
+
+VARIABLES revision, releases, grants, snapshot
+vars == <<revision, releases, grants, snapshot>>
 
 NoLease == [token |-> 0, live |-> FALSE]
 EmptyRelease ==
@@ -21,6 +24,7 @@ Init ==
     /\ revision = 1
     /\ releases = [r \in Revisions |-> IF r = 1 THEN Approved(TRUE) ELSE EmptyRelease]
     /\ grants = <<>>
+    /\ snapshot = Idle
 
 Pending(r) ==
     /\ r = revision
@@ -87,13 +91,16 @@ ReviewChanges(r) ==
     /\ releases' = [releases EXCEPT ![r].reviewCurrent = FALSE]
     /\ UNCHANGED <<revision, grants>>
 
+CloseForReview(r) ==
+    /\ releases' = [releases EXCEPT ![r].reviewRequired = TRUE, ![r].lease = NoLease]
+    /\ UNCHANGED <<revision, grants>>
+
 HoldForReview(r) ==
     /\ ~releases[r].reviewCurrent
     /\ ~releases[r].reviewRequired
     /\ ~releases[r].dispatched
     /\ (ChangeSchedule(r) \/ (\E token \in Tokens : LiveClaim(r, token)))
-    /\ releases' = [releases EXCEPT ![r].reviewRequired = TRUE, ![r].lease = NoLease]
-    /\ UNCHANGED <<revision, grants>>
+    /\ CloseForReview(r)
 
 Claim(r) ==
     /\ Waiting(r)
@@ -109,14 +116,30 @@ LeaseExpires(r) ==
     /\ releases' = [releases EXCEPT ![r].lease.live = FALSE]
     /\ UNCHANGED <<revision, grants>>
 
-Dispatch(r, token) ==
+OwnerPreflight(r, token) ==
     /\ LiveClaim(r, token)
     /\ ~releases[r].dispatched
     /\ releases[r].reviewCurrent
+    /\ snapshot' = Reviewed
+    /\ UNCHANGED <<revision, releases, grants>>
+
+UpdateConditions ==
+    /\ snapshot = Reviewed
+    /\ snapshot' \in { [Reviewed EXCEPT !.basis = 2] }
+                   \cup { [Reviewed EXCEPT !.condition = c] :
+                          c \in {"recipientChanged", "quietHours", "competingDraft", "pausedWatch"} }
+    /\ UNCHANGED <<revision, releases, grants>>
+
+GrantAllowed ==
+    /\ snapshot.basis = Reviewed.basis
+    /\ snapshot.condition = "clear"
+
+Dispatch(r) ==
+    /\ GrantAllowed
     /\ releases' = [releases EXCEPT ![r].dispatched = TRUE]
     /\ grants' = Append(grants, [release |-> r, draft |-> revision,
                        currentReview |-> releases[r].reviewCurrent,
-                       held |-> releases[r].reviewRequired])
+                       held |-> releases[r].reviewRequired, atGrant |-> snapshot])
     /\ UNCHANGED revision
 
 Bind(r) ==
@@ -151,13 +174,23 @@ ConflictingCapture(r) ==
     /\ releases' = [releases EXCEPT ![r].outcome = "pending"]
     /\ UNCHANGED <<revision, grants>>
 
-Next ==
+ReleaseStep ==
     \/ Edit \/ Approve(TRUE) \/ Approve(FALSE) \/ Retry
     \/ \E r \in Revisions :
           ScheduleDue(r) \/ SendNow(r) \/ Cancel(r)
           \/ ReviewChanges(r) \/ HoldForReview(r) \/ Claim(r) \/ LeaseExpires(r)
-          \/ (\E token \in Tokens : Dispatch(r, token))
           \/ Bind(r) \/ Send(r) \/ FailBeforeSend(r) \/ CaptureSend(r) \/ ConflictingCapture(r)
+
+\* The draft stays locked across owner review and the grant statement.
+Next ==
+    IF snapshot = Idle
+    THEN (ReleaseStep /\ UNCHANGED snapshot)
+         \/ (\E token \in Tokens : OwnerPreflight(revision, token))
+    ELSE UpdateConditions
+         \/ (/\ snapshot' = Idle
+             /\ \/ Dispatch(revision)
+                \/ (~GrantAllowed /\ CloseForReview(revision))
+                \/ LeaseExpires(revision))
 
 Spec == Init /\ [][Next]_vars
 
@@ -173,4 +206,10 @@ NeverSendStaleRevision ==
        /\ grants[i].release = grants[i].draft
        /\ grants[i].currentReview
        /\ ~grants[i].held
+
+NeverGrantStaleOrWithheld ==
+    \A i \in 1..Len(grants) : grants[i].atGrant = Reviewed
+
+StableCopyCanDispatch ==
+    snapshot = Reviewed => ENABLED (Next /\ Len(grants') = Len(grants) + 1)
 =============================================================================

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { backends, type ModelTask } from "../scripts/doc-link-backends.ts";
 import { childJobPrompt } from "./doc-child-protocol.ts";
 import {
 	correctableDocAnswerErrors,
@@ -8,8 +9,9 @@ import {
 	docPrompt,
 	docVoice,
 	macDocPrompt,
-	withDocPublication,
+	withDocPublicationInstructions,
 } from "./doc-prompt.ts";
+import { claimed, runLink, status } from "./test-doc-link.ts";
 
 test("both Doc runners use a warm, concise conversational voice", () => {
 	for (const prompt of [docPrompt, macDocPrompt]) {
@@ -27,7 +29,6 @@ test("both Doc runners use a warm, concise conversational voice", () => {
 });
 
 test("both Doc runners cut filler from answers and proposals while preserving facts and source text", () => {
-	assert.equal(docLinkPromptBoundary, "8");
 	for (const prompt of [docPrompt, macDocPrompt]) {
 		assert.match(prompt, /Use the fewest possible words in answers/);
 		assert.match(
@@ -253,7 +254,7 @@ test("only the Mac prompt draws with open-diagram, checking the layout before dr
 });
 
 test("Doc names matching records and asks who holds an unrecorded role", () => {
-	const prompt = withDocPublication(docPrompt, undefined);
+	const prompt = withDocPublicationInstructions(docPrompt);
 	assert.match(
 		prompt,
 		/When multiple records or role holders match, name the matches and ask which one the partner means/,
@@ -265,7 +266,7 @@ test("Doc names matching records and asks who holds an unrecorded role", () => {
 });
 
 test("Doc keeps deal follow-ups within four combined reads", () => {
-	const prompt = withDocPublication(docPrompt, undefined);
+	const prompt = withDocPublicationInstructions(docPrompt);
 	assert.match(
 		prompt,
 		/For a deal follow-up, use at most four calls total across record lookups, mail reads, playbooks, and guidance/,
@@ -285,9 +286,7 @@ test("Doc keeps deal follow-ups within four combined reads", () => {
 });
 
 test("Doc retries unavailable ontology reads and explains when the records cannot answer", () => {
-	const prompt = withDocPublication("Base prompt", {
-		release_key: "fixture-map",
-	});
+	const prompt = withDocPublicationInstructions("Base prompt");
 	assert.match(
 		prompt,
 		/read with paths or read_metric misses or returns unavailable[^\n]*look again with a corrected path, record, or scope while read slots remain[^\n]*unsuccessful reads toward the sixteen-call record limit/,
@@ -300,21 +299,100 @@ test("Doc retries unavailable ontology reads and explains when the records canno
 	);
 });
 
-test("paired map arms keep identical role and scope instructions", () => {
-	const publication = { release_key: "fixture-map" };
-	for (const prompt of [docPrompt, macDocPrompt]) {
-		const baseline = withDocPublication(prompt, undefined);
+test("Mac sessions with definitions in the system role require a fresh prompt", () => {
+	assert.equal(docLinkPromptBoundary, "9");
+});
+
+for (const readOnly of [false, true]) {
+	test(`Mac keeps a fixed ${readOnly ? "second opinion" : "chat"} role across publications and corrections`, async (t) => {
+		const requests: ModelTask[] = [];
+		t.mock.method(
+			backends.claude,
+			"run",
+			async (_binary: string, _timeout: number, task: ModelTask) => {
+				if (task.beforePrompt) {
+					assert.ok(await task.beforePrompt());
+					requests.push(task);
+				}
+				return { kind: "answered", answer: { ready: true } };
+			},
+		);
+		const paths = [
+			{ key: "deal_owner", selector: { field: "owner", limit: 2 } },
+			{ key: "deal_client" },
+		];
+		const publication = { release_key: "fixture-first", paths };
+		const variants = [
+			undefined,
+			{ release_key: "fixture-empty", paths: [] },
+			publication,
+			{
+				paths: [
+					{ selector: { limit: 2, field: "owner" }, key: "deal_owner" },
+					paths[1],
+				],
+				release_key: publication.release_key,
+			},
+			{ release_key: "fixture-next", paths },
+		];
+		const base = await claimed("Status?").json<object>();
+		await runLink(
+			variants.flatMap((ontology_publication, index) => {
+				const day = `2026-12-1${index}`;
+				return [
+					Response.json({
+						...base,
+						read_only: readOnly || undefined,
+						ontology_publication,
+						turn: {
+							question: `Check ${index} deals`,
+							context: { kind: "deal", id: `fixture-${index}` },
+						},
+						calendar: { asked_on: day, today: day },
+						history: [
+							{ question: "Count?", answer: { text: `${index} deals` } },
+						],
+					}),
+					Response.json(
+						{ status: 422, error: "invalid_answer_shape" },
+						{ status: 422 },
+					),
+					status(204),
+				];
+			}),
+		);
+		assert.equal(requests.length, variants.length * 2);
+		const baseline = requests[0]?.prompt;
+		assert.ok(baseline);
+		assert.ok(baseline.startsWith(readOnly ? docOpinionPrompt : macDocPrompt));
 		assert.match(
 			baseline,
 			/Keep recorded clients and listing agents in their own roles/,
 		);
 		assert.match(baseline, /Ask which surface, account, owner, or shortcut/);
-		assert.equal(
-			withDocPublication(prompt, publication),
-			`${baseline}\n${JSON.stringify(publication)}`,
+		for (const [i, { prompt, input }] of requests.entries()) {
+			assert.equal(prompt, baseline);
+			const expected = variants[Math.floor(i / 2)];
+			const payload = JSON.parse(input);
+			assert.equal("correction" in payload, i % 2 === 1);
+			if (!expected?.paths.length) {
+				assert.ok(!("ontology_publication" in payload));
+				continue;
+			}
+			assert.equal(
+				JSON.stringify(payload.ontology_publication),
+				JSON.stringify({ paths, release_key: expected.release_key }),
+			);
+			assert.equal(input.split(expected.release_key).length, 2);
+		}
+		assert.match(baseline, /current turn's ontology_publication/);
+		assert.match(baseline, /Missing paths are never negative evidence/);
+		assert.match(
+			baseline,
+			/An unavailable path cannot establish that a role is empty/,
 		);
-	}
-});
+	});
+}
 
 test("lead jobs share the partner voice and stay informational", () => {
 	assert.ok(childJobPrompt.includes(docVoice));

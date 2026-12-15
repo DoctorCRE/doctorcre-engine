@@ -15,6 +15,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import {
 	hasManagedPolicy,
@@ -923,6 +924,7 @@ for (const stage of [
 				assert.equal(await task.beforePrompt?.(), true);
 				if (correcting && !JSON.parse(task.input).correction) {
 					task.onProgress(initial.text);
+					await setImmediate();
 					return { kind: "answered", answer: initial };
 				}
 				if (!waiting) task.onProgress("The partial answer");
@@ -961,7 +963,9 @@ for (const stage of [
 					const body: unknown = await request.json();
 					if (path.endsWith("/progress")) {
 						updates.push(body);
-						return Response.json({ cancel: true });
+						return Response.json({
+							cancel: !correcting || completions.length > 1,
+						});
 					}
 					assert.ok(path.endsWith("/result"));
 					completions.push(body);
@@ -978,6 +982,7 @@ for (const stage of [
 			},
 		);
 		assert.deepEqual(updates, [
+			...(correcting ? [{ claim_id: firstClaim, text: initial.text }] : []),
 			{ claim_id: firstClaim, text: waiting ? "" : "The partial answer" },
 		]);
 		assert.deepEqual(completions, [

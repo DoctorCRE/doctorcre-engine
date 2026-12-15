@@ -1,11 +1,11 @@
 ---
 name: formal-reply-draft-release
-description: Check managed Home reply releases when changing cancellation, review holds, claim leases, dispatch grants, or outcome reconciliation.
+description: Check managed Home and Doc releases when changing cancellation, review holds, claim leases, dispatch grants, or outcome reconciliation.
 ---
 
 # Reply draft release
 
-`AtMostOneSend` counts dispatch grants per approved revision and sends across the draft. `NeverSendCancelled` keeps a cancelled revision out of the grant history. `NeverSendStaleRevision` requires the current draft revision and review evidence at each grant.
+Check that each approved revision gets at most one grant and the draft sends at most once. A grant must match the approved copy and the live conditions at the dispatch update.
 
 ## Run
 
@@ -27,21 +27,27 @@ Use the disposable PostgreSQL 18 server and synthetic `engine_verify` snapshot f
   state=$(mktemp -d "$PWD/out/tlc-reply-release.XXXXXX")
   (cd .claude/skills/formal-reply-draft-release && "${JAVA:-java}" -Djava.io.tmpdir="$state" -XX:+UseParallelGC -jar "$jar" -workers 1 -metadir "$state/states" ReplyDraftRelease.tla)
   TEST_COPY_SNAPSHOT=${TEST_COPY_SNAPSHOT:-engine_verify} node --test \
-    --test-name-pattern='future approval is hidden|Cancel returns the exact approved reply|scheduled dispatch still close|preparation lease can expire|pre-fence failure needs the exact claim' \
-    engine/reply-drafts.test.ts
+    --test-name-pattern='future approval is hidden|Cancel returns the exact approved reply|scheduled dispatch still close|preparation lease can expire|pre-fence failure needs the exact claim|current statement snapshot|loses dispatch|non-mail nudge' \
+    engine/reply-drafts.test.ts engine/doc-deal-mail.test.ts
 )
 ```
 
 ## Model boundary
 
-TLC explores one managed Home draft starting with a scheduled approval, four relative revisions and two tokens per revision. Each action represents a committed row-locked transition. A lease can expire while a worker prepares, and a grant survives expiry and conflicting Sent captures. Due time and lease expiry are ordered events. The model assumes the worker sends once after a grant and binding, and reports `not_submitted` only if Send never happened.
+TLC starts with one scheduled approval and explores four relative draft revisions and two claim tokens per revision. One worker holds the draft lock from `ownerDispatchReview` through `grantDispatch` in [reply drafts](../../../engine/reply-drafts.ts). The lease can expire while the worker prepares the copy or waits for the sender.
 
-Follow the revision check, review hold and dispatch fence in [reply drafts](../../../engine/reply-drafts.ts), and the schedule and outcome constraints in [the schedule migration](../../../schema/add-reply-draft-schedule.sql) and [the release migration](../../../schema/add-reply-draft-release.sql). [Deadline discovery](../../../engine/live/reply-delivery.ts) supplies wakeups. The model covers eligibility and safety and abstracts wakeup delivery, recipient and attachment validation, and eventual completion.
+After [owner review](../../../engine/doc-deal-mail.ts), an updater can change one fact before the grant. Basis versions 1 and 2 stand for the reviewed evidence and a replacement. The remaining cases cover a [recipient change or hold](../../../engine/doc-email.ts), quiet hours, a competing draft for the same recipient, and a paused watch. These are alternatives across copy types. Compare the [release predicate](../../../schema/add-doc-deal-decisions.sql) with `doc_release_matches` in [the current schema](../../../schema/next.sql).
+
+The [schedule](../../../schema/add-reply-draft-schedule.sql) and [release](../../../schema/add-reply-draft-release.sql) constraints govern cancellation and outcomes. The model abstracts [wakeups](../../../engine/live/reply-delivery.ts), attachment checks, and prior Sent matches. It assumes the [Outlook outbox](../../../studio/mail/outbox.py) sends once after grant and binding, and reports `not_submitted` only if Send never happened.
 
 ## Failures and sync
 
-Expect all five product cases to pass. On separate scratch copies, remove the recorded-dispatch check from `Dispatch`, the same check from `ChangeSchedule`, or the live review-evidence check from `Dispatch`. TLC should report `AtMostOneSend`, `NeverSendCancelled`, or `NeverSendStaleRevision` respectively. Recheck the original model.
+Use separate scratch copies for each check. Recheck the original model afterwards.
 
-Compare each counterexample with the production route and database constraints. Report reachable traces with the partner-visible outcome.
+- Remove `GrantAllowed` from `Dispatch`, then separately remove only the basis comparison from `GrantAllowed`. Both must violate `NeverGrantStaleOrWithheld`.
+- To see a stable grant, add `NoGrants == Len(grants) = 0` to the module and `INVARIANT NoGrants` to the config. Expect a counterexample with basis 1 and clear conditions. Blocking all grants must violate `StableCopyCanDispatch`.
+- Remove the recorded-dispatch check from `OwnerPreflight` or `ChangeSchedule` to violate `AtMostOneSend` or `NeverSendCancelled`, respectively. Removing the current review check from `OwnerPreflight` must violate `NeverSendStaleRevision`.
 
-Code synced at `fda383ae4c15b53c1f4e859081e1e1d96913a13e`. Review changes since that commit to the linked files and the [Outlook outbox](../../../studio/mail/outbox.py). Update the sync commit after reconciling the model, running the product cases and checking the scratch variants.
+Compare each trace with the route and database constraints. Report reachable traces with the partner-visible outcome.
+
+Code synced at `35da37d4a92b842bd612efca94693075e201ee31`. Review changes since that commit to the linked files. Update the sync commit after reconciling the model, running the product cases and checking the scratch variants.

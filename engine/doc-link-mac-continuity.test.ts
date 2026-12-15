@@ -6,11 +6,12 @@ import {
 	symlink,
 	writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import { z } from "zod";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
+import { backends, type ModelTask } from "../scripts/doc-link-backends.ts";
 import { docCatalogReport, secondOpinionChoice } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
@@ -32,6 +33,336 @@ before(() => mock.timers.enable({ apis: ["setInterval"] }));
 after(() => mock.timers.reset());
 
 const sessionId = "946bc5d5-953f-4bc8-8cd7-99e601a0da6b";
+const privateAnswer = { text: "Private answer" };
+const reply = JSON.stringify(privateAnswer);
+const counts = {
+	input_tokens: 30,
+	cache_read_input_tokens: 70,
+	cache_creation_input_tokens: 0,
+	output_tokens: 14,
+};
+const missing = {
+	input_tokens: null,
+	cache_read_input_tokens: null,
+	cache_creation_input_tokens: null,
+	output_tokens: null,
+};
+
+async function replay(
+	provider: "claude" | "codex",
+	events: object[],
+	input: object,
+	session?: "ephemeral" | "resume" | "fork",
+) {
+	await using directory = await mkdtempDisposable(join(tmpdir(), "doc-usage-"));
+	const binary = join(directory.path, `${provider}.cjs`);
+	await writeFile(
+		binary,
+		`#!/usr/bin/env node
+const send = event => console.log(JSON.stringify(event));
+const play = () => ${JSON.stringify(events)}.forEach(send);
+if (!process.argv.includes("app-server")) play();
+else require("node:readline").createInterface({input: process.stdin}).on("line", line => {
+	const {id} = JSON.parse(line);
+	if (id === 1) send({id, result:{}});
+	if (id === 2) send({id, result:{ thread:{id:"private-thread",ephemeral:${session === "ephemeral"}}, cwd:"/private/path", approvalPolicy:"never", modelProvider:"openai",sandbox:{type:"dangerFullAccess"} }});
+	if (id === 3) {
+		send({id, result:{turn:{id:"private-turn"}}});
+		play();
+	}
+});
+`,
+		{ mode: 0o700 },
+	);
+	const task: ModelTask = {
+		prompt: "Private prompt",
+		input: JSON.stringify(input),
+		allowTools: Boolean(session),
+		...(session && {
+			chat: { url: engine, claimId: firstClaim, credential },
+			nativeSession:
+				session === "ephemeral"
+					? { mode: session }
+					: {
+							mode: session,
+							id: session === "fork" ? sessionId : "private-thread",
+						},
+			beforePrompt: async () => true,
+		}),
+	};
+	return await backends[provider].run(binary, 10_000, task);
+}
+
+for (const mode of ["resume", "fork"] as const) {
+	const ids = { threadId: "private-thread", turnId: "private-turn" };
+	const inputs = {
+		inputTokens: 100,
+		cachedInputTokens: 70,
+		cacheWriteInputTokens: 0,
+	};
+	const update = (outputTokens: number) => ({
+		method: "thread/tokenUsage/updated",
+		params: {
+			...ids,
+			tokenUsage: {
+				total: { ...inputs, outputTokens: 80 },
+				last: { ...inputs, outputTokens },
+			},
+		},
+	});
+	const limited = {
+		method: "turn/completed",
+		params: {
+			...ids,
+			turn: {
+				id: ids.turnId,
+				status: "failed",
+				error: { message: "You've hit your usage limit." },
+			},
+		},
+	};
+
+	test(`Codex ${mode} leaves usage unknown when a plan limit replays stored tokens before a response`, async (t) => {
+		const log = t.mock.method(console, "warn", () => {});
+		const result = await replay("codex", [update(20), limited], {}, mode);
+		assert.equal(result.kind, "plan_limited");
+		const [row] = log.mock.calls;
+		assert.ok(row);
+		assert.partialDeepStrictEqual(JSON.parse(row.arguments[0]), {
+			outcome: "plan_limited",
+			...missing,
+		});
+	});
+
+	test(`Codex ${mode} keeps Doc tool usage when the follow-up hits a plan limit before any text`, async (t) => {
+		const log = t.mock.method(console, "warn", () => {});
+		const item = {
+			type: "mcpToolCall",
+			server: "doc",
+			tool: "find",
+			status: "completed",
+		};
+		const tool = { method: "item/completed", params: { ...ids, item } };
+		const events = [tool, update(7), limited];
+		const result = await replay("codex", events, {}, mode);
+		assert.equal(result.kind, "plan_limited");
+		const [row] = log.mock.calls;
+		assert.ok(row);
+		assert.partialDeepStrictEqual(JSON.parse(row.arguments[0]), {
+			outcome: "plan_limited",
+			...counts,
+			output_tokens: 7,
+		});
+	});
+
+	test(`Codex ${mode} counts a single usage update when the model answers`, async (t) => {
+		const log = t.mock.method(console, "warn", () => {});
+		const message = {
+			method: "item/completed",
+			params: { ...ids, item: { type: "agentMessage", text: reply } },
+		};
+		const turn = { id: ids.turnId, status: "completed" };
+		const finish = { method: "turn/completed", params: { ...ids, turn } };
+		const events = [update(20), message, finish];
+		const result = await replay("codex", events, {}, mode);
+		assert.equal(result.kind, "answered");
+		const [row] = log.mock.calls;
+		assert.ok(row);
+		assert.partialDeepStrictEqual(JSON.parse(row.arguments[0]), {
+			...counts,
+			output_tokens: 20,
+		});
+	});
+}
+
+test("Mac CLI logs a single disjoint total per launch without exposing the conversation", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	const answered = { kind: "answered", answer: privateAnswer };
+	const stream = [
+		{
+			type: "stream_event",
+			event: {
+				type: "message_start",
+				message: { id: "private-id", usage: { ...counts, output_tokens: 1 } },
+			},
+		},
+		{
+			type: "stream_event",
+			event: { type: "message_delta", usage: { output_tokens: 14 } },
+		},
+		{ type: "assistant", message: { id: "private-id", usage: counts } },
+	];
+	const result = {
+		type: "result",
+		subtype: "success",
+		is_error: false,
+		result: reply,
+	};
+	const terminal = {
+		...result,
+		usage: { ...counts, output_tokens: 22, private: reply },
+	};
+	const rewrite = {
+		subject: "Private",
+		body: reply,
+		instruction: "Private",
+		draft_length: "short",
+	};
+	assert.deepEqual(
+		await replay("claude", [...stream, ...stream, terminal, terminal], rewrite),
+		answered,
+	);
+	assert.deepEqual(
+		await replay(
+			"claude",
+			[
+				...stream,
+				...stream,
+				{ type: "assistant", message: { id: "next", usage: counts } },
+				result,
+			],
+			{
+				job: { id: firstClaim },
+				lead: {},
+			},
+		),
+		answered,
+	);
+	const message = {
+		type: "item.completed",
+		item: { type: "agent_message", text: reply },
+	};
+	const completed = {
+		type: "turn.completed",
+		usage: {
+			input_tokens: 100,
+			cached_input_tokens: 70,
+			output_tokens: 14,
+			reasoning_output_tokens: 8,
+		},
+	};
+	assert.deepEqual(
+		await replay("codex", [message, completed, completed], {
+			subject: "Private",
+			body: reply,
+		}),
+		answered,
+	);
+	assert.deepEqual(
+		await replay("codex", [message, { type: "turn.completed" }], rewrite),
+		answered,
+	);
+	const ids = { threadId: "private-thread", turnId: "private-turn" };
+	const total = {
+		inputTokens: 100,
+		cachedInputTokens: 70,
+		cacheWriteInputTokens: 0,
+		outputTokens: 14,
+		reasoningOutputTokens: 8,
+	};
+	const update = (
+		outputTokens: number,
+		lastOutput: number,
+		turnId = ids.turnId,
+	) => ({
+		method: "thread/tokenUsage/updated",
+		params: {
+			...ids,
+			turnId,
+			tokenUsage: {
+				total: { ...total, outputTokens },
+				last: { ...total, outputTokens: lastOutput },
+			},
+		},
+	});
+	const finish = {
+		method: "turn/completed",
+		params: { ...ids, turn: { id: ids.turnId, status: "completed" } },
+	};
+	const events = [
+		update(11, 6),
+		update(11, 6),
+		update(14, 3),
+		update(14, 3),
+		update(999, 4, "other"),
+		{
+			method: "item/completed",
+			params: { ...ids, item: { type: "agentMessage", text: reply } },
+		},
+		finish,
+		finish,
+	];
+	assert.deepEqual(await replay("codex", events, {}, "ephemeral"), answered);
+	for (const mode of ["resume", "fork"] as const) {
+		assert.deepEqual(await replay("codex", events, {}, mode), {
+			...answered,
+			nativeSessionId: ids.threadId,
+		});
+	}
+	assert.deepEqual(
+		await replay(
+			"claude",
+			[{ ...result, is_error: true, result: "Private failure" }],
+			rewrite,
+		),
+		{ kind: "failed" },
+	);
+	const idsSeen = new Set();
+	const rows = log.mock.calls.map(({ arguments: args }) => {
+		assert.equal(args.length, 1);
+		const { correlation_id, elapsed_ms, ...data } = JSON.parse(args[0]);
+		assert.match(correlation_id, /^[a-f0-9-]{36}$/);
+		idsSeen.add(correlation_id);
+		assert.ok(Number.isSafeInteger(elapsed_ms) && elapsed_ms >= 0);
+		return data;
+	});
+	const base = {
+		event: "doc_usage",
+		mode: "cli",
+		model: null,
+		effort: null,
+		first_progress_ms: null,
+		outcome: "ok",
+	};
+	assert.deepEqual(rows, [
+		{
+			...base,
+			provider: "claude",
+			job: "rewrite",
+			...counts,
+			output_tokens: 22,
+		},
+		{
+			...base,
+			provider: "claude",
+			job: "child",
+			...counts,
+			input_tokens: 60,
+			cache_read_input_tokens: 140,
+			output_tokens: 28,
+		},
+		{
+			...base,
+			provider: "codex",
+			job: "judgment",
+			...counts,
+			cache_creation_input_tokens: null,
+		},
+		{ ...base, provider: "codex", job: "rewrite", ...missing },
+		{ ...base, provider: "codex", job: "chat", ...counts },
+		{ ...base, provider: "codex", job: "chat", ...counts, output_tokens: 9 },
+		{ ...base, provider: "codex", job: "chat", ...counts, output_tokens: 9 },
+		{
+			...base,
+			provider: "claude",
+			job: "rewrite",
+			...missing,
+			outcome: "failed",
+		},
+	]);
+	assert.equal(idsSeen.size, rows.length);
+});
+
 const fallback = Array.from({ length: 12 }, (_, i) => ({
 	question: `Cold fixture ${i}`,
 	answer: { text: `Cold only ${i}` },
@@ -481,6 +812,8 @@ describe("Doc link second opinion and config", { concurrency: 4 }, () => {
 					async fetch(url, init) {
 						const request = new Request(url, init);
 						const path = new URL(request.url).pathname;
+						if (path.endsWith("/progress"))
+							return Response.json({ cancel: false });
 						if (path.endsWith("/mcp"))
 							return Response.json({
 								id: 1,

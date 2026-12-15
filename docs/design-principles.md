@@ -34,6 +34,8 @@ Orange fills the decision on the selected item. Create actions use a neutral con
 
 **Ruling.** Gr8r Studio draws a line beside its sidebar and around each board column. The owner ruled against a border around phase columns, a visible sidebar border and bordered toggles (2026-11-20).
 
+**Ruling.** Use warm neutral graphite in dark mode so orange remains distinct from the surrounding surfaces. Light falls off gently from above, with a 1px top edge catch and matte grain at about 2–3% opacity. On wide split panes, set the reading folio in a darker recessed well. Omit the daylight and grain in light mode and Color Assist. Colored ambient glows, neon borders, decorative dot grids, heavy glassmorphism blur and motion at rest are out (2026-12-15).
+
 **Exception.** On the Plan tab and Deals Timeline, bars are colored by phase (owner, 2026-11-25). Deals uses phase dots in List and in collapsible board lane headings. Red still means late or at risk, amber within 7 days, and orange marks only today and a bar being dragged.
 
 ## 6. Cards and rows: rows for lists, cards for lanes and tiles
