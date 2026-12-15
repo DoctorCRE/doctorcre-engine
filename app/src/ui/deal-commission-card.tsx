@@ -9,6 +9,8 @@ export type SaveCommission = (
 ) => Promise<{ ok: true } | { ok: false; problem?: { error?: string; rule?: string } }>;
 
 const percent = { type: "number", inputMode: "decimal", min: "0", step: "0.001" } as const;
+const reloadFailed = "Commission changed. Reload failed. Open Edit details and select Refresh deal.";
+const reloaded = "Commission changed. Review the latest values before editing again.";
 
 export function DealCommission({
   deal,
@@ -25,6 +27,10 @@ export function DealCommission({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const card = commissionCard(saved, parts);
+  if (notice === reloadFailed && draft?.base_version !== saved?.base_version) {
+    setDraft(undefined);
+    setNotice(reloaded);
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!save || draft === undefined) return;
@@ -36,7 +42,9 @@ export function DealCommission({
     setSaving(false);
     if (result.ok || result.problem?.error === "version_conflict") {
       setDraft(undefined);
-      setNotice(result.ok ? "Commission saved." : "Commission changed. Review the latest values before editing again.");
+      setNotice(result.ok ? "Commission saved." : reloaded);
+    } else if (result.problem?.error === "conflict_reload_failed") {
+      setNotice(reloadFailed);
     } else {
       setNotice(
         result.problem?.rule === "commission_payments_within_gross"

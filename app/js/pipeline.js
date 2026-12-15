@@ -2493,7 +2493,7 @@ function selectWorkspaceTab(id, { updateUrl = true } = {}) {
   placeFreshness(id);
   if (id === 'overview') {
     void heldInvoicePanel?.refresh();
-    refreshDealInstallments();
+    void dealInstallmentPanel?.refresh();
   }
   if (id === 'overview' || id === 'client-portal') void dealSkillsPanel?.refresh();
   if (id === 'plan') renderPlan(state.panelDetail);
@@ -2549,9 +2549,6 @@ function workspaceEventsHtml(detail, nextItem) {
 }
 let dealToursPanel, dealDocumentsPanel, heldInvoicePanel, dealInstallmentPanel;
 let checklistPanel, dealSkillsPanel;
-function refreshDealInstallments() {
-  if (state.panelDetail?.invoice?.payments?.length) void dealInstallmentPanel?.refresh();
-}
 function mountDealInvoiceInstallments(host, { client, deal, today, canSave, onSaved }) {
   const document = host.ownerDocument;
   const status = document.createElement('p');
@@ -2668,7 +2665,8 @@ function commandCenterPorts(engineMode) {
     async saveCommission(deal, body) {
       const result = await state.client.saveDealCommission(deal, body);
       if (state.panelDeal === deal && (result.ok || result.problem?.error === 'version_conflict')) {
-        await refreshPanel({ fresh: true });
+        const refreshed = await refreshPanel({ fresh: true });
+        if (!result.ok && !refreshed) return { ok: false, problem: { error: 'conflict_reload_failed' } };
       }
       return result;
     },
@@ -4387,7 +4385,7 @@ async function readPanel(id) {
       void dealSkillsPanel?.refresh();
       if (workspaceTab === 'overview') {
         void heldInvoicePanel?.refresh();
-        refreshDealInstallments();
+        void dealInstallmentPanel?.refresh();
       }
       readProposalAsks(detail);
       if ($('panelEvidenceSection')?.open) await refreshEvidence(detail, id, seq);
