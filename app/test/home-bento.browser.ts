@@ -6,7 +6,7 @@ import { expect } from "@playwright/test";
 import type { Page, Request, WebSocketRoute } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, returnToTab } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -187,7 +187,7 @@ type OpenOptions = {
   waiting?: CardRecord[];
   dates?: unknown[];
   deals?: unknown[];
-  meetings?: unknown[];
+  meetings?: { title: string; start: string; end: string }[];
   onMark?: (body: Record<string, unknown>) => void;
   failMark?: (body: Record<string, unknown>) => number | null;
   beforeDashboardResponse?: () => Promise<void> | undefined;
@@ -199,23 +199,41 @@ function asRecord(value: unknown): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value));
 }
 
-/** Home has settled once Your Moves and the schedule have loaded. */
-async function waitForColumns(page: Page) {
-  await Promise.all([
-    page.getByRole("region", { name: "Your Moves", exact: true }).waitFor(),
-    page.locator(".home-schedule").filter({ hasNotText: "Loading schedule…" }).waitFor({ state: "attached" }),
-  ]);
+const dashboard = "/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
+const meetings = "/api/engine/home/today";
+const tours = "/api/engine/calendar/meetings";
+const board = "deal-room-board";
+const dates = "/api/engine/calendar/critical-dates";
+const tiles = [dashboard, meetings, tours, board, dates];
+
+function tileRead(request: Request): string {
+  const url = new URL(request.url());
+  if (url.pathname === "/mcp") return request.postDataJSON()?.params?.name;
+  return url.pathname === tours ? tours : url.pathname + url.search;
+}
+
+async function readResponse(page: Page, operation: string) {
+  const request = await page.waitForRequest((request) => tileRead(request) === operation);
+  const response = await request.response();
+  assert.ok(response, operation);
+  assert.ok(response.ok(), operation);
+  assert.equal(await response.finished(), null, operation);
+  return new URL(request.url());
+}
+
+function readTiles(page: Page, operations: readonly string[]) {
+  const reads = operations.map((operation) => readResponse(page, operation));
+  if (operations.includes(dashboard)) reads.push(readResponse(page, "/api/engine/home/held-steps"));
+  return Promise.all(reads);
 }
 
 async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page> {
-  const context = await browser.newContext({
+  const { page, close } = await browser.newRoutedPage({
     viewport: { width: options.width, height: options.height },
     timezoneId: "America/Chicago",
     ...(options.width <= 420 ? { hasTouch: true, isMobile: true } : {}),
   });
-  t.after(() => context.close());
-  const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  t.after(close);
   const theme = options.theme ?? "dark";
   await page.clock.install({ time: new Date("2026-11-30T16:55:00Z") });
   await page.addInitScript(
@@ -291,7 +309,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
     },
   ];
 
-  const dates = options.dates ?? [];
+  const criticalDates = options.dates ?? [];
 
   await page.route(
     (url) => url.pathname === "/" || url.pathname === "/workspace.html",
@@ -310,7 +328,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
       json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
     }),
   );
-  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", async (route) => {
+  await page.route(`**${dashboard}`, async (route) => {
     const json = {
       ok: true,
       schema_version: "home-inbox.v6",
@@ -326,7 +344,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
   await page.route("**/api/engine/home/held-steps", (route) =>
     route.fulfill({ json: { proposals: [], automatic_resolutions: [] } }),
   );
-  await page.route("**/api/engine/home/today", (route) =>
+  await page.route(`**${meetings}`, (route) =>
     route.fulfill({
       json: {
         ok: true,
@@ -337,10 +355,10 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
       },
     }),
   );
-  await page.route("**/api/engine/calendar/critical-dates", (route) =>
-    route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: dates } }),
+  await page.route(`**${dates}`, (route) =>
+    route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: criticalDates } }),
   );
-  await page.route("**/api/engine/calendar/meetings*", (route) =>
+  await page.route(`**${tours}*`, (route) =>
     route.fulfill({ json: { ok: true, schema_version: "calendar-meetings.v1", meetings: [], tours: [] } }),
   );
   await page.route("**/api/engine/home/marks", async (route) => {
@@ -484,11 +502,15 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
     });
   });
 
-  await options.prepare?.(page);
+  await (options.prepare ?? quietLiveSocket)(page);
+  const startup = readTiles(page, tiles);
   const response = await page.goto(`${server.origin}/?mode=live`, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200);
-  await page.locator("#homeRoot[data-home-ready]").waitFor();
-  await waitForColumns(page);
+  await startup;
+  await page.locator("#homeRoot[data-home-ready]").getByRole("region", { name: "Your Moves", exact: true }).waitFor();
+  const [firstMeeting] = meetingRows;
+  assert.ok(firstMeeting);
+  await page.locator(".home-schedule").getByText(firstMeeting.title, { exact: true }).waitFor({ state: "attached" });
   return page;
 }
 
@@ -503,24 +525,13 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   };
   const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
   const { promise: reconnected, resolve: reconnect } = Promise.withResolvers<WebSocketRoute>();
-  const dashboard = "/api/engine/home/inbox";
-  const meetings = "/api/engine/home/today";
-  const tours = "/api/engine/calendar/meetings";
-  const board = "deal-room-board";
-  const dates = "/api/engine/calendar/critical-dates";
-  const tiles = [dashboard, meetings, tours, board, dates];
-  const reads = new Map<Request, string>();
-  const readPaths = () => [...reads.values()].sort();
+  const reads: string[] = [];
+  const readPaths = () => [...reads].sort();
   let inboxReads = 0;
   let connections = 0;
   const { promise: snapshotTaken, resolve: confirmSnapshot } = Promise.withResolvers<void>();
   const { promise: holdRead, resolve: releaseRead } = Promise.withResolvers<void>();
   let holdNextDashboard = false;
-  const tileRead = (request: Request) => {
-    const path = new URL(request.url()).pathname;
-    return path === "/mcp" ? request.postDataJSON()?.params?.name : path;
-  };
-  const isInboxRead = (request: Request) => tileRead(request) === "read-home-inbox-v5";
   const page = await openBentoHome(t, {
     width: 1440,
     height: 900,
@@ -546,31 +557,17 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
       );
       page.on("request", (request) => {
         const read = tileRead(request);
-        if (tiles.includes(read)) reads.set(request, read);
-        if (isInboxRead(request)) inboxReads++;
+        if (tiles.includes(read)) reads.push(read);
+        if (read === "read-home-inbox-v5") inboxReads++;
       });
     },
   });
   let socket = await connected;
-  async function readResponse(path: string) {
-    const response = await page.waitForResponse((response) => reads.get(response.request()) === path, {
-      timeout: 5000,
-    });
-    await response.finished();
-  }
-  await expect.poll(readPaths).toEqual([...tiles].sort());
-  await Promise.all(
-    [...reads.keys()].map(async (request) => {
-      const response = await request.response();
-      assert.ok(response);
-      assert.ok(response.ok());
-      assert.equal(await response.finished(), null);
-    }),
-  );
-  reads.clear();
-  const rereads = tiles.map(readResponse);
+  assert.deepEqual(readPaths(), [...tiles].sort());
+  reads.length = 0;
+  const rereads = readTiles(page, tiles);
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
-  await Promise.all(rereads);
+  await rereads;
   assert.deepEqual(readPaths(), [...tiles].sort());
 
   const email = page.getByRole("region", { name: "Your Moves", exact: true });
@@ -585,21 +582,25 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     socket.send(JSON.stringify({ type: "notice", seq, topic, id: id(100), version: seq }));
   }
   holdNextDashboard = true;
-  reads.clear();
+  reads.length = 0;
+  const held = readTiles(page, [dashboard]);
+  let queued: Promise<URL[]>;
   sendNotice(1, "reply_draft");
   try {
     await snapshotTaken;
     inbox.push(replyDraftCard(101, "Review revised availability"));
-    const refreshedDealsAndDates = Promise.all([dates, board].map(readResponse));
+    const refreshedDealsAndDates = readTiles(page, [dates, board]);
     sendNotice(2, "reply_draft");
     sendNotice(3, "reply_draft");
     sendNotice(4, "critical_date");
     await refreshedDealsAndDates;
     assert.deepEqual(readPaths(), [dashboard, dates, board].sort());
+    queued = readTiles(page, [dashboard]);
   } finally {
     releaseRead();
   }
-  await email.getByRole("button", { name: "Review revised availability" }).waitFor({ timeout: 5000 });
+  await Promise.all([held, queued]);
+  await email.getByRole("button", { name: "Review revised availability" }).waitFor();
   assert.deepEqual(readPaths(), [dashboard, dates, board, dashboard].sort());
   await expect(editor).toHaveValue("Unsaved reply");
   await expect(editor).toBeFocused();
@@ -610,33 +611,36 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     [7, "tour_plan", [tours]],
     [8, "lead", [dashboard, board]],
   ] as const) {
-    reads.clear();
-    const responses = expected.map(readResponse);
+    reads.length = 0;
+    const responses = readTiles(page, expected);
     sendNotice(seq, topic);
-    await Promise.all(responses);
+    await responses;
     assert.deepEqual(readPaths(), [...expected].sort(), topic);
   }
   await page.keyboard.press("Escape");
   steps.push(stepCard(102, "Send updated tour plan"));
+  reads.length = 0;
+  const stepReads = readTiles(page, [dashboard, board]);
   sendNotice(10, "next_step");
+  await stepReads;
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
     .getByRole("button", { name: "Send updated tour plan" })
-    .waitFor({ timeout: 5000 });
+    .waitFor();
 
-  reads.clear();
+  reads.length = 0;
   await page.clock.runFor(61_000);
   assert.deepEqual(readPaths(), [], "a quiet minute reads no Home tiles");
 
   async function wakeHome(label: string, wake: () => Promise<void>) {
     await page.clock.runFor(1000);
-    reads.clear();
+    reads.length = 0;
     const planTitle = `Review the ${label} tour plan`;
     plan.title = planTitle;
     meeting.title = `Example Dental ${label} meeting`;
-    const wakeReads = [dashboard, meetings].map(readResponse);
+    const wakeReads = readTiles(page, [dashboard, meetings]);
     await wake();
-    await Promise.all(wakeReads);
+    await wakeReads;
     // Home waits for the dashboard's separate held-steps read before applying the snapshot.
     await Promise.all([
       email.getByRole("button", { name: planTitle }).waitFor(),
@@ -657,21 +661,22 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   await expect.poll(() => connections).toBe(2);
   socket = await reconnected;
   assert.equal(new URL(socket.url()).searchParams.get("after"), "test:10");
-  reads.clear();
-  const replayReads = [board, dates, tours].map(readResponse);
+  reads.length = 0;
+  const replayReads = readTiles(page, tiles);
   sendNotice(11, "deal");
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 11 }));
-  await Promise.all(replayReads);
+  await replayReads;
 
   await page.evaluate(() => {
     history.pushState(null, "", "/inbox?mode=live");
     dispatchEvent(new PopStateEvent("popstate"));
   });
   await page.locator(".inbox-footer").waitFor({ state: "attached" });
-  const inboxResponse = page.waitForResponse((response) => isInboxRead(response.request()), { timeout: 5000 });
+  steps.push(stepCard(103, "Confirm the inbox refresh"));
+  const inboxResponse = readResponse(page, "read-home-inbox-v5");
   await page.evaluate(() => dispatchEvent(new Event("focus")));
-  await (await inboxResponse).finished();
-  await page.locator("#homeRoot [data-inbox-row]").first().waitFor();
+  await inboxResponse;
+  await page.locator("#homeRoot [data-inbox-row]").filter({ hasText: "Confirm the inbox refresh" }).waitFor();
   const readsAfterUnmount = inboxReads;
   assert.ok(readsAfterUnmount > 0);
   sendNotice(12, "home_update");
@@ -688,24 +693,29 @@ for (const [event, frame] of [
     const page = await openBentoHome(t, {
       width: 1440,
       height: 900,
+      meetings: [
+        { title: "Evening call", start: "2026-11-30T05:00:00Z", end: "2026-11-30T05:30:00Z" },
+        { title: "Weekly Pipeline Strategy Call", start: "2026-11-30T16:00:00Z", end: "2026-11-30T16:45:00Z" },
+      ],
       prepare: async (page) => {
         await page.clock.setSystemTime(new Date("2026-11-30T05:55:00Z"));
         await page.routeWebSocket("**/api/engine/live", connect);
       },
     });
     const socket = await connected;
-    const read = (path: string) =>
-      page.waitForRequest((request) => new URL(request.url()).pathname === path, { timeout: 5000 });
-    const beforeMidnight = read("/api/engine/calendar/meetings");
+    const beforeMidnight = readTiles(page, tiles);
     socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
-    const first = await beforeMidnight;
-    assert.equal(new URL(first.url()).searchParams.get("from"), "2026-11-29");
-    await (await first.response())?.finished();
+    const first = (await beforeMidnight).find((url) => url.pathname === tours);
+    assert.equal(first?.searchParams.get("from"), "2026-11-29");
 
     await page.clock.setSystemTime(new Date("2026-11-30T06:00:00Z"));
-    const afterMidnight = read("/api/engine/calendar/meetings");
+    const afterMidnight = readResponse(page, tours);
     socket.send(JSON.stringify(frame));
-    const range = new URL((await afterMidnight).url()).searchParams;
+    const range = (await afterMidnight).searchParams;
+    await page
+      .getByRole("list", { name: "Meetings", exact: true })
+      .getByText("Weekly Pipeline Strategy Call")
+      .waitFor();
     assert.equal(range.get("from"), "2026-11-30");
     assert.equal(range.get("to"), "2026-11-30");
   });
@@ -835,64 +845,50 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
 });
 
 test("Today’s Schedule retains answered ended meetings after Outlook drops them", async (t) => {
-  const page = await openBentoHome(t, { width: 1440, height: 900 });
-  let reads = 0;
-  await page.route("**/api/engine/home/today", (route) => {
-    reads++;
-    const items =
-      reads === 1
-        ? [
-            {
-              key: "a1b2c3d4e5f60708",
-              title: "Answered Morning Sync",
-              start: "2026-11-30T15:00:00Z",
-              end: "2026-11-30T15:30:00Z",
-            },
-            {
-              key: "1122334455667788",
-              title: "Afternoon Site Walk",
-              start: "2026-11-30T18:00:00Z",
-              end: "2026-11-30T18:30:00Z",
-            },
-          ]
-        : [
-            {
-              key: "1122334455667788",
-              title: "Afternoon Site Walk",
-              start: "2026-11-30T18:00:00Z",
-              end: "2026-11-30T18:30:00Z",
-            },
-          ];
-    const follow_up_reviews =
-      reads === 1
-        ? [
-            {
-              key: "a1b2c3d4e5f60708",
-              state: "needs_review",
-              title: "Answered Morning Sync",
-              start: "2026-11-30T15:00:00Z",
-              end: "2026-11-30T15:30:00Z",
-              prompt: "Did it happen?",
-            },
-          ]
-        : [];
-    return route.fulfill({
-      json: {
-        ok: true,
-        schema_version: "home-today.v1",
-        today,
-        viewer: "joe",
-        meetings: { state: "ready", observed_at: "2026-11-30T16:50:00Z", items, follow_up_reviews },
-      },
-    });
-  });
-
-  await page.clock.fastForward(1000);
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const plan = stepCard(1, "Review today’s schedule");
+  const page = await openBentoHome(t, { width: 1440, height: 900, reminders: [plan] });
   const scheduleTile = page.getByRole("region", { name: "Today's Schedule", exact: true });
+  const sync = {
+    key: "a1b2c3d4e5f60708",
+    title: "Answered Morning Sync",
+    start: "2026-11-30T15:00:00Z",
+    end: "2026-11-30T15:30:00Z",
+  };
+  const walk = {
+    key: "1122334455667788",
+    title: "Afternoon Site Walk",
+    start: "2026-11-30T18:00:00Z",
+    end: "2026-11-30T18:30:00Z",
+  };
+  const review = { ...sync, state: "needs_review", prompt: "Did it happen?" };
+
+  async function refreshSchedule(title: string, items: (typeof walk)[], follow_up_reviews: (typeof review)[]) {
+    await page.clock.fastForward(1000);
+    plan.title = title;
+    await page.route(
+      `**${meetings}`,
+      (route) =>
+        route.fulfill({
+          json: {
+            ok: true,
+            schema_version: "home-today.v1",
+            today,
+            viewer: "joe",
+            meetings: { state: "ready", observed_at: "2026-11-30T16:50:00Z", items, follow_up_reviews },
+          },
+        }),
+      { times: 1 },
+    );
+    const refreshed = readTiles(page, [dashboard, meetings]);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await refreshed;
+    await page.getByRole("button", { name: title }).waitFor();
+  }
+
+  await refreshSchedule("Confirm the site walk", [sync, { ...walk, title: "Tentative Site Walk" }], [review]);
   await scheduleTile.getByText("Answered Morning Sync", { exact: true }).waitFor();
-  await page.clock.fastForward(1000);
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await scheduleTile.getByText("Tentative Site Walk", { exact: true }).waitFor();
+  await refreshSchedule("Prepare the site walk", [walk], []);
   await scheduleTile.getByText("Afternoon Site Walk", { exact: true }).waitFor();
   await scheduleTile.getByText("Answered Morning Sync", { exact: true }).waitFor();
 
