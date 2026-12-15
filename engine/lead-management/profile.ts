@@ -16,6 +16,7 @@ import {
 	prospectBlock,
 } from "../prospect-eligibility.ts";
 import { conversionStages } from "../prospects/membership.ts";
+import { activeRadar } from "../territory-radar/noise.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -148,7 +149,7 @@ async function nearbyRadar(
 	if (!corridors) return [];
 	const { rows } = await sql<LeadProfile["territory_radar"][number]>`
 		select id, title, summary, corridor, source_url, detected_at
-		from territory_radar_item where corridor = any(${corridors}::text[])
+		from territory_radar_item i where ${activeRadar} and corridor = any(${corridors}::text[])
 		order by detected_at desc, id desc limit 3
 	`.execute(tx);
 	return rows.map((item) => ({

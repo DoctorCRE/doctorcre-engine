@@ -58,21 +58,22 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 			('${a}', 'example_a', true), ('${b}', 'example_b', true);
 		with posted as (
 			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
-			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('b', 64), 2)
+			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('b', 64), 5)
 			returning id
 		)
 		insert into territory_radar_item (id, fingerprint, story_key, source_id, first_run_id, last_run_id,
 			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance, title,
 			summary, source_url, source_name, detected_at, updated_at)
-		select entry.id, repeat(entry.letter, 64), repeat(entry.letter, 64), 'civicclerk-escambiacofl',
+		select entry.id, repeat(entry.letter, 64), repeat(case when entry.letter = 'e' then 'a' else entry.letter end, 64), 'civicclerk-escambiacofl',
 			posted.id, posted.id, entry.letter, entry.corridor, 'Example County', entry.category,
 			'filed', 1, entry.confidence, entry.relevance, entry.title, 'Office site plan',
-			'https://records.example.test/example', 'Example County', '2027-01-04T02:10:00.123456Z', now()
+			'https://records.example.test/example', 'Example County', case when entry.letter = 'e' then '2027-01-04T02:05Z'::timestamptz else '2027-01-04T02:10:00.123456Z' end, now()
 		from posted cross join (values
 			('${item}'::uuid, 'a', 'pensacola', 'medical', 'official', 80, 'Clinic on First Road'),
 			('${second}'::uuid, 'b', 'mobile', 'office', 'reported', 30, 'Example Tower'),
 			(gen_random_uuid(), 'c', 'mobile', 'office', 'reported', 100, 'Hospital football standouts'),
-			(gen_random_uuid(), 'd', 'mobile', 'office', 'reported', 0, 'Clinic expansion')
+			(gen_random_uuid(), 'd', 'mobile', 'office', 'reported', 0, 'Clinic expansion'),
+			(gen_random_uuid(), 'e', 'pensacola', 'office', 'reported', 100, 'Hospital basketball standouts')
 		) entry(id, letter, corridor, category, confidence, relevance, title)`);
 	const binding = { connectionString: fresh.connectionString };
 	const env = { DATABASE: binding, DATABASE_WRITER: binding };
@@ -104,6 +105,11 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 	).json<RadarFeed>();
 	assert.equal(page.items[0]?.id, item);
 	assert.equal(page.next_before, null);
+	assert.deepEqual(page.items[0]?.source_item_ids, []);
+	assert.deepEqual(
+		(await (await get(`${feed}?q=standouts`)).json<RadarFeed>()).items,
+		[],
+	);
 	for (const filter of [
 		"corridor=pensacola",
 		"category=medical",
@@ -443,8 +449,7 @@ test("one Radar story explains current deal, renewal and reservoir matches with 
 		"2027-01-05T19:00:00Z",
 	);
 	const cancelled = (await get<RadarFeed>(feed, "example_b")).items[0];
-	assert.equal(cancelled?.stage, "withdrawn");
-	assert.equal(cancelled.live_matches, undefined);
+	assert.equal(cancelled, undefined);
 	assert.equal(
 		(await get<RadarSnapshot>(`${feed}/snapshot`, "example_b")).top[0]
 			?.live_matches,

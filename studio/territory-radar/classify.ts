@@ -1,4 +1,4 @@
-import { structuralNoise } from "../../engine/territory-radar/noise.ts";
+import { hasDevelopmentEvidence } from "../../engine/territory-radar/noise.ts";
 import type {
 	RadarCategory,
 	RadarIngestItem,
@@ -126,7 +126,12 @@ export function classifySignal({
 		(matchedStage === undefined || matchedStage === "announced")
 			? "rumored"
 			: (matchedStage ?? (confidence === "official" ? "filed" : "announced"));
-	const relevance = structuralNoise({ title, summary })
+	const relevance = !hasDevelopmentEvidence({
+		title,
+		summary,
+		confidence,
+		adapter: source.adapter,
+	})
 		? 0
 		: Math.min(
 				100,

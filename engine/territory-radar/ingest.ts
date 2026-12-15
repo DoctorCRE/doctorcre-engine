@@ -8,6 +8,7 @@ import {
 } from "../../shared/territory-radar.ts";
 import type { DB } from "../next-database.d.ts";
 import { developmentStage } from "./matches.ts";
+import { hasDevelopmentEvidence } from "./noise.ts";
 
 type StoredStage = { stage: RadarStage; previous_stage: RadarStage | null };
 
@@ -88,7 +89,10 @@ export async function saveRadarBatch(
 		.executeTakeFirstOrThrow();
 	const items = [
 		...new Map(
-			batch.items.toReversed().map((item) => [item.fingerprint, item]),
+			batch.items
+				.filter(hasDevelopmentEvidence)
+				.reverse()
+				.map((item) => [item.fingerprint, item]),
 		).values(),
 	];
 	const counts = await saveItems(tx, items, run_id, finished_at);

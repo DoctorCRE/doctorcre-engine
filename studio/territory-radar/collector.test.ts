@@ -430,6 +430,12 @@ test("headlines need a property use and development event before tier and story 
 		"Project approved",
 		"Hospital",
 		"New office staff",
+		"Hospital opens applications for school awards",
+		"Office of the Mayor announces public hearing",
+		"Store sells winning lottery ticket",
+		"Bridge opens after crash",
+		"Hospital holds open house for students",
+		"Office to open late for holiday",
 		"Hospital announces new chief",
 		"Office plans holiday party",
 	]) {

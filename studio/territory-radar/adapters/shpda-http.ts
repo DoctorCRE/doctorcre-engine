@@ -10,6 +10,7 @@ export function readShpdaSource(
 		pattern: /(?:^|\/)(?:certificateofneed\/|conrb\/)[^?#]+\.pdf(?:[?#]|$)/i,
 		http,
 		httpOnly: true,
+		otherIndex: /\/(?:conannouncements|conrbmeetings)\.aspx$/i,
 		category: "medical",
 	});
 }

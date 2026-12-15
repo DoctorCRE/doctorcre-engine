@@ -23,7 +23,7 @@ import {
 	radarMatchInputs,
 	radarStoryReads,
 } from "./match-read.ts";
-import { structuralNoise } from "./noise.ts";
+import { hasDevelopmentEvidence, radarEvidence } from "./noise.ts";
 import { radarOpenEditionWeek, radarSnapshotWindow } from "./schedule.ts";
 
 type SnapshotItem = Pick<
@@ -44,7 +44,7 @@ type SnapshotItem = Pick<
 	| "source_name"
 	| "source_url"
 	| "published_at"
->;
+> & { source_id?: string };
 type PartnerStates = Readonly<Record<string, RadarPartnerState>>;
 type Story = { card: RadarCard; detected_at: string };
 type StoredPayload = RadarSnapshot & {
@@ -144,7 +144,8 @@ function weekStories({ week_of, items, states }: WeekItems) {
 		if (
 			(!changed && !inWindow(item.detected_at)) ||
 			states[item.id] === "dismissed" ||
-			structuralNoise(item)
+			item.stage === "withdrawn" ||
+			!hasDevelopmentEvidence(item)
 		)
 			continue;
 		let group = groups.get(item.story_key);
@@ -246,6 +247,21 @@ export async function storedSnapshot(tx: Transaction<DB>, weekOf?: string) {
 		select id, payload from territory_radar_snapshot
 		where ${weekOf ? sql`week_of = ${weekOf}::date` : sql`true`}
 		order by week_of desc limit 1`.execute(tx);
+	const items = row?.payload.items;
+	if (row && items?.length) {
+		const { rows } = await sql<{ id: string; source_id: string }>`
+			select i.id, i.source_id from territory_radar_item i where i.id = any(${items.map((item) => item.id)}::uuid[]) and ${radarEvidence}
+		`.execute(tx);
+		const sources = new Map(rows.map((item) => [item.id, item.source_id]));
+		row.payload.items = items.flatMap((item) => {
+			const source_id = sources.get(item.id);
+			return source_id &&
+				item.stage !== "withdrawn" &&
+				hasDevelopmentEvidence({ ...item, source_id })
+				? [{ ...item, source_id }]
+				: [];
+		});
+	}
 	return row;
 }
 
@@ -279,12 +295,12 @@ async function snapshotCandidates(
 				order by finished_at desc, id desc limit 1
 			) run) as latest_run,
 			(select coalesce(jsonb_agg(item order by item.id), '[]'::jsonb) from (
-				select id, story_key, corridor, category, stage, previous_stage, stage_changed_at,
+				select id, source_id, story_key, corridor, category, stage, previous_stage, stage_changed_at,
 					confidence, signal_tier, relevance, title, summary, source_name, source_url,
 					published_at, detected_at
-				from territory_radar_item
-				where (detected_at >= ${from}::timestamptz and detected_at < ${to}::timestamptz)
-					or (stage_changed_at >= ${from}::timestamptz and stage_changed_at < ${to}::timestamptz)
+				from territory_radar_item i
+				where ${radarEvidence} and ((detected_at >= ${from}::timestamptz and detected_at < ${to}::timestamptz)
+					or (stage_changed_at >= ${from}::timestamptz and stage_changed_at < ${to}::timestamptz))
 			) item) as items`.execute(tx);
 	if (!candidates)
 		throw new Error("Territory Radar snapshot candidates unavailable");
@@ -313,13 +329,17 @@ async function insertSnapshot(
 			: null,
 	});
 	// Keep the week's full candidate set so personalisation can refill a dismissed card.
-	const payload = JSON.stringify({ ...snapshot, items });
+	const payload = JSON.stringify({
+		...snapshot,
+		items: items.map(({ source_id: _source, ...item }) => item),
+	});
 	const {
 		rows: [inserted],
 	} = await sql<StoredSnapshot>`
 		insert into territory_radar_snapshot (week_of, composed_at, latest_run_id, payload, item_count)
 		values (${weekOf}::date, ${at}, ${latest_run?.id ?? null}, ${payload}::jsonb, ${snapshot.counts.items})
 		on conflict (week_of) do nothing returning id, payload`.execute(tx);
+	if (inserted) inserted.payload.items = items;
 	return inserted ?? (await storedSnapshot(tx, weekOf));
 }
 
@@ -346,13 +366,15 @@ export async function personalSnapshot(
 			states: { item_id: string; state: RadarPartnerState }[];
 		}
 	>`
-		with radar_scope as (
+		with related as (
 			select i.* from territory_radar_item i where i.story_key in (
 				select story_key from territory_radar_item where id = any(${ids}::uuid[])
 			)
+		), radar_scope as (
+			select * from related i where ${radarEvidence}
 		), story_state as (
 			select distinct on (i.story_key) i.story_key, s.state
-			from radar_scope i join territory_radar_partner_state s on s.item_id = i.id
+			from related i join territory_radar_partner_state s on s.item_id = i.id
 			where s.user_id = ${userId}::uuid
 			order by i.story_key, s.updated_at desc, s.item_id
 		)
@@ -369,10 +391,12 @@ export async function personalSnapshot(
 	);
 	const week = items && {
 		week_of: snapshot.week_of,
-		items: items.map((item) => ({
-			...item,
-			story_key: keys.get(item.id) ?? item.story_key,
-		})),
+		items: items
+			.filter((item) => keys.has(item.id))
+			.map((item) => ({
+				...item,
+				story_key: keys.get(item.id) ?? item.story_key,
+			})),
 		states,
 	};
 	const selected = week
@@ -388,7 +412,11 @@ export async function personalSnapshot(
 		source_item_ids: live.get(card.item_id)?.source_item_ids,
 	});
 	const cards = (entries: RadarCard[]) =>
-		entries.filter(({ item_id }) => states[item_id] !== "dismissed").map(shown);
+		entries
+			.filter(
+				({ item_id }) => live.has(item_id) && states[item_id] !== "dismissed",
+			)
+			.map(shown);
 	const cited = week
 		? storyCards(week)
 		: new Map(
@@ -402,7 +430,7 @@ export async function personalSnapshot(
 		...selected,
 		edition: editionRead(edition ?? fallbackEdition(selected), (id) => {
 			const card = cited.get(id);
-			return card && shown(card);
+			return card && live.has(id) ? shown(card) : undefined;
 		}),
 		top: cards(selected.top),
 		rumor_watch: cards(selected.rumor_watch),

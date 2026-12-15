@@ -19,7 +19,11 @@ const corridors = new Map<string, RadarCorridor>([
 const rowsSchema = z.array(
 	z.object({
 		fullAppNo: z.string().min(1),
-		appType: z.string(),
+		appType: z.string().nullish(),
+		ruleTpAlias: z.string().nullish(),
+		cntyNm: z.string().nullish(),
+		projNm: z.string().nullish(),
+		recvDt: z.string().nullish(),
 		county: z.string().nullish(),
 		projectName: z.string().nullish(),
 		receivedDate: z.iso.date().nullish(),
@@ -28,21 +32,25 @@ const rowsSchema = z.array(
 
 export function nwfwmdSignals({ rows }: { rows: z.infer<typeof rowsSchema> }) {
 	return rows.flatMap((row) => {
-		const corridor = corridors.get(row.county ?? "");
-		if (
-			!row.appType.startsWith("ERP") ||
-			!corridor ||
-			!row.projectName ||
-			!row.receivedDate
-		)
+		const county = (row.cntyNm ?? row.county)?.trim().replace(/ county$/i, "");
+		const district = [...corridors].find(
+			([name]) => name.toLowerCase() === county?.toLowerCase(),
+		);
+		const type = (row.ruleTpAlias ?? row.appType)?.trim();
+		const project = (row.projNm ?? row.projectName)?.trim();
+		const date = z.iso
+			.date()
+			.safeParse((row.recvDt ?? row.receivedDate)?.split(" ")[0]);
+		if (!type?.startsWith("ERP") || !district || !project || !date.success)
 			return [];
+		const [name, corridor] = district;
 		return [
 			{
 				external_id: row.fullAppNo,
-				title: `${row.appType}: ${row.projectName}`,
+				title: `${type}: ${project}`,
 				corridor,
-				jurisdiction: `${row.county} County`,
-				published_at: `${row.receivedDate}T00:00:00Z`,
+				jurisdiction: `${name} County`,
+				published_at: `${date.data}T00:00:00Z`,
 			},
 		];
 	});

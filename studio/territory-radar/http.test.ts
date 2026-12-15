@@ -269,8 +269,8 @@ test("a normal page with Cloudflare precursor loads, but a challenge still block
 			),
 	);
 	const host = `https://${publicV4}`;
-	assert.equal((await http.text(host + "/agenda")).kind, "ok");
-	await assert.rejects(http.text(host + "/challenge"));
-	await assert.rejects(http.text(host + "/agenda"));
+	assert.equal((await http.text(`${host}/agenda`)).kind, "ok");
+	await assert.rejects(http.text(`${host}/challenge`));
+	await assert.rejects(http.text(`${host}/agenda`));
 	assert.equal(fetched.length, 2);
 });

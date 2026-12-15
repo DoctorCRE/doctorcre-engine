@@ -79,7 +79,7 @@ function recordedHttp(reply: (request: Request) => Response) {
 }
 
 test("CivicClerk prefers the agenda packet and skips unlisted and fileless events", () => {
-	assert.partialDeepStrictEqual(
+	assert.deepEqual(
 		civicClerkSignals({
 			tenant: "examplecofl",
 			category_ids: [39, 32],
@@ -88,6 +88,10 @@ test("CivicClerk prefers the agenda packet and skips unlisted and fileless event
 		[
 			{
 				external_id: "1001:52",
+				agenda: {
+					external_id: "1001:51",
+					source_url: "https://records.example.test/stream/51",
+				},
 				title: "Development Review Committee agenda, 2027-01-06",
 				published_at: "2027-01-06T19:00:00Z",
 				source_url: "https://records.example.test/stream/52",
@@ -420,10 +424,10 @@ test("Index reader collapses a page linked twice into one signal with the longer
 		() =>
 			new Response(`<table>
 				<tr><td><a href="/proposal-details/4102/">321</a></td>
-					<td><a href="/proposal-details/4102/" class="table-appname">Example County School District - Career Training Expansion</a></td></tr>
+					<td><a href="/proposal-details/4102/" class="table-appname">Example County - Medical Training Center Expansion</a></td></tr>
 				<tr><td><a href="/proposal-details/4103/">322</a></td>
 					<td><a href="/proposal-details/4103/">Example Harbor Marina Upgrade</a></td></tr>
-				<tr><td><a href="/proposal-details/4104/">Example Airport Hangar Project</a></td>
+				<tr><td><a href="/proposal-details/4104/">Example Airport Hangar Construction</a></td>
 					<td><a href="/proposal-details/4104/">323</a></td></tr>
 			</table>`),
 	);
@@ -432,9 +436,9 @@ test("Index reader collapses a page linked twice into one signal with the longer
 	assert.deepEqual(
 		signals.map(({ external_id, title }) => ({ external_id, title })),
 		[
-			[4102, "Example County School District - Career Training Expansion"],
+			[4102, "Example County - Medical Training Center Expansion"],
 			[4103, "Example Harbor Marina Upgrade"],
-			[4104, "Example Airport Hangar Project"],
+			[4104, "Example Airport Hangar Construction"],
 		].map(([id, title]) => ({
 			external_id: `https://records.example.test/proposal-details/${id}/`,
 			title: String(title),
@@ -754,7 +758,7 @@ test("a generic agenda link or code clause scores no relevance while real signal
 	assert.equal(
 		classifySignal({
 			source,
-			title: "1200 Navy Blvd medical plaza",
+			title: "1200 Navy Blvd medical plaza proposed",
 			summary: "",
 		}).relevance,
 		70,
@@ -924,7 +928,7 @@ test("SHPDA follows the linked board index and separates multiline cases by coun
 	assert.ok(parent);
 	const cases = agendaSignals({
 		parent,
-		text: "AL2026-123\nExample Center\nMobile County\nProject Description:\nConstruct a new\noutpatient clinic.\nAL2026-124 Jefferson County\nNew hospital project\nAL2027-9\nCounty: Houston\nExpand a dialysis facility.",
+		text: "AL2026-123\nExample Center\nMobile County\nProject Description:\nConstruct a new\noutpatient clinic.\nAL2026-124 Jefferson County\nNew hospital project\nAL2027-9\nCounty: Houston\nExpand a dialysis facility.\nAL2027-10\nMobile County",
 	});
 	assert.deepEqual(
 		cases.map((s) => [s.county, s.category]),
@@ -933,7 +937,7 @@ test("SHPDA follows the linked board index and separates multiline cases by coun
 			["Houston", "medical"],
 		],
 	);
-	assert.match(cases[0]?.summary ?? "", /Construct a new outpatient clinic/);
+	assert.equal(cases[0]?.summary, "Construct a new outpatient clinic.");
 	assert.doesNotMatch(cases[0]?.summary ?? "", /Jefferson/);
 });
 

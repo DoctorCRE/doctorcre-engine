@@ -10,7 +10,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
-import { structuralNoise } from "../../engine/territory-radar/noise.ts";
 import {
 	RADAR_BATCH_LIMIT,
 	RADAR_INGEST_VERSION,
@@ -122,7 +121,7 @@ function batchItems(
 				...classification,
 				signal_tier: source.signal_tier,
 				title,
-				summary: summary.slice(0, 1000),
+				summary,
 				location_text: signal.location_text?.slice(0, 200) ?? null,
 				source_url: signal.source_url,
 				source_name: source.name,
@@ -184,8 +183,13 @@ export async function runWeekly({
 		});
 		if (result.status === "ok" && result.validators)
 			nextValidators.set(source.id, result.validators);
-		for (const signal of result.signals) {
-			if (structuralNoise(signal)) continue;
+		for (const raw of result.signals) {
+			const signal = {
+				...raw,
+				title: raw.title.slice(0, 200),
+				summary: (raw.summary ?? "").slice(0, 1000),
+			};
+			if (!classifySignal({ ...signal, source }).relevance) continue;
 			const place = placeSignal({ source, signal, markets: registry.markets });
 			if (!place) continue;
 			items.push({
@@ -194,7 +198,7 @@ export async function runWeekly({
 					source_id: source.id,
 					external_id: signal.external_id,
 				}),
-				title: signal.title.slice(0, 200),
+				title: signal.title,
 				source,
 				signal,
 			});

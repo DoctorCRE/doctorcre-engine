@@ -22,7 +22,7 @@ Tier: 1 agendas and review committees · 2 regulatory and health filings · 3 la
 | `civicclerk-mobileal`      | mobile        | City of Mobile          | City Council                                                                 | 1    |
 | `civicclerk-tallahasseefl` | tallahassee   | Tallahassee-Leon County | Planning Commission, LPA, CRA boards                                         | 1    |
 
-All use `https://<tenant>.api.civicclerk.com/v1/Events`. Confidence `official`.
+All use `https://<tenant>.api.civicclerk.com/v1/Events`. Published files may supply only a file ID. The tenant also serves the agenda when the packet is too large. Confidence `official`.
 
 ### State filings (3)
 
@@ -32,15 +32,15 @@ All use `https://<tenant>.api.civicclerk.com/v1/Events`. Confidence `official`.
 | `fdep-erp-nwd`              | arcgis-rest | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | FDEP Environmental Resource Permits, NW District   | `https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1/query` | 2    |
 | `shpda-con-announcements`   | shpda-http  | eastern-shore, south-baldwin, mobile, dothan                    | Alabama SHPDA CON announcements and CONRB meetings | `http://shpda.alabama.gov/Announcements/certificateofneed/conannouncements.aspx` | 2    |
 
-Confidence `official`.
+Confidence `official`. SHPDA links to the CONRB agenda index at `conrbmeetings.aspx`. Both indexes can link documents with relative paths.
 
 ### Land records (1)
 
-| id                     | Adapter     | Corridors                                                       | Name                                                             | URL                                                                                                                    | Tier |
-| ---------------------- | ----------- | --------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---- |
-| `floridagio-cadastral` | arcgis-rest | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | Florida Statewide Cadastral (paged: 200 per page, 1,000 per run) | `https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query` | 3    |
+| id                     | Adapter     | Corridors                                                       | Name                                                                                             | URL                                                                                                                    | Tier |
+| ---------------------- | ----------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | ---- |
+| `floridagio-cadastral` | arcgis-rest | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | Florida Statewide Cadastral (200 per page by county and sale year, 1,000 matching sales per run) | `https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query` | 3    |
 
-Confidence `official`. Owner names are not stored.
+Confidence `official`. The live use codes are `010` and `050` through `069`. Older registry entries have an extra leading zero. Owner names are not stored.
 
 ### Direct RSS (11)
 

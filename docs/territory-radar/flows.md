@@ -38,18 +38,18 @@ Steps `TR-1`..`TR-22`. Every wire shape below lands once in `shared/territory-ra
 ### TR-3 `civicclerk` (11 tenants, one adapter)
 
 - `GET https://<tenant>.api.civicclerk.com/v1/Events?$filter=startDateTime ge <run start − 7 days> and startDateTime le <run start + 45 days>&$orderby=startDateTime asc&$top=100&$skip=<n>`, paging until a page is short.
-- `civicClerkSignals({ tenant, category_ids, events })` keeps events whose `categoryId` is in `category_ids` and that carry a published file; it prefers the `Agenda Packet` file over the `Agenda` file. Output per event: `{ external_id: "<event id>:<file id>", title: "<eventName> agenda, <YYYY-MM-DD>", published_at: startDateTime, source_url: <file streamUrl>, pdf: true, tenant }`. The field names follow the live audit (`publishedFiles[].streamUrl`); the builder confirms them against one recorded response and keeps that response, made anonymous, as the test fixture.
+- For the selected boards, the collector prefers packets. If a packet exceeds the remaining download budget, it tries the agenda and cites the file it actually read. A published file without a stream URL uses the tenant’s meeting file endpoint and file ID.
 
 ### TR-4 `nwfwmd-json`
 
 - `GET <restapi-nw>/api/custom/search/NWRcptNoticesList/` with `Accept: application/json`. A non-JSON reply or a missing `fullAppNo` field marks the source `failed` with `error_kind` `shape_changed` (undocumented endpoint).
-- `nwfwmdSignals({ rows })` keeps rows whose `appType` starts with `ERP` and whose county is Escambia, Santa Rosa, Okaloosa, Walton, Bay or Leon, mapped to `pensacola`, `santa-rosa`, `okaloosa`, `south-walton`, `bay`, `tallahassee`. Water-well and other rows are dropped. Output: `{ external_id: fullAppNo, title: "<appType>: <projectName>", corridor, jurisdiction: "<county> County", published_at: "<receivedDate>T00:00:00Z" }`.
+- Keep environmental resource permit notices in the six Florida counties. Read the district’s live notice fields or their older equivalents. Validate the calendar date in the receipt timestamp and record midnight UTC.
 
 ### TR-5 `arcgis-rest` (FDEP ERP and FloridaGIO cadastral)
 
 - Queries use `f=json`, `returnGeometry=false`, `orderByFields=OBJECTID`, `outFields` from `params`, and a 60-second timeout.
-- `arcgisPages({ max_record_count, page_size, cap_records, total })` plans pages of `min(page_size, max_record_count)` records up to `min(total, cap_records)` and reports `truncated` when `total > cap_records`. A truncated run still posts what it read and records `error_kind` `truncated` on the source.
-- FDEP ERP: `where` `DISTRICT='NWD' AND RECEIVED_DATE >= <run start − 14 days>`; place by `CITY`/`ZIP5`. FloridaGIO cadastral: `where` limited to the six Florida counties' `CO_NO`, vacant-commercial or agricultural `DOR_UC`, and the current `SALE_YR1`, `page_size` 200, `cap_records` 1000. Sales become `land_sale` signals with stage `land_sold`; owner names are not stored.
+- Read metadata from the layer root even when the registry supplies a query URL. FDEP counts and pages the northwest district’s last 14 days of permits using a single date condition.
+- The statewide parcel service times out on combined counts. Page each county separately for the current Central sale year. Compare use codes locally without leading zeros and stop at 1,000 matching sales. Keep the Florida Department of Revenue county mapping and omit owners.
 
 ### TR-6 `rss` (11 direct feeds and 12 Google News `site:` feeds)
 
@@ -58,15 +58,15 @@ Steps `TR-1`..`TR-22`. Every wire shape below lands once in `shared/territory-ra
 
 ### TR-7 `html-index`
 
-- Fetch the index page (Firecrawl Local or plain HTTP, never a cloud stealth mode), read anchors whose `href` matches `params.link_pattern`, and emit `{ external_id: <absolute href>, title: <anchor text>, source_url }`. PDF links go to TR-9.
+- Resolve links against the page before matching them. Follow meeting details to agenda downloads, including extensionless documents and icon links. Skip minutes, navigation and bare meeting titles. A normal page with Cloudflare’s precursor script remains readable. A challenge still stops requests to the host.
 
 ### TR-8 `shpda-http`
 
-- Plain `http://` only (the host resets HTTPS). Reads the CON announcements and CONRB meeting pages as an `html-index` with fixed patterns. Every signal is `medical`.
+- Read the CON announcements and linked CONRB meeting index over HTTP. Extract each numbered Alabama application with its county and project description from the PDFs. Exclude policy documents and cases outside Baldwin, Mobile and Houston counties.
 
 ### TR-9 Agenda text
 
-- PDFs from TR-3 and TR-7 are downloaded to the Studio's cache (at most 150 PDFs and 40 MB a run, 25 pages each) and read with `pdftotext -layout`. Each numbered agenda line that names a development word (the TR-11 category or stage words) becomes its own signal: `external_id` `<parent external_id>#<line number>`, `title` the line, `summary` the next two lines, `location_text` the first street address or parcel number found. An agenda with no such line yields no signal. PDFs are deleted after the run.
+- The Studio reads up to 25 pages per document with `pdftotext -layout`, within 150 downloads and 40 MB per run. A numbered agenda entry and its next two lines must describe a development. The citation points to the parent document and the entry number identifies the project. Temporary files are removed after extraction.
 
 ### TR-10 Place
 
@@ -79,14 +79,14 @@ Steps `TR-1`..`TR-22`. Every wire shape below lands once in `shared/territory-ra
 1. **Category**, first match: medical (`medical`, `clinic`, `hospital`, `surgery center`, `surgical`, `ambulatory`, `urgent care`, `dental`, `dentist`, `physician(s)`, `healthcare`/`health care`, `emergency department`, `freestanding emergency`, `certificate of need`); mixed_use (`mixed-use`, `mixed use`); restaurant (`restaurant`, `drive-thru`, `drive-through`, `coffee`, `cafe`, `eatery`); retail (`retail`, `shopping center`, `store`, `grocery`, `outparcel(s)`, `pad site`, `convenience`); hospitality (`hotel`, `motel`, `resort`, `inn`, `short-term rental`); multifamily (`apartment(s)`, `multifamily`, `multi-family`, `townhome(s)`, `townhouse(s)`, `condominium(s)`, `condo(s)`, `subdivision`, `dwelling units`, `residential units`); industrial (`industrial`, `warehouse`, `distribution`, `manufacturing`, `flex space`, `logistics`); office (`office(s)`); infrastructure (`road widening`, `widening`, `interchange`, `sewer`, `water main`, `stormwater facility`, `lift station`, `bridge`); land_sale (a number of acres followed in the same sentence by `sale`, `sold`, `purchase`, `purchased` or `bought`, or `land sale`); else `other`.
 2. **Confidence**: `official` when the source's `default_confidence` is `official`; else `rumor` when the text says `rumor(s)`, `rumored`, `reportedly`, `sources say`, `could be coming`, `might be` or `speculation`; else the source's default.
 3. **Stage**, first match: withdrawn (`withdrawn`, `withdraws`, `denied`, `denies`); under_construction (`under construction`, `groundbreaking`, `broke ground`, `breaks ground`); permitted (`permit issued`, `building permit issued`, `permitted`); approved (`approved`, `approves`, `approval granted`); hearing_scheduled (`public hearing`, `hearing scheduled`, `first reading`, `second reading`); pre_application (`pre-application`, `pre-app`, `site preview`, `technical review`, `concept review`); filed (`application`, `notice of receipt`, `filed`, `submitted`, `rezoning request`, `site plan`, `letter of intent`); land_sold (`sold`, `sale closed`, `purchased`, `acquired`); announced (`announced`, `announces`, `plans`, `planned`, `proposed`, `coming`). A rumor with no stage or `announced` becomes `rumored`. With no match: `filed` for official, `announced` otherwise.
-4. **Relevance** 0–100: tier base (1: 40, 2: 35, 3: 25, 4: 15, 5: 10) + category weight (medical 30; mixed_use, retail, office 15; restaurant, land_sale 10; multifamily, industrial, hospitality, infrastructure 5; other 0) + 15 when `changed_this_week` + 10 when `corroborations >= 2` + 5 when the text names 5 or more acres or 10,000 or more square feet (`sq ft`, `sq. ft`, `square feet`, `sf`), capped at 100.
+4. **Relevance** is zero without both a recognizable property use and a concrete development or transaction event. Sports results, school honors, obituaries, crime reports and generic headings do not qualify. Official structured permit and parcel records supply their own evidence even when the category is `other`. Qualifying items score tier base (1: 40, 2: 35, 3: 25, 4: 15, 5: 10) + category weight (medical 30; mixed_use, retail, office 15; restaurant, land_sale 10; multifamily, industrial, hospitality, infrastructure 5; other 0) + 15 when `changed_this_week` + 10 when `corroborations >= 2` + 5 when the text names 5 or more acres or 10,000 or more square feet (`sq ft`, `sq. ft`, `square feet`, `sf`), capped at 100.
 
 No model is called in Wave 1 (decision D-6).
 
 ### TR-12 Deduplicate and group stories
 
 - `fingerprintFor({ source_id, external_id })` is the lowercase hex SHA-256 of `source_id + "\n" + external_id` (UTF-8).
-- Before grouping, the collector reads `GET /jobs/territory-radar/recent` → `{ schema_version: "territory-radar-recent.v1", items: { fingerprint, story_key, corridor, title, stage }[] }`: items detected in the last 45 days, at most 5,000, newest first.
+- Studio removes zero-score items before grouping and applying the batch cap. Before grouping, the collector reads `GET /jobs/territory-radar/recent` → `{ schema_version: "territory-radar-recent.v1", items: { fingerprint, story_key, corridor, title, stage }[] }`: items detected in the last 45 days, at most 5,000, newest first.
 - `dedupeBatch({ items, recent })` keeps the first item per fingerprint and counts the rest as `dropped`. Title words are lowercase runs of letters and digits, at least three characters, minus `the a an of for and to on at in new plan plans site county city`. An item joins the story of the first earlier entry (recent items first, then earlier kept items) in the same corridor whose title words have a Jaccard similarity of at least 0.6; otherwise its own fingerprint is its `story_key`. Output `{ kept: fingerprint[], dropped, stories: { [fingerprint]: story_key } }`.
 - `changed_this_week` for TR-11 is true when a recent item with the same fingerprint has a different stage; `corroborations` is the number of other items in the batch and recent list sharing the story.
 - The Studio keeps only conditional-request validators and the PDF cache between runs. The Engine is the record of every item.
@@ -107,13 +107,15 @@ No model is called in Wave 1 (decision D-6).
 - In one transaction stamped `engine.job = 'territory_radar'`:
   1. Insert `territory_radar_run` with `run_key`, the request's SHA-256 and counts. A second post with the same `run_key` and hash answers the first receipt with `replayed: true`; with a different hash, `409 run_conflict`.
   2. Unknown or disabled `source_id` → `422 unknown_source`; unknown `market_id` → `422 unknown_market` (foreign keys, mapped).
-  3. Upsert each item on `fingerprint`. `stageTransition({ stored, incoming })` decides: new → `{ stage, previous_stage: null, changed: false }`; same stage → unchanged; different → `previous_stage` = the stored stage, `stage_changed_at` = the run's `finished_at`. `detected_at` is kept from the first sighting; `last_run_id` moves.
+  3. Recheck development evidence and positive relevance before deduplication. Upsert each qualifying item on `fingerprint`. `stageTransition({ stored, incoming })` decides: new → `{ stage, previous_stage: null, changed: false }`; same stage → unchanged; different → `previous_stage` = the stored stage, `stage_changed_at` = the run's `finished_at`. `detected_at` is kept from the first sighting; `last_run_id` moves.
   4. Update each named source's `last_run_id`, `last_status`, `last_error_kind`, `items_last_run`, and `last_ok_at` when `ok`.
 - **Receipt** `200`: `{ schema_version: "territory-radar-receipt.v1", run_id, items_new, items_updated, stage_changes, replayed }`.
 - `GET /jobs/territory-radar/sources` (TR-1) and `GET /jobs/territory-radar/recent` (TR-12) live in the same module.
 - `GET /jobs/territory-radar/edition` and `POST /jobs/territory-radar/edition` serve the Weekly Edition (TR-20) from the same module.
 
 ### TR-15 Partner feed
+
+The feed, Lead Profiles, recent matches and Ask Doc apply the evidence rule before choosing representatives and limiting rows. They exclude zero scores, withdrawn projects and rumors. The weekly paper keeps unconfirmed signals in its separate rumor section. Saved weeks recheck current eligibility while retaining the original citations and partner choices.
 
 - `GET /api/engine/territory-radar` (`territoryRadar` in `engine/territory-radar/routes.ts`, mounted on `partnerApi` at `/api/engine`). Query: `corridor`, `category`, `confidence`, `state` (`watching`, `pinned`, `dismissed`, `active`; default `active` = not dismissed), `q` (TR-21 terms), `before` (cursor: `detected_at|id`), `limit` 1–100 (default 50).
 - **Output** `{ schema_version: "territory-radar-feed.v1", items: RadarItem[], next_before: string | null, sources: { enabled, ok_last_run, failed_last_run, last_run_finished_at } }`, newest `detected_at` first.
