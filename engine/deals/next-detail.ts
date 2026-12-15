@@ -738,6 +738,8 @@ async function readDealTimeline(
 		phase_label,
 		target_size,
 		estimated_fee,
+		commission,
+		commission_split,
 		commissions,
 		critical_dates,
 		email_follow_ups,
@@ -905,7 +907,8 @@ async function readDealTimeline(
 				: null,
 		})),
 		critical_dates: labeledDates,
-		checklist: workflowChecklist,
+		commission,
+		commission_split,
 		invoice: invoiceOf({
 			type: checklistType(detail),
 			lease_executed_on: detail.lease?.executed_on ?? null,
@@ -927,6 +930,7 @@ async function readDealTimeline(
 			...plan,
 			...(checklist.workflow && { workflow: checklist.workflow }),
 		},
+		checklist: workflowChecklist,
 	};
 	// Without a viewer, follow-ups stay unprojected and can carry another
 	// partner's private mailbox text, so the summary reads none of them.
