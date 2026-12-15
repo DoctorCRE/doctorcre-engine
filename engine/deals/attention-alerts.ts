@@ -7,7 +7,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit } from "../request-shape.ts";
 import { isUuid } from "../uuid.ts";
-import { activeOpenDeal, dealAttention } from "./attention.ts";
+import { activeOpenDeal, dealAttention, quietHolds } from "./attention.ts";
 import { selectDealState } from "./next-board.ts";
 import { hasForecastDate, planFactsOf, planForRead } from "./plan-read.ts";
 
@@ -48,42 +48,6 @@ const priorReasons = new Map<string, string>([
 
 function canonicalReason(reason: string | null): string | null {
 	return reason === null ? null : (priorReasons.get(reason) ?? reason);
-}
-
-async function quietHolds(
-	tx: Transaction<DB>,
-	ownerIds: string[],
-	now: Date,
-): Promise<Map<string, string | null>> {
-	const { rows } = await sql<{
-		owner_user_id: string;
-		held_until: string | null;
-	}>`
-		select owners.owner_user_id,
-			case
-				when p.quiet_from is null or p.quiet_until is null then null
-				when p.quiet_from < p.quiet_until
-					and local_clock.local_now::time >= p.quiet_from
-					and local_clock.local_now::time < p.quiet_until
-					then nullif(greatest((local_clock.local_now::date + p.quiet_until) at time zone clock.zone, clock.now_at), clock.now_at)
-				when p.quiet_from > p.quiet_until
-					and local_clock.local_now::time >= p.quiet_from
-					then nullif(greatest(((local_clock.local_now::date + 1) + p.quiet_until) at time zone clock.zone, clock.now_at), clock.now_at)
-				when p.quiet_from > p.quiet_until
-					and local_clock.local_now::time < p.quiet_until
-					then nullif(greatest((local_clock.local_now::date + p.quiet_until) at time zone clock.zone, clock.now_at), clock.now_at)
-			end::text as held_until
-		from unnest(${ownerIds}::uuid[]) as owners(owner_user_id)
-		left join user_preference p on p.user_id = owners.owner_user_id
-		cross join lateral (
-			select coalesce(p.time_zone, 'America/Chicago') as zone,
-				${now.toISOString()}::timestamptz as now_at
-		) clock
-		cross join lateral (
-			select clock.now_at at time zone clock.zone as local_now
-		) local_clock
-	`.execute(tx);
-	return new Map(rows.map((row) => [row.owner_user_id, row.held_until]));
 }
 
 async function evaluateDeals(
@@ -160,7 +124,7 @@ export async function sweepDealAttentionAlerts(
 	now = new Date(),
 ): Promise<AttentionAlertSweep> {
 	const initial = await evaluateDeals(tx);
-	const actionIds = new Set(await quietDealsToQueue(tx));
+	const actionIds = new Set(await quietDealsToQueue(tx, now));
 	for (const row of initial) {
 		if (
 			row.reason === null ||
@@ -183,7 +147,7 @@ export async function sweepDealAttentionAlerts(
 		const lockedIds = locked.map((row) => row.id);
 		const current =
 			lockedIds.length > 0 ? await evaluateDeals(tx, lockedIds) : [];
-		await queueQuietDrafts(tx, lockedIds);
+		await queueQuietDrafts(tx, lockedIds, now);
 		for (const row of current) {
 			if (row.reason === null) {
 				clearedIds.push(row.deal_id);
