@@ -2378,6 +2378,101 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
 
 describe('Home deal decisions', () => {
 useHomeSectionsArtifact();
+
+test('Home dismisses a collapsed meeting review and checks a lost answer without logging it', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
+  state.items = [];
+  const review = { key: 'abcdef0123456789', title: 'Example planning call', state: 'needs_review',
+    start: '2026-11-03T13:00:00Z', end: '2026-11-03T14:00:00Z' };
+  const writes = [];
+  await page.route('**/api/engine/home/today', route => route.fulfill({ json: {
+    ok: true, schema_version: 'home-today.v1', today: '2026-11-03', viewer: 'joe',
+    meetings: { state: 'ready', items: [], follow_up_reviews: [review] },
+  } }));
+  await page.route(`**/api/engine/calendar/reviews/${review.key}/dismissal`, route => {
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) return route.abort();
+    return route.fulfill({ json: { key: review.key, dismissed_at: NOW.toISOString(), replayed: true } });
+  });
+  await open('/?mode=live');
+  const card = page.locator(`[data-review="${review.key}"]`);
+  await expect(card.getByRole('button', { name: 'Confirm Example planning call' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(card).toContainText('Meeting Scheduled for Nov 3');
+  await card.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await card.getByRole('button', { name: 'Check dismissal' }).click();
+  await expect(card).toHaveCount(0);
+  assert.match(writes[0].idempotency_key, /^[\da-f-]{36}$/);
+  assert.deepEqual(writes, [writes[0], writes[0]]);
+});
+
+for (const action of ['park', 'snooze', 'end']) {
+  test(`Home stalled deal shows the last event and clears after ${action}`, async t => {
+    const { page, open, state } = await dashboard(t, action === 'snooze' ? 390 : 1440, 'dark', 'America/Chicago');
+    state.items = [];
+    const target = `stalled:${id(81)}`;
+    const watch = action === 'end' ? { id: id(82), version: 3 } : null;
+    const stalled = {
+      kind: 'nudge', key: target, target, deal_id: id(81), deal_name: 'Sample expansion', digest: 'b'.repeat(64),
+      reason: 'Stalled', due_on: '2026-10-27', summary: 'Call on Oct 13, 2026 · 21 days quiet',
+      source: { kind: 'stalled', last_day: '2026-10-13', event: 'Call' },
+      evidence: ['Sample expansion', 'Call on Oct 13, 2026 · 21 days quiet'].map(label => ({ label, href: `/deals?deal=${id(81)}` })),
+      questions: [], effects: watch ? [{ kind: 'watch', ...watch }] : [], covered: [],
+    };
+    const reads = { decisions: [stalled], withdrawn: [], handled: [] };
+    const path = '/api/engine/doc/deal-decisions';
+    const writes = [];
+    await page.route(`**${path}`, route => route.fulfill({ json: reads }));
+    let dealReads = 0;
+    await page.route(`**/api/engine/deals/${stalled.deal_id}`, route => {
+      if (++dealReads === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { deal_id: stalled.deal_id, operating_state: 'active', seen: 37 } });
+    });
+    await page.route(action === 'park' ? `**/api/engine/deals/${stalled.deal_id}/changes` : `**${path}/watch`, route => {
+      writes.push(route.request().postDataJSON());
+      if (action === 'park' && writes.length === 1) return route.abort();
+      reads.decisions = [];
+      return route.fulfill({ json: action === 'park' ? { deal_id: stalled.deal_id, change_id: 38 } : { ok: true } });
+    });
+    await open('/?mode=live');
+    const row = page.getByRole('button', { name: /Stalled/ });
+    await row.click();
+    const card = page.getByRole('region', { name: 'Deal follow-up' });
+    await expect(card.getByRole('heading', { name: stalled.deal_name })).toBeVisible();
+    await expect(card.getByText(stalled.summary, { exact: true })).toBeVisible();
+    await expect(card.getByRole('link', { name: 'Get back on track' })).toHaveAttribute('href', `/deals?deal=${id(81)}`);
+    const button = name => card.getByRole('button', { name, exact: true });
+    if (action === 'snooze') {
+      await animationsSettled(page);
+      for (const control of await card.getByRole('button').all()) {
+        const lines = await control.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getClientRects().length;
+        });
+        assert.equal(lines, 1, await control.innerText());
+      }
+    }
+    if (action === 'park') {
+      await button('Park deal').click();
+      await button('Retry opening deal').click();
+      await expect(button('Confirm parking')).toBeDisabled();
+      await card.getByRole('combobox', { name: 'Parking reason' }).selectOption('client_paused');
+      await button('Confirm parking').click();
+      await button('Retry Confirm parking').click();
+    } else await button(action === 'end' ? 'Drop' : 'Snooze 1 hour').click();
+    await expect(row).toHaveCount(0);
+    const { idempotency_key } = writes[0];
+    assert.match(idempotency_key, /^[\da-f-]{36}$/);
+    if (action === 'park') {
+      assert.deepEqual(writes[0], { idempotency_key, seen_change_id: 37, fields: { parking_reason: 'client_paused', parking_note: null } });
+      assert.deepEqual(writes[1], writes[0]);
+    } else {
+      assert.equal(dealReads, 0);
+      assert.deepEqual(writes, [{ target, basis: stalled.digest, watch, action, idempotency_key }]);
+    }
+  });
+}
+
 for (const width of [1440, 390]) {
   test(`Home groups deal evidence, broker and client drafts, and a timely nudge at ${width}px`, async t => {
     const { D2, B1 } = await import('../../shared/doc-deal-decisions.ts');

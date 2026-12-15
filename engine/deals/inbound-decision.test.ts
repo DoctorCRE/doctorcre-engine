@@ -241,6 +241,7 @@ test("one delivery goes from Studio's pending B to manual A, two messages and on
 	const card = decisions[0];
 	assert.ok(card?.kind === "inbound");
 	assert.equal(card.deal_id, deal);
+	assert.equal(card.deal_name, "Example A");
 	assert.partialDeepStrictEqual(card.comparisons, [
 		{ field: "Rent", previous: "30", proposed: "32", unit: "$/sf/year", quote },
 	]);

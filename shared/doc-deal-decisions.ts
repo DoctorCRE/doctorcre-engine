@@ -34,12 +34,18 @@ type DecisionEffect =
 
 type NudgeSource =
 	| { kind: "thread"; activity_id: string; request: string }
-	| { kind: "stalled"; last_day: string; event: string }
+	| {
+			kind: "stalled";
+			last_day: string;
+			event: string;
+			seen_change_id?: number;
+	  }
 	| { kind: "deadline"; date_id: string; status: "open" | "proposed" };
 
 type Decision = {
 	key: string;
 	deal_id: string;
+	deal_name?: string;
 	digest: string;
 	reason: string;
 	evidence: { label: string; href: string }[];
@@ -78,6 +84,7 @@ export type InboundDecision = Decision & {
 };
 export type NudgeDecision = Decision & {
 	kind: "nudge";
+	summary?: string;
 	source: NudgeSource;
 	target: NudgeTarget;
 	due_on: string;

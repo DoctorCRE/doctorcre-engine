@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import type { DealChangeRequest } from "../../../../shared/deals.ts";
 import type {
   DealDecisions,
   DecisionReview,
@@ -12,16 +13,36 @@ import type { DocLinkRequest } from "../doc-link.ts";
 import { postDealDecision, readDecisionEmail } from "./dashboard-read.ts";
 import type { DraftEdit, DraftEdits } from "./draft-edits.ts";
 import { decisionDraftId, decisionDraftVersion, decisionReply } from "./engine-review.ts";
-import type { InboxItem, ReviewClient } from "./inbox.tsx";
+import { type InboxItem, object, type ReviewClient } from "./inbox.tsx";
 import type { DecisionWork } from "./move-queue.ts";
 import { ReviewCard } from "./review-card.tsx";
 
 type Command =
+  | { path: string; status: "park"; input: Omit<DealChangeRequest, "idempotency_key"> }
   | { path: string; status: "reviewed"; input: Omit<DecisionReview, "idempotency_key"> }
   | { path: string; status: "undone"; input: Omit<UndoDecisionNote, "idempotency_key"> }
   | { path: "watch"; status: "watch"; input: Omit<DecisionWatchCommand, "idempotency_key"> };
 
 type Refresh = () => Promise<unknown>;
+
+async function dealRequest(path: string, init: RequestInit): Promise<Response> {
+  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  return sessionFetch(`/api/engine/deals/${path}`, {
+    ...init,
+    signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init.signal ? [init.signal] : [])]),
+  });
+}
+
+async function parkDeal(id: string, body: string) {
+  const response = await dealRequest(`${id}/changes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  if (response.status >= 400 && response.status < 500) return "refused";
+  const result: unknown = await response.json();
+  return response.ok && object(result) && result.deal_id === id ? "saved" : "unknown";
+}
 
 function DecisionCommand({
   command,
@@ -51,7 +72,11 @@ function DecisionCommand({
         : { intent, body: JSON.stringify({ ...command.input, idempotency_key: crypto.randomUUID() }) };
     request.current = frozen;
     setResult({ intent, state: "saving" });
-    const outcome = await postDealDecision(command.path, frozen.body, command.status).catch(() => "unknown" as const);
+    const save =
+      command.status === "park"
+        ? parkDeal(command.path, frozen.body)
+        : postDealDecision(command.path, frozen.body, command.status);
+    const outcome = await save.catch(() => "unknown" as const);
     if (outcome !== "unknown") request.current = null;
     setResult({ intent, state: outcome });
     lock.current = false;
@@ -111,6 +136,69 @@ export function DecisionNoteUndo({
   );
 }
 
+function ParkDeal({ id, seen, refresh }: { id: string; seen: number | undefined; refresh: Refresh }) {
+  const [reason, setReason] = useState<string | null>(null);
+  const version = useQuery({
+    queryKey: ["home-park-deal", id],
+    enabled: reason !== null && seen === undefined,
+    queryFn: async ({ signal }) => {
+      const response = await dealRequest(id, { signal });
+      const deal: unknown = await response.json();
+      if (
+        !response.ok ||
+        !object(deal) ||
+        deal.deal_id !== id ||
+        deal.operating_state !== "active" ||
+        typeof deal.seen !== "number" ||
+        !Number.isSafeInteger(deal.seen)
+      )
+        throw Error("Deal unavailable");
+      return deal.seen;
+    },
+  });
+  const seen_change_id = seen ?? version.data;
+  if (reason === null)
+    return (
+      <button type="button" className="v2-btn v2-btn--secondary" onClick={() => setReason("")}>
+        Park deal
+      </button>
+    );
+  return (
+    <>
+      <label>
+        Parking reason{" "}
+        <select className="v2-field" value={reason} onChange={(event) => setReason(event.target.value)}>
+          <option value="">Choose a reason</option>
+          <option value="client_paused">Client paused</option>
+          <option value="prospect_never_active">Prospect never active</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      {version.isError ? (
+        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => void version.refetch()}>
+          Retry opening deal
+        </button>
+      ) : seen_change_id !== undefined ? (
+        <DecisionCommand
+          command={{
+            status: "park",
+            path: id,
+            input: { seen_change_id, fields: { parking_reason: reason, parking_note: null } },
+          }}
+          disabled={!reason}
+          label="Confirm parking"
+          refresh={refresh}
+        />
+      ) : (
+        <span role="status">Checking deal…</span>
+      )}
+      <button type="button" className="v2-btn v2-btn--quiet" onClick={() => setReason(null)}>
+        Cancel
+      </button>
+    </>
+  );
+}
+
 function NudgeDetails({
   decision,
   readOnly,
@@ -122,43 +210,62 @@ function NudgeDetails({
 }) {
   const active = decision.effects.find((effect) => effect.kind === "watch");
   const watch = active ? { id: active.id, version: active.version } : null;
-  const controls: readonly [DecisionWatchCommand["action"], string][] = watch
+  const stalled = decision.source.kind === "stalled" ? decision.source : null;
+  const controls: readonly [DecisionWatchCommand["action"], string][] = stalled
     ? [
-        ["pause", "Pause watch"],
         ["snooze", "Snooze 1 hour"],
-        ["delivery", "Keep watch in Doc"],
-        ["end", "End watch"],
+        ["end", "Drop"],
       ]
-    : [["create", "Watch this"]];
+    : watch
+      ? [
+          ["pause", "Pause watch"],
+          ["snooze", "Snooze 1 hour"],
+          ["delivery", "Keep watch in Doc"],
+          ["end", "End watch"],
+        ]
+      : [["create", "Watch this"]];
   return (
     <>
-      <p>
-        {decision.reason} ·{" "}
-        <time dateTime={decision.due_on}>
-          {new Date(`${decision.due_on}T12:00:00Z`).toLocaleDateString("en-US", {
-            weekday: "short",
-            month: "short",
-            day: "numeric",
-            timeZone: "America/Chicago",
-          })}
-        </time>
-      </p>
+      {stalled ? (
+        <>
+          <h3>{decision.deal_name ?? decision.evidence[0]?.label}</h3>
+          <p>{decision.summary ?? decision.evidence[1]?.label ?? `${stalled.event} on ${stalled.last_day}`}</p>
+        </>
+      ) : (
+        <p>
+          {decision.reason} ·{" "}
+          <time dateTime={decision.due_on}>
+            {new Date(`${decision.due_on}T12:00:00Z`).toLocaleDateString("en-US", {
+              weekday: "short",
+              month: "short",
+              day: "numeric",
+              timeZone: "America/Chicago",
+            })}
+          </time>
+        </p>
+      )}
       {decision.source.kind === "thread" && <blockquote>{decision.source.request}</blockquote>}
-      {decision.source.kind === "stalled" && <p>{decision.source.event}</p>}
-      {!readOnly && (
-        <div className="inbox-actions">
-          {controls.map(([action, label]) => (
-            <DecisionCommand
-              key={`${action}:${watch?.version ?? ""}:${decision.digest}`}
-              command={{
-                path: "watch",
-                status: "watch",
-                input: { target: decision.target, basis: decision.digest, watch, action },
-              }}
-              label={label}
-              refresh={refresh}
-            />
-          ))}
+      {(stalled || !readOnly) && (
+        <div className={stalled ? "work-card-actions" : "inbox-actions"}>
+          {stalled && (
+            <a className="v2-btn v2-btn--primary" href={`/deals?deal=${decision.deal_id}`}>
+              Get back on track
+            </a>
+          )}
+          {stalled && !readOnly && <ParkDeal id={decision.deal_id} seen={stalled.seen_change_id} refresh={refresh} />}
+          {!readOnly &&
+            controls.map(([action, label]) => (
+              <DecisionCommand
+                key={`${action}:${watch?.version ?? ""}:${decision.digest}`}
+                command={{
+                  path: "watch",
+                  status: "watch",
+                  input: { target: decision.target, basis: decision.digest, watch, action },
+                }}
+                label={label}
+                refresh={refresh}
+              />
+            ))}
         </div>
       )}
     </>
@@ -379,7 +486,7 @@ export function DealDecisionWorkbench({ work, drafts, client, readOnly, docLinkR
             {comparison.quote && <blockquote>{comparison.quote}</blockquote>}
           </div>
         ))}
-      {!!decision.evidence.length && (
+      {decision.source.kind !== "stalled" && !!decision.evidence.length && (
         <ul aria-label="Evidence">
           {decision.evidence.map(({ label, href }) => (
             <li key={`${href}:${label}`}>

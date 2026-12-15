@@ -44,7 +44,7 @@ import {
 import { readRepresentation } from "./representation.ts";
 
 type Tx = Transaction<DB>;
-type Binding = Selectable<DB["doc_deal_decision"]>;
+type Binding = Selectable<DB["doc_deal_decision"]> & { deal_name: string };
 type Key = Pick<Binding, "activity_id" | "deal_id">;
 type DraftEffect = Extract<
 	InboundDecision["effects"][number],
@@ -85,6 +85,7 @@ function bindings(tx: Tx, owner: string) {
 		.selectFrom("doc_deal_decision as b")
 		.innerJoin("deal as d", "d.id", "b.deal_id")
 		.selectAll("b")
+		.select("d.name as deal_name")
 		.where("b.owner_user_id", "=", owner)
 		.where("d.owner_user_id", "=", owner)
 		.where(
@@ -619,6 +620,7 @@ async function projection(tx: Tx, row: Binding) {
 		kind: "inbound",
 		key: `inbound:${activity_id}:${deal_id}`,
 		deal_id,
+		deal_name: row.deal_name,
 		digest,
 		basis_hash,
 		source: source_session_id

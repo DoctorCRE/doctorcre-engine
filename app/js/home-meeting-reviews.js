@@ -95,23 +95,28 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
     return el("span", null, onAnswer ? "Couldn’t load deals." : "Couldn’t load deals. Retry Today to choose a deal.");
   }
 
-  function reviewDecisionButtons(review, options, { decision, busy, uncertain }) {
+  function reviewDecisionButtons(review, options, { decision, busy, uncertain, expanded }) {
     const dismissing = decision?.action === "dismiss" && (busy || uncertain);
     const chosen = decision?.deal?.id || choices.get(review.key) || "";
-    const logging = decision?.action === "log";
-    const logLabel = logging && uncertain ? "Check meeting log" : logging && busy ? "Logging…" : "It happened";
-    const dismissLabel = dismissing && uncertain ? "Check dismissal" : dismissing && busy ? "Saving…" : "Dismiss";
-    return [
+    function label(action, ready, saving, check) {
+      if (decision?.action !== action) return ready;
+      if (uncertain) return check;
+      return busy ? saving : ready;
+    }
+    const dismiss = el("button", { type: "button", class: "home-outline",
+      "data-review-dismiss": review.key, "data-home-key": `review:${review.key}:dismiss`,
+      disabled: busy || uncertain && !dismissing ? "" : null,
+    }, label("dismiss", "Dismiss", "Saving…", "Check dismissal"));
+    const quickDismiss = onAnswer && engine && !expanded;
+    const answerControls = [
       dealChooser(review, options, chosen, busy || uncertain),
       el("button", { type: "button", class: "home-outline",
         "data-review-log": review.key, "data-home-key": `review:${review.key}:log`,
         disabled: busy || dismissing || !chosen ? "" : null,
-      }, logLabel),
-      el("button", { type: "button", class: "home-outline",
-        "data-review-dismiss": review.key, "data-home-key": `review:${review.key}:dismiss`,
-        disabled: busy || uncertain && !dismissing ? "" : null,
-      }, dismissLabel),
+      }, label("log", "It happened", "Logging…", "Check meeting log")),
+      quickDismiss ? null : dismiss,
     ];
+    return { answerControls, besideConfirm: quickDismiss ? [" ", dismiss] : null };
   }
 
   function reviewCard(review, options) {
@@ -119,7 +124,7 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
     const busy = decision?.state === "submitting";
     const uncertain = decision?.state === "uncertain";
     const expanded = openKey === review.key;
-    const answerControls = reviewDecisionButtons(review, options, { decision, busy, uncertain });
+    const { answerControls, besideConfirm } = reviewDecisionButtons(review, options, { decision, busy, uncertain, expanded });
     const reviewButton = (label) =>
       el("button", {
           type: "button",
@@ -135,10 +140,10 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
       className: "home-call-task home-meeting-review",
       attributes: { "data-review": review.key },
       title: onAnswer
-        ? reviewButton(`Confirm ${review.title}`)
+        ? [reviewButton(`Confirm ${review.title}`), besideConfirm]
         : String((engine ? `${review.title} was scheduled — confirm it happened` : review.title) ?? ""),
       meta: [
-        onAnswer ? el("span", { class: "home-tag home-tag-meeting" }, "Meeting") : "",
+        onAnswer ? [el("span", { class: "home-tag home-tag-meeting" }, "Meeting"), " "] : "",
         engine ? "Scheduled for " : "",
         el("time", { datetime: review.start ?? "" }, String(when(review) ?? "")),
       ],
