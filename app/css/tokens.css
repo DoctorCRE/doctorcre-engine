@@ -9,25 +9,36 @@
 :root {
   color-scheme: dark;
   /* surfaces */
-  --bg-app: #0e1013;      /* ground: sidebar, board wells */
-  --bg-sheet: #14171b;    /* the one content sheet */
-  --bg-raised: #1a1e23;   /* cards in wells, fields */
-  --bg-overlay: #1f242a;  /* popovers, menus, sheets, toasts */
+  --bg-app: #0e0e0f;      /* ground: sidebar, board wells */
+  --bg-well: #111113;
+  --bg-sheet: #151517;    /* the one content sheet */
+  --bg-folio: #19191c;
+  --bg-raised: #1b1b1e;   /* cards in wells, fields */
+  --bg-overlay: #212125;  /* popovers, menus, sheets, toasts */
   --bg-thumb: rgba(255,255,255,.10); /* selected segment */
 
   /* text */
-  --fg-1: #e6e8eb;  /* primary */
-  --fg-2: #aab1bb;  /* secondary */
-  --fg-3: #868e99;  /* tertiary: labels, counts, meta */
-  --fg-4: #666d77;  /* disabled only */
+  --fg-1: #eae9e6;  /* primary */
+  --fg-2: #aeada9;  /* secondary */
+  --fg-3: #8f8e8a;  /* tertiary: labels, counts, meta */
+  --fg-4: #6a6966;  /* disabled only */
 
   /* lines */
-  --line-1: rgba(255,255,255,.065); /* dividers, card rest edge */
-  --line-2: rgba(255,255,255,.11);  /* overlay edge */
+  --line-1: rgba(255,252,247,.068); /* dividers, card rest edge */
+  --line-2: rgba(255,252,247,.115); /* overlay edge */
   --card-edge: var(--line-1);       /* card rest edge; light wells need the stronger line */
-  --ring: #747c88;                  /* selected, field edge */
+  --ring: #787774;                  /* selected, field edge */
 
-  --ring-on-state: #7f8793;
+  --ring-on-state: #858480;
+
+  --edge-highlight: rgba(255,250,244,.075);
+  --edge-highlight-strong: rgba(255,250,244,.12);
+  --edge-highlight-accent: rgba(255,255,255,.22);
+  --surface-daylight: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255,248,240,.042) 0%, rgba(255,248,240,.01) 48%, transparent 78%);
+  --surface-rail-glow: radial-gradient(ellipse 90% 55% at 0% 0%, rgba(255,244,232,.024) 0%, transparent 70%);
+  --surface-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
+  --shadow-sheet: 0 2px 10px rgba(0,0,0,.38);
+  --shadow-folio: inset 0 1px 0 var(--edge-highlight), inset 0 0 0 1px var(--line-1), 0 6px 20px rgba(0,0,0,.3);
 
   /* state layers */
   --fill: rgba(255,255,255,.06);     /* secondary button, tag, segmented track */
@@ -60,7 +71,7 @@
 
   --shadow: 0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35);
   --scrim: rgba(4,6,8,.56);
-  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23aab1bb' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");  /* a menu field's chevron, in --fg-2 */
+  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23aeada9' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");  /* a menu field's chevron, in --fg-2 */
 
   /* Compatibility for screens still on the previous layout. */
   --ground: var(--bg-app);
@@ -203,9 +214,17 @@
 :root[data-theme="light"] {
   color-scheme: light;
   --bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff; --bg-thumb: #fff;
+  --bg-well: #f3f4f6; --bg-folio: #ffffff;
   --fg-1: #1b1e23; --fg-2: #4a5059; --fg-3: #636a73; --fg-4: #8a9099;
   --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #828891; --ring-on-state: #747b85;
   --card-edge: var(--line-2);
+  --edge-highlight: rgba(255,255,255,.85);
+  --edge-highlight-strong: rgba(255,255,255,.95);
+  --surface-daylight: none;
+  --surface-rail-glow: none;
+  --surface-grain: none;
+  --shadow-sheet: 0 1px 3px rgba(16,20,28,.06);
+  --shadow-folio: inset 0 0 0 1px var(--line-1), 0 2px 8px rgba(16,20,28,.05);
   --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.05);
   --card-hover: rgba(16,20,28,.025); --card-pressed: rgba(16,20,28,.06); --tab-selected: var(--bg-raised); --tab-selected-hover: var(--hover);
   --selected: rgba(16,20,28,.05); --pressed: rgba(16,20,28,.11);
@@ -251,6 +270,9 @@
 /* Color Assist: status roles move to a colour-blind-safe set (Okabe-Ito);
    status glyphs and full rings supplement colour. */
 :root[data-color-assist="on"] {
+  --surface-daylight: none;
+  --surface-rail-glow: none;
+  --surface-grain: none;
   --ok: #56b4e9;
   --ok-ink: #8ccdf0;
   --warn: #e69f00;
