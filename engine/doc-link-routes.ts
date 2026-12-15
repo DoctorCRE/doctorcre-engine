@@ -423,9 +423,10 @@ export async function progressDocLink(c: Context<WriterEnv>) {
 		if (
 			!isArguments(body) ||
 			!isUuid(body.claim_id) ||
-			typeof body.text !== "string" ||
-			body.text.includes("\0") ||
-			!body.text.isWellFormed() ||
+			(body.text !== null &&
+				(typeof body.text !== "string" ||
+					body.text.includes("\0") ||
+					!body.text.isWellFormed())) ||
 			Object.keys(body).length !== 2
 		)
 			return new Response(null, { status: 400, headers: noStore });

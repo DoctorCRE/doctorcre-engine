@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtempDisposable } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { describe, test } from "node:test";
+import { describe, type TestContext, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
+import { watchDocProgress } from "../scripts/doc-link.ts";
 import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
 import {
 	docPublicationInput,
@@ -11,12 +13,191 @@ import {
 	withDocPublicationInstructions,
 } from "./doc-prompt.ts";
 import {
+	askDoc,
+	claim,
+	connectionString,
+	db,
+	expire,
+	issue,
+	mac,
+	owner,
+} from "./test-doc.ts";
+import {
 	claude,
 	codex,
 	context,
 	credential,
+	engine,
 	firstClaim,
 } from "./test-doc-link.ts";
+
+function progressClock(
+	t: TestContext,
+	reply: () => Response | Promise<Response>,
+) {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const posts: unknown[] = [];
+	const progress = watchDocProgress(
+		{ engine, claude, credential },
+		firstClaim,
+		async (_, init) => {
+			posts.push(JSON.parse(String(init?.body)));
+			return reply();
+		},
+	);
+	t.after(progress.stop);
+	return { posts, progress };
+}
+
+test("Doc sends the first partial answer immediately and polls without repeating it", async (t) => {
+	let cancel = false;
+	const { posts, progress } = progressClock(t, () => Response.json({ cancel }));
+	const text = "🦷".repeat(8_000);
+	progress.onProgress("\0");
+	assert.equal(posts.length, 0);
+	progress.onProgress(text + "x".repeat(1_000));
+	assert.deepEqual(posts, [{ claim_id: firstClaim, text }]);
+	await setImmediate();
+	for (let tick = 1; tick <= 10; tick++) {
+		progress.onProgress(text + tick);
+		t.mock.timers.tick(1_000);
+		await setImmediate();
+		assert.equal(posts.length, tick + 1);
+		assert.deepEqual(posts.at(-1), { claim_id: firstClaim, text: null });
+	}
+	progress.onProgress("Updated");
+	t.mock.timers.tick(1_000);
+	await setImmediate();
+	assert.deepEqual(posts.at(-1), { claim_id: firstClaim, text: "Updated" });
+	assert.equal(progress.signal.aborted, false);
+	cancel = true;
+	t.mock.timers.tick(1_000);
+	await setImmediate();
+	assert.deepEqual(posts.at(-1), { claim_id: firstClaim, text: null });
+	assert.equal(progress.signal.aborted, true);
+});
+
+test("unacknowledged text stays on the normal poll schedule after the first post", async (t) => {
+	const { posts, progress } = progressClock(
+		t,
+		() => new Response(null, { status: 503 }),
+	);
+	progress.onProgress("Reading");
+	await setImmediate();
+	progress.onProgress("Reading more");
+	assert.equal(posts.length, 1);
+	t.mock.timers.tick(1_000);
+	await setImmediate();
+	t.mock.timers.tick(1_000);
+	assert.deepEqual(posts.slice(1), [
+		{ claim_id: firstClaim, text: "Reading more" },
+		{ claim_id: firstClaim, text: "Reading more" },
+	]);
+});
+
+test("Doc sends the first answer as soon as a busy empty poll finishes", async (t) => {
+	const first = Promise.withResolvers<void>();
+	const { posts, progress } = progressClock(t, async () => {
+		await first.promise;
+		return Response.json({ cancel: false });
+	});
+	t.mock.timers.tick(1_000);
+	progress.onProgress("First");
+	progress.onProgress("First answer");
+	t.mock.timers.tick(1_000);
+	first.resolve();
+	assert.equal(posts.length, 1);
+	await setImmediate();
+	assert.deepEqual(posts, [
+		{ claim_id: firstClaim, text: null },
+		{ claim_id: firstClaim, text: "First answer" },
+	]);
+});
+
+test("Doc writes and publishes only changed progress while reporting active, cancelled and expired claims", async () => {
+	const token = await issue(owner);
+	await askDoc();
+	const { claim_id, turn } = await claim(token);
+	const notices: unknown[] = [];
+	const env = {
+		DATABASE_WRITER: { connectionString },
+		LIVE_CHANNEL: {
+			getByName: () => ({
+				async fetch(request: Request) {
+					const body = await request.json<{ notices: unknown[] }>();
+					notices.push(...body.notices);
+					return new Response(null, { status: 204 });
+				},
+			}),
+		},
+	};
+	const poll = (text: string | null) =>
+		mac.request(
+			"/progress",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ claim_id, text }),
+			},
+			env,
+		);
+	const active = async (text: string | null) => {
+		const response = await poll(text);
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), { cancel: false });
+	};
+	const read = async () =>
+		(
+			await db.query<{ xmin: string; progress: unknown }>(
+				"select xmin, claim_state -> 'progress' as progress from doc_turn where id = $1",
+				[turn.id],
+			)
+		).rows[0];
+	const empty = await read();
+	await active(null);
+	assert.deepEqual(await read(), empty);
+	assert.equal(notices.length, 0);
+	const text = "x".repeat(8_000);
+	await active(`${text}a`);
+	const initial = await read();
+	assert.deepEqual(initial?.progress, { text, step: null });
+	await active(`${text}b`);
+	assert.equal(notices.length, 1);
+	assert.deepEqual(await read(), initial);
+	for (let i = 0; i < 10; i++) await active(null);
+	assert.equal(notices.length, 1);
+	assert.deepEqual(await read(), initial);
+	await db.query(
+		`update doc_turn set claim_state = claim_state || '{"step":"Looking up records"}' where id = $1`,
+		[turn.id],
+	);
+	await active(null);
+	assert.deepEqual((await read())?.progress, {
+		text,
+		step: "Looking up records",
+	});
+	assert.equal(notices.length, 2);
+	await active("");
+	assert.deepEqual((await read())?.progress, {
+		text: "",
+		step: "Looking up records",
+	});
+	assert.equal(notices.length, 3);
+	await db.query(
+		`update doc_turn set claim_state = claim_state || '{"cancel_requested":true}' where id = $1`,
+		[turn.id],
+	);
+	const cancelled = await read();
+	assert.deepEqual(await (await poll(null)).json(), { cancel: true });
+	assert.deepEqual(await (await poll("Late answer")).json(), { cancel: true });
+	assert.deepEqual(await read(), cancelled);
+	assert.equal(notices.length, 3);
+	await expire(turn.id);
+	assert.equal((await poll(null)).status, 404);
+});
 
 const traceEmail = "72000000-0000-4000-8000-000000000031";
 const traceProposal = "72000000-0000-4000-8000-000000000041";
