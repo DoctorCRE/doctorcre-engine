@@ -99,7 +99,7 @@ for (const failure of ["launch", "newPage"]) {
 
 for (const width of [390, 1280])
   for (const theme of ["dark", "light"]) {
-    test(`Account opens with the oldest overdue action at ${width}px ${theme}`, async (t) => {
+    test(`Account opens directly to its phases at ${width}px ${theme}`, async (t) => {
       const { server, page } = await accountFixture(t, { viewport: { width, height: 900 }, reducedMotion: "reduce" });
       await page.clock.setFixedTime(new Date("2026-10-19T15:00:00Z"));
       await page.addInitScript(
@@ -109,22 +109,13 @@ for (const width of [390, 1280])
       await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
       await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
       await page.locator(".account-card").first().click();
-      const summary = page.locator("#stats");
-      assert.match(await renderedText(summary), /Next overdue action/);
-      const nextAction = summary.getByRole("button");
-      assert.match(await renderedText(nextAction), /Review sample documents/);
-      assert.match(await renderedText(nextAction), /Demo Vision Center/);
-      assert.match(await renderedText(summary), /5 overdue dates/);
-      assert.equal(await renderedText(page.locator("#focusStrip")), "");
-      assert.ok(
-        await nextAction.evaluate((node) => node.getBoundingClientRect().bottom < innerHeight),
-        "next action fits the first phone viewport",
-      );
-      await nextAction.click();
+      const deal = page.locator("#accountKanban").getByRole("button", { name: "Demo Vision Center" });
+      await deal.waitFor();
+      assert.equal(await page.getByText("Next overdue action", { exact: true }).count(), 0);
+      await deal.click();
       await page.waitForURL("**/deals?deal=*");
       await page.locator("#detailUpdateForm").waitFor();
       assert.match(await renderedText(page.locator("#panelTitle")), /Demo Vision Center/);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     });
   }
 
@@ -150,7 +141,7 @@ for (const width of [390, 1280])
       await page.locator("#accountKanban .card-open").first().waitFor();
       assert.equal(await page.locator("#search").inputValue(), "");
       assert.equal(await page.locator("#emptyState").isVisible(), false);
-      assert.equal(await page.locator("#stats").isVisible(), true);
+      assert.equal(await page.locator("#stats").isVisible(), false);
       assert.equal(
         await page.evaluate(() => document.activeElement?.id),
         "workspaceTitle",
@@ -173,7 +164,7 @@ test("Clearing an empty portfolio search returns focus to the account card", asy
 });
 
 for (const reverse of [false, true]) {
-  test(`Account fallback agrees with the portfolio regardless of input order (reversed=${reverse})`, async (t) => {
+  test(`The portfolio shows the earliest action regardless of input order (reversed=${reverse})`, async (t) => {
     const { server, page } = await accountFixture(t, {
       viewport: { width: 1280, height: 900 },
       reducedMotion: "reduce",
@@ -205,27 +196,7 @@ for (const reverse of [false, true]) {
     const card = page.locator(".account-card").first();
     assert.equal(await page.title(), "Deals · DoctorCRE");
     assert.equal(await renderedText(card.locator(".account-next-action span").first()), "Next step");
-    const cardAction = await renderedText(card.locator(".account-next-action strong"));
-    await card.click();
-    assert.equal(await renderedText(page.locator("#stats .next-action-label")), "Next step");
-    const action = page.locator("#stats .next-account-action");
-    const accountAction = await renderedText(action.locator("strong"));
-    assert.deepEqual(
-      { cardAction, accountAction },
-      {
-        cardAction: "Sooner flagged action",
-        accountAction: "Sooner flagged action",
-      },
-    );
-    await action.click();
-    await page.waitForURL(
-      (url) =>
-        url.pathname === "/deals" &&
-        url.searchParams.get("deal") === "d03" &&
-        url.searchParams.get("mode") === "fixture",
-    );
-    await page.locator("#panelTitle").getByText("Demo Same Name", { exact: true }).waitFor();
-    await page.locator("#workspace-overview").getByText("Sooner flagged action", { exact: true }).waitFor();
+    assert.equal(await renderedText(card.locator(".account-next-action strong")), "Sooner flagged action");
   });
 }
 

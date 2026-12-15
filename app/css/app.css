@@ -37,7 +37,6 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .page-views { display: flex; gap: var(--space-1); }
 .back-link { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: var(--touch); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); white-space: nowrap; }
 @media (hover: hover) { .back-link:hover { background-color: var(--hover); color: var(--fg-1); } }
-.show-closed-deals > :is(#stats, #focusStrip, #boardSticky, #tableFrame) { display: none; }
 
 /* Buttons: one primary (the accent), a quiet secondary, a text button. Each is one control height. */
 .primary, .secondary, .text-button, .danger { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); padding: 0 var(--space-3); border-radius: var(--radius-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
@@ -64,18 +63,6 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .focus-item:hover { border-color: var(--line-2); }
 .focus-item b { display: block; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
 .focus-item span { color: var(--fg-2); font-size: var(--font-size-small); }
-
-.stats.account-priority { display: block; padding: 0 0 var(--space-3); border-bottom: 1px solid var(--line-1); }
-.next-action-label { color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
-.next-action-label.is-alert { color: var(--danger-ink); }
-.next-account-action { display: block; width: 100%; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--fg-1); text-align: left; }
-.next-account-action:hover strong { text-decoration: underline; }
-.next-account-action strong { display: block; font-size: var(--font-size-title); line-height: var(--line-height-heading); }
-.next-account-action span { display: block; margin-top: var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); }
-.next-account-action .next-action-open { color: var(--fg-1); font-weight: var(--font-weight-medium); text-underline-offset: 3px; }
-@media (hover: hover) { .next-account-action:hover .next-action-open { text-decoration: underline; } }
-.account-urgency { margin: var(--space-2) 0 0; color: var(--fg-2); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
-.account-urgency .is-alert { color: var(--danger-ink); }
 
 /* ------------------------------------------------------------ toolbar and table */
 .board-sticky { position: sticky; top: 0; z-index: 39; margin: 0 -2px; padding: var(--space-2) 2px 0; background: var(--bg-app); }
@@ -286,28 +273,18 @@ tr.parked .park-button { border-color: var(--line-2); color: var(--fg-1); }
   background-color: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap;
 }
-#boardSection:has(> #accountKanban:not([hidden])) > .board-sticky { display: none; }
-/* An open account's summary is two quiet lines above its phases, so Locations keeps room on a short screen. */
-#boardSection:has(> #accountKanban:not([hidden])) > .stats.account-priority {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 var(--space-3);
-  margin-block-end: var(--space-2); padding-block-end: var(--space-1);
-}
-#boardSection:has(> #accountKanban:not([hidden])) .account-priority .account-urgency { grid-row: 1; grid-column: 2; margin: 0; }
-#boardSection:has(> #accountKanban:not([hidden])) .next-account-action {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); grid-column: 1 / -1; padding-block: var(--space-1);
-}
-#boardSection:has(> #accountKanban:not([hidden])) .next-account-action :is(strong, span) { margin: 0; font-size: var(--font-size-body); }
-#boardSection:has(> #accountKanban:not([hidden])) .next-account-action span { font-size: var(--font-size-small); }
+#boardSticky:not(:has(> :not([hidden]))) { display: none; }
 
-@media (min-width: 761px) {
-  #appMainSlot:has(#accountKanban:not([hidden])),
-  #main:has(#accountKanban:not([hidden])),
-  #boardSection:has(> #accountKanban:not([hidden])) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-  #boardSection:has(> #accountKanban:not([hidden])) { overflow-y: auto; }
-  .account-grid { flex: none; }
-  .account-kanban { flex: 1; grid-auto-flow: column; grid-auto-columns: minmax(9rem, 1fr); overflow: auto hidden; }
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
+  #appMainSlot:has(#boardSection > :is(#accountKanban, #closedDealsView, #accountRollup):not([hidden])),
+  #main:has(#boardSection > :is(#accountKanban, #closedDealsView, #accountRollup):not([hidden])),
+  #boardSection:has(> :is(#accountKanban, #closedDealsView, #accountRollup):not([hidden])) {
+    display: flex; flex: 1; flex-direction: column; min-height: 0;
+  }
+  #boardSection > :is(#closedDealsView, #accountRollup) { flex: 1; min-height: 0; overflow-y: auto; }
+  .account-kanban { flex: 1; grid-template-rows: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: minmax(9rem, 1fr); overflow: auto hidden; }
   .account-kanban-parked { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
-  .account-stage { overflow-y: auto; }
+  .account-stage { overflow-y: auto; scroll-padding-block-start: var(--touch); }
 }
 
 /* ------------------------------------------------------------ review agenda */
@@ -464,9 +441,10 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 :root[data-color-assist="on"] .account-metrics .is-alert { outline: 3px double var(--ring); outline-offset: -3px; }
 
 /* ------------------------------------------------------------ account deal views */
-/* Open deals and Closed deals are one segmented control, the same track the Deals board uses. */
-#accountDealViews { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
-#accountDealViews button {
+#appTabsSlot > #accountDealViews { flex: none; gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+#accountDealViews small { color: var(--fg-3); font-size: inherit; font-variant-numeric: tabular-nums; }
+#accountDealViews small:empty { display: none; }
+:where(#appTabsSlot) #accountDealViews button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   min-height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-1); background: transparent; box-shadow: none;
   color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium);
@@ -479,7 +457,7 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 #accountDealViews button:focus-visible { outline-offset: -2px; }
 /* A phone's tab row is a 44px band, so the views drop the track and read as tabs beside the Deals pages. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  #accountDealViews { gap: 0; padding: 0; background: none; }
+  #appTabsSlot > #accountDealViews { gap: 0; padding: 0; background: none; }
   #accountDealViews button { min-height: var(--touch); border-radius: var(--radius-2); }
   /* The page tab keeps the ringed tab; the account's view is a quiet fill so the row reads as two groups. */
   #accountDealViews button[aria-pressed="true"] { background-color: var(--fill); box-shadow: none; color: var(--fg-1); font-weight: var(--font-weight-strong); }
@@ -499,10 +477,11 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
   /* Alone, the arrow keeps a quiet frame so it reads as a button. */
   #accountBack { min-width: var(--touch); border: 1px solid var(--line-2); background-color: var(--bg-raised); }
   #accountBack .back-label { display: none; }
-}
-@media (max-width: 360px) {
+
   /* All national accounts in the toolbar already takes this account back to the list. */
   #appTabsSlot:has(> #accountDealViews:not([hidden])) > nav.page-views > [aria-current="page"] { display: none; }
+  #appTabsSlot:has(> #accountDealViews:not([hidden])) { max-block-size: none; flex-wrap: wrap; row-gap: 0; }
+  #appTabsSlot:has(> #accountDealViews:not([hidden])) :is(nav.page-views > a, #accountDealViews button) { padding-inline: var(--space-1); }
 }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   /* The Deals pages and the account's views are one row of 44px tabs with their labels on one line. */
@@ -510,18 +489,17 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
     display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); padding-inline: var(--space-2);
     font-size: var(--font-size-small); line-height: 1;
   }
+  #appTabsSlot #accountDealViews button { gap: var(--space-1); }
   /* A short rule parts the Deals pages from the account's own views. */
   #appTabsSlot > #accountDealViews:not([hidden])::before {
     content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 20px; margin-inline-end: var(--space-1); background-color: var(--ring);
   }
-  /* An open account's views fill the band, so its toolbar takes a second row that scrolls sideways. */
-  #appSheet:has(#accountDealViews:not([hidden])) { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
+  #appSheet:has(#accountDealViews:not([hidden])) { grid-template-rows: var(--topbar-height) auto minmax(0, 1fr) 24px; }
   .app-layout-tabbar:has(#accountDealViews:not([hidden])) { flex-wrap: wrap; row-gap: 0; }
-  /* Its second row runs to the screen's edges, so a control cut off at the end reads as more to scroll to. */
   .app-layout-tabbar:has(#accountDealViews:not([hidden])) > #appToolsSlot {
-    flex: 1 0 100%; margin-inline: calc(var(--space-4) * -1); padding-inline: var(--space-4); scroll-padding-inline: var(--space-4);
+    flex: 1 0 100%; max-block-size: none; padding-block-end: var(--space-2);
   }
-  #appToolsSlot > #openDealToolbar { flex-wrap: nowrap; }
+  #appSheet:has(#accountDealViews:not([hidden])) #appToolsSlot > #openDealToolbar { flex-wrap: wrap; }
 }
 @media (max-width: 900px) {
   .shell { padding-top: var(--space-4); }

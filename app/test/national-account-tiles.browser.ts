@@ -217,7 +217,7 @@ for (const [width, height] of [
       assert.ok(dell && dell.x + dell.width <= width, "the owner chips stay in view");
     });
 
-test("Deals keeps the account tiles beside the selected account's board", async (t) => {
+test("Deals restores the account tiles and add tile on return from the board", async (t) => {
   const server = await startFixtureServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
@@ -233,8 +233,9 @@ test("Deals keeps the account tiles beside the selected account's board", async 
   assert.ok(addBox && accountBox && addBox.x > accountBox.x);
   await account.click();
   await page.locator("#accountKanban .account-stage").first().waitFor();
-  assert.equal(await tiles.isVisible(), true);
-  assert.equal(await account.getAttribute("aria-pressed"), "true");
+  assert.equal(await tiles.isVisible(), false);
+  await page.getByRole("button", { name: "All national accounts" }).click();
+  await tiles.waitFor();
   await add.click();
   await page.getByRole("heading", { name: "Add national account", exact: true }).waitFor();
 });

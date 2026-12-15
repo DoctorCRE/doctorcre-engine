@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import type { NationalAccountRollup } from "../../shared/national-accounts.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { animationsSettled, chromium, componentDocument } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 declare const window: Window & {
@@ -254,20 +254,34 @@ async function dealsPage(
   {
     deals = [],
     clock = false,
+    closedDeals = [],
     accountName = today.name,
-  }: { deals?: (BoardDeal & { operating_state?: string })[]; clock?: boolean; accountName?: string } = {},
+    theme,
+  }: {
+    deals?: (BoardDeal & { operating_state?: string })[];
+    closedDeals?: BoardDeal[];
+    clock?: boolean;
+    accountName?: string;
+    theme?: "light" | "dark";
+  } = {},
 ) {
   const server = await ownedFixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height } });
-  await page.addInitScript(() => {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    ...(theme ? { colorScheme: theme } : {}),
+    ...(width < 760 ? { isMobile: true, hasTouch: true } : {}),
+  });
+  page.setDefaultTimeout(5_000);
+  await page.addInitScript((theme) => {
+    if (theme) localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
     window.copied = [];
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: async (value: string) => void window.copied.push(value) },
     });
-  });
+  }, theme);
   const account = { account_client_id: ACCOUNT, account_name: accountName, account_owner: "joe" };
   const boardDeals = deals.map((deal) => ({
     owner: "joe",
@@ -279,7 +293,17 @@ async function dealsPage(
     attention: null,
     ...deal,
   }));
-  const board = { actor: "joe", board_from_engine: true, accounts: [account], deals: boardDeals, closed_deals: [] };
+  const board = {
+    actor: "joe",
+    board_from_engine: true,
+    next_deal_saves: true,
+    accounts: [account, { ...account, account_client_id: "example-other", account_name: "Example Other Brand" }],
+    deals: [
+      ...boardDeals,
+      { id: "example-other-deal", name: "Example Other Lease", phase: "Legal", account_client_id: "example-other" },
+    ],
+    closed_deals: closedDeals.map((deal) => ({ ...deal, account_client_id: ACCOUNT })),
+  };
   const rollups: string[] = [];
   const held: { board?: Promise<void>; rollup?: Promise<void> } = {};
   await page.route("https://**", (route) => route.abort());
@@ -302,37 +326,109 @@ async function dealsPage(
   if (clock) await page.clock.install();
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
   const openAccount = () => page.getByRole("button", { name: new RegExp(accountName) }).click();
-  return { page, rollups, held, openAccount, rollup: page.locator("#accountRollup") };
+  const locations = page.getByRole("button", { name: "Locations", exact: true });
+  const openLocations = async () => {
+    await openAccount();
+    await locations.click();
+  };
+  return { page, rollups, held, openAccount, openLocations, locations, rollup: page.locator("#accountRollup") };
 }
 
-for (const viewport of [
-  { width: 390, height: 844 },
-  { width: 1440, height: 900 },
-]) {
-  test(`the Deals page account view reads its locations from the engine at ${viewport.width}px`, async (t) => {
-    const { page, rollups, openAccount, rollup } = await dealsPage(t, viewport, () => today);
-    assert.equal(await rollup.isHidden(), true);
+for (const [width, height, theme] of [
+  [390, 844, "light"],
+  [390, 844, "dark"],
+  [1440, 900, "light"],
+  [1440, 900, "dark"],
+] as const) {
+  test(`the account switches between deals and Locations at ${width}px in ${theme} mode`, async (t) => {
+    const closedDeal = { id: "example-closed", name: "Example Completed Lease", phase: "Closed" };
+    const openDeal = { id: "example-legal", name: "Example Legal Lease", phase: "Legal" };
+    const { page, rollups, openAccount, rollup, locations } = await dealsPage(t, { width, height }, () => today, {
+      deals: [openDeal],
+      closedDeals: [closedDeal],
+      theme,
+    });
+    const open = page.getByRole("button", { name: "Open deals", exact: true });
+    const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+    const style = (tab: Locator) =>
+      tab.evaluate((button) => {
+        const { backgroundColor, color, boxShadow, fontWeight } = getComputedStyle(button);
+        return { backgroundColor, color, boxShadow, fontWeight };
+      });
+    const assertSelected = async (selected: Locator) => {
+      await selected.blur();
+      await page.mouse.move(0, 0);
+      await animationsSettled(page);
+      assert.equal(await selected.getAttribute("aria-pressed"), "true");
+      const active = await style(selected);
+      for (const tab of [open, closed, locations].filter((tab) => tab !== selected)) {
+        assert.equal(await tab.getAttribute("aria-pressed"), "false");
+        const inactive = await style(tab);
+        assert.equal(inactive.backgroundColor, "rgba(0, 0, 0, 0)", "unselected tabs have no fill");
+        assert.notEqual(active.backgroundColor, inactive.backgroundColor, "the selected tab has a distinct fill");
+        assert.notEqual(active.color, inactive.color, "the selected tab has a distinct text color");
+        if (width === 1440) {
+          assert.notEqual(active.boxShadow, "none", "the selected desktop tab has a ring");
+          assert.equal(inactive.boxShadow, "none", "unselected desktop tabs have no ring");
+        } else {
+          assert.ok(
+            Number(active.fontWeight) > Number(inactive.fontWeight),
+            "the selected phone tab has stronger text",
+          );
+        }
+      }
+    };
+    const board = page.locator("#accountKanban");
     await openAccount();
-    await rollup.getByRole("list", { name: "Duplicate territory" }).waitFor();
-    assert.equal(await rollup.locator(".account-rollup-owner").first().textContent(), "Dell");
-    assert.equal(rollups.length, 1, "one read per opened account, not one per board render");
+    await board.getByRole("button", { name: openDeal.name, exact: true }).waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+    await assertSelected(open);
+    assert.match((await open.textContent()) ?? "", /Open deals\s+1/);
+    assert.equal(await rollup.isHidden(), true);
+    assert.equal(await rollup.locator(".account-rollup").count(), 0);
+    assert.deepEqual(rollups, []);
     assert.equal(await pageScrolls(page), false);
-    await page.screenshot({ path: `${shots}/deals-page-${viewport.width}.png` });
-    await page.getByRole("searchbox", { name: "Search deals" }).fill("Example");
-    await rollup.waitFor({ state: "hidden" });
-    await page.getByRole("searchbox", { name: "Search deals" }).fill("");
+    const search = page.getByRole("searchbox", { name: "Search deals", exact: true });
+    await search.fill("Example Other Lease");
+    await page.getByText("No deals match", { exact: false }).waitFor();
+    await search.clear();
+    await board.getByRole("button", { name: openDeal.name, exact: true }).waitFor();
+
+    await closed.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("region", { name: "Closed deals", exact: true }).getByText(closedDeal.name).waitFor();
+    await assertSelected(closed);
+    assert.match((await closed.textContent()) ?? "", /Closed deals\s+1/);
+    assert.equal(await board.isHidden(), true);
+    assert.equal(await rollup.isHidden(), true);
+    await page.reload();
+    await page.getByRole("region", { name: "Closed deals", exact: true }).getByText(closedDeal.name).waitFor();
+
+    await locations.click();
     await rollup.getByRole("list", { name: "Duplicate territory" }).waitFor();
-    await page.locator("#accountBack").click();
-    await rollup.waitFor({ state: "hidden" });
+    await assertSelected(locations);
+    assert.equal(await board.isHidden(), true);
+    assert.equal(await rollup.locator(".account-rollup-owner").first().textContent(), "Dell");
+    assert.ok(await rollup.getByLabel("Locations as of").isVisible());
+    assert.ok(await rollup.getByRole("button", { name: "Copy brand update" }).isEnabled());
+    assert.equal(rollups.length, 1);
+    assert.equal(await pageScrolls(page), false);
+    await page.screenshot({ path: `${shots}/deals-page-${width}-${theme}.png` });
+    await page.reload();
+    await rollup.getByRole("button", { name: "Copy brand update" }).waitFor();
+    await open.click();
+    await board.getByRole("button", { name: openDeal.name, exact: true }).waitFor();
+    await rollup.getByRole("button", { name: "Copy brand update" }).waitFor({ state: "detached" });
+    await assertSelected(open);
   });
 }
 
 test("a refreshed board and a reopened account copy the locations the engine holds now", async (t) => {
   let answer = today;
-  const { page, openAccount, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => answer);
+  const { page, openLocations, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => answer);
   const [harbor, bayline, quiet] = today.locations;
   assert.ok(harbor && bayline && quiet);
-  await openAccount();
+  await openLocations();
   await rollup.getByRole("heading", { name: harbor.name }).waitFor();
 
   answer = { ...today, locations: [bayline, quiet], territory_overlaps: [] };
@@ -344,7 +440,7 @@ test("a refreshed board and a reopened account copy the locations the engine hol
   answer = { ...today, locations: [bayline], territory_overlaps: [] };
   await page.locator("#accountBack").click();
   await rollup.waitFor({ state: "hidden" });
-  await openAccount();
+  await openLocations();
   await rollup.getByRole("heading", { name: quiet.name }).waitFor({ state: "detached" });
   await rollup.getByRole("button", { name: "Copy brand update" }).click();
   await rollup.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
@@ -359,10 +455,12 @@ test("a refreshed board and a reopened account copy the locations the engine hol
 
 test("a board refreshed while Locations as of has focus updates the copy once focus leaves", async (t) => {
   let answer = today;
-  const { page, openAccount, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => answer, { clock: true });
+  const { page, openLocations, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => answer, {
+    clock: true,
+  });
   const [harbor, bayline, quiet] = today.locations;
   assert.ok(harbor && bayline && quiet);
-  await openAccount();
+  await openLocations();
   await rollup.getByRole("heading", { name: harbor.name }).waitFor();
 
   answer = { ...today, locations: [bayline, quiet], territory_overlaps: [] };
@@ -379,10 +477,10 @@ test("a board refreshed while Locations as of has focus updates the copy once fo
 
 test("Copy waits from Refresh until the refreshed board's locations arrive", async (t) => {
   let answer = today;
-  const { page, openAccount, rollup, held } = await dealsPage(t, { width: 1440, height: 900 }, () => answer);
+  const { page, openLocations, rollup, held } = await dealsPage(t, { width: 1440, height: 900 }, () => answer);
   const [harbor, bayline, quiet] = today.locations;
   assert.ok(harbor && bayline && quiet);
-  await openAccount();
+  await openLocations();
   await rollup.getByRole("heading", { name: harbor.name }).waitFor();
   const copy = rollup.getByRole("button", { name: "Copy brand update" });
   const status = rollup.locator(".account-rollup-status");
@@ -415,36 +513,51 @@ test("Copy waits from Refresh until the refreshed board's locations arrive", asy
   assert.ok(draft?.includes(quiet.name) && !draft.includes(harbor.name), "the refreshed roster is copied");
 });
 
-test("at 1440 by 900 an account with 12 locations keeps its open deal card visible on the phase board", async (t) => {
-  const [harbor] = today.locations;
-  assert.ok(harbor);
-  const twelve = {
-    ...today,
-    locations: Array.from({ length: 12 }, (_, i) => ({
-      ...harbor,
-      location_id: `l${i}`,
-      name: `Example Location ${i + 1}`,
-    })),
-    territory_overlaps: [],
-  };
-  const deal = { id: "example-legal", name: "Example Legal Lease", phase: "Legal" };
-  const { page, openAccount, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => twelve, {
-    deals: [deal],
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+]) {
+  test(`the account board fills ${viewport.width}×${viewport.height} and scrolls each lane`, async (t) => {
+    const deals = Array.from({ length: 18 }, (_, index) => ({
+      id: `example-legal-${index}`,
+      name: `Example Legal Lease ${index + 1}`,
+      phase: "Legal",
+      next_date: "2020-01-02",
+    }));
+    const { page, openAccount } = await dealsPage(t, viewport, () => today, { deals });
+    await openAccount();
+    const board = page.locator("#accountKanban");
+    await board.getByRole("button", { name: "Example Legal Lease 1", exact: true }).waitFor();
+    const box = await board.boundingBox();
+    assert.ok(box && box.height > viewport.height - 200, `the board is ${box?.height}px tall`);
+    assert.ok(box.y + box.height <= viewport.height && box.y + box.height >= viewport.height - 55);
+    const lane = board.locator('[data-column="legal"]');
+    const scroll = await lane.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      const main = document.querySelector("#appMainSlot");
+      return {
+        lane: node.scrollTop,
+        main: main ? main.scrollHeight - main.clientHeight : -1,
+        height: document.documentElement.scrollHeight - innerHeight,
+        width: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    assert.ok(scroll.lane > 0, "the crowded lane scrolls");
+    assert.equal(scroll.main, 0);
+    assert.equal(scroll.height, 0);
+    assert.equal(scroll.width, 0);
+    for (const name of ["All national accounts", "+ Add market deal", "Owned by Joe"]) {
+      assert.ok(await page.getByRole("button", { name, exact: true }).isVisible());
+    }
+    assert.ok(await page.getByRole("link", { name: "Monday review" }).isVisible());
+    assert.ok(await page.getByRole("searchbox", { name: "Search deals", exact: true }).isVisible());
+    assert.ok(await page.getByLabel("Deal filter", { exact: true }).isVisible());
+    for (const slot of ["#appToolsSlot", "#appTabsSlot"]) {
+      const overflow = await page.locator(slot).evaluate((node) => node.scrollWidth - node.clientWidth);
+      assert.equal(overflow, 0, `${slot} fits at ${viewport.width}px`);
+    }
   });
-  await openAccount();
-  await rollup.getByRole("heading", { name: "Example Location 12" }).waitFor({ state: "attached" });
-  const card = page.locator("#accountKanban .account-deal-card", { hasText: deal.name });
-  const box = await card.boundingBox();
-  const board = await page.locator("#accountKanban").evaluate((node) => node.getBoundingClientRect());
-  await page.screenshot({ path: `${shots}/deals-page-twelve-locations.png` });
-  assert.ok(box && box.height > 0, `the deal card has ${box?.height}px of height`);
-  assert.ok(box.y >= board.top && box.y + box.height <= board.bottom, "the deal card sits inside the phase board");
-  assert.ok(box.y + box.height <= 900, "the deal card is on screen");
-  assert.equal(await card.isVisible(), true);
-  await rollup.getByRole("heading", { name: "Example Location 12" }).scrollIntoViewIfNeeded();
-  const locations = await rollup.boundingBox();
-  assert.ok(locations && locations.height >= 200, `Locations keeps ${locations?.height}px to scroll through`);
-});
+}
 
 test("at 1280 by 640 with three parked deals and a two-line account name, Locations stays reachable", async (t) => {
   const parkedDeals = [
@@ -452,13 +565,14 @@ test("at 1280 by 640 with three parked deals and a two-line account name, Locati
     { id: "parked-2", name: "Example Parked Central", phase: "Legal", operating_state: "parked" },
     { id: "parked-3", name: "Example Parked South", phase: "Legal", operating_state: "parked" },
   ];
-  const { page, openAccount, rollup } = await dealsPage(t, { width: 1280, height: 640 }, () => today, {
+  const { page, openAccount, locations, rollup } = await dealsPage(t, { width: 1280, height: 640 }, () => today, {
     deals: parkedDeals,
     accountName: "Example Multi-Market Dental Partners Group",
   });
   await openAccount();
   await page.getByLabel("Deal filter", { exact: true }).selectOption("parked");
   await page.locator("#accountKanban .account-deal-card").nth(2).waitFor();
+  await locations.click();
   await rollup.getByRole("button", { name: "Copy brand update" }).waitFor();
   assert.equal(await pageScrolls(page), false, "the page itself does not scroll");
   const box = await rollup.boundingBox();

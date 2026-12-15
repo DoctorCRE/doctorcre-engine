@@ -30,9 +30,10 @@
     <section class="account-grid" id="accountGrid" aria-label="National accounts" hidden></section>
 
     <section id="boardSection">
-      <div id="accountDealViews" data-layout-slot="tabs" class="page-views" role="group" aria-label="Account deal view" hidden>
-        <button type="button" data-account-view="open" aria-controls="accountKanban" aria-pressed="true">Open deals</button>
-        <button type="button" data-account-view="closed" aria-controls="closedDealsView" aria-pressed="false">Closed deals</button>
+      <div id="accountDealViews" data-layout-slot="tabs" class="page-views" role="group" aria-label="Account view" hidden>
+        <button type="button" data-account-view="open" aria-controls="accountKanban" aria-pressed="true">Open deals <small aria-hidden="true"></small></button>
+        <button type="button" data-account-view="closed" aria-controls="closedDealsView" aria-pressed="false">Closed deals <small aria-hidden="true"></small></button>
+        <button type="button" data-account-view="locations" aria-controls="accountRollup" aria-pressed="false">Locations</button>
       </div>
       <div class="deal-status" data-layout-slot="tabs">
         <span class="deployment-badge" id="deploymentBadge" data-mode="unknown" role="status" aria-live="polite">Checking environment…</span>

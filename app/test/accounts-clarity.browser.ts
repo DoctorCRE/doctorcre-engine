@@ -57,7 +57,7 @@ for (const width of [390, 1280])
         phases.map((label) => label.replace(/\d+$/, "")),
         ["Prospects", "Research", "Site Selection", "Negotiating", "Legal", "Due Diligence", "Closing"],
       );
-      assert.equal(await card.getAttribute("aria-pressed"), "true");
+      assert.equal(await card.isVisible(), false);
       assert.equal(await page.locator("h1").count(), 1, "the account is named once, in the top bar");
       assert.equal(await renderedText(page.locator("#workspaceTitle")), accountName);
       assert.equal(await renderedText(page.locator("#ownerButton")), owner);

@@ -61,13 +61,13 @@ for (const width of [390, 1280])
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     });
 
-    test(`Opening an account action shows its checklist title and due chip above the update at ${width}px ${theme}`, async (t) => {
+    test(`Opening an overdue deal shows its checklist title and due chip above the update at ${width}px ${theme}`, async (t) => {
       const page = await accountPage(t, width, theme);
-      await page.locator(".account-card").first().click();
+      const account = page.locator(".account-card").first();
+      const description = await renderedText(account.locator(".account-next-action strong"));
+      await account.click();
       await screenshot(page, "account", width, theme);
-      const action = page.locator("#stats .next-account-action");
-      const description = await renderedText(action.locator("strong"));
-      await action.click();
+      await page.locator("#accountKanban").getByRole("button", { name: "Demo Vision Center" }).click();
       await page.waitForURL("**/deals?deal=*");
       await page.locator("#detailUpdateForm").waitFor();
       await screenshot(page, "record", width, theme);
