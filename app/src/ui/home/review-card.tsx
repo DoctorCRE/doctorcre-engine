@@ -11,12 +11,12 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { CurrentCallStep, callStepConflict, seenCallStep } from "../call-suggestion-step.tsx";
-import { cardDueLabel } from "../card-due";
-import { centralToday } from "../central-time";
-import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../doc-link";
+import { cardDueLabel } from "../card-due.ts";
+import { centralToday } from "../central-time.ts";
+import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../doc-link.ts";
 import { DraftSteering } from "../draft-steering.tsx";
-import { submitOnEnter } from "../keyboard-input";
-import { SendOutcomeBadge } from "../send-outcome-badge";
+import { submitOnEnter } from "../keyboard-input.ts";
+import { SendOutcomeBadge } from "../send-outcome-badge.tsx";
 import type { DraftEdit, DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { type DropCategory, dropCategoryForKey } from "./drop-reasons.ts";
@@ -43,10 +43,10 @@ import {
   type ReviewRequest,
   type Snapshot,
   type TaskReceipt,
-} from "./inbox";
+} from "./inbox.tsx";
 import { attachmentUnavailableMessage, postScheduleAction, replySender, scheduleErrorText } from "./reply-schedule.ts";
 import { ScheduledSendStatus, SendLaterPicker } from "./reply-schedule-panel.tsx";
-import { type Operation, reviewError } from "./review";
+import { type Operation, reviewError } from "./review.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 
 async function scheduleRequest(path: string, init?: RequestInit): Promise<Response> {
@@ -456,6 +456,7 @@ export function ReviewEvidence({ review }: { review: Review }) {
 type Props<Item extends ReviewItem> = {
   item: Item;
   liveVersion?: string | undefined;
+  decisionBasis?: string | undefined;
   readOnly?: boolean;
   allowScheduleActions?: boolean;
   docLinkRequest: DocLinkRequest | undefined;
@@ -493,6 +494,7 @@ export function reviewDispositionLabel(
 export function ReviewCard<Item extends ReviewItem>({
   item,
   liveVersion,
+  decisionBasis,
   embedded = false,
   externalDropFor,
   readOnly = false,
@@ -525,6 +527,7 @@ export function ReviewCard<Item extends ReviewItem>({
   function updateDraftEdits(edit: DraftEdit | null, undo?: DraftEdit) {
     setPrevious(undo);
     if (!draftId) return;
+    if (decisionBasis && edit) drafts.decisionReplies.add(draftId);
     edits.write(draftId, edit);
     setDraftEdits(edit ?? undefined);
   }
@@ -566,7 +569,7 @@ export function ReviewCard<Item extends ReviewItem>({
       .load(anchor.current, controller.signal)
       .catch(async (error: unknown) => {
         const draft = draftReference(anchor.current);
-        if (controller.signal.aborted || !draft || reviewError(error).kind !== "conflict") throw error;
+        if (controller.signal.aborted || decisionBasis || !draft || reviewError(error).kind !== "conflict") throw error;
         const current = await client.current(anchor.current);
         if (draftReference(current)?.id !== draft.id) throw error;
         const review = await client.load(current, controller.signal);
@@ -591,7 +594,7 @@ export function ReviewCard<Item extends ReviewItem>({
       alive.current = false;
       controller.abort();
     };
-  }, [client, embedded]);
+  }, [client, decisionBasis, embedded]);
   const waiting = state.phase === "submitting" || lock.current;
   // Opening another review would replace this one while its save is unresolved.
   const holding = waiting || state.phase === "uncertain";
@@ -644,11 +647,11 @@ export function ReviewCard<Item extends ReviewItem>({
       ? draftEdits
       : null;
   useEffect(() => {
-    if (savedDraft && engineDraftId && !canEditDraft && !evidence) {
+    if (savedDraft && engineDraftId && !canEditDraft && !evidence && !decisionBasis) {
       drafts.engine.write(engineDraftId, null);
       setDraftEdits(undefined);
     }
-  }, [savedDraft, engineDraftId, canEditDraft, evidence, drafts]);
+  }, [savedDraft, engineDraftId, canEditDraft, evidence, drafts, decisionBasis]);
   const editingDraft = Boolean(item.engine_marks && canEditDraft && draftEdits && !staleEdit);
   const draft = (!item.engine_marks || editingDraft ? draftEdits : null) ?? savedDraft;
 
@@ -1546,6 +1549,7 @@ export function ReviewCard<Item extends ReviewItem>({
                       draftEdits &&
                       review.draftVersion !== undefined && (
                         <DraftSteering
+                          key={decisionBasis}
                           liveVersion={liveVersion}
                           owner={edits}
                           text={draftEdits}

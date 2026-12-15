@@ -1,3 +1,4 @@
+import type { DealDecisions, NudgeDecision } from "../../../../shared/doc-deal-decisions.ts";
 import type {
   HomeContact,
   HomeQuietFollowUp,
@@ -14,6 +15,7 @@ import type { CriticalDate } from "./deal-tiles.ts";
 import { draftReference, filingMembers, proposalIds } from "./engine-review.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
+import { isRecord } from "./record.ts";
 import { cardKey, lateDays, tileOf } from "./sections.tsx";
 
 export type MoveFilter = "all" | "email" | "tasks";
@@ -43,7 +45,8 @@ export type WarmReplyMove = QueueRow & {
   facts: { label: string; value: string }[];
   openHref: string;
 };
-export type QueueMove = HomeMove | WarmReplyMove;
+type DecisionMove = QueueRow & { kind: "decision"; work: DecisionWork };
+export type QueueMove = HomeMove | WarmReplyMove | DecisionMove;
 
 const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
 const monthDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
@@ -130,15 +133,183 @@ export function paneHeader(move: QueueMove) {
 export function outstandingDecisions(items: readonly InboxItem[]) {
   const decisions = new Set<string>();
   for (const item of items) {
-    if (!filingMembers(item)?.size) {
+    if (!filingMembers(item)) {
       decisions.add(item.item_id);
       continue;
     }
-    for (const id of proposalIds(item)) decisions.add(id);
+    const proposals = proposalIds(item);
+    for (const id of proposals) decisions.add(id);
     const draft = draftReference(item);
-    if (draft?.status === "pending") decisions.add(draft.id);
+    if (draft?.status === "pending" || (draft && !proposals.length)) decisions.add(draft.id);
   }
   return decisions.size;
+}
+
+export function moveCount(moves: readonly QueueMove[]) {
+  const items = moves.flatMap((move) => (move.kind === "item" ? [move.item] : []));
+  return moves.length - items.length + outstandingDecisions(items);
+}
+
+type Decision = DealDecisions["decisions"][number];
+type Covered = Decision["covered"][number];
+type Tiles = Readonly<Record<HomeTileName, readonly InboxItem[]>>;
+export type DecisionWork = { decision: Decision; nudges: NudgeDecision[]; record: string | null };
+
+const identity = ({ kind, id }: Pick<Covered, "kind" | "id">) => `${kind}:${id}`;
+const sameVersion = (a: Covered["version"] | null, b: Covered["version"]) => a !== null && String(a) === String(b);
+const versionOf = (row: Record<string, unknown>) =>
+  typeof row.version === "string" || typeof row.version === "number" ? row.version : null;
+
+function membersOf(item: InboxItem) {
+  const rows = "suggestions" in item && Array.isArray(item.suggestions) ? item.suggestions.filter(isRecord) : [];
+  const filings = [...(filingMembers(item)?.values() ?? [])];
+  return { rows, filings };
+}
+
+function coverageOf(item: InboxItem) {
+  const { rows, filings } = membersOf(item);
+  const versions = new Map<string, Covered["version"] | null>();
+  for (const row of rows)
+    if (typeof row.id === "string") versions.set(identity({ kind: "proposal", id: row.id }), versionOf(row));
+  for (const { id, raw } of filings) {
+    const key = identity({ kind: "proposal", id });
+    versions.set(key, versionOf(raw) ?? versions.get(key) ?? null);
+  }
+  const draft = draftReference(item);
+  if (draft) versions.set(identity({ kind: "reply", id: draft.id }), draft.version);
+  return versions;
+}
+
+function subtractCovered(item: InboxItem, exact: ReadonlyMap<string, Covered["version"]>): InboxItem[] {
+  if (item.action_id || item.partnerAsk || item.dashboard_tile === "waiting") return [item];
+  const versions = coverageOf(item);
+  const covers = (kind: "reply" | "proposal", id: string) => {
+    const key = identity({ kind, id });
+    const version = exact.get(key);
+    return version !== undefined && sameVersion(versions.get(key) ?? null, version);
+  };
+  const draft = draftReference(item);
+  const removeReply = draft?.status === "pending" && !draft.delivery && covers("reply", draft.id);
+  const { rows, filings } = membersOf(item);
+  const suggestions = rows.filter((row) => typeof row.id !== "string" || !covers("proposal", row.id));
+  const remaining = filings.filter((member) => !covers("proposal", member.id));
+  if (!removeReply && rows.length === suggestions.length && filings.length === remaining.length) return [item];
+  if (!suggestions.length && !remaining.length && (!draft || removeReply)) return [];
+  const proposal = remaining[0]?.id ?? suggestions[0]?.id;
+  const subject = remaining[0]?.subject;
+  const remainder = {
+    ...item,
+    suggestions,
+    filing_members: remaining.map(({ raw }) => raw),
+    merged_source_ids: item.merged_source_ids.filter(
+      (id) => !(removeReply && id === draft.id) && !covers("proposal", id),
+    ),
+    ...((removeReply || item.item_id.startsWith("suggestion:")) &&
+      typeof proposal === "string" && {
+        item_id: `suggestion:${proposal}`,
+        source_id: proposal,
+        proposal_id: proposal,
+      }),
+    ...(subject && (removeReply || !draft) && { title: subject }),
+    ...(removeReply && {
+      reply_draft_id: null,
+      fallback_reply_draft: null,
+      review_reference: null,
+      kind_label: "Suggestion" as const,
+    }),
+  };
+  return [remainder];
+}
+
+function catalogCoverage(tiles: Tiles) {
+  const observed = new Map<string, Covered["version"] | null>();
+  const records = new Map<string, string>();
+  for (const item of [...tiles.reminders, ...tiles.inbox, ...tiles.waiting]) {
+    for (const [key, version] of coverageOf(item)) observed.set(key, version);
+    if (item.display_deal) records.set(item.display_deal.id, item.display_deal.name);
+    if (item.deal_id && item.context_label) records.set(item.deal_id, item.context_label);
+  }
+
+  return { observed, records };
+}
+
+export function decisionQueue(tiles: Tiles, read: DealDecisions | null | undefined) {
+  const coveredWatchIds = new Set<string>();
+  const decisions = new Map<string, DecisionWork>();
+  if (!read) return { tiles, decisions: [], coveredWatchIds, stale: false };
+  const { observed, records } = catalogCoverage(tiles);
+  const mismatched = (member: Covered) => {
+    const key = identity(member);
+    return observed.has(key) && !sameVersion(observed.get(key) ?? null, member.version);
+  };
+  const replies = new Map<string, DecisionWork>();
+  const exact = new Map<string, Covered["version"]>();
+  const ordered = [...new Map(read.decisions.map((decision) => [decision.key, decision])).values()].sort(
+    (a, b) => Number(a.kind === "nudge") - Number(b.kind === "nudge"),
+  );
+  let stale = false;
+  for (const decision of ordered) {
+    if (decision.covered.some(mismatched)) {
+      stale = true;
+      continue;
+    }
+    const reply = decision.covered.find((member) => member.kind === "reply");
+    const replyKey = reply && `${reply.id}:${reply.version}`;
+    const shared = replyKey && replies.get(replyKey);
+    if (decision.kind === "nudge" && shared) shared.nudges.push(decision);
+    else {
+      const work = { decision, nudges: [], record: records.get(decision.deal_id) ?? null };
+      decisions.set(decision.key, work);
+      if (decision.kind === "inbound" && replyKey) replies.set(replyKey, work);
+    }
+    for (const member of decision.covered) {
+      if (member.kind === "watch") coveredWatchIds.add(member.id);
+      exact.set(identity(member), member.version);
+    }
+  }
+  stale = addWithdrawn(read.withdrawn, exact, mismatched) || stale;
+  return {
+    tiles: {
+      reminders: tiles.reminders,
+      inbox: tiles.inbox.flatMap((item) => subtractCovered(item, exact)),
+      waiting: tiles.waiting,
+    },
+    decisions: [...decisions.values()],
+    coveredWatchIds,
+    stale,
+  };
+}
+
+function addWithdrawn(
+  drafts: DealDecisions["withdrawn"],
+  exact: Map<string, Covered["version"]>,
+  mismatched: (member: Covered) => boolean,
+) {
+  const replies = drafts.flatMap((draft) =>
+    draft.kind === "reply" ? [{ kind: draft.kind, id: draft.id, version: draft.revision }] : [],
+  );
+  if (replies.some(mismatched)) return true;
+  for (const member of replies) exact.set(identity(member), member.version);
+  return false;
+}
+
+function decisionMove(work: DecisionWork, today: string): DecisionMove {
+  const { decision, record } = work;
+  const nudge = decision.kind === "nudge";
+  const due = nudge ? decision.due_on : null;
+  const group = itemGroup(0, due, today);
+  return {
+    kind: "decision",
+    work,
+    id: decision.key,
+    record,
+    title: decision.reason,
+    category: nudge ? "Deal · Follow-up" : "Deal · Review",
+    filter: nudge ? "tasks" : "email",
+    status: "info",
+    group,
+    due: groupDue(group, dueText(due, today, 0)),
+  };
 }
 
 function filingRows(item: InboxItem): InboxItem[] {
@@ -175,6 +346,7 @@ export function queueMoves(
   partner: string,
   preps: readonly MeetingPrepBrief[] = [],
   warmReplies: readonly HomeWarmReply[] = [],
+  decisions: readonly DecisionWork[] = [],
 ): QueueMove[] {
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
   // Snoozed and held work stays off Home until it returns; work already in motion stays in the one feed.
@@ -317,7 +489,7 @@ export function queueMoves(
   const extra = new Map<string, QueueMove>();
   for (const move of [...dateMoves, ...prepMoves, ...warmReplyMoves, ...meetingMoves, ...quietMoves])
     if (!extra.has(move.id)) extra.set(move.id, move);
-  const moves: QueueMove[] = [...items, ...extra.values()];
+  const moves: QueueMove[] = [...items, ...decisions.map((work) => decisionMove(work, today)), ...extra.values()];
   return moveGroups.flatMap((group) => {
     const queued = moves.filter((move) => move.group === group);
     const hasPrep = queued.some((move) => move.kind === "prep");

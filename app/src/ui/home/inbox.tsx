@@ -1,3 +1,4 @@
+import type { DealDecisions } from "../../../../shared/doc-deal-decisions.ts";
 import type {
   CoveredByMeeting,
   HomeContact,
@@ -287,6 +288,7 @@ export function taskCommand(action: "complete" | "reopen", item: InboxItem, rece
 export type DashboardSnapshot = Readonly<{
   grouped: true;
   engine_marks: true;
+  deal_decisions?: DealDecisions | null;
   items: InboxItem[];
   quiet_follow_ups: readonly HomeQuietFollowUp[];
   inquiry_count?: number;
