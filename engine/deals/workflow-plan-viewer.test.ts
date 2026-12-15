@@ -250,6 +250,23 @@ test("every viewer gets exactly the plan the per-row reads gave", async () => {
 	}
 });
 
+test("a full plan resolves its revision once for the header and once for step selection", async () => {
+	await viewAs(joe);
+	await db.query("begin; set local track_functions = 'all'");
+	try {
+		assert.equal((await stepsOf("workflow_plan_for_deal")).length, 19);
+		const {
+			rows: [row],
+		} = await db.query<{ calls: number }>(`
+			select calls::int from pg_stat_xact_user_functions
+			where funcid = 'next.current_knowledge_revision(uuid, date)'::regprocedure
+		`);
+		assert.equal(row?.calls, 2);
+	} finally {
+		await db.query("rollback");
+	}
+});
+
 async function viewerChecks(fn: string) {
 	await viewAs(joe);
 	await db.query("set track_functions = 'all'");
