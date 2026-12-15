@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { sql, type Transaction } from "kysely";
 import { recordEmail } from "./activity/next-record.ts";
@@ -11,6 +12,7 @@ import { readNudges, validateNudgeSource } from "./deals/nudge.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readDocMailPriorities } from "./doc-mail.ts";
+import { dispatchFollowUp } from "./follow-up-openai.ts";
 import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
 import { readHomeUpdates } from "./home-inbox-reviews-updates.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
@@ -106,6 +108,7 @@ test("a follow-up rate limit delays later ticks without pausing the prepaid proj
 	const { db, deal, owner, sweep, tick, state } = await fixture(t);
 	const mail = await quietEmail(db, deal, owner, "Example retry");
 	await sweep();
+	const usage = t.mock.method(console, "info", () => {});
 	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
 	fetch.mock.mockImplementationOnce(async () =>
 		Response.json(
@@ -118,6 +121,11 @@ test("a follow-up rate limit delays later ticks without pausing the prepaid proj
 	);
 	await tick();
 	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal(usage.mock.callCount(), 1);
+	assert.equal(
+		JSON.parse(String(usage.mock.calls[0]?.arguments[0])).outcome,
+		"rate_limited",
+	);
 	assert.deepEqual(await state(mail), { state: "queued", result: null });
 	await tick();
 	assert.equal(fetch.mock.callCount(), 1);
@@ -137,6 +145,7 @@ test("credit exhaustion preserves the warning and blocks the prepaid lane across
 	const { db, deal, owner, sweep, tick, state } = await fixture(t);
 	const first = await quietEmail(db, deal, owner, "Example quota");
 	await sweep();
+	const usage = t.mock.method(console, "info", () => {});
 	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
 	fetch.mock.mockImplementationOnce(async () =>
 		Response.json(
@@ -146,6 +155,11 @@ test("credit exhaustion preserves the warning and blocks the prepaid lane across
 	);
 	await tick();
 	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal(usage.mock.callCount(), 1);
+	assert.equal(
+		JSON.parse(String(usage.mock.calls[0]?.arguments[0])).outcome,
+		"credit_exhausted",
+	);
 	assert.deepEqual(await state(first), { state: "failed", result: null });
 	assert.equal(
 		(
@@ -650,6 +664,185 @@ const inbound = (f: Fixture, conversation: string, body: string, age = 12) =>
 		body,
 		age,
 	});
+
+test("follow-ups observe provider usage once and keep system bytes stable across source changes", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const logs = t.mock.method(console, "info", () => {});
+	const none = { none: true };
+	const completion = (usage?: unknown, content = JSON.stringify(none)) =>
+		Response.json({
+			id: "private-completion-id",
+			choices: [{ finish_reason: "stop", message: { content } }],
+			usage,
+		});
+	const known = {
+		prompt_tokens: 31,
+		prompt_tokens_details: { cached_tokens: 12 },
+		completion_tokens: 23,
+		completion_tokens_details: { reasoning_tokens: 17 },
+	};
+	const unknownCounts = {
+		prompt_tokens: null,
+		input_tokens: null,
+		cache_read_input_tokens: null,
+		cache_creation_input_tokens: null,
+		output_tokens: null,
+		reasoning_tokens: null,
+	};
+	const knownCounts = {
+		...unknownCounts,
+		prompt_tokens: 31,
+		input_tokens: 19,
+		cache_read_input_tokens: 12,
+		output_tokens: 23,
+		reasoning_tokens: 17,
+	};
+	const cases = [
+		{ response: () => completion(known), outcome: "ok", counts: knownCounts },
+		{
+			response: () =>
+				completion({
+					prompt_tokens: 0,
+					prompt_tokens_details: { cached_tokens: 0 },
+					completion_tokens: 0,
+					completion_tokens_details: { reasoning_tokens: 0 },
+				}),
+			outcome: "ok",
+			counts: {
+				...unknownCounts,
+				prompt_tokens: 0,
+				input_tokens: 0,
+				cache_read_input_tokens: 0,
+				output_tokens: 0,
+				reasoning_tokens: 0,
+			},
+		},
+		{ response: () => completion(), outcome: "ok", counts: unknownCounts },
+		{ response: () => completion(null), outcome: "ok", counts: unknownCounts },
+		{
+			response: () =>
+				completion({ prompt_tokens: 15, completion_tokens: "private-token" }),
+			outcome: "ok",
+			counts: { ...unknownCounts, prompt_tokens: 15 },
+		},
+		{
+			response: () => completion(known, "{private-malformed-content"),
+			outcome: "invalid_response",
+			counts: knownCounts,
+		},
+		{
+			response: () => new Response("{private-malformed-response"),
+			outcome: "invalid_response",
+			counts: unknownCounts,
+		},
+		{
+			response: () =>
+				Response.json(
+					{ error: { message: "private-http-error" } },
+					{ status: 500 },
+				),
+			outcome: "http_error",
+			counts: unknownCounts,
+		},
+		{
+			response: () => {
+				throw Error("private-fetch-error");
+			},
+			outcome: "request_failed",
+			counts: unknownCounts,
+		},
+	];
+	const expected = [];
+	const ids = new Set<string>();
+	const sources = [];
+	for (const [index, entry] of cases.entries()) {
+		const deal = index === 0 ? f.deal : await quietDeal(f.db, f.owner);
+		const body = `Private body ${index}`;
+		const subject = index === 1 ? "Budget" : `Private subject ${index}`;
+		if (index === 1)
+			await f.db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				delete from next_step using stamp where deal_id = $1`,
+				[deal],
+			);
+		const activity =
+			index === 1
+				? await sent("Sent usage", body, { age: 16, deal })
+				: await quietEmail(f.db, deal, f.owner, `Inbound usage ${index}`, {
+						body,
+						subject,
+					});
+		await f.sweep();
+		const failedRequest = entry.outcome === "request_failed";
+		const model = failedRequest ? "private@example.test" : "gpt-example";
+		const fetch = t.mock.method(
+			globalThis,
+			"fetch",
+			async (_input: RequestInfo | URL, _init?: RequestInit) =>
+				entry.response(),
+		);
+		const tick = () =>
+			dispatchFollowUp({
+				...followUpBindings(f.connectionString),
+				FOLLOW_UP_OPENAI_MODEL: model,
+			});
+		await tick();
+		await tick();
+		fetch.mock.restore();
+		assert.equal(fetch.mock.callCount(), 1);
+		assert.equal(
+			(await f.state(activity))?.state,
+			entry.outcome === "ok" ? "answered" : "failed",
+		);
+		const { messages } = JSON.parse(
+			String(fetch.mock.calls[0]?.arguments[1]?.body),
+		);
+		assert.deepEqual(
+			messages.map((message: { role: string }) => message.role),
+			["system", "user"],
+		);
+		assert.equal(
+			createHash("sha256").update(messages[0].content).digest("hex"),
+			"e9271d5a508ea94db8d1dd20de41abd9abe4ea56a3d9888129153cfff8aa6da5",
+		);
+		const source = JSON.parse(messages[1].content);
+		assert.equal(source.subject, subject);
+		assert.equal(source.body, body);
+		assert.equal(source.direction, index === 1 ? "sent" : "inbound");
+		assert.equal(source.open_steps.length, index === 1 ? 0 : 1);
+		sources.push(source);
+		expected.push({
+			event: "doc_usage",
+			job: "follow_up_draft",
+			provider: "openai",
+			model: failedRequest ? null : model,
+			mode: "api",
+			outcome: entry.outcome,
+			...entry.counts,
+		});
+		ids.add(deal);
+		ids.add(activity);
+	}
+	assert.notEqual(sources[0].sent_on, sources[1].sent_on);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+	assert.equal((await f.db.query("select from proposal")).rowCount, 0);
+	const seen = new Set<string>();
+	const observed = logs.mock.calls.map(({ arguments: [line] }) => {
+		const { correlation_id, elapsed_ms, ...row } = JSON.parse(String(line));
+		assert.match(
+			correlation_id,
+			/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+		);
+		assert.ok(!seen.has(correlation_id));
+		seen.add(correlation_id);
+		assert.ok(Number.isInteger(elapsed_ms) && elapsed_ms >= 0);
+		assert.doesNotMatch(String(line), /private|example\.test|fixture-openai/i);
+		for (const id of ids) assert.ok(!String(line).includes(id));
+		return row;
+	});
+	assert.deepEqual(observed, expected);
+});
 
 async function followUps(f: Fixture, sources: Record<string, string>) {
 	const moves: Record<string, unknown> = {};

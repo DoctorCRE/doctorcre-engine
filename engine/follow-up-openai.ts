@@ -43,6 +43,21 @@ const completion = z.object({
 		}),
 	]),
 });
+const count = z.int().nonnegative().nullable().catch(null);
+const responseUsage = z.object({
+	usage: z.object({
+		prompt_tokens: count,
+		prompt_tokens_details: z
+			.object({ cached_tokens: count })
+			.nullable()
+			.catch(null),
+		completion_tokens: count,
+		completion_tokens_details: z
+			.object({ reasoning_tokens: count })
+			.nullable()
+			.catch(null),
+	}),
+});
 const exhausted = new Set<unknown>([
 	"insufficient_quota",
 	"billing_hard_limit_reached",
@@ -73,6 +88,9 @@ async function requestDraft(
 	);
 	if (!(timeout > 0)) return { kind: "failed" };
 	const { subject, body, direction, sent_on, open_steps } = claim.input;
+	const started = performance.now();
+	let data: unknown;
+	let outcome = "request_failed";
 	try {
 		const response = await fetch("https://api.openai.com/v1/chat/completions", {
 			method: "POST",
@@ -102,26 +120,63 @@ async function requestDraft(
 				],
 			}),
 		});
-		const data: unknown = await response.json().catch(() => null);
+		data = await response.json().catch(() => null);
 		if (!response.ok) {
 			const failure = errorBody.safeParse(data).data?.error;
 			if (
 				response.status >= 400 &&
 				failure &&
 				(exhausted.has(failure.code) || exhausted.has(failure.type))
-			)
+			) {
+				outcome = "credit_exhausted";
 				return { kind: "credits_exhausted" };
-			if (response.status === 429)
+			}
+			if (response.status === 429) {
+				outcome = "rate_limited";
 				return {
 					kind: "rate_limit",
 					retryAt: retryAt(response.headers),
 				};
+			}
+			outcome = "http_error";
 			return { kind: "failed" };
 		}
+		outcome = "invalid_response";
 		const output = completion.safeParse(data).data?.choices[0].message.content;
-		if (output) return { kind: "answered", reply: JSON.parse(output) };
+		if (output) {
+			const reply: unknown = JSON.parse(output);
+			outcome = "ok";
+			return { kind: "answered", reply };
+		}
 	} catch {
 		return { kind: "failed" };
+	} finally {
+		const usage = responseUsage.safeParse(data).data?.usage;
+		const promptTokens = usage?.prompt_tokens ?? null;
+		const cached = usage?.prompt_tokens_details?.cached_tokens ?? null;
+		console.info(
+			JSON.stringify({
+				event: "doc_usage",
+				mode: "api",
+				correlation_id: crypto.randomUUID(),
+				job: "follow_up_draft",
+				provider: "openai",
+				model: /^(?:gpt-|o[1-9])[a-z0-9.-]{1,80}$/.test(model) ? model : null,
+				outcome,
+				elapsed_ms: Math.round(performance.now() - started),
+				prompt_tokens: promptTokens,
+				input_tokens:
+					promptTokens !== null && cached !== null && cached <= promptTokens
+						? promptTokens - cached
+						: null,
+				cache_read_input_tokens: cached,
+				cache_creation_input_tokens: null,
+				output_tokens: usage?.completion_tokens ?? null,
+				// Reasoning is already included in completion_tokens.
+				reasoning_tokens:
+					usage?.completion_tokens_details?.reasoning_tokens ?? null,
+			}),
+		);
 	}
 	return { kind: "failed" };
 }
