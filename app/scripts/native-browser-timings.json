@@ -157,7 +157,7 @@
     "test/home-recorder-browser.test.mjs": 31518,
     "test/home-reminders-title.browser.ts": 10772,
     "test/home-sections-browser.test.mjs": 201197,
-    "test/home-weekly-review.browser.ts": 29511,
+    "test/home-weekly-review.browser.ts": 30628,
     "test/ideal-client-profile.browser.ts": 19079,
     "test/inbox-freshness-feedback-browser.test.mjs": 45847,
     "test/inbox-single-workspace-browser.test.mjs": 41405,

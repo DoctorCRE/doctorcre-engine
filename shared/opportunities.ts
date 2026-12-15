@@ -259,6 +259,8 @@ export const opportunityProfileSchema = z.object({
 					on: z.iso.date(),
 					label: z.string(),
 					activity_revision: z.string(),
+					detail: z.string().nullable().default(null),
+					href: recordHref.optional(),
 				}),
 				z.object({
 					id: z.uuid(),

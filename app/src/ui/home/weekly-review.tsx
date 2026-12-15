@@ -7,9 +7,11 @@ const defaultClient = createOpportunityClient();
 export function WeeklyReview({
   client = defaultClient,
   selectFollowUp,
+  rememberSelection,
 }: {
   client?: typeof defaultClient;
   selectFollowUp: (stepId: string) => void;
+  rememberSelection?: () => void;
 }) {
   const read = useCallback((signal: AbortSignal) => client.week(signal), [client]);
   const { state, refresh } = useLeadRead(read);
@@ -48,7 +50,14 @@ export function WeeklyReview({
         <ul className="home-weekly-list">
           {practices.map((practice) => (
             <li key={practice.id}>
-              <a href={practice.href}>{practice.name}</a>
+              <a
+                href={practice.href}
+                onClick={(event) => {
+                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) rememberSelection?.();
+                }}
+              >
+                {practice.name}
+              </a>
               <span>
                 {timingLabel[practice.timing.band]} · {contactLabel[practice.contact]}
               </span>

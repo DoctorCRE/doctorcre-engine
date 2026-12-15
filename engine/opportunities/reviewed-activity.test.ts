@@ -386,10 +386,17 @@ test("corrected timing loses trial credit without losing the delivered arm", asy
 	const db = await opportunityDatabase(t);
 	await seedOpportunityOutcomes(db);
 	const send = "00000000-0000-4000-8000-000000000072";
+	const checkIn = "00000000-0000-4000-8000-000000000230";
+	const lateCall = "00000000-0000-4000-8000-000000000231";
 	await db.db.query(`
 		set engine.user_id = '${f.avery}';
 		delete from lead_opportunity_review where activity_id = '${send}';
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${checkIn}', 'call', '2026-05-02T15:00Z', true, 'Routine check-in.');
+		insert into activity_about (activity_id, party_id) values ('${checkIn}', '${f.harbor}');
 		set session_replication_role = replica;
+		update change set changed_at = '2026-05-02T15:00Z' where table_name = 'activity'
+			and action = 'insert' and record->>'id' in ('${f.call}', '${checkIn}');
 		update activity set happened_at = '2026-05-01T15:00Z' where id = '${f.call}';
 		set session_replication_role = origin;
 	`);
@@ -417,6 +424,15 @@ test("corrected timing loses trial credit without losing the delivered arm", asy
 		timing: "confirmed",
 	});
 	await db.db.query(
+		"update activity set summary = 'Our lease ends next fall.' where id = $1",
+		[f.call],
+	);
+	assert.equal(origin(await report())?.timing, "confirmed");
+	// Each audit update stores only the fields it changed.
+	await db.db.query("update activity set reached = false where id = $1", [
+		checkIn,
+	]);
+	await db.db.query(
 		"update activity set summary = 'Correction. No plans.' where id = $1",
 		[f.call],
 	);
@@ -427,4 +443,86 @@ test("corrected timing loses trial credit without losing the delivered arm", asy
 		timing: "unknown",
 	});
 	assert.deepEqual(after.trial, before.trial);
+	await db.db.query(
+		"update activity set reached = true, summary = 'Our lease ends next fall.' where id = $1",
+		[checkIn],
+	);
+	assert.equal(origin(await report())?.timing, "unknown");
+	await db.db.query(`
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${lateCall}', 'call', '2026-05-03T15:00Z', true, 'Our lease ends next fall.');
+		insert into activity_about (activity_id, party_id) values ('${lateCall}', '${f.harbor}');
+	`);
+	const final = await report();
+	assert.partialDeepStrictEqual(origin(final), {
+		id: send,
+		offer: "Startup budget",
+		timing: "unknown",
+	});
+	assert.deepEqual(final.trial, before.trial);
+});
+
+test("a shared secondary address hold blocks pending trial and qualification saves", async (t) => {
+	const db = await opportunityDatabase(t);
+	await seedOpportunityOutcomes(db);
+	const send = "00000000-0000-4000-8000-000000000072";
+	const qualify = await qualification(db.connectionString, f.call);
+	const trial = {
+		kind: "trial",
+		activity_id: send,
+		evidence_on: "2026-05-22",
+		arm: "Consultation",
+		timing: "unknown",
+	} as const;
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		delete from lead_opportunity_review where activity_id = '${send}';
+	`);
+	assert.ok((await sources(db.connectionString)).some(({ id }) => id === send));
+	await db.db.query(`
+		insert into party_email (party_id, address, label, is_primary) values
+			('${f.harbor}', 'shared@example.test', 'work', false),
+			('${f.bayou}', 'shared@example.test', 'work', false);
+	`);
+	const before = await db.db.query(
+		"select * from lead_opportunity_review order by activity_id",
+	);
+	for (const review of [trial, qualify])
+		await assert.rejects(submit(db.connectionString, review), SaveRefusal);
+	assert.deepEqual(
+		(
+			await db.db.query(
+				"select * from lead_opportunity_review order by activity_id",
+			)
+		).rows,
+		before.rows,
+	);
+});
+
+test("same-day qualification choices show the permitted context and exact source", async (t) => {
+	const db = await opportunityDatabase(t);
+	const other = "00000000-0000-4000-8000-000000000232";
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${other}', 'call', '2026-11-20T17:00Z', true, 'A routine check-in with no real estate plans.');
+		insert into activity_about (activity_id, party_id) values ('${other}', '${f.harbor}');
+	`);
+	const choices = (await sources(db.connectionString)).filter(
+		({ kind }) => kind === "qualification",
+	);
+	assert.equal(choices.length, 2);
+	for (const [id, detail] of [
+		[f.call, "Talk again in March. Our lease ends next fall."],
+		[other, "A routine check-in with no real estate plans."],
+	]) {
+		assert.partialDeepStrictEqual(
+			choices.find((source) => source.id === id),
+			{
+				on: "2026-11-20",
+				detail,
+				href: `/leads/${f.harbor}?activity=${id}`,
+			},
+		);
+	}
 });

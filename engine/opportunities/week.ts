@@ -6,7 +6,7 @@ import type {
 	OpportunityReminder,
 	OpportunityWeek,
 } from "../../shared/opportunities.ts";
-import { contactHolds, heldParties } from "../contact-holds.ts";
+import { heldParties, practiceContactHeld } from "../contact-holds.ts";
 import { failureKind } from "../failure.ts";
 import { datedPartnerSteps, visibleLeadReminder } from "../home-steps.ts";
 import { leaseDates } from "../lead-management/classify.ts";
@@ -42,10 +42,6 @@ type PracticeRow = Omit<
 
 const date = (expression: string) =>
 	sql`(${sql.ref(expression)} at time zone 'America/Chicago')::date::text`;
-
-export const practiceContactHeld = (party: RawBuilder<unknown>) =>
-	sql<boolean>`exists (select from (${contactHolds}) h where h.party_id = ${party}
-		or h.address in (select address from party_email where party_id = ${party}))`;
 
 export const reachablePracticeEmail = (
 	party: RawBuilder<unknown>,
@@ -95,11 +91,10 @@ const updatedConversationAt = sql`greatest(a.happened_at, (
 const practiceEvidenceRows = (
 	at: RawBuilder<unknown>,
 	today: RawBuilder<unknown>,
-	conversationObservedAt = updatedConversationAt,
 ) => sql`
 	(
 		select a.id::text, 'conversation' as kind, left(a.summary, 500) as text,
-			${date("a.happened_at")} as "on", ${conversationObservedAt} as observed_at,
+			${date("a.happened_at")} as "on", ${updatedConversationAt} as observed_at,
 			'Filed conversation' as label, record.href || case when record.href like '/leads/%' then '?activity=' || a.id else '' end as href, null::jsonb as "window"
 		from activity_about aa join activity a on a.id = aa.activity_id
 		where aa.party_id in (p.id, company.id) and (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
@@ -120,10 +115,9 @@ const practiceEvidenceRows = (
 		(${registrySignals(sql`source_candidate.promoted_party_id = p.id`, today)})
 		union all
 		select r.fingerprint, 'practice_change', r.title,
-			(coalesce(r.stage_changed_at, r.detected_at) at time zone 'America/Chicago')::date::text,
-			coalesce(r.stage_changed_at, r.detected_at), r.source_name, r.source_url, null
+			${date("r.observed_at")}, r.observed_at, r.source_name, r.source_url, null
 		from (${practiceRadar(sql.ref("p.id"))}) r
-		where r.detected_at <= ${at}::timestamptz
+		where r.detected_at <= ${at}::timestamptz and r.observed_at <= ${at}::timestamptz
 		union all
 		select en.id::text, 'response', 'Reply recorded', ${date("en.stopped_at")},
 			en.stopped_at, 'Outreach record', '/leads/' || p.id, null
@@ -256,14 +250,20 @@ async function practices(
 	return rows.map(({ evidence, ...row }) => {
 		const facts = evidence.map(datedEvidence);
 		const timing = evidenceTiming(facts, today);
-		const changes = facts.filter(
-			(fact) =>
-				fact.on >= shiftDay(week ?? centralDay(at), -7) &&
-				fact.on <= today &&
+		const since = shiftDay(week ?? today, -7);
+		const changes = facts
+			.filter(({ kind }) =>
 				["response", "practice_change", "registry", "conversation"].includes(
-					fact.kind,
+					kind,
 				),
-		);
+			)
+			.map((fact) =>
+				fact.kind === "conversation"
+					? { ...fact, on: centralDay(fact.observed_at) }
+					: fact,
+			)
+			.filter(({ on }) => on >= since && on <= today)
+			.sort((a, b) => b.on.localeCompare(a.on) || a.id.localeCompare(b.id));
 		const research = [
 			...(timing.band === "unknown" ? ["Decision window"] : []),
 			...(timing.band === "possible" ? ["Confirm decision timing"] : []),
@@ -317,29 +317,51 @@ export async function supportedTrialTiming(
 		id: string;
 		on: string;
 		timing: OpportunityPractice["timing"]["band"];
-		evidence: TimingEvidence[];
+		current: TimingEvidence;
+		at_delivery: TimingEvidence;
 	}>`
-		select s.id, r.evidence_on::text as "on", r.timing, evidence.items as evidence
+		select s.id, r.evidence_on::text as "on", r.timing, to_jsonb(e) as current,
+			case when e.kind = 'conversation' then to_jsonb(e) || jsonb_build_object(
+				'text', left(original.summary, 500), 'on', ${date("original.happened_at")})
+				else to_jsonb(e) end as at_delivery
 		from lead_opportunity_review r
 		join lead_outreach_send s on s.id = r.delivered_send_id
 		join party p on p.id = r.party_id
 		left join party_role lead on lead.party_id = p.id and lead.role = 'lead'
 		left join lateral (${activePracticeCompany(sql.ref("p.id"), sql.ref("r.evidence_on"))}) company on true
 		cross join lateral (select '/leads/' || p.id as href) record
-		cross join lateral (
-			select coalesce(jsonb_agg(to_jsonb(e)), '[]') as items
-			from ${practiceEvidenceRows(sql.ref("s.sent_at"), sql.ref("r.evidence_on"), sql.ref("a.happened_at"))}
-			where e.observed_at <= s.sent_at
-		) evidence
+		cross join lateral ${practiceEvidenceRows(sql.ref("s.sent_at"), sql.ref("r.evidence_on"))}
+		left join activity a on a.id = (case when e.kind = 'conversation' then e.id end)::uuid
+		left join lateral (
+			-- Audit updates are deltas. Each field's first old value after the send restores that field.
+			select jsonb_object_agg(field, value) as fields from (
+				select distinct on (field) field, value
+				from change c cross join lateral jsonb_each(c.old_value) as delta(field, value)
+				where c.table_name = 'activity' and c.record = jsonb_build_object('id', a.id)
+					and c.changed_at > s.sent_at and c.action = 'update'
+					and field in ('summary', 'reached', 'happened_at')
+				order by field, c.changed_at, c.id
+			) previous
+		) edit on a.id is not null
+		left join lateral jsonb_to_record(
+			jsonb_build_object('summary', a.summary, 'reached', a.reached, 'happened_at', a.happened_at)
+			|| coalesce(edit.fields, '{}'::jsonb)
+		) as original(summary text, reached boolean, happened_at timestamptz) on a.id is not null
 		where s.id = any(${sendIds}::uuid[])
+			and case when e.kind = 'conversation' then
+				original.happened_at <= s.sent_at and original.summary is not null
+				and (a.kind = 'meeting' or original.reached)
+				and not exists (select from change c where c.table_name = 'activity'
+					and c.record = jsonb_build_object('id', a.id) and c.action = 'insert' and c.changed_at > s.sent_at)
+				else e.observed_at <= s.sent_at end
 	`.execute(tx);
-	// Revalidate the classification against the current contents of evidence dated at the touch.
+	const band = (fact: TimingEvidence, on: string) =>
+		evidenceTiming([datedEvidence(fact)], on).band;
 	return new Set(
 		rows
-			.filter(({ on, timing, evidence }) =>
-				evidence.some(
-					(fact) => evidenceTiming([datedEvidence(fact)], on).band === timing,
-				),
+			.filter(
+				({ on, timing, current, at_delivery }) =>
+					band(current, on) === timing && band(at_delivery, on) === timing,
 			)
 			.map(({ id }) => id),
 	);
@@ -362,7 +384,7 @@ export async function readOpportunityReminders(
 		select step_id, party_id, name, due_on, early, research_only from (
 			select s.id as step_id, s.party_id, p.name, s.due_on::text, s.owner_party_id,
 				case when s.due_on > ${centralDay(at)}::date then ${earlyLeadChange(now)} end as early,
-				p.id in (select party_id from (${heldParties}) holds) as research_only
+				${practiceContactHeld(sql.ref("p.id"))} as research_only
 			${datedPartnerSteps(now)}
 				and ${visibleLeadReminder(now)}
 		) reminders

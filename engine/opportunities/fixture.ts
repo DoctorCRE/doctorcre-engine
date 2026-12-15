@@ -95,6 +95,8 @@ export async function opportunityDatabase(t: TestContext) {
 		set local engine.user_id = '${f.blake}';
 		update proposal set status = 'accepted' where id = '${f.held}';
 		set local session_replication_role = replica;
+		update change set changed_at = '2026-11-20T15:00Z'
+			where table_name = 'activity' and action = 'insert' and record = jsonb_build_object('id', '${f.call}'::uuid);
 		update party_role set changed_at = '2026-11-20T15:05Z' where party_id = '${f.harbor}' and role = 'lead';
 		update proposal set decided_at = case when id = '${f.proposal}' then '2026-11-20T15:10Z'::timestamptz else '2026-12-05T15:10Z' end
 			where id in ('${f.proposal}', '${f.held}');
@@ -115,7 +117,7 @@ export async function opportunityDatabase(t: TestContext) {
 			('${f.radar}', repeat('a',64), repeat('e',64), 'fixture-radar', '${id(83)}', '${id(83)}', 'announcement',
 				'santa-rosa', '${id(81)}', 'Santa Rosa', 'medical', 'announced', 1, 'official', 80,
 				'Harbor Light Pediatric Dentistry adds a location', 'A second location was added.', 'Navarre',
-				'https://public.example.test/announcement', 'Practice announcement', '2026-12-09T15:00Z', '2026-12-11T15:00Z'),
+				'https://public.example.test/announcement', 'Practice announcement', '2026-12-09T15:00Z', '2026-12-09T15:00Z'),
 			('${id(42)}', repeat('b',64), repeat('c',64), 'fixture-radar', '${id(83)}', '${id(83)}', 'permit',
 				'santa-rosa', '${id(81)}', 'Santa Rosa', 'medical', 'permitted', 1, 'official', 80,
 				'Navarre medical office permit', 'Permit does not identify its tenant.', 'Navarre',
@@ -214,6 +216,9 @@ export async function seedOpportunityOutcomes(
 			('${id(112)}', 'qualification', '${f.pine}', '${f.avery}', '2026-06-06', 'Space requirement reviewed'),
 			('${id(113)}', 'qualification', '${f.seaside}', '${f.avery}', '2026-06-07', 'Space requirement reviewed'),
 			('${id(114)}', 'qualification', '${f.coastal}', '${f.avery}', '2026-06-08', 'Space requirement reviewed');
+		set local session_replication_role = replica;
+		update change set changed_at = '2026-05-01T16:00Z' where table_name = 'activity' and action = 'insert'
+			and record = jsonb_build_object('id', '${id(110)}'::uuid);
 		commit;
 	`);
 }

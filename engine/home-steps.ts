@@ -1,7 +1,7 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import type { StepPurpose } from "../shared/deals.ts";
 import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
-import { heldParties } from "./contact-holds.ts";
+import { practiceContactHeld } from "./contact-holds.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import type { DB, Json } from "./next-database.d.ts";
@@ -425,7 +425,7 @@ export function opportunityStepFields(
 ) {
 	return sql`${stepTargetFields(db, homeDayAt(now))},
 		case when ${confirmedLeadStep} then jsonb_build_object(
-			'research_only', s.party_id in (select party_id from (${heldParties}) h),
+			'research_only', ${practiceContactHeld(sql.ref("s.party_id"))},
 			'early', case when s.due_on > ${homeDayAt(now)} then ${earlyLeadChange(now)} end
 		) end as lead_reminder`;
 }

@@ -318,14 +318,16 @@ export function LeadActions({
 function TimelineEntry({
   entry,
   profile,
+  selected,
 }: {
   entry: LeadProfile["timeline"][number];
+  selected: boolean;
   profile: Pick<LeadProfile, "address" | "party_id" | "name">;
 }) {
   const when = recentDay(entry.happened_at);
   const properties = profile.address ? [{ name: null, address: profile.address }] : [];
   const evidence = (original: string | null) => (
-    <details>
+    <details open={selected || undefined}>
       <summary>Details</summary>
       <time dateTime={entry.happened_at}>{leadTime(entry.happened_at)}</time>
       {original && <p>{original}</p>}
@@ -390,7 +392,7 @@ function TimelineEntry({
 
 function SourcingProvenance({ profile }: { profile: Awaited<ReturnType<LeadClient["profile"]>> }) {
   return (
-    <section className="lead-management-card">
+    <section className="lead-management-card lead-sourcing-provenance">
       <h3>Sourcing provenance</h3>
       <p>{profile.provenance.source ?? "Unknown source"}</p>
       {profile.provenance.first_seen_at && <p>First seen {leadTime(profile.provenance.first_seen_at)} CT</p>}
@@ -433,6 +435,8 @@ function ProfileView({
     .filter(Boolean)
     .join(" · ");
   const timeline = [...profile.timeline].sort((a, b) => b.happened_at.localeCompare(a.happened_at));
+  const sourceActivity = new URLSearchParams(window.location.search).get("activity");
+  const focusSource = useCallback((entry: HTMLLIElement | null) => entry?.focus(), []);
   return (
     <>
       <header className="lead-management-form">
@@ -544,11 +548,18 @@ function ProfileView({
         <h3>Touch history</h3>
         {timeline.length ? (
           <ol className="lead-management-list">
-            {timeline.map((entry) => (
-              <li key={`${entry.kind}:${entry.id}`}>
-                <TimelineEntry entry={entry} profile={profile} />
-              </li>
-            ))}
+            {timeline.map((entry) => {
+              const selected = entry.kind === "activity" && entry.id === sourceActivity;
+              return (
+                <li
+                  key={`${entry.kind}:${entry.id}`}
+                  ref={selected ? focusSource : undefined}
+                  tabIndex={selected ? -1 : undefined}
+                >
+                  <TimelineEntry entry={entry} profile={profile} selected={selected} />
+                </li>
+              );
+            })}
           </ol>
         ) : (
           <p>No touches recorded yet.</p>

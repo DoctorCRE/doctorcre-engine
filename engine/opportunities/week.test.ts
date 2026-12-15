@@ -299,3 +299,42 @@ test("private mail cannot reorder the shared introduction offers", async (t) => 
 	);
 	assert.deepEqual(await order(), [f.bank, f.pine]);
 });
+
+test("a corrected conversation retains its source date and ranks by the newly observed change", async (t) => {
+	const db = await opportunityDatabase(t);
+	const call = "00000000-0000-4000-8000-000000000233";
+	const correction = "2026-12-16T02:10:00Z";
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${call}', 'call', '2026-11-22T15:00Z', true, 'Our lease ends next fall.');
+		insert into activity_about (activity_id, party_id) values ('${call}', '${f.coastal}');
+		update activity set summary = 'Our lease ends next fall. Correction to the renewal discussion.' where id = '${f.call}';
+		set session_replication_role = replica;
+		update change set changed_at = '${correction}' where table_name = 'activity' and action = 'update'
+			and record = jsonb_build_object('id', '${f.call}'::uuid);
+		set session_replication_role = origin;
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const result = await readOpportunityWeek(tx, f.avery, f.week, correction);
+		const rows = result.practices.filter(
+			({ id }) => id === f.harbor || id === f.coastal,
+		);
+		assert.deepEqual(
+			rows.map(({ id }) => id),
+			[f.harbor, f.coastal],
+		);
+		const source = {
+			id: f.call,
+			href: `/leads/${f.harbor}?activity=${f.call}`,
+		};
+		assert.partialDeepStrictEqual(rows[0]?.changes[0], {
+			...source,
+			on: "2026-12-15",
+		});
+		assert.partialDeepStrictEqual(
+			rows[0]?.timing.evidence.find(({ id }) => id === f.call),
+			{ ...source, on: "2026-11-20" },
+		);
+	});
+});

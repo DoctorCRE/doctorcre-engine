@@ -74,6 +74,18 @@ for (const [text, band] of [
 	["Tentative: our lease ends next fall.", "unknown"],
 	["Our lease ends next fall, pending confirmation.", "unknown"],
 	["We doubt the lease ends next fall.", "unknown"],
+	["They denied the lease ends next fall.", "unknown"],
+	["No evidence the lease ends next fall.", "unknown"],
+	["Unlikely the lease ends next fall.", "unknown"],
+	["Rumor that their lease ends next fall.", "unknown"],
+	["Our lease ends next fall, but that is unlikely.", "unknown"],
+	["Our lease ends next fall, according to speculation.", "unknown"],
+	["The current lease ends on May 15?", "unknown"],
+	["Owner confirmed the lease expires 2028-02-26.", "confirmed"],
+	[
+		"Dr. Example stated that the current lease expires 2028-05-01.",
+		"confirmed",
+	],
 	["Our lease ends next fall. Unconfirmed rent.", "confirmed"],
 ] as const) {
 	test(`classifies timing in its own sentence: ${text}`, () => {

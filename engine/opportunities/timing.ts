@@ -37,7 +37,7 @@ export type TimingEvidence = OpportunityEvidence & {
 
 function statedWindow(text: string, on: string) {
 	const iso =
-		/\b(?:lease (?:ends|expires)|decision (?:is )?(?:due|on))\s+(?:on )?(\d{4}-\d{2}-\d{2})\b/i.exec(
+		/^(?:lease\s+(?:ends|expires)|decision\s+(?:is\s+)?(?:due|on))\s+(?:on\s+)?(\d{4}-\d{2}-\d{2})[.!;]?\s*$/i.exec(
 			text,
 		)?.[1];
 	if (
@@ -46,9 +46,10 @@ function statedWindow(text: string, on: string) {
 		new Date(iso).toISOString().startsWith(iso)
 	)
 		return { from: iso, through: iso, label: iso };
-	const season = /\blease (?:ends|expires) next (spring|summer|fall|winter)\b/i
-		.exec(text)?.[1]
-		?.toLowerCase();
+	const season =
+		/^lease\s+(?:ends|expires)\s+next (spring|summer|fall|winter)[.!;]?\s*$/i
+			.exec(text)?.[1]
+			?.toLowerCase();
 	if (!season) return;
 	const year = Number(on.slice(0, 4)) + 1;
 	const limits = {
@@ -121,7 +122,8 @@ export function rankPractices<T extends Rank>(practices: T[], today: string) {
 // A promoted, explicitly identified public source can be joined to its original Radar item.
 export const practiceRadar = (party: RawBuilder<unknown>) => sql`
 	select distinct on (r.fingerprint) r.id, r.fingerprint, r.title, r.summary,
-		r.source_url, r.source_name, r.detected_at, r.stage_changed_at, r.location_text
+		r.source_url, r.source_name, r.detected_at, r.location_text,
+		greatest(r.detected_at, coalesce(r.stage_changed_at, r.detected_at), r.updated_at) as observed_at
 	from candidate c
 	join candidate_signal signal on signal.candidate_id = c.id
 	join territory_radar_item r on r.id::text = signal.payload->>'radar_item_id' and r.source_url = signal.source_url
@@ -135,19 +137,17 @@ export const practiceRadar = (party: RawBuilder<unknown>) => sql`
 	order by r.fingerprint, r.detected_at, r.id
 `;
 
+const directStatement =
+	/^\s*(?:(?:(?:the\s+)?(?:practice|owner|doctor|dr\.?\s+\w+|office|manager|partner|they|he|she|we)\s+(?:confirmed|stated|said|noted|reported|shared|told\s+us)\s+(?:that\s+)?|(?:confirmed|stated|noted)\s*[:,-]\s*))?(?:(?:our|their|its|the|practice['’]?s)\s+)?(?:current\s+)?((?:lease\s+(?:ends|expires)|decision\s+(?:is\s+)?(?:due|on))\b.*)/i;
 export function practiceEvidence(item: TimingEvidence): TimingEvidence {
 	if (item.kind !== "conversation") return item;
-	const window = item.text
-		.match(/[^.!?;]+[.!?;]?/g)
-		?.filter(
-			(sentence) =>
-				!/\?|\b(?:whether|verify|estimated?|tentativ(?:e|ely)|unconfirmed|pending confirmation|doubts?|possibly|probably|maybe|might|may|think|believe|unsure|uncertain|not|if|guess|assume)\b/i.test(
-					sentence,
-				),
-		)
-		.map((sentence) => statedWindow(sentence, item.on))
-		.find(Boolean);
-	return { ...item, window };
+	for (const clause of item.text.split(/\n|(?<=[!?;])|(?<!\bDr\.)(?<=\.)/i)) {
+		const statement = directStatement.exec(clause)?.[1];
+		if (!statement) continue;
+		const window = statedWindow(statement, item.on);
+		if (window) return { ...item, window };
+	}
+	return { ...item, window: undefined };
 }
 
 export function earlyOpportunity(reported: {
@@ -186,8 +186,8 @@ export const earlyLeadChange = (at: RawBuilder<unknown>) => sql<{
 	and s.what ~* '\\m(space|lease|locations?|expansion|relocation|renewal)\\M' then (
 		select jsonb_build_object(
 			'label', coalesce(nullif(btrim(r.location_text), '') || ' location added', r.title),
-			'href', r.source_url, 'observed_at', r.detected_at)
+			'href', r.source_url, 'observed_at', r.observed_at)
 		from (${practiceRadar(sql.ref("s.party_id"))}) r
-		where r.detected_at > ${leadConfirmedAt} and r.detected_at <= ${at}
-		order by r.detected_at desc, r.id limit 1
+		where r.detected_at <= ${at} and r.observed_at <= ${at} and r.observed_at > ${leadConfirmedAt}
+		order by r.observed_at desc, r.id limit 1
 	) end`;

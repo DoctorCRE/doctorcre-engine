@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { etag } from "hono/etag";
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { PARTNERS } from "../clients/read.ts";
 import { checkInWording } from "../home-steps.ts";
@@ -61,15 +61,18 @@ export function prospectQuery(
 		includeDropped = false,
 		stepId = null,
 		stages = prospectStages,
+		additionalActive,
 	}: {
 		partyId?: string | null;
 		owner?: string;
 		includeDropped?: boolean;
 		stepId?: string | null;
 		stages?: readonly string[];
+		additionalActive?: RawBuilder<boolean>;
 	} = {},
 ) {
-	const isProspect = sql<boolean>`r.stage in (${sql.join(stages)})
+	const isProspect = sql<boolean>`(r.stage in (${sql.join(stages)})
+		${additionalActive ? sql`or r.stage <> 'archived' and ${additionalActive}` : sql``})
 		and not exists (select from deal_party d where d.party_id = r.party_id)`;
 	const qualifies = includeDropped
 		? sql<boolean>`(${isProspect} or archive.changed_at is not null)`

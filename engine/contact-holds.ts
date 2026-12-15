@@ -55,6 +55,10 @@ export const contactHolds = sql`
 	where e.status in ('draft_batch', 'active', 'paused')
 `;
 
+export const practiceContactHeld = (party: RawBuilder<unknown>) =>
+	sql<boolean>`exists (select from (${contactHolds}) h where h.party_id = ${party}
+		or h.address in (select address from party_email where party_id = ${party}))`;
+
 export function heldEmails(recipients: string[]) {
 	return sql<{ address: string }>`
 		select distinct address from (${contactHolds}) h where address = any(${recipients}::text[])

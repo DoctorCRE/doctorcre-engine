@@ -22,12 +22,24 @@ test("prepares all eight private outlines and distinguishes sourced facts from m
 		location.rows.slice(0, 2).map(({ value }) => value),
 		["Gulf Breeze", "Navarre"],
 	);
-	assert.equal(
-		location.rows.find(
-			({ label }) => label === "Additional annual occupancy cost",
-		)?.value,
-		"Needed from the practice",
+	assert.deepEqual(
+		location.rows
+			.filter(({ label }) => /annual rent|build-out/.test(label))
+			.map(({ label, value }) => [label, value]),
+		[
+			["Current annual rent", "Needed from the practice"],
+			["Additional annual rent", "Needed from the practice"],
+			["Additional build-out", "Needed from the practice"],
+		],
 	);
+	const priced = prepareDeliverable("Second-location comparison", {
+		"Current annual rent": { value: 42000.12, source },
+		"Additional annual rent": { value: 49000.15, source },
+	});
+	assert.deepEqual(priced.calculation, {
+		label: "Additional location annual rent difference",
+		value: 7000.03,
+	});
 	const total = prepareDeliverable(
 		"Startup budget",
 		Object.fromEntries(

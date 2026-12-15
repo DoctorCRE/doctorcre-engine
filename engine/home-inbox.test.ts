@@ -14,6 +14,10 @@ import {
 	opportunityDatabase,
 	weeklyFixture as weekly,
 } from "./opportunities/fixture.ts";
+import {
+	readOpportunityProfile,
+	readOpportunityReminders,
+} from "./opportunities/week.ts";
 import { isArguments } from "./save-door.ts";
 import { saveRadarBatch } from "./territory-radar/ingest.ts";
 import { readSchema } from "./test-copy.ts";
@@ -2050,10 +2054,8 @@ test("Home shows the same dated lead reminder before and after snooze and keeps 
 			corridors = '{santa-rosa}', signal_tier = 1, default_confidence = 'official' where id = $1`,
 		[announcement.source_id],
 	);
-	const replay = await nextTransaction(
-		fixture.connectionString,
-		"save",
-		async (tx) => {
+	const ingest = (day: string, location: string) =>
+		nextTransaction(fixture.connectionString, "save", async (tx) => {
 			await sql`set local engine.job = 'territory_radar'`.execute(tx);
 			return saveRadarBatch(
 				tx,
@@ -2061,21 +2063,39 @@ test("Home shows the same dated lead reminder before and after snooze and keeps 
 					schema_version: RADAR_INGEST_VERSION,
 					run_key: randomUUID(),
 					collector_version: "test",
-					started_at: "2026-12-11T15:00:00Z",
-					finished_at: "2026-12-11T15:10:00Z",
+					started_at: `${day}T15:00:00Z`,
+					finished_at: `${day}T15:10:00Z`,
 					sources: [],
-					items: [{ ...announcement, detected_at: "2026-12-11T15:05:00Z" }],
+					items: [
+						{
+							...announcement,
+							location_text: location,
+							detected_at: `${day}T15:05:00Z`,
+						},
+					],
 				},
 				"d".repeat(64),
 			);
-		},
-	);
+		});
+	const replay = await ingest("2026-12-11", "Navarre");
 	assert.partialDeepStrictEqual(replay, {
 		items_new: 0,
 		items_updated: 1,
 		stage_changes: 0,
 	});
 	assert.deepEqual(followUp(await avery(), harborKey), early);
+	await t.test(
+		"identical Radar ingest keeps the observation date",
+		async () => {
+			const {
+				rows: [row],
+			} = await fixture.db.query(
+				"select updated_at from territory_radar_item where id = $1",
+				[weekly.radar],
+			);
+			assert.equal(row.updated_at.toISOString(), "2026-12-09T15:00:00.000Z");
+		},
+	);
 	assert.deepEqual(followUp(await blake(), bayouKey), []);
 	assert.deepEqual(followUp(await blake(), harborKey), []);
 
@@ -2106,4 +2126,84 @@ test("Home shows the same dated lead reminder before and after snooze and keeps 
 	assert.ok(held && "why" in held && typeof held.why === "string");
 	assert.match(held.why, /Do not contact · Research only/);
 	assert.ok(!("surfaced_early" in held));
+
+	await t.test(
+		"same-stage Radar correction dates the original source on the new observation",
+		async () => {
+			await ingest("2026-12-12", "Milton");
+			const expected = {
+				...source,
+				on: "2026-12-12",
+				label: "Surfaced early: Milton location added Dec 12",
+			};
+			const [returned] = followUp(
+				await avery("2026-12-21T15:00:00Z"),
+				harborKey,
+			);
+			assert.partialDeepStrictEqual(returned, { surfaced_early: expected });
+			await nextPartnerRead(fixture.connectionString, "avery", async (tx) => {
+				const profile = await readOpportunityProfile(
+					tx,
+					weekly.avery,
+					weekly.harbor,
+					weekly.week,
+					weekly.at,
+				);
+				assert.partialDeepStrictEqual(
+					profile?.changes.find(({ kind }) => kind === "practice_change"),
+					{
+						on: expected.on,
+						href: expected.href,
+					},
+				);
+				const earlier = await readOpportunityProfile(
+					tx,
+					weekly.avery,
+					weekly.harbor,
+					weekly.week,
+					"2026-12-11T18:00:00Z",
+				);
+				assert.ok(
+					!earlier?.changes.some(({ kind }) => kind === "practice_change"),
+				);
+			});
+		},
+	);
+});
+
+test("a hold through a shared secondary address makes both reminder surfaces research only", async (t) => {
+	const fixture = await opportunityDatabase(t);
+	await fixture.db.query(`
+		set engine.user_id = '${weekly.avery}';
+		insert into party_email (party_id, address, label, is_primary) values
+			('${weekly.harbor}', 'shared@example.test', 'work', false),
+			('${weekly.bayou}', 'shared@example.test', 'work', false);
+	`);
+	await nextPartnerRead(fixture.connectionString, "avery", async (tx) => {
+		const home = await readHomeInbox(
+			tx,
+			weekly.avery,
+			"home-inbox.v6",
+			weekly.at,
+		);
+		assert.equal(home.schema_version, "home-inbox.v6");
+		assert.partialDeepStrictEqual(
+			home.reminders.items.find(
+				({ action_id }) => action_id === weekly.proposal,
+			),
+			{
+				research_only: true,
+				contact: null,
+			},
+		);
+		const reminders = await readOpportunityReminders(
+			tx,
+			weekly.avery,
+			weekly.at,
+		);
+		assert.partialDeepStrictEqual(
+			reminders.find(({ step_id }) => step_id === weekly.proposal),
+			{ research_only: true },
+		);
+	});
 });

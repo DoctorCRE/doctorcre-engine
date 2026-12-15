@@ -2439,6 +2439,19 @@ function Inbox({
   useLayoutEffect(focusMoveTitle);
 
   const chosenId = chosenMove?.id;
+  const weeklyMoveId = visibleMoves.find((move) => move.kind === "weekly_review")?.id;
+
+  useLayoutEffect(() => {
+    if (!redesigned || !settled || !weeklyMoveId) return;
+    const { weeklyReview, ...entry } = history.state ?? {};
+    if (weeklyReview?.id !== weeklyMoveId || weeklyReview.actor !== actor) return;
+    history.replaceState(entry, "");
+    setMoveId(weeklyMoveId);
+    setSheetOpen(false);
+    root.current
+      ?.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(weeklyMoveId)}"] .home-move-row`)
+      ?.focus({ preventScroll: true });
+  }, [actor, redesigned, settled, weeklyMoveId]);
 
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
@@ -2466,7 +2479,7 @@ function Inbox({
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-pressed={open}
+          aria-pressed={open || (move.kind === "weekly_review" && move.id === moveId)}
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
@@ -2542,7 +2555,13 @@ function Inbox({
         take={briefingMoves && docsTake(move, briefingMoves, meetingDay, glance?.next?.text)}
         fee={moveDealFee(move)?.estimatedFee}
         request={docLinkRequest}
-        {...(move.kind === "weekly_review" && { weeklyReview: { selectFollowUp: selectWeeklyFollowUp } })}
+        {...(move.kind === "weekly_review" && {
+          weeklyReview: {
+            selectFollowUp: selectWeeklyFollowUp,
+            rememberSelection: () =>
+              history.replaceState({ ...history.state, weeklyReview: { id: move.id, actor } }, ""),
+          },
+        })}
         actions={activeItem && renderRow(activeItem, { actionsOnly: true })}
       >
         {phone && noticeBanner}

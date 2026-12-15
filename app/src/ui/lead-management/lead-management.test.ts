@@ -1179,3 +1179,71 @@ test("saving a consultation keeps the next offer editable and shows the saved wo
   );
   assert.match(details.textContent, /Saved human-send draft.*Consultation invitation/);
 });
+
+test("qualification choices distinguish same-day calls and open the selected conversation", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const descriptions = ["Our lease ends next fall.", "Routine check-in with no real estate plans."];
+  const calls = [sequenceId, batchId].map((id, index) => ({
+    id,
+    kind: "qualification",
+    on: "2026-11-20",
+    label: "Filed call",
+    activity_revision: String(index),
+    detail: descriptions[index],
+    href: `/leads/${candidateId}?activity=${id}`,
+  }));
+  const client = createLeadClient(async (path) => {
+    if (path.startsWith("/api/engine/lead-management/profile/"))
+      return Response.json({ ...profile, party_id: candidateId });
+    assert.equal(path, `/api/engine/opportunities/profile/${candidateId}`);
+    return Response.json({
+      practice: {
+        id: candidateId,
+        name: profile.name,
+        href: `/leads/${candidateId}`,
+        city: null,
+        county: null,
+        specialty: null,
+        timing: { band: "unknown", window: null, evidence: [] },
+        contact: "reachable",
+        changes: [],
+        review: null,
+        suggestion: null,
+        research: [],
+      },
+      warm_paths: [],
+      referral_gaps: [],
+      review_sources: calls,
+      brief: { name: profile.name, why_now: "Review timing", support: [], unknowns: [], next_step: "Review the call" },
+    });
+  });
+  const mounted = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => mounted.unmount());
+  const details = host.querySelector<HTMLDetailsElement>(".lead-opportunity");
+  assert.ok(details);
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
+  });
+  const select = details.querySelector("select:has(option[value=''])");
+  assert.ok(select instanceof view.window.HTMLSelectElement);
+  assert.deepEqual(
+    [...select.options].slice(1).map(({ text }) => text),
+    descriptions.map((description) => `Filed call · 2026-11-20 · ${description}`),
+  );
+  const checkSource = async (index: number) => {
+    const source = calls[index];
+    assert.ok(source);
+    const { id, href, detail } = source;
+    await act(async () => {
+      select.value = id;
+      select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+    });
+    const link = details.querySelector(`form a[href="${href}"]`);
+    assert.match(link?.parentElement?.textContent ?? "", new RegExp(detail ?? ""));
+  };
+  await checkSource(0);
+  await checkSource(1);
+});

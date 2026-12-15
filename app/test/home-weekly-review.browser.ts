@@ -401,7 +401,42 @@ describe("test/home-weekly-review.browser.ts", () => {
           }
           const row = pathname.endsWith(harbor.id) ? harbor : bayou;
           return reply({
-            practice: row,
+            practice: {
+              ...row,
+              timing: {
+                ...row.timing,
+                evidence:
+                  row === harbor
+                    ? [
+                        {
+                          id: id(21),
+                          kind: "conversation",
+                          on: "2026-11-20",
+                          text: "Our lease ends next fall.",
+                          label: "Filed call",
+                          href: `${harbor.href}?activity=${id(21)}`,
+                        },
+                        {
+                          id: "estimate",
+                          kind: "estimate",
+                          on: "2026-11-20",
+                          text: "Estimate",
+                          label: "Lead lease estimate",
+                          href: harbor.href,
+                        },
+                      ]
+                    : [
+                        {
+                          id: "pecos",
+                          kind: "registry",
+                          on: "2026-12-03",
+                          text: "Enrollment",
+                          label: "PECOS",
+                          href: "https://public.example.test/registry",
+                        },
+                      ],
+              },
+            },
             warm_paths:
               row === harbor
                 ? [
@@ -506,7 +541,19 @@ describe("test/home-weekly-review.browser.ts", () => {
 
         const opportunity = page.locator(".lead-opportunity");
         await opportunity.getByText("Opportunity", { exact: true }).click();
+        const profileTargets = async (names: RegExp[]) => {
+          if (!phone) return;
+          for (const name of names) await boxAtLeast(opportunity.getByRole("link", { name }), 44);
+        };
+        const returnToWeekly = async () => {
+          await page.goBack();
+          await expect(weeklyRow).toHaveAttribute("aria-pressed", "true");
+          await expect(weeklyRow).toBeFocused();
+          await page.keyboard.press("Enter");
+          await expect(weekly.getByRole("heading", { name: "Practices to review" })).toBeVisible();
+        };
         await expect(opportunity).toContainText("Willingness unconfirmed");
+        await profileTargets([/Filed call/, /Lead lease estimate/, /Pine Lantern Dental Supply/]);
         await expect(opportunity.getByRole("link", { name: "Review introduction" })).toHaveCount(0);
         await opportunity.getByRole("button", { name: "Compare outreach" }).click();
         await expect(opportunity.getByRole("heading", { name: "Consultation" })).toBeVisible();
@@ -524,8 +571,7 @@ describe("test/home-weekly-review.browser.ts", () => {
         await expect(opportunity.getByText("Saved human-send draft")).toBeVisible();
         assert.deepEqual(draft, { subject: "Compare locations", body: "Compare Gulf Breeze and Navarre." });
 
-        await open("/?mode=live");
-        await openWeekly();
+        await returnToWeekly();
         await weekly.getByRole("link", { name: "See what paid off" }).click();
         await page.getByText("What paid off", { exact: true }).click();
         const results = page.locator(".lead-opportunity").filter({ hasText: "What paid off" });
@@ -602,6 +648,8 @@ describe("test/home-weekly-review.browser.ts", () => {
           return response.status;
         }, `/api/engine/opportunities/profile/${bayou.id}/comparison`);
         assert.equal(refused, 422);
+        await profileTargets([/PECOS/]);
+        await returnToWeekly();
 
         at = "2027-01-11T15:00:00Z";
         await page.clock.setFixedTime(new Date(at));

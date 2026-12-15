@@ -238,15 +238,24 @@ function ReviewActivity({
               <option value="">Choose an activity</option>
               {sources.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.label} · {item.on}
+                  {[item.label, item.on, item.kind === "qualification" ? item.detail : null]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </option>
               ))}
             </select>
           </label>
           {source?.kind === "qualification" && (
-            <label>
-              Real estate need <textarea required name="reason" maxLength={2000} />
-            </label>
+            <>
+              {(source.detail || source.href) && (
+                <p>
+                  {source.detail} {source.href && <a href={source.href}>Open conversation</a>}
+                </p>
+              )}
+              <label>
+                Real estate need <textarea required name="reason" maxLength={2000} />
+              </label>
+            </>
           )}
           {source?.kind === "trial" && (
             <>

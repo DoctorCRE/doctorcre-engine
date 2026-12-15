@@ -7,6 +7,7 @@ import {
 } from "../../shared/opportunities.ts";
 import { Refusal } from "../answer.ts";
 import { fileLeadVersion } from "../attachments.ts";
+import { practiceContactHeld } from "../contact-holds.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import {
@@ -15,7 +16,7 @@ import {
 } from "../prospect-eligibility.ts";
 import { SaveRefusal } from "../save.ts";
 import { centralDay, practiceRadar } from "./timing.ts";
-import { practiceContactHeld, reachablePracticeEmail } from "./week.ts";
+import { reachablePracticeEmail } from "./week.ts";
 
 const outlines: Record<DeliverableName, { fields: string[]; offer: string }> = {
 	"Startup budget": {
@@ -39,8 +40,8 @@ const outlines: Record<DeliverableName, { fields: string[]; offer: string }> = {
 		fields: [
 			"Current location",
 			"Additional location",
-			"Current annual occupancy cost",
-			"Additional annual occupancy cost",
+			"Current annual rent",
+			"Additional annual rent",
 			"Additional usable area",
 			"Additional build-out",
 		],
@@ -93,8 +94,8 @@ export function prepareDeliverable(
 	const charges = amount("Annual charges");
 	const space = amount("Square footage");
 	const escalation = amount("Escalation percent");
-	const currentCost = amount("Current annual occupancy cost");
-	const additionalCost = amount("Additional annual occupancy cost");
+	const currentRent = amount("Current annual rent");
+	const additionalRent = amount("Additional annual rent");
 	const calculation =
 		name === "Startup budget" && all(fields)
 			? { label: "Cash needed through opening", value: total(fields) }
@@ -108,11 +109,14 @@ export function prepareDeliverable(
 						value: (annual * (1 + escalation / 100) + charges) / space,
 					}
 				: name === "Second-location comparison" &&
-						currentCost !== null &&
-						additionalCost !== null
+						currentRent !== null &&
+						additionalRent !== null
 					? {
-							label: "Additional location annual cost difference",
-							value: additionalCost - currentCost,
+							label: "Additional location annual rent difference",
+							value:
+								(Math.round(Number(additionalRent) * 100) -
+									Math.round(Number(currentRent) * 100)) /
+								100,
 						}
 					: null;
 	return {
@@ -172,7 +176,8 @@ export async function readComparisonLead(
 			case when d.owner_user_id = ${viewer}::uuid then d.revision end as revision,
 			case when d.owner_user_id = ${viewer}::uuid then d.subject end as subject,
 			case when d.owner_user_id = ${viewer}::uuid then d.body end as body,
-			coalesce(case when ${practiceContactHeld(sql.ref("p.id"))} then 'do_not_contact' end,
+			coalesce(case when ${practiceContactHeld(sql.ref("p.id"))} then 'do_not_contact'
+				when r.owner_user_id is null then 'contact_restricted' end,
 			${prospectBlock(
 				{
 					party: sql.ref("p.id"),
@@ -191,7 +196,7 @@ export async function readComparisonLead(
 		from party p join party_role r on p.id = r.party_id and r.role = 'lead'
 		left join lead_contact_draft d on d.party_id = p.id
 		left join party_email primary_email on primary_email.party_id = p.id and primary_email.is_primary
-		where p.id = ${id}::uuid and r.owner_user_id = ${viewer}::uuid
+		where p.id = ${id}::uuid and (r.owner_user_id is null or r.owner_user_id = ${viewer}::uuid)
 			and not exists (select from merged_party old where old.id = p.id)
 	`.execute(tx);
 	return lead;
@@ -210,10 +215,10 @@ async function additionalLocation(
 		at: string;
 		label: string;
 	}>`
-		select location_text, source_url as href, detected_at as at, source_name as label
+		select location_text, source_url as href, observed_at as at, source_name as label
 		from (${practiceRadar(sql.val(id))}) item
-		where location_text is not null and detected_at <= ${at}::timestamptz
-		order by detected_at desc, id limit 1
+		where location_text is not null and detected_at <= ${at}::timestamptz and observed_at <= ${at}::timestamptz
+		order by observed_at desc, id limit 1
 	`.execute(tx);
 	return location
 		? {
@@ -242,14 +247,12 @@ async function recordedLeaseFacts(
 		rent: number | null;
 		charges: number | null;
 		escalation: number | null;
-		total: number | null;
 		options: string | null;
 		notices: string | null;
 	}>`
 		select l.deal_id, l.executed_on::text, l.expiration_on::text, terms.area::float8,
 			round(l.rent_per_sf_yr * terms.area, 2)::float8 as rent,
 			round(l.nnn_per_sf_yr * terms.area, 2)::float8 as charges, l.escalation_pct::float8 as escalation,
-			round((l.rent_per_sf_yr + l.nnn_per_sf_yr) * terms.area, 2)::float8 as total,
 			options.kinds as options, options.notices
 		from current_lease l
 		cross join lateral (
@@ -285,7 +288,7 @@ async function recordedLeaseFacts(
 		"Annual rent": lease.rent,
 		"Annual charges": lease.charges,
 		"Escalation percent": lease.escalation,
-		"Current annual occupancy cost": lease.total,
+		"Current annual rent": lease.rent,
 	};
 	return Object.fromEntries(
 		Object.entries(values)
@@ -429,7 +432,7 @@ export async function comparisonAccess(
 	if (lock) {
 		const { rows } = await sql`
 			select p.id from party p join party_role r on p.id = r.party_id and r.role = 'lead'
-			where p.id = ${id}::uuid and r.owner_user_id = ${viewer}::uuid
+			where p.id = ${id}::uuid and (r.owner_user_id is null or r.owner_user_id = ${viewer}::uuid)
 			for update of p, r
 		`.execute(tx);
 		if (!rows.length) throw unavailable();
@@ -438,7 +441,12 @@ export async function comparisonAccess(
 	if (!lead) throw unavailable();
 	if (lead.blocked)
 		throw new SaveRefusal(
-			new Refusal(422, "lead_not_linkable", { rule: lead.blocked }),
+			new Refusal(422, "lead_not_linkable", {
+				rule: lead.blocked,
+				...(lead.blocked === "do_not_contact" && {
+					hint: "A do-not-contact restriction is on file. Keep this to internal research.",
+				}),
+			}),
 		);
 	const {
 		rows: [contact],

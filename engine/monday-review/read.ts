@@ -44,7 +44,12 @@ function reviewItems(db: Transaction<DB>, week: string) {
 		"p.happened_at as phase_at",
 		"p.changed_at as phase_saved_at",
 	]);
-	const prospects = prospectQuery(db, { includeDropped: true });
+	const prospects = prospectQuery(db, {
+		includeDropped: true,
+		additionalActive: sql<boolean>`(exists (select from weekly_review mark
+			where mark.week_of = ${week}::date and mark.party_id = p.id)
+			or exists (select from review_changes history where history.item_key = 'party:' || p.id))`,
+	});
 	return sql`
 		with bounds as (
 			select day, day::timestamp at time zone 'America/Chicago' as starts_at,
@@ -181,9 +186,7 @@ type ReviewItem =
 
 export async function readReview(db: Transaction<DB>, week: string) {
 	const { rows } = await sql<{ item: ReviewItem }>`
-		with items as (
-			${reviewItems(db, week)}
-		), review_changes as (
+		with review_changes as (
 			-- One pass over weekly_review history covers inserts, deletes, and conversion updates.
 			select case when target.deal_id is not null then 'deal:' || target.deal_id
 					else 'party:' || target.party_id end as item_key,
@@ -196,8 +199,10 @@ export async function readReview(db: Transaction<DB>, week: string) {
 			) as target(week_of, deal_id, party_id)
 			where c.table_name = 'weekly_review'
 				and target.week_of = (${week}::date)::text
-				and (target.deal_id is not null or target.party_id is not null)
+				and coalesce(target.deal_id, target.party_id) is not null
 			group by 1
+		), items as (
+			${reviewItems(db, week)}
 		), decisions as materialized (
 			select p.id, p.created_at, p.kind, route.deal_id, holder.slug as ball
 			from attention_proposal_routes() route

@@ -188,7 +188,7 @@ export function MoveFocus({
   fee?: number | undefined;
   actions?: ReactNode;
   request?: DocLinkRequest | undefined;
-  weeklyReview?: { selectFollowUp: (stepId: string) => void };
+  weeklyReview?: Pick<Parameters<typeof WeeklyReview>[0], "selectFollowUp" | "rememberSelection">;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
@@ -329,7 +329,7 @@ export function MoveFocus({
   }, [selected, href, move.id, move.title, label, suggestion, weeklyReview]);
   return (
     <div className="home-focus-host" ref={anchor}>
-      {createPortal(weeklyReview ? <WeeklyReview selectFollowUp={weeklyReview.selectFollowUp} /> : children, details)}
+      {createPortal(weeklyReview ? <WeeklyReview {...weeklyReview} /> : children, details)}
       {!weeklyReview &&
         createPortal(
           <>

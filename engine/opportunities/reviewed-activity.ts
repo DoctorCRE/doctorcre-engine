@@ -2,7 +2,7 @@ import { sql, type Transaction } from "kysely";
 import type { z } from "zod";
 import type { reviewActivityInput } from "../../shared/opportunities.ts";
 import { Refusal } from "../answer.ts";
-import { heldParties } from "../contact-holds.ts";
+import { practiceContactHeld } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 import { timingSourcesAtTouch } from "./week.ts";
@@ -39,7 +39,7 @@ export async function recordOpportunityReview(
 		select p.id from party p join party_role r on r.party_id = p.id and r.role = 'lead'
 		where p.id = ${party}::uuid and not exists (select from merged_party old where old.id = p.id)
 			and r.stage <> 'archived' and r.owner_user_id = ${viewer}::uuid
-			and not exists (select from (${heldParties}) h where h.party_id = p.id)
+			and not ${practiceContactHeld(sql.ref("p.id"))}
 			and not exists (
 				select from lead_sequence_enrollment e left join candidate c on c.id = e.candidate_id
 				where coalesce(c.promoted_party_id, e.party_id) = p.id
@@ -126,13 +126,18 @@ export async function readOpportunityReviewSources(
 		id: string;
 		on: string;
 		label: string;
+		detail: string | null;
+		href: string;
 		activity_revision: string;
 	}>`
 		with own as (select party_id from party_role where party_id = ${party}::uuid
 			and role = 'lead' and owner_user_id = ${viewer}::uuid and stage <> 'archived')
 		select a.id, (a.happened_at at time zone 'America/Chicago')::date::text as "on", ${activityRevision} as activity_revision,
-			case a.kind when 'call' then 'Filed call' when 'email' then 'Shared reply' else 'Filed meeting' end as label
+			case a.kind when 'call' then 'Filed call' when 'email' then 'Shared reply' else 'Filed meeting' end as label,
+			left(coalesce(nullif(btrim(a.summary), ''), nullif(btrim(mail.subject), '')), 120) as detail,
+			'/leads/' || own.party_id || '?activity=' || a.id as href
 		from own join activity_about link using (party_id) join activity a on a.id = link.activity_id
+		left join email mail on mail.activity_id = a.id
 		where (${sharedConversation}) and a.happened_at <= statement_timestamp()
 			and not exists (select from lead_opportunity_review r where r.qualification_activity_id = a.id)
 	`.execute(tx);

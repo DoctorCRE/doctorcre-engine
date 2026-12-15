@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
+import { opportunityWeekSchema } from "../../shared/opportunities.ts";
+import { mondayReviewMarks } from "../monday-review/marks.ts";
+import { readReview } from "../monday-review/read.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { weeklyFixture as f, opportunityDatabase } from "./fixture.ts";
 import { opportunityRoutes } from "./routes.ts";
@@ -20,11 +24,19 @@ async function opportunityApi(t: import("node:test").TestContext) {
 	app.use("*", async (c, next) => {
 		const actor = c.req.header("Example-Partner");
 		if (actor === "avery" || actor === "blake") {
-			c.set("partner", { slug: actor, app_user_id: f[actor], display: actor });
+			c.set("partner", {
+				slug: c.req.path.startsWith("/api/engine/weekly-reviews")
+					? "joe"
+					: actor,
+				app_user_id: f[actor],
+				display: actor,
+			});
+			c.set("stamp", { user: actor });
 		}
 		await next();
 	});
 	app.route("/api/engine", opportunityRoutes);
+	app.route("/api/engine", mondayReviewMarks);
 	const binding = { connectionString: database.connectionString };
 	const files = new Map<string, string>();
 	const env = {
@@ -37,9 +49,9 @@ async function opportunityApi(t: import("node:test").TestContext) {
 			},
 		},
 	};
-	const request = (path: string, actor?: string, body?: object) =>
+	const api = (path: string, actor?: string, body?: object) =>
 		app.request(
-			`/api/engine/opportunities/${path}`,
+			`/api/engine/${path}`,
 			{
 				headers: {
 					...(actor ? { "Example-Partner": actor } : {}),
@@ -50,11 +62,13 @@ async function opportunityApi(t: import("node:test").TestContext) {
 			env,
 		);
 
-	return { database, request, files };
+	const request = (path: string, actor?: string, body?: object) =>
+		api(`opportunities/${path}`, actor, body);
+	return { database, request, api, files };
 }
 
 test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps comparison human-send only", async (t) => {
-	const { database, request } = await opportunityApi(t);
+	const { database, request, files } = await opportunityApi(t);
 	assert.equal((await request("week")).status, 403);
 	assert.equal((await request("week?week_of=2026-12-15", "avery")).status, 400);
 	assert.equal((await request("week?week_of=2026-12-14", "avery")).status, 200);
@@ -66,7 +80,6 @@ test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps
 		subject: "Space comparison",
 		body: "Would a comparison of the two locations help?",
 	};
-	assert.equal((await request(path(f.bayou), "blake", input)).status, 404);
 	assert.equal((await request(path(f.harbor), "blake", input)).status, 404);
 	assert.equal(
 		(await request(path(f.harbor), "lead_radar", input)).status,
@@ -77,9 +90,27 @@ test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps
 		"avery",
 	);
 	assert.equal(preview.status, 200, await preview.clone().text());
+	const previewBody = z
+		.object({ sha256: z.string(), preview: z.unknown() })
+		.parse(await preview.json());
 	assert.match(
-		await preview.text(),
-		/Gulf Breeze.*Navarre.*Needed from the practice/,
+		JSON.stringify(previewBody.preview),
+		/Gulf Breeze.*Navarre.*Current annual rent.*Needed from the practice.*Additional annual rent.*Needed from the practice.*Additional build-out.*Needed from the practice/,
+	);
+	assert.equal(files.size, 0);
+	await database.db.query(
+		`set engine.user_id = '${f.avery}';
+		insert into document_kind (slug, label) values ('other', 'Other') on conflict do nothing`,
+	);
+	const filed = await request(`profile/${f.harbor}/deliverable`, "avery", {
+		idempotency_key: randomUUID(),
+		deliverable: input.deliverable,
+		sha256: previewBody.sha256,
+	});
+	assert.equal(filed.status, 200, await filed.clone().text());
+	assert.match(
+		files.get(`sha256/${previewBody.sha256}`) ?? "",
+		/Current annual rent: Needed from the practice[\s\S]*Additional annual rent: Needed from the practice[\s\S]*Additional build-out: Needed from the practice/,
 	);
 	const saved = await request(path(f.harbor), "avery", input);
 	assert.equal(saved.status, 200, await saved.clone().text());
@@ -203,7 +234,7 @@ test("an explicit filing stores the exact shareable deliverable and versions a r
 	const first = await read(deliverable);
 	assert.match(
 		JSON.stringify(first.preview),
-		/Current annual occupancy cost.*50000.*Additional annual occupancy cost.*Needed from the practice/,
+		/Current annual rent.*40000.*Additional annual rent.*Needed from the practice/,
 	);
 	assert.equal(files.size, 0);
 	const file = (sha256: string, name = deliverable) =>
@@ -218,7 +249,7 @@ test("an explicit filing stores the exact shareable deliverable and versions a r
 	assert.match(receipt.href, /^\/api\/engine\/documents\//);
 	assert.match(
 		files.get(`sha256/${first.sha256}`) ?? "",
-		/Gulf Breeze.*\n.*Navarre/,
+		/Gulf Breeze.*\n.*Navarre[\s\S]*Additional annual rent: Needed from the practice[\s\S]*Additional build-out: Needed from the practice/,
 	);
 	assert.doesNotMatch(
 		files.get(`sha256/${first.sha256}`) ?? "",
@@ -375,4 +406,107 @@ test("private outgoing mail leaves the shared contact badge intact and blocks dr
 		(await database.db.query("select from lead_contact_draft")).rowCount,
 		0,
 	);
+});
+
+test("Home review and Undo keep a qualified lead in the other partner's Monday review", async (t) => {
+	const { database, request, api } = await opportunityApi(t);
+	const home = async () => {
+		const { practices } = opportunityWeekSchema.parse(
+			await (await request("week", "avery")).json(),
+		);
+		const review = practices.find(({ id }) => id === f.harbor)?.review;
+		assert.ok(review);
+		return review;
+	};
+	const monday = (week = f.week) =>
+		nextPartnerRead(
+			database.connectionString,
+			"blake",
+			async (tx) => (await readReview(tx, week)).items,
+		);
+	const harbor = (items: Awaited<ReturnType<typeof monday>>) =>
+		items.find((item) => "party_id" in item && item.party_id === f.harbor);
+	assert.equal(harbor(await monday()), undefined);
+	const marked = await api("weekly-reviews", "avery", {
+		idempotency_key: randomUUID(),
+		party_id: f.harbor,
+		week_of: f.week,
+		seen_change_id: (await home()).version,
+	});
+	assert.equal(marked.status, 201, await marked.clone().text());
+	const mark = await home();
+	assert.equal(mark.reviewer, "avery");
+	assert.ok(mark.id);
+	assert.partialDeepStrictEqual(harbor(await monday()), {
+		reviewed: { review_id: mark.id, by: "avery" },
+	});
+	assert.equal(harbor(await monday("2026-12-07")), undefined);
+	const removed = await api(`weekly-reviews/${mark.id}/remove`, "avery", {
+		idempotency_key: randomUUID(),
+		seen_change_id: mark.version,
+	});
+	assert.equal(removed.status, 200, await removed.clone().text());
+	const cleared = await home();
+	assert.equal(cleared.reviewer, null);
+	assert.deepEqual(
+		(await monday()).map((item) => "party_id" in item && item.party_id),
+		[f.harbor],
+	);
+	assert.partialDeepStrictEqual(harbor(await monday()), {
+		reviewed: null,
+		seen_change_id: cleared.version,
+	});
+});
+
+test("comparison explains a hold on an unclaimed lead without writing or exposing its details", async (t) => {
+	const { database, request, files } = await opportunityApi(t);
+	const deliverable = "Second-location comparison";
+	const input = {
+		idempotency_key: randomUUID(),
+		deliverable,
+		seen_revision: null,
+		subject: "Example",
+		body: "Example",
+	};
+	const counts = async () =>
+		(
+			await database.db.query(`
+		select (select count(*) from change) as changes,
+			(select count(*) from lead_contact_draft) as drafts,
+			(select count(*) from lead_opportunity_review) as reviews,
+			(select count(*) from lead_outreach_send) as sends
+	`)
+		).rows;
+	const before = await counts();
+	const check = async (id: string, status: number, rule?: string) => {
+		const path = `profile/${id}/comparison`;
+		for (const response of [
+			await request(`${path}?${new URLSearchParams({ deliverable })}`, "blake"),
+			await request(path, "blake", input),
+		]) {
+			assert.equal(response.status, status, await response.clone().text());
+			const body = z
+				.object({ rule: z.string().optional(), hint: z.string() })
+				.parse(await response.json());
+			if (rule) assert.partialDeepStrictEqual(body, { rule });
+			if (rule === "do_not_contact")
+				assert.match(body.hint, /do-not-contact.*research/i);
+			assert.doesNotMatch(
+				JSON.stringify(body),
+				/Bayou Family Eye Care|Private spring wording|example\.test/i,
+			);
+		}
+	};
+	await check(f.bayou, 422, "do_not_contact");
+	await check(f.harbor, 404);
+	assert.deepEqual(await counts(), before);
+	await database.db.query(`
+		set engine.user_id = '${f.avery}';
+		update party_role set owner_user_id = null where party_id = '${f.emerald}' and role = 'lead';
+	`);
+	const cleared = await counts();
+	await check(f.emerald, 422, "contact_restricted");
+	assert.deepEqual(await counts(), cleared);
+
+	assert.equal(files.size, 0);
 });
