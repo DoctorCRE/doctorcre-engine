@@ -1,4 +1,4 @@
-export const watchKinds = ["meeting", "thread", "lease"] as const;
+const watchKinds = ["meeting", "thread", "lease"] as const;
 export const decisionWatchKinds = [
 	...watchKinds,
 	"stalled",
