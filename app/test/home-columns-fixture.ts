@@ -232,6 +232,13 @@ async function openHome(
     route.fulfill({ json: home }),
   );
   await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
+  await page.route(
+    (url) => url.pathname === "/api/engine/doc/handled",
+    (route) =>
+      route.fulfill({
+        json: { day: new URL(route.request().url()).searchParams.get("day") ?? today, count: 0, items: [] },
+      }),
+  );
   await page.route("**/api/engine/home/today", (route) =>
     route.fulfill({
       json: {

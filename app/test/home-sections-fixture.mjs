@@ -61,6 +61,8 @@ async function dashboard(t, width, theme, timezone) {
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences',
     JSON.stringify({ theme, walkthroughSeen: { joe: true, dell: true } })), theme);
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route(url => url.pathname === '/api/engine/doc/handled', route =>
+    route.fulfill({ json: { day: new URL(route.request().url()).searchParams.get('day') ?? '2026-11-03', count: 0, items: [] } }));
   await page.route('**/api/engine/calendar/critical-dates', route =>
     route.fulfill({ json: { schema_version: 'calendar-critical-dates.v1', critical_dates: [] } }));
   await page.route(url => url.pathname === '/' && url.searchParams.get('mode') === 'live', async route => {

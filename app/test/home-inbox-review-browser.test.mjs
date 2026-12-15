@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import axe from 'axe-core';
+import { expect } from '@playwright/test';
 import { animationsSettled } from './browser-harness.mjs';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
@@ -12,6 +13,184 @@ import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf,
 
 describe('test/home-inbox-review-browser.test.mjs', () => {
 useHomeSectionsArtifact();
+
+const handledPath = '/api/engine/doc/handled';
+const filing = (number, fields = {}) => ({
+  effect: { kind: 'mail_link', change_id: String(number) },
+  time: '2026-11-03T15:35:00Z',
+  subject: 'Revised floor plan',
+  destination: { deal_id: id(99), name: 'Example Dental' },
+  reason: 'conversation',
+  source: { activity_id: id(number), href: `/doc-chats?email=${id(number)}` },
+  state: 'applied',
+  ...fields,
+});
+
+async function handledHome(t, { width = 1440, previous = [], items = [], unavailable = false, readOnly = false, pause } = {}) {
+  const { page, open, state } = await dashboard(t, width, 'dark', 'Pacific/Honolulu');
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  if (readOnly) await page.route('**/auth/session', route =>
+    route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic', read_only: true } }));
+  const reads = [];
+  await page.route(url => url.pathname === handledPath, async route => {
+    const day = new URL(route.request().url()).searchParams.get('day');
+    reads.push(day);
+    await pause?.promise;
+    if (unavailable) return route.fulfill({ status: 503, json: { error: 'database_unavailable' } });
+    if (day) assert.equal(day, '2026-11-02');
+    const rows = day ? previous : items;
+    return route.fulfill({ json: { day: day ?? '2026-11-03', count: rows.filter(row => row.state === 'applied').length, items: rows } });
+  });
+  return { page, open: () => open('/?mode=live'), reads, state };
+}
+
+test('Home handled filings load independently and Undo refreshes the selected workspace', async t => {
+  const first = filing(70);
+  const second = filing(71, { subject: 'Lease comments', reason: 'compound' });
+  const pause = Promise.withResolvers();
+  const saving = Promise.withResolvers();
+  t.after(() => { pause.resolve(); saving.resolve(); });
+  const { page, open, reads, state } = await handledHome(t, { items: [first, second], pause });
+  const writes = [];
+  let dealReads = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/mcp') && request.postDataJSON()?.params?.name === 'deal-room-board') dealReads++;
+  });
+  await page.route(`**${handledPath}/undo`, async route => {
+    assert.equal(route.request().method(), 'POST');
+    writes.push(route.request().postDataJSON());
+    await saving.promise;
+    first.state = 'undone';
+    state.items.push(step(73, 'Review the restored filing'));
+    return route.fulfill({ json: { effect: first.effect, state: 'undone' } });
+  });
+
+  await open();
+  const move = page.locator('.home-move-row').filter({ hasText: 'Ask the surveyor for pricing' });
+  await move.click();
+  const selected = page.getByRole('region', { name: 'Selected move' });
+  await expect(selected).toContainText('Ask the surveyor for pricing');
+  await expect.poll(() => reads.length).toBe(1);
+  const before = await page.title();
+  assert.match(before, /^\(\d+\)/);
+  await expect.poll(() => dealReads).toBeGreaterThan(0);
+  const dashboardBefore = state.dashboardReads;
+  const dealsBefore = dealReads;
+  pause.resolve();
+
+  const trigger = page.getByRole('button', { name: 'Doc handled 2 updates today' });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText(first.subject, { exact: true })).toHaveCount(0);
+  await trigger.click();
+  const row = page.getByRole('listitem').filter({ hasText: first.subject });
+  await expect(row.getByRole('link', { name: first.destination.name })).toHaveAttribute('href', `/deals?deal=${id(99)}`);
+  await expect(row.getByText('Same thread', { exact: false })).toBeVisible();
+  await expect(row.getByText('9:35 AM CT')).toBeVisible();
+  await expect(row.getByRole('link', { name: 'Open email' })).toHaveAttribute('href', first.source.href);
+  await expect(page.getByText('Matched deal', { exact: false })).toBeVisible();
+
+  await row.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Undoing…' })).toBeDisabled();
+  await expect.poll(() => writes.length).toBe(1);
+  assert.deepEqual(writes[0].effect, first.effect);
+  assert.match(writes[0].idempotency_key, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
+  saving.resolve();
+  await expect(row.getByText('Undone', { exact: true })).toBeVisible();
+  assert.ok(reads.length > 1);
+  await expect(page.locator('.home-move-row').filter({ hasText: 'Review the restored filing' })).toBeVisible();
+  assert.ok(state.dashboardReads > dashboardBefore);
+  await expect.poll(() => dealReads).toBeGreaterThan(dealsBefore);
+  await expect(page).toHaveTitle(before.replace(/^\((\d+)\)/, (_, count) => `(${Number(count) + 1})`));
+  const updated = page.getByRole('button', { name: 'Doc handled 1 update today' });
+  await updated.click();
+  await expect(updated).toBeFocused();
+  await expect(selected).toContainText('Ask the surveyor for pricing');
+});
+
+test('Home handled Undo retries the same intent and reports a changed filing', async t => {
+  const first = filing(70);
+  const second = filing(71, { subject: 'Lease comments' });
+  const { page, open } = await handledHome(t, { items: [first, second] });
+  const writes = [];
+  await page.route(`**${handledPath}/undo`, route => {
+    const input = route.request().postDataJSON();
+    writes.push(input);
+    if (writes.length === 1) return route.fulfill({ status: 503, json: { error: 'database_unavailable' } });
+    if (input.effect.change_id === second.effect.change_id) {
+      second.state = 'changed';
+      return route.fulfill({ status: 409, json: { error: 'version_conflict' } });
+    }
+    first.state = 'undone';
+    return route.fulfill({ json: { effect: first.effect, state: 'undone', replayed: true } });
+  });
+  await open();
+  await page.getByRole('button', { name: 'Doc handled 2 updates today' }).click();
+  const row = page.getByRole('listitem').filter({ hasText: first.subject });
+  await row.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(row.getByRole('alert')).toContainText('Could not confirm');
+  await row.getByRole('button', { name: 'Retry Undo' }).click();
+  await expect(row.getByText('Undone', { exact: true })).toBeVisible();
+  const other = page.getByRole('listitem').filter({ hasText: second.subject });
+  await other.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(other.getByRole('alert')).toContainText('This filing changed');
+  await expect(other.getByRole('link', { name: 'Open email' })).toBeVisible();
+  await expect(other.getByText('Undone', { exact: true })).toHaveCount(0);
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes[1], writes[0]);
+  assert.deepEqual(writes[2].effect, second.effect);
+  assert.notEqual(writes[2].idempotency_key, writes[0].idempotency_key);
+});
+
+test('Home handled filings show unavailable instead of a false zero', async t => {
+  const { page, open } = await handledHome(t, { unavailable: true });
+  await open();
+  await expect(page.getByText("Doc's handled updates are unavailable right now.")).toBeVisible();
+  await expect(page.getByRole('button', { name: /Doc handled \d+ updates?/ })).toHaveCount(0);
+});
+
+test('Home handled filings switch from an empty Central day on a phone and return keyboard focus', async t => {
+  const previous = filing(70, {
+    time: '2026-11-02T06:15:00Z',
+    subject: 'An unbroken subject '.repeat(15) + 'ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    state: 'changed',
+  });
+  const { page, open, reads } = await handledHome(t, { width: 390, previous: [previous] });
+  await open();
+  const trigger = page.getByRole('button', { name: 'Doc’s handled updates from yesterday' });
+  await trigger.focus();
+  await trigger.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText('Changed', { exact: true })).toBeVisible();
+  await expect(page.getByText('12:15 AM CT')).toBeVisible();
+  assert.deepEqual(reads, [null, '2026-11-02']);
+  assert.ok(await page.locator('.home-queue').evaluate(queue => queue.scrollWidth === queue.clientWidth));
+  const today = page.getByRole('button', { name: 'Today', exact: true });
+  await today.click();
+  await expect(page.getByText('No handled updates today.')).toBeVisible();
+  await today.press('Escape');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+  await trigger.press('Space');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('Home handled filings respect read-only sessions', async t => {
+  const { page, open, reads } = await handledHome(t, { readOnly: true, previous: [filing(70)] });
+  await open();
+  const trigger = page.getByRole('button', { name: 'Doc handled 1 update yesterday' });
+  await trigger.click();
+  assert.deepEqual(reads, [null, '2026-11-02']);
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  await expect(page.getByText('Read-only session')).toBeVisible();
+});
+
+test('Home handled filings leave the Docs read and queue adjacent when both days are empty', async t => {
+  const { page, open, reads } = await handledHome(t);
+  await open();
+  await expect.poll(() => reads.length).toBe(2);
+  await expect(page.locator('.home-docs-read + .home-band')).toHaveCount(1);
+});
+
 // The card moves before the mocked save is recorded, so a test that reads `writes` waits for the save's response first.
 const snoozeSaved = (page, click) => Promise.all([
   page.waitForResponse(response => response.url().endsWith('/mcp') && JSON.parse(response.request().postData()).params?.arguments?.action === 'snooze'),
