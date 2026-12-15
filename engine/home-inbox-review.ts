@@ -265,7 +265,7 @@ function draftRows(
 					or (r.status = 'sent' and (not delivery.sent_confirmed or r.sent_at >= now() - interval '7 days'))
 				)
 				${
-					dashboard && at && !draftId
+					dashboard && !draftId
 						? sql`and (r.status <> 'pending' or not exists (
 					select from email newer
 					join activity source on source.id = newer.activity_id
@@ -899,7 +899,7 @@ export async function lockHomeReview(
 	userId: string,
 ) {
 	const groups = homeReviewGroups(userId, {
-		dashboard: kind === "reply_draft",
+		dashboard: true,
 	});
 	const query =
 		kind === "reply_draft"
