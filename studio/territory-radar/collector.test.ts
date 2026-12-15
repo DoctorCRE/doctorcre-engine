@@ -458,6 +458,9 @@ test("headlines need a property use and development event before tier and story 
 		"Retail store relocates",
 		"Warehouse sold",
 		"Clinic site plan",
+		"Clinic filing",
+		"Dentistry practice adds a second location",
+		"Clinic development",
 	]) {
 		assert.ok(
 			classifySignal({ source, title, summary: "" }).relevance > 0,
