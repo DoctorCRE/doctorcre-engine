@@ -209,7 +209,7 @@ test("one atomic ingest saves and replays its original receipt after a later sta
 		title, summary, source_name, source_url, detected_at, updated_at
 	) select lpad(n::text, 64, '0'), story_key, source_id, first_run_id, last_run_id,
 		n::text, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance,
-		n::text, summary, source_name, source_url,
+		case when n = 5001 then 'Hospital football standouts' else n::text end, 'Clinic site plan', source_name, source_url,
 		case when n = 5002 then now() - interval '46 days' else now() end, now()
 	from sample cross join generate_series(1, 5002) n`,
 		[item.fingerprint],
@@ -254,5 +254,55 @@ test("one atomic ingest saves and replays its original receipt after a later sta
 			cities: ["Example Town"],
 			county_fips: ["12033"],
 		},
+	);
+});
+
+test("ingest filters before fingerprint dedup and preserves structured permits and land sales", async (t) => {
+	const fresh = copyTest();
+	t.after(fresh.cleanup);
+	await fresh.setup();
+	const response = await post(
+		{
+			...valid,
+			sources: [],
+			items: [
+				{ ...item, title: "Hospital announces football standouts" },
+				item,
+				{
+					...item,
+					fingerprint: "b".repeat(64),
+					title: "Hospital expansion",
+					relevance: 0,
+				},
+				{
+					...item,
+					fingerprint: "c".repeat(64),
+					title: "School students of the month",
+				},
+				...[
+					"nwfwmd-notices-of-receipt",
+					"fdep-erp-nwd",
+					"floridagio-cadastral",
+				].map((source_id, i) => ({
+					...item,
+					fingerprint: String(i).repeat(64),
+					source_id,
+					category: "other",
+					title: "Example Point",
+					summary: "",
+				})),
+			],
+		},
+		{ DATABASE_WRITER: { connectionString: fresh.connectionString } },
+	);
+	assert.equal(response.status, 200);
+	assert.equal((await response.json<RadarReceipt>()).items_new, 4);
+	assert.deepEqual(
+		(
+			await fresh.db.query(
+				"select title from territory_radar_item order by title",
+			)
+		).rows.map((row) => row.title),
+		["Example Point", "Example Point", "Example Point", "Example clinic"],
 	);
 });

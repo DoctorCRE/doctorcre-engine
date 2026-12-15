@@ -66,11 +66,13 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 			summary, source_url, source_name, detected_at, updated_at)
 		select entry.id, repeat(entry.letter, 64), repeat(entry.letter, 64), 'civicclerk-escambiacofl',
 			posted.id, posted.id, entry.letter, entry.corridor, 'Example County', entry.category,
-			'filed', 1, entry.confidence, entry.relevance, entry.title, 'Sample development',
+			'filed', 1, entry.confidence, entry.relevance, entry.title, 'Office site plan',
 			'https://records.example.test/example', 'Example County', '2027-01-04T02:10:00.123456Z', now()
 		from posted cross join (values
 			('${item}'::uuid, 'a', 'pensacola', 'medical', 'official', 80, 'Clinic on First Road'),
-			('${second}'::uuid, 'b', 'mobile', 'office', 'reported', 30, 'Example Tower')
+			('${second}'::uuid, 'b', 'mobile', 'office', 'reported', 30, 'Example Tower'),
+			(gen_random_uuid(), 'c', 'mobile', 'office', 'reported', 100, 'Hospital football standouts'),
+			(gen_random_uuid(), 'd', 'mobile', 'office', 'reported', 0, 'Clinic expansion')
 		) entry(id, letter, corridor, category, confidence, relevance, title)`);
 	const binding = { connectionString: fresh.connectionString };
 	const env = { DATABASE: binding, DATABASE_WRITER: binding };
@@ -163,7 +165,7 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 		new Date("2027-01-04T12:30:00Z"),
 	);
 	await db.query(
-		"update territory_radar_item set title = 'New name' where id = $1",
+		"update territory_radar_item set title = 'New clinic site plan' where id = $1",
 		[item],
 	);
 	assert.equal(
@@ -195,6 +197,17 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 	).json<RadarSnapshot>();
 	assert.equal(other.top[0]?.title, "Clinic on First Road");
 	assert.equal(other.top[0]?.my_state, null);
+	await db.query(
+		"update territory_radar_item set relevance = 0 where id = $1",
+		[item],
+	);
+	const filtered = await (
+		await get(`${feed}/snapshot`, "example_b")
+	).json<RadarSnapshot>();
+	assert.deepEqual(
+		filtered.top.map((card) => card.item_id),
+		[second],
+	);
 	assert.deepEqual(await (await state(null)).json(), {
 		item_id: item,
 		state: null,

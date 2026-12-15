@@ -2866,3 +2866,29 @@ for (const owners of [1, 2]) {
 		);
 	});
 }
+
+test("nearby Radar filters noise, withdrawn projects and rumors before filling all three slots", async (t) => {
+	const { db, partner } = await setup(t);
+	await db.query(`
+	insert into candidate (id, source, source_key, source_row, name, qualification)
+	values ('00000000-0000-4000-8000-000000000501','example','example','{"city":"Pensacola","county":"Escambia","state":"FL"}','Example Lead','Example qualification');
+	set engine.job = 'territory_radar';
+	with run as (
+	insert into territory_radar_run (run_key,collector_version,started_at,finished_at,request_hash,items_received)
+	values (gen_random_uuid(),'example',now(),now(),repeat('b',64),7) returning id
+	)
+	insert into territory_radar_item (fingerprint,story_key,source_id,first_run_id,last_run_id,external_id,corridor,jurisdiction,category,stage,signal_tier,confidence,relevance,title,summary,source_url,source_name,detected_at,updated_at)
+	select lpad(n::text,64,'0'),repeat('a',64),'civicclerk-escambiacofl',run.id,run.id,n::text,'pensacola','Example','medical',
+	case when n=2 then 'withdrawn' else 'filed' end,1,case when n=3 then 'rumor' else 'official' end,case when n=4 then 0 else 75 end,
+	case when n=1 then 'Hospital football standouts' else 'Clinic expansion '||n end,'','https://example.test/notice','Example',now()-n*interval '1 day',now()
+	from run cross join generate_series(1,7) n`);
+	const profile = leadProfileSchema.parse(
+		await expectJson(
+			await partner("/profile/00000000-0000-4000-8000-000000000501"),
+		),
+	);
+	assert.deepEqual(
+		profile.territory_radar.map((item) => item.title),
+		["Clinic expansion 5", "Clinic expansion 6", "Clinic expansion 7"],
+	);
+});

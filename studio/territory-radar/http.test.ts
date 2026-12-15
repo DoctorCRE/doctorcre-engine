@@ -258,3 +258,19 @@ test("the default lookup is the real resolver, with no bypass", async () => {
 	await assert.rejects(http.text("http://localhost/"), { kind: "http_error" });
 	assert.equal(fetches, 0);
 });
+
+test("a normal page with Cloudflare precursor loads, but a challenge still blocks the host", async () => {
+	const { http, fetched } = guardedHttp(
+		(request) =>
+			new Response(
+				request.url.endsWith("/agenda")
+					? '<html><script src="/cdn-cgi/challenge-platform/h/g/scripts/precursor/main.js"></script><h1>Agenda</h1>'
+					: '<html><form id="challenge-form"></form>',
+			),
+	);
+	const host = `https://${publicV4}`;
+	assert.equal((await http.text(host + "/agenda")).kind, "ok");
+	await assert.rejects(http.text(host + "/challenge"));
+	await assert.rejects(http.text(host + "/agenda"));
+	assert.equal(fetched.length, 2);
+});

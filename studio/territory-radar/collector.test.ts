@@ -174,6 +174,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	const duplicate =
 		"<item><guid>2</guid><title>Ignored duplicate</title><link>https://news.example.test/2</link></item>";
 	const news = `<rss><channel>
+${Array.from({ length: 2000 }, (_, i) => `<item><guid>noise-${i}</guid><title>Daphne hospital sports standouts</title><link>https://news.example.test/noise/${i}</link></item>`).join("")}
 		<item><guid>1</guid><title>${title}</title><link>https://news.example.test/1</link></item>
 		<item><guid>2</guid><title>${title}</title><link>https://news.example.test/2</link></item>
 		${duplicate}
@@ -263,7 +264,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
 	assert.equal(batch.collector_version, "territory-radar-collector.v1");
 	assert.deepEqual(batch.sources, [
-		{ source_id: source.id, status: "ok", items_seen: 5, error_kind: null },
+		{ source_id: source.id, status: "ok", items_seen: 2005, error_kind: null },
 	]);
 	assert.partialDeepStrictEqual(batch.items, [
 		{
@@ -412,4 +413,59 @@ test("schedules the weekly runtime for Sunday at 20:00 Central on the Studio", (
 	const setup = readFileSync(new URL("./README.md", import.meta.url), "utf8");
 	assert.match(setup, /America\/Chicago/);
 	assert.match(setup, /pdftotext/);
+});
+
+test("headlines need a property use and development event before tier and story bonuses", async () => {
+	const { classifySignal } = await import("./classify.ts");
+	for (const title of [
+		"Hospital announces student of the month",
+		"Hospital expansion fundraiser football standouts",
+		"Office awards school students",
+		"Police arrest suspect as store opens",
+		"Obituary for hospital construction director",
+		"Office announces holiday hours",
+		"Store hours",
+		"Bridge results",
+		"Commission agenda",
+		"Project approved",
+		"Hospital",
+		"New office staff",
+		"Hospital announces new chief",
+		"Office plans holiday party",
+	]) {
+		assert.equal(
+			classifySignal({
+				source,
+				title,
+				summary: "",
+				corroborations: 4,
+				changed_this_week: true,
+			}).relevance,
+			0,
+			title,
+		);
+	}
+	for (const title of [
+		"New medical office opens",
+		"Hospital expansion approved",
+		"Bridge construction begins",
+		"Retail store relocates",
+		"Warehouse sold",
+		"Clinic site plan",
+	]) {
+		assert.ok(
+			classifySignal({ source, title, summary: "" }).relevance > 0,
+			title,
+		);
+	}
+	for (const adapter of ["nwfwmd-json", "arcgis-rest"] as const) {
+		assert.ok(
+			classifySignal({
+				source: { ...source, adapter, default_confidence: "official" },
+				title: "Example Point",
+				summary: "",
+				category: "other",
+			}).relevance > 0,
+		);
+	}
 });
