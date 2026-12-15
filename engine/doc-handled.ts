@@ -58,6 +58,9 @@ const state = sql<HandledMail["state"]>`case
 		select from deal_todo_mail_proof p where p.activity_id = h.activity_id and p.deal_id = d.id
 	) or exists (
 		select from deal_mail_change r where r.activity_id = h.activity_id and r.deal_id = d.id
+	) or exists (
+		select from doc_deal_decision b where b.activity_id = h.activity_id and b.deal_id = d.id
+			and b.owner_user_id = h.owner_user_id and b.basis_hash is not null
 	) then 'changed'
 	when a.activity_id is null and later.changes = 1 and later.removed then 'undone'
 	when a.created_at = (c.new_value->>'created_at')::timestamptz
