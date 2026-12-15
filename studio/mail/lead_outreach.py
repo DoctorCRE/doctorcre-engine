@@ -107,7 +107,7 @@ def reconcile(config, door, path, record, sent, at):
 def in_send_window(now):
     local = now.astimezone(CENTRAL)
     minute = local.hour * 60 + local.minute
-    return local.weekday() < 5 and (465 <= minute <= 675 or 810 <= minute <= 1050)
+    return local.weekday() < 5 and (465 <= minute <= 675 or 810 <= minute <= 1260)
 
 
 def local_delivery_blocks(path, record, now):
