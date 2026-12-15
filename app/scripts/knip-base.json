@@ -17,7 +17,6 @@
     "js/charts-page.js",
     "js/charts.js",
     "js/conversations.js",
-    "js/home-boot.js",
     "js/invoice-tracker-fixture.d.ts",
     "js/invoice-tracker-model.d.ts",
     "js/invoice-tracker.js",
