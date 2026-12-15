@@ -165,6 +165,9 @@ test("Calendar shows both partners' meetings and tours on their Central day with
 
           // A computer reads the address's day in the pane; a phone opens a tapped day as a sheet, which is modal.
           const phone = width < 1024;
+          if (!phone) {
+            await expect(page.locator("#calGrid .cal-chip-time")).toHaveText(["9a", "2:30p", "11:30p"]);
+          }
           const closeOnPhone = async () => {
             if (phone) await page.getByRole("button", { name: "Close day" }).click();
           };
