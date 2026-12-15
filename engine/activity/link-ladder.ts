@@ -212,13 +212,17 @@ const streetTypes = [
 ].join("|");
 const streetWord =
 	"(?!(?:[ap]\\.?m|years?|months?|days?|hours?|minutes?|options?|weeks?|seconds?)\\b)[\\p{L}\\d][\\p{L}\\d'’-]*\\.?";
+const direction = [
+	...Object.keys(directions),
+	...Object.values(directions),
+].join("|");
 const STREET_ADDRESS = new RegExp(
-	"\\b\\d{1,6}[ \\t]+(?:" +
-		streetWord +
-		"[ \\t]+){1,5}?(?:" +
-		streetTypes +
-		")\\b",
+	`\\b\\d{1,6}[ \\t]+(?:${streetWord}[ \\t]+){1,5}?(?:${streetTypes})\\b(?:\\.?[ \\t]+(?:${direction})\\b)?`,
 	"giu",
+);
+const sentenceBreak = new RegExp(
+	`(?<!\\b(?:Dr|[A-Z]|[ap]\\.m)\\.)(?<=[.!?])(?!\\s+(?:${direction})\\b)\\s+`,
+	"i",
 );
 const UNIT_DESIGNATOR =
 	/\s+(?:(?:suite|ste|unit|apt|floor|fl|bldg|building)\b|#).*$/i;
@@ -264,6 +268,21 @@ const contact =
 const closing =
 	/^(?:--|(?:thanks|thank you|best|best regards|kind regards|regards|sincerely|cheers)[,.!]?|sent from my .*)$/i;
 
+const venue =
+	/^(?:location|where|venue|meeting location|office|mailing address|office address)\s*:/i;
+
+function contactBlockStart(lines: string[]) {
+	let start = lines.findLastIndex((line) => contact.test(line));
+	if (start < 0 || lines.length - start > 8) return lines.length;
+	while (start > Math.max(0, lines.length - 8)) {
+		const previous = lines[start - 1];
+		if (!previous || transaction.test(previous) || /[.!?]$/.test(previous))
+			break;
+		start--;
+	}
+	return start;
+}
+
 function passagesOf(text: string, subject: string) {
 	const lines = beforeEmailHistory(text)
 		.split(/\r?\n/)
@@ -272,18 +291,19 @@ function passagesOf(text: string, subject: string) {
 		(line, i) => line === "--" || (lines.length - i <= 8 && closing.test(line)),
 	);
 	const recent = end < 0 ? lines : lines.slice(0, end);
+	const contactStart = contactBlockStart(recent);
 	const passages = recent.flatMap((line, i) => {
 		if (!line || line.startsWith(">")) return [];
-		if (
-			!transaction.test(line) &&
-			(/^(?:location|where|venue|meeting location|office|mailing address|office address)\s*:/i.test(
-				line,
-			) ||
-				(recent.slice(Math.max(0, i - 1), i + 2).some((x) => contact.test(x)) &&
-					(contact.test(line) || /^\d/.test(line))))
-		)
-			return [];
-		return line.split(/(?<!\b(?:Dr|[A-Z]|[ap]\.m)\.)(?<=[.!?])\s+/i);
+		const previous = recent[i - 1] ?? "";
+		const wrapped = transaction.test(previous) && !/[.!?]$/.test(previous);
+		if (!transaction.test(line) && !wrapped) {
+			if (contact.test(line) || venue.test(line)) return [];
+			const contactStreet =
+				/^\d/.test(line) &&
+				(contact.test(previous) || contact.test(recent[i + 1] ?? ""));
+			if (i >= contactStart || contactStreet) return [];
+		}
+		return line.split(sentenceBreak);
 	});
 	return subject &&
 		(!/^(?:(?:re|fwd?)\s*:\s*)*(?:location|venue|where)\s*:/i.test(subject) ||
@@ -489,8 +509,9 @@ export function matchFiling({
 						.map((p) => ({ deal: d.deal_id, id: p.id })),
 				)
 			: [];
-	const supported = new Set(practices.map((p) => p.id)).size === 1;
 	const matchingDeals = new Set(practices.map((p) => p.deal));
+	const supported =
+		matchingDeals.size > 1 || new Set(practices.map((p) => p.id)).size === 1;
 	const addressFor = (d: FilingDealOption) =>
 		addresses.find((a) => d.client_addresses?.includes(a)) ??
 		(supported && matchingDeals.has(d.deal_id) ? sender : undefined);

@@ -63,8 +63,8 @@ before(async () => {
 		insert into party_role (party_id, role) values
 			('${singleClient}', 'client'), ('${multiClient}', 'client');
 		insert into party_email (party_id, address, label) values
-			('${singleClient}', 'single-client@example.test', 'work'),
-			('${multiClient}', 'multi-client@example.test', 'work');
+			('${singleClient}', 'client@single.example.test', 'work'),
+			('${multiClient}', 'client@multi.example.test', 'work');
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Example Deal', '${partnerA}'), ('${otherDeal}', 'Other Deal', '${partnerA}'),
 			('${clientDeal}', 'Example Client Deal', '${partnerA}');
@@ -102,7 +102,7 @@ function mail(
 
 function clientMail(name: string, conversation: string, earlier = false) {
 	const message = mail(name, conversation, [], earlier);
-	message.email.sender = "single-client@example.test";
+	message.email.sender = "client@single.example.test";
 	message.email.body = "Confirmed, see you then.";
 	return message;
 }
@@ -300,7 +300,7 @@ test("a reply files to the only client deal from party-only conversation history
 test("party-only conversation history for a client with two deals leaves the reply in review", async () => {
 	const conversation = "Outlook-multi-client";
 	const earlier = clientMail("multi-client-parent", conversation, true);
-	earlier.email.sender = "multi-client@example.test";
+	earlier.email.sender = "client@multi.example.test";
 	assert.deepEqual((await store(earlier)).about, [{ party_id: multiClient }]);
 
 	const message = clientMail("multi-client-reply", conversation);
@@ -382,7 +382,7 @@ test("an added lender stays on the conversation deal and a competing client need
 	});
 	const competing = clientMail("client-competitor-reply", conversation);
 	competing.email.recipients.push({
-		address: "multi-client@example.test",
+		address: "client@multi.example.test",
 		kind: "to",
 	});
 	const reply = await store(competing);
@@ -446,7 +446,7 @@ test("direct client addresses and current company contacts file without a proper
 			('${current}', '${singleClient}', null), ('${former}', '${singleClient}', '2026-10-01');
 		commit;`);
 	for (const [sender, party_id] of [
-		["single-client@example.test", singleClient],
+		["client@single.example.test", singleClient],
 		["direct-client@example.test", direct],
 		["current-client@example.test", current],
 	] as const) {

@@ -539,26 +539,22 @@ test("a street direction after the suffix distinguishes sites and accepts abbrev
 		["SE", "Southeast"],
 		["SW", "Southwest"],
 	] as const) {
-		const rank = (direction: string) =>
+		const address = `742 Fable Road ${long}`;
+		const rank = (text: string) =>
 			rankFilingChoices({
 				...franchise,
-				deals: [
-					{
-						...annex,
-						properties: [
-							{ name: null, address: `742 Fable Rd. ${short}, Suite 4` },
-						],
-					},
-				],
-				text: `Floor plan 742 Fable Road ${direction}`,
+				deals: [{ ...annex, properties: [{ name: null, address }] }],
+				text,
+				subject: "Update",
 			});
+		const text = `Floor plan 742 Fable Rd.  ${short}`;
 		assert.deepEqual(
-			rank(long).map((c) => c.id),
-			[annex.deal_id],
+			rank(text).map((c) => [c.id, c.passage]),
+			[[annex.deal_id, text]],
 		);
 		const other = short === "SE" ? "NW" : "SE";
 		assert.deepEqual(
-			rank(other).map((c) => [c.kind, c.name]),
+			rank(`Floor plan 742 Fable Road ${other}`).map((c) => [c.kind, c.name]),
 			[["new_engagement", `742 Fable Road ${other}`]],
 		);
 	}
@@ -578,13 +574,31 @@ test("a signature without a sign-off cannot supply a building or practice", () =
 	}
 });
 
+test("a paragraph above a contact block still supplies deal evidence", () => {
+	const choices = rankFilingChoices({
+		...franchise,
+		deals: [annex],
+		subject: "Update",
+		text: "Silverwing Annex\n\nAlex Example\nExample Brokerage\nalex@broker.test",
+	});
+	assert.deepEqual(
+		choices.map((c) => c.id),
+		[annex.deal_id],
+	);
+});
+
 test("a wrapped transaction street still conflicts with the subject near contact details", () => {
-	for (const cue of ["New site:", "Floor plan for", "Tour:"]) {
+	for (const cue of [
+		"New site:\n",
+		"Floor plan for\n",
+		"Tour:\n",
+		"New site:\nLocation: ",
+	]) {
 		const choices = rankFilingChoices({
 			...franchise,
 			deals: [annex],
 			subject: "Silverwing Annex",
-			text: `${cue}\n17 Novel Ave\ncoordinator@calendar.example.test`,
+			text: `${cue}17 Novel Ave\ncoordinator@calendar.example.test`,
 		});
 		assert.equal(needsFilingReview(choices), true, cue);
 		assert.equal(
