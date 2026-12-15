@@ -11,6 +11,7 @@ import type {
 } from "../../shared/deals.ts";
 import type { HandledMail } from "../../shared/doc-handled.ts";
 import { Refusal, unregisteredFields } from "../answer.ts";
+import { assignProposalRelease } from "../attention-sweeps.ts";
 import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
 import { lockReplyReviewConversation } from "../home-email-thread.ts";
@@ -34,8 +35,11 @@ import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
 import {
 	eligibleMailLinks,
+	filingConflict,
+	filingReviewEvidence,
 	firstDeliveryVendor,
 	linkFacts,
+	mailFilingAllowed,
 	reviewedDeal,
 } from "./filing-evidence.ts";
 import { introductionMail } from "./introduction-judgment.ts";
@@ -410,6 +414,25 @@ async function insertActivity(
 	return id;
 }
 
+export async function requestDealFiling(
+	tx: Transaction<DB>,
+	source: string,
+	deal: string,
+	evidence: string,
+) {
+	const {
+		rows: [proposal],
+	} = await sql<{
+		id: string;
+		ball_user_id: string | null;
+		created_at: string;
+	}>`
+		insert into proposal (kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job)
+		values ('file_to_deal', ${source}, 'email', ${deal}, ${evidence}, 'mail_capture')
+		on conflict do nothing returning id, ball_user_id, created_at`.execute(tx);
+	if (proposal) await assignProposalRelease(tx, proposal);
+}
+
 export async function lockEmail(tx: Transaction<DB>, messageId: string) {
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`email ${messageId}`}, 0))`.execute(
 		tx,
@@ -488,6 +511,7 @@ export async function recordEmail(
 		.where("email.message_id", "=", message_id)
 		.executeTakeFirst();
 	let link: LinkResult | undefined;
+	let withheld: string | undefined;
 	if (autoFile) {
 		const explicit = records.find((record) => "deal_id" in record);
 		const facts = await linkFacts(tx, {
@@ -498,17 +522,36 @@ export async function recordEmail(
 			explicit_deal_id: explicit?.deal_id.toLowerCase() ?? null,
 		});
 		link = linkLadder(facts);
-		if (link.outcome === "linked") about.push({ deal_id: link.deal_id });
+		if (link.outcome === "linked") {
+			const ask = !stored && !explicit && !(await mailFilingAllowed(tx));
+			if (
+				ask ||
+				(!stored &&
+					!explicit &&
+					(await filingConflict(
+						tx,
+						{ ...email, authored: email.split?.authored ?? null },
+						link.deal_id,
+					)))
+			) {
+				withheld = link.deal_id;
+				link = {
+					outcome: "review",
+					reason: ask ? "always_ask" : "several_deals",
+				};
+			} else about.push({ deal_id: link.deal_id });
+		}
 		if (!stored && !explicit && facts.conversation.length === 0) {
 			const vendor = await firstDeliveryVendor(tx, sender);
 			if (vendor) about.push(vendor);
 		}
 	}
 	const links = autoFile && stored ? [] : about;
-	let retainedForFiling = false;
+	let retainedForFiling = !!withheld;
 	if (
 		!stored &&
 		!links.length &&
+		!withheld &&
 		!(await keepUnfiledDocSentCopy(tx, email)) &&
 		!(await keepUnfiledTrustedAccountingMail(tx, sender))
 	) {
@@ -540,6 +583,8 @@ export async function recordEmail(
 			? link.rule
 			: undefined;
 	const filedAbout = await linkActivity(tx, activity_id, links, reason);
+	if (withheld)
+		await requestDealFiling(tx, activity_id, withheld, filingReviewEvidence);
 	if (email.sent_capture) await recordSentCapture(tx, email, activity_id);
 	if (
 		autoFile &&
@@ -803,11 +848,48 @@ async function requireAskRecipient(tx: Transaction<DB>, recipient: string) {
 		);
 }
 
+async function studioLinks(
+	tx: Transaction<DB>,
+	activity_id: string,
+	about: About[],
+) {
+	const links = await eligibleMailLinks(tx, activity_id, about);
+	if (!links.some((link) => "deal_id" in link)) return links;
+	const mail = await tx
+		.selectFrom("email")
+		.select(["subject", "body", "authored"])
+		.where("activity_id", "=", activity_id)
+		.executeTakeFirstOrThrow();
+	const existing = await tx
+		.selectFrom("activity_about")
+		.select("deal_id")
+		.where("activity_id", "=", activity_id)
+		.where("deal_id", "is not", null)
+		.execute();
+	const requested = links.flatMap((link) =>
+		"deal_id" in link && !existing.some((row) => row.deal_id === link.deal_id)
+			? [link.deal_id]
+			: [],
+	);
+	const [target, ...others] = new Set(requested);
+	if (
+		target &&
+		(others.length ||
+			!(await mailFilingAllowed(tx)) ||
+			(await filingConflict(tx, mail, target, true)))
+	) {
+		for (const id of [target, ...others])
+			await requestDealFiling(tx, activity_id, id, filingReviewEvidence);
+		return links.filter((link) => !("deal_id" in link));
+	}
+	return links;
+}
+
 async function addLinks(
 	tx: Transaction<DB>,
 	{ activity_id, about }: ActivityLinksReceipt,
 	stamp: Stamp,
-): Promise<ActivityLinksReceipt> {
+) {
 	const stored = await tx
 		.selectFrom("activity")
 		.leftJoin("email", "email.activity_id", "activity.id")
@@ -843,17 +925,25 @@ async function addLinks(
 	}
 	await requireRecords(tx, about);
 	const studio = stamp.job === "mail_capture" && stored.kind === "email";
-	const links = studio
-		? await eligibleMailLinks(tx, activity_id, about)
-		: about;
+	const links = studio ? await studioLinks(tx, activity_id, about) : about;
+	const filed = await linkActivity(
+		tx,
+		activity_id,
+		links,
+		studio ? "studio" : undefined,
+	);
+	const deals = new Set(
+		filed.flatMap((link) => ("deal_id" in link ? [link.deal_id] : [])),
+	);
+	const review =
+		studio &&
+		about.some(
+			(link) => "deal_id" in link && !deals.has(link.deal_id.toLowerCase()),
+		);
 	return {
 		activity_id,
-		about: await linkActivity(
-			tx,
-			activity_id,
-			links,
-			studio ? "studio" : undefined,
-		),
+		...(review && { link: { outcome: "review" as const } }),
+		about: filed,
 	};
 }
 

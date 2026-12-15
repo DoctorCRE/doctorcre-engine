@@ -1005,8 +1005,13 @@ for (const { label, linked, related, dealId, hint, legacy } of [
 	});
 }
 
-for (const decision of ["accept", "dismiss"] as const) {
-	test(`an exact linked filing can ${decision} its sibling group without deciding unrelated reviews`, async () => {
+for (const [decision, single] of [
+	["accept", true],
+	["dismiss", true],
+	["accept", false],
+	["dismiss", false],
+] as const) {
+	test(`an exact linked filing can ${decision} ${single ? "one source" : "its sibling group"} without deciding unrelated reviews`, async () => {
 		const ids = [randomUUID(), randomUUID(), randomUUID()] as const;
 		const activities = [randomUUID(), randomUUID(), randomUUID()];
 		await db.query(`begin; set local engine.job = 'mail_capture';
@@ -1051,11 +1056,23 @@ for (const decision of ["accept", "dismiss"] as const) {
 		}
 		const command = {
 			idempotency_key: key,
+			...(single && { activity_id: activities[0] }),
 			decision,
 			...target,
 			reason: "Example filing correction.",
 		};
+		if (single)
+			assert.equal(
+				(await decide(ids[0], { ...command, activity_id: activities[1] }))[0],
+				409,
+			);
 		const [status, receipt] = await decide(ids[0], command);
+		if (single)
+			assert.equal(
+				(await decide(ids[0], { ...command, activity_id: activities[1] }))[1]
+					.error,
+				"key_reuse",
+			);
 		assert.equal(status, 200);
 		assert.equal(receipt.proposal_id, ids[0]);
 		assert.deepEqual(await decide(ids[0], command), [
@@ -1082,7 +1099,7 @@ for (const decision of ["accept", "dismiss"] as const) {
 			Object.fromEntries(rows.map(({ id, status }) => [id, status])),
 			{
 				[ids[0]]: settled,
-				[ids[1]]: settled,
+				[ids[1]]: single ? "pending" : settled,
 				[ids[2]]: "pending",
 			},
 		);
@@ -1132,7 +1149,14 @@ test("filing accepts the suggested deal, requires a correction reason, and never
 		(await db.query<{ count: number }>("select count(*)::int from deal"))
 			.rows[0]?.count;
 	const before = await countDeals();
+	await db.query(
+		"insert into doc_action_preference(owner_user_id,action_kind,choice) values ($1,'filing','always_ask')",
+		[USER],
+	);
 	const [, p] = await propose({ kind: "file_to_deal", deal_id: DEAL });
+	await db.query("delete from doc_action_preference where owner_user_id=$1", [
+		USER,
+	]);
 	assert.equal((await decide(p.proposal_id, {}))[0], 200);
 	const [, fresh] = await propose({ kind: "possible_new_deal" });
 	assert.equal(

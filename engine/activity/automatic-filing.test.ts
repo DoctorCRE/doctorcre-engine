@@ -1058,6 +1058,29 @@ test("an affiliation ending before the email was sent leaves filing for review",
 	);
 });
 
+test("dismissing one deal suggestion keeps the same email's vendor question pending", async () => {
+	const message = mail("dismiss-deal", "Independent vendor question");
+	message.email.sender = "ambiguous-contact@example.test";
+	const activity_id = await captureForJudgment(message);
+	const filing = await propose(activity_id);
+	assert.equal(
+		await (await claimFiling(partnerA, activity_id)).answer([]),
+		204,
+	);
+	const [status, result] = await save(partner, `proposals/${filing}/decision`, {
+		idempotency_key: randomUUID(),
+		decision: "dismiss",
+		activity_id,
+	});
+	assert.equal(status, 200);
+	assert.equal(result.status, "dismissed");
+	const { rows } = await db.query(
+		"select status from proposal where activity_id = $1 and filing_scope = 'vendor'",
+		[activity_id],
+	);
+	assert.deepEqual(rows, [{ status: "pending" }]);
+});
+
 test("a vendor-only fallback offers and accepts a vendor choice", async () => {
 	const message = mail("vendor-review", "Vendor filing review");
 	message.email.sender = "ambiguous-contact@example.test";
@@ -1504,3 +1527,202 @@ test("a Sent observation does not earn an automatic filing", async () => {
 		0,
 	);
 });
+
+for (const route of [
+	"judgment",
+	"studio",
+	"history",
+	"new site",
+	"ask after claim",
+	"changed",
+]) {
+	test(`late thread evidence via ${route} keeps the exact source and independent reply`, async () => {
+		const thread = `Late ${route}`;
+		const message = mail(thread.replaceAll(" ", "-"), thread);
+		const authored =
+			route === "new site"
+				? "Please check 100 Example Road."
+				: "Please review.";
+		const email = {
+			...message.email,
+			body: authored + "\n" + evidence,
+			authored,
+			history: evidence,
+		};
+		const { activity_id } = await store({ ...message, email });
+		const pending = await propose(activity_id);
+		const [, draft] = await save(capture, "reply-drafts", {
+			idempotency_key: randomUUID(),
+			activity_id,
+			evidence,
+			body: "I’ll check.",
+			subject: "Re: Floor plan",
+		});
+		assert.ok(typeof draft.draft_id === "string");
+		await store(
+			mail(
+				"parent-" + message.email.message_id.split("@")[0],
+				thread,
+				[{ deal_id: deal }],
+				true,
+			),
+		);
+		if (route === "studio") {
+			await save(capture, "proposals", {
+				idempotency_key: randomUUID(),
+				kind: "file_to_deal",
+				activity_id,
+				deal_id: deal,
+				evidence,
+			});
+		} else {
+			await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${partnerA}';
+ update doc_judgment_job set state='failed' where state='queued' and owner_user_id='${partnerA}';
+ select queue_email_filing('${activity_id}'); commit`);
+			const claim = await claimFiling(partnerA, activity_id);
+			if (route === "changed")
+				await db.query(
+					`begin; set local engine.job='old_system'; update email set subject='Revised' where activity_id='${activity_id}'; commit`,
+				);
+			if (route === "ask after claim")
+				await db.query(
+					`insert into doc_action_preference(owner_user_id,action_kind,choice) values ('${partnerA}','filing','always_ask')`,
+				);
+			try {
+				assert.equal(
+					await claim.answer([
+						{
+							...fact("deal", deal, "Check the plan"),
+							quote: route === "history" ? evidence : message.email.subject,
+						},
+					]),
+					route === "changed" ? 404 : 204,
+				);
+			} finally {
+				if (route === "ask after claim")
+					await db.query(
+						`delete from doc_action_preference where owner_user_id='${partnerA}'`,
+					);
+			}
+		}
+		const filed = route === "judgment" || route === "studio";
+		const { rows } = await db.query(
+			`select a.deal_id, h.reason from activity_about a left join doc_handled_mail h using(activity_id) where a.activity_id=$1 and a.deal_id is not null`,
+			[activity_id],
+		);
+		assert.deepEqual(rows, filed ? [{ deal_id: deal, reason: route }] : []);
+		const [reply] = await cards(draft.draft_id);
+		assert.equal(reply?.reply_draft_id, draft.draft_id);
+		assert.equal(
+			(await filingProposals(activity_id)).includes(pending),
+			!filed,
+		);
+		if (filed)
+			assert.equal(
+				(
+					await save(partner, `proposals/${pending}/decision`, {
+						idempotency_key: randomUUID(),
+						decision: "accept",
+						activity_id,
+						deal_id: otherDeal,
+						reason: "Move it.",
+					})
+				)[0],
+				409,
+			);
+	});
+}
+
+test("the morning keeps a reply and the new site while two filings enter the feed", async () => {
+	const thread = "Morning plans";
+	const first = await store(clientMail("morning-first", thread, true));
+	const second = await store(clientMail("morning-second", thread));
+	const third = clientMail("morning-third", thread);
+	third.email.body = "Compare 321 Example Road and 62 Sample Lane.";
+	const review = await store(third);
+	const [status, draft] = await save(capture, "reply-drafts", {
+		idempotency_key: randomUUID(),
+		activity_id: first.activity_id,
+		evidence: "Confirmed, see you then.",
+		body: "I’ll bring the plans.",
+		subject: "Re: Floor plan",
+	});
+	assert.equal(status, 201);
+	assert.ok(typeof draft.draft_id === "string");
+	const [reply] = await cards(draft.draft_id);
+	assert.ok(reply && Array.isArray(reply.filing_members));
+	assert.deepEqual(
+		reply.filing_members.filter(isArguments).map((row) => row.activity_id),
+		[review.activity_id],
+	);
+	assert.deepEqual(
+		await handledSources([
+			first.activity_id,
+			second.activity_id,
+			review.activity_id,
+		]),
+		new Set([first.activity_id, second.activity_id]),
+	);
+});
+
+async function handledSources(ids: string[]) {
+	const [status, feed] = await save(partner, "doc/handled", {}, "GET");
+	assert.equal(status, 200);
+	assert.ok(Array.isArray(feed.items));
+	return new Set(
+		feed.items
+			.filter(isArguments)
+			.flatMap(({ source }) =>
+				isArguments(source) &&
+				typeof source.activity_id === "string" &&
+				ids.includes(source.activity_id)
+					? [source.activity_id]
+					: [],
+			),
+	);
+}
+
+for (const conflict of [false, true])
+	test(`49 messages leave ${conflict ? 8 : 7} decisions without losing a source`, async () => {
+		const ids: string[] = [];
+		for (let i = 0; i < 49; i++) {
+			const name = `day-${conflict}-${i}`;
+			const message = i < 42 ? clientMail(name, name) : mail(name, name);
+			if (conflict && i === 41)
+				message.email.body = "Please also check 500 Example Road.";
+			const { activity_id } = await store(message);
+			ids.push(activity_id);
+			if (i >= 42) await propose(activity_id);
+		}
+		const handled = await handledSources(ids);
+		const response = await request(
+			partner,
+			"home/inbox",
+			{ method: "GET" },
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		const payload: unknown = await response.json();
+		assert.ok(isArguments(payload) && Array.isArray(payload.items));
+		const pending = payload.items
+			.filter(isArguments)
+			.flatMap(({ filing_members }) =>
+				Array.isArray(filing_members)
+					? filing_members
+							.filter(isArguments)
+							.filter(
+								(m) =>
+									typeof m.activity_id === "string" &&
+									ids.includes(m.activity_id),
+							)
+					: [],
+			);
+		assert.equal(handled.size, conflict ? 41 : 42);
+		assert.equal(
+			new Set(pending.map((m) => m.proposal_id)).size,
+			conflict ? 8 : 7,
+		);
+		assert.deepEqual(
+			new Set([...handled, ...pending.map((m) => m.activity_id)]),
+			new Set(ids),
+		);
+	});

@@ -156,13 +156,11 @@ test("a partner's deal link settles the requests it answers and keeps conflictin
 test("mail capture's replay link settles a request without naming a partner", async () => {
 	const mail = await email("capture-link");
 	await proposed(mail, deal);
-	await proposed(mail);
 	const [status, body] = await link(capture, mail, deal);
 	assert.equal(status, 200, JSON.stringify(body));
 	assert.deepEqual(body.about, [{ party_id: contact }, { deal_id: deal }]);
 	assert.deepEqual(await filings(mail), [
 		request("file_to_deal", deal, "superseded"),
-		request("possible_new_deal", null, "superseded"),
 	]);
 	const { rows } = await db.query(
 		"select changed_by_job, changed_by_user_id, changed_for_user_id from proposal where activity_id = $1",
@@ -174,12 +172,53 @@ test("mail capture's replay link settles a request without naming a partner", as
 			changed_by_user_id: null,
 			changed_for_user_id: partnerA,
 		},
-		{
-			changed_by_job: "mail_capture",
-			changed_by_user_id: null,
-			changed_for_user_id: partnerA,
-		},
 	]);
+});
+
+for (const matching of [false, true]) {
+	test(`Studio leaves an unscoped new-deal question pending ${matching ? "with" : "without"} a matching suggestion`, async () => {
+		const mail = await email(`open-question-${matching}`);
+		if (matching) await proposed(mail, deal);
+		await proposed(mail);
+		const [status, body] = await link(capture, mail, deal);
+		assert.equal(status, 200);
+		const { rows } = await db.query(
+			"select deal_id from activity_about where activity_id = $1 and deal_id is not null",
+			[mail],
+		);
+		assert.deepEqual(
+			{ link: body.link, deals: rows, proposals: await filings(mail) },
+			{
+				link: { outcome: "review" },
+				deals: [],
+				proposals: [
+					...(matching ? [request("file_to_deal", deal)] : []),
+					request("possible_new_deal", null),
+				],
+			},
+		);
+	});
+}
+
+test("accepting a single deal suggestion settles the same email's new-deal question", async () => {
+	const activity_id = await email("accept-one");
+	const suggestion = await proposed(activity_id, deal);
+	const question = await proposed(activity_id);
+	const [status, result] = await save(
+		partner,
+		`proposals/${suggestion}/decision`,
+		{
+			idempotency_key: randomUUID(),
+			activity_id,
+			decision: "accept",
+			reason: "Confirmed the deal.",
+		},
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	const { rows } = await db.query("select status from proposal where id = $1", [
+		question,
+	]);
+	assert.deepEqual(rows, [{ status: "superseded" }]);
 });
 
 test("a request for the deal an email is on is saved settled and a later question stays a correction", async () => {

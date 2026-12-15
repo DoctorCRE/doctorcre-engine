@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { ProposalDecisionReceipt } from "../shared/home.ts";
 import {
+	decideAutomaticFiling,
 	filedDealRequest,
 	filingReviewNeeded,
 	filingScope,
@@ -17,7 +18,7 @@ import {
 	mailTargetEligible,
 	type TypedMail,
 } from "./activity/mail-task.ts";
-import { lockEmail } from "./activity/next-record.ts";
+import { linkActivity, lockEmail } from "./activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
 import { assignProposalRelease } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
@@ -135,6 +136,7 @@ const edits = {
 	due_on: clearable(isCalendarDate),
 };
 const decision = {
+	activity_id: optional(isUuid),
 	idempotency_key: isUuid,
 	decision: (v: unknown): v is "accept" | "dismiss" =>
 		v === "accept" || v === "dismiss",
@@ -424,6 +426,28 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 						}))
 					)
 						return { status: "already_confirmed" };
+				}
+				if (
+					stamp.job === "mail_capture" &&
+					r.kind === "file_to_deal" &&
+					r.deal_id
+				) {
+					const receipt = await storeProposal(tx, r);
+					if (receipt.status === "pending") {
+						const decision = await decideAutomaticFiling(
+							tx,
+							r.activity_id,
+							r.deal_id.toLowerCase(),
+						);
+						if (decision.outcome === "file")
+							await linkActivity(
+								tx,
+								r.activity_id,
+								[{ deal_id: decision.dealId }],
+								"studio",
+							);
+					}
+					return receipt;
 				}
 				return typed
 					? storeProposal(
@@ -716,7 +740,10 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					.where("id", "=", r.proposal_id)
 					.executeTakeFirst();
 				const members = await lockDecision(tx, r.proposal_id, {
-					grouped: !!clicked && groupedDecisionKinds.includes(clicked.kind),
+					grouped:
+						!r.activity_id &&
+						!!clicked &&
+						groupedDecisionKinds.includes(clicked.kind),
 				});
 				if (!members.includes(r.proposal_id.toLowerCase()))
 					return fail(404, "not_found");
@@ -752,6 +779,13 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					)
 					.executeTakeFirst();
 				if (!p) return fail(404, "not_found");
+				if (
+					r.activity_id &&
+					(p.activity_kind !== "email" ||
+						!filingKinds.includes(p.kind) ||
+						p.activity_id !== r.activity_id.toLowerCase())
+				)
+					return fail(409, "version_conflict");
 				if (p.status !== "pending")
 					return fail(409, "already_decided", {
 						status: p.status,
@@ -878,10 +912,12 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					accepts && p.kind === "next_step"
 						? members.filter((id) => id !== p.id)
 						: [];
-				if (filing)
-					await sql`select set_config('engine.attention_holder_settlement', 'on', true)`.execute(
+				if (filing) {
+					const settlement = r.activity_id && !accepts ? "selected_only" : "on";
+					await sql`select set_config('engine.attention_holder_settlement', ${settlement}, true)`.execute(
 						tx,
 					);
+				}
 				const updateDecision = () =>
 					sql<{
 						id: string;

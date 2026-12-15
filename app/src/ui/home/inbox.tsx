@@ -23,6 +23,7 @@ import { cardKey, type MarkSelection, type MarkUndo, markArgs, markDropTarget, m
 import {
   type DealFilingReason,
   draftReference,
+  filingMembers,
   hasEngineReview,
   loadEngineReview,
   proposalIds,
@@ -193,7 +194,7 @@ type TaskCommand = Readonly<{
 type DropTarget =
   | { kind: "step"; id: string; version: number }
   | { kind: "draft"; id: string; version: number }
-  | { kind: "suggestions"; ids: string[] }
+  | { kind: "suggestions"; ids: string[]; activity_id?: string }
   | { kind: "mark" };
 
 export function dropTarget(item: InboxItem): DropTarget | null {
@@ -211,9 +212,13 @@ export function dropTarget(item: InboxItem): DropTarget | null {
   if (draft?.status === "pending" && /^\d+$/.test(draft.version) && Number.isSafeInteger(Number(draft.version)))
     return { kind: "draft", id: draft.id, version: Number(draft.version) };
   const ids = proposalIds(item);
+  if (ids.length > 1 && filingMembers(item)?.size) return null;
   const suggestionId = item.item_id.startsWith("suggestion:") ? item.item_id.slice("suggestion:".length) : null;
   const dropIds = ids.length ? ids : suggestionId && uuid(suggestionId) ? [suggestionId] : [];
-  if (dropIds.length && item.home_proposal_drop) return { kind: "suggestions", ids: dropIds };
+  if (dropIds[0] && item.home_proposal_drop) {
+    const activity_id = filingMembers(item)?.get(dropIds[0])?.emailId;
+    return { kind: "suggestions", ids: dropIds, ...(activity_id && { activity_id }) };
+  }
   if (item.source_type === "next_action") return { kind: "step", id: item.action_id, version: item.action_version };
   if (dropIds.length) return null;
   return item.home_mark_drop && markDropTarget(item) ? { kind: "mark" } : null;
@@ -1089,7 +1094,12 @@ export function createInboxClient(
           target.ids.map((id, index) =>
             confirm(
               "decide-engine-home-proposal",
-              { id, decision: "dismiss", idempotency_key: cardKey(idempotency_key, index) },
+              {
+                id,
+                decision: "dismiss",
+                ...(target.activity_id && { activity_id: target.activity_id }),
+                idempotency_key: cardKey(idempotency_key, index),
+              },
               "proposal_id" satisfies keyof ProposalDecisionReceipt,
               id,
               "dismissed",
@@ -1207,6 +1217,7 @@ export function createInboxClient(
     )
       throw unavailable();
     if (kind === "suggestion") {
+      if (filingMembers(item)?.has(id) && !exact) return { state: "active", item };
       const refs = Array.isArray(value.suggestions) ? value.suggestions : [];
       const ref: unknown = refs.find((entry: unknown) => object(entry) && entry.id === id);
       const filing = object(ref) && (ref.kind === "file_to_deal" || ref.kind === "possible_new_deal");
@@ -1224,6 +1235,9 @@ export function createInboxClient(
                 send_outcome: null,
                 review_required: false,
                 suggestions: [ref ?? { id }],
+                filing_members: Array.isArray(value.filing_members)
+                  ? value.filing_members.filter((row) => object(row) && row.proposal_id === id)
+                  : undefined,
               },
               { home_proposal_drop: true },
             ),

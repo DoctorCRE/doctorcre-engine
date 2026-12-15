@@ -33,7 +33,7 @@ import {
   refusedReplyEvidence,
   type Suggestion,
 } from "./engine-review.ts";
-import { FilingControls, type FilingDestination } from "./filing-controls.tsx";
+import { FilingControls, type FilingDestination, renderFilingGroups } from "./filing-controls.tsx";
 import {
   type CardReview,
   type LinkedReview,
@@ -1126,8 +1126,9 @@ export function ReviewCard<Item extends ReviewItem>({
     <>
       {review?.kind === "reply_draft" && proposals.length > 0 && <h4>Suggestions</h4>}
       {proposals.length > 0 &&
-        proposals.map((proposal) => (
-          <section key={proposal.id} aria-label={proposal.label}>
+        renderFilingGroups(proposals, (proposal) => (
+          <section key={proposal.id} aria-label={proposal.member?.subject ?? proposal.label}>
+            {proposal.member && <h4>{proposal.member.subject}</h4>}
             <h4>
               {proposal.label}
               {proposal.target ? ` · ${proposal.target}` : ""}

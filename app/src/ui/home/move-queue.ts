@@ -11,6 +11,7 @@ import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, leadSuggestionKind, queueTagForItem } from "./bento.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
+import { draftReference, filingMembers, proposalIds } from "./engine-review.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
 import { cardKey, lateDays, tileOf } from "./sections.tsx";
@@ -126,6 +127,45 @@ export function paneHeader(move: QueueMove) {
   return null;
 }
 
+export function outstandingDecisions(items: readonly InboxItem[]) {
+  const decisions = new Set<string>();
+  for (const item of items) {
+    if (!filingMembers(item)?.size) {
+      decisions.add(item.item_id);
+      continue;
+    }
+    for (const id of proposalIds(item)) decisions.add(id);
+    const draft = draftReference(item);
+    if (draft?.status === "pending") decisions.add(draft.id);
+  }
+  return decisions.size;
+}
+
+function filingRows(item: InboxItem): InboxItem[] {
+  const members = filingMembers(item);
+  if (!members?.size) return [item];
+  const groups = new Map<string, Record<string, unknown>[]>();
+  for (const member of members.values()) {
+    const key = member.group || member.id;
+    const group = groups.get(key);
+    if (group) group.push(member.raw);
+    else groups.set(key, [member.raw]);
+  }
+  if (groups.size === 1) return [item];
+  return [...groups].map(([key, filing_members], index) => {
+    const subject = filing_members[0]?.subject;
+    return {
+      ...item,
+      filing_members,
+      card_id: `filing:${key}`,
+      ...(index === 0
+        ? {}
+        : { suggestions: [], reply_draft_id: null, fallback_reply_draft: null, kind_label: "Suggestion" as const }),
+      ...(!draftReference(item) || index > 0 ? { title: typeof subject === "string" ? subject : item.title } : {}),
+    };
+  });
+}
+
 export function queueMoves(
   tiles: Readonly<Record<HomeTileName, readonly InboxItem[]>>,
   dates: readonly CriticalDate[],
@@ -139,7 +179,7 @@ export function queueMoves(
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
   // Snoozed and held work stays off Home until it returns; work already in motion stays in the one feed.
   const inMotion = tiles.waiting.filter((item) => !item.snoozed_until && !item.hold_until);
-  const items = [...reminders, ...tiles.inbox, ...inMotion].map((item): HomeMove => {
+  const items = [...reminders, ...tiles.inbox, ...inMotion].flatMap(filingRows).map((item): HomeMove => {
     const tile = tileOf(item);
     // Only a reminder is late, and only by the days the engine reports.
     const late = tile === "reminders" ? (item.days_late ?? 0) : 0;

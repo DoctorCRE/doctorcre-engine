@@ -868,6 +868,13 @@ def deal_links(about):
     return {link["deal_id"] for link in about if link.get("deal_id")}
 
 
+def confirmed_filing(reply, target):
+    # The fresh queue had no link. A replay can describe a filing since undone.
+    return (reply.ok and not reply.body.get("replayed")
+            and (reply.body.get("link") or {}).get("outcome") != "review"
+            and deal_links(reply.body.get("about", [])) == {target})
+
+
 def routing_scope(config, mail, deals, target):
     # Keep a fingerprint, not another mailbox copy. A filing can add an about
     # link without changing the message, so check that link separately.
@@ -1026,7 +1033,7 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         if reply.retry:
                             plans[ident] = {"thread": target}
                             raise JobError("thread_write_unanswered")
-                        inherited = reply.ok and deal_links(reply.body.get("about", [])) == {target}
+                        inherited = confirmed_filing(reply, target)
                         thread_refused = not inherited
                         if thread_refused:
                             review[ident] = "filing_unconfirmed"
@@ -1049,7 +1056,7 @@ def route(config, state, save, door, model, now, clock=monotonic):
                             plan["remaining"] = list(refreshed(plan["remaining"], fresh))
                             save()
                 else:
-                    writes = classified_writes(config, context, deals, open_steps, model, now, inherited,
+                    writes = classified_writes(config, context, deals, open_steps, model, now, inherited or thread_refused,
                                                ident in recheck)
                     plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings,
                                                 thread_refused)
@@ -1073,7 +1080,7 @@ def route(config, state, save, door, model, now, clock=monotonic):
                             continue
                     if endpoint == filing:
                         target = request["about"][0]["deal_id"]
-                        if linked or target in mail.get("suppressed_deal_ids", []):
+                        if linked or thread_refused or target in mail.get("suppressed_deal_ids", []):
                             continue
                     reply = door("POST", endpoint, request)
                     if reply.retry:
@@ -1084,7 +1091,7 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         review[ident] = "write_refused"
                     elif reply.body.get("status") == "review_in_doc":
                         review[ident] = "review_in_doc"
-                    elif endpoint == filing and deal_links(reply.body.get("about", [])) != {target}:
+                    elif endpoint == filing and not confirmed_filing(reply, target):
                         review[ident] = "filing_unconfirmed"
                     elif endpoint == filing:
                         deal = target

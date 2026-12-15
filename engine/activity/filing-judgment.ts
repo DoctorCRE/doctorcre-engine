@@ -6,13 +6,20 @@ import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
 import { UUID } from "../uuid.ts";
 import {
+	decideAutomaticFiling,
 	eligibleMailLinks,
 	filingReceiptKey,
 	filingReviewEvidence,
 	filingReviewNeeded,
 	hasFiledFacts,
 } from "./filing-evidence.ts";
-import { linkActivity, lockEmail, recordActivity } from "./next-record.ts";
+import { authoredRanges } from "./mail-task.ts";
+import {
+	linkActivity,
+	lockEmail,
+	recordActivity,
+	requestDealFiling,
+} from "./next-record.ts";
 
 export const filingDestination = z.strictObject({
 	kind: z.enum(["deal", "vendor"]),
@@ -25,6 +32,10 @@ type Filing = {
 	activity_id: string;
 	message_id: string | null;
 	destinations: Destination[];
+	subject: string;
+	body: string;
+	authored: string | null;
+	history: string | null;
 };
 
 const about = ({ kind, id }: Destination) =>
@@ -40,12 +51,12 @@ export async function saveFilingJudgment(
 	const sourceId = sql.val(source);
 	const {
 		rows: [email],
-	} = await sql<{ happened_at: string }>`
-		select to_jsonb(happened_at) #>> '{}' as happened_at
+	} = await sql<{ happened_at: string; vendor_filed: boolean }>`
+		select to_jsonb(happened_at) #>> '{}' as happened_at, ${hasFiledFacts(sourceId)} as vendor_filed
 		from activity where id = ${source} and not exists (
 			select from lead_email_source where activity_id = ${source}
 		)
-		and not ${hasFiledFacts(sourceId)} and not exists (
+		and not ${hasFiledFacts(sourceId, true)} and not exists (
 			select from proposal settled where settled.activity_id = ${source}
 				and settled.kind in ('file_to_deal', 'possible_new_deal')
 				and settled.status in ('accepted', 'dismissed')
@@ -75,26 +86,36 @@ export async function saveFilingJudgment(
 			await sql`select id from mail_sender_vendors(${source}) as vendor(id)
 			where id = any(${vendorIds}::uuid[])`.execute(tx)
 		).rows.length === vendorIds.length;
-	const autoFileVendors =
-		vendors.length > 0 &&
-		verifiedVendors &&
-		!(await docActionAsks(tx, "filing", false));
+	const ask = await docActionAsks(tx, "filing", false);
+	const autoFileVendors = vendors.length > 0 && verifiedVendors && !ask;
 	if (deal) {
-		await stampMailFiling(tx);
-		const {
-			rows: [proposal],
-		} = await sql<{
-			id: string;
-			ball_user_id: string | null;
-			created_at: string;
-		}>`insert into proposal (kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job)
-			values ('file_to_deal', ${source}, 'email', ${deal.destination.id}, ${deal.quote}, 'mail_capture')
-			on conflict do nothing returning id, ball_user_id, created_at`.execute(
-			tx,
+		const original = new Set(
+			job.destinations.filter((d) => d.kind === "deal").map((d) => d.id),
 		);
-		if (proposal) await assignProposalRelease(tx, proposal);
+		const grounded =
+			deal.quote.trim() &&
+			(job.subject.includes(deal.quote) ||
+				authoredRanges(job.body, job.authored, job.history)?.some(
+					({ start, end }) => job.body.slice(start, end).includes(deal.quote),
+				));
+		await stampMailFiling(tx);
+		const target = deal.destination.id;
+		const decision =
+			!ask && grounded && original.size === 1 && original.has(target)
+				? await decideAutomaticFiling(tx, source, target)
+				: ({ outcome: "review" } as const);
+		if (decision.outcome === "file")
+			await linkActivity(
+				tx,
+				source,
+				[{ deal_id: decision.dealId }],
+				"judgment",
+			);
+		else if (decision.outcome === "review")
+			await requestDealFiling(tx, source, target, deal.quote);
 		if (!vendors.length) return;
 	}
+	if (email.vendor_filed) return;
 	if (!autoFileVendors) {
 		const destinations = facts.length
 			? links

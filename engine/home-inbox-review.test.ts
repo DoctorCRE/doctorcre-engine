@@ -1192,7 +1192,7 @@ async function suggestOnEachMessage(
 				conversation_id: conversation,
 				sender: "pat@example.test",
 				recipients: [],
-				subject: "Suite question",
+				subject: `Suite question ${day}`,
 				body: `Message ${day} about the suite.`,
 			},
 		});
@@ -1233,6 +1233,20 @@ test("Home shows a filing suggested on every message of a conversation once and 
 		({ item_id }) => item_id === currentItemId,
 	);
 	assert.ok(currentCard);
+	assert.ok(Array.isArray(currentCard.filing_members));
+	assert.match(String(currentCard.why), /3 decisions to review/);
+	const members = currentCard.filing_members.filter(isArguments);
+	assert.deepEqual(
+		members.map((m) => m.proposal_id),
+		[...filings].reverse(),
+	);
+	assert.deepEqual(
+		members.map((m) => m.subject),
+		["Suite question 13", "Suite question 12", "Suite question 11"],
+	);
+	assert.ok(members[0]?.display_group);
+	assert.equal(new Set(members.map((m) => m.display_group)).size, 1);
+	assert.equal(new Set(members.map((m) => m.activity_id)).size, 3);
 	assert.equal(earlierLink.status, 200);
 	assert.deepEqual(await earlierLink.json(), {
 		...currentCard,
@@ -1797,7 +1811,7 @@ test("Home reads the action title and summary from the exact leading message", a
 			),
 			{
 				title: "Confirm the Friday tour with Pat",
-				why: "Pat asked for a Friday tour. Email from Pat Example on Friday. 3 decisions to review.",
+				why: "Pat asked for a Friday tour. Email from Pat Example on Friday. 4 decisions to review.",
 				primary_action: "Review reply",
 			},
 		);
