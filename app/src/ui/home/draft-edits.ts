@@ -1,10 +1,8 @@
 import { reportAppFailure } from "../failure-report.ts";
 import { isRecord } from "./record.ts";
 
-type DraftVersion = { subject: string; body: string; baseVersion: string };
 export type DraftProvenance = { kind: "unchanged" } | { kind: "manual" } | { kind: "rewrite"; rewriteId: string };
-export type ReviewDraftEdit = DraftVersion & { provenance: DraftProvenance };
-export type DraftEdit = DraftVersion | ReviewDraftEdit;
+export type DraftEdit = { subject: string; body: string; baseVersion: string; provenance?: DraftProvenance };
 
 export const unchangedDraft = { kind: "unchanged" } as const;
 export const manualDraft = { kind: "manual" } as const;
@@ -14,7 +12,7 @@ export function readDraftProvenance(rewriteId: unknown): DraftProvenance {
   return rewriteId === null ? manualDraft : unchangedDraft;
 }
 
-export function serializeDraftProvenance(provenance: DraftProvenance) {
+export function serializeDraftProvenance(provenance: DraftProvenance = unchangedDraft) {
   switch (provenance.kind) {
     case "unchanged":
       return {};
@@ -44,10 +42,10 @@ export type ReviewDraftStore = {
 const filingReasonKind = "home-filing-reason";
 
 function draftEdits(privateDraft?: (id: string) => TextDraft) {
-  const edits = new Map<string, ReviewDraftEdit>();
+  const edits = new Map<string, DraftEdit>();
   return {
     entries: () => edits.entries(),
-    read(id: string): ReviewDraftEdit | undefined {
+    read(id: string): DraftEdit | undefined {
       const current = edits.get(id);
       if (current) return current;
       const stored = privateDraft?.(id).read();
@@ -65,9 +63,9 @@ function draftEdits(privateDraft?: (id: string) => TextDraft) {
     write(id: string, edit: DraftEdit | null) {
       const storage = privateDraft?.(id);
       if (edit) {
-        const current = "provenance" in edit ? edit : { ...edit, provenance: unchangedDraft };
-        const { provenance, ...text } = current;
-        edits.set(id, current);
+        const { provenance, ...text } = edit;
+        // The workbench compares this object with the edit it submitted.
+        edits.set(id, edit);
         storage?.write(JSON.stringify({ ...text, ...serializeDraftProvenance(provenance) }), { evictOnFailure: true });
       } else {
         edits.delete(id);

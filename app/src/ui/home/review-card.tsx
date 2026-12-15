@@ -18,10 +18,10 @@ import { DraftSteering } from "../draft-steering.tsx";
 import { submitOnEnter } from "../keyboard-input.ts";
 import { SendOutcomeBadge } from "../send-outcome-badge.tsx";
 import {
+  type DraftEdit,
   type DraftEdits,
   editDraftBody,
   manualDraft,
-  type ReviewDraftEdit,
   readDraftProvenance,
   rebaseDraftProvenance,
   serializeDraftProvenance,
@@ -537,8 +537,8 @@ export function ReviewCard<Item extends ReviewItem>({
   const draftId = engineDraftId ?? legacyDraftId;
   const edits = item.engine_marks ? drafts.engine : drafts.legacy;
   const [draftEdits, setDraftEdits] = useState(() => (draftId ? edits.read(draftId) : undefined));
-  const [previous, setPrevious] = useState<ReviewDraftEdit>();
-  function updateDraftEdits(edit: ReviewDraftEdit | null, undo?: ReviewDraftEdit) {
+  const [previous, setPrevious] = useState<DraftEdit>();
+  function updateDraftEdits(edit: DraftEdit | null, undo?: DraftEdit) {
     setPrevious(undo);
     if (!draftId) return;
     if (decisionBasis && edit) drafts.decisionReplies.add(draftId);
@@ -669,15 +669,15 @@ export function ReviewCard<Item extends ReviewItem>({
   const editingDraft = Boolean(item.engine_marks && canEditDraft && draftEdits && !staleEdit);
   const draft = (!item.engine_marks || editingDraft ? draftEdits : null) ?? savedDraft;
 
-  function editDraft({ subject, body }: Pick<ReviewDraftEdit, "subject" | "body">) {
+  function editDraft({ subject, body }: Pick<DraftEdit, "subject" | "body">) {
     if (!savedDraft) return;
-    let provenance = draftEdits?.provenance ?? manualDraft;
+    let provenance = draftEdits ? (draftEdits.provenance ?? unchangedDraft) : manualDraft;
     if (!item.engine_marks) provenance = unchangedDraft;
     else if (staleEdit) provenance = rebaseDraftProvenance(provenance);
     else if (body !== draftEdits?.body) provenance = editDraftBody(provenance);
     updateDraftEdits({ subject, body, baseVersion: savedDraft.reference.source_version, provenance });
   }
-  function beginDraftEdit(draft: Pick<ReviewDraftEdit, "subject" | "body">) {
+  function beginDraftEdit(draft: Pick<DraftEdit, "subject" | "body">) {
     focusDraftSubject.current = true;
     editDraft(draft);
   }

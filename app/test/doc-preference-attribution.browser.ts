@@ -145,7 +145,7 @@ for (const lateBody of [null, "Can we also discuss the renewal option?"]) {
     const { page, state, open } = await dashboard(t, 1440, "light");
     const card = draftCard();
     state.items = [card];
-    const draftId = card.reply_draft_id;
+    const draftId = state.draft.draft_id;
     const digest = "b".repeat(64);
     const revisedDecision = (revision: number, basisHash: string): InboundDecision => ({
       ...D2,
