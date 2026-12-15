@@ -286,7 +286,7 @@ test("ArcGIS cadastral sales use the source county and omit owner data", async (
 		id: "floridagio-cadastral",
 		name: "Example cadastral records",
 		adapter: "arcgis-rest",
-		url: "https://gis.example.test/0/query",
+		url: "https://gis.example.test/0",
 		params: {
 			layer_url: "https://gis.example.test/0",
 			where: "CO_NO = 13 AND DOR_UC = 10",
@@ -297,7 +297,11 @@ test("ArcGIS cadastral sales use the source county and omit owner data", async (
 	} satisfies RadarSource;
 	const { http } = recordedHttp((request) => {
 		const url = new URL(request.url);
-		if (url.pathname === "/0") return Response.json({ maxRecordCount: 1000 });
+		if (url.pathname === "/0") {
+			assert.deepEqual([...url.searchParams], [["f", "json"]]);
+			return Response.json({ maxRecordCount: 1000 });
+		}
+		assert.equal(url.pathname, "/0/query");
 		assert.equal(
 			url.searchParams.get("where"),
 			"CO_NO = 13 AND SALE_YR1 = 2027",

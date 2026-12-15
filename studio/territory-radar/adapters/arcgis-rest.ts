@@ -75,6 +75,7 @@ function filterAt(source: ArcgisSource, startedAt: string): string {
 
 function queryUrl(address: string, params: Record<string, string>): URL {
 	const url = new URL(address);
+	url.pathname = url.pathname.replace(/(?:\/query)?\/?$/i, "/query");
 	for (const [key, value] of Object.entries(params))
 		url.searchParams.set(key, value);
 	return url;
@@ -204,7 +205,8 @@ export function readArcgisSource(
 	startedAt = new Date().toISOString(),
 ) {
 	return readSource(async () => {
-		const metadata = queryUrl(source.params.layer_url, { f: "json" });
+		const metadata = new URL(source.params.layer_url);
+		metadata.searchParams.set("f", "json");
 		metadata.pathname = metadata.pathname.replace(/\/query\/?$/i, "");
 		const layer = layerSchema.parse(
 			await fetchRadarJson(metadata, http, 60_000),

@@ -168,6 +168,21 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 		assert.deepEqual(await sourceRows(prior.db), sources);
 
 		await prior.db.query(wave2);
+		const wave2Rows = await sourceRows(prior.db);
+		await prior.db.query(wave2);
+		assert.deepEqual(await sourceRows(prior.db), wave2Rows);
+
+		const apply = (file: string) =>
+			execFileSync("psql", [
+				"-X",
+				"-f",
+				fileURLToPath(new URL(`../../schema/${file}`, import.meta.url)),
+				prior.connectionString,
+			]);
+		// The pinned pre-Radar schema predates the lead tables used by the registry repair.
+		if (schema !== undefined) apply("add-lead-management.sql");
+		const repair = "fix-territory-radar-registry-and-practice-signals.sql";
+		apply(repair);
 		const seeded = await sourceRows(prior.db);
 		const unchanged = ({ id }: { id: string }) =>
 			id !== "html-triumph-gulf-coast";
@@ -175,7 +190,7 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 			seeded.filter(unchanged),
 			(await sourceRows(fresh.db)).filter(unchanged),
 		);
-		await prior.db.query(wave2);
+		apply(repair);
 		assert.deepEqual(await sourceRows(prior.db), seeded);
 
 		await prior.db.query(triumph);
