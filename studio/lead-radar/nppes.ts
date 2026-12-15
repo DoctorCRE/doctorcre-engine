@@ -6,6 +6,7 @@ import {
 	type LeadRadarItem,
 	type LeadVertical,
 } from "../../shared/lead-management-wire.ts";
+import { practiceDomain } from "./enrich-contact.ts";
 
 export const NPPES_SOURCE_ID = "nppes-weekly";
 export const NPPES_INDEX_URL = "https://download.cms.gov/nppes/NPI_Files.html";
@@ -148,6 +149,14 @@ function readZipMember(
 
 const isProviderFile = (name: string) =>
 	/(?:^|\/)npidata_pfile_[^/]*\.csv$/i.test(name) && !/fileheader/i.test(name);
+const websiteColumns = [
+	"Provider Business Practice Location Address Website URL",
+	"Provider Practice Website URL",
+	"Provider Website URL",
+	"Practice Website URL",
+	"Website URL",
+	"Website",
+];
 
 function primaryTaxonomy(field: CsvField): string | null {
 	let first: string | null = null;
@@ -228,6 +237,7 @@ function buildNppesItem(
 	const city = field("Provider Business Practice Location Address City Name");
 	const county = COUNTY_BY_CITY[city?.toLowerCase() ?? ""] ?? null;
 	const where = [city, state].filter(Boolean).join(", ");
+	const website = practiceWebsite(field(...websiteColumns));
 	return {
 		source_key: `npi:${npi}`,
 		source_row: {
@@ -247,6 +257,7 @@ function buildNppesItem(
 			phone: field(
 				"Provider Business Practice Location Address Telephone Number",
 			),
+			...(website && { website_url: website.href }),
 			enumerated_on: enumerated,
 		},
 		name,
@@ -274,13 +285,14 @@ function readNppesWeekly(csv: string, file: WeeklyFile): LeadRadarItem[] {
 	return items;
 }
 
-function practiceWebsite(endpoint: string) {
-	const url = URL.parse(endpoint);
+function practiceWebsite(endpoint: string | null) {
+	const url = endpoint && /^https?:\/\//i.test(endpoint) && URL.parse(endpoint);
 	if (
-		url?.protocol !== "https:" ||
+		!url ||
+		!practiceDomain(url.hostname) ||
 		url.username ||
 		url.password ||
-		(url.port && url.port !== "443") ||
+		url.port ||
 		/(?:^|[.-])(?:fhir|api|hl7|interop)(?:[.-]|$)/i.test(url.hostname) ||
 		/(?:^|[/_-])(?:fhir|api|apis|hl7|smart|oauth2?|metadata|webservices|services|v[1-9]\d*)(?:[/_-]|$)/i.test(
 			url.pathname.replace(/%[0-9a-f]{2}/gi, (part) =>
@@ -289,7 +301,32 @@ function practiceWebsite(endpoint: string) {
 		)
 	)
 		return null;
-	return url.href;
+	url.search = "";
+	url.hash = "";
+	return url;
+}
+
+function applyEndpoint(item: LeadRadarItem, field: CsvField) {
+	const endpoint = field("Endpoint");
+	const type = field("Endpoint Type", "Endpoint Type Code")?.toUpperCase();
+	const [signal] = item.signals;
+	if (
+		signal &&
+		endpoint &&
+		(type === "DIRECT" || /^mailto:|^[^:/]+@/i.test(endpoint))
+	)
+		signal.payload.direct_address_present = true;
+
+	const url =
+		practiceWebsite(field(...websiteColumns)) ??
+		(!type || type === "OTHERS" ? practiceWebsite(endpoint) : null);
+	if (!url) return;
+	const saved = item.source_row.website_url;
+	if (
+		!saved ||
+		(String(saved).startsWith("http:") && url.protocol === "https:")
+	)
+		item.source_row.website_url = url.href;
 }
 
 export function readNppesZip(zip: Uint8Array, file: WeeklyFile) {
@@ -308,20 +345,10 @@ export function readNppesZip(zip: Uint8Array, file: WeeklyFile) {
 	const byNpi = new Map(items.map((item) => [item.source_row.npi, item]));
 	for (const field of csvRecords(decoder.decode(endpoints), [
 		["NPI"],
-		["Endpoint Type", "Endpoint Type Code"],
-		["Endpoint"],
+		["Endpoint", ...websiteColumns],
 	])) {
 		const item = byNpi.get(field("NPI"));
-		const endpoint = field("Endpoint");
-		if (!item || !endpoint) continue;
-		const type = field("Endpoint Type", "Endpoint Type Code")?.toUpperCase();
-		if (type === "DIRECT" || /^mailto:|^[^:/]+@/i.test(endpoint)) {
-			const signal = item.signals[0];
-			if (signal) signal.payload.direct_address_present = true;
-		} else if (!item.source_row.website_url && type !== "FHIR") {
-			const url = practiceWebsite(endpoint);
-			if (url) item.source_row.website_url = url;
-		}
+		if (item) applyEndpoint(item, field);
 	}
 	return items;
 }

@@ -230,10 +230,16 @@ const nppesZip = zip({
 	"endpoint_pfile_20261123-20261129.csv": [
 		"NPI,Endpoint Type,Endpoint",
 		"1000000001,FHIR,https://api.smile.example.test/r4/",
+		"1000000001,SOAP,https://service.example.test/",
 		"1000000001,REST,https://smile.example.test/api/v1",
+		"1000000001,OTHERS,https://m.healthgrades.com/provider/",
+		"1000000001,OTHERS,https://facebook.com/example/",
+		"1000000001,OTHERS,example.test",
+		"1000000001,OTHERS,http://smile.example.test",
 		"1000000001,OTHERS,https://smile.example.test",
 		"1000000001,OTHERS,https://later.example.test",
 		"1000000002,DIRECT,synthetic@direct.example.test",
+		"1000000007,OTHERS,http://EXAMPLE-Practice.test/about#hours",
 	].join("\n"),
 });
 
@@ -292,7 +298,35 @@ test("NPPES weekly keeps new Panhandle and South Alabama providers", () => {
 	assert.equal(items[1]?.source_row.website_url, undefined);
 	assert.equal(items[1]?.source_row.email, undefined);
 	assert.equal(items[1]?.signals[0]?.payload.direct_address_present, true);
+	assert.equal(
+		items[2]?.source_row.website_url,
+		"http://example-practice.test/about",
+	);
 	assert.doesNotMatch(JSON.stringify(items), /synthetic@direct/);
+});
+
+test("NPPES reads explicit practice websites without an endpoint member", () => {
+	const csv = nppesCsv
+		.split("\r\n")
+		.map(
+			(row, index) =>
+				`${row},${
+					[
+						'"Provider Website URL"',
+						'"https://EXAMPLE-Practice.test/contact?ref=directory"',
+						'"https://directory.zocdoc.com/example"',
+					][index] ?? '""'
+				}`,
+		)
+		.join("\r\n");
+	const items = readNppesZip(
+		zip({ "npidata_pfile_week.csv": csv }),
+		selectWeeklyFile(index, NOW),
+	);
+	assert.deepEqual(
+		items.map(({ source_row }) => source_row.website_url),
+		["https://example-practice.test/contact", undefined, undefined],
+	);
 });
 
 test("CSV rows keep quoted commas, quotes and line breaks", () => {

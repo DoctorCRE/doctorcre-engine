@@ -6,7 +6,10 @@ import { Parser } from "htmlparser2";
 import robotsParser from "robots-parser";
 import { getDomain } from "tldts";
 import { z } from "zod";
-import type { LeadRadarEnrich } from "../../shared/lead-management.ts";
+import {
+	type LeadRadarEnrich,
+	NON_PRACTICE_DOMAINS,
+} from "../../shared/lead-management.ts";
 import { LEAD_RADAR_ENRICH_VERSION } from "../../shared/lead-management-wire.ts";
 import type { LeadRadarClient } from "./engine-client.ts";
 import { type EmailVerifier, isRoleAddress } from "./verify-email.ts";
@@ -168,6 +171,13 @@ const requestPage: FetchPage = (url, type) =>
 const registrableDomain = (hostname: string) =>
 	getDomain(hostname, { allowPrivateDomains: true });
 
+const excludedDomains = new Set<string>(NON_PRACTICE_DOMAINS);
+
+export function practiceDomain(hostname: string) {
+	const domain = registrableDomain(hostname);
+	return domain && !excludedDomains.has(domain) ? domain : null;
+}
+
 function allowedUrl(url: URL | null, domain: string): url is URL {
 	return (
 		!!url &&
@@ -286,11 +296,7 @@ function firstEmail(html: string, domain: string) {
 	return found;
 }
 
-async function findContact(website: string, fetchPage: FetchPage) {
-	const url = URL.parse(website);
-	const domain = url && registrableDomain(url.hostname);
-	if (!domain || !allowedUrl(url, domain))
-		throw new Unavailable("enrich_url_refused");
+async function findContact(url: URL, domain: string, fetchPage: FetchPage) {
 	const allowed = robotsRules(domain, fetchPage);
 	let found: { email: string; url: string } | null = null;
 	for (const path of ["/", "/contact"]) {
@@ -314,6 +320,49 @@ async function findContact(website: string, fetchPage: FetchPage) {
 	return found;
 }
 
+function contactWebsite(
+	website: string | null,
+	emailDomains: readonly string[],
+	worked: boolean,
+) {
+	const addresses = new Set(
+		emailDomains.filter(
+			(host) => /^[a-z0-9.-]+$/.test(host) && practiceDomain(host),
+		),
+	);
+	const [host] = addresses;
+	for (const address of [
+		website,
+		addresses.size === 1 && host ? `https://${host}` : null,
+	]) {
+		if (!address) continue;
+		const url = URL.parse(address);
+		if (!url) continue;
+		const domain = practiceDomain(url.hostname);
+		const upgrade = worked && url.protocol === "http:" && !url.port;
+		if (upgrade) url.protocol = "https:";
+		if (domain && allowedUrl(url, domain))
+			return { url, domain, address: upgrade ? url.href : address };
+	}
+	return null;
+}
+
+async function checkedContact(
+	url: URL,
+	domain: string,
+	fetchPage: FetchPage,
+	verifier: EmailVerifier,
+) {
+	const found = await findContact(url, domain, fetchPage);
+	const check = found ? await verifier.verify(found.email) : null;
+	if (found && !check) throw new Unavailable("enrich_check_unavailable");
+	return {
+		found_on_url: found?.url ?? null,
+		email: check?.email ?? null,
+		check,
+	};
+}
+
 export async function runEnrichContacts({
 	engine,
 	verifier,
@@ -326,34 +375,48 @@ export async function runEnrichContacts({
 	const items: LeadRadarEnrich["items"] = [];
 	let checked = 0;
 	const skipped: {
-		candidate_id: string;
+		candidate_id: string | null;
+		party_id?: string;
 		reason: "challenge" | "unavailable";
 	}[] = [];
 	for (const candidate of await engine.pendingContacts()) {
-		const base = {
-			candidate_id: candidate.id,
-			website_url: candidate.website_url,
-		};
+		const worked = "party_id" in candidate;
+		const target = worked
+			? { party_id: candidate.party_id, candidate_id: candidate.candidate_id }
+			: { candidate_id: candidate.id };
+		const site = contactWebsite(
+			candidate.website_url,
+			worked ? candidate.email_domains : [],
+			worked,
+		);
+		if (!site) {
+			skipped.push({ ...target, reason: "unavailable" });
+			continue;
+		}
+		const base = { ...target, website_url: site.address };
 		try {
-			const found = await findContact(candidate.website_url, fetchPage);
-			const check = found ? await verifier.verify(found.email) : null;
-			if (found && !check) throw new Unavailable("enrich_check_unavailable");
-			items.push({
-				...base,
-				found_on_url: found?.url ?? null,
-				email: check?.email ?? null,
-				check,
-			});
+			const contact = await checkedContact(
+				site.url,
+				site.domain,
+				fetchPage,
+				verifier,
+			);
+			items.push({ ...base, ...contact });
 			checked++;
 		} catch (error) {
 			const challenge = error instanceof Challenge;
 			skipped.push({
-				candidate_id: candidate.id,
+				...target,
 				reason: challenge ? "challenge" : "unavailable",
 			});
 			// The existing contact_enriched signal keeps challenged sites out of the next pending runs.
 			if (challenge)
-				items.push({ ...base, found_on_url: null, email: null, check: null });
+				items.push({
+					...base,
+					found_on_url: null,
+					email: null,
+					check: null,
+				});
 		}
 	}
 	const receipt = items.length

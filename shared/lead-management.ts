@@ -109,6 +109,53 @@ export const leadRadarIngestSchema = z.strictObject({
 export type LeadRadarIngest = z.input<typeof leadRadarIngestSchema>;
 
 const httpsUrl = z.url({ protocol: /^https$/ });
+export const NON_PRACTICE_DOMAINS = [
+	"aol.com",
+	"facebook.com",
+	"gmail.com",
+	"google.com",
+	"googlemail.com",
+	"healthgrades.com",
+	"hotmail.com",
+	"icloud.com",
+	"instagram.com",
+	"linkedin.com",
+	"live.com",
+	"me.com",
+	"msn.com",
+	"outlook.com",
+	"proton.me",
+	"protonmail.com",
+	"webmd.com",
+	"yahoo.com",
+	"yandex.com",
+	"yelp.com",
+	"zocdoc.com",
+] as const;
+
+export const pendingContactEnrichmentSchema = z.object({
+	candidates: z.array(z.object({ id, website_url: z.string() })).max(50),
+	worked_leads: z
+		.array(
+			z.object({
+				party_id: id,
+				candidate_id: id,
+				name: z.string(),
+				city: z.string().nullable(),
+				state: z.string().nullable(),
+				phone: z.string().nullable(),
+				website_url: z.string().nullable(),
+				email_domains: z.array(z.string()),
+			}),
+		)
+		.max(50)
+		.default([]),
+});
+
+export type PendingContactEnrichment = z.infer<
+	typeof pendingContactEnrichmentSchema
+>;
+
 const enrichmentCheckSchema = z.strictObject({
 	email: z.email(),
 	status: emailCheckStatusSchema,
@@ -118,18 +165,23 @@ const enrichmentCheckSchema = z.strictObject({
 	reason: text.nullable().optional(),
 });
 
+const enrichmentItem = z.strictObject({
+	candidate_id: id,
+	email: z.email().nullable(),
+	website_url: httpsUrl,
+	found_on_url: httpsUrl.nullable(),
+	check: enrichmentCheckSchema.nullable(),
+});
+
 export const leadRadarEnrichSchema = z.strictObject({
 	schema_version: z.literal(LEAD_RADAR_ENRICH_VERSION),
 	items: z
 		.array(
 			z
-				.strictObject({
-					candidate_id: id,
-					email: z.email().nullable(),
-					website_url: httpsUrl,
-					found_on_url: httpsUrl.nullable(),
-					check: enrichmentCheckSchema.nullable(),
-				})
+				.union([
+					enrichmentItem,
+					enrichmentItem.extend({ party_id: id, candidate_id: id.nullable() }),
+				])
 				.refine(({ email, check }) => email === (check?.email ?? null), {
 					message: "The check must be for the email found",
 					path: ["check"],
