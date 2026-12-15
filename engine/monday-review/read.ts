@@ -44,7 +44,13 @@ function reviewItems(db: Transaction<DB>, week: string) {
 		"p.happened_at as phase_at",
 		"p.changed_at as phase_saved_at",
 	]);
-	const prospects = prospectQuery(db, { includeDropped: true });
+	const prospects = prospectQuery(db, {
+		includeDropped: true,
+		additionalActive: sql<boolean>`(exists (select from weekly_review mark
+			where mark.week_of = ${week}::date and mark.party_id = p.id)
+			or exists (select from review_changes history
+				where history.item_key = 'party:' || p.id))`,
+	});
 	return sql`
 		with bounds as (
 			select day, day::timestamp at time zone 'America/Chicago' as starts_at,
@@ -67,6 +73,12 @@ function reviewItems(db: Transaction<DB>, week: string) {
 				order by happened_at desc limit 1
 			) prior on true
 			where board.arrived_at < w.ends_at
+		), active_deals as (
+			select d.*
+			from deal_items d cross join bounds w
+			where d.state = 'open' or ((d.monday_phase is null or d.monday_phase not in (${sql.join(ENDED_PHASES)}))
+				and (d.ended_this_week or d.closed_on::date between w.day and w.day + 6
+					or d.invoiced_on::date between w.day and w.day + 6))
 		)
 		select d.id as deal_id, null::uuid as party_id, d.state, d.name,
 			coalesce(converted.party_id, d.id) as sort_id,
@@ -78,7 +90,7 @@ function reviewItems(db: Transaction<DB>, week: string) {
 			to_jsonb(d) - array['id','arrived_at','phase_at','phase_saved_at','starts_at','ends_at',
 				'monday_phase','state','ended_this_week'] as fields,
 				converted.party_id as lead_id
-		from deal_items d cross join bounds w
+		from active_deals d cross join bounds w
 		-- Conversion creates the client or client-contact link in the deal's own save.
 		left join lateral (
 			select link.party_id, entry.entered_at
@@ -99,9 +111,6 @@ function reviewItems(db: Transaction<DB>, week: string) {
 					and earlier.created_at < d.arrived_at)
 			order by link.role desc, link.party_id limit 1
 		) converted on true
-		where d.state = 'open' or ((d.monday_phase is null or d.monday_phase not in (${sql.join(ENDED_PHASES)}))
-			and (d.ended_this_week or d.closed_on::date between w.day and w.day + 6
-				or d.invoiced_on::date between w.day and w.day + 6))
 		union all
 		select null, p.party_id, case when p.dropped is null then 'open' else 'dropped' end,
 			p.name, p.party_id, p.entered_at, case when p.entered_at >= w.starts_at then 3 else 2 end, null,
@@ -113,6 +122,8 @@ function reviewItems(db: Transaction<DB>, week: string) {
 		where (p.entered_at is null or p.entered_at < w.ends_at)
 			and (p.dropped is null or ((p.dropped->>'at')::timestamptz >= w.starts_at
 				and (p.dropped->>'at')::timestamptz < w.ends_at))
+			and (p.dropped is not null or not exists (select from deal_party link join active_deals d on d.id = link.deal_id
+				where link.party_id = p.party_id))
 	`;
 }
 
@@ -181,9 +192,7 @@ type ReviewItem =
 
 export async function readReview(db: Transaction<DB>, week: string) {
 	const { rows } = await sql<{ item: ReviewItem }>`
-		with items as (
-			${reviewItems(db, week)}
-		), review_changes as (
+		with review_changes as (
 			-- One pass over weekly_review history covers inserts, deletes, and conversion updates.
 			select case when target.deal_id is not null then 'deal:' || target.deal_id
 					else 'party:' || target.party_id end as item_key,
@@ -196,8 +205,10 @@ export async function readReview(db: Transaction<DB>, week: string) {
 			) as target(week_of, deal_id, party_id)
 			where c.table_name = 'weekly_review'
 				and target.week_of = (${week}::date)::text
-				and (target.deal_id is not null or target.party_id is not null)
+				and coalesce(target.deal_id, target.party_id) is not null
 			group by 1
+		), items as (
+			${reviewItems(db, week)}
 		), decisions as materialized (
 			select p.id, p.created_at, p.kind, route.deal_id, holder.slug as ball
 			from attention_proposal_routes() route

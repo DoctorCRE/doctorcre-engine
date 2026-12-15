@@ -559,3 +559,24 @@ test("An explicit vendor purpose chooses the vendor category only for a vendor o
 	const party = { ...untyped, party_id: randomUUID(), what: "Vendor hunt" };
 	assert.equal(homeTaskCategory({ ...party, purpose: "vendor_hunt" }), "Task");
 });
+
+test("an early lead step uses the established step action and keeps research-only copy", async () => {
+	const { leadReminderCopy, stepItemId } = await import("./home-steps.ts");
+	const step = leadReminderCopy({
+		research_only: true,
+		early: {
+			label: "Navarre location added",
+			href: "https://public.example.test/announcement",
+			observed_at: "2026-12-09T16:00Z",
+		},
+	});
+	assert.equal(step.title, "Follow up");
+	assert.equal(
+		step.why,
+		"Surfaced early: Navarre location added Dec 9 · Do not contact · Research only",
+	);
+	assert.equal(
+		stepItemId({ id: "example", call_follow_up: false }),
+		"next_action:example",
+	);
+});

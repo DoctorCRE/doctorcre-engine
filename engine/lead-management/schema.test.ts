@@ -168,6 +168,7 @@ test("migration installs on the prior schema and reruns without replacing partne
 	try {
 		if (schema === undefined) {
 			await prior.db.query(`
+				drop table if exists lead_opportunity_review;
 				drop table lead_outreach_draft_edit, lead_outreach_send, lead_sequence_enrollment, lead_outreach_control,
 					lead_walkin_log, lead_sequence_step, lead_sequence, candidate_signal, candidate_email_check;
 				alter table lead_radar_source drop column last_run_id;

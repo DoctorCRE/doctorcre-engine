@@ -1,0 +1,340 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
+import { weeklyFixture as f, opportunityDatabase } from "./fixture.ts";
+import {
+	readOpportunityCoverage,
+	readOpportunityProfile,
+	readOpportunityReminders,
+	readOpportunityWeek,
+} from "./week.ts";
+
+test("ranks dated practice evidence before contact status and keeps nearby evidence separate", async (t) => {
+	const db = await opportunityDatabase(t);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+		assert.deepEqual(
+			week.practices
+				.slice(0, 4)
+				.map(({ id, timing, contact }) => [id, timing.band, contact]),
+			[
+				[f.harbor, "confirmed", "reachable"],
+				[f.bayou, "possible", "do_not_contact"],
+				[f.coastal, "unknown", "research"],
+				[f.emerald, "unknown", "research"],
+			],
+		);
+		const profile = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.harbor,
+			f.week,
+			f.at,
+		);
+		assert.equal(profile?.timing.window?.label, "fall 2027");
+		assert.ok(profile?.timing.evidence.some(({ kind }) => kind === "estimate"));
+		assert.equal(
+			profile?.timing.evidence.find((item) => item.kind === "nearby")?.href,
+			"https://public.example.test/permit",
+		);
+		assert.equal(profile?.warm_paths[0]?.state, "unconfirmed");
+		const gap = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.coastal,
+			f.week,
+			f.at,
+		);
+		assert.deepEqual(gap?.referral_gaps, [
+			"No recorded lender path for this space decision",
+		]);
+		assert.doesNotMatch(JSON.stringify(week), /Private spring wording/);
+		const coverage = await readOpportunityCoverage(
+			tx,
+			f.avery,
+			f.at,
+			"Santa Rosa",
+			"Dental",
+		);
+		assert.deepEqual(
+			coverage.known.map(({ id }) => id),
+			[f.harbor, f.coastal],
+		);
+		assert.deepEqual(
+			coverage.upcoming.map(({ id }) => id),
+			[f.harbor],
+		);
+		assert.deepEqual(
+			coverage.gaps.map(({ practice }) => practice.id),
+			[f.coastal],
+		);
+	});
+});
+
+test("uses the first observation and existing snooze, then returns one held reminder on its due date", async (t) => {
+	const db = await opportunityDatabase(t);
+	const reminders = (slug: string, id: string, at: string) =>
+		nextPartnerRead(db.connectionString, slug, (tx) =>
+			readOpportunityReminders(tx, id, at),
+		);
+	const [early] = await reminders("avery", f.avery, f.at);
+	assert.equal(
+		early?.early?.label,
+		"Surfaced early: Navarre location added Dec 9",
+	);
+	assert.equal(early?.due_on, "2027-03-01");
+	assert.deepEqual(await reminders("blake", f.blake, f.at), []);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
+		values ('${f.avery}', '${f.proposal}', 'snoozed', '2026-12-21T15:00Z')
+	`);
+	assert.deepEqual(await reminders("avery", f.avery, f.at), []);
+	assert.deepEqual(await reminders("avery", f.avery, "2026-12-21T15:00Z"), [
+		early,
+	]);
+	const held = await reminders("blake", f.blake, "2027-01-11T15:00Z");
+	assert.equal(held.length, 1);
+	assert.equal(held[0]?.research_only, true);
+	assert.equal(held[0]?.early, null);
+});
+
+test("shared weekly marks retain the reviewing partner while other partners hold their own reminders", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into weekly_review (party_id, week_of) values ('${f.bayou}', '${f.week}');
+	`);
+	for (const [slug, viewer] of [
+		["avery", f.avery],
+		["blake", f.blake],
+	] as const) {
+		await nextPartnerRead(db.connectionString, slug, async (tx) => {
+			const week = await readOpportunityWeek(tx, viewer, f.week, f.at);
+			const mark = week.practices.find(({ id }) => id === f.bayou)?.review;
+			assert.equal(mark?.reviewer, "avery");
+			assert.equal(mark?.own, slug === "avery");
+			assert.equal(
+				week.follow_ups.some(({ party_id }) => party_id === f.harbor),
+				slug === "avery",
+			);
+		});
+	}
+	await db.db.query("delete from weekly_review where party_id = $1", [f.bayou]);
+	await nextPartnerRead(db.connectionString, "blake", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.blake, f.week, f.at);
+		assert.equal(
+			week.practices.find(({ id }) => id === f.bayou)?.review?.reviewer,
+			null,
+		);
+	});
+});
+
+test("a duplicate registry import retains its original date while a material correction returns", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
+		select candidate_id, source_id, signal_kind, '2026-12-11', summary, source_url, payload
+		from candidate_signal where signal_kind = 'pecos_observation';
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
+		select candidate_id, source_id, signal_kind, '2026-12-12', summary, source_url, '{"corrected":true}'
+		from candidate_signal where signal_kind = 'pecos_observation' and signal_date = '2026-12-03';
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+		const bayou = week.practices.find(({ id }) => id === f.bayou);
+		assert.deepEqual(
+			bayou?.timing.evidence
+				.filter(({ kind }) => kind === "registry")
+				.map(({ on }) => on),
+			["2026-12-12", "2026-12-03"],
+		);
+		assert.deepEqual(
+			bayou?.changes
+				.filter(({ kind }) => kind === "registry")
+				.map(({ on }) => on),
+			["2026-12-12"],
+		);
+	});
+});
+
+test("coverage links a client-only practice to its Clients record", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.job = 'old_system';
+		insert into client (party_id) values ('${f.pine}');
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const coverage = await readOpportunityCoverage(tx, f.avery, f.at);
+		assert.equal(
+			coverage.known.find(({ id }) => id === f.pine)?.href,
+			`/clients?record=${f.pine}`,
+		);
+		assert.equal(
+			coverage.gaps.find(({ practice }) => practice.id === f.pine)?.practice
+				.href,
+			`/clients?record=${f.pine}`,
+		);
+	});
+});
+
+test("a cleared unpromoted candidate has research and coverage without exposing held reservoir records", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query("set engine.job = 'old_system'");
+	const {
+		rows: [candidate],
+	} = await db.db.query<{ id: string }>(`
+		insert into candidate (source, source_key, name, qualification, source_row, estimated_lease_on, lease_estimate_source)
+		values ('public-registry', 'reservoir', 'Sample Dental Group', 'Research',
+			'{"vertical":"dental","city":"Pace","county":"Santa Rosa","state":"FL","email":"reservoir@example.test"}',
+			'2027-02-01', 'Recorded estimate') returning id
+	`);
+	assert.ok(candidate);
+	await db.db.query(`set session_replication_role = replica;
+		update candidate set changed_at = '2026-12-01' where source_key = 'reservoir';
+		set session_replication_role = origin;
+		insert into candidate (source, source_key, name, qualification, source_row, reason, status)
+		values ('public-registry', 'held-reservoir', 'Held Example', 'Held', '{}', 'do_not_contact', 'suppressed');
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const profile = await readOpportunityProfile(
+			tx,
+			f.avery,
+			candidate.id,
+			f.week,
+			f.at,
+		);
+		assert.equal(profile?.timing.band, "possible");
+		assert.equal(profile?.contact, "research");
+		assert.equal(profile.href, `/leads/${candidate.id}`);
+		const coverage = await readOpportunityCoverage(
+			tx,
+			f.avery,
+			f.at,
+			"Santa Rosa",
+			"Dental",
+		);
+		assert.ok(coverage.upcoming.some(({ id }) => id === candidate.id));
+		const all = await readOpportunityCoverage(tx, f.avery, f.at);
+		assert.ok(!all.known.some(({ name }) => name === "Held Example"));
+	});
+});
+
+test("an eligible client introduction opens review of its specific offer", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query("set engine.job = 'old_system'");
+	const {
+		rows: [link],
+	} = await db.db.query<{ id: string }>(
+		`
+		insert into party_link (party_id, other_party_id, kind, started_on, note)
+		values ($1, $2, 'can_introduce', '2026-10-01', 'Offered a practice introduction') returning id
+	`,
+		[f.pine, f.harbor],
+	);
+	assert.ok(link);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const profile = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.harbor,
+			f.week,
+			f.at,
+			true,
+		);
+		assert.deepEqual(profile?.warm_paths[0], {
+			id: f.pine,
+			name: "Pine Bluff Pediatrics",
+			state: "offered",
+			href: `/relationships?node=party:${f.harbor}&review=${encodeURIComponent(`link:${link.id}`)}`,
+		});
+		const readOnly = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.harbor,
+			f.week,
+			f.at,
+		);
+		assert.equal(
+			readOnly?.warm_paths[0]?.href,
+			`/relationships?node=party:${f.harbor}`,
+		);
+	});
+});
+
+test("private mail cannot reorder the shared introduction offers", async (t) => {
+	const db = await opportunityDatabase(t);
+	const mail = "00000000-0000-4000-8000-000000000228";
+	await db.db.query(`
+		set engine.job = 'old_system';
+		insert into party_link (party_id, other_party_id, kind, started_on, note) values
+			('${f.pine}', '${f.emerald}', 'can_introduce', '2026-10-01', 'Offered a practice introduction'),
+			('${f.bank}', '${f.emerald}', 'can_introduce', '2026-10-01', 'Offered a practice introduction');
+		with contact as (
+			insert into activity (kind, happened_at, summary) values ('meeting', '2026-11-20T15:00Z', 'Filed meeting')
+			returning id
+		)
+		insert into activity_about (activity_id, party_id) select id, '${f.pine}' from contact;
+	`);
+	const order = () =>
+		nextPartnerRead(db.connectionString, "avery", async (tx) =>
+			(
+				await readOpportunityProfile(tx, f.avery, f.emerald, f.week, f.at)
+			)?.warm_paths.map(({ id }) => id),
+		);
+	assert.deepEqual(await order(), [f.pine, f.bank]);
+	await db.db.query(`
+		insert into activity (id, kind, happened_at, from_party_id, summary)
+		values ('${mail}', 'email', '2026-12-03T15:00Z', '${f.blake}', 'Private example');
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${f.bank}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${mail}', 'private-bank@example.test', 'blake@example.test', 'Private example', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${f.blake}');
+	`);
+	assert.deepEqual(await order(), [f.pine, f.bank]);
+	await db.db.query(
+		"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+		[mail, f.avery],
+	);
+	assert.deepEqual(await order(), [f.bank, f.pine]);
+});
+
+test("a corrected conversation retains its source date and ranks by the newly observed change", async (t) => {
+	const db = await opportunityDatabase(t);
+	const call = "00000000-0000-4000-8000-000000000233";
+	const correction = "2026-12-16T02:10:00Z";
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${call}', 'call', '2026-11-22T15:00Z', true, 'Our lease ends next fall.');
+		insert into activity_about (activity_id, party_id) values ('${call}', '${f.coastal}');
+		update activity set summary = 'Our lease ends next fall. Correction to the renewal discussion.' where id = '${f.call}';
+		set session_replication_role = replica;
+		update change set changed_at = '${correction}' where table_name = 'activity' and action = 'update'
+			and record = jsonb_build_object('id', '${f.call}'::uuid);
+		set session_replication_role = origin;
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const result = await readOpportunityWeek(tx, f.avery, f.week, correction);
+		const rows = result.practices.filter(
+			({ id }) => id === f.harbor || id === f.coastal,
+		);
+		assert.deepEqual(
+			rows.map(({ id }) => id),
+			[f.harbor, f.coastal],
+		);
+		const source = {
+			id: f.call,
+			href: `/leads/${f.harbor}?activity=${f.call}`,
+		};
+		assert.partialDeepStrictEqual(rows[0]?.changes[0], {
+			...source,
+			on: "2026-12-15",
+		});
+		assert.partialDeepStrictEqual(
+			rows[0]?.timing.evidence.find(({ id }) => id === f.call),
+			{ ...source, on: "2026-11-20" },
+		);
+	});
+});

@@ -214,6 +214,7 @@ export function mountRelationshipNetwork({
   let teamDealId = params.get("deal");
   let linkedEntry = linkedEntryFromAddress(focus, params.get("step"), params.get("activity"));
   let openLinkedRecord = Boolean(focus);
+  let linkedReview = params.get("review");
   $("networkPaneToggle").append(icon("pane"));
   $("networkFilter").prepend(icon("filter"));
   $("networkRefresh").append(icon("refresh"));
@@ -678,6 +679,15 @@ export function mountRelationshipNetwork({
       } else if (paneOpen && !detail.open) {
         showDetail();
         highlight();
+      }
+      if (linkedReview) {
+        const review = linkedReview;
+        linkedReview = null;
+        const url = new URL(window.location.href);
+        url.searchParams.delete("review");
+        window.history.replaceState(window.history.state, "", url);
+        if (snapshot.can_request_introductions !== false && snapshot.suggestions.some(({ id, to }) => id === review && to === focus))
+          intro.open(snapshot, review);
       }
       paintChrome();
     } catch (error) {

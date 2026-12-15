@@ -2469,3 +2469,158 @@ test("a typed task handed to the other partner on the same email can still be ac
 		[{ owner_party_id: USER, purpose: "fulfill" }],
 	);
 });
+
+test("confirming a repeated lead follow-up keeps its original step and date", async (t) => {
+	const { opportunityDatabase, weeklyFixture: f } = await import(
+		"./opportunities/fixture.ts"
+	);
+	const { Hono } = await import("hono");
+	const { proposalDecisions } = await import("./proposals.ts");
+	const database = await opportunityDatabase(t);
+	const app = new Hono<import("./next-door.ts").NextSaveEnv>();
+	app.use("*", async (c, next) => {
+		c.set("stamp", { user: "avery" });
+		await next();
+	});
+	app.route("/", proposalDecisions);
+	const {
+		rows: [pending],
+	} = await database.db.query("select status from proposal where id = $1", [
+		f.repeat,
+	]);
+	assert.equal(pending?.status, "pending");
+	const binding = { connectionString: database.connectionString };
+	const env = { DATABASE: binding, DATABASE_WRITER: binding };
+	const confirm = (due_on: string | null = "2027-03-15") =>
+		app.request(
+			`/proposals/${f.repeat}/decision`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					idempotency_key: randomUUID(),
+					decision: "accept",
+					edits: { what: "Review our space plans", due_on },
+				}),
+			},
+			env,
+		);
+	assert.equal((await confirm(null)).status, 400);
+	const responses = await Promise.all([confirm(), confirm()]);
+	assert.ok(
+		responses.some((response) => response.ok),
+		await responses[0]?.clone().text(),
+	);
+	const { rows } = await database.db.query(
+		"select id, due_on::text from next_step where party_id = $1 and status = 'open'",
+		[f.harbor],
+	);
+	assert.deepEqual(rows, [{ id: f.proposal, due_on: "2027-03-01" }]);
+	const {
+		rows: [absorbed],
+	} = await database.db.query(
+		"select merged_step_id from proposal where id = $1",
+		[f.repeat],
+	);
+	assert.equal(absorbed?.merged_step_id, f.proposal);
+});
+
+test("Doc confirmation of the same dated lead action reuses the ordinary step", async (t) => {
+	const { opportunityDatabase, weeklyFixture: f } = await import(
+		"./opportunities/fixture.ts"
+	);
+	const { nextTransaction } = await import("./next-connection.ts");
+	const { stampNextSave } = await import("./next-save.ts");
+	const { saveDocRecord } = await import("./doc-record-save.ts");
+	const database = await opportunityDatabase(t);
+	const saved = await nextTransaction(
+		database.connectionString,
+		"save",
+		async (tx) => {
+			await stampNextSave(tx, { user: "avery" });
+			return saveDocRecord(
+				tx,
+				{
+					proposal: {
+						kind: "next_step",
+						target: {
+							ref: { kind: "lead", id: f.harbor },
+							href: `/leads/${f.harbor}`,
+						},
+						what: "Review our space plans",
+						due_on: "2027-03-15",
+					},
+				},
+				{},
+				randomUUID(),
+			);
+		},
+	);
+	assert.equal(saved.id, f.proposal);
+	const { rows } = await database.db.query(
+		"select id, due_on::text from next_step where party_id = $1 and status = 'open'",
+		[f.harbor],
+	);
+	assert.deepEqual(rows, [{ id: f.proposal, due_on: "2027-03-01" }]);
+});
+
+test("a lead replacement exposes the existing step and accepts its reviewed change", async (t) => {
+	const { opportunityDatabase, weeklyFixture: f } = await import(
+		"./opportunities/fixture.ts"
+	);
+	const { nextPartnerRead } = await import("./next-connection.ts");
+	const { readProposal } = await import("./home-inbox-review.ts");
+	const { Hono } = await import("hono");
+	const { proposalDecisions } = await import("./proposals.ts");
+	const database = await opportunityDatabase(t);
+	const app = new Hono<import("./next-door.ts").NextSaveEnv>();
+	app.use("*", async (c, next) => {
+		c.set("stamp", { user: "avery" });
+		await next();
+	});
+	app.route("/", proposalDecisions);
+	const binding = { connectionString: database.connectionString };
+	const decide = (fields: object) =>
+		app.request(
+			`/proposals/${f.repeat}/decision`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					idempotency_key: randomUUID(),
+					decision: "accept",
+					...fields,
+				}),
+			},
+			{ DATABASE: binding, DATABASE_WRITER: binding },
+		);
+	const edits = {
+		what: "Review the requested floor plan",
+		due_on: "2027-03-18",
+	};
+	const conflict = await decide({ edits });
+	assert.equal(conflict.status, 409);
+	const review = await nextPartnerRead(
+		database.connectionString,
+		"avery",
+		(tx) => readProposal(tx, f.avery, f.repeat),
+	);
+	assert.ok("current_step" in review);
+	const current = review.current_step;
+	assert.equal(current?.what, "Review our space plans");
+	assert.equal(current.due_on, "2027-03-01");
+	assert.partialDeepStrictEqual(await conflict.json(), {
+		current_step: current,
+	});
+	const { next_step_id, change_id } = current;
+	const accepted = await decide({
+		edits,
+		seen_current_step: { next_step_id, change_id },
+	});
+	assert.equal(accepted.status, 200, await accepted.clone().text());
+	const { rows } = await database.db.query(
+		"select what, due_on::text from next_step where party_id = $1 and status = 'open'",
+		[f.harbor],
+	);
+	assert.deepEqual(rows, [edits]);
+});

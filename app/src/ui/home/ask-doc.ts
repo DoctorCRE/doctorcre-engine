@@ -1,12 +1,15 @@
-/** The parts of a Home move that choose its suggestion; a HomeMove fits this shape. */
+import type { HomeMove } from "./move-queue.ts";
+
 type SuggestionMove = {
-  kind: "item" | "date" | "meeting" | "prep" | "quiet";
+  kind: HomeMove["kind"];
   status?: string | undefined;
   filter: "email" | "tasks";
+  item?: { research_only?: true };
 };
 
 /** What a partner most often asks Doc next about a move, offered as a one-tap start. */
 export function askDocSuggestion(move: SuggestionMove): string {
+  if (move.kind === "item" && move.item?.research_only) return "Research this practice from permitted sources.";
   if (move.kind === "prep") return "Help me prepare for this meeting and list key questions.";
   if (move.kind === "meeting") return "Summarize this meeting and draft the follow-up.";
   if (move.kind === "date") return "What needs to happen before this date?";
@@ -18,6 +21,7 @@ export function askDocSuggestion(move: SuggestionMove): string {
 
 /** Short label for the prefill shortcut so it reads as a specific question insert, not a competing action. */
 export function askDocSuggestionLabel(move: SuggestionMove): string {
+  if (move.kind === "item" && move.item?.research_only) return "Insert research question";
   if (move.kind === "prep") return "Insert meeting prep question";
   if (move.kind === "meeting") return "Insert meeting summary question";
   if (move.kind === "date") return "Insert checklist question";

@@ -489,6 +489,112 @@ test("conversion moves this week's mark with its author and time, and replay can
 	);
 });
 
+test("conversion replaces the prospect row even after Undo or a stale party mark", async () => {
+	const {
+		rows: [weeks],
+	} = await db.query<{ current: string }>(
+		"select date_trunc('week', now() at time zone 'America/Chicago')::date::text as current",
+	);
+	assert.ok(weeks);
+	const [addedA, undoneProspect] = await save(joe, "prospects", {
+		...key(),
+		name: "Example Undone Before Conversion",
+		kind: "person",
+		how_found: "referral",
+	});
+	assert.equal(addedA, 201);
+	const initialA = (await items(joe, weeks.current)).find(
+		(item) => item.party_id === undoneProspect.party_id,
+	);
+	assert.ok(initialA);
+	const [markStatus, mark] = await save(joe, door, {
+		...key(),
+		week_of: weeks.current,
+		party_id: undoneProspect.party_id,
+		seen_change_id: initialA.seen_change_id,
+	});
+	assert.equal(markStatus, 201);
+	const markedA = (await items(joe, weeks.current)).find(
+		(item) => item.party_id === undoneProspect.party_id,
+	);
+	assert.ok(markedA?.reviewed);
+	assert.equal(
+		(
+			await save(joe, `${door}/${mark.review_id}/remove`, {
+				...key(),
+				seen_change_id: markedA.seen_change_id,
+			})
+		)[0],
+		200,
+	);
+	const [convertedA, dealA] = await save(dell, "deals", {
+		...key(),
+		prospect_id: undoneProspect.party_id,
+		client_id: localClient,
+		name: "Example Deal After Undo",
+		phase: "pending",
+		owner: "dell",
+	});
+	assert.equal(convertedA, 201, JSON.stringify(dealA));
+	const reviewA = await items(dell, weeks.current);
+	assert.deepEqual(
+		reviewA
+			.filter(
+				(item) =>
+					item.party_id === undoneProspect.party_id ||
+					item.deal_id === dealA.deal_id,
+			)
+			.map((item) => ({
+				deal_id: item.deal_id ?? null,
+				party_id: item.party_id ?? null,
+				reviewed: item.reviewed,
+			})),
+		[{ deal_id: dealA.deal_id, party_id: null, reviewed: null }],
+	);
+
+	// Submitting a stale party mark after an unmarked prospect converts still leaves only the deal row.
+	const [addedB, unmarkedProspect] = await save(joe, "prospects", {
+		...key(),
+		name: "Example Unmarked Before Conversion",
+		kind: "person",
+		how_found: "referral",
+	});
+	assert.equal(addedB, 201);
+	const initialB = (await items(joe, weeks.current)).find(
+		(item) => item.party_id === unmarkedProspect.party_id,
+	);
+	assert.ok(initialB);
+	const [convertedB, dealB] = await save(dell, "deals", {
+		...key(),
+		prospect_id: unmarkedProspect.party_id,
+		client_id: localClient,
+		name: "Example Deal After Unmarked",
+		phase: "pending",
+		owner: "dell",
+	});
+	assert.equal(convertedB, 201, JSON.stringify(dealB));
+	await save(joe, door, {
+		...key(),
+		week_of: weeks.current,
+		party_id: unmarkedProspect.party_id,
+		seen_change_id: initialB.seen_change_id,
+	});
+	const reviewB = await items(dell, weeks.current);
+	assert.deepEqual(
+		reviewB
+			.filter(
+				(item) =>
+					item.party_id === unmarkedProspect.party_id ||
+					item.deal_id === dealB.deal_id,
+			)
+			.map((item) => ({
+				deal_id: item.deal_id ?? null,
+				party_id: item.party_id ?? null,
+			})),
+		[{ deal_id: dealB.deal_id, party_id: null }],
+	);
+});
+
 test("the database rejects another mark for the same week and a job's Undo", async () => {
 	try {
 		await assert.rejects(

@@ -1,0 +1,20 @@
+%%{init: {"flowchart":{"htmlLabels":false}}}%%
+flowchart TD
+    accTitle: From weekly evidence to action
+    A["Dated evidence about a practice"]
+    B["Weekly review on Home<br/>Rank timing and show contact separately"]
+    C["Open the practice<br/>Read the brief, warm path and gaps"]
+    D["Review a follow-up<br/>Confirm it before it can return"]
+    E["Compare an offer with a consultation<br/>Preview the actual work"]
+    F["Review the recorded result<br/>Follow credit through received fees"]
+    G["Open territory coverage<br/>Inspect records and research gaps"]
+    A --> B
+    B --> C
+    B --> G
+    C --> D
+    C --> E
+    E -->|"After a permitted, separately reviewed delivery"| F
+    class A,B step
+    class C,D,E,F,G item
+    classDef step fill:#fdf0e6,stroke:#a64c17,color:#27231f
+    classDef item fill:#f1f5f8,stroke:#687785,color:#202831

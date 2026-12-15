@@ -789,7 +789,7 @@ export async function fileDealVersion(
 	return { document, created: true };
 }
 
-async function fileLeadVersion(
+export async function fileLeadVersion(
 	tx: Transaction<DB>,
 	upload: UploadCheck | null,
 	lead_id: string,

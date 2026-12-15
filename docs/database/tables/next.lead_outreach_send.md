@@ -2,25 +2,25 @@
 
 ## Columns
 
-| Name                | Type                     | Default           | Nullable | Children | Parents                                                           | Comment |
-| ------------------- | ------------------------ | ----------------- | -------- | -------- | ----------------------------------------------------------------- | ------- |
-| body                | text                     |                   | false    |          |                                                                   |         |
-| body_sha256         | text                     |                   | false    |          |                                                                   |         |
-| changed_at          | timestamp with time zone |                   | false    |          |                                                                   |         |
-| changed_by_job      | text                     |                   | true     |          | [next.job](next.job.md)                                           |         |
-| changed_by_user_id  | uuid                     |                   | true     |          | [next.app_user](next.app_user.md)                                 |         |
-| changed_for_user_id | uuid                     |                   | true     |          | [next.app_user](next.app_user.md)                                 |         |
-| enrollment_id       | uuid                     |                   | false    |          | [next.lead_sequence_enrollment](next.lead_sequence_enrollment.md) |         |
-| failure_reason      | text                     |                   | true     |          |                                                                   |         |
-| id                  | uuid                     | gen_random_uuid() | false    |          |                                                                   |         |
-| owner_user_id       | uuid                     |                   | false    |          | [next.app_user](next.app_user.md)                                 |         |
-| recipient_email     | text                     |                   | false    |          |                                                                   |         |
-| scheduled_for       | timestamp with time zone |                   | false    |          |                                                                   |         |
-| sent_at             | timestamp with time zone |                   | true     |          |                                                                   |         |
-| sent_item_id        | text                     |                   | true     |          |                                                                   |         |
-| status              | text                     | 'queued'::text    | false    |          |                                                                   |         |
-| step_order          | integer                  |                   | false    |          |                                                                   |         |
-| subject             | text                     |                   | false    |          |                                                                   |         |
+| Name                | Type                     | Default           | Nullable | Children                                                        | Parents                                                           | Comment |
+| ------------------- | ------------------------ | ----------------- | -------- | --------------------------------------------------------------- | ----------------------------------------------------------------- | ------- |
+| body                | text                     |                   | false    |                                                                 |                                                                   |         |
+| body_sha256         | text                     |                   | false    |                                                                 |                                                                   |         |
+| changed_at          | timestamp with time zone |                   | false    |                                                                 |                                                                   |         |
+| changed_by_job      | text                     |                   | true     |                                                                 | [next.job](next.job.md)                                           |         |
+| changed_by_user_id  | uuid                     |                   | true     |                                                                 | [next.app_user](next.app_user.md)                                 |         |
+| changed_for_user_id | uuid                     |                   | true     |                                                                 | [next.app_user](next.app_user.md)                                 |         |
+| enrollment_id       | uuid                     |                   | false    |                                                                 | [next.lead_sequence_enrollment](next.lead_sequence_enrollment.md) |         |
+| failure_reason      | text                     |                   | true     |                                                                 |                                                                   |         |
+| id                  | uuid                     | gen_random_uuid() | false    | [next.lead_opportunity_review](next.lead_opportunity_review.md) |                                                                   |         |
+| owner_user_id       | uuid                     |                   | false    |                                                                 | [next.app_user](next.app_user.md)                                 |         |
+| recipient_email     | text                     |                   | false    |                                                                 |                                                                   |         |
+| scheduled_for       | timestamp with time zone |                   | false    |                                                                 |                                                                   |         |
+| sent_at             | timestamp with time zone |                   | true     |                                                                 |                                                                   |         |
+| sent_item_id        | text                     |                   | true     |                                                                 |                                                                   |         |
+| status              | text                     | 'queued'::text    | false    |                                                                 |                                                                   |         |
+| step_order          | integer                  |                   | false    |                                                                 |                                                                   |         |
+| subject             | text                     |                   | false    |                                                                 |                                                                   |         |
 
 ## Viewpoints
 

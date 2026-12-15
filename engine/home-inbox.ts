@@ -57,7 +57,10 @@ import {
 	homeStepEligible,
 	homeStepTarget,
 	homeTaskCategory,
+	homeWhy,
 	lateLabel,
+	leadReminderCopy,
+	opportunityStepFields,
 	type StepItem,
 	stepItemFields,
 	stepItemId,
@@ -157,10 +160,11 @@ function stepSelect(
 	today: typeof homeDay,
 	view: HomeView,
 	cover?: { stepId?: string },
+	now?: ReturnType<typeof sql>,
 ) {
 	return sql`
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
-			${stepTargetFields(db, today)},
+			${now ? opportunityStepFields(db, now) : stepTargetFields(db, today)},
 			case when s.party_id is not null then ${homeDisplayDeal({
 				source: sql`coalesce(s.call_activity_id, accepted.activity_id)`,
 				party: sql.ref("s.party_id"),
@@ -251,7 +255,12 @@ type Copies = [Step, ...Step[]];
 
 // Copies share a card only in one Home state, so a snooze, hold or review on one never hides or finishes another.
 function copyKeys(step: Step, reviewed: boolean) {
-	if (step.status !== "open" || reviewed || step.step_items.length)
+	if (
+		step.status !== "open" ||
+		reviewed ||
+		step.lead_reminder ||
+		step.step_items.length
+	)
 		return [step.id];
 	const state = [
 		step.item_title,
@@ -326,6 +335,15 @@ function homeActivity(today: string, steps: Step[]): HomeActivity {
 	return { today, contacts: [...parties.values()] };
 }
 
+function stepPresentation(
+	copy: ReturnType<typeof homeStepCopy>,
+	lead: Step["lead_reminder"],
+) {
+	if (!lead) return copy;
+	const reminder = leadReminderCopy(lead);
+	return { ...reminder, why: homeWhy(reminder.why, copy.title, copy.why) };
+}
+
 function stepCard(
 	copies: Copies,
 	names: OldRecordNames,
@@ -372,7 +390,7 @@ function stepCard(
 		source_version,
 		source_state: done ? "done" : "needs_attention",
 		base_version,
-		...copy,
+		...stepPresentation(copy, step.lead_reminder),
 		...(task_category && { task_category, contact: null }),
 		...(step.display_deal && { display_deal: step.display_deal }),
 		primary_action: done ? "Open" : "Mark done",
@@ -768,7 +786,8 @@ async function readInboxSnapshot(
 	requireMailbox = false,
 ) {
 	const dashboard = view !== "list";
-	const day = homeDayAt(sql`${now}::timestamptz`);
+	const at = sql`${now}::timestamptz`;
+	const day = homeDayAt(at);
 	const {
 		rows: [bundle],
 	} = await sql<{
@@ -822,7 +841,7 @@ async function readInboxSnapshot(
 			${day}::text as today,
 			coalesce((
 				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
-				from (${stepSelect(db, day, view)}) step
+				from (${stepSelect(db, day, view, undefined, view === "home-inbox.v6" ? at : undefined)}) step
 			), '[]'::jsonb) as steps,
 			coalesce((
 				select jsonb_agg(to_jsonb(review))
@@ -891,7 +910,13 @@ async function readInboxSnapshot(
 			? await readAgendaPreps(db, userId, agenda, now)
 			: noPreps;
 	const eligibleSteps = dashboard
-		? rows.filter((step) => homeStepEligible(step, today))
+		? rows.filter((step) =>
+				step.lead_reminder
+					? Boolean(
+							step.due_on && (step.due_on <= today || step.lead_reminder.early),
+						)
+					: homeStepEligible(step, today),
+			)
 		: rows;
 	const openStepIds = new Set(
 		eligibleSteps
@@ -936,7 +961,9 @@ async function readInboxSnapshot(
 				...visible,
 				waiting_reason: homeDisplayText(step.waiting_reason) || null,
 				late_target:
-					!step.hold_until && ["deal", "vendor"].includes(homeStepTarget(step)),
+					!step.hold_until &&
+					!step.lead_reminder &&
+					["deal", "vendor"].includes(homeStepTarget(step)),
 				...(coveredBy && { covered_by_meeting: coveredBy }),
 			};
 		},

@@ -25,7 +25,8 @@ type MoveSource =
   | { kind: "date"; date: CriticalDate }
   | { kind: "meeting"; meeting: MeetingRead["reviews"][number] }
   | { kind: "prep"; prep: MeetingPrepBrief }
-  | { kind: "quiet"; quiet: HomeQuietFollowUp };
+  | { kind: "quiet"; quiet: HomeQuietFollowUp }
+  | { kind: "weekly_review" };
 
 type QueueRow = {
   id: string;
@@ -146,8 +147,9 @@ export function outstandingDecisions(items: readonly InboxItem[]) {
 }
 
 export function moveCount(moves: readonly QueueMove[]) {
-  const items = moves.flatMap((move) => (move.kind === "item" ? [move.item] : []));
-  return moves.length - items.length + outstandingDecisions(items);
+  const work = moves.filter((move) => move.kind !== "weekly_review");
+  const items = work.flatMap((move) => (move.kind === "item" ? [move.item] : []));
+  return work.length - items.length + outstandingDecisions(items);
 }
 
 type Decision = DealDecisions["decisions"][number];
@@ -347,6 +349,7 @@ export function queueMoves(
   preps: readonly MeetingPrepBrief[] = [],
   warmReplies: readonly HomeWarmReply[] = [],
   decisions: readonly DecisionWork[] = [],
+  weeklyWeek?: string,
 ): QueueMove[] {
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
   // Snoozed and held work stays off Home until it returns; work already in motion stays in the one feed.
@@ -358,7 +361,7 @@ export function queueMoves(
     const email = isEmailItem(item) && !item.action_id;
     const emailTag = email ? queueTagForItem(item, partner) : null;
     const contact = item.deal_id || item.display_deal ? null : homeOutreachContact(item.taskCategory, item.contact);
-    const group = itemGroup(late, item.due_on, today);
+    const group = item.surfaced_early ? "Today" : itemGroup(late, item.due_on, today);
     const domain = itemDomain(item, partner, email);
     const action = itemAction(item, emailTag?.label ?? null, partner);
     return {
@@ -490,6 +493,18 @@ export function queueMoves(
   for (const move of [...dateMoves, ...prepMoves, ...warmReplyMoves, ...meetingMoves, ...quietMoves])
     if (!extra.has(move.id)) extra.set(move.id, move);
   const moves: QueueMove[] = [...items, ...decisions.map((work) => decisionMove(work, today)), ...extra.values()];
+  if (weeklyWeek)
+    moves.push({
+      kind: "weekly_review",
+      id: `weekly-opportunities:${weeklyWeek}`,
+      title: "Weekly opportunities",
+      record: null,
+      category: "Lead · Review",
+      status: undefined,
+      filter: "tasks",
+      group: "Today",
+      due: null,
+    });
   return moveGroups.flatMap((group) => {
     const queued = moves.filter((move) => move.group === group);
     const hasPrep = queued.some((move) => move.kind === "prep");
@@ -564,7 +579,7 @@ function leadCandidate(move: QueueMove, today: string) {
 
 export function leadMove(moves: readonly QueueMove[], today: string): LeadMove | null {
   const ranked = moves
-    .filter((move) => move.kind !== "item" || tileOf(move.item) !== "waiting")
+    .filter((move) => move.kind !== "weekly_review" && (move.kind !== "item" || tileOf(move.item) !== "waiting"))
     .map((move) => leadCandidate(move, today));
   const lead = ranked.sort(
     (a, b) =>

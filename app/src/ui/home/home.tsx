@@ -36,6 +36,7 @@ import { useComingUpDates } from "./coming-up-tile";
 import { DailyOutreachDetail, DailyOutreachRows, useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
   type AskAction,
+  dashboardWeek,
   readCoveredDashboard,
   readDashboard,
   readPartnerAskCard,
@@ -1016,6 +1017,7 @@ function Inbox({
       snapshotPreps(snapshot),
       snapshotWarmReplies(snapshot),
       work.decisions,
+      snapshot && dashboardWeek(meetingDay),
     ).filter((move) => filter !== "leads" && moveMatches(move, filter));
     const kept = live.find(
       (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
@@ -1571,6 +1573,7 @@ function Inbox({
     meetingPreps,
     snapshotWarmReplies(query.data),
     workbench.decisions,
+    redesigned && homeLoaded ? dashboardWeek(meetingDay) : undefined,
   );
   const leadsOnly = filter === "leads";
   const showOutreach = filter === "all" || leadsOnly;
@@ -2436,6 +2439,19 @@ function Inbox({
   useLayoutEffect(focusMoveTitle);
 
   const chosenId = chosenMove?.id;
+  const weeklyMoveId = visibleMoves.find((move) => move.kind === "weekly_review")?.id;
+
+  useLayoutEffect(() => {
+    if (!redesigned || !settled || !weeklyMoveId) return;
+    const { weeklyReview, ...entry } = history.state ?? {};
+    if (weeklyReview?.id !== weeklyMoveId || weeklyReview.actor !== actor) return;
+    history.replaceState(entry, "");
+    setMoveId(weeklyMoveId);
+    setSheetOpen(false);
+    root.current
+      ?.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(weeklyMoveId)}"] .home-move-row`)
+      ?.focus({ preventScroll: true });
+  }, [actor, redesigned, settled, weeklyMoveId]);
 
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
@@ -2463,7 +2479,7 @@ function Inbox({
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-pressed={open}
+          aria-pressed={open || (move.kind === "weekly_review" && move.id === moveId)}
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
@@ -2490,6 +2506,15 @@ function Inbox({
       </div>
     );
   }
+  function selectWeeklyFollowUp(stepId: string) {
+    const id = `next_action:${stepId}`;
+    const followUp = visibleMoves.find((move) => move.id === id);
+    const opener = root.current?.querySelector<HTMLButtonElement>(
+      `[data-inbox-row="${CSS.escape(id)}"] .home-move-row`,
+    );
+    if (followUp && opener) selectMove(followUp, opener, true);
+  }
+
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
       return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
@@ -2530,6 +2555,13 @@ function Inbox({
         take={briefingMoves && docsTake(move, briefingMoves, meetingDay, glance?.next?.text)}
         fee={moveDealFee(move)?.estimatedFee}
         request={docLinkRequest}
+        {...(move.kind === "weekly_review" && {
+          weeklyReview: {
+            selectFollowUp: selectWeeklyFollowUp,
+            rememberSelection: () =>
+              history.replaceState({ ...history.state, weeklyReview: { id: move.id, actor } }, ""),
+          },
+        })}
         actions={activeItem && renderRow(activeItem, { actionsOnly: true })}
       >
         {phone && noticeBanner}
@@ -2537,6 +2569,11 @@ function Inbox({
           <p className="home-queue-delivery">
             <SendOutcomeBadge outcome="pending" />
           </p>
+        )}
+        {item?.surfaced_early && (
+          <a className="v2-btn v2-btn--secondary" href={item.surfaced_early.href}>
+            Open practice change
+          </a>
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true, detailFacts: record.facts })}
         <OutreachDraft move={move} actor={actor} />
@@ -2819,7 +2856,7 @@ function Inbox({
                   const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
                   const todayOutreach = filter === "all" && group === "Today";
                   const count = moveCount(rows) + (todayOutreach ? outreachDraftCount : 0);
-                  if (!count && !(todayOutreach && outreach.confirmed)) return null;
+                  if (!rows.length && !count && !(todayOutreach && outreach.confirmed)) return null;
                   return (
                     <section key={group} aria-label={group} className="home-move-group">
                       <h3 className="home-group-heading">

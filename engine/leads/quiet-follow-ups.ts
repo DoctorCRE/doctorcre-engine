@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import {
 	QUIET_FOLLOW_UPS_VERSION,
 	type QuietFollowUp,
@@ -6,6 +6,7 @@ import {
 	type QuietFollowUps,
 } from "../../shared/leads.ts";
 import { homeContact } from "../home-contact.ts";
+import { homeDay, visibleLeadReminder } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
@@ -42,7 +43,7 @@ export const dueQuietSubjects = (
 	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 	scope: "all" | "lead" = "all",
-	viewer = agendaReader,
+	homeOwner?: RawBuilder<unknown>,
 ) => sql`with open_steps as materialized (
 		select n.party_id,
 			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date,
@@ -80,12 +81,28 @@ export const dueQuietSubjects = (
 				-- A fresh inbound request already has its own callback cadence.
 				and p.id not in (select i.party_id from marketing_inquiry i where i.party_id is not null
 					and i.received_at between now() - interval '15 days' and now())
-				and steps.has_regular_step is not true)
+				${
+					homeOwner
+						? sql`and (r.owner_user_id is null or (p.id, r.owner_user_id) not in (
+						select s.party_id, s.owner_party_id
+						from next_step s
+						join app_user u on u.id = s.owner_party_id and u.is_account_partner
+						left join home_mark m on m.user_id = s.owner_party_id and m.item_id = s.id
+							and m.item_kind = 'next_step'
+						where s.status = 'open' and isfinite(s.due_on)
+							and s.party_id is not null and s.owner_party_id is not null
+							and (s.hold_until is null or s.hold_until <= ${homeDay})
+							and m.disposition is distinct from 'dropped'
+							and (m.snoozed_until is null or m.snoozed_until <= now())
+							and ${visibleLeadReminder()}
+					))`
+						: sql`and steps.has_regular_step is not true`
+				})
 			${
 				scope === "all"
 					? sql`or (r.role = 'vendor' and not ${held(sql.ref("p.id"))}
 				and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}
-				and p.id not in (select vendor_id from (${bookedVendorVisits(viewer)}) visits))`
+				and p.id not in (select vendor_id from (${bookedVendorVisits(homeOwner ?? agendaReader)}) visits))`
 					: sql``
 			})
 	), due as (

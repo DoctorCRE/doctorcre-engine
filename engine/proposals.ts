@@ -48,9 +48,11 @@ import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
 import {
 	cancelCurrentStep,
+	lockOrdinaryLeadStep,
 	lockSubject,
 	repeatSuccessor,
 	resolveStepOwner,
+	sameLeadFollowUp,
 } from "./next-steps.ts";
 import { saveOpenStep } from "./open-step.ts";
 import { lockAddress } from "./parties/contact.ts";
@@ -754,6 +756,11 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					.leftJoin("next_step as step", "step.id", "p.next_step_id")
 					.selectAll("p")
 					.select(copiedCallStep.as("copied_call_step"))
+					.select(
+						sql<boolean>`exists (select from party_role r where r.party_id = p.party_id and r.role = 'lead')`.as(
+							"lead_target",
+						),
+					)
 					.where("p.id", "=", r.proposal_id)
 					// A direct decision clears the mailbox stamp and records the owner as decider.
 					.where(sql<boolean>`(p.kind <> 'email_lead' or
@@ -853,10 +860,18 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					});
 				const filing = filingKinds.includes(p.kind);
 				const callFollowUp = p.deal_id !== null && p.activity_kind === "call";
+				const leadFollowUp =
+					p.kind === "next_step" &&
+					p.lead_target &&
+					p.party_id !== null &&
+					p.deal_id === null &&
+					p.property_id === null;
 				const seen = r.seen_current_step;
 				if (
 					seen !== undefined &&
-					(!accepts || !callFollowUp || p.kind !== "next_step")
+					(!accepts ||
+						(!callFollowUp && !leadFollowUp) ||
+						p.kind !== "next_step")
 				)
 					return fail(400, "invalid_field_value", {
 						fields: ["seen_current_step"],
@@ -908,6 +923,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				const { owner_party_id: editedOwner, what, due_on } = r.edits ?? {};
 				const ownerEdit = isUuid(editedOwner) ? editedOwner : undefined;
 				const owner = ownerEdit ?? p.owner_party_id;
+				if (accepts && leadFollowUp && due_on === null)
+					return fail(400, "missing_required", { fields: ["due_on"] });
 				// Accepting saves one step, so the person's other suggested steps on the thread are recorded as replaced.
 				const replaced =
 					accepts && p.kind === "next_step"
@@ -946,6 +963,54 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 									call_activity_id: callFollowUp ? p.activity_id : null,
 								},
 								async () => {
+									if (leadFollowUp && p.party_id) {
+										const current = await lockOrdinaryLeadStep(
+											tx,
+											p.party_id,
+											owner,
+										);
+										const currentVersion = current
+											? ((await latestChange(tx, "next_step", current.id)) ?? 0)
+											: null;
+										if (
+											seen !== undefined &&
+											(seen?.next_step_id.toLowerCase() !== current?.id ||
+												(seen && seen.change_id !== currentVersion))
+										)
+											return fail(409, "version_conflict", {
+												current_version: currentVersion,
+											});
+										if (
+											current &&
+											sameLeadFollowUp(current.what, what ?? p.what)
+										) {
+											await sql`select set_config('engine.proposal_merged_step', ${current.id}, true)`.execute(
+												tx,
+											);
+											return updateDecision();
+										}
+										if (current && seen === undefined)
+											return fail(409, "open_step_exists", {
+												next_step_id: current.id,
+												current_version: currentVersion,
+												current_step: {
+													next_step_id: current.id,
+													what: current.what,
+													due_on: current.due_on,
+													change_id: currentVersion,
+												},
+											});
+										if (current)
+											await cancelCurrentStep(
+												tx,
+												{ kind: "party", id: p.party_id },
+												owner,
+											);
+										if (!(due_on === undefined ? p.due_on : due_on))
+											return fail(400, "missing_required", {
+												fields: ["due_on"],
+											});
+									}
 									if (
 										p.deal_id &&
 										(p.activity_kind === "call" ||
@@ -1014,7 +1079,9 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				const stepId = decided?.merged_step_id ?? p.id;
 				let stepDue = due_on;
 				if (decided?.merged_step_id) {
-					if (p.due_source !== "stated") stepDue = undefined;
+					if (leadFollowUp) {
+						if (!stepDue || stepDue === p.due_on) stepDue = undefined;
+					} else if (p.due_source !== "stated") stepDue = undefined;
 					else if (stepDue === undefined) stepDue = p.due_on;
 				}
 				if (accepts && (what !== undefined || stepDue !== undefined))

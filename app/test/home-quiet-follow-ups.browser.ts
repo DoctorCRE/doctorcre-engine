@@ -189,10 +189,15 @@ test("Home keeps a quiet lead in Tasks and reserves the Leads filter for outreac
   );
   assert.equal(await region.getByRole("button", { name: /Demo Offsite/ }).count(), 0, "a malformed row stays out");
   const rows = region.locator(".home-move-row .v2-row-title");
-  assert.equal(await rows.count(), 4);
+  assert.equal(await rows.count(), 5);
 
   await filters.filter({ hasText: "Tasks" }).click();
-  assert.deepEqual(await rows.allTextContents(), ["Send the sample floor plan", title, vendorTitle]);
+  assert.deepEqual(await rows.allTextContents(), [
+    "Send the sample floor plan",
+    "Weekly opportunities",
+    title,
+    vendorTitle,
+  ]);
   await filters.filter({ hasText: "Email" }).click();
   assert.deepEqual(await rows.allTextContents(), ["Send your reply to the sample practice"]);
   await filters.filter({ hasText: "Leads" }).click();

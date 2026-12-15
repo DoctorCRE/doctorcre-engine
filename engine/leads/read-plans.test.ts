@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
+import {
+	CompiledQuery,
+	Kysely,
+	PostgresDialect,
+	sql,
+	type Transaction,
+} from "kysely";
 import pg from "pg";
 import type { DB } from "../next-database.d.ts";
 import { doorTest } from "../test-door.ts";
@@ -104,10 +110,11 @@ test("lead reads preserve results and batch the expensive scans under the reader
 			if (event.level === "query") queries.push(event.query);
 		},
 	});
-	const tx = await reader
+	const controlled = await reader
 		.startTransaction()
 		.setAccessMode("read only")
 		.execute();
+	const tx = controlled as Transaction<DB>;
 	try {
 		await sql`set local role engine_reader`.execute(tx);
 		await sql`set local search_path = next_partner, next, pg_temp`.execute(tx);
@@ -288,7 +295,7 @@ test("lead reads preserve results and batch the expensive scans under the reader
 			},
 		);
 	} finally {
-		await tx.rollback().execute();
+		await controlled.rollback().execute();
 		await reader.destroy();
 	}
 });

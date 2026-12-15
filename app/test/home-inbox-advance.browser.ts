@@ -340,10 +340,10 @@ test("Mark done in an opened reminder removes its row and opens the next reminde
   const second = pane(page, "Send the sample floor plan");
   await second.waitFor();
   assert.equal(await first.count(), 0);
-  assert.deepEqual(await rowTitles(page), ["Send the sample floor plan"]);
+  assert.deepEqual(await rowTitles(page), ["Send the sample floor plan", "Weekly opportunities"]);
   await second.getByRole("button", { name: "Mark done", exact: true }).click();
   await second.waitFor({ state: "detached" });
-  assert.deepEqual(await rowTitles(page), []);
+  assert.deepEqual(await rowTitles(page), ["Weekly opportunities"]);
 });
 
 test("Keyboard selection follows the drawn order and a refresh advances past a finished move", async (t) => {
@@ -363,6 +363,7 @@ test("Keyboard selection follows the drawn order and a refresh advances past a f
     "Send the sample floor plan",
     "Book the sample tour",
     "Call the sample practice",
+    "Weekly opportunities",
   ]);
   await page
     .getByRole("region", { name: "Your Moves", exact: true })

@@ -59,3 +59,11 @@ Each request has a separate review, source references, review confirmation and d
 ### Reply outcomes
 
 A sequence stop identifies a reply or opt-out. It cannot establish interest. Home shows the sender’s reply for review. Campaigns counts responses, promotions and opened deals separately. Until there is reviewed evidence of intent, omit the positive column even on a response from an older Engine. The v1 positive count is reserved for verified outcomes.
+
+## Opportunity review
+
+Open **Opportunity** to review dated timing evidence, recent changes and warm paths. Cleared prospects in Categories can use this review before claim. Use **Brief me** to open an editable Doc question about the same practice. Use **Refresh research** when the decision window or practice identity needs work.
+
+**Compare outreach** lets the responsible partner review a consultation invitation and a deliverable-led message before saving one human-send draft. **Prepare deliverable** shows recorded inputs and identifies the missing facts. Use **File to lead** after reviewing the shareable preview. A practice with a contact hold offers internal research.
+
+Open **Coverage** on the territory map to choose a market and specialty, inspect timing gaps and ask Doc about that selection. **What paid off** beside the campaign scorecard shows results for the chosen dates and opens the evidence behind each result.

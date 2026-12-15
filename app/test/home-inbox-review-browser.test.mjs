@@ -599,7 +599,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(await inbox.getByRole('navigation', { name: 'Review workflows' }).count(), 0);
   // Held and snoozed cards stay off Home until they return.
-  assert.equal(await inbox.locator('[data-inbox-row]').count(), state.items.filter(item => !item.hold_until && !item.snoozed_until).length);
+  assert.equal(await inbox.locator('[data-inbox-row]:not([data-inbox-row^="weekly-opportunities:"])').count(), state.items.filter(item => !item.hold_until && !item.snoozed_until).length);
   assert.equal(await inbox.getByText('needs attention', { exact: true }).count(), 0);
   assert.equal(await inbox.getByText(/Ready for your attention/).count(), 0);
   for (const task of tasks) {
@@ -1418,7 +1418,7 @@ test('Home uses reported lateness', async t => {
   ];
   await open('/?mode=live');
   const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const titles = rows => rows.locator('.v2-row-title').allTextContents();
+  const titles = rows => rows.locator('[data-inbox-row]:not([data-inbox-row^="weekly-opportunities:"]) .v2-row-title').allTextContents();
   await moves.locator('.home-move-row', { hasText: 'Review where to file the email' }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'All reasons', exact: true }).count(), 0);
   // Only reminders are late, by the days the engine reports: the completion review, the email and an unreported due date are not.

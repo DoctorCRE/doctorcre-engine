@@ -30,7 +30,7 @@ async function withRollback(run: (tx: Reader) => Promise<void>) {
 		await sql`set local search_path = next; set local time zone 'UTC'`.execute(
 			tx,
 		);
-		await run(tx);
+		await run(tx as Reader);
 	} finally {
 		await tx.rollback().execute();
 	}
@@ -469,14 +469,15 @@ test("a booked visit replaces a vendor's quiet follow-up in both reads", () =>
 		);
 	}));
 
-test("an open next action on the record leaves it out", () =>
+test("an open next action on the record leaves it out of Leads Quiet", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
 		await lead(tx, 10);
-		await lead(tx, 11);
+		await lead(tx, 11, { owner: 1 });
 		await vendor(tx, 13);
 		await vendor(tx, 14);
-		await nextAction(tx, 11);
+		await sql`insert into next_step (party_id, owner_party_id, what, due_on)
+			values (${uuid(11)}, ${uuid(1)}, 'Example step', ${today})`.execute(tx);
 		await nextAction(tx, 14);
 		await nextAction(tx, 10, "done");
 		await nextAction(tx, 13, "expired");
@@ -544,4 +545,29 @@ test("more than 1000 due rows refuse the whole list", () =>
 		assert.deepEqual(await readQuietFollowUps(tx, DEFAULT, null), {
 			error: "limit_exceeded",
 		});
+	}));
+
+test("a confirmed lead follow-up suppresses only that practice’s Home quiet nudge", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 10, { owner: 1 });
+		await lead(tx, 11, { owner: 1 });
+		await sql`insert into next_step (party_id, owner_party_id, what, due_on)
+			values (${uuid(11)}, ${uuid(2)}, 'Review space plans', ${today} + 60)`.execute(
+			tx,
+		);
+		const quiet = async () => {
+			const {
+				rows: [result],
+			} = await sql<{ items: { party_id: string }[] }>`
+				select (${partnerQuietFollowUps(uuid(1), 10)}) as items
+			`.execute(tx);
+			return result?.items.map(({ party_id }) => party_id);
+		};
+		assert.deepEqual(await quiet(), [uuid(10), uuid(11)]);
+		await sql`insert into next_step (party_id, owner_party_id, what, due_on)
+			values (${uuid(10)}, ${uuid(1)}, 'Review space plans', ${today})`.execute(
+			tx,
+		);
+		assert.deepEqual(await quiet(), [uuid(11)]);
 	}));

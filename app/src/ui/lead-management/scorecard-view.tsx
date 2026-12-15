@@ -1,6 +1,7 @@
 import type { LeadCampaignScorecard, LeadCampaignScorecardCounts } from "../../../../shared/lead-management-wire.ts";
 import { MarketingAttributionResults } from "../marketing-scorecard-attribution.tsx";
 import { playLabels, verticalLabels } from "./client.ts";
+import { OutcomesView } from "./outcomes-view.tsx";
 
 type Metric = { key: keyof LeadCampaignScorecardCounts; label: string };
 const metrics: Metric[] = [
@@ -76,6 +77,7 @@ const zeroCounts: LeadCampaignScorecardCounts = {
 export function ScorecardView({ scorecard }: { scorecard: LeadCampaignScorecard }) {
   return (
     <section className="lead-management-stack" aria-label="Scorecard results">
+      <OutcomesView />
       <p className="lead-management-muted">All time · Both partners. Outreach replies include opt-outs.</p>
       {scorecard.attribution && (
         <section className="lead-management-card" aria-label="Verified marketing results">

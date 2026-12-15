@@ -133,6 +133,7 @@ import {
 	stepReconciliation,
 } from "./next-steps.ts";
 import { ontologyReads } from "./ontology/routes.ts";
+import { opportunityRoutes } from "./opportunities/routes.ts";
 import {
 	claudeApp,
 	claudeResource,
@@ -291,6 +292,7 @@ partnerApi.get("/api/engine/doc/deal-decisions", homeDealDecisions);
 partnerApi.route("/api/engine/doc/deal-decisions", decisionCommands);
 partnerApi.route("/api/engine", territoryRadar);
 partnerApi.route("/api/engine", leadManagement);
+partnerApi.route("/api/engine", opportunityRoutes);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", mailChanges);
 partnerApi.route("/api/engine", dealSourceReads);

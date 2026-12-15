@@ -110,6 +110,8 @@ Distinguish contactability, reachability and intent. A phone number can be unusa
 
 [Lead documents](../schema/add-lead-documents.sql).
 
+Apply the [weekly opportunities migration](../schema/add-weekly-opportunities.sql) before releasing the Engine opportunity routes on an existing database. A qualification based on email stays visible only while the reader can open its mailbox copy.
+
 ### Prospects and the Monday review
 
 A prospect is work the partners may choose to pursue before there is an engagement. Shared visibility allows either partner to see it. Claiming it establishes responsibility. Conversion opens a deal and preserves the prospect's history. Flagging changes attention. Dropping records a decision with its reason and allows revival of the same identity where appropriate.

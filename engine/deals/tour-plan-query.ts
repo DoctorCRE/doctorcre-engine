@@ -1,9 +1,9 @@
-import { type Expression, type Kysely, sql } from "kysely";
+import { type Expression, type Kysely, sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type { DB } from "../next-database.d.ts";
 
 export const tourBrokers = (
-	db: Kysely<DB>,
+	db: Pick<Kysely<DB>, "selectFrom">,
 	property: Expression<string>,
 	day: Expression<string>,
 ) =>
@@ -34,7 +34,7 @@ export const tourBrokers = (
 		.orderBy("party.name")
 		.orderBy("b.party_id");
 
-export const planningStops = (db: Kysely<DB>) =>
+export const planningStops = (db: Transaction<DB>) =>
 	db
 		.selectFrom("tour_stop as s")
 		.innerJoin("tour_plan as t", "t.id", "s.tour_plan_id")

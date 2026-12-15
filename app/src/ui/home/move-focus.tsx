@@ -12,6 +12,7 @@ import { wholeDollars } from "./briefing.ts";
 import { DocSpark } from "./doc-spark.tsx";
 import { object } from "./inbox.tsx";
 import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
+import { WeeklyReview } from "./weekly-review.tsx";
 
 let previousDesktopMoveId: string | null = null;
 
@@ -25,6 +26,7 @@ function moveKindTag(move: QueueMove): HTMLElement {
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
   const { pathname, searchParams: params } = new URL(href, location.origin);
+  if (pathname.startsWith("/leads/")) return { kind: "lead", id: pathname.slice("/leads/".length) };
   if (pathname === "/clients") {
     const client = params.get("record");
     if (client) return { kind: "client", id: client };
@@ -46,6 +48,13 @@ export function watchScope(move: QueueMove | undefined): string | undefined {
 }
 
 const conversationHref = (id: string) => `/doc-chats?chat=${encodeURIComponent(id)}`;
+
+function moveDocLabel(move: HomeMove) {
+  if (move.kind === "prep") return "Prepare for this meeting";
+  if (move.kind === "date") return "Check this deadline";
+  if (move.kind === "item" && move.item.research_only) return "Research this practice";
+  return move.filter === "email" ? "Draft a reply" : "Draft a follow-up";
+}
 
 function MoveDoc({
   move,
@@ -166,6 +175,7 @@ export function MoveFocus({
   fee,
   actions,
   request,
+  weeklyReview,
   children,
 }: {
   move: HomeMove;
@@ -178,6 +188,7 @@ export function MoveFocus({
   fee?: number | undefined;
   actions?: ReactNode;
   request?: DocLinkRequest | undefined;
+  weeklyReview?: Pick<Parameters<typeof WeeklyReview>[0], "selectFollowUp" | "rememberSelection">;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
@@ -306,35 +317,34 @@ export function MoveFocus({
   const scope = record.docScope ?? scopeFrom(record.openHref);
   const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
   const suggestion = askDocSuggestion(move);
+  const label = moveDocLabel(move);
   useLayoutEffect(() => {
-    if (!selected) return;
-    const label =
-      move.kind === "prep"
-        ? "Prepare for this meeting"
-        : move.kind === "date"
-          ? "Check this deadline"
-          : move.filter === "email"
-            ? "Draft a reply"
-            : "Draft a follow-up";
+    if (!selected || weeklyReview) return;
     return setDocFocus({
       key: `move:${move.id}`,
       label: move.title,
       href,
       suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
     });
-  }, [selected, href, move.id, move.title, move.kind, move.filter, suggestion]);
+  }, [selected, href, move.id, move.title, label, suggestion, weeklyReview]);
   return (
     <div className="home-focus-host" ref={anchor}>
-      {createPortal(children, details)}
-      {createPortal(
-        <>
-          {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
-            <DocWatches request={request} move home scope={watchScope(move)} />
-          )}
-          <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />
-        </>,
-        doc,
-      )}
+      {createPortal(weeklyReview ? <WeeklyReview {...weeklyReview} /> : children, details)}
+      {!weeklyReview &&
+        createPortal(
+          <>
+            {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
+              <DocWatches request={request} move home scope={watchScope(move)} />
+            )}
+            <MoveDoc
+              move={move}
+              scope={scope}
+              key={scope ? `${scope.kind}:${scope.id}` : undefined}
+              request={request}
+            />
+          </>,
+          doc,
+        )}
       {createPortal(
         <>
           {(fee !== undefined || metadata.length > 0) && (
@@ -367,7 +377,7 @@ export function MoveFocus({
       {createPortal(
         <>
           {actions}
-          {!phone && (
+          {!phone && !weeklyReview && (
             <a
               href={href}
               className="v2-btn v2-btn--secondary home-talk-doc"

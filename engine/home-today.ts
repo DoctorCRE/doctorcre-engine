@@ -26,11 +26,13 @@ import {
 	homeDayAt,
 	homeStepShown,
 	lateLabel,
+	leadReminderCopy,
+	opportunityStepDate,
+	opportunityStepFields,
 	stepCopy,
 	stepItemId,
 	stepOnHeldDeal,
 	stepOpenUrl,
-	stepTargetFields,
 } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import { readOldRecordNames } from "./old-record-names.ts";
@@ -338,14 +340,16 @@ async function readTodayReminders(
 	covered: ReadonlyMap<string, CoveredByMeeting>,
 ) {
 	const requestDay = sql<string>`${today}::date`;
+	const now = sql`${now_at}::timestamptz`;
 	const reminders = sql`
-		select s.id, s.what, s.item_title, s.property_id, ${stepTargetFields(db, requestDay)}, s.due_on::text as due_on,
+		select s.id, s.what, s.item_title, s.property_id, ${opportunityStepFields(db, now)}, s.due_on::text as due_on,
 			case when s.due_on < ${requestDay} then (${requestDay} - s.due_on)::int end as days_late,
 			u.slug as owner, s.owner_party_id = ${userId}::uuid as is_viewer, s.deal_id, s.party_id,
 			s.call_activity_id is not null as call_follow_up,
 			(select a.id from activity a where a.id = s.call_activity_id) as call_id,
 			s.deal_id is not null and not ${openDealExists(db, sql.ref("s.deal_id"))} as deal_ended
-		${datedPartnerSteps(sql`${now_at}::timestamptz`)} and s.due_on <= ${requestDay}
+		${datedPartnerSteps(now)} and ${opportunityStepDate(now)}
+			and (s.owner_party_id = ${userId}::uuid or s.due_on <= ${requestDay})
 			and m.waiting_reason is null and not ${stepOnHeldDeal}
 			${owner === "all" ? sql`` : sql`and u.slug = ${owner}`}
 		`;
@@ -366,7 +370,9 @@ async function readTodayReminders(
 		), '[]'::jsonb) as steps, ${dealStakesById("reminder_deals")} as deal_stakes
 	`.execute(db);
 	const { steps = [], deal_stakes = {} } = batch ?? {};
-	const shown = steps.filter(homeStepShown);
+	const shown = steps.filter(
+		(step) => homeStepShown(step) && (!step.lead_reminder || step.is_viewer),
+	);
 	const viewerSteps = shown.filter((r) => r.is_viewer).map((r) => r.id);
 	const reviews = viewerSteps.length
 		? await readCompletionReviews(db, viewerSteps, today)
@@ -384,6 +390,7 @@ async function readTodayReminders(
 			kind: r.call_follow_up ? ("call_follow_up" as const) : ("step" as const),
 			title: review?.title ?? title,
 			why: review?.why ?? instruction,
+			...(r.lead_reminder && leadReminderCopy(r.lead_reminder)),
 			context_label: r.context_label,
 			due_on: r.due_on,
 			days_late: r.days_late,

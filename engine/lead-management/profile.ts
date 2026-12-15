@@ -65,7 +65,10 @@ async function leadTimeline(
 		select entry from (
 			select a.happened_at, a.id, jsonb_build_object('kind', 'activity', 'id', a.id, 'happened_at', a.happened_at,
 				'activity_kind', a.kind, 'summary', a.summary) as entry
-			from activity_about aa join activity a on a.id = aa.activity_id where aa.party_id = ${party}
+			from activity_about aa join activity a on a.id = aa.activity_id
+			where aa.party_id = ${party}
+				and (a.kind <> 'email' or exists (select from email_mailbox m
+					where m.activity_id = a.id and m.user_id = knowledge_partner()))
 			union all
 			select coalesce(s.sent_at, s.scheduled_for), s.id, jsonb_build_object('kind', 'outreach_send', 'id', s.id,
 				'happened_at', coalesce(s.sent_at, s.scheduled_for), 'status', s.status, 'subject', s.subject)

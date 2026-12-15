@@ -275,6 +275,30 @@ export async function lockSubject(
 	if (!record) throw new SaveRefusal(new Refusal(404, "not_found"));
 }
 
+export function sameLeadFollowUp(first: string, second: string | null) {
+	const action = (text: string | null) =>
+		text?.trim().replace(/\s+/g, " ").toLowerCase();
+	return action(first) === action(second);
+}
+
+export async function lockOrdinaryLeadStep(
+	tx: Transaction<DB>,
+	party: string,
+	owner: string | null,
+) {
+	await lockSubject(tx, { kind: "party", id: party });
+	const {
+		rows: [step],
+	} = await sql<{ id: string; what: string; due_on: string | null }>`
+		select s.id, s.what, s.due_on::text from next_step s
+		where s.party_id = ${party}::uuid and s.deal_id is null and s.property_id is null
+			and s.owner_party_id = coalesce(${owner}::uuid, ${ACTING_USER})
+			and s.status = 'open' and ${ordinarySharedStep}
+		for update of s
+	`.execute(tx);
+	return step;
+}
+
 export const replacedNextStepReason = "Replaced by a new next step";
 
 async function checkReplacementVersion(
@@ -400,6 +424,7 @@ async function openMeetingStep(
 export async function createStep(
 	tx: Transaction<DB>,
 	request: Omit<JobStepCreateRequest, "idempotency_key">,
+	{ reuseMatchingLead = true }: { reuseMatchingLead?: boolean } = {},
 ): Promise<StepCreateReceipt> {
 	const { deal_id, property_id, what, item, call, replaces, meeting_ref } =
 		request;
@@ -435,6 +460,40 @@ export async function createStep(
 			seen: seen_current_step,
 		});
 		if (existing) return existing;
+	}
+	if (
+		reuseMatchingLead &&
+		party_id &&
+		due_on &&
+		!deal_id &&
+		!property_id &&
+		!replaces &&
+		!item &&
+		!call &&
+		!copiedParty &&
+		request.owner === undefined &&
+		request.owner_party_id === undefined &&
+		hold_until === undefined &&
+		repeat_cadence === undefined &&
+		purpose === undefined
+	) {
+		const {
+			rows: [lead],
+		} = await sql<{ allowed: boolean }>`
+			select exists (
+				select from party_role r where r.party_id = ${party_id}::uuid
+					and r.role = 'lead' and (r.owner_user_id is null or r.owner_user_id = ${ACTING_USER})
+					and ${ACTING_USER} is not null and nullif(current_setting('engine.job', true), '') is null
+			) as allowed
+		`.execute(tx);
+		if (lead?.allowed) {
+			const current = await lockOrdinaryLeadStep(tx, party_id, owner_party_id);
+			if (current && sameLeadFollowUp(current.what, what))
+				return {
+					next_step_id: current.id,
+					change_id: (await latestChange(tx, "next_step", current.id)) ?? null,
+				};
+		}
 	}
 	if (replaces) {
 		const subject = currentSubject(deal_id, party_id);
@@ -1264,7 +1323,11 @@ export const nextSteps = new Hono<NextSaveEnv>()
 				const what = c.get("stamp").job
 					? jobStepWording(request.what)
 					: request.what;
-				const step = await createStep(tx, { ...request, what });
+				const step = await createStep(
+					tx,
+					{ ...request, what },
+					{ reuseMatchingLead: false },
+				);
 				const notice =
 					c.get("stamp").user && (request.owner || request.owner_party_id)
 						? await stepAssignmentNotice(tx, step, request.old_role?.kind)

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { type Kysely, sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { Refusal, refuse } from "./answer.ts";
 import { failureKind } from "./failure.ts";
@@ -22,7 +22,7 @@ const isSubjectCollection = (
 	value !== undefined && Object.hasOwn(subjectRoles, value);
 
 async function subjects(
-	db: Kysely<DB>,
+	db: Transaction<DB>,
 	collection: SubjectCollection,
 	after: string | undefined,
 	limit: number,

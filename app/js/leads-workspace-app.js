@@ -30,7 +30,7 @@ import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { BOARD_STAGES, FILTER_STAGES, LANE_STAGES, stageLabel, normalizedStage, eligibleLead, leadTitle, leadMarket, marketKey, specialtyKey,
   visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability, ownerOrder } from "./leads-model.js";
-import { mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.js";
+import { mountTerritoryCoverage, mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.js";
 
 const historyKeys = { correspondence: "id", stage_history: "event_id" };
 const historyKinds = Object.keys(historyKeys);
@@ -2172,11 +2172,20 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   let disposed = false;
   // The map loads on its first opening and is kept; later clicks only show or hide it.
   let territoryLoaded = false;
+  const coverageRoot = el("div");
+  coverageRoot.hidden = true;
+  $("territoryMap").after(coverageRoot);
+  const coverage = mountTerritoryCoverage(coverageRoot, sessionFetch, () => ({
+    market: $("marketFilter").value.split(",")[0],
+    specialty: $("specialtyFilter").value,
+  }));
   function showTerritoryMap(open) {
     const button = $("showTerritory");
     button.setAttribute("aria-expanded", String(open));
     button.textContent = open ? "Hide territory" : "Show territory";
     $("territoryMap").hidden = !open;
+    coverageRoot.hidden = !open;
+    if (!open) coverage.close();
   }
   $("showTerritory").addEventListener("click", async () => {
     const button = $("showTerritory"), root = $("territoryMap");
@@ -2201,8 +2210,10 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     }
     territoryLoaded = true; button.disabled = false;
     showTerritoryMap(true);
+    if (params.get("coverage") === "1") coverage.open();
   });
   function suspendPrivateView() {
+    coverage.close();
     inquiries.clear();
     emailAcknowledgements.clear();
     outreachKeys.clear(); outreach = null;
@@ -2241,6 +2252,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // eslint-disable-next-line no-restricted-syntax -- Hidden-state events only clear lead identity, document context, and drag state; they perform no HTTP reads.
   doc.addEventListener("visibilitychange", resume);
   auto.refresh();
-  return { state, refresh, openReview, readDetail, dispose() { if (disposed) return; disposed = true; invalidatePrivateView(); inquiries.dispose(); disposeLeadSinceLastVisit(); reopenLastRecord?.dispose(); unbindQuickMenu(); liveRefresh.dispose(); auto.dispose(); phoneLeads?.removeEventListener("change", onPhoneChange); doc.removeEventListener("keydown", onNonModalEscape); win.removeEventListener("popstate", onPopstate); win.removeEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit); win.removeEventListener("doctorcre-session-invalidated", invalidatePrivateView); state.map?.dispose(); win.removeEventListener("pagehide", retireDetail); doc.removeEventListener("visibilitychange", resume); } };
+  if (params.get("coverage") === "1") $("showTerritory").click();
+  return { state, refresh, openReview, readDetail, dispose() { if (disposed) return; disposed = true; invalidatePrivateView(); coverage.dispose(); coverageRoot.remove(); inquiries.dispose(); disposeLeadSinceLastVisit(); reopenLastRecord?.dispose(); unbindQuickMenu(); liveRefresh.dispose(); auto.dispose(); phoneLeads?.removeEventListener("change", onPhoneChange); doc.removeEventListener("keydown", onNonModalEscape); win.removeEventListener("popstate", onPopstate); win.removeEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit); win.removeEventListener("doctorcre-session-invalidated", invalidatePrivateView); state.map?.dispose(); win.removeEventListener("pagehide", retireDetail); doc.removeEventListener("visibilitychange", resume); } };
 }
 if (typeof document !== "undefined" && document.getElementById("leadBoard")) mountLeadsWorkspace();

@@ -22,7 +22,7 @@ async function open(t,{holdPipelineBoot=false,width=1440,height=960,hasTouch=fal
     if(url.origin!=='http://localhost') return route.abort();
     // These tests exercise layout and commands. Real WebGL/map rendering has
     // its own Leads browser suite; keep this fixture at the existing map seam.
-    if(url.pathname==='/js/leads-territory-map.js') return route.fulfill({contentType:'text/javascript',body:'export async function mountTerritoryMap(){return {update(){},dispose(){}}} export async function renderLeadLocation(){}'});
+    if(url.pathname==='/js/leads-territory-map.js') return route.fulfill({contentType:'text/javascript',body:'export async function mountTerritoryMap(){return {update(){},dispose(){}}} export async function renderLeadLocation(){} export function mountTerritoryCoverage(){return {open(){},close(){},dispose(){}}}'});
     if(['/api/system-work/session','/auth/session'].includes(url.pathname)) return route.fulfill({contentType:'application/json',body:JSON.stringify({csrf_token:'synthetic-session',actor:{slug:'joe'}})});
     if(url.pathname==='/pipeline/changes') return route.fulfill({contentType:'application/json',body:JSON.stringify({events:events.slice(Number(url.searchParams.get('cursor')||0)),cursor:String(events.length),presence:[],capture_sessions:[]})});
     if(url.pathname==='/mcp'){

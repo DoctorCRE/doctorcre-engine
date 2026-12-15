@@ -1904,3 +1904,45 @@ test("R02 and R53 use shared Mac and hosted answer validation and enforce the sk
 	});
 	await r.unchanged(baseline);
 });
+
+test("a sourced opportunity case saves as a Knowledge draft for review", async (t) => {
+	const {
+		opportunityDatabase,
+		seedOpportunityOutcomes,
+		weeklyFixture: f,
+	} = await import("./opportunities/fixture.ts");
+	const { opportunityLessonCase } = await import("./opportunities/outcomes.ts");
+	const { opportunityLessonDraft, saveKnowledgeDraftConfirmation } =
+		await import("./doc-knowledge-draft.ts");
+	const { nextTransaction } = await import("./next-connection.ts");
+	const { stampNextSave } = await import("./next-save.ts");
+	const database = await opportunityDatabase(t);
+	await seedOpportunityOutcomes(database);
+	const result = await nextTransaction(
+		database.connectionString,
+		"save",
+		async (tx) => {
+			await stampNextSave(tx, { user: "avery" });
+			const lesson = await opportunityLessonCase(
+				tx,
+				f.soundDeal,
+				"2026-01-01",
+				"2026-12-15",
+			);
+			assert.ok(lesson);
+			const draft = opportunityLessonDraft(
+				lesson.item,
+				lesson.origin,
+				lesson.trial,
+			);
+			assert.match(draft.revision.notes, /2 replies from 2 deliveries/);
+			return saveKnowledgeDraftConfirmation(tx, draft, "save_draft", undefined);
+		},
+	);
+	assert.equal(result.status, "draft");
+	const { rows } = await database.db.query(
+		"select deal_id from knowledge_source where item_id = $1",
+		[result.item_id],
+	);
+	assert.deepEqual(rows, [{ deal_id: f.soundDeal }]);
+});

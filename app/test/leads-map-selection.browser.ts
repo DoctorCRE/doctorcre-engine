@@ -191,3 +191,32 @@ for (const width of [1440, 390])
     await chooser.waitFor({ state: "hidden" });
     assert.equal(await page.locator(".market-marker").evaluate((node) => node === document.activeElement), true);
   });
+
+test("territory coverage reads the selected specialty and opens the recorded practice gap", async (t) => {
+  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  await routeLeads(page);
+  const gap = { id: id(2), name: "Coastal Kids Dental", href: `/leads/${id(2)}` };
+  await page.route("**/api/engine/opportunities/coverage?*", (route) => {
+    const filters = new URL(route.request().url()).searchParams;
+    return route.fulfill({
+      json:
+        filters.get("specialty") === "Dental"
+          ? { known: [gap], upcoming: [], gaps: [{ practice: gap, missing: ["Decision window"] }] }
+          : { known: [], upcoming: [], gaps: [] },
+    });
+  });
+  await page.goto("http://localhost/leads");
+  await page.getByRole("button", { name: "Show territory", exact: true }).click();
+  const coverage = page.locator(".territory-coverage");
+  await coverage.getByText("Coverage", { exact: true }).click();
+  await coverage.getByLabel("Market or county").fill("Santa Rosa County");
+  await coverage.getByLabel("Specialty").fill("Dental");
+  await coverage.getByRole("button", { name: "Show coverage" }).click();
+  await coverage.getByText("Research gaps · 1", { exact: true }).click();
+  const practice = coverage.getByRole("link", { name: "Coastal Kids Dental", exact: true });
+  assert.equal(await practice.getAttribute("href"), gap.href);
+  assert.ok(await practice.evaluate((link) => link.getBoundingClientRect().height >= 44));
+  assert.match((await coverage.textContent()) ?? "", /Decision window/);
+});

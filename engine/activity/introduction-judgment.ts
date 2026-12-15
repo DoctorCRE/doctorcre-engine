@@ -1,4 +1,9 @@
-import { type RawBuilder, sql, type Transaction } from "kysely";
+import {
+	type QueryExecutorProvider,
+	type RawBuilder,
+	sql,
+	type Transaction,
+} from "kysely";
 import { z } from "zod";
 import type { DB } from "../next-database.d.ts";
 
@@ -28,7 +33,7 @@ const nameWords = (text: RawBuilder<unknown>) =>
 	sql`btrim(regexp_replace(lower(${text}), '[^[:alnum:]]+', ' ', 'g'))`;
 
 export async function introductionMails(
-	tx: Transaction<DB>,
+	tx: QueryExecutorProvider,
 	activities: string[],
 ) {
 	const { rows: mails } = await sql<

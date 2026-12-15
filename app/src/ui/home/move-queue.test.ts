@@ -457,3 +457,33 @@ test("an unversioned group or an unknown delivery stays visible", async () => {
     [sameReply.key],
   );
 });
+
+test("Weekly opportunities stays in Today under All and Tasks through empty and populated reads", async () => {
+  const { moveMatches } = await import("./move-queue.ts");
+  const { dashboardWeek } = await import("./dashboard-read.ts");
+  assert.equal(dashboardWeek("2026-12-13"), "2026-12-07");
+  assert.equal(dashboardWeek("2026-12-14"), "2026-12-14");
+  for (const reminders of [[step(1)], []]) {
+    const moves = queueMoves(
+      { reminders, inbox: [], waiting: [] },
+      [],
+      [],
+      [],
+      today,
+      "Dell",
+      [],
+      [],
+      [],
+      dashboardWeek(today),
+    );
+    const weekly = moves.filter(({ kind }) => kind === "weekly_review");
+    assert.equal(weekly.length, 1);
+    const [move] = weekly;
+    assert.ok(move);
+    assert.equal(move.id, "weekly-opportunities:2026-12-07");
+    assert.equal(move.group, "Today");
+    assert.equal(moveMatches(move, "all"), true);
+    assert.equal(moveMatches(move, "tasks"), true);
+    assert.equal(moveMatches(move, "email"), false);
+  }
+});

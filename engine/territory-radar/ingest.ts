@@ -261,7 +261,14 @@ async function saveItems(
 				source_url: ref("excluded.source_url"),
 				source_name: ref("excluded.source_name"),
 				published_at: ref("excluded.published_at"),
-				updated_at: ref("excluded.updated_at"),
+				updated_at: sql<string>`case when (
+					territory_radar_item.title, territory_radar_item.summary, territory_radar_item.location_text,
+					territory_radar_item.stage, territory_radar_item.confidence, territory_radar_item.source_url,
+					territory_radar_item.source_name, territory_radar_item.published_at
+				) is distinct from (
+					excluded.title, excluded.summary, excluded.location_text, excluded.stage, excluded.confidence,
+					excluded.source_url, excluded.source_name, excluded.published_at
+				) then excluded.updated_at else territory_radar_item.updated_at end`,
 			})),
 		)
 		.execute();

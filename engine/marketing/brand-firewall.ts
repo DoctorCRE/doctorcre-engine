@@ -44,7 +44,9 @@ export function brandFirewall({
 	return [...findings];
 }
 
-export async function readBrandTerms(db: Kysely<DB>): Promise<BrandTerms> {
+export async function readBrandTerms(
+	db: Pick<Kysely<DB>, "selectFrom" | "selectNoFrom">,
+): Promise<BrandTerms> {
 	const terms = db.selectFrom("brand_term").select("term").orderBy("term");
 	return db
 		.selectNoFrom([

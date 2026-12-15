@@ -4,8 +4,8 @@
 			{
 				"path": "dist/worker-entry.js",
 				"requireMinified": true,
-				"maxRawBytes": 5000000,
-				"maxGzipBytes": 1400000
+				"maxRawBytes": 5300000,
+				"maxGzipBytes": 1500000
 			}
 		]
 	},

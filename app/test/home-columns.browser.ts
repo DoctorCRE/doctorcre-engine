@@ -254,6 +254,7 @@ for (const [width, height] of [
     await page.getByRole("button", { name: "Refresh Home" }).click();
     const notice = page.locator(".home-read-status");
     await expect(notice).toContainText("Reminders and Inbox unavailable.");
+    if (width === 390) await page.evaluate(() => window.scrollTo(0, 0));
     const queue = page.getByRole("region", { name: "Your Moves" });
     const filters = queue.getByRole("group", { name: "Filter Your Moves" });
     const tabs = filters.getByRole("button");
@@ -1282,12 +1283,18 @@ for (const width of [1440, 1280, 390]) {
         },
       );
       const rows = page.locator(".home-move-row");
-      await expect(rows).toHaveCount(3);
-      assert.deepEqual(await rows.locator(".v2-tag").allTextContents(), ["Vendor Outreach", "Vendor Nurture", "Deal"]);
+      await expect(rows).toHaveCount(4);
+      assert.deepEqual(await rows.locator(".v2-tag").allTextContents(), [
+        "Vendor Outreach",
+        "Vendor Nurture",
+        "Deal",
+        "Lead · Review",
+      ]);
       assert.deepEqual(await rows.locator(".v2-row-title").allTextContents(), [
         identity,
         "Alex Rivera · Practice Management",
         step.title,
+        "Weekly opportunities",
       ]);
       assert.ok(
         await rows.evaluateAll((nodes) =>
@@ -1371,7 +1378,7 @@ for (const width of [1440, 1280, 390]) {
       await expect.poll(() => ccReads).toBe(2);
       await expect(draft.getByRole("link", { name: "Open in Mail" })).toHaveCount(0);
       if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
-      await rows.last().click();
+      await rows.nth(2).click();
       await expect(draft).toHaveCount(0);
       await expect(pane.locator(".home-focus-context")).toHaveText(step.context_label);
       await expect(pane.getByText("Why now", { exact: true })).toBeVisible();

@@ -8,6 +8,16 @@ export const recordPages = new Map([
   ["/relationships", "contact"],
 ]);
 const recordId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function leadStepUrl({ pathname, searchParams }: URL) {
+  const step = searchParams.get("step");
+  return (
+    pathname.startsWith("/leads/") &&
+    recordId.test(pathname.slice("/leads/".length)) &&
+    step !== null &&
+    recordId.test(step)
+  );
+}
+
 export const recordRoutes = {
   card: (id: string) => `/inbox/card/${encodeURIComponent(id)}`,
   checklist(item: InboxItem): string | null {
@@ -46,7 +56,7 @@ export const recordRoutes = {
       const [node, ...others] = parsed.searchParams.getAll("node");
       return node?.startsWith("party:") && recordId.test(node.slice("party:".length)) && !others.length ? url : null;
     }
-    const supported = recordPages.has(parsed.pathname);
+    const supported = recordPages.has(parsed.pathname) || leadStepUrl(parsed);
     return parsed.origin === "https://doctorcre.invalid" && supported ? url : null;
   },
 };
