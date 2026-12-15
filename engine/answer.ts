@@ -41,6 +41,7 @@ const HINTS = {
 		"Refresh the deal and choose the current document to replace.",
 	not_mailbox_owner: "Use the mailbox owner identity.",
 	draft_changed: "Read the draft again before recording delivery.",
+	batch_preview_changed: "Review the refreshed outreach drafts.",
 	already_sent: "This draft already has a sent message.",
 	unauthenticated: "The authenticated actor could not be resolved.",
 	account_name_exists:

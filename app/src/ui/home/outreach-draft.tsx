@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Partner } from "../../../../shared/directory.ts";
+import type { DraftText } from "../../../../shared/doc.ts";
 import type { HomeContact } from "../../../../shared/home.ts";
+import { DraftSteering } from "../draft-steering.tsx";
+import { createLeadClient } from "../lead-management/client.ts";
 import type { QueueMove } from "./move-queue.ts";
+
+const leadClient = createLeadClient();
 
 function invitation(move: QueueMove): [subject: string, message: string] {
   if (move.kind === "warm_reply")
@@ -42,7 +47,7 @@ function draftFor(move: QueueMove, contact: HomeContact, sender: string) {
     firm || vertical || title || location
       ? `I’m curious about ${workPhrase(contact, firm)}${location ? ` in ${location}` : ""}. `
       : "";
-  return { subject, message: `Hi ${greeting},\n\n${context}${ask}\n\nBest,\n${sender}` };
+  return { subject, body: `Hi ${greeting},\n\n${context}${ask}\n\nBest,\n${sender}` };
 }
 
 export function OutreachDraft({ move, actor }: { move: QueueMove; actor: Partner | null | undefined }) {
@@ -57,41 +62,75 @@ export function OutreachDraft({ move, actor }: { move: QueueMove; actor: Partner
   );
 }
 
-function DraftFields({ contact, initial }: { contact: HomeContact; initial: { subject: string; message: string } }) {
-  const [subject, setSubject] = useState(initial.subject);
-  const [message, setMessage] = useState(initial.message);
+function DraftFields({ contact, initial }: { contact: HomeContact; initial: DraftText }) {
+  const [editor] = useState(() => ({ kind: "local" as const, editor_id: crypto.randomUUID() }));
+  const [text, setText] = useState(initial);
+  const [undo, setUndo] = useState<DraftText>();
+  const [cc, setCc] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const { name, email } = contact;
+  const { subject, body } = text;
+  useEffect(() => {
+    if (!email) return;
+    const lookup = new AbortController();
+    void leadClient
+      .outreachPartnerCc(lookup.signal)
+      .then(({ cc }) => {
+        if (!lookup.signal.aborted) setCc(cc);
+      })
+      .catch(() => {
+        if (!lookup.signal.aborted) setCc(null);
+      });
+    return () => lookup.abort();
+  }, [email]);
   const href =
     email &&
-    `mailto:${encodeURIComponent(email).replaceAll("%40", "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+    cc &&
+    `mailto:${encodeURIComponent(email).replaceAll("%40", "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}&cc=${encodeURIComponent(cc)}`;
+  function update(next: DraftText, previous?: DraftText) {
+    setText(next);
+    setUndo(previous);
+    setNotice("");
+  }
   async function copy() {
     try {
-      await navigator.clipboard.writeText(`Subject: ${subject}\n\n${message}`);
+      await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
       setNotice("Copied");
     } catch {
       setNotice("Couldn’t copy. Select the draft and copy it manually.");
     }
   }
   return (
-    <section className="home-outreach" aria-label="Draft email" onChange={() => setNotice("")}>
+    <section className="home-outreach" aria-label="Draft email">
       <h3>Draft email</h3>
       <div>
         To · {name} · {email ?? "Add email on record"}
       </div>
       <label>
         Subject
-        <input className="v2-field" value={subject} onChange={(event) => setSubject(event.currentTarget.value)} />
+        <input
+          className="v2-field"
+          value={subject}
+          onChange={(event) => update({ ...text, subject: event.currentTarget.value })}
+        />
       </label>
       <label>
         Message
         <textarea
           className="v2-field"
           rows={9}
-          value={message}
-          onChange={(event) => setMessage(event.currentTarget.value)}
+          value={body}
+          onChange={(event) => update({ ...text, body: event.currentTarget.value })}
         />
       </label>
+      <DraftSteering
+        target={editor}
+        liveVersion={undefined}
+        owner={editor}
+        text={text}
+        apply={(next) => update(next, text)}
+        undo={undo && (() => update(undo))}
+      />
       <div className="home-outreach-actions">
         <button type="button" className="v2-btn v2-btn--secondary" onClick={copy}>
           Copy draft

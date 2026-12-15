@@ -522,11 +522,20 @@ for (const [width, height, filter] of [
 ] as const)
   test(`The partner edits a draft in the pane under ${filter}, saves it, and approves the saved text at ${width} × ${height}`, async (t) => {
     let current = outreachBatch;
-    const writes: { path: string; body: unknown }[] = [];
+    const writes: { path: string; body: Record<string, unknown> }[] = [];
+    const rewrites: Record<string, unknown>[] = [];
     const subject = "A suite near Example Beach";
     const body = "A *suite* just opened near you.\n\nBest regards,\nExample Partner";
     const page = await openHome(t, width, height, [], comingUpDates, home, {
       async configure(page) {
+        await page.route("**/api/engine/doc/draft-rewrites", (route) => {
+          const request = route.request().postDataJSON();
+          rewrites.push(request);
+          return route.fulfill({ status: 202, json: { id: request.idempotency_key } });
+        });
+        await page.route("**/api/engine/doc/draft-rewrites/*", (route) =>
+          route.fulfill({ json: { state: "answered", subject, body } }),
+        );
         await page.route(`**${outreachApi}**`, (route) => {
           const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
           if (route.request().method() === "GET") return route.fulfill({ json: current });
@@ -563,11 +572,29 @@ for (const [width, height, filter] of [
     for (const name of ["Approve all 2 & send", "Skip this lead", "Previous draft", "Next draft"])
       await expect(detail.getByRole("button", { name })).toBeDisabled();
 
-    await subjectField.fill(subject);
-    await bodyField.fill(body);
+    const instruction = detail.getByRole("textbox", { name: "Ask Doc to rewrite" });
+    await instruction.fill("Focus on location");
+    await instruction.press("Enter");
+    await expect(subjectField).toHaveValue(subject);
+    await expect(bodyField).toHaveValue(body);
+    assert.equal(writes.length, 0);
+    assert.deepEqual(rewrites[0]?.target, {
+      kind: "daily",
+      enrollment_id: id(301),
+      preview_fingerprint: outreachBatch.preview_fingerprint,
+    });
+    await detail.getByRole("button", { name: "Undo rewrite" }).click();
+    await expect(subjectField).toHaveValue("Space near you 1");
+    await detail.getByRole("button", { name: "Rewrite", exact: true }).click();
+    await expect(subjectField).toHaveValue(subject);
     const save = detail.getByRole("button", { name: "Save draft" });
     await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport();
+    const screenshots = process.env.UI_SCREENSHOT_DIR;
+    if (screenshots && filter === "All") {
+      await instruction.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${screenshots}/steer-daily-${width}.png`, animations: "disabled" });
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await save.click();
     await expect(subjectField).toHaveCount(0);
@@ -584,9 +611,23 @@ for (const [width, height, filter] of [
     assert.equal(await shown.locator(".home-daily-outreach-body").textContent(), body);
     await detail.getByRole("button", { name: "Approve all 2 & send" }).click();
     await expect(outreach.getByText(/^2 approved\./)).toBeVisible();
-    assert.deepEqual(writes, [
-      { path: "/edit", body: { enrollment_id: id(301), subject, body } },
-      { path: "/edit", body: { enrollment_id: id(301), subject: "A second look at Example Beach", body } },
+    const [first, second] = writes;
+    for (const write of [first, second]) assert.match(String(write?.body.idempotency_key), /^[0-9a-f-]{36}$/);
+    assert.notEqual(first?.body.idempotency_key, second?.body.idempotency_key);
+    assert.partialDeepStrictEqual(writes, [
+      {
+        path: "/edit",
+        body: { enrollment_id: id(301), preview_fingerprint: outreachBatch.preview_fingerprint, subject, body },
+      },
+      {
+        path: "/edit",
+        body: {
+          enrollment_id: id(301),
+          preview_fingerprint: "c".repeat(64),
+          subject: "A second look at Example Beach",
+          body,
+        },
+      },
       { path: "/approve", body: { preview_fingerprint: "c".repeat(64) } },
     ]);
   });
@@ -1209,6 +1250,9 @@ for (const width of [1440, 1280, 390]) {
         { ...step, party_id: id(71), task_category: "Deals", contact },
       ]);
       const actor = theme === "light" ? PARTNERS[0] : PARTNERS[1];
+      let cc: string | null = "partner+copy@example.test";
+      let ccReads = 0;
+      const rewriteRequests: Record<string, unknown>[] = [];
       const page = await openHome(
         t,
         width,
@@ -1219,6 +1263,22 @@ for (const width of [1440, 1280, 390]) {
         {
           theme,
           actor,
+          async configure(page) {
+            await page.route("**/api/engine/lead-management/outreach/partner-cc", (route) => {
+              ccReads++;
+              return route.fulfill({ json: { cc } });
+            });
+            await page.route("**/api/engine/doc/draft-rewrites", (route) => {
+              const request = route.request().postDataJSON();
+              rewriteRequests.push(request);
+              return route.fulfill({ status: 202, json: { id: request.idempotency_key } });
+            });
+            await page.route("**/api/engine/doc/draft-rewrites/*", (route) =>
+              route.fulfill({
+                json: { state: "answered", subject: "Hello & welcome", body: "Hello Alex,\n\nLunch #2?" },
+              }),
+            );
+          },
         },
       );
       const rows = page.locator(".home-move-row");
@@ -1268,13 +1328,24 @@ for (const width of [1440, 1280, 390]) {
       assert.match(body, /Best,\n[A-Z][a-z]+$/);
       assert.equal(body.split("\n").at(-1)?.toLowerCase(), actor);
       assert.ok(!body.includes(why));
-      await subject.fill("Hello & welcome");
-      await message.fill("Hello Alex,\n\nLunch #2?");
+      const instruction = draft.getByRole("textbox", { name: "Ask Doc to rewrite" });
+      await instruction.fill("Make it friendly");
+      await draft.getByRole("button", { name: "Rewrite", exact: true }).click();
+      await expect(subject).toHaveValue("Hello & welcome");
+      await expect(message).toHaveValue("Hello Alex,\n\nLunch #2?");
+      assert.deepEqual(Object.keys(rewriteRequests[0]?.target ?? {}).sort(), ["editor_id", "kind"]);
+      assert.partialDeepStrictEqual(rewriteRequests[0], { target: { kind: "local" } });
       const link = new URL((await draft.getByRole("link", { name: "Open in Mail" }).getAttribute("href")) ?? "");
       assert.equal(link.protocol, "mailto:");
       assert.equal(decodeURIComponent(link.pathname), contact.email);
       assert.equal(link.searchParams.get("subject"), "Hello & welcome");
       assert.equal(link.searchParams.get("body"), "Hello Alex,\n\nLunch #2?");
+      assert.equal(link.searchParams.get("cc"), cc);
+      const screenshots = process.env.UI_SCREENSHOT_DIR;
+      if (screenshots && theme === "light" && width !== 1280) {
+        await instruction.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${screenshots}/steer-local-${width}.png`, animations: "disabled" });
+      }
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
       await draft.getByRole("button", { name: "Copy draft" }).click();
       await expect(draft.getByText("Copied", { exact: true })).toBeVisible();
@@ -1287,10 +1358,18 @@ for (const width of [1440, 1280, 390]) {
       await rows.nth(1).click();
       await expect(draft).toContainText("Add email on record");
       await expect(draft.getByRole("link")).toHaveCount(0);
+      await draft.getByRole("button", { name: "Copy draft" }).click();
+      await expect(draft.getByText("Copied", { exact: true })).toBeVisible();
+      assert.equal(ccReads, 1, "a draft without an address can still be copied");
       assert.doesNotMatch(
         [await subject.inputValue(), await message.inputValue()].join(" "),
         /lunch|introduction|lease|renewal/i,
       );
+      if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
+      cc = null;
+      await rows.first().click();
+      await expect.poll(() => ccReads).toBe(2);
+      await expect(draft.getByRole("link", { name: "Open in Mail" })).toHaveCount(0);
       if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
       await rows.last().click();
       await expect(draft).toHaveCount(0);

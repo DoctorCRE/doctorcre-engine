@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
+import type { DraftText } from "../../../../shared/doc.ts";
 import type { LeadDailyOutreach } from "../../../../shared/lead-management-wire.ts";
+import { DraftSteering } from "../draft-steering.tsx";
 import {
   createLeadClient,
   type LeadClient,
@@ -40,7 +42,13 @@ async function todaysOutreach(client: LeadClient, store: PrepareStore, readOnly:
 }
 
 type OutreachDraft = LeadDailyOutreach["drafts"][number];
-type DraftEdit = { enrollmentId: string; subject: string; body: string };
+type DraftEdit = {
+  enrollmentId: string;
+  fingerprint: string;
+  idempotencyKey: string;
+  text: DraftText;
+  undo?: DraftText | undefined;
+};
 
 /** Today's drafted lead emails for Home: the queue lists them and the picked one fills the detail pane. */
 export function useDailyOutreach({
@@ -63,7 +71,7 @@ export function useDailyOutreach({
   const [approved, setApproved] = useState<Approval | null>(null);
   const [pickedId, setPickedId] = useState<string | null>(null);
   // An open edit always belongs to the picked draft: picking anything else discards it.
-  const [edit, setEdit] = useState<DraftEdit | null>(null);
+  const [draftEdit, setEdit] = useState<DraftEdit | null>(null);
   const { busy, error, run } = useLeadMutation();
   const batch = read.data;
   // A confirmation belongs to its day; the next day's read shows that day's batch.
@@ -71,6 +79,8 @@ export function useDailyOutreach({
   const ready = !confirmed && batch?.state === "ready" && batch.preview_fingerprint ? batch : null;
   const drafts = ready?.drafts ?? [];
   const picked = drafts.find(({ enrollment_id }) => enrollment_id === pickedId) ?? null;
+  const fingerprint = ready?.preview_fingerprint ?? undefined;
+  const edit = picked?.enrollment_id === draftEdit?.enrollmentId ? draftEdit : null;
   const pick = (enrollmentId: string | null) => {
     setEdit(null);
     setPickedId(enrollmentId);
@@ -91,9 +101,20 @@ export function useDailyOutreach({
   const save = () =>
     void run(async () => {
       if (!edit) return;
-      const { enrollmentId, subject, body } = edit;
-      cache.setQueryData(OUTREACH_QUERY_KEY, await client.editDailyDraft(enrollmentId, subject, body));
-      setEdit((open) => (open?.enrollmentId === enrollmentId ? null : open));
+      try {
+        const refreshed = await client.editDailyDraft({
+          enrollment_id: edit.enrollmentId,
+          preview_fingerprint: edit.fingerprint,
+          idempotency_key: edit.idempotencyKey,
+          ...edit.text,
+        });
+        await cache.cancelQueries({ queryKey: OUTREACH_QUERY_KEY });
+        cache.setQueryData(OUTREACH_QUERY_KEY, refreshed);
+        setEdit((open) => (open === edit ? null : open));
+      } catch (cause) {
+        void read.refetch();
+        throw cause;
+      }
     });
   const approve = () =>
     void run(async () => {
@@ -111,7 +132,7 @@ export function useDailyOutreach({
         throw cause;
       }
     });
-  return { drafts, confirmed, picked, pick, skip, approve, edit, setEdit, save, busy, error };
+  return { drafts, confirmed, picked, pick, skip, approve, edit, setEdit, save, busy, error, fingerprint };
 }
 export type DailyOutreach = ReturnType<typeof useDailyOutreach>;
 
@@ -166,8 +187,9 @@ export function DailyOutreachRows({ outreach, locked }: { outreach: DailyOutreac
 
 /** The picked draft, written and ready, in Home's detail pane or phone sheet. */
 export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutreach; phone: boolean }) {
-  const { drafts, picked, pick, skip, approve, edit, setEdit, save, busy, error } = outreach;
+  const { drafts, picked, pick, skip, approve, edit, setEdit, save, busy, error, fingerprint } = outreach;
   const dialog = useRef<HTMLDialogElement>(null);
+  const editor = useRef({});
   const openId = picked?.enrollment_id;
   useLayoutEffect(() => {
     if (phone && openId && !dialog.current?.open) dialog.current?.showModal();
@@ -176,7 +198,11 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
   const at = drafts.indexOf(picked);
   const step = (by: number) => pick(drafts[at + by]?.enrollment_id ?? picked.enrollment_id);
   const { name, city, touch } = outreachPreview(picked);
-  const blank = !!edit && (!edit.subject.trim() || !edit.body.trim());
+  const blank = !!edit && (!edit.text.subject.trim() || !edit.text.body.trim());
+  const stale = !!edit && fingerprint !== edit.fingerprint;
+  const update = (text: DraftText, undo?: DraftText) => {
+    if (edit) setEdit({ ...edit, text, idempotencyKey: crypto.randomUUID(), undo });
+  };
   const content = (
     <>
       <header className="v2-pane-band v2-pane-band--controls">
@@ -217,7 +243,7 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
             aria-label="Edit Touch 1 draft"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!blank) save();
+              if (!blank && !stale) save();
             }}
           >
             <label>
@@ -225,9 +251,9 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
               <input
                 className="v2-field"
                 name="subject"
-                value={edit.subject}
+                value={edit.text.subject}
                 readOnly={busy}
-                onChange={(event) => setEdit({ ...edit, subject: event.currentTarget.value })}
+                onChange={(event) => update({ ...edit.text, subject: event.currentTarget.value })}
               />
             </label>
             <label>
@@ -236,17 +262,26 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
                 className="v2-field"
                 name="body"
                 rows={9}
-                value={edit.body}
+                value={edit.text.body}
                 readOnly={busy}
-                onChange={(event) => setEdit({ ...edit, body: event.currentTarget.value })}
+                onChange={(event) => update({ ...edit.text, body: event.currentTarget.value })}
               />
             </label>
+            <DraftSteering
+              target={{ kind: "daily", enrollment_id: edit.enrollmentId, preview_fingerprint: edit.fingerprint }}
+              liveVersion={fingerprint}
+              owner={editor.current}
+              text={edit.text}
+              disabled={busy || stale}
+              apply={(text) => update(text, edit.text)}
+              undo={edit.undo && (() => edit.undo && update(edit.undo))}
+            />
             {blank && <p className="home-read-message">Add a subject and an email before saving.</p>}
             <div className="home-outreach-actions">
               <button
                 type="submit"
                 className="v2-btn v2-btn--primary home-daily-outreach-save"
-                disabled={busy || blank}
+                disabled={busy || blank || stale}
               >
                 {busy ? "Saving…" : "Save draft"}
               </button>
@@ -284,12 +319,19 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
           >
             Approve all {drafts.length} &amp; send
           </button>
-          {touch && !edit && (
+          {touch && fingerprint && !edit && (
             <button
               type="button"
               className="v2-btn v2-btn--secondary home-daily-outreach-edit"
               disabled={busy}
-              onClick={() => setEdit({ enrollmentId: picked.enrollment_id, ...touch })}
+              onClick={() =>
+                setEdit({
+                  enrollmentId: picked.enrollment_id,
+                  fingerprint,
+                  idempotencyKey: crypto.randomUUID(),
+                  text: { subject: touch.subject, body: touch.body },
+                })
+              }
             >
               Edit
             </button>

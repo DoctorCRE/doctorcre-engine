@@ -15,6 +15,7 @@ import {
 	rewriteInput,
 	rewriteText,
 } from "./doc-rewrite-prompt.ts";
+import { dailyRewriteRestriction } from "./lead-management/daily-outreach.ts";
 import { DocNotices, recordDocWorkReady } from "./live/doc-notices.ts";
 import type { LivePublishEnv } from "./live/publish.ts";
 import { needsDocReview } from "./mail-guidance.ts";
@@ -28,11 +29,19 @@ import { isUuid } from "./uuid.ts";
 
 type Tx = Transaction<DB>;
 const uuid = z.string().refine(isUuid).toLowerCase();
-const targetSchema = z.strictObject({
-	kind: z.literal("reply"),
-	draft_id: uuid,
-	version: z.int32().positive(),
-});
+const targetSchema = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("reply"),
+		draft_id: uuid,
+		version: z.int32().positive(),
+	}),
+	z.strictObject({
+		kind: z.literal("daily"),
+		enrollment_id: uuid,
+		preview_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+	}),
+	z.strictObject({ kind: z.literal("local"), editor_id: uuid }),
+]);
 const requestSchema = rewriteInput.extend({
 	idempotency_key: uuid,
 	target: targetSchema,
@@ -50,6 +59,13 @@ async function restriction(
 	target: DraftRewriteTarget,
 	reader: string | undefined,
 ) {
+	if (target.kind === "local") return null;
+	if (target.kind === "daily") {
+		const { owner } = await tx
+			.selectNoFrom(ACTING_USER.as("owner"))
+			.executeTakeFirstOrThrow();
+		return owner ? dailyRewriteRestriction(tx, owner, target) : missing;
+	}
 	const draft = await tx
 		.selectFrom("reply_draft")
 		.select([
@@ -123,6 +139,12 @@ export const draftRewriteRoutes = new Hono<
 				requestSchema.safeParse(body).data ??
 				new Refusal(400, "invalid_field_value"),
 			live.watch(async (tx, { idempotency_key: id, target, ...input }) => {
+				const refusal = await restriction(
+					tx,
+					target,
+					c.env.DATABASE?.connectionString,
+				);
+				if (refusal) throw new SaveRefusal(refusal);
 				const inserted = await tx
 					.insertInto("doc_draft_rewrite")
 					.values({
@@ -142,9 +164,10 @@ export const draftRewriteRoutes = new Hono<
 			202,
 			undefined,
 			{ partnerReceipt: true },
-			async (tx, _request, { id }) => {
+			async (tx, _request, { id, replayed }) => {
 				if (!isUuid(id)) throw new SaveRefusal(missing);
-				await readRewrite(tx, id, c.env.DATABASE?.connectionString);
+				if (replayed)
+					await readRewrite(tx, id, c.env.DATABASE?.connectionString);
 				return { id } satisfies DraftRewriteReceipt;
 			},
 		);

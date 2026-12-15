@@ -505,7 +505,7 @@ export function personalize(
 	);
 }
 
-type Wording = { subject: string; body: string };
+type Wording = { subject: string; body: string; revision: string | null };
 type SavedWording = ReadonlyMap<string, Wording>;
 const wordingKey = (enrollmentId: string, stepOrder: number) =>
 	`${enrollmentId}:${stepOrder}`;
@@ -518,13 +518,18 @@ export async function savedWording(
 	const { rows } = await sql<
 		Wording & { enrollment_id: string; step_order: number }
 	>`
-		select enrollment_id, step_order, subject, body from lead_outreach_draft_edit
-		where enrollment_id = any(${enrollmentIds}::uuid[])
+		select e.enrollment_id, e.step_order, e.subject, e.body, (
+			select id::text from change
+			where table_name = 'lead_outreach_draft_edit'
+				and record = jsonb_build_object('enrollment_id', e.enrollment_id, 'step_order', e.step_order)
+			order by id desc limit 1
+		) as revision
+		from lead_outreach_draft_edit e where e.enrollment_id = any(${enrollmentIds}::uuid[])
 	`.execute(tx);
 	return new Map(
-		rows.map(({ enrollment_id, step_order, subject, body }) => [
+		rows.map(({ enrollment_id, step_order, subject, body, revision }) => [
 			wordingKey(enrollment_id, step_order),
-			{ subject, body },
+			{ subject, body, revision },
 		]),
 	);
 }
@@ -538,9 +543,34 @@ export function reviewedTouches(
 ) {
 	return personalize(sequence, person, partner).map((touch) => ({
 		...touch,
+		revision: null,
 		...saved.get(wordingKey(person.enrollment_id, touch.step_order)),
 		enrollment_id: person.enrollment_id,
 	}));
+}
+
+export function dailyPreviewFingerprint(
+	batchId: string,
+	allowMxOnly: boolean,
+	touches: ReturnType<typeof reviewedTouches>,
+) {
+	const revisions = touches
+		.map(
+			({ enrollment_id, step_order, revision }) =>
+				[enrollment_id, step_order, revision] as const,
+		)
+		.sort(
+			([left, leftStep], [right, rightStep]) =>
+				left.localeCompare(right) || leftStep - rightStep,
+		);
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				previewFingerprint(batchId, allowMxOnly, touches),
+				revisions,
+			]),
+		)
+		.digest("hex");
 }
 
 export function previewFingerprint(
@@ -644,15 +674,20 @@ export async function loadProspects(
 	}));
 }
 
+function prospectRestriction(row: Prospect) {
+	if (row.status !== "unreviewed" && row.status !== "promoted")
+		return "candidate_already_reviewed";
+	return row.block;
+}
+
 function exclusionReason(
 	row: Prospect,
 	seen: Set<string>,
 	checks: Map<string, RecipientCheck>,
 	allowMx: boolean,
 ) {
-	if (row.status !== "unreviewed" && row.status !== "promoted")
-		return "candidate_already_reviewed";
-	if (row.block) return row.block;
+	const restriction = prospectRestriction(row);
+	if (restriction) return restriction;
 	if (!row.recipient_email) return "email_missing";
 	if (!z.email().safeParse(row.recipient_email).success) return "invalid";
 	if (seen.has(row.recipient_email)) return "duplicate_email";
@@ -1076,10 +1111,8 @@ export async function approveCampaign(
 	const excluded: { enrollment_id: string; reason: string }[] = [];
 	for (const row of draft) {
 		const reason =
-			row.status !== "unreviewed" && row.status !== "promoted"
-				? "candidate_already_reviewed"
-				: (row.block ??
-					ineligible(checks.get(row.recipient_email), allowMxOnly));
+			prospectRestriction(row) ??
+			ineligible(checks.get(row.recipient_email), allowMxOnly);
 		if (reason) excluded.push({ enrollment_id: row.enrollment_id, reason });
 		else allowed.push(row);
 	}
@@ -1089,7 +1122,9 @@ export async function approveCampaign(
 		const sequence = available.get(row.sequence_id);
 		return sequence ? reviewedTouches(sequence, row, partner, saved) : [];
 	});
-	const fingerprint = previewFingerprint(input.batch_id, allowMxOnly, reviewed);
+	const fingerprint = daily
+		? dailyPreviewFingerprint(input.batch_id, allowMxOnly, reviewed)
+		: previewFingerprint(input.batch_id, allowMxOnly, reviewed);
 	const sameRecipients = draft.every((row) => {
 		const sequence = available.get(row.sequence_id);
 		return (
