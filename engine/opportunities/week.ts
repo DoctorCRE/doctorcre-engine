@@ -293,19 +293,71 @@ async function practices(
 	});
 }
 
+const touchEvidence = (at: RawBuilder<unknown>, on: RawBuilder<unknown>) => sql`
+	cross join lateral ${practiceEvidenceRows(at, on)}
+	left join activity a on a.id = (case when e.kind = 'conversation' then e.id end)::uuid
+	left join lateral (
+		-- Audit updates are deltas. Each field's first old value after the send restores that field.
+		select jsonb_object_agg(field, value) as fields from (
+			select distinct on (field) field, value
+			from change c cross join lateral jsonb_each(c.old_value) as delta(field, value)
+			where c.table_name = 'activity' and c.record = jsonb_build_object('id', a.id)
+				and c.changed_at > ${at} and c.action = 'update'
+				and field in ('summary', 'reached', 'happened_at')
+			order by field, c.changed_at, c.id
+		) previous
+	) edit on a.id is not null
+	left join lateral jsonb_to_record(
+		jsonb_build_object('summary', a.summary, 'reached', a.reached, 'happened_at', a.happened_at)
+		|| coalesce(edit.fields, '{}'::jsonb)
+	) as original(summary text, reached boolean, happened_at timestamptz) on a.id is not null
+`;
+
+const touchEvidenceRecorded = (at: RawBuilder<unknown>) => sql`
+	case when e.kind = 'conversation' then
+		original.happened_at <= ${at} and original.summary is not null
+		and (a.kind = 'meeting' or original.reached)
+		and not exists (select from change c where c.table_name = 'activity'
+			and c.record = jsonb_build_object('id', a.id) and c.action = 'insert' and c.changed_at > ${at})
+		else e.observed_at <= ${at} end
+`;
+
+const touchEvidenceBand = (fact: TimingEvidence, on: string) =>
+	evidenceTiming([datedEvidence(fact)], on).band;
+
 export async function timingSourcesAtTouch(
 	tx: Transaction<DB>,
-	viewer: string,
+	_viewer: string,
 	party: string,
 	at: string,
 ) {
-	const [practice] = await practices(tx, viewer, null, at, "coverage", party);
-	return (practice?.timing.evidence ?? []).flatMap((fact) => {
-		if (Date.parse(fact.observed_at) > Date.parse(at)) return [];
-		const { band } = evidenceTiming([fact], centralDay(at));
-		if (band === "unknown") return [];
-		const { id, label, on, href } = fact;
-		return [{ id, label, on, href, band }];
+	const on = centralDay(at);
+	const touchAt = sql`${at}::timestamptz`;
+	const touchOn = sql`${on}::date`;
+	const { rows } = await sql<{
+		current: TimingEvidence;
+		at_delivery: TimingEvidence;
+	}>`
+		select to_jsonb(e) as current,
+			case when e.kind = 'conversation' then to_jsonb(e) || jsonb_build_object(
+				'text', left(original.summary, 500), 'on', ${date("original.happened_at")})
+				else to_jsonb(e) end as at_delivery
+		from party p
+		left join party_role lead on lead.party_id = p.id and lead.role = 'lead'
+		left join lateral (${activePracticeCompany(sql.ref("p.id"), touchOn)}) company on true
+		cross join lateral (select '/leads/' || p.id as href) record
+		${touchEvidence(touchAt, touchOn)}
+		where p.id = ${party}::uuid
+			and not exists (select from merged_party old where old.id = p.id)
+			and ${touchEvidenceRecorded(touchAt)}
+		order by e.on desc, e.id
+	`.execute(tx);
+	return rows.flatMap(({ current, at_delivery }) => {
+		const band = touchEvidenceBand(current, on);
+		if (band === "unknown" || touchEvidenceBand(at_delivery, on) !== band)
+			return [];
+		const { id, label, on: factOn, href } = current;
+		return [{ id, label, on: factOn, href, band }];
 	});
 }
 
@@ -330,38 +382,16 @@ export async function supportedTrialTiming(
 		left join party_role lead on lead.party_id = p.id and lead.role = 'lead'
 		left join lateral (${activePracticeCompany(sql.ref("p.id"), sql.ref("r.evidence_on"))}) company on true
 		cross join lateral (select '/leads/' || p.id as href) record
-		cross join lateral ${practiceEvidenceRows(sql.ref("s.sent_at"), sql.ref("r.evidence_on"))}
-		left join activity a on a.id = (case when e.kind = 'conversation' then e.id end)::uuid
-		left join lateral (
-			-- Audit updates are deltas. Each field's first old value after the send restores that field.
-			select jsonb_object_agg(field, value) as fields from (
-				select distinct on (field) field, value
-				from change c cross join lateral jsonb_each(c.old_value) as delta(field, value)
-				where c.table_name = 'activity' and c.record = jsonb_build_object('id', a.id)
-					and c.changed_at > s.sent_at and c.action = 'update'
-					and field in ('summary', 'reached', 'happened_at')
-				order by field, c.changed_at, c.id
-			) previous
-		) edit on a.id is not null
-		left join lateral jsonb_to_record(
-			jsonb_build_object('summary', a.summary, 'reached', a.reached, 'happened_at', a.happened_at)
-			|| coalesce(edit.fields, '{}'::jsonb)
-		) as original(summary text, reached boolean, happened_at timestamptz) on a.id is not null
+		${touchEvidence(sql.ref("s.sent_at"), sql.ref("r.evidence_on"))}
 		where s.id = any(${sendIds}::uuid[])
-			and case when e.kind = 'conversation' then
-				original.happened_at <= s.sent_at and original.summary is not null
-				and (a.kind = 'meeting' or original.reached)
-				and not exists (select from change c where c.table_name = 'activity'
-					and c.record = jsonb_build_object('id', a.id) and c.action = 'insert' and c.changed_at > s.sent_at)
-				else e.observed_at <= s.sent_at end
+			and ${touchEvidenceRecorded(sql.ref("s.sent_at"))}
 	`.execute(tx);
-	const band = (fact: TimingEvidence, on: string) =>
-		evidenceTiming([datedEvidence(fact)], on).band;
 	return new Set(
 		rows
 			.filter(
 				({ on, timing, current, at_delivery }) =>
-					band(current, on) === timing && band(at_delivery, on) === timing,
+					touchEvidenceBand(current, on) === timing &&
+					touchEvidenceBand(at_delivery, on) === timing,
 			)
 			.map(({ id }) => id),
 	);

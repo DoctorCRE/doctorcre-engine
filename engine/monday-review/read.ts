@@ -48,7 +48,8 @@ function reviewItems(db: Transaction<DB>, week: string) {
 		includeDropped: true,
 		additionalActive: sql<boolean>`(exists (select from weekly_review mark
 			where mark.week_of = ${week}::date and mark.party_id = p.id)
-			or exists (select from review_changes history where history.item_key = 'party:' || p.id))`,
+			or exists (select from review_changes history
+				where history.item_key = 'party:' || p.id and not history.converted))`,
 	});
 	return sql`
 		with bounds as (
@@ -190,7 +191,9 @@ export async function readReview(db: Transaction<DB>, week: string) {
 			-- One pass over weekly_review history covers inserts, deletes, and conversion updates.
 			select case when target.deal_id is not null then 'deal:' || target.deal_id
 					else 'party:' || target.party_id end as item_key,
-				max(c.id)::float8 as seen_change_id
+				max(c.id)::float8 as seen_change_id,
+				bool_or(c.action = 'update' and c.old_value ->> 'party_id' is not null
+					and c.new_value ->> 'deal_id' is not null) as converted
 			from change c
 			cross join lateral (
 				values

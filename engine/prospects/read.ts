@@ -72,8 +72,8 @@ export function prospectQuery(
 	} = {},
 ) {
 	const isProspect = sql<boolean>`(r.stage in (${sql.join(stages)})
-		${additionalActive ? sql`or r.stage <> 'archived' and ${additionalActive}` : sql``})
-		and not exists (select from deal_party d where d.party_id = r.party_id)`;
+		and not exists (select from deal_party d where d.party_id = r.party_id)
+		${additionalActive ? sql`or r.stage <> 'archived' and ${additionalActive}` : sql``})`;
 	const qualifies = includeDropped
 		? sql<boolean>`(${isProspect} or archive.changed_at is not null)`
 		: isProspect;

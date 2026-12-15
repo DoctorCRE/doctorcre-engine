@@ -456,6 +456,47 @@ test("Home review and Undo keep a qualified lead in the other partner's Monday r
 		reviewed: null,
 		seen_change_id: cleared.version,
 	});
+
+	// A qualified lead linked to an earlier closed deal still shares its Monday mark and Undo across Home and Deals.
+	const priorDeal = "00000000-0000-4000-8000-000000000243";
+	await database.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into deal (id, name, owner_user_id, created_at)
+		values ('${priorDeal}', 'Prior Closed Deal', '${f.avery}', '2026-06-01');
+		insert into deal_party (deal_id, party_id, role, created_at)
+		values ('${priorDeal}', '${f.harbor}', 'lead', '2026-06-01T14:00Z');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+		values ('${priorDeal}', '2026-06-01T17:00Z', 'research', 'Example recording'),
+			('${priorDeal}', '2026-09-01T17:00Z', 'closed', 'Example recording');
+	`);
+	const linkedMark = await api("weekly-reviews", "avery", {
+		idempotency_key: randomUUID(),
+		party_id: f.harbor,
+		week_of: f.week,
+		seen_change_id: cleared.version,
+	});
+	assert.equal(linkedMark.status, 201, await linkedMark.clone().text());
+	const linkedHome = await home();
+	assert.equal(linkedHome.reviewer, "avery");
+	assert.ok(linkedHome.id);
+	assert.partialDeepStrictEqual(harbor(await monday()), {
+		reviewed: { review_id: linkedHome.id, by: "avery" },
+	});
+	const linkedUndo = await api(
+		`weekly-reviews/${linkedHome.id}/remove`,
+		"avery",
+		{
+			idempotency_key: randomUUID(),
+			seen_change_id: linkedHome.version,
+		},
+	);
+	assert.equal(linkedUndo.status, 200, await linkedUndo.clone().text());
+	const linkedCleared = await home();
+	assert.equal(linkedCleared.reviewer, null);
+	assert.partialDeepStrictEqual(harbor(await monday()), {
+		reviewed: null,
+		seen_change_id: linkedCleared.version,
+	});
 });
 
 test("comparison explains a hold on an unclaimed lead without writing or exposing its details", async (t) => {

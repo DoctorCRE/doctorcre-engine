@@ -526,3 +526,72 @@ test("same-day qualification choices show the permitted context and exact source
 		);
 	}
 });
+
+test("trial timing selection, save, and outcomes share the same at-delivery and current evidence rule", async (t) => {
+	const db = await opportunityDatabase(t);
+	await seedOpportunityOutcomes(db);
+	const send = "00000000-0000-4000-8000-000000000072";
+	const earlyCall = "00000000-0000-4000-8000-000000000241";
+	const lateCall = "00000000-0000-4000-8000-000000000242";
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		delete from lead_opportunity_review where activity_id = '${send}';
+		update activity set summary = 'Correction. No plans.' where id = '${f.call}';
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${lateCall}', 'call', '2026-05-02T15:00Z', true, 'Our lease ends next fall.');
+		insert into activity_about (activity_id, party_id) values ('${lateCall}', '${f.harbor}');
+	`);
+	const trialChoices = async () =>
+		(await sources(db.connectionString)).find(
+			(source) => source.kind === "trial" && source.id === send,
+		);
+	const withLateOnly = await trialChoices();
+	assert.equal(withLateOnly?.kind, "trial");
+	assert.deepEqual(withLateOnly.timing_sources, []);
+	await assert.rejects(
+		submit(db.connectionString, {
+			kind: "trial",
+			activity_id: send,
+			evidence_on: "2026-05-22",
+			arm: "Startup budget",
+			timing: "confirmed",
+			timing_source_id: lateCall,
+		}),
+		SaveRefusal,
+	);
+
+	// A call filed before delivery whose wording is edited after delivery while preserving the window stays eligible.
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${earlyCall}', 'call', '2026-05-01T15:00Z', true, 'Our lease ends next fall.');
+		insert into activity_about (activity_id, party_id) values ('${earlyCall}', '${f.harbor}');
+		update change set changed_at = '2026-05-01T16:00Z'
+		where table_name = 'activity' and action = 'insert' and record = jsonb_build_object('id', '${earlyCall}'::uuid);
+		update activity set summary = 'Owner confirmed our lease ends next fall.' where id = '${earlyCall}';
+	`);
+	const withEditedEarly = await trialChoices();
+	assert.equal(withEditedEarly?.kind, "trial");
+	assert.deepEqual(
+		withEditedEarly.timing_sources.map(({ id, band }) => ({ id, band })),
+		[{ id: earlyCall, band: "confirmed" }],
+	);
+	await submit(db.connectionString, {
+		kind: "trial",
+		activity_id: send,
+		evidence_on: "2026-05-22",
+		arm: "Startup budget",
+		timing: "confirmed",
+		timing_source_id: earlyCall,
+	});
+	const outcomes = await nextPartnerRead(db.connectionString, "blake", (tx) =>
+		readOpportunityOutcomes(tx, "2026-01-01", "2026-12-15"),
+	);
+	assert.partialDeepStrictEqual(
+		outcomes.items.find(
+			({ kind, origins }) =>
+				kind === "response" && origins.some(({ id }) => id === send),
+		)?.origins[0],
+		{ id: send, offer: "Startup budget", timing: "confirmed" },
+	);
+});
