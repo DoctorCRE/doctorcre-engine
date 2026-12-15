@@ -9,7 +9,7 @@ export const deliverables = [
 	"Lease math review",
 ] as const;
 
-export type TimingBand = "confirmed" | "possible" | "unknown";
+type TimingBand = "confirmed" | "possible" | "unknown";
 export type DeliverableName = (typeof deliverables)[number];
 type OpportunityContact = "reachable" | "research" | "do_not_contact";
 

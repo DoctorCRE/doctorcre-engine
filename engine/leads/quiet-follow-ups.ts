@@ -83,7 +83,7 @@ export const dueQuietSubjects = (
 					and i.received_at between now() - interval '15 days' and now())
 				${
 					homeOwner
-						? sql`and (p.id, r.owner_user_id) not in (
+						? sql`and (r.owner_user_id is null or (p.id, r.owner_user_id) not in (
 						select s.party_id, s.owner_party_id
 						from next_step s
 						join app_user u on u.id = s.owner_party_id and u.is_account_partner
@@ -95,7 +95,7 @@ export const dueQuietSubjects = (
 							and m.disposition is distinct from 'dropped'
 							and (m.snoozed_until is null or m.snoozed_until <= now())
 							and ${visibleLeadReminder()}
-					)`
+					))`
 						: sql`and steps.has_regular_step is not true`
 				})
 			${
