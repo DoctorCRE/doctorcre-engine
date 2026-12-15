@@ -170,7 +170,12 @@ function rankOffers(
 ): RelationshipNetwork["suggestions"] {
 	const work = new Map<string, Map<string, string>>();
 	for (const { from, to, kind, when } of edges) {
-		if (!when || (kind !== "worked" && kind !== "works_with")) continue;
+		if (
+			!when ||
+			!to.startsWith("deal:") ||
+			(kind !== "worked" && kind !== "works_with")
+		)
+			continue;
 		const deals = work.get(from) ?? new Map<string, string>();
 		deals.set(to, when.slice(0, 10));
 		work.set(from, deals);
