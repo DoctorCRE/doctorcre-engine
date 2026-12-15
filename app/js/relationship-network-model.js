@@ -231,12 +231,13 @@ export function closestFocus({ key, index }, keys) {
   return match < 0 ? Math.min(index, keys.length - 1) : match;
 }
 
-/** The Network view is people only: deals and the links that end on them stay out of the map. */
-export function peopleNetwork(snapshot) {
-  const ids = new Set(snapshot.nodes.filter((node) => node.kind !== "deal").map((node) => node.id));
+/** Keep deals outside people's maps unless a deal is the starting record. */
+export function peopleNetwork(snapshot, centre) {
+  const nodes = snapshot.nodes.filter((node) => node.kind !== "deal" || node.id === centre);
+  const ids = new Set(nodes.map((node) => node.id));
   return {
     ...snapshot,
-    nodes: snapshot.nodes.filter((node) => ids.has(node.id)),
+    nodes,
     edges: snapshot.edges.filter((edge) => participants(edge).every((id) => ids.has(id))),
   };
 }

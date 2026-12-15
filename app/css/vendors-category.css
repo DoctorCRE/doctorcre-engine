@@ -42,11 +42,11 @@ body[data-directory="vendors"] #addRecord:enabled:hover { background-color: var(
   text-decoration: none;
   transition: box-shadow var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out);
 }
-a.vendor-tile:hover { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
-a.vendor-tile:active { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
+.vendor-tile:is(a, button):hover { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
+.vendor-tile:is(a, button):active { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
 body[data-directory="vendors"] a.vendor-tile:active { box-shadow: inset 0 0 0 1px var(--ring); background-color: var(--pressed); translate: 0 1px; }
-a.vendor-tile:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
-[data-color-assist="on"] a.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.vendor-tile:is(a, button):focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+[data-color-assist="on"] .vendor-tile:is(a, button):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .vendor-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-inline-size: 0; min-block-size: 32px; }
 .vendor-tile-name { margin: 0; min-inline-size: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: var(--line-height-title); overflow-wrap: anywhere; }
 .vendor-tile-count { flex: none; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); font-variant-numeric: tabular-nums; }

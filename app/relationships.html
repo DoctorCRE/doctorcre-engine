@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="/css/system.css">
     <link rel="stylesheet" href="/css/workspace.css" />
     <link rel="stylesheet" href="/css/app-shell.css">
+    <link rel="stylesheet" href="/css/vendors-category.css">
     <link rel="stylesheet" href="/css/relationship-network.css" />
   </head>
   <body class="relationships-page">
@@ -32,7 +33,7 @@
         <button id="networkPaneToggle" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Relationship details" aria-expanded="false" aria-controls="networkPaneHost"></button>
       </div>
       <div data-layout-slot="sidebar" class="rel-band" role="group" aria-label="Relationship controls">
-        <button id="networkCentre" class="v2-btn v2-btn--quiet" type="button" aria-haspopup="dialog" aria-expanded="false"><span class="rel-centre-label">Centered on</span> <span id="networkCentreName" class="rel-centre-name">Most connected</span> <span id="networkCentreHint" class="rel-centre-hint" hidden>· most connected</span></button>
+        <button id="networkCentre" class="v2-btn v2-btn--quiet" type="button" aria-haspopup="dialog" aria-expanded="false"><span class="rel-centre-label">Centered on</span> <span id="networkCentreName" class="rel-centre-name">Choose a record</span></button>
         <div id="networkOwner" class="v2-segmented" role="group" aria-label="Owner" hidden></div>
         <button id="networkFilter" class="v2-btn v2-btn--quiet" type="button" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="F" data-shortcut-filter><span>Filter</span> <span id="networkFilterCount" class="v2-count"></span></button>
         <div id="networkChips" class="rel-chips"></div>
@@ -57,6 +58,7 @@
         <div class="rel-content">
           <section id="mapView" class="rel-map" role="tabpanel" aria-labelledby="mapTab" data-relationship-surface>
             <h2 id="networkHeading" class="sr-only" tabindex="-1">Relationship map</h2>
+            <button id="networkCategoriesBack" class="v2-btn v2-btn--quiet rel-browse-back" type="button" hidden><span aria-hidden="true">←</span> All categories</button>
             <div id="networkCanvas" class="rel-canvas"></div>
             <ul id="networkLegend" class="rel-legend" aria-label="Legend">
               <li><svg class="rel-glyph" viewBox="0 0 12 12" aria-hidden="true" data-kind="vendor"><polygon points="6,1.2 10.8,6 6,10.8 1.2,6"/></svg>Vendor</li>

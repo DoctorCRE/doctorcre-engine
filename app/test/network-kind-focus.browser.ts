@@ -297,9 +297,12 @@ test("kind clears an excluded center and resets Show more", async (t) => {
   assert.equal(await page.locator("#networkDetail").count(), 0);
   assert.equal(new URL(page.url()).searchParams.has("node"), false);
   assert.equal(await page.locator("#networkKind").evaluate((n) => n === document.activeElement), true);
-  assert.equal(await page.locator(".rel-lens-focus").getAttribute("data-node"), "party:demo-client");
+  assert.equal(await page.locator(".rel-lens-focus").count(), 0);
+  await page.getByRole("button", { name: /^Clients / }).waitFor();
   await page.locator("#networkKind").selectOption("vendor");
   await closeMenu(page);
+  await page.getByRole("button", { name: /^Vendors / }).click();
+  await page.getByRole("button", { name: /^Demo Healthcare Lending/ }).click();
   await side.getByRole("button", { name: "Show 14 more" }).waitFor();
   assert.equal(await cards.count(), 6);
 });

@@ -1,7 +1,7 @@
 /* Relationships: layout only, on css/tokens.css and css/primitives.css.
  *
  * A computer shows the map in a well on the ground tone beside the docked 400px pane, which opens on the centred record, and the page never scrolls.
- * List and Referrals are grouped tables in the same place. A phone opens on List and shows a record in a bottom sheet.
+ * The Network opens on categories. List and Referrals are grouped tables. A phone shows record details in a bottom sheet.
  * Shapes and dashes keep relationship kinds distinct without color.
  */
 
@@ -36,8 +36,6 @@ body.relationships-page .app-layout .rel-views button.v2-tab:focus-visible { out
 .rel-centre-chevron { color: var(--fg-3); margin-inline-start: 2px; }
 .rel-centre-label { flex: none; color: var(--fg-3); }
 .rel-centre-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
-.rel-centre-hint { flex: none; color: var(--fg-3); }
-.rel-centre-hint[hidden] { display: none; }
 #networkFilterCount:empty { display: none; }
 /* The shell lays out every band group; these ids outrank it where a group hides or folds. */
 #appToolsSlot #networkChips { flex: 0 1 auto; flex-wrap: nowrap; gap: var(--space-2); min-inline-size: 0; overflow: hidden; }
@@ -73,15 +71,23 @@ body.relationships-page .app-layout .rel-views button.v2-tab:focus-visible { out
 .rel-map {
   display: grid;
   flex: 1;
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   container-type: inline-size;
   min-block-size: 0;
   margin: var(--space-2) var(--space-3);
   border-radius: var(--radius-2);
   background-color: var(--bg-app);
 }
-.rel-canvas { min-block-size: 0; min-inline-size: 0; overflow: hidden; padding: var(--space-3); }
-.rel-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rel-canvas { grid-row: 2; min-block-size: 0; min-inline-size: 0; overflow: hidden; padding: var(--space-3); }
+.rel-legend { grid-row: 3; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rel-legend[hidden], .rel-browse-back[hidden] { display: none; }
+.rel-browse-back { grid-row: 1; justify-self: start; margin-inline-start: var(--space-3); }
+.rel-canvas.rel-browse { overflow: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-5); }
+.rel-browse .vendor-tile { inline-size: 100%; min-block-size: 64px; align-content: center; border: 0; text-align: start; font: inherit; cursor: pointer; }
+.rel-browse button.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.rel-browse .vendor-scope-title { margin-block-end: var(--space-3); }
+.rel-browse-list .rel-row.v2-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; }
+.rel-browse-list .rel-row-cell:last-child { text-align: end; }
 .rel-legend :is(.rel-glyph, .rel-line) { stroke: currentColor; }
 .rel-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 
@@ -557,7 +563,7 @@ body.relationships-page > dialog.introduction-review {
 /* Phone: the views and band stay on one line each, rows read in two lines, and a record opens in the sheet. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .relationships-page #appMainSlot { padding: 0; }
-  #networkPaneToggle, .rel-centre-hint, #networkSummary, #appToolsSlot #networkChips { display: none; }
+  #networkPaneToggle, #networkSummary, #appToolsSlot #networkChips { display: none; }
   /* The views take the band's first line and Owner and Filter the second, as on Deals and Invoices. */
   .relationships-page #appLayout > #appSheet { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
   .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-1); padding-block: var(--space-1); }
@@ -578,6 +584,8 @@ body.relationships-page > dialog.introduction-review {
   .rel-pane-host { display: contents; }
   .rel-map { margin: var(--space-2) 0; border-radius: 0; }
   .rel-canvas { overflow: auto; padding: var(--space-2) var(--space-4); }
+  .rel-canvas.rel-browse { padding-inline: var(--space-4); }
+  .rel-browse .vendor-tile { padding: var(--space-3) var(--space-4); }
   .rel-lens-list, .rel-camp > ul { padding-inline: 0; margin-inline: 0; }
   .rel-provenance { column-gap: var(--space-1); }
   .rel-provenance-chip { padding-inline: 6px; }

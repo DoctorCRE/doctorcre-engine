@@ -85,7 +85,7 @@ test("Show N more reveals the rest of a side and focuses the first added card", 
     })),
     suggestions: [],
   });
-  await open(app, browser);
+  await open(app, browser, `&node=${lenderId}`);
   const nodes = () =>
     browser.evaluate(() =>
       [...document.querySelectorAll('[data-side="in"] .rel-node')].map((node) => node.getAttribute("data-node")),
@@ -116,8 +116,11 @@ for (const [state, network] of states)
         const size = `${state} ${viewport.width}x${viewport.height}`;
         const map = await expectFits(browser, `${size} map`);
         expect(map.views, size).toEqual(["map"]);
-        expect(map.legendInWell, size).toBe(true);
+        await expect(browser.locator("#networkLegend")).toBeHidden();
+        await expect(browser.locator(PANE)).toBeHidden();
         if (state !== "full") continue;
+        await open(app, browser, `&node=${lenderId}`);
+        expect((await expectFits(browser, `${size} focused map`)).legendInWell, size).toBe(true);
         await browser.locator("#listTab").click();
         const list = await expectFits(browser, `${size} list`);
         expect(list.views, size).toEqual(["list"]);
@@ -196,12 +199,14 @@ for (const [theme, assist] of [
         expect(marks, `fields, links, chosen controls and focus rings under 3:1 on ${state}`).toEqual([]);
         measured.push(...names);
       };
-      await open(app, browser, `&owner=joe${phone ? "" : "&view=map"}`);
-      await check("the page");
+      await open(app, browser, "&owner=joe");
+      await check("the tiles");
       if (!phone) {
-        await browser.locator("#listTab").click();
-        await check("the List");
+        await open(app, browser, `&owner=joe&node=${lenderId}`);
+        await check("the focused map");
       }
+      await browser.locator("#listTab").click();
+      await check("the List");
       await browser.locator(`#networkNodes [data-node="${lenderId}"]`).click();
       await expect(browser.locator(PANE)).toBeVisible();
       await check("the open record");
@@ -237,7 +242,7 @@ test("R1 Relationships reads top to bottom on a phone and a small touch screen",
     const size = `${viewport.width}x${viewport.height}`;
     // A wider window with a fine pointer gets the computer layout: compact controls and a docked pane.
     const touch = viewport.width <= 760;
-    await open(app, browser, touch ? "" : "&view=list");
+    await open(app, browser, "&view=list");
     expect(await sideways(browser), `${size} sideways`).toEqual({ page: 0, panes: [] });
     if (touch) {
       // The suite's browser has a fine pointer, so the touch screen's rules are switched on as a phone reads them.

@@ -178,7 +178,7 @@ for (const width of [1440, 390])
   test(`W14 map, pane, referrals and filters at ${width}px`, async (t) => {
     const h = await open(t, width),
       { page } = h;
-    await page.goto("http://localhost/relationships?mode=live");
+    await page.goto("http://localhost/relationships?mode=live&" + (width === 390 ? "view=list" : "node=party:demo-client"));
     await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : "#networkCanvas .rel-node");
     const title = await page.getByRole("heading", { level: 1, name: "Relationships" }).boundingBox();
     const tab = await page.getByRole("tab", { name: "Network" }).boundingBox();
@@ -239,7 +239,7 @@ for (const width of [1440, 320])
     const h = await open(t, width),
       { page } = h;
     h.setMode("twins");
-    await page.goto("http://localhost/relationships?mode=live");
+    await page.goto("http://localhost/relationships?mode=live&" + (width === 320 ? "view=list" : "node=party:demo-client"));
     const scope = width === 320 ? "#networkNodes" : "#networkCanvas";
     await page.waitForSelector(`${scope} [data-node]`);
     const names = width === 320 ? `${scope} .rel-row-name` : `${scope} .rel-card-name`;
@@ -251,12 +251,14 @@ for (const width of [1440, 320])
         : new RegExp(`^Demo Healthcare Lending ${side} Partners\\b`);
       assert.equal(await page.locator(scope).getByRole("button", { name }).count(), 1);
     }
+    await page.locator("#listTab").click();
+    const filtered = page.locator("#networkNodes");
     await filters(page);
     await page.locator("#networkSearch").fill("Demo Healthcare Lending North Partners");
-    await expect(page.locator(`${scope} [data-node]`)).toHaveCount(1);
-    assert.doesNotMatch(await page.locator(scope).textContent(), /V-SUP-901/);
+    await expect(filtered.locator("[data-node]")).toHaveCount(1);
+    assert.doesNotMatch(await filtered.textContent(), /V-SUP-901/);
     await page.locator("#networkSearch").fill("");
-    await expect(page.locator(scope).getByRole("button", { name: /Demo Healthcare Lending South Partners/ })).toHaveCount(1);
+    await expect(filtered.getByRole("button", { name: /Demo Healthcare Lending South Partners/ })).toHaveCount(1);
     await closeMenu(page);
     await page.addScriptTag({ content: axe.source });
     const audit = await page.evaluate(scope => window.axe.run(document.querySelector(scope), { runOnly: ["label-content-name-mismatch"] }), scope);
@@ -355,7 +357,7 @@ test("W14 malformed data and measured reduced motion", async (t) => {
   const h = await open(t),
     { page } = h;
   h.setMode("malformed");
-  await page.goto("http://localhost/relationships?mode=live");
+  await page.goto("http://localhost/relationships?mode=live&node=party:demo-client");
   await page.waitForFunction(() => document.querySelector("#networkNotice").textContent.includes("unavailable"));
   assert.equal(await page.locator(".rel-node").count(), 0);
   h.setMode("ok");
@@ -372,7 +374,7 @@ test("W14 malformed data and measured reduced motion", async (t) => {
 test("R2 relationship URL filters survive boot and intentional reset survives tab return and reload", async (t) => {
   const h = await open(t),
     { page } = h;
-  await page.goto("http://localhost/relationships?mode=live&territory=Demo+Coast&vertical=dental");
+  await page.goto("http://localhost/relationships?mode=live&node=party:demo-client&territory=Demo+Coast&vertical=dental");
   await page.waitForSelector(".rel-node");
   assert.equal(new URL(page.url()).searchParams.get("territory"), "Demo Coast");
   assert.equal(new URL(page.url()).searchParams.get("vertical"), "dental");
@@ -398,7 +400,7 @@ for (const failure of ["auth", "expiry"])
   test(`R6 ${failure} invalidates relationship detail, facets, counts and controls`, async (t) => {
     const h = await open(t),
       { page } = h;
-    await page.goto("http://localhost/relationships?mode=live");
+    await page.goto("http://localhost/relationships?mode=live&node=party:demo-client");
     await page.waitForSelector(".rel-node");
     await page.locator(".rel-node").first().click();
     await page.locator(PANE).waitFor();
@@ -452,7 +454,7 @@ test("A contact's connections show newest first in batches", async (t) => {
   const h = await open(t, 390),
     { page } = h;
   h.setMode("connections");
-  await page.goto("http://localhost/relationships?mode=live&q=Demo+Contact");
+  await page.goto("http://localhost/relationships?mode=live&view=list&q=Demo+Contact");
   await page.locator('#networkNodes [data-node="party:demo-contact"]').click();
   const sheet = page.getByRole("dialog");
   const entries = sheet.locator(".rel-connection");
@@ -536,7 +538,7 @@ test("A failed Connections read shows Retry even while an empty contact is open"
 test("R7 malformed optional field is rejected without poisoning retained snapshot or later interactions", async (t) => {
   const h = await open(t),
     { page } = h;
-  await page.goto("http://localhost/relationships?mode=live");
+  await page.goto("http://localhost/relationships?mode=live&node=party:demo-client");
   await page.waitForSelector(".rel-node");
   const before = await page.locator("#networkCanvas").textContent();
   h.setMode("territory");
@@ -557,7 +559,7 @@ for (const width of [1440, 390])
   test(`S8 relationship names fit their cards and structured deal names read as text at ${width}px`, async (t) => {
     const { page, setMode } = await open(t, width);
     setMode("labels");
-    await page.goto("http://localhost/relationships?mode=live");
+    await page.goto("http://localhost/relationships?mode=live&" + (width === 390 ? "view=list" : "node=party:demo-client"));
     await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : ".rel-lens-focus");
     assert.doesNotMatch(await page.locator("#networkNodes").textContent(), /"value"/);
     assert.match(await page.locator("#networkNodes").textContent(), /Demo Dental Relocation/);
@@ -684,7 +686,8 @@ for (const view of ["map", "list"]) for (const [refresh, removed, expected] of [
 ]) test(`Focus stays in the ${view} after a refresh when ${refresh}`, async (t) => {
   const { page, setMode } = await open(t);
   const scope = view === "map" ? "#networkCanvas" : "#networkNodes";
-  await page.goto(`http://localhost/relationships?mode=live&view=${view}`);
+  const place = view === "map" ? "node=party:demo-client" : "view=list";
+  await page.goto(`http://localhost/relationships?mode=live&${place}`);
   if (view === "map") await page.waitForSelector('#networkCanvas .rel-lens [data-node="party:demo-build"]');
   const opener = page.locator(`${scope} [data-node="party:demo-build"]`);
   await opener.focus();
@@ -721,7 +724,7 @@ test("Closing the pane returns focus to the row that opened it, even after choos
 test("Centered on finds any record and puts it at the centre of the map", async (t) => {
   const { page, errors } = await open(t);
   await page.goto("http://localhost/relationships?mode=live");
-  await page.waitForSelector(".rel-node");
+  await page.getByRole("button", { name: /^Clients / }).waitFor();
   await page.locator("#networkCentre").click();
   // Deals belong to Deal Teams, so the Network's centre offers people only.
   await page.locator("#networkCentreSearch").fill("Therapy Search");
@@ -733,12 +736,9 @@ test("Centered on finds any record and puts it at the centre of the map", async 
   assert.equal(await page.locator("#networkCanvas .rel-lens-focus.is-selected").getAttribute("data-node"), "party:demo-lender");
   assert.equal(await page.locator("#relationshipTitle").innerText(), "Demo Healthcare Lending");
   assert.equal(await page.locator("#networkCentre").evaluate(node => node === document.activeElement), true);
-  await page.locator("#networkCentre").click();
-  await page.locator('[data-centre=""]').click();
-  const focusName = (await page.locator(".rel-lens-focus .rel-card-name").textContent()) ?? "";
-  assert.equal(await page.locator("#networkCentreName").innerText(), focusName);
-  assert.equal(await page.locator("#networkCentreHint").isVisible(), true);
-  assert.equal(await page.locator("#networkCentreHint").innerText(), "· most connected");
+  await page.getByRole("button", { name: "All categories" }).click();
+  await expect(page.getByRole("button", { name: /^Clients / })).toBeVisible();
+  await expect(page.locator(".rel-lens-focus")).toHaveCount(0);
   assert.equal(new URL(page.url()).searchParams.has("node"), false);
   assert.deepEqual(errors, []);
 });

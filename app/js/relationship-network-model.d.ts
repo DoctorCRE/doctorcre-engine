@@ -10,7 +10,7 @@ export function readableNetwork<T extends Network>(
 type RecordNode = { id: string; kind: string; name: string };
 type Link = { id: string; from: string; to: string; kind: string; via?: string | null };
 type People = { nodes: RecordNode[]; edges: Link[] };
-export function peopleNetwork<T extends People>(snapshot: T): T;
+export function peopleNetwork<T extends People>(snapshot: T, centre?: string): T;
 export function teamDeals<T extends People>(snapshot: T): T["nodes"];
 export function dealTeam<T extends People>(
   snapshot: T,
