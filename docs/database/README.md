@@ -49,7 +49,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-people ---|2| a-home-calendar
   a-doc["Doc"]
-  a-people ---|2| a-doc
+  a-people ---|3| a-doc
   a-marketing-review["Marketing review"]
   a-people ---|3| a-marketing-review
   a-social-accounts["Social accounts"]
@@ -231,7 +231,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-deals ---|3| a-home-calendar
   a-doc["Doc"]
-  a-deals ---|3| a-doc
+  a-deals ---|5| a-doc
   a-invoices["Invoices"]
   a-deals ---|5| a-invoices
   a-tours["Tours"]
@@ -524,7 +524,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-email ---|1| a-home-calendar
   a-doc["Doc"]
-  a-email ---|4| a-doc
+  a-email ---|5| a-doc
   a-users-jobs["Users and jobs"]
   a-email ---|22| a-users-jobs
   click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
@@ -568,6 +568,8 @@ flowchart LR
   a-activity["Activity"]
   a-home-calendar["Home and calendar"]
   a-activity ---|12| a-home-calendar
+  a-doc["Doc"]
+  a-activity ---|1| a-doc
   a-tours["Tours"]
   a-activity ---|2| a-tours
   a-client-portal["Client portal"]
@@ -576,6 +578,7 @@ flowchart LR
   a-activity ---|15| a-users-jobs
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
+  click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
   click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
@@ -616,9 +619,9 @@ config:
 flowchart LR
   a-doc["Doc"]
   a-users-jobs["Users and jobs"]
-  a-doc ---|12| a-users-jobs
+  a-doc ---|14| a-users-jobs
   a-changes-preferences["Changes and preferences"]
-  a-doc ---|4| a-changes-preferences
+  a-doc ---|5| a-changes-preferences
   a-ontology["Ontology"]
   a-doc ---|1| a-ontology
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
