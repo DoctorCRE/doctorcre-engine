@@ -411,11 +411,12 @@ for (const [width, height] of [
     else await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
   });
 
-for (const [width, height] of [
-  [1440, 900],
-  [390, 844],
+for (const [width, height, filter] of [
+  [1440, 900, "All"],
+  [390, 844, "All"],
+  [1440, 900, "Leads"],
 ] as const)
-  test(`The partner edits a draft in the pane, saves it, and approves the saved text at ${width} × ${height}`, async (t) => {
+  test(`The partner edits a draft in the pane under ${filter}, saves it, and approves the saved text at ${width} × ${height}`, async (t) => {
     let current = outreachBatch;
     const writes: { path: string; body: unknown }[] = [];
     const subject = "A suite near Example Beach";
@@ -442,7 +443,9 @@ for (const [width, height] of [
         });
       },
     });
-    const outreach = page.getByRole("region", { name: "Your Moves" }).getByRole("region", { name: "Today’s outreach" });
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    if (filter === "Leads") await queue.getByRole("button", { name: "Leads 2" }).click();
     await outreach.getByRole("button", { name: /Avery Example/ }).click();
     const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
     await detail.getByRole("button", { name: "Edit", exact: true }).click();
