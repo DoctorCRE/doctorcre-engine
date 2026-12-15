@@ -1775,6 +1775,7 @@ for (const width of [390, 1440]) {
     await page.goto(`${origin}/doc-chats?mode=live&deal=${A1.target.ref.id}`);
     const question = page.getByLabel("Question for Doc");
     await question.fill("Plan two visits and give Dell a heads-up.");
+    await expect(button("Send")).toBeEnabled();
     await question.press("Enter");
     const note = page.getByLabel("Shared deal note");
     await expect(note).toHaveValue("Two visits planned for Friday.");
