@@ -23,7 +23,7 @@ type Command =
   | { path: string; status: "undone"; input: Omit<UndoDecisionNote, "idempotency_key"> }
   | { path: "watch"; status: "watch"; input: Omit<DecisionWatchCommand, "idempotency_key"> };
 
-type Refresh = () => Promise<unknown>;
+type Refresh = (keyboard?: boolean) => Promise<unknown>;
 
 export const DecisionSave = createContext<{ disabled: boolean; saving: (busy: boolean) => void } | null>(null);
 
@@ -68,19 +68,19 @@ function DecisionCommand({
   const [result, setResult] = useState<{ intent: string; state: "saving" | "refused" | "unknown" | "saved" }>();
   const state = result?.intent === intent ? result.state : undefined;
 
-  async function submit() {
+  async function submit(keyboard: boolean) {
     if (lock.current || queue?.disabled) return;
     lock.current = true;
     queue?.saving(true);
     try {
-      await saveCommand();
+      await saveCommand(keyboard);
     } finally {
       lock.current = false;
       queue?.saving(false);
     }
   }
 
-  async function saveCommand() {
+  async function saveCommand(keyboard: boolean) {
     const frozen =
       request.current?.intent === intent
         ? request.current
@@ -100,7 +100,7 @@ function DecisionCommand({
     setResult({ intent, state: outcome });
     if (outcome !== "saved") return;
     saved?.();
-    await refresh();
+    await refresh(keyboard);
   }
 
   if (state === "saved")
@@ -122,7 +122,7 @@ function DecisionCommand({
         disabled={disabled || queue?.disabled || result?.state === "saving"}
         onClick={(event) => {
           event.stopPropagation();
-          void submit();
+          void submit(event.detail === 0);
         }}
       >
         {state === "unknown" ? `Retry ${label}` : state === "saving" ? "Saving…" : label}
@@ -493,6 +493,7 @@ function ChangedMessages({
 
 export function DealDecisionWorkbench({ work, drafts, client, readOnly, docLinkRequest, refresh }: WorkbenchProps) {
   const { decision, nudges } = work;
+  const queue = useContext(DecisionSave);
   const [editing, setEditing] = useState(false);
   const changed =
     decision.kind === "inbound" && decision.basis_hash !== null && decision.basis_hash !== decision.digest;
@@ -610,6 +611,7 @@ export function DealDecisionWorkbench({ work, drafts, client, readOnly, docLinkR
           docLinkRequest={docLinkRequest}
           readOnly={readOnly}
           close={() => setEditing(false)}
+          busy={(value) => queue?.saving(value)}
           confirmed={() => void refresh()}
           embedded
         />

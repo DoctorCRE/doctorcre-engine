@@ -1333,6 +1333,13 @@ function Inbox({
         reportAppFailure("Could not animate the confirmed Home completion.", error);
     }
   }
+  function rowNeighbours(id: string) {
+    const visible = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-inbox-row]") || [])
+      .filter(visibleRow)
+      .map((node) => node.dataset.inboxRow || "");
+    const index = visible.indexOf(id);
+    return [...visible.slice(index + 1), ...visible.slice(0, index).reverse(), ...visible.slice(index, index + 1)];
+  }
   async function run(operation: Pending) {
     if (inFlight.current.has("card")) return;
     setPending(operation);
@@ -1340,15 +1347,7 @@ function Inbox({
       showNotice("Offline. No change was sent. Reconnect and retry the same request.", true);
       return;
     }
-    const visible = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-inbox-row]") || [])
-      .filter(visibleRow)
-      .map((node) => node.dataset.inboxRow || "");
-    const index = visible.indexOf(operation.before[0]?.item_id || "");
-    const neighbours = [
-      ...visible.slice(index + 1),
-      ...visible.slice(0, index).reverse(),
-      ...visible.slice(index, index + 1),
-    ];
+    const neighbours = rowNeighbours(operation.before[0]?.item_id || "");
     const cancelled = beginSave("card");
     showNotice("Waiting for server confirmation…");
     try {
@@ -2527,7 +2526,15 @@ function Inbox({
     if (move.kind === "decision" && move.work.decision.kind === "nudge")
       return (
         <DecisionSave value={decisionSave}>
-          <WatchActions decision={move.work.decision} refresh={refreshDecisions} quick />
+          <WatchActions
+            decision={move.work.decision}
+            quick
+            refresh={async (keyboard) => {
+              const neighbours = keyboard && rowNeighbours(move.id);
+              await refreshDecisions();
+              if (neighbours && document.activeElement === document.body) focusRow(neighbours);
+            }}
+          />
         </DecisionSave>
       );
     if (move.kind !== "item" || tileOf(move.item) === "waiting" || isWaitingCard(move.item)) return null;
