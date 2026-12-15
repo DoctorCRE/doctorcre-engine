@@ -277,6 +277,57 @@ test("a fresh snapshot shows the week, top count, three highlights and one-click
   await card.unmount();
 });
 
+test("the Weekly Edition's written headlines lead the card instead of raw agenda titles", async () => {
+  const snapshot = snapshotOf();
+  const [westside, bayfront, coffee, tract] = snapshot.top;
+  assert.ok(westside && bayfront && coffee && tract);
+  const story = (headline: string, sources: RadarCard[]) => ({
+    headline,
+    kicker: "Medical",
+    corridor: sources[0]?.corridor ?? "pensacola",
+    category: "medical" as const,
+    writeup: "Synthetic writeup.",
+    why_it_matters: "Synthetic reason.",
+    sources,
+  });
+  const radar = await mount();
+  await radar.answer({
+    status: 200,
+    body: {
+      ...snapshot,
+      top: [card(SIGNAL_D, "12/07/2026 Board of County Commissioners Agenda"), ...snapshot.top],
+      edition: {
+        masthead: "Gulf Coast Weekly",
+        editors_note: "A quiet week.",
+        lead_story: story("Outpatient surgery center heads to site review", [westside]),
+        briefs: [
+          story("Dismissed story stays off Home", [{ ...tract, my_state: "dismissed" }]),
+          story("Bayfront Commons adds an office pad", [bayfront]),
+          story("Coffee drive-thru eyes State Road 85", [coffee]),
+          story("A fourth headline waits on Territory Radar", [tract]),
+        ],
+        corridor_dispatches: [],
+        rumor_mill: [],
+        composed_by: "editorial",
+        composed_at: "2026-12-07T05:00:00Z",
+      },
+    },
+  });
+  const rows = [...radar.host.querySelectorAll<HTMLAnchorElement>(".home-radar-row")];
+  assert.deepEqual(
+    rows.map((row) => [row.querySelector(".v2-row-title")?.textContent, row.getAttribute("href")]),
+    [
+      ["Outpatient surgery center heads to site review", `/territory-radar?item=${SIGNAL_A}`],
+      ["Bayfront Commons adds an office pad", `/territory-radar?item=${SIGNAL_B}`],
+      ["Coffee drive-thru eyes State Road 85", `/territory-radar?item=${SIGNAL_C}`],
+    ],
+  );
+  assert.match(rows[0]?.textContent ?? "", /Moved from Filed/);
+  assert.match(rows[1]?.textContent ?? "", /Pinned/);
+  assert.doesNotMatch(radar.text(), /Board of County Commissioners Agenda|Dismissed story/);
+  await radar.unmount();
+});
+
 test("a missed Sunday harvest shows a warning above the highlights, with the last finish when known", async () => {
   const card = await mount();
   await card.answer({

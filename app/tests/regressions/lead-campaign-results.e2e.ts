@@ -183,30 +183,28 @@ test("Home approves today's drafted outreach in one tap, then settles", {
 
   await app.open("/");
   const card = screen.getByRole("region", "Today’s outreach");
-  await expect(card.getByRole("heading", "Today’s outreach (5 ready)")).toBeVisible();
-  expect(await browser.locator(".home-outreach input").count()).toBe(0);
-  await card.getByText("Preview Touch 1").first().click();
-  await expect(card.getByText("Example City market 1").first()).toBeVisible();
-  await card.getByRole("button", "Skip Avery Example").click();
-  await expect(card.getByRole("heading", "Today’s outreach (4 ready)")).toBeVisible();
-  const fit = await browser.evaluate(() => {
-    const host = document.querySelector(".home-outreach")?.getBoundingClientRect();
-    const rights = [...document.querySelectorAll(".home-outreach *")].map((node) => node.getBoundingClientRect().right);
-    return {
-      overflow: host ? Math.max(...rights) - host.right : Number.POSITIVE_INFINITY,
-      page: document.documentElement.scrollHeight - innerHeight,
-    };
-  });
-  expect(fit.overflow, "every draft row stays inside the card").toBeLessThanOrEqual(0.5);
+  await expect(card.getByRole("heading", "Today’s outreach 5 ready")).toBeVisible();
+  expect(await browser.locator(".home-daily-outreach details, .home-daily-outreach input").count()).toBe(0);
+  await card.getByRole("button", /Avery Example/).click();
+  const pane = (await isPhone(browser)) ? screen.getByRole("dialog") : browser.locator(".home-focus");
+  await expect(pane.getByText("Example City market 1").first()).toBeVisible();
+  await pane.getByRole("button", "Skip this lead").click();
+  await expect(card.getByRole("heading", "Today’s outreach 4 ready")).toBeVisible();
+  await expect(pane.getByRole("heading", "Blair Example")).toBeVisible();
+  const fit = await browser.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth - innerWidth,
+    page: document.documentElement.scrollHeight - innerHeight,
+  }));
+  expect(fit.overflow, "Home never scrolls sideways").toBeLessThanOrEqual(0);
   if (!(await isPhone(browser))) expect(fit.page, "Home still fits the screen").toBeLessThanOrEqual(1);
 
-  const approve = card.getByRole("button", "Approve & send 4");
+  const approve = pane.getByRole("button", "Approve all 4 & send");
   await expect(approve).toBeEnabled();
   await approve.click();
   await expect(
     card.getByText("4 approved. Touch 1 starts today through Outlook; Touch 2 and 3 follow automatically."),
   ).toBeVisible();
-  expect(await card.getByRole("button", "Approve & send 4").count()).toBe(0);
+  expect(await screen.getByRole("button", "Approve all 4 & send").count()).toBe(0);
   expect(writes).toEqual(["/outreach/daily-batch/skip", "/outreach/daily-batch/approve"]);
 
   today = { ...ready, state: "settled", preview_fingerprint: null, approved: 4, drafts: [] };

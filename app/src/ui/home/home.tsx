@@ -34,7 +34,7 @@ import { CoverMenuItem, HomeActions } from "./actions";
 import { DisclosureChevron } from "./board-snapshot.tsx";
 import { docActivity, docsRead, docsTake, docWork, stakesInPlay, wholeDollars } from "./briefing.ts";
 import { useComingUpDates } from "./coming-up-tile";
-import { DailyOutreachCard } from "./daily-outreach-card.tsx";
+import { DailyOutreachDetail, DailyOutreachList, useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
   type AskAction,
   readCoveredDashboard,
@@ -809,6 +809,7 @@ function Inbox({
   const [moveId, setMoveId] = useState<string | null>(null);
   const [phone, setPhone] = useState(() => matchMedia(TOUCH_LAYOUT).matches);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const outreach = useDailyOutreach({ enabled: redesigned, readOnly });
   const sheetOpener = useRef<HTMLElement | null>(null);
   const focusDetails = useRef(false);
   useEffect(() => {
@@ -2358,6 +2359,7 @@ function Inbox({
     focusDetails.current = keyboard && !phone;
     // Reselecting the open move can leave React with no state change to commit.
     if (move.id === chosenId) focusMoveTitle();
+    outreach.pick(null);
     setMoveId(move.id);
     if (move.kind === "item") openCard(move.item, opener);
     else {
@@ -2370,7 +2372,7 @@ function Inbox({
   }
   function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
-    const open = paneShown && chosenId === move.id;
+    const open = paneShown && !outreach.picked && chosenId === move.id;
     const fee = moveDealFee(move);
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
@@ -2447,6 +2449,22 @@ function Inbox({
       </MoveFocus>
     );
   }
+  // Fixed figures lead the desktop queue so the moves scroll under them; a phone reads its moves first.
+  const boards = (
+    <div className="home-board-figures">
+      <DealBoardSnapshot
+        data={deals.data}
+        unavailable={deals.isError}
+        isPending={deals.isPending}
+        partner={actor ?? null}
+        controller={recordPanel}
+        panelRef={recordDialog}
+        readItem={readHomeEvidence}
+      />
+      <LeadBoardSnapshot enabled={redesigned} />
+      <TerritoryRadarHomeCard enabled={redesigned} />
+    </div>
+  );
   const commandsSlot = !home && document.getElementById("inboxCommands");
   const freshnessSlot = !home && document.getElementById("inboxFreshness");
   return (
@@ -2600,6 +2618,7 @@ function Inbox({
             )}
           </DayRibbon>
           <section className="home-queue" aria-label="Your Moves">
+            {!phone && boards}
             {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
             {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
             {settled && (
@@ -2627,6 +2646,7 @@ function Inbox({
                           if (openingLocked || value === filter) return;
                           setFilter(value);
                           setMoveId(null);
+                          outreach.pick(null);
                           setSheetOpen(false);
                           setReviewing(null);
                         }}
@@ -2640,6 +2660,7 @@ function Inbox({
             )}
             {settled && (
               <div className="home-move-list">
+                <DailyOutreachList outreach={outreach} locked={openingLocked} />
                 {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
                   <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                     Inquiries awaiting a response ({query.data.inquiry_count})
@@ -2680,25 +2701,16 @@ function Inbox({
                 {!chosenMove && queueKnown && <p className="home-read-message">{emptyText}</p>}
               </div>
             )}
-            <div className="home-board-figures">
-              <DailyOutreachCard enabled={redesigned} readOnly={readOnly} />
-              <DealBoardSnapshot
-                data={deals.data}
-                unavailable={deals.isError}
-                isPending={deals.isPending}
-                partner={actor ?? null}
-                controller={recordPanel}
-                panelRef={recordDialog}
-                readItem={readHomeEvidence}
-              />
-              <LeadBoardSnapshot enabled={redesigned} />
-              <TerritoryRadarHomeCard enabled={redesigned} />
-            </div>
+            {phone && boards}
           </section>
           <section className="home-focus" aria-label="Selected move">
             <div>
               <div className="home-move-detail">
-                {settled && chosenMove && paneShown && renderMoveFocus(chosenMove)}
+                {settled && outreach.picked ? (
+                  <DailyOutreachDetail outreach={outreach} phone={phone} />
+                ) : (
+                  settled && chosenMove && paneShown && renderMoveFocus(chosenMove)
+                )}
               </div>
             </div>
           </section>

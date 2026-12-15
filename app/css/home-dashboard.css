@@ -35,7 +35,7 @@
   outline-offset: -1px;
 }
 .home-day-ribbon .home-next-meeting { display: none; }
-/* The boards load beside the queue but stay out of the flow until it draws, so the moves never push them. */
+/* The boards lead the queue and wait for it, so the column draws at once and nothing shifts under the pointer. */
 .home-workspace[data-settling] .home-board-figures { display: none; }
 .home-workspace[data-settling] .home-queue { min-block-size: 1px; }
 
@@ -526,6 +526,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   background-color: transparent;
 }
 .home-board-figures { padding: 0 var(--space-3) var(--space-5); }
+.home-queue > .home-board-figures:first-child { padding-block: var(--space-1) var(--space-2); border-block-end: 1px solid var(--line-1); }
+.home-queue > .home-board-figures:first-child > .home-snapshot:first-child::before { content: none; }
 .home-snapshot { padding-block: var(--space-1); }
 /* A board holds its counted height while it loads, so the boards under it stay put. */
 .home-snapshot:not(.home-radar) { box-sizing: border-box; min-block-size: 82px; }
@@ -565,23 +567,19 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-radar-row .v2-tag { white-space: normal; overflow-wrap: anywhere; }
 .home-radar-open, .home-radar-link, .home-radar-retry { min-block-size: var(--touch); margin: var(--space-1) var(--space-3) var(--space-2); }
 
-/* Today's outreach: one row per drafted email, a quiet Skip beside each, one approval for all. */
-.home-outreach-title { margin: var(--space-2) var(--space-3) var(--space-1); }
-.home-outreach-list { display: grid; gap: var(--space-2); margin: 0; padding: 0 var(--space-3); list-style: none; }
-.home-outreach-draft { display: flex; align-items: flex-start; gap: var(--space-2); min-inline-size: 0; }
-.home-outreach-who { display: grid; flex: 1; gap: 2px; min-inline-size: 0; }
-.home-outreach-name { color: var(--fg-1); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
-.home-outreach-who .v2-row-meta, .home-outreach-reason, .home-outreach-preview {
-  font-size: var(--font-size-small);
-  line-height: var(--line-height-small);
-  color: var(--fg-2);
-  overflow-wrap: anywhere;
-}
-.home-outreach-preview summary { cursor: pointer; color: var(--fg-1); }
-.home-outreach-preview p { margin: var(--space-1) 0 0; white-space: pre-line; }
-.home-outreach-subject { color: var(--fg-1); font-weight: var(--font-weight-medium); }
-.home-outreach-draft .v2-btn { flex: none; min-block-size: var(--touch); }
-.home-outreach-approve, .home-outreach-link { min-block-size: var(--touch); margin: var(--space-2) var(--space-3); }
+/* Today's outreach: rows lead the queue and the picked draft reads in the pane as the email will go out. */
+.home-daily-outreach .home-move-record { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-focus-host .v2-pane-band > .home-daily-outreach-open { margin-inline-start: auto; }
+.home-daily-outreach-link { min-block-size: var(--touch); margin-inline: var(--space-3); }
+.home-daily-outreach-draft { margin-block-start: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
+.home-daily-outreach-draft p { margin: 0; overflow-wrap: anywhere; }
+.home-daily-outreach-subject { padding-block-end: var(--space-2); border-block-end: 1px solid var(--line-1); font-weight: var(--font-weight-strong); }
+.home-daily-outreach-body { padding-block-start: var(--space-3); white-space: pre-line; }
+.home-focus-host .v2-pane-actions .home-daily-outreach-steps { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
+.home-daily-outreach-position { color: var(--fg-2); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.home-daily-outreach-previous { transform: rotate(90deg); }
+.home-daily-outreach-next { transform: rotate(-90deg); }
+.home-focus-host .v2-pane-actions > div > .home-read-message { flex-basis: 100%; margin: 0; }
 
 /* Ask Doc sits under the move's details and above its actions: a suggested start, then one field with Send. */
 .home-ask-doc-host { padding: var(--space-3) var(--space-5); border-block-start: 1px solid var(--line-1); }

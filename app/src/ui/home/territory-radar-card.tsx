@@ -6,13 +6,14 @@ import {
   RADAR_PARTNER_STATE_LABELS,
   RADAR_STAGE_LABELS,
   type RadarCard,
-  type RadarSnapshot,
+  type RadarCorridor,
 } from "../../../../shared/territory-radar-wire.ts";
 import { createRadarClient, type RadarClient, type RadarOutcome } from "../territory-radar/client.ts";
 import {
   corridorLabel,
   formatCentralDateTime,
   formatWeekOf,
+  type RadarSnapshotView,
   radarCardVisible,
   radarCollapsedKey,
 } from "../territory-radar/model.ts";
@@ -22,26 +23,39 @@ const RADAR_QUERY_KEY = ["home-territory-radar"] as const;
 const HIGHLIGHTS = 3;
 const defaultClient = createRadarClient();
 
-type CardRead = Exclude<RadarOutcome<RadarSnapshot>, { kind: "unavailable" } | { kind: "refused" }>;
+type CardRead = Exclude<RadarOutcome<RadarSnapshotView>, { kind: "unavailable" } | { kind: "refused" }>;
 type CollapseStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const itemHref = (card: RadarCard) => `${RADAR_APP_PATH}?${new URLSearchParams({ item: card.item_id })}`;
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-function Highlight({ card }: { card: RadarCard }) {
+type Headline = { title: string; corridor: RadarCorridor; card: RadarCard };
+
+/** The Weekly Edition's written headlines, each opening its first live signal; raw signal titles only without one. */
+function headlines({ edition, top }: RadarSnapshotView): Headline[] {
+  const stories = edition ? [...(edition.lead_story ? [edition.lead_story] : []), ...edition.briefs] : [];
+  const written = stories.flatMap(({ headline, corridor, sources }) => {
+    const card = sources.find(({ my_state }) => my_state !== "dismissed");
+    return card ? [{ title: headline, corridor, card }] : [];
+  });
+  const shown = written.length ? written : top.map((card) => ({ title: card.title, corridor: card.corridor, card }));
+  return shown.slice(0, HIGHLIGHTS);
+}
+
+function Highlight({ title, corridor, card }: Headline) {
   const state = card.my_state === "pinned" || card.my_state === "watching" ? card.my_state : null;
   return (
     <li>
       <a className="v2-row home-radar-row" href={itemHref(card)}>
         <span className="v2-row-meta">
-          <span className="v2-tag">{corridorLabel(card.corridor)}</span>
+          <span className="v2-tag">{corridorLabel(corridor)}</span>
           {card.previous_stage && (
             <span className="v2-tag" data-status="info">
               Moved from {RADAR_STAGE_LABELS[card.previous_stage]}
             </span>
           )}
         </span>
-        <span className="v2-row-title">{card.title}</span>
+        <span className="v2-row-title">{title}</span>
         <span className="v2-row-meta">
           <span>{RADAR_CONFIDENCE_LABELS[card.confidence]}</span>
           {state && <span className="v2-tag">{RADAR_PARTNER_STATE_LABELS[state]}</span>}
@@ -51,7 +65,7 @@ function Highlight({ card }: { card: RadarCard }) {
   );
 }
 
-function RadarBody({ snapshot }: { snapshot: RadarSnapshot }) {
+function RadarBody({ snapshot }: { snapshot: RadarSnapshotView }) {
   const { collector, counts, top } = snapshot;
   const finished = formatCentralDateTime(collector.last_run_finished_at);
   return (
@@ -80,8 +94,8 @@ function RadarBody({ snapshot }: { snapshot: RadarSnapshot }) {
           </p>
           {top.length > 0 && (
             <ul className="home-radar-list">
-              {top.slice(0, HIGHLIGHTS).map((card) => (
-                <Highlight key={card.item_id} card={card} />
+              {headlines(snapshot).map((headline) => (
+                <Highlight key={headline.card.item_id} {...headline} />
               ))}
             </ul>
           )}

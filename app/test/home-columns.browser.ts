@@ -76,6 +76,231 @@ test("Read-only Home stays open when today's outreach is unprepared", async (t) 
   await expect(page.getByRole("region", { name: "Today’s outreach" })).toHaveCount(0);
 });
 
+const outreachApi = "/api/engine/lead-management/outreach/daily-batch";
+const outreachDraft = (n: number, name: string, city: string) => ({
+  enrollment_id: id(300 + n),
+  profile_id: id(400 + n),
+  name,
+  vertical: "dental",
+  city,
+  sequence_name: "Dental and Optometry Associates",
+  reason: "Associate planning a first office",
+  touches: [1, 2, 3].map((step_order) => ({
+    step_order,
+    delay_days: (step_order - 1) * 7,
+    subject: `*Confidential* space in ${city} ${step_order}`,
+    body: `${name.split(" ")[0]},\n\nA suite near ${city} fits your plans.\n\nBest regards,\nJoe Example`,
+  })),
+});
+const outreachBatch = {
+  schema_version: "lead-daily-outreach.v1",
+  date: today,
+  state: "ready",
+  preview_fingerprint: "a".repeat(64),
+  approved: 0,
+  drafts: [outreachDraft(1, "AVERY EXAMPLE", "EXAMPLE BEACH"), outreachDraft(2, "Blair Example", "Example City")],
+};
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`Today's outreach leads the queue and opens each written draft in the detail pane at ${width} × ${height}`, async (t) => {
+    let current = outreachBatch;
+    const writes: string[] = [];
+    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+      async configure(page) {
+        await page.route(`**${outreachApi}**`, (route) => {
+          const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
+          if (route.request().method() === "GET") return route.fulfill({ json: current });
+          writes.push(path);
+          if (path === "/skip") {
+            current = { ...current, drafts: current.drafts.slice(1), preview_fingerprint: "b".repeat(64) };
+            return route.fulfill({ json: current });
+          }
+          return route.fulfill({
+            json: {
+              batch_id: id(399),
+              approved: 1,
+              sends_queued: 3,
+              first_scheduled_at: "2026-11-25T15:00:00Z",
+              excluded: [],
+            },
+          });
+        });
+      },
+    });
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    const avery = outreach.getByRole("button", { name: /Avery Example/ });
+    await expect(outreach.getByRole("heading", { name: "Today’s outreach 2 ready" })).toBeVisible();
+    await expect(avery).toContainText("Dental · Example Beach · Dental and Optometry Associates");
+    await expect(queue.locator("details")).toHaveCount(0);
+    const order = await page.evaluate(() => {
+      const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1;
+      return {
+        boards: top(".home-board-figures"),
+        filters: top(".home-queue .home-band"),
+        outreach: top(".home-daily-outreach"),
+        moves: top(".home-move-group:not(.home-daily-outreach)"),
+      };
+    });
+    assert.ok(order.outreach < order.moves, JSON.stringify(order));
+    if (width === 390) assert.ok(order.boards > order.moves, `a phone reads its moves first ${JSON.stringify(order)}`);
+    else assert.ok(order.boards < order.filters, `the boards lead the desktop queue ${JSON.stringify(order)}`);
+
+    if (width === 390) {
+      await avery.click();
+      await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(avery).toBeFocused();
+      await expect(avery).toHaveAttribute("aria-pressed", "false");
+    }
+    await avery.click();
+    await expect(avery).toHaveAttribute("aria-pressed", "true");
+    const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
+    await expect(detail.getByRole("heading", { name: "Avery Example" })).toBeVisible();
+    await expect(detail.getByText("Confidential space in Example Beach 1")).toBeVisible();
+    await expect(detail.getByText(/Avery,\s+A suite near Example Beach fits your plans\./)).toBeVisible();
+    await expect(detail.getByText(/Best regards|Joe Example|\*/)).toHaveCount(0);
+    await expect(detail.getByRole("link", { name: "Open lead" })).toHaveAttribute("href", `/leads/${id(401)}`);
+    await expect(queue.getByRole("button", { name: /Confirm the signed lease/ })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+
+    await detail.getByRole("button", { name: "Skip this lead" }).click();
+    await expect(detail.getByRole("heading", { name: "Blair Example" })).toBeVisible();
+    await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
+    await detail.getByRole("button", { name: "Approve all 1 & send" }).click();
+    await expect(
+      outreach.getByText("1 approved. Touch 1 starts today through Outlook; Touch 2 and 3 follow automatically."),
+    ).toBeVisible();
+    assert.deepEqual(writes, ["/skip", "/approve"]);
+    if (width !== 390) {
+      await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
+      await expect(queue.getByRole("button", { name: /Confirm the signed lease/ })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  });
+
+test("Picking a move after a draft returns the pane to that move", async (t) => {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    async configure(page) {
+      await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: outreachBatch }));
+    },
+  });
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const blair = queue.getByRole("button", { name: /Blair Example/ });
+  await blair.click();
+  await expect(page.locator(".home-focus").getByRole("heading", { name: "Blair Example" })).toBeVisible();
+  await page.locator(".home-focus").getByRole("button", { name: "Previous draft" }).click();
+  await expect(page.locator(".home-focus").getByRole("heading", { name: "Avery Example" })).toBeVisible();
+  const floorPlan = queue.getByRole("button", { name: new RegExp(step.title) });
+  await floorPlan.click();
+  await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
+  await expect(floorPlan).toHaveAttribute("aria-pressed", "true");
+  await expect(queue.locator(".home-daily-outreach [aria-pressed=true]")).toHaveCount(0);
+
+  await blair.click();
+  await queue
+    .getByRole("group", { name: "Filter Your Moves" })
+    .getByRole("button", { name: /^Email/ })
+    .click();
+  await expect(page.getByRole("heading", { name: email.title, exact: true })).toBeVisible();
+  await expect(blair).toHaveAttribute("aria-pressed", "false");
+});
+
+test("E on a picked draft leaves the outreach batch alone", async (t) => {
+  const writes: string[] = [];
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    async configure(page) {
+      await page.route(`**${outreachApi}**`, (route) => {
+        const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
+        if (route.request().method() === "GET") return route.fulfill({ json: outreachBatch });
+        writes.push(path);
+        return route.fulfill({ json: { ...outreachBatch, drafts: outreachBatch.drafts.slice(1) } });
+      });
+    },
+  });
+  const outreach = page.getByRole("region", { name: "Today’s outreach" });
+  const avery = outreach.getByRole("button", { name: /Avery Example/ });
+  await avery.click();
+  await expect(avery).toBeFocused();
+  await page.keyboard.press("e");
+  // Skip posts after any approval E might have sent, so its answer proves no approval went first.
+  await page.locator(".home-focus").getByRole("button", { name: "Skip this lead" }).click();
+  await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
+  assert.deepEqual(writes, ["/skip"]);
+});
+
+test("A draft waits while a move's save is in flight", async (t) => {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    async configure(page) {
+      await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: outreachBatch }));
+      await page.route("**/mcp", async (route) => {
+        const request = route.request().postDataJSON();
+        if (request.params.name !== "end-engine-home-step") return route.fallback();
+        // The save never answers, so Home stays mid-save for the whole check.
+        return new Promise<void>(() => {});
+      });
+    },
+  });
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const avery = queue.getByRole("button", { name: /Avery Example/ });
+  await queue.getByRole("button", { name: overdue.title }).click();
+  await expect(avery).not.toHaveAttribute("aria-disabled");
+  await page.locator(".home-focus").getByRole("button", { name: "Mark done", exact: true }).click();
+  await expect(avery).toHaveAttribute("aria-disabled", "true");
+  await avery.click({ force: true });
+  await expect(avery).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`A late Skip answer updates the drafts without reopening one the partner left at ${width} × ${height}`, async (t) => {
+    let answer = () => {};
+    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+      async configure(page) {
+        await page.route(`**${outreachApi}**`, async (route) => {
+          if (route.request().method() === "GET") return route.fulfill({ json: outreachBatch });
+          await new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+          return route.fulfill({
+            json: { ...outreachBatch, drafts: outreachBatch.drafts.slice(1), preview_fingerprint: "b".repeat(64) },
+          });
+        });
+      },
+    });
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    await outreach.getByRole("button", { name: /Avery Example/ }).click();
+    const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
+    const skip = detail.getByRole("button", { name: "Skip this lead" });
+    await skip.click();
+    await expect(skip).toBeDisabled();
+    if (width === 390) {
+      await detail.getByRole("button", { name: "Close" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    } else {
+      await queue.getByRole("button", { name: new RegExp(step.title) }).click();
+      await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
+    }
+    answer();
+    await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
+    await expect(outreach.locator("[aria-pressed=true]")).toHaveCount(0);
+    if (width === 390) await expect(page.getByRole("dialog")).toHaveCount(0);
+    else await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
+  });
+
 function phoneLayout(page: Page) {
   return page.evaluate(() => {
     const next = document.querySelector(".home-next-meeting");
@@ -371,14 +596,20 @@ async function expectBoardColumns(queue: Locator) {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`The boards follow the queue at 1280 × 640 in ${theme}`, async (t) => {
+  test(`The boards lead the queue and the moves scroll under them at 1280 × 640 in ${theme}`, async (t) => {
     const page = await openHome(t, 1280, 640, [], comingUpDates, home, undefined, {
       theme,
       meetings: shortRailMeetings,
     });
     const queue = page.getByRole("region", { name: "Your Moves" });
     await expectBoardColumns(queue);
-    await queue.getByRole("link", { name: /ETL Sent/ }).scrollIntoViewIfNeeded();
+    await expect(queue.getByRole("link", { name: /ETL Sent/ })).toBeInViewport();
+    const [boards, band] = await Promise.all([
+      queue.locator(".home-board-figures").boundingBox(),
+      queue.locator(".home-band").boundingBox(),
+    ]);
+    assert.ok(boards && band && boards.y + boards.height <= band.y, JSON.stringify({ boards, band }));
+    await queue.locator(".home-move-row").last().scrollIntoViewIfNeeded();
     assert.ok(await queue.evaluate((el) => el.scrollTop > 0));
     assert.equal(await page.locator(".home-focus").evaluate((el) => el.scrollTop), 0);
     assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);

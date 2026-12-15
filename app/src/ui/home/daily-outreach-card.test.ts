@@ -4,10 +4,10 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import type { LeadDailyOutreach } from "../../../../shared/lead-management-wire.ts";
-import { createLeadClient } from "../lead-management/client.ts";
+import { createLeadClient, type LeadClient } from "../lead-management/client.ts";
 
 type CardModule = typeof import("./daily-outreach-card.tsx");
 
@@ -31,7 +31,7 @@ assert.ok(output);
 const moduleBag: { exports: unknown } = { exports: {} };
 new Function("require", "module", "exports", output.text)(createRequire(import.meta.url), moduleBag, moduleBag.exports);
 // Built directly from app/src/ui/home/daily-outreach-card.tsx in this checkout.
-const { DailyOutreachCard } = moduleBag.exports as CardModule;
+const { DailyOutreachDetail, DailyOutreachList, useDailyOutreach } = moduleBag.exports as CardModule;
 
 // eslint-disable-next-line no-restricted-syntax -- Query runs each notice once on a microtask instead of a timer, so answers settle before assertions.
 notifyManager.setScheduler((callback) => queueMicrotask(callback));
@@ -90,7 +90,18 @@ async function flush(work: () => unknown = () => {}): Promise<void> {
   });
 }
 
-async function mount(answer: (call: Call) => Reply, readOnly = false) {
+/** Home's wiring: the list sits in the queue and the picked draft fills the detail pane. */
+function Desk(props: { client: LeadClient; store: Pick<Storage, "getItem" | "setItem">; readOnly: boolean }) {
+  const outreach = useDailyOutreach({ enabled: true, ...props });
+  return createElement(
+    Fragment,
+    null,
+    createElement("div", { className: "queue" }, createElement(DailyOutreachList, { outreach, locked: false })),
+    createElement("div", { className: "pane" }, createElement(DailyOutreachDetail, { outreach, phone: false })),
+  );
+}
+
+async function mount(answer: (call: Call) => Reply | Promise<Reply>, readOnly = false) {
   const calls: Call[] = [];
   const client = createLeadClient(async (path, init) => {
     const call = {
@@ -99,7 +110,7 @@ async function mount(answer: (call: Call) => Reply, readOnly = false) {
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     };
     calls.push(call);
-    const reply = answer(call);
+    const reply = await answer(call);
     return Response.json(reply.body, { status: reply.status });
   });
   const values = new Map<string, string>();
@@ -114,13 +125,14 @@ async function mount(answer: (call: Call) => Reply, readOnly = false) {
     defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
   });
   const root = createRoot(host);
-  const element = createElement(DailyOutreachCard, { enabled: true, readOnly, client, store });
+  const element = createElement(Desk, { client, store, readOnly });
   await flush(() => root.render(createElement(QueryClientProvider, { client: queries }, element)));
   return {
     calls,
     values,
     text: () => host.textContent ?? "",
     all: (selector: string) => [...host.querySelectorAll<HTMLElement>(selector)],
+    pane: () => host.querySelector(".pane")?.textContent ?? "",
     async click(selector: string) {
       const target = host.querySelector<HTMLElement>(selector);
       assert.ok(target, `${selector} is shown`);
@@ -137,7 +149,10 @@ async function mount(answer: (call: Call) => Reply, readOnly = false) {
   };
 }
 
-test("Home shows today's drafts with previews, skips one, then approves the rest in one tap", async () => {
+const row = ".home-daily-outreach .home-move-row";
+const approve = ".home-daily-outreach-approve";
+
+test("Home lists today's drafts as rows, opens each written draft in the pane, skips one, then approves the rest", async () => {
   let current = batch();
   const home = await mount(({ path, method, body }) => {
     if (method === "GET" && path === api) return { status: 200, body: current };
@@ -161,31 +176,128 @@ test("Home shows today's drafts with previews, skips one, then approves the rest
     }
     throw new Error(`unexpected ${method} ${path}`);
   });
-  assert.match(home.text(), /Today’s outreach \(2 ready\)/);
-  assert.match(home.text(), /Avery Example.*Dental · Example City · Dental and Optometry Associates/);
-  assert.match(home.text(), /Associate planning a first office · verified email/);
+  assert.match(home.text(), /Today’s outreach 2 ready/);
+  assert.equal(home.all("details").length, 0, "no draft hides behind an expander");
   assert.equal(home.all("input[type=checkbox]").length, 0);
   assert.deepEqual(
-    home.all(".home-outreach-name").map((link) => link.getAttribute("href")),
-    [`/leads/${draft(1, "").profile_id}`, `/leads/${draft(2, "").profile_id}`],
+    home
+      .all(row)
+      .map((button) => [button.querySelector(".v2-row-title")?.textContent, button.getAttribute("aria-pressed")]),
+    [
+      ["Avery Example", "false"],
+      ["Blair Example", "false"],
+    ],
   );
-  const preview = home.all("details.home-outreach-preview")[0];
-  assert.equal(preview?.querySelector("summary")?.textContent, "Preview Touch 1");
-  assert.match(preview?.textContent ?? "", /Example subject 1Example note 1 for Avery Example\./);
-  assert.equal(home.all(".home-outreach-approve")[0]?.textContent, "Approve & send 2");
+  assert.match(home.all(row)[0]?.textContent ?? "", /Dental · Example City · Dental and Optometry Associates/);
+  assert.equal(home.pane(), "", "the pane stays with the queue until a draft is picked");
 
-  await home.click("[aria-label='Skip Blair Example']");
-  assert.match(home.text(), /\(1 ready\)/);
+  await home.click(row);
+  assert.equal(home.all(row)[0]?.getAttribute("aria-pressed"), "true");
+  assert.match(home.pane(), /Avery Example/);
+  assert.match(home.pane(), /1 of 2/);
+  assert.match(home.pane(), /Associate planning a first office · verified email/);
+  assert.match(home.pane(), /Example subject 1Example note 1 for Avery Example\./);
+  assert.doesNotMatch(home.pane(), /Example subject 2/, "only Touch 1 is shown");
+  assert.equal(
+    home
+      .all(".pane a")
+      .find((link) => /Open lead/.test(link.textContent ?? ""))
+      ?.getAttribute("href"),
+    `/leads/${draft(1, "").profile_id}`,
+  );
+  assert.equal(home.all(approve)[0]?.textContent, "Approve all 2 & send");
+  assert.ok(home.all(".pane [aria-label='Previous draft']")[0]?.hasAttribute("disabled"));
+
+  await home.click(".pane [aria-label='Next draft']");
+  assert.match(home.pane(), /Blair Example/);
+  assert.equal(home.all(row)[1]?.getAttribute("aria-pressed"), "true");
+  assert.ok(home.all(".pane [aria-label='Next draft']")[0]?.hasAttribute("disabled"));
+
+  await home.click(".pane .home-daily-outreach-skip");
+  assert.match(home.text(), /Today’s outreach 1 ready/);
   assert.doesNotMatch(home.text(), /Blair Example/);
+  assert.match(home.pane(), /Avery Example/, "skipping the last draft opens the one before it");
 
-  await home.click(".home-outreach-approve");
+  await home.click(approve);
   assert.match(home.text(), /1 approved\. Touch 1 starts today through Outlook; Touch 2 and 3 follow automatically\./);
-  assert.equal(home.all(".home-outreach-approve").length, 0);
+  assert.equal(home.all(approve).length, 0);
+  assert.equal(home.pane(), "", "after approval the pane returns to the queue");
   assert.equal(home.all("a[href='/leads?tab=campaigns']").length, 1);
   assert.deepEqual(
     home.calls.map(({ method, path }) => `${method} ${path.slice(api.length) || "/"}`),
     ["GET /", "POST /skip", "POST /approve"],
   );
+  await home.unmount();
+});
+
+test("skipping the open draft opens the next one, and skipping the last leaves the pane to the queue", async () => {
+  let current = batch({ drafts: [draft(1, "Avery Example"), draft(2, "Blair Example"), draft(3, "Casey Example")] });
+  const home = await mount(({ method, body }) => {
+    if (method === "GET") return { status: 200, body: current };
+    const drafts = current.drafts.filter((left) => !JSON.stringify(body).includes(left.enrollment_id));
+    current = drafts.length
+      ? batch({ drafts, preview_fingerprint: "c".repeat(64) })
+      : batch({ state: "settled", drafts, preview_fingerprint: null });
+    return { status: 200, body: current };
+  });
+  const [, blair] = home.all(row);
+  assert.ok(blair);
+  await flush(() => blair.click());
+  await home.click(".pane .home-daily-outreach-skip");
+  assert.match(home.pane(), /Casey Example/, "the draft after the skipped one opens");
+  assert.match(home.pane(), /2 of 2/);
+  assert.equal(home.all(".pane [aria-label='Next draft']")[0]?.hasAttribute("disabled"), true);
+  await home.click(".pane .home-daily-outreach-skip");
+  assert.match(home.pane(), /Avery Example/, "skipping the last draft opens the one before it");
+  assert.match(home.pane(), /1 of 1/);
+  await home.click(".pane .home-daily-outreach-skip");
+  assert.equal(home.pane(), "");
+  assert.equal(home.text(), "");
+  await home.unmount();
+});
+
+test("a Skip that answers after the partner opened another draft leaves that draft open", async () => {
+  let current = batch({ drafts: [draft(1, "Avery Example"), draft(2, "Blair Example"), draft(3, "Casey Example")] });
+  let answer = (_reply: Reply) => {};
+  const home = await mount(({ method }) => {
+    if (method === "GET") return { status: 200, body: current };
+    current = batch({ drafts: current.drafts.slice(1), preview_fingerprint: "c".repeat(64) });
+    return new Promise<Reply>((resolve) => {
+      answer = resolve;
+    });
+  });
+  await home.click(row);
+  await home.click(".pane .home-daily-outreach-skip");
+  const casey = home.all(row)[2];
+  assert.ok(casey);
+  await flush(() => casey.click());
+  assert.match(home.pane(), /Casey Example/);
+  await flush(() => answer({ status: 200, body: current }));
+  assert.match(home.text(), /Today’s outreach 2 ready/);
+  assert.match(home.pane(), /Casey Example/, "the answer does not pull the pane back to the skipped draft's place");
+  await home.unmount();
+});
+
+test("the pane shows the prospect and draft in natural case without stars or a typed sign-off", async () => {
+  const shouted = {
+    ...draft(1, "AVERY EXAMPLE"),
+    city: "EXAMPLE BEACH",
+    touches: [
+      {
+        step_order: 1,
+        delay_days: 0,
+        subject: "*Confidential* space in EXAMPLE BEACH",
+        body: "AVERY,\n\nA suite in EXAMPLE BEACH.\n\nBest regards,\nJoe Example",
+      },
+    ],
+  };
+  const home = await mount(() => ({ status: 200, body: batch({ drafts: [shouted] }) }));
+  assert.equal(home.all(row)[0]?.querySelector(".v2-row-title")?.textContent, "Avery Example");
+  assert.match(home.all(row)[0]?.textContent ?? "", /Dental · Example Beach ·/);
+  await home.click(row);
+  assert.match(home.pane(), /Confidential space in Example Beach/);
+  assert.match(home.pane(), /Avery,\s+A suite in Example Beach\./);
+  assert.doesNotMatch(home.pane(), /\*|AVERY|Best regards|Joe Example/);
   await home.unmount();
 });
 
@@ -199,7 +311,7 @@ test("Home drafts today's batch once a day in a writable session", async () => {
     drafted.calls.map(({ method, path }) => `${method} ${path}`),
     [`GET ${api}`, `POST ${api}/prepare`],
   );
-  assert.match(drafted.text(), /\(2 ready\)/);
+  assert.match(drafted.text(), /Today’s outreach 2 ready/);
   assert.equal(drafted.values.get("doctorcre-daily-outreach:2026-12-15"), "1");
 
   await drafted.refresh();
@@ -236,13 +348,14 @@ test("Home shows nothing for a settled, paused or unavailable batch and keeps a 
   const changed = await mount(({ method }) =>
     method === "GET" ? { status: 200, body: batch() } : { status: 409, body: { error: "batch_preview_changed" } },
   );
-  await changed.click(".home-outreach-approve");
+  await changed.click(row);
+  await changed.click(approve);
   assert.match(changed.text(), /Today’s outreach changed\. Review the refreshed drafts and approve again\./);
   assert.deepEqual(
     changed.calls.map(({ method }) => method),
     ["GET", "POST", "GET"],
   );
-  assert.equal(changed.all(".home-outreach-approve").length, 1);
+  assert.equal(changed.all(approve).length, 1);
   await changed.unmount();
 });
 
@@ -262,7 +375,8 @@ test("a late same-day approval says Touch 1 starts today without promising the w
           },
         },
   );
-  await home.click(".home-outreach-approve");
+  await home.click(row);
+  await home.click(approve);
   assert.match(home.text(), /5 approved\. Touch 1 starts today through Outlook;/);
   assert.doesNotMatch(home.text(), /across today[’']s send window/);
   assert.doesNotMatch(home.text(), /next send window/);
@@ -287,13 +401,14 @@ test("a late approval names the next send window and a new day's batch replaces 
       };
     throw new Error(`unexpected ${method} ${path}`);
   });
-  await home.click(".home-outreach-approve");
+  await home.click(row);
+  await home.click(approve);
   assert.match(home.text(), /2 approved\. Touch 1 goes out through Outlook in the next send window, Wed, Dec 16;/);
   assert.doesNotMatch(home.text(), /today’s send window/);
 
   current = batch({ date: "2026-12-16", drafts: [draft(3, "Casey Example")], preview_fingerprint: "c".repeat(64) });
   await home.refresh();
-  assert.match(home.text(), /Today’s outreach \(1 ready\)/);
+  assert.match(home.text(), /Today’s outreach 1 ready/);
   assert.match(home.text(), /Casey Example/);
   assert.doesNotMatch(home.text(), /approved\./);
   await home.unmount();
