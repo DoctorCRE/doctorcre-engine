@@ -287,6 +287,7 @@ export function mountDealUpdateReviews({
       rows = next;
       state = "ready";
     } catch (caught) {
+      // The legacy read rejects with session details outside the standard Error type.
       const error = caught as RpcError;
       if (disposed || ticket !== epoch) return;
       if ([401, 403].includes(error.status || 0) || error.code === "session_changed") return retire();
@@ -348,6 +349,7 @@ export function mountDealUpdateReviews({
       render();
       onChange();
     } catch (caught) {
+      // The legacy save attaches the refusal payload to the rejected error.
       const error = caught as RpcError;
       if (retired()) return;
       if (
