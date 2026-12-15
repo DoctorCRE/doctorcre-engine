@@ -14,6 +14,7 @@ import { CurrentCallStep, callStepConflict, seenCallStep } from "../call-suggest
 import { cardDueLabel } from "../card-due";
 import { centralToday } from "../central-time";
 import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../doc-link";
+import { DraftSteering } from "../draft-steering.tsx";
 import { submitOnEnter } from "../keyboard-input";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import type { DraftEdit, DraftEdits } from "./draft-edits.ts";
@@ -454,6 +455,7 @@ export function ReviewEvidence({ review }: { review: Review }) {
 
 type Props<Item extends ReviewItem> = {
   item: Item;
+  liveVersion?: string | undefined;
   readOnly?: boolean;
   allowScheduleActions?: boolean;
   docLinkRequest: DocLinkRequest | undefined;
@@ -490,6 +492,7 @@ export function reviewDispositionLabel(
 
 export function ReviewCard<Item extends ReviewItem>({
   item,
+  liveVersion,
   embedded = false,
   externalDropFor,
   readOnly = false,
@@ -518,7 +521,9 @@ export function ReviewCard<Item extends ReviewItem>({
   const draftId = engineDraftId ?? legacyDraftId;
   const edits = item.engine_marks ? drafts.engine : drafts.legacy;
   const [draftEdits, setDraftEdits] = useState(() => (draftId ? edits.read(draftId) : undefined));
-  function updateDraftEdits(edit: DraftEdit | null) {
+  const [previous, setPrevious] = useState<DraftEdit>();
+  function updateDraftEdits(edit: DraftEdit | null, undo?: DraftEdit) {
+    setPrevious(undo);
     if (!draftId) return;
     edits.write(draftId, edit);
     setDraftEdits(edit ?? undefined);
@@ -805,7 +810,7 @@ export function ReviewCard<Item extends ReviewItem>({
           next.body !== request.args.body
         )
           throw Object.assign(Error("The saved draft changed again."), { payload: { error: "version_conflict" } });
-        updateDraftEdits(null);
+        updateDraftEdits(null, previous && { ...previous, baseVersion: next.reference.source_version });
         setReplyQuote(null);
         setState({ phase: "ready", review: next });
         if (item.engine_marks) host.current?.focus();
@@ -1519,6 +1524,23 @@ export function ReviewCard<Item extends ReviewItem>({
                         required
                       />
                     </label>
+                    {editingDraft &&
+                      editable &&
+                      canSaveDraft &&
+                      engineDraftId &&
+                      draftEdits &&
+                      review.draftVersion !== undefined && (
+                        <DraftSteering
+                          liveVersion={liveVersion}
+                          owner={edits}
+                          text={draftEdits}
+                          target={{ kind: "reply", draft_id: engineDraftId, version: review.draftVersion }}
+                          apply={(next) =>
+                            updateDraftEdits({ ...next, baseVersion: draftEdits.baseVersion }, draftEdits)
+                          }
+                          undo={previous && (() => updateDraftEdits(previous))}
+                        />
+                      )}
                     {editingDraft && (
                       <div>
                         <p role="status">Unsaved edits</p>
@@ -1572,6 +1594,16 @@ export function ReviewCard<Item extends ReviewItem>({
                     )}
                   </div>
                 )}
+                {engineReply &&
+                  editable &&
+                  !draftEdits &&
+                  canSaveDraft &&
+                  previous &&
+                  previous.baseVersion === review.reference.source_version && (
+                    <button type="button" onClick={() => beginDraftEdit(previous)}>
+                      Undo rewrite
+                    </button>
+                  )}
                 {engineReply && editable && !draftEdits && canSaveDraft && editOperation && (
                   <TalkToDoc
                     request={docLinkRequest}

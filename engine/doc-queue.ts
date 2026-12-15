@@ -35,6 +35,11 @@ import {
 	visibleDocSources,
 } from "./doc-continuity.ts";
 import {
+	claimRewrite,
+	expireRewrites,
+	rewriteQueue,
+} from "./doc-draft-rewrites.ts";
+import {
 	applyDocEmailRevision,
 	docEmailContext,
 	docEmailRevisionInput,
@@ -881,7 +886,7 @@ export async function claimDocWork(
 	options?: ClaimOptions,
 ) {
 	const claim = await claimWork(tx, owner, runner, options);
-	return "retryAfter" in claim ? null : claim;
+	return "retryAfter" in claim || claim.kind === "draft_rewrite" ? null : claim;
 }
 
 async function claimWork(
@@ -895,6 +900,7 @@ async function claimWork(
 		liveChannel,
 		continuity,
 	}: ClaimOptions = {},
+	rewrite?: { choice: DocChoice; reader: string | undefined },
 ) {
 	await lockDocQueue(tx, owner);
 	await settleExpiredDocTurns(tx, owner);
@@ -976,7 +982,7 @@ async function claimWork(
 			rows: [candidate],
 		} = await sql<
 			| {
-					queue: "turn" | "mail";
+					queue: "turn" | "mail" | "rewrite";
 					id: string;
 					state: "queued" | "working";
 					claim_id: string | null;
@@ -988,15 +994,19 @@ async function claimWork(
 				select 'turn' as queue, null as kind, id, created_at, state, claim_id, claim_until,
 					(state = 'queued' and ${canClaimTurn}) as eligible from doc_turn
 				where owner_user_id = ${owner} and state in ('queued', 'working')
+				union all
+				${rewriteQueue(owner, !!rewrite)}
 				${mailQueue}
+			), expired_rewrites as (
+				${expireRewrites(tx, owner)}
 			), blocked as (
 				select max(claim_until) as until from pending
 				where claim_until > statement_timestamp() or (queue = 'turn' and state = 'working')
 			), candidate as (
 				select queue, id, state, claim_id, claim_until::text from pending
-				where eligible and (queue = 'turn' or kind = any(${kinds}::text[]))
+				where eligible and (queue <> 'mail' or kind = any(${kinds}::text[]))
 				  and (select until from blocked) is null
-				order by queue <> 'turn', created_at, id
+				order by queue <> 'turn', queue = 'mail', created_at, id
 				limit 1
 			)
 			select queue, id, state, claim_id, claim_until, null::int as retry_after from candidate
@@ -1013,6 +1023,16 @@ async function claimWork(
 		if (candidate.queue === "turn" && runner === "backup_mail")
 			return { retryAfter: null };
 
+		if (candidate.queue === "rewrite" && rewrite) {
+			const work = await claimRewrite(
+				tx,
+				candidate.id,
+				rewrite.choice,
+				rewrite.reader,
+			);
+			if (work) return work;
+			continue;
+		}
 		const table = candidate.queue === "turn" ? "doc_turn" : "doc_judgment_job";
 		// The guarded write needs a fresh snapshot after any wait for the row lock.
 		const locked = await tx
@@ -1119,12 +1139,24 @@ export async function claimMacDocWork(
 	reader?: string,
 	routing?: WorkRouting,
 ) {
-	const ordinary = await claimWork(tx, owner, macRunner(asked), {
-		readiness,
-		routing,
-		acceptsQuestionFiles: asked.has("question_files"),
-		continuity: boundary && asked.has("continuity") ? { boundary } : undefined,
-	});
+	const ordinary = await claimWork(
+		tx,
+		owner,
+		macRunner(asked),
+		{
+			readiness,
+			routing,
+			acceptsQuestionFiles: asked.has("question_files"),
+			continuity:
+				boundary && asked.has("continuity") ? { boundary } : undefined,
+		},
+		asked.has("draft_rewrite") &&
+			readiness.chat === "ready" &&
+			routing?.run_with &&
+			routing.run_with.provider === routing.choice.first.provider
+			? { choice: routing.run_with, reader }
+			: undefined,
+	);
 	if (!("retryAfter" in ordinary)) return { work: ordinary };
 	if (!reader || !asked.has("lead_children") || readiness.chat !== "ready")
 		return ordinary;

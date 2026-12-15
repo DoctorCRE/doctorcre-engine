@@ -64,6 +64,7 @@ import {
 	requirePendingDocDraft,
 	undoDocSave,
 } from "./doc-confirmation.ts";
+import { cleanRewrites } from "./doc-draft-rewrites.ts";
 import {
 	changeDocEmail,
 	docEmailContext,
@@ -2051,13 +2052,18 @@ export async function dispatchStandingJobs(
 		).catch((error: unknown) => {
 			console.warn("Doc watch refresh failed:", failureKind(error));
 		});
-		const jobs = await docLinkOwnerTransaction(connection, owner, (tx) =>
-			tx
-				.selectFrom("doc_standing_job")
-				.select("id")
-				.where("paused", "=", false)
-				.orderBy("id")
-				.execute(),
+		const jobs = await docLinkOwnerTransaction(
+			connection,
+			owner,
+			async (tx) => {
+				await cleanRewrites(tx, owner);
+				return tx
+					.selectFrom("doc_standing_job")
+					.select("id")
+					.where("paused", "=", false)
+					.orderBy("id")
+					.execute();
+			},
 		);
 		for (const { id } of jobs) {
 			try {

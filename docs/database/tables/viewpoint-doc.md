@@ -423,6 +423,21 @@ flowchart LR
   center --- n0
 ```
 
+### Doc draft rewrite
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc draft rewrite"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Doc handled mail
 
 ```mermaid
@@ -570,6 +585,7 @@ flowchart LR
 | [doc_conversation](next.doc_conversation.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_conversation_id`, `owner_user_id`)                        | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_turn_id`, `owner_user_id`)                                | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [doc_draft_rewrite](next.doc_draft_rewrite.md) (`owner_user_id`, `is_account_partner`)                               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_email_draft](next.doc_email_draft.md) (`conversation_id`, `owner_user_id`)                                      | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                           | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
@@ -624,7 +640,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (4) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (9)
+[Changes and preferences](viewpoint-changes-preferences.md) (4) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (10)
 
 ## Tables
 
@@ -649,6 +665,7 @@ Numbers count foreign keys between the two areas.
 - [Doc standing occurrence](next.doc_standing_occurrence.md)
 - [Doc turn](next.doc_turn.md)
 - [Doc turn attachment](next.doc_turn_attachment.md)
+- [Doc draft rewrite](next.doc_draft_rewrite.md)
 - [Doc handled mail](next.doc_handled_mail.md)
 - [Doc watch](next.doc_watch.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)

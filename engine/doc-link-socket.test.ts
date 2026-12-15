@@ -480,12 +480,13 @@ test("mail recovery wakes the drain while default chat stays ready", async (t) =
 test("alternate chat recovery wakes the drain while default chat stays ready", async (t) => {
 	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-codex-"));
 	const initialClaim = Promise.withResolvers<void>();
-	const recoveredProbe = Promise.withResolvers<void>();
+	const recoveredClaim = Promise.withResolvers<void>();
 	let codexReady = false;
 	const link = start(
 		t,
 		() => {
-			initialClaim.resolve();
+			if (codexReady) recoveredClaim.resolve();
+			else initialClaim.resolve();
 			return empty();
 		},
 		{
@@ -504,7 +505,6 @@ test("alternate chat recovery wakes the drain while default chat stays ready", a
 	);
 	t.mock.method(backends.codex, "models", async () => []);
 	t.mock.method(backends.codex, "run", async () => {
-		recoveredProbe.resolve();
 		return { kind: "answered", answer: { ready: true } };
 	});
 	const [socket] = link.sockets;
@@ -521,8 +521,7 @@ test("alternate chat recovery wakes the drain while default chat stays ready", a
 
 	codexReady = true;
 	await link.advance(30_000);
-	await recoveredProbe.promise;
-	await setImmediate();
+	await recoveredClaim.promise;
 	assert.equal(link.claims.length, 2);
 	const recovered = link.claims[1];
 	assert.ok(recovered);

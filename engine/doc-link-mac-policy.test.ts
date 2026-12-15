@@ -53,9 +53,9 @@ for (const [backend, policy] of [
 			backend,
 		);
 		assert.deepEqual(requests, [
-			poll("ready", null),
+			poll("ready", null, false),
 			answered(firstClaim),
-			poll("ready", null),
+			poll("ready", null, false),
 		]);
 	});
 }

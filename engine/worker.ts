@@ -56,6 +56,7 @@ import { typicalLengths } from "./deals/typical-lengths.ts";
 import { dealWatch } from "./deals/watch.ts";
 import { workflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { docRoutes } from "./doc.ts";
+import { draftRewriteRoutes } from "./doc-draft-rewrites.ts";
 import { docHandledRoutes } from "./doc-handled.ts";
 import {
 	approveDocLinkFileWrite,
@@ -415,6 +416,7 @@ partnerApp.route("/api/engine", dealWatch);
 partnerApp.route("/api/engine", dealClientWebsiteContents);
 partnerApp.route("/", partnerApi);
 partnerApp.route("/api/engine/doc", docRoutes());
+partnerApp.route("/api/engine/doc", draftRewriteRoutes);
 partnerApp.route("/api/engine/doc", docLinkRoutes);
 
 // The app forwards only /api/engine/*, so this door is reached directly.

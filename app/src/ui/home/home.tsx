@@ -1953,6 +1953,7 @@ function Inbox({
       <ReviewCard
         key={cardKey(reviewing)}
         item={reviewing.checklist ? item : reviewing}
+        liveVersion={items.find((current) => cardKey(current) === cardKey(reviewing))?.base_version}
         docLinkRequest={docLinkRequest}
         readOnly={waitingCard || finishedElsewhere}
         allowScheduleActions={!finishedElsewhere}

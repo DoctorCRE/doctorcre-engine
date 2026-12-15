@@ -2819,6 +2819,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	doc_skill_session: ["completed_at", "completed_position"],
 	follow_up_dispatch: ["paused", "retry_at"],
+	doc_draft_rewrite: ["claim_id", "claim_until", "result", "state"],
 	doc_judgment_job: [
 		"claim_id",
 		"claim_source_hash",
@@ -3372,6 +3373,7 @@ const DEFAULTED: Record<string, string[]> = {
 const REMOVABLE = [
 	"deal_document_comment",
 	"doc_action_preference",
+	"doc_draft_rewrite",
 	"doc_standing_job",
 	"tour_stop",
 	"doc_link",

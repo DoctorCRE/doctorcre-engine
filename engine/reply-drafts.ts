@@ -929,7 +929,7 @@ async function lockManagedDraft(
 const draftChanged = (version: number, reason?: string) =>
 	new Refusal(409, "draft_changed", { version, ...(reason && { reason }) });
 
-async function replyEvidence(
+export async function replyEvidence(
 	tx: Transaction<DB>,
 	draftId: string,
 	basis: "observed" | "release" = "observed",

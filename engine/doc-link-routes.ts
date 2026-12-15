@@ -8,6 +8,7 @@ import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
 import { findQuestionFile, readQuestionFile } from "./doc-attachments.ts";
 import { finishChildJob } from "./doc-child-jobs.ts";
 import { childOutcome } from "./doc-child-protocol.ts";
+import { finishRewrite } from "./doc-draft-rewrites.ts";
 import {
 	docFileCommand,
 	docFilingCommand,
@@ -492,6 +493,20 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 						: await startDocTurn(tx, owner, claim_id),
 				headers: noStore,
 			});
+		if (
+			kind === "draft_rewrite" &&
+			fields === 3 &&
+			Object.hasOwn(body, "outcome")
+		) {
+			const status = await finishRewrite(
+				tx,
+				owner,
+				claim_id,
+				body.outcome,
+				c.env.DATABASE?.connectionString,
+			);
+			return new Response(null, { status, headers: noStore });
+		}
 		if (kind === "judgment" && fields === 3 && Object.hasOwn(body, "outcome")) {
 			const status = await finishDocJudgment(tx, owner, claim_id, body.outcome);
 			return new Response(null, { status, headers: noStore });
