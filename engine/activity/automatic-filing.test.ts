@@ -1058,6 +1058,29 @@ test("an affiliation ending before the email was sent leaves filing for review",
 	);
 });
 
+test("dismissing one deal suggestion keeps the same email's vendor question pending", async () => {
+	const message = mail("dismiss-deal", "Independent vendor question");
+	message.email.sender = "ambiguous-contact@example.test";
+	const activity_id = await captureForJudgment(message);
+	const filing = await propose(activity_id);
+	assert.equal(
+		await (await claimFiling(partnerA, activity_id)).answer([]),
+		204,
+	);
+	const [status, result] = await save(partner, `proposals/${filing}/decision`, {
+		idempotency_key: randomUUID(),
+		decision: "dismiss",
+		activity_id,
+	});
+	assert.equal(status, 200);
+	assert.equal(result.status, "dismissed");
+	const { rows } = await db.query(
+		"select status from proposal where activity_id = $1 and filing_scope = 'vendor'",
+		[activity_id],
+	);
+	assert.deepEqual(rows, [{ status: "pending" }]);
+});
+
 test("a vendor-only fallback offers and accepts a vendor choice", async () => {
 	const message = mail("vendor-review", "Vendor filing review");
 	message.email.sender = "ambiguous-contact@example.test";
