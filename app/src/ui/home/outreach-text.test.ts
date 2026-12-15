@@ -36,45 +36,19 @@ const draft = (patch: Partial<Draft>, subject: string, body: string): Draft => (
   ...patch,
 });
 
-test("the Touch 1 preview drops markdown stars and the typed sign-off Outlook already adds", () => {
-  const preview = outreachPreview(
-    draft(
-      {},
-      "*Confidential* space in EXAMPLE BEACH",
-      "AVERY,\n\n**Confidential**: a new suite in EXAMPLE BEACH suits AVERY's plans.\n\nBest regards,\nJoe Example",
-    ),
-  );
+test("the preview calms a shouted name and city and keeps Touch 1 exactly as the Engine wrote it", () => {
+  const subject = "*Confidential* space in EXAMPLE BEACH";
+  const body = "AVERY,\n\n**Confidential**: a new suite.\n\nBest regards,\nJoe Example";
+  const preview = outreachPreview(draft({}, subject, body));
   assert.equal(preview.name, "Avery Example");
   assert.equal(preview.city, "Example Beach");
-  assert.deepEqual(preview.touch, {
-    subject: "Confidential space in Example Beach",
-    body: "Avery,\n\nConfidential: a new suite in Example Beach suits Avery's plans.",
-  });
+  assert.deepEqual(preview.touch, { subject, body });
 });
 
-test("the seeded Touch 1 footer loses its typed sign-off and keeps the opt-out line", () => {
-  // The footer schema/next.sql appends to every seeded step: closing, partner name, then the opt-out line.
-  const optOut = "If you prefer no further emails, reply and I will close the loop.";
-  const preview = outreachPreview(
-    draft({}, "EXAMPLE BEACH market", `AVERY,\n\nGood to connect with you.\n\nBest regards,\nJoe Example\n\n${optOut}`),
-  );
-  assert.equal(preview.touch?.body, `Avery,\n\nGood to connect with you.\n\n${optOut}`);
-});
-
-test("the preview keeps a mixed-case prospect's words, credentials and a closing that is not a sign-off", () => {
-  const preview = outreachPreview(
-    draft(
-      { name: "Blair Example DDS", city: null },
-      "ETL for Blair",
-      "Blair,\n\nThe ETL is ready for DDS review.\n\nThanks for the call last week.",
-    ),
-  );
+test("a mixed-case prospect stays as written and a missing city stays missing", () => {
+  const preview = outreachPreview(draft({ name: "Blair Example DDS", city: null }, "ETL for Blair", "Blair,"));
   assert.equal(preview.name, "Blair Example DDS");
   assert.equal(preview.city, null);
-  assert.deepEqual(preview.touch, {
-    subject: "ETL for Blair",
-    body: "Blair,\n\nThe ETL is ready for DDS review.\n\nThanks for the call last week.",
-  });
 });
 
 test("Touch 1 is the first step even when the Engine lists touches out of order", () => {

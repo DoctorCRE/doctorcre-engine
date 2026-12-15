@@ -297,7 +297,7 @@ test("a Skip that answers after the partner opened another draft leaves that dra
   await home.unmount();
 });
 
-test("the pane shows the prospect and draft in natural case without stars or a typed sign-off", async () => {
+test("the pane shows the prospect in natural case and the draft exactly as the Engine queues it", async () => {
   const shouted = {
     ...draft(1, "AVERY EXAMPLE"),
     city: "EXAMPLE BEACH",
@@ -314,9 +314,8 @@ test("the pane shows the prospect and draft in natural case without stars or a t
   assert.equal(home.all(row)[0]?.querySelector(".v2-row-title")?.textContent, "Avery Example");
   assert.match(home.all(row)[0]?.textContent ?? "", /Dental · Example Beach ·/);
   await home.click(row);
-  assert.match(home.pane(), /Confidential space in Example Beach/);
-  assert.match(home.pane(), /Avery,\s+A suite in Example Beach\./);
-  assert.doesNotMatch(home.pane(), /\*|AVERY|Best regards|Joe Example/);
+  assert.ok(home.pane().includes("*Confidential* space in EXAMPLE BEACH"), home.pane());
+  assert.ok(home.pane().includes("AVERY,\n\nA suite in EXAMPLE BEACH.\n\nBest regards,\nJoe Example"), home.pane());
   await home.unmount();
 });
 
@@ -501,6 +500,49 @@ test("the partner edits the open draft, saves it, and approves the saved text un
   assert.deepEqual(
     home.calls.map(({ method, path }) => `${method} ${path.slice(api.length) || "/"}`),
     ["GET /", "POST /edit", "POST /approve"],
+  );
+  await home.unmount();
+});
+
+test("saved wording shows and re-edits exactly as saved, and a subject-only edit posts the saved email untouched", async () => {
+  const saved = "A *suite* just opened near you.\n\nBest regards,\nExample Partner";
+  let current = batch();
+  const home = await mount(({ method, path, body }) => {
+    if (method === "GET") return { status: 200, body: current };
+    assert.equal(path, `${api}/edit`);
+    // The card posts the edit route's own shape, which the assertion below checks exactly.
+    const { subject, body: email } = body as { subject: string; body: string };
+    current = batch({
+      drafts: current.drafts.map((open, at) =>
+        at === 0
+          ? {
+              ...open,
+              touches: open.touches.map((touch) =>
+                touch.step_order === 1 ? { ...touch, subject, body: email } : touch,
+              ),
+            }
+          : open,
+      ),
+    });
+    return { status: 200, body: current };
+  });
+  await home.click(row);
+  await home.click(".pane .home-daily-outreach-edit");
+  await home.type(bodyField, saved);
+  await home.click(save);
+  assert.ok(home.pane().includes(`Example subject 1${saved}`), home.pane());
+
+  await home.click(".pane .home-daily-outreach-edit");
+  assert.equal(home.value(bodyField), saved);
+  await home.type(subjectField, "A suite near you");
+  await home.click(save);
+  assert.ok(home.pane().includes(`A suite near you${saved}`), home.pane());
+  assert.deepEqual(
+    home.calls.filter(({ method }) => method === "POST").map(({ body }) => body),
+    [
+      { enrollment_id: draft(1, "").enrollment_id, subject: "Example subject 1", body: saved },
+      { enrollment_id: draft(1, "").enrollment_id, subject: "A suite near you", body: saved },
+    ],
   );
   await home.unmount();
 });
