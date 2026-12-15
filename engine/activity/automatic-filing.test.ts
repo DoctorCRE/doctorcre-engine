@@ -1725,7 +1725,7 @@ for (const conflict of [false, true])
 		);
 	});
 
-test("represented people, practice senders and a site alone select one active deal", async () => {
+test("represented people, practice senders and a site alone select one active deal", async (t) => {
 	const deal = randomUUID();
 	const person = randomUUID(),
 		practice = randomUUID(),
@@ -1775,6 +1775,52 @@ test("represented people, practice senders and a site alone select one active de
 		const [status, result] = await send(subject);
 		assert.equal(status, 201);
 		assert.deepEqual(result.about, []);
+	}
+	for (const alias of ["Meadowlark Property Center", "Meadowlark Center."]) {
+		await t.test(
+			`capture ignores ${alias} in an unsigned signature`,
+			async () => {
+				const message = mail(randomUUID(), randomUUID());
+				message.email.subject = "Update";
+				message.email.body = `See you then.\n\nAlex Example\n${alias}\nexample@broker.test`;
+				const result = await store(message);
+				assert.deepEqual(result.about, [{ party_id: contact }]);
+				assert.deepEqual(result.link, {
+					outcome: "review",
+					reason: "no_match",
+				});
+			},
+		);
+	}
+});
+
+test("capture leaves competing streets and distinct directions unfiled", async (t) => {
+	const site = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into property(id,address) values ('${site}','742 Fable Road North');
+		insert into deal_property(deal_id,property_id) values ('${clientDeal}','${site}'); commit`);
+	for (const [subject, body] of [
+		[
+			"Example Client Deal",
+			"New site:\n\n19 Fable Ave\ncoordinator@calendar.example.test",
+		],
+		[
+			"Example Client Deal",
+			"19 Fable Ave\nPlease confirm\ncoordinator@calendar.example.test",
+		],
+		["Floor plan 742 Fable Road N.W.", "Please confirm"],
+	] as const) {
+		await t.test(`${subject} / ${body.replaceAll("\n", " ")}`, async () => {
+			const message = mail(randomUUID(), randomUUID());
+			message.email.subject = subject;
+			message.email.body = body;
+			const result = await store(message);
+			assert.deepEqual(result.about, [{ party_id: contact }]);
+			assert.deepEqual(result.link, {
+				outcome: "review",
+				reason: "several_deals",
+			});
+		});
 	}
 });
 

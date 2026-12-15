@@ -552,6 +552,13 @@ test("a street direction after the suffix distinguishes sites and accepts abbrev
 			rank(text).map((c) => [c.id, c.passage]),
 			[[annex.deal_id, text]],
 		);
+		if (short.length === 2) {
+			const dotted = `Floor plan 742 Fable Rd. ${short[0]}.${short[1]}.`;
+			assert.deepEqual(
+				rank(dotted).map((c) => [c.id, c.passage]),
+				[[annex.deal_id, dotted]],
+			);
+		}
 		const other = short === "SE" ? "NW" : "SE";
 		assert.deepEqual(
 			rank(`Floor plan 742 Fable Road ${other}`).map((c) => [c.kind, c.name]),
@@ -561,7 +568,14 @@ test("a street direction after the suffix distinguishes sites and accepts abbrev
 });
 
 test("a signature without a sign-off cannot supply a building or practice", () => {
-	for (const alias of ["Meadowlark Medical Plaza", "Thornapple Smiles LLC"]) {
+	for (const alias of [
+		"Meadowlark Medical Plaza",
+		"Thornapple Smiles LLC",
+		"Meadowlark Property Center",
+		"Meadowlark Center.",
+		"Meadowlark Leasing",
+		"Meadowlark Property Center\n17 Novel Ave",
+	]) {
 		assert.deepEqual(
 			rankFilingChoices({
 				...franchise,
@@ -570,6 +584,7 @@ test("a signature without a sign-off cannot supply a building or practice", () =
 				text: `See you then.\n\nAlex Example\n${alias}\nexample@broker.test`,
 			}),
 			[],
+			alias,
 		);
 	}
 });
@@ -590,6 +605,7 @@ test("a paragraph above a contact block still supplies deal evidence", () => {
 test("a wrapped transaction street still conflicts with the subject near contact details", () => {
 	for (const cue of [
 		"New site:\n",
+		"New site:\n\n",
 		"Floor plan for\n",
 		"Tour:\n",
 		"New site:\nLocation: ",
@@ -604,6 +620,27 @@ test("a wrapped transaction street still conflicts with the subject near contact
 		assert.equal(
 			choices.find((c) => c.kind === "new_engagement")?.name,
 			"17 Novel Ave",
+		);
+	}
+});
+
+test("a contact line leaves the preceding message and its competing street intact", () => {
+	for (const body of [
+		"19 Fable Ave\nPlease confirm",
+		"Please confirm the lease at 19 Fable Ave.",
+		"Please confirm.\n\nTour 19 Fable Ave",
+		"Please confirm.\n\nNew site:\n19 Fable Ave",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [annex],
+			subject: "Silverwing Annex",
+			text: `${body}\ncoordinator@calendar.example.test`,
+		});
+		assert.deepEqual(
+			choices.map((c) => c.name),
+			["19 Fable Ave", annex.name],
+			body,
 		);
 	}
 });
