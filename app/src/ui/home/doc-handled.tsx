@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   DocHandled as HandledFeed,
   HandledMail,
@@ -21,7 +21,7 @@ const reasons: Record<HandledMail["reason"], string> = {
 const unavailable = "Doc's handled updates are unavailable right now.";
 
 type Period = "today" | "yesterday";
-type UndoAttempt = { state: "saving" | "uncertain"; request: UndoHandledMail } | { state: "changed" | "refused" };
+type UndoAttempt = { state: "uncertain"; request: UndoHandledMail } | { state: "saving" | "changed" | "refused" };
 
 async function request(url: string, init: RequestInit): Promise<Response> {
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
@@ -41,6 +41,31 @@ async function readHandled(signal: AbortSignal, day?: string): Promise<HandledFe
   return result;
 }
 
+async function saveUndo(input: UndoHandledMail) {
+  try {
+    const response = await request(`${path}/undo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (response.status === 404) return "unavailable";
+    if (response.status === 409 && (await response.json())?.error === "version_conflict") return "changed";
+    if (response.status >= 500 || response.status === 408) return "uncertain";
+    if (!response.ok) return "refused";
+
+    const receipt: HandledMailReceipt = await response.json();
+    if (
+      receipt?.state === "undone" &&
+      receipt.effect?.kind === input.effect.kind &&
+      receipt.effect.change_id === input.effect.change_id
+    )
+      return "undone";
+  } catch {
+    return "uncertain";
+  }
+  return "uncertain";
+}
+
 function previousDay(day: string) {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() - 1);
@@ -57,7 +82,7 @@ function Unavailable({ reload }: { reload: () => void }) {
     <div className="home-handled-unavailable">
       <span role="status">{unavailable}</span>
       <button type="button" className="v2-btn v2-btn--quiet" onClick={reload}>
-        Retry
+        Try again
       </button>
     </div>
   );
@@ -113,21 +138,59 @@ function HandledRow({
   );
 }
 
+function HandledList({
+  feed,
+  period,
+  readOnly,
+  attempts,
+  undo,
+}: {
+  feed: UseQueryResult<HandledFeed>;
+  period: Period;
+  readOnly: boolean;
+  attempts: ReadonlyMap<string, UndoAttempt>;
+  undo: (effect: HandledMail["effect"], control: HTMLButtonElement) => Promise<void>;
+}) {
+  if (feed.isPending) return <p role="status">Loading handled updates…</p>;
+  if (!feed.data?.items.length) return feed.isSuccess ? <p role="status">No handled updates {period}.</p> : null;
+  return (
+    <>
+      {readOnly && feed.data.count > 0 && <p>Read-only session</p>}
+      <ul aria-label="Handled updates">
+        {feed.data.items.map((item) => (
+          <HandledRow
+            key={item.effect.change_id}
+            item={item}
+            attempt={attempts.get(item.effect.change_id)}
+            readOnly={readOnly || feed.isError}
+            undo={(control) => void undo(item.effect, control)}
+          />
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function DocHandled({
   day,
   show,
+  phone,
   readOnly,
   refreshHome,
 }: {
   day: string;
   show: boolean;
+  phone: boolean;
   readOnly: boolean;
   refreshHome: () => Promise<unknown>;
 }) {
   const cache = useQueryClient();
   const [period, setPeriod] = useState<Period | null>(null);
   const [attempts, setAttempts] = useState<ReadonlyMap<string, UndoAttempt>>(() => new Map());
+  const [filingUnavailable, setFilingUnavailable] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const panel = useId();
   const today = useQuery({ queryKey: [...queryKey, "today", day], queryFn: ({ signal }) => readHandled(signal) });
   const emptyToday = today.isSuccess && today.data.items.length === 0;
@@ -140,9 +203,15 @@ export function DocHandled({
   const defaultPeriod = emptyToday ? "yesterday" : "today";
   const overview = emptyToday ? yesterday : today;
   const active = period === "yesterday" ? yesterday : today;
+  const expanded = period !== null;
+
+  useLayoutEffect(() => {
+    if (phone && show && expanded) dialog.current?.showModal();
+  }, [phone, show, expanded]);
 
   function close() {
     setPeriod(null);
+    setFilingUnavailable(false);
     trigger.current?.focus();
   }
 
@@ -160,36 +229,30 @@ export function DocHandled({
     const prior = attempts.get(id);
     if (readOnly || prior?.state === "saving" || prior?.state === "changed") return;
     const input = prior?.state === "uncertain" ? prior.request : { idempotency_key: crypto.randomUUID(), effect };
-    remember(id, { state: "saving", request: input });
-    try {
-      const response = await request(`${path}/undo`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      if (!response.ok) {
-        if (response.status === 409 && (await response.json())?.error === "version_conflict") {
-          if (document.activeElement === control) trigger.current?.focus();
-          remember(id, { state: "changed" });
-          void cache.invalidateQueries({ queryKey });
-        } else {
-          remember(
-            id,
-            response.status >= 500 || response.status === 408
-              ? { state: "uncertain", request: input }
-              : { state: "refused" },
-          );
-        }
-        return;
-      }
-      const receipt: HandledMailReceipt = await response.json();
-      if (receipt?.state !== "undone" || receipt.effect?.kind !== effect.kind || receipt.effect.change_id !== id)
-        throw Error("Could not confirm Undo.");
-    } catch {
-      remember(id, { state: "uncertain", request: input });
+    remember(id, { state: "saving" });
+    const state = await saveUndo(input);
+    if (state === "uncertain" || state === "refused") {
+      remember(id, state === "uncertain" ? { state, request: input } : { state });
       return;
     }
-    if (document.activeElement === control) trigger.current?.focus();
+    if (document.activeElement === control) (closeButton.current ?? trigger.current)?.focus();
+    if (state === "changed") {
+      remember(id, { state });
+      void cache.invalidateQueries({ queryKey });
+      return;
+    }
+    if (state === "unavailable") {
+      cache.setQueriesData<HandledFeed>({ queryKey }, (feed) => {
+        const missing = feed?.items.find((item) => item.effect.change_id === id);
+        if (!feed || !missing) return undefined;
+        return {
+          ...feed,
+          count: feed.count - Number(missing.state === "applied"),
+          items: feed.items.filter((item) => item !== missing),
+        };
+      });
+      setFilingUnavailable(true);
+    }
     await Promise.all([cache.invalidateQueries({ queryKey }), refreshHome()]);
     remember(id);
   }
@@ -202,12 +265,32 @@ export function DocHandled({
       </div>
     );
   if (!period && !overview.data?.items.length) return null;
+  const contents = period && (
+    <>
+      <fieldset className="v2-segmented" aria-label="Handled updates day">
+        {(["today", "yesterday"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            className="v2-segment"
+            aria-pressed={period === option}
+            onClick={() => setPeriod(option)}
+          >
+            {option === "today" ? "Today" : "Yesterday"}
+          </button>
+        ))}
+      </fieldset>
+      {filingUnavailable && <p role="alert">This filing is no longer available.</p>}
+      {active.isError && <Unavailable reload={() => void active.refetch()} />}
+      <HandledList feed={active} period={period} readOnly={readOnly} attempts={attempts} undo={undo} />
+    </>
+  );
   return (
     <fieldset
       className="home-handled"
       aria-label="Doc’s handled updates"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && period) {
+        if (event.key === "Escape" && expanded && !phone) {
           event.preventDefault();
           event.stopPropagation();
           close();
@@ -218,52 +301,41 @@ export function DocHandled({
         type="button"
         className="v2-btn v2-btn--quiet home-handled-trigger"
         ref={trigger}
-        aria-expanded={period !== null}
+        aria-expanded={expanded}
         aria-controls={panel}
+        aria-haspopup={phone ? "dialog" : undefined}
         onClick={() => (period ? close() : setPeriod(defaultPeriod))}
       >
         {summary(overview.isError ? undefined : overview.data, defaultPeriod)}
         <DisclosureChevron />
       </button>
-      <div id={panel} hidden={!period} className="home-handled-panel">
-        {period && (
-          <>
-            <fieldset className="v2-segmented" aria-label="Handled updates day">
-              {(["today", "yesterday"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className="v2-segment"
-                  aria-pressed={period === option}
-                  onClick={() => setPeriod(option)}
-                >
-                  {option === "today" ? "Today" : "Yesterday"}
-                </button>
-              ))}
-            </fieldset>
-            {active.isError && <Unavailable reload={() => void active.refetch()} />}
-            {active.isPending && <p role="status">Loading handled updates…</p>}
-            {active.data?.items.length ? (
-              <>
-                {readOnly && active.data.count > 0 && <p>Read-only session</p>}
-                <ul aria-label="Handled updates">
-                  {active.data.items.map((item) => (
-                    <HandledRow
-                      key={item.effect.change_id}
-                      item={item}
-                      attempt={attempts.get(item.effect.change_id)}
-                      readOnly={readOnly || active.isError}
-                      undo={(control) => void undo(item.effect, control)}
-                    />
-                  ))}
-                </ul>
-              </>
-            ) : active.isSuccess ? (
-              <p role="status">No handled updates {period}.</p>
-            ) : null}
-          </>
-        )}
-      </div>
+      {phone ? (
+        <dialog
+          id={panel}
+          ref={dialog}
+          className="v2-sheet home-handled-sheet"
+          aria-label="Doc’s handled updates"
+          closedby="any"
+          onClose={close}
+        >
+          <header className="v2-pane-band">
+            <strong>Doc’s handled updates</strong>
+            <button
+              type="button"
+              className="v2-btn v2-btn--quiet"
+              ref={closeButton}
+              onClick={() => dialog.current?.close()}
+            >
+              Close
+            </button>
+          </header>
+          <div className="v2-pane-body home-handled-panel">{contents}</div>
+        </dialog>
+      ) : (
+        <div id={panel} hidden={!expanded} className="home-handled-panel">
+          {contents}
+        </div>
+      )}
     </fieldset>
   );
 }

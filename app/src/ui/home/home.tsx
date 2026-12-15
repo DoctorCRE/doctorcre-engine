@@ -2645,6 +2645,7 @@ function Inbox({
             <DocHandled
               day={meetingDay}
               show={settled}
+              phone={phone}
               readOnly={readOnly}
               refreshHome={() =>
                 Promise.all([

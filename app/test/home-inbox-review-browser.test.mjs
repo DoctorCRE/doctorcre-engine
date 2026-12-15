@@ -82,6 +82,7 @@ test('Home handled filings load independently and Undo refreshes the selected wo
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText(first.subject, { exact: true })).toHaveCount(0);
   await trigger.click();
+  await expect(page.getByRole('dialog', { name: 'Doc’s handled updates' })).toHaveCount(0);
   const row = page.getByRole('listitem').filter({ hasText: first.subject });
   await expect(row.getByRole('link', { name: first.destination.name })).toHaveAttribute('href', `/deals?deal=${id(99)}`);
   await expect(row.getByText('Same thread', { exact: false })).toBeVisible();
@@ -141,11 +142,98 @@ test('Home handled Undo retries the same intent and reports a changed filing', a
   assert.notEqual(writes[2].idempotency_key, writes[0].idempotency_key);
 });
 
+test('Home handled Undo refreshes the feed and count when a filing is no longer available', async t => {
+  const first = filing(70);
+  const items = [first, filing(71, { subject: 'Lease comments' })];
+  const { page, open, reads, state } = await handledHome(t, { items });
+  let writes = 0;
+  await page.route(`**${handledPath}/undo`, route => {
+    if (++writes === 1) return route.fulfill({ status: 503, json: { error: 'database_unavailable' } });
+    items.shift();
+    return route.fulfill({ status: 404, json: { error: 'not_found' } });
+  });
+
+  await open();
+  await page.getByRole('button', { name: 'Doc handled 2 updates today' }).click();
+  const row = page.getByRole('listitem').filter({ hasText: first.subject });
+  const dashboardBefore = state.dashboardReads;
+  const refresh = Promise.withResolvers();
+  t.after(() => refresh.resolve());
+  await page.route(url => url.pathname === handledPath, async route => {
+    await refresh.promise;
+    await route.fallback();
+  });
+  await row.getByRole('button', { name: 'Undo', exact: true }).click();
+  await row.getByRole('button', { name: 'Retry Undo' }).click();
+  await expect(page.getByRole('alert')).toHaveText('This filing is no longer available.');
+  await expect(page.getByRole('button', { name: 'Doc handled 1 update today' })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(1);
+  items[0].subject = 'Revised lease comments';
+  refresh.resolve();
+  await expect(page.getByText(items[0].subject, { exact: true })).toBeVisible();
+  assert.equal(reads.length, 2);
+  await expect.poll(() => state.dashboardReads).toBeGreaterThan(dashboardBefore);
+  assert.equal(writes, 2);
+});
+
 test('Home handled filings show unavailable instead of a false zero', async t => {
-  const { page, open } = await handledHome(t, { unavailable: true });
+  const { page, open, reads } = await handledHome(t, { unavailable: true });
   await open();
   await expect(page.getByText("Doc's handled updates are unavailable right now.")).toBeVisible();
   await expect(page.getByRole('button', { name: /Doc handled \d+ updates?/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect.poll(() => reads.length).toBe(2);
+});
+
+test('Home handled filings open a phone sheet and leave the first move in place', async t => {
+  const items = [filing(70), filing(71, { subject: 'Lease comments' }), filing(72, { subject: 'Site plan' })];
+  const { page, open } = await handledHome(t, { width: 390, items });
+  await open();
+  const trigger = page.getByRole('button', { name: 'Doc handled 3 updates today' });
+  const move = page.locator('.home-move-row').first();
+  await expect(move).toBeInViewport({ ratio: 1 });
+  const before = await move.boundingBox();
+  await trigger.press('Enter');
+
+  const sheet = page.getByRole('dialog', { name: 'Doc’s handled updates' });
+  const close = sheet.getByRole('button', { name: 'Close', exact: true });
+  await expect(sheet).toBeVisible();
+  await expect(close).toBeFocused();
+  assert.equal((await move.boundingBox()).y, before.y);
+  await expect(move).toBeInViewport({ ratio: 1 });
+
+  const dismissals = [
+    () => page.keyboard.press('Escape'),
+    () => close.click(),
+    () => page.mouse.click(4, 4),
+  ];
+  for (const dismiss of dismissals) {
+    await dismiss();
+    await expect(sheet).toBeHidden();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+    if (dismiss !== dismissals.at(-1)) await trigger.press('Space');
+  }
+});
+
+test('Home handled filing links and controls meet the phone touch target', async t => {
+  const item = filing(70);
+  const width = 390;
+  const { page, open } = await handledHome(t, { width, items: [item] });
+  await open();
+  await page.getByRole('button', { name: 'Doc handled 1 update today' }).click();
+  const controls = [
+    page.getByRole('link', { name: item.destination.name, exact: true }),
+    page.getByRole('link', { name: 'Open email' }),
+    page.getByRole('button', { name: 'Undo', exact: true }),
+    page.getByRole('button', { name: 'Today', exact: true }),
+    page.getByRole('button', { name: 'Yesterday', exact: true }),
+    page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }),
+  ];
+  for (const control of controls) {
+    assert.ok((await control.boundingBox())?.height >= controlFloor(width), `${await control.textContent()} touch target`);
+  }
 });
 
 test('Home handled filings switch from an empty Central day on a phone and return keyboard focus', async t => {
