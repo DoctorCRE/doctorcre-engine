@@ -902,6 +902,7 @@ const opportunityOutcomesSchema: z.ZodType<OpportunityOutcomes> = z.object({
           timing: opportunityTimingBand.nullable(),
         }),
       ),
+      recorded_sources: z.array(z.object({ label: z.string(), detail: z.string().nullable() })).default([]),
     }),
   ),
   trial: z.object({

@@ -6,7 +6,10 @@ import {
 	opportunityDatabase,
 	seedOpportunityOutcomes,
 } from "./fixture.ts";
-import { readOpportunityOutcomes } from "./outcomes.ts";
+import { opportunityLessonCase, readOpportunityOutcomes } from "./outcomes.ts";
+
+const from = "2026-01-01";
+const through = "2026-12-15";
 
 test("reconciles signed agreements, dated receipts, conflicting origins and delivered trial denominators", async (t) => {
 	const db = await opportunityDatabase(t);
@@ -61,6 +64,103 @@ test("reconciles signed agreements, dated receipts, conflicting origins and deli
 		});
 		const later = await readOpportunityOutcomes(tx, "2027-01-01", "2027-01-31");
 		assert.equal(later.received_cents, 660_000);
+	});
+});
+
+test("reports recorded sources on deals and lead events while lessons require a dated origin", async (t) => {
+	const db = await opportunityDatabase(t);
+	await seedOpportunityOutcomes(db);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		update party set how_found_detail = 'Example introduction' where id = '${f.pine}';
+		update party set how_found_detail = 'Example call' where id = '${f.coastal}';
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const { items } = await readOpportunityOutcomes(tx, from, through);
+		const won = items.find(
+			({ id, kind }) => id === f.pineDeal && kind === "won",
+		);
+		assert.deepEqual(won?.recorded_sources, [
+			{ label: "Referral", detail: "Example introduction" },
+		]);
+		assert.deepEqual(won?.origins, []);
+		assert.equal(
+			await opportunityLessonCase(tx, f.pineDeal, from, through),
+			null,
+		);
+
+		const qualified = items.find(
+			({ href, kind }) =>
+				href === `/leads/${f.coastal}` && kind === "qualified",
+		);
+		assert.deepEqual(qualified?.recorded_sources, [
+			{ label: "Referral", detail: "Example call" },
+		]);
+		assert.deepEqual(qualified?.origins, []);
+
+		const withOrigin = items.find(
+			({ id, kind }) => id === f.soundDeal && kind === "won",
+		);
+		assert.deepEqual(withOrigin?.recorded_sources, [
+			{ label: "Referral", detail: null },
+		]);
+		assert.deepEqual(
+			withOrigin?.origins.map(({ label, on }) => ({ label, on })),
+			[{ label: "Introduction", on: "2026-05-20" }],
+		);
+		const lesson = await opportunityLessonCase(tx, f.soundDeal, from, through);
+		assert.ok(lesson);
+		assert.deepEqual(lesson.origin, withOrigin?.origins[0]);
+	});
+});
+
+test("ignores an imported deal party whose source was not recorded", async (t) => {
+	const db = await opportunityDatabase(t);
+	await seedOpportunityOutcomes(db);
+	await db.db.query(`
+		set engine.job = 'old_system';
+		insert into how_found (slug, label) values ('not_recorded', 'Not recorded') on conflict do nothing;
+		insert into outside_id (source, value, party_id) values ('old_system', 'example-import', '${f.pine}');
+		update party set how_found = 'not_recorded' where id = '${f.pine}';
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const { items } = await readOpportunityOutcomes(tx, from, through);
+		assert.deepEqual(
+			items.find(({ id, kind }) => id === f.pineDeal && kind === "won")
+				?.recorded_sources,
+			[],
+		);
+	});
+});
+
+test("sorts distinct recorded sources from a deal's lead and client parties", async (t) => {
+	const db = await opportunityDatabase(t);
+	await seedOpportunityOutcomes(db);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into how_found (slug, label) values ('inbound', 'Inbound') on conflict do nothing;
+		insert into role (slug, label) values ('client_contact', 'Client contact') on conflict do nothing;
+		update party set how_found_detail = 'Example B' where id in ('${f.pine}', '${f.coastal}');
+		update party set how_found_detail = 'Example A' where id = '${f.bayou}';
+		update party set how_found = 'inbound' where id = '${f.emerald}';
+		update party set how_found = 'referral', how_found_detail = 'Example vendor' where id = '${f.bank}';
+		insert into deal_party (deal_id, party_id, role) values
+			('${f.pineDeal}', '${f.coastal}', 'lead'),
+			('${f.pineDeal}', '${f.bayou}', 'lead'),
+			('${f.pineDeal}', '${f.emerald}', 'client_contact'),
+			('${f.pineDeal}', '${f.bank}', 'vendor');
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const { items } = await readOpportunityOutcomes(tx, from, through);
+		assert.deepEqual(
+			items.find(({ id, kind }) => id === f.pineDeal && kind === "won")
+				?.recorded_sources,
+			[
+				{ label: "Inbound", detail: null },
+				{ label: "Referral", detail: "Example A" },
+				{ label: "Referral", detail: "Example B" },
+			],
+		);
 	});
 });
 

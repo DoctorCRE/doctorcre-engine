@@ -13,6 +13,12 @@ const labels = {
 } as const;
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 
+function recordedSourceLabel(item: OpportunityOutcome, prefix = "") {
+  if (item.origins.length || !item.recorded_sources.length) return undefined;
+  const sources = item.recorded_sources.map(({ label, detail }) => (detail ? `${label} (${detail})` : label));
+  return `${prefix}Recorded source: ${sources.join(", ")}`;
+}
+
 function Lesson({
   client,
   item,
@@ -120,7 +126,7 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
             return (
               <li key={`${item.kind}:${item.id}`}>
                 <a href={item.href}>{item.name}</a> · {labels[item.kind]} · {item.on} ·{" "}
-                {origin?.introducer ?? origin?.label ?? "Unknown"}
+                {origin?.introducer ?? origin?.label ?? recordedSourceLabel(item) ?? "Unknown"}
                 {origin && (
                   <>
                     {" "}
@@ -152,7 +158,9 @@ function Results({ client, from, through }: { client: OpportunityClient; from: s
             {gaps.map((item) => (
               <li key={`${item.kind}:${item.id}`}>
                 <a href={item.href}>{item.name}</a> · {labels[item.kind]} ·{" "}
-                {item.origins.length ? "Competing origins" : "Origin unknown"}
+                {item.origins.length
+                  ? "Competing origins"
+                  : (recordedSourceLabel(item, "No dated origin · ") ?? "Origin unknown")}
                 {item.origins.length > 0 && (
                   <ul>
                     {item.origins.map((origin) => (

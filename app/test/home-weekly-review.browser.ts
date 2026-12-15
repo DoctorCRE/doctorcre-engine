@@ -94,6 +94,7 @@ const outcome = (number: number, name: string, origins: OpportunityOutcomes["ite
   kind: "won" as const,
   cents: 0,
   origins,
+  recorded_sources: [],
 });
 const outcomes: OpportunityOutcomes = {
   from: "2026-01-01",
