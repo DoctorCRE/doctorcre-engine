@@ -95,35 +95,63 @@ else require("node:readline").createInterface({input: process.stdin}).on("line",
 
 for (const mode of ["resume", "fork"] as const) {
 	const ids = { threadId: "private-thread", turnId: "private-turn" };
-	const last = {
+	const inputs = {
 		inputTokens: 100,
 		cachedInputTokens: 70,
 		cacheWriteInputTokens: 0,
-		outputTokens: 20,
 	};
-	const update = {
+	const update = (outputTokens: number) => ({
 		method: "thread/tokenUsage/updated",
 		params: {
 			...ids,
-			tokenUsage: { total: { ...last, outputTokens: 80 }, last },
+			tokenUsage: {
+				total: { ...inputs, outputTokens: 80 },
+				last: { ...inputs, outputTokens },
+			},
+		},
+	});
+	const limited = {
+		method: "turn/completed",
+		params: {
+			...ids,
+			turn: {
+				id: ids.turnId,
+				status: "failed",
+				error: { message: "You've hit your usage limit." },
+			},
 		},
 	};
 
 	test(`Codex ${mode} leaves usage unknown when a plan limit replays stored tokens before a response`, async (t) => {
 		const log = t.mock.method(console, "warn", () => {});
-		const turn = {
-			id: ids.turnId,
-			status: "failed",
-			error: { message: "You've hit your usage limit." },
-		};
-		const finish = { method: "turn/completed", params: { ...ids, turn } };
-		const result = await replay("codex", [update, finish], {}, mode);
+		const result = await replay("codex", [update(20), limited], {}, mode);
 		assert.equal(result.kind, "plan_limited");
 		const [row] = log.mock.calls;
 		assert.ok(row);
 		assert.partialDeepStrictEqual(JSON.parse(row.arguments[0]), {
 			outcome: "plan_limited",
 			...missing,
+		});
+	});
+
+	test(`Codex ${mode} keeps Doc tool usage when the follow-up hits a plan limit before any text`, async (t) => {
+		const log = t.mock.method(console, "warn", () => {});
+		const item = {
+			type: "mcpToolCall",
+			server: "doc",
+			tool: "find",
+			status: "completed",
+		};
+		const tool = { method: "item/completed", params: { ...ids, item } };
+		const events = [tool, update(7), limited];
+		const result = await replay("codex", events, {}, mode);
+		assert.equal(result.kind, "plan_limited");
+		const [row] = log.mock.calls;
+		assert.ok(row);
+		assert.partialDeepStrictEqual(JSON.parse(row.arguments[0]), {
+			outcome: "plan_limited",
+			...counts,
+			output_tokens: 7,
 		});
 	});
 
@@ -135,7 +163,8 @@ for (const mode of ["resume", "fork"] as const) {
 		};
 		const turn = { id: ids.turnId, status: "completed" };
 		const finish = { method: "turn/completed", params: { ...ids, turn } };
-		const result = await replay("codex", [update, message, finish], {}, mode);
+		const events = [update(20), message, finish];
+		const result = await replay("codex", events, {}, mode);
 		assert.equal(result.kind, "answered");
 		const [row] = log.mock.calls;
 		assert.ok(row);
