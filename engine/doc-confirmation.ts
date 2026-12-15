@@ -4,6 +4,12 @@ import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import type { Json, JsonObject } from "./database.d.ts";
 import {
+	debriefEdits,
+	debriefProposal,
+	projectDebriefConfirmation,
+	saveDebrief,
+} from "./doc-debrief.ts";
+import {
 	knowledgeDraftAction,
 	knowledgeDraftEdits,
 	knowledgeDraftProposal,
@@ -156,6 +162,7 @@ const editsSchema = z.union([
 	acceptedReply,
 	docRecordEdits,
 	docSavePlanEdits,
+	debriefEdits,
 	skillEdits,
 ]);
 const confirmation = {
@@ -238,13 +245,14 @@ export async function confirmDocSave(
 			} = await sql<{
 				answer: Json;
 				context: Json;
+				question: string;
 				conversation_id: string;
 				owner_user_id: string;
 				confirmation_key: string | null;
 				share_sources: unknown;
 				state: string;
 			}>`
-				select answer, context, conversation_id, owner_user_id, confirmation_key, share_sources, state from doc_turn
+				select answer, context, question, conversation_id, owner_user_id, confirmation_key, share_sources, state from doc_turn
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER} for update
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
@@ -344,6 +352,27 @@ export async function confirmDocSave(
 				);
 				await completeDocArtifact(tx, turn_id);
 				return confirm(result);
+			}
+			const debrief =
+				turn.state === "answered" &&
+				isArguments(turn.answer) &&
+				debriefProposal.safeParse(turn.answer.proposal).data;
+			if (debrief) {
+				const accepted = readDocEdits(debriefEdits, edits);
+				const result = await saveDebrief(
+					tx,
+					{
+						id: turn_id,
+						owner: turn.owner_user_id,
+						key: idempotency_key,
+						question: turn.question,
+						context: turn.context,
+					},
+					debrief,
+					accepted,
+				);
+				await markConfirmed();
+				return result;
 			}
 			const plan = docSavePlanAnswer.safeParse(turn.answer).data?.proposal;
 			if (plan) {
@@ -447,6 +476,8 @@ export async function confirmDocSave(
 		{ partnerReceipt: true },
 		async (tx, { turn_id }, response) => {
 			const { result } = response;
+			if (isArguments(result) && result.kind === "debrief")
+				return projectDebriefConfirmation(tx, turn_id, response);
 			if (
 				!isArguments(result) ||
 				result.kind !== "reply_draft" ||

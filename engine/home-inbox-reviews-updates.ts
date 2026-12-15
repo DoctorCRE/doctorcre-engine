@@ -490,6 +490,21 @@ export async function requireAskTarget(tx: Transaction<DB>, target: AskTarget) {
 	if (!record) throw new SaveRefusal(new Refusal(404, "not_found"));
 }
 
+export async function eligibleAskRecipient(
+	tx: Transaction<DB>,
+	recipient: string,
+) {
+	const {
+		rows: [row],
+	} = await sql<{ eligible: boolean }>`
+		select knowledge_partner() is not null and exists (
+			select from app_user where id = ${recipient} and is_account_partner
+				and id <> ${ACTING_USER}
+		) as eligible
+	`.execute(tx);
+	return row?.eligible === true;
+}
+
 export async function savePartnerAsk(
 	tx: Transaction<DB>,
 	target: AskTarget,

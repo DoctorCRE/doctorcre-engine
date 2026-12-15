@@ -122,10 +122,15 @@ function parsePlan(
 type Db = Transaction<DB>;
 
 const findDeal = (db: Db, id: string) =>
-	db.selectFrom("deal").select("id").where("id", "=", id).executeTakeFirst();
+	db.selectFrom("deal").select("id").where("id", "=", id);
 
 const planOnDeal = (db: Db, deal: string, tour: string) =>
 	db.selectFrom("tour_plan").where("deal_id", "=", deal).where("id", "=", tour);
+
+export async function lockTourDeal(db: Db, id: string) {
+	const deal = await findDeal(db, id).forUpdate().executeTakeFirst();
+	if (!deal) throw new SaveRefusal(new Refusal(404, "not_found"));
+}
 
 async function lockPlan(db: Db, { deal_id, tour_id }: TourRevision) {
 	const plan = await planOnDeal(db, deal_id, tour_id)
@@ -154,7 +159,8 @@ function requireOpenRevision(
 }
 
 async function listPlans(db: Db, deal: string): Promise<DealTours | Refusal> {
-	if (!(await findDeal(db, deal))) return new Refusal(404, "not_found");
+	if (!(await findDeal(db, deal).executeTakeFirst()))
+		return new Refusal(404, "not_found");
 	const plans = db.selectFrom("tour_plan").where("deal_id", "=", deal);
 	const tours = await plans
 		.select(["id", "planned_on", "planned_start_time"])
@@ -185,7 +191,7 @@ async function listPlans(db: Db, deal: string): Promise<DealTours | Refusal> {
 	return { tours, past_tours };
 }
 
-const planSnapshot = (db: Db, deal: string, tour: string) =>
+export const planSnapshot = (db: Db, deal: string, tour: string) =>
 	planOnDeal(db, deal, tour)
 		.select(["id", "revision", "planned_on", "planned_start_time", "notes"])
 		.select((eb) =>
@@ -249,6 +255,7 @@ export async function savePlan(
 	request: PlanSave,
 ): Promise<TourPlanSnapshot> {
 	const { deal_id, planned_on, planned_start_time, notes, stops } = request;
+	await lockTourDeal(db, deal_id);
 	const fields = {
 		planned_on,
 		planned_start_time: planned_start_time ?? null,
@@ -265,8 +272,6 @@ export async function savePlan(
 			.execute();
 		await db.deleteFrom("tour_stop").where("tour_plan_id", "=", id).execute();
 	} else {
-		if (!(await findDeal(db, deal_id)))
-			throw new SaveRefusal(new Refusal(404, "not_found"));
 		({ id } = await db
 			.insertInto("tour_plan")
 			.values({ deal_id, ...fields, changed_at })
@@ -322,6 +327,7 @@ async function completePlan(
 		visited_stops,
 		party_ids = [],
 	} = request;
+	await lockTourDeal(db, deal_id);
 	const plan = await lockPlan(db, request);
 	if (plan.completed_activity_id)
 		return { id: plan.id, activity_id: plan.completed_activity_id };
@@ -367,7 +373,7 @@ async function completePlan(
 	return { id: plan.id, activity_id };
 }
 
-async function cancelPlan(
+export async function cancelPlan(
 	db: Db,
 	request: TourRevision,
 ): Promise<TourCancellationReceipt> {

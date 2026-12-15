@@ -245,6 +245,17 @@ async function actionTargets(
 			if (!targets.size) targets.set(contextDeal(context), ["email_draft"]);
 			break;
 		}
+		case "debrief": {
+			const brokers = isArguments(proposal.lines) && proposal.lines.brokers;
+			if (deal)
+				targets.set(
+					deal,
+					Array.isArray(brokers) && brokers.length
+						? ["deal_save", "email_draft"]
+						: ["deal_save"],
+				);
+			break;
+		}
 		case "save_plan":
 			if (Array.isArray(proposal.lines)) {
 				for (const line of proposal.lines) {
