@@ -750,7 +750,17 @@ async function filingAlternatives(
 	selected: string,
 	scope: "deal" | "vendor",
 ) {
-	const questions = await homeFilingQuestions(tx, user, activity).execute();
+	const questions = await homeFilingQuestions(tx, user, activity)
+		.where(sql<boolean>`(p.id = ${selected}::uuid or not exists (
+			select from partner_ask ask where ask.proposal_id = p.id and ask.resolved_at is null
+		))`)
+		.where(sql<boolean>`not exists (
+			select from activity_about filed
+			where ${scope} = 'deal' and filed.activity_id = p.activity_id and filed.deal_id is not null
+				and filed.created_at <= p.created_at
+				and p.created_at > (select created_at from proposal where id = ${selected}::uuid)
+		)`)
+		.execute();
 	if (!questions.some((q) => q.id === selected)) return fail(404, "not_found");
 	return questions
 		.filter((q) => q.id !== selected && q.scope === scope)
