@@ -186,6 +186,7 @@ test("Settings sources select its browser checks and regressions", () => {
 		"app/src/ui/commission-split-model.ts",
 		"app/src/ui/commission-split-settings.tsx",
 		"app/src/ui/date-reminder-settings.tsx",
+		"app/src/ui/doc-preference-settings.tsx",
 		"app/src/ui/settings-save.ts",
 	]) {
 		const selected = selectTests({
@@ -197,7 +198,10 @@ test("Settings sources select its browser checks and regressions", () => {
 			"app-shell-navigation.browser.ts",
 			"commission-splits.browser.ts",
 			"date-reminder-settings.browser.ts",
+			"doc-chat-review-decisions.browser.ts",
 			"doc-settings.browser.ts",
+			"own-claude.browser.ts",
+			"partner-sign-in.browser.ts",
 			"settings-navigation.browser.ts",
 			"source-health.browser.ts",
 		])
@@ -212,6 +216,19 @@ test("Settings sources select its browser checks and regressions", () => {
 			"tests/regressions/spatial-surfaces.e2e.ts",
 		]);
 	}
+});
+
+test("Invoice tracker changes select live refresh and Today checks", () => {
+	const selected = selectTests({
+		event: "pull_request",
+		changes: [edit("app/js/invoice-tracker.js")],
+	});
+	assert.equal(selected.screen, "invoices");
+	for (const file of [
+		"test/live-page-refresh.browser.ts",
+		"test/today-every-page.browser.ts",
+	])
+		assert.ok(selected.browser.includes(file), file);
 });
 
 test("every top-level App entry has an explicit browser selection decision", () => {
@@ -419,3 +436,40 @@ test("pull requests and merge groups run jobs for changed paths", () => {
 		assert.equal(runEngine("push", changes), true);
 	}
 });
+
+for (const event of ["pull_request", "merge_group"]) {
+	test(`App Worker changes run both suites on ${event}`, () => {
+		for (const path of [
+			"app/src/worker.js",
+			"app/js/boot-mode.js",
+			"app/js/business-date.js",
+			"app/js/calendar-model.js",
+			"app/js/change-receipts.mjs",
+			"app/js/client.js",
+			"app/js/deal-review-model.js",
+			"app/js/local-deals-model.js",
+			"app/js/navigation.js",
+			"app/js/pipeline-model.js",
+			"app/js/read-budget.mjs",
+			"app/js/routes.js",
+			"app/js/today-moves.mjs",
+			"app/js/touch-layout.js",
+			"app/js/visual-system.js",
+			"app/src/engine-wire.ts",
+			"app/src/own-claude.ts",
+			"app/src/portal/documents.ts",
+			"app/src/portal/home.ts",
+			"app/src/portal/messages.ts",
+			"app/src/portal/properties.ts",
+			"app/src/portal/shell.ts",
+			"app/src/portal/tours.ts",
+			"app/src/portal/website.ts",
+			"app/src/share-host.js",
+			"app/src/ui/failure-report.ts",
+		]) {
+			const changes = [edit(path)];
+			assert.equal(runApp(event, changes), true, path);
+			assert.equal(runEngine(event, changes), true, path);
+		}
+	});
+}

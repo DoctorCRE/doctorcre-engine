@@ -66,7 +66,8 @@ const screens = {
 	invoices: {
 		source:
 			/^app\/(?:invoices\.html|css\/invoice-tracker\.css|js\/invoice-tracker\.js)$/,
-		browser: /^(?:invoices?[-.]|prove-invoice-)/,
+		browser:
+			/^(?:invoices?[-.]|prove-invoice-|(?:live-page-refresh|today-every-page)\.browser\.ts$)/,
 		regression:
 			/^(?:invoices-spatial|spatial-(?:density|overflow|surfaces))\.e2e\.ts$/,
 	},
@@ -74,7 +75,7 @@ const screens = {
 		source:
 			/^app\/(?:settings\.html|css\/(?:date-reminder-)?settings\.css|src\/ui\/(?:app-status|commission-split-(?:model|settings)|date-reminder-settings|doc-(?:preference|standing-job)-settings|phone-push(?:-model)?|settings-save|source-health)\.[jt]sx?)$/,
 		browser:
-			/^(?:settings-|commission-splits\.|date-reminder-settings\.|doc-settings\.|phone-push\.|prove-notification-device-delivery-unknown\.|source-health\.)/,
+			/^(?:settings-|commission-splits\.|date-reminder-settings\.|doc-settings\.|phone-push\.|prove-notification-device-delivery-unknown\.|source-health\.|(?:doc-chat-review-decisions|own-claude|partner-sign-in)\.browser\.ts$)/,
 		regression:
 			/^(?:qa-001-account-menu|settings-spatial|spatial-surfaces)\.e2e\.ts$/,
 	},
@@ -154,10 +155,42 @@ export function runApp(event, changes) {
 	);
 }
 
+// Engine's CARR-free parity and Own Claude tests import the App Worker.
+const engineAppDependencies = new Set([
+	"app/js/boot-mode.js",
+	"app/js/business-date.js",
+	"app/js/calendar-model.js",
+	"app/js/change-receipts.mjs",
+	"app/js/client.js",
+	"app/js/deal-review-model.js",
+	"app/js/local-deals-model.js",
+	"app/js/navigation.js",
+	"app/js/pipeline-model.js",
+	"app/js/read-budget.mjs",
+	"app/js/routes.js",
+	"app/js/today-moves.mjs",
+	"app/js/touch-layout.js",
+	"app/js/visual-system.js",
+	"app/src/engine-wire.ts",
+	"app/src/own-claude.ts",
+	"app/src/portal/documents.ts",
+	"app/src/portal/home.ts",
+	"app/src/portal/messages.ts",
+	"app/src/portal/properties.ts",
+	"app/src/portal/shell.ts",
+	"app/src/portal/tours.ts",
+	"app/src/portal/website.ts",
+	"app/src/share-host.js",
+	"app/src/ui/failure-report.ts",
+	"app/src/worker.js",
+]);
+
 export function runEngine(event, changes) {
 	if (!usesChangeSelection(event) || !changes) return true;
 	return changes.some(
-		({ path }) => !path.startsWith("app/") && !isDocumentation(path),
+		({ path }) =>
+			engineAppDependencies.has(path) ||
+			(!path.startsWith("app/") && !isDocumentation(path)),
 	);
 }
 
