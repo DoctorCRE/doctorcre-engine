@@ -1579,12 +1579,13 @@ test("dismissing any proposal kind persists a nonblank reason and refuses a blan
 		const {
 			rows: [saved],
 		} = await db.query(
-			"select status, dismiss_reason, filing_reason from proposal where id = $1",
+			"select status, dismiss_reason, filing_reason, (select count(*)::int from doc_preference_signal where signal='drop_proposal' and source_action_id='drop_proposal/'||proposal.id) as signals from proposal where id = $1",
 			[proposalId],
 		);
 		assert.deepEqual(saved, {
 			status: "dismissed",
 			dismiss_reason: reason,
+			signals: 1,
 			filing_reason: null,
 		});
 	}

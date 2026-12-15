@@ -509,7 +509,7 @@ test("the owner can read, edit and decline a pending reply at its current revisi
 	const decline = {
 		idempotency_key: randomUUID(),
 		version: 2,
-		reason: "Replied from Outlook",
+		reason: "  Ｄraft  Too SHORT! ",
 	};
 	const edited = { draft_id: d, version: 2, status: "pending" };
 	assert.deepEqual(await save(alex, `${path}/edit`, edit), [200, edited]);
@@ -552,6 +552,15 @@ test("the owner can read, edit and decline a pending reply at its current revisi
 		{ ...dismissed, replayed: true },
 	]);
 	assert.partialDeepStrictEqual((await get())[1], dismissed);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select signal from doc_preference_signal where source_action_id=$1",
+				[`drop_reply/${d}/3`],
+			)
+		).rows,
+		[{ signal: "drop_reply_too_short" }],
+	);
 	const [closed, refusal] = await post(
 		`${path}/edit`,
 		{ version: 3, subject: edit.subject, body: edit.body },
@@ -837,6 +846,7 @@ commit;`);
 			const [status, refusal] = await submit(draftId, {
 				...contract,
 				...fields,
+				rewrite_id: null,
 				version: 2,
 				idempotency_key: key,
 			});
@@ -852,6 +862,14 @@ commit;`);
 			]);
 			assert.deepEqual(await state(), before);
 			assert.equal((await release()).rowCount, 0);
+			const signals = async () =>
+				(
+					await db.query(
+						"select signal from doc_preference_signal where source_action_id like $1",
+						[`reply/${draftId}/%`],
+					)
+				).rows;
+			assert.deepEqual(await signals(), []);
 			assert.equal(
 				(
 					await db.query(
@@ -863,10 +881,13 @@ commit;`);
 			);
 			const [approved, result] = await submit(draftId, {
 				...contract,
+				rewrite_id: null,
+				body: "Thanks",
 				version: 2,
 			});
 			assert.equal(approved, 200, JSON.stringify(result));
 			assert.equal((await release()).rowCount, n === 901 ? 1 : 0);
+			assert.deepEqual(await signals(), [{ signal: "shorter_drafts_for" }]);
 		});
 	}
 

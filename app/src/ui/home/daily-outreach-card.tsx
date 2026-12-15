@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { DraftText } from "../../../../shared/doc.ts";
+import type { AttributedDraft } from "../../../../shared/doc.ts";
 import type { LeadDailyOutreach } from "../../../../shared/lead-management-wire.ts";
 import { DraftSteering } from "../draft-steering.tsx";
 import {
@@ -46,8 +46,8 @@ type DraftEdit = {
   enrollmentId: string;
   fingerprint: string;
   idempotencyKey: string;
-  text: DraftText;
-  undo?: DraftText | undefined;
+  text: AttributedDraft;
+  undo?: AttributedDraft | undefined;
 };
 
 /** Today's drafted lead emails for Home: the queue lists them and the picked one fills the detail pane. */
@@ -200,7 +200,7 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
   const { name, city, touch } = outreachPreview(picked);
   const blank = !!edit && (!edit.text.subject.trim() || !edit.text.body.trim());
   const stale = !!edit && fingerprint !== edit.fingerprint;
-  const update = (text: DraftText, undo?: DraftText) => {
+  const update = (text: AttributedDraft, undo?: AttributedDraft) => {
     if (edit) setEdit({ ...edit, text, idempotencyKey: crypto.randomUUID(), undo });
   };
   const content = (
@@ -329,7 +329,7 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
                   enrollmentId: picked.enrollment_id,
                   fingerprint,
                   idempotencyKey: crypto.randomUUID(),
-                  text: { subject: touch.subject, body: touch.body },
+                  text: { subject: touch.subject, body: touch.body, rewrite_id: null },
                 })
               }
             >

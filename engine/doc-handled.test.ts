@@ -180,6 +180,15 @@ test("two tabs undo the same filing once, and only an identical request replays"
 	const key = randomUUID();
 	for (const response of await Promise.all([undo(effect, key), undo(effect)]))
 		assert.deepEqual(response, [200, { effect, state: "undone" }]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select signal from doc_preference_signal where source_action_id=$1",
+				[`undo_mail_link/${effect.change_id}`],
+			)
+		).rows,
+		[{ signal: "undo_mail_link" }],
+	);
 	assert.deepEqual(await undo(effect, key), [
 		200,
 		{ effect, state: "undone", replayed: true },

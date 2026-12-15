@@ -1,7 +1,7 @@
 import { reportAppFailure } from "../failure-report.ts";
 import { object } from "./inbox";
 
-export type DraftEdit = { subject: string; body: string; baseVersion: string };
+export type DraftEdit = { subject: string; body: string; baseVersion: string; rewrite_id?: string | null };
 export type TextDraft = {
   read(): string;
   write(text: string, options?: { evictOnFailure: boolean }): void;
@@ -23,9 +23,14 @@ function draftEdits(privateDraft?: (id: string) => TextDraft) {
       try {
         const value: unknown = JSON.parse(stored);
         if (!object(value)) return;
-        const { subject, body, baseVersion } = value;
+        const { subject, body, baseVersion, rewrite_id } = value;
         if (typeof subject === "string" && typeof body === "string" && typeof baseVersion === "string")
-          return { subject, body, baseVersion };
+          return {
+            subject,
+            body,
+            baseVersion,
+            ...((typeof rewrite_id === "string" || rewrite_id === null) && { rewrite_id }),
+          };
       } catch (error) {
         if (!(error instanceof SyntaxError)) reportAppFailure("Could not read a Home draft edit.", error);
       }

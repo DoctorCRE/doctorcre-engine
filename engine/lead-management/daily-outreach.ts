@@ -10,6 +10,7 @@ import {
 	SEQUENCE_AUDIENCES,
 } from "../../shared/lead-management-wire.ts";
 import { Refusal } from "../answer.ts";
+import { learnDraft, recordSignal } from "../doc-preference-learning.ts";
 import type { DB } from "../next-database.d.ts";
 import { trimmed } from "../prospect-eligibility.ts";
 import { SaveRefusal } from "../save.ts";
@@ -409,6 +410,7 @@ export async function skipDailyDraft(
 		["draft_batch"],
 	);
 	if (!skipped.length) throw new LeadManagementError(404, "not_found");
+	await recordSignal(tx, "daily_skip", `daily_skip/${enrollment_id}`);
 	return readDailyOutreach(tx, owner, at);
 }
 
@@ -423,6 +425,7 @@ export const dailyEditSchema = z.union([
 	legacyDailyEdit,
 	legacyDailyEdit.extend({
 		idempotency_key: z.uuid().toLowerCase(),
+		rewrite_id: z.uuid().toLowerCase().nullish(),
 		preview_fingerprint: fingerprint,
 	}),
 ]);
@@ -489,18 +492,15 @@ export async function writeDailyDraft(
 	await ownerLock(tx, owner);
 	const at = new Date();
 	const { enrollment_id, subject, body } = input;
+	let before: { subject: string; body: string } | undefined;
 	if ("preview_fingerprint" in input) {
 		const current = await readDailyOutreach(tx, owner, at);
 		if (current.preview_fingerprint !== input.preview_fingerprint)
 			throw new SaveRefusal(new Refusal(409, "batch_preview_changed"));
-		if (
-			!current.drafts.some(
-				(draft) =>
-					draft.enrollment_id === enrollment_id &&
-					draft.touches.some(({ step_order }) => step_order === 1),
-			)
-		)
-			throw new SaveRefusal(new Refusal(404, "not_found"));
+		before = current.drafts
+			.find((d) => d.enrollment_id === enrollment_id.toLowerCase())
+			?.touches.find((touch) => touch.step_order === 1);
+		if (!before) throw new SaveRefusal(new Refusal(404, "not_found"));
 	}
 	const {
 		rows: [draft],
@@ -516,6 +516,23 @@ export async function writeDailyDraft(
 		values (${enrollment_id}, 1, ${subject}, ${body})
 		on conflict (enrollment_id, step_order) do update set subject = excluded.subject, body = excluded.body
 	`.execute(tx);
+	if (before && "rewrite_id" in input && input.rewrite_id !== undefined) {
+		const id = enrollment_id.toLowerCase();
+		const revision = (await savedWording(tx, [id])).get(`${id}:1`)?.revision;
+		if (revision)
+			await learnDraft(
+				tx,
+				{
+					kind: "daily",
+					enrollment_id: id,
+					preview_fingerprint: input.preview_fingerprint,
+				},
+				revision,
+				before,
+				input,
+				input.rewrite_id,
+			);
+	}
 }
 
 export const dailyApproveSchema = z.strictObject({

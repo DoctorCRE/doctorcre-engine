@@ -301,6 +301,8 @@ Resuming work should preserve which exact record and prior result the partner wa
 
 Doc judges which personal preferences apply to the task. A preference can guide the owner's work without becoming company policy or granting save or mailbox authority.
 
+Install the [private draft learning tables](../schema/add-doc-preference-signal.sql) before the Engine starts recording accepted edits. They keep the partner's decisions and dated action references outside shared history. A saved reference survives the daily rewrite cleanup without retaining the instruction or wording.
+
 Apply the [mail filing policy migration](../schema/add-doc-filing-policy-read.sql) before releasing automatic filing. **Always ask** keeps inferred deal links in review. A partner can still file explicitly.
 
 [Doc preferences](../schema/add-doc-preferences.sql), [Approve doc preferences](../schema/approve-doc-preferences.sql).

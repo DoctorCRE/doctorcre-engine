@@ -267,7 +267,20 @@ test("a partner filters pending lender terms, opens their named program and sour
 		effective_on: today,
 		last_checked_on: today,
 	};
+	const effective = async () =>
+		(await read(detailRead, await request(`${knowledge}/${item}/1`, "dell")))
+			.revision.current;
+	assert.equal(await effective(), true);
+	await answer(
+		await request(`${knowledge}/${item}/99/decision`, "dell", {
+			...approval,
+			idempotency_key: randomUUID(),
+		}),
+		404,
+	);
+	assert.equal(await effective(), true);
 	await answer(await request(`${path}/decision`, "dell", approval));
+	assert.equal(await effective(), false);
 	const approved = await read(detailRead, await request(path, "dell"));
 	assert.equal(approved.revision.approved_by, "dell");
 	assert.equal(approved.revision.changed_by, "dell");

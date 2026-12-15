@@ -295,6 +295,15 @@ test("partner-dropped Reminders next steps teach next_step while system cancella
 	}
 
 	const reasons = await choices("next_step");
+	assert.equal(
+		(
+			await db.query(
+				"select from doc_preference_signal where signal='drop_step' and user_id=$1",
+				[alex],
+			)
+		).rowCount,
+		4,
+	);
 	assert.equal(reasons[0], "Client went dark");
 	assert.ok(!reasons.includes(replacedNextStepReason));
 	assert.ok(!reasons.includes("replaced at the move"));
@@ -372,6 +381,15 @@ test("a grouped proposal drop across 3 siblings counts as one use", async () => 
 		[groupProposals],
 	);
 	assert.equal(rows[0]?.dismissed, "3");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select source_action_id from doc_preference_signal where signal='drop_proposal' and split_part(source_action_id,'/',2)::uuid=any($1::uuid[])",
+				[groupProposals],
+			)
+		).rows,
+		[{ source_action_id: `drop_proposal/${groupProposals[0]}` }],
+	);
 
 	assert.ok(!(await choices("filing")).includes("Newsletter blast"));
 
@@ -389,4 +407,34 @@ test("a grouped proposal drop across 3 siblings counts as one use", async () => 
 	assert.equal(secondStatus, 200, JSON.stringify(secondResult));
 
 	assert.equal((await choices("filing"))[0], "Newsletter blast");
+});
+
+test("a partner drop uses the exact Home mark change and keeps its reason on Home", async () => {
+	const id = randomUUID();
+	await db.query(`begin;set local engine.job='old_system';
+ insert into home_update(id,user_id,deal_id,what) values ('${id}','${alex}','${deal}','Review the timeline');commit`);
+	const {
+		rows: [source],
+	} = await db.query(
+		"select max(id) as id from change where table_name='home_update' and record=$1",
+		[{ id }],
+	);
+	const body = {
+		idempotency_key: randomUUID(),
+		item_id: `notification:${id}`,
+		base_version: `${source.id}:0:inbox`,
+		action: "drop",
+		reason: "Already reviewed",
+	};
+	for (const _ of [1, 2])
+		assert.equal(
+			(await save({ user: "partner_a" }, "home/marks", body))[0],
+			200,
+		);
+	const { rows } = await db.query(
+		`select s.user_id,s.signal from change c join doc_preference_signal s on s.source_action_id='drop_mark/'||c.id
+ where c.table_name='home_mark' and c.record=$1`,
+		[{ user_id: alex, item_kind: "home_update", item_id: id }],
+	);
+	assert.deepEqual(rows, [{ user_id: alex, signal: "drop_mark" }]);
 });

@@ -889,7 +889,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(await detail.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), 'Edited reply.');
   await detail.getByRole('button', { name: 'Save draft', exact: true }).click();
   await detail.getByText('Saved as a draft. Nothing was sent.', { exact: true }).waitFor();
-  assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 1, subject: 'Revised sample reply', body: 'Edited reply.' });
+  assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 1, subject: 'Revised sample reply', body: 'Edited reply.', rewrite_id: null });
   const draftCard = state.items.find(row => row.reply_draft_id === draft);
   const draftRecord = details.get(draft);
   await closeModalReview();
@@ -914,7 +914,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const fallback = cardFor(/Remaining email suggestion/);
   await select(fallback);
   await detail.getByText(/(^| · )Sending( · |$)/).first().waitFor();
-  assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 3, subject: 'Revised sample reply',
+  assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 3, subject: 'Revised sample reply', rewrite_id: null,
     body: 'Final edited reply.', to: 'sender@example.test', cc: 'partner@example.test', document_ids: [dealId] });
   await openModalRow(fallback);
   await detail.getByRole('status').filter({ hasText: 'Sending' }).waitFor();

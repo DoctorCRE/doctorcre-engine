@@ -20,6 +20,7 @@ import {
 	isCallEffectKey,
 	undoEffect,
 } from "./deals/call-capture.ts";
+import { recordSignal } from "./doc-preference-learning.ts";
 import { failureKind } from "./failure.ts";
 import { homeDayAt } from "./home-steps.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -178,6 +179,12 @@ async function undoMailLink(
 		select state, exists (select from removed) as removed from original
 	`.execute(tx);
 	if (!current) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (current.removed)
+		await recordSignal(
+			tx,
+			"undo_mail_link",
+			`undo_mail_link/${effect.change_id}`,
+		);
 	if (!current.removed && current.state !== "undone")
 		throw new SaveRefusal(new Refusal(409, "version_conflict"));
 }

@@ -122,7 +122,7 @@ for (const scenario of ["note", "next step", "reply", "unavailable"] as const) {
       await expect(page).toHaveURL(`${origin}${draftHref}`);
       assert.deepEqual(
         attempts.map(({ edits }) => edits),
-        [{ subject: "An edited subject", body: "An edited reply" }],
+        [{ subject: "An edited subject", body: "An edited reply", rewrite_id: null }],
       );
       return;
     }
@@ -720,7 +720,7 @@ for (const [width, theme, conflict, unavailable] of [
         case confirmationPath: {
           const command = await request.json();
           assert.equal(request.headers.get("x-carr-csrf"), "joe-test");
-          assert.deepEqual(command.edits, { [field]: edited });
+          assert.deepEqual(command.edits, { [field]: edited, rewrite_id: null });
           if (conflict)
             return Response.json(
               { error: conflict, version: conflict === "draft_changed" ? version : version + 1 },

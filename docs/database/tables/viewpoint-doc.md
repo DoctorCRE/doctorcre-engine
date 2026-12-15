@@ -438,6 +438,36 @@ flowchart LR
   center --- n0
 ```
 
+### Doc preference learning
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc preference learning"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
+### Doc preference signal
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc preference signal"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Doc handled mail
 
 ```mermaid
@@ -608,6 +638,8 @@ flowchart LR
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_ontology_revision](next.doc_ontology_revision.md) (`turn_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`)                                                                            |
 | [doc_ontology_revision](next.doc_ontology_revision.md) (`release_key`, `kind`, `key`, `version`)                     | [ontology_release_revision](next.ontology_release_revision.md) (`release_key`, `kind`, `key`, `version`)       |
+| [doc_preference_learning](next.doc_preference_learning.md) (`user_id`)                                               | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_preference_signal](next.doc_preference_signal.md) (`user_id`)                                                   | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_provider_thread](next.doc_provider_thread.md) (`conversation_id`, `owner_user_id`)                              | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_provider_thread](next.doc_provider_thread.md) (`last_synced_turn_id`, `owner_user_id`, `conversation_id`)       | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
 | [doc_skill_push_event](next.doc_skill_push_event.md) (`user_id`, `event_key`)                                        | [home_update](next.home_update.md) (`user_id`, `event_key`)                                                    |
@@ -640,7 +672,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (4) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (10)
+[Changes and preferences](viewpoint-changes-preferences.md) (4) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (12)
 
 ## Tables
 
@@ -666,6 +698,8 @@ Numbers count foreign keys between the two areas.
 - [Doc turn](next.doc_turn.md)
 - [Doc turn attachment](next.doc_turn_attachment.md)
 - [Doc draft rewrite](next.doc_draft_rewrite.md)
+- [Doc preference learning](next.doc_preference_learning.md)
+- [Doc preference signal](next.doc_preference_signal.md)
 - [Doc handled mail](next.doc_handled_mail.md)
 - [Doc watch](next.doc_watch.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)

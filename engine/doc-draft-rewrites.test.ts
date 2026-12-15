@@ -441,3 +441,141 @@ test("revocation and invalid output never reveal replacement text", async () => 
 		assert.deepEqual(await (await job.read()).json(), { state: "failed" });
 	}
 });
+
+test("saving a retained answer ties it to the new revision through cleanup", async () => {
+	const send = client();
+	const original =
+		"one two three four five six seven eight nine ten eleven twelve";
+	const preview = "one two three four five";
+	for (const [instruction, expected] of [
+		["Please make it shorter!", "shorter_drafts_for"],
+		["shorter, never make it shorter", "rewrite_kept"],
+		["shorter; keep the details", "rewrite_kept"],
+		["friendly", "rewrite_kept"],
+		["expired", null],
+		["foreign", null],
+		["stale", null],
+		["wrong draft", null],
+		["replaced", null],
+	] as const) {
+		const {
+			target: { draft_id },
+		} = await input();
+		const url = `/reply-drafts/${draft_id}/edit`;
+		const edit = {
+			subject: "Plan",
+			body: original,
+			idempotency_key: randomUUID(),
+			version: 1,
+		};
+		await send(url, 200, edit);
+		const id = randomUUID();
+		const target = {
+			kind: "reply",
+			draft_id: instruction === "wrong draft" ? randomUUID() : draft_id,
+			version: instruction === "stale" ? 1 : 2,
+		};
+		await db.query(
+			`insert into doc_draft_rewrite(id,owner_user_id,state,target,input,result,created_at)
+ values($1,$2,'answered',$3,$4,$5,now()-$6::interval)`,
+			[
+				id,
+				instruction === "foreign" ? other : owner,
+				target,
+				{ subject: "Plan", body: original, instruction },
+				{ subject: "Plan", body: preview },
+				instruction === "expired" ? "1 day" : "0 seconds",
+			],
+		);
+		const save = {
+			...edit,
+			version: 2,
+			body: instruction === "replaced" ? "different words" : `${preview} six`,
+			rewrite_id: id,
+			idempotency_key: randomUUID(),
+		};
+		await send(url, 200, save);
+		await send(url, 200, save);
+		await send(url, 409, { ...save, rewrite_id: null });
+		await db.query(
+			"update doc_draft_rewrite set created_at=now()-interval '1 day'",
+		);
+		await dispatchStandingJobs(connectionString, Date.now());
+		assert.equal(
+			(await db.query("select from doc_draft_rewrite where id=$1", [id]))
+				.rowCount,
+			0,
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select signal,source_action_id from doc_preference_signal where source_action_id like $1",
+					[`reply/${draft_id}/%`],
+				)
+			).rows,
+			expected
+				? [
+						{
+							signal: expected,
+							source_action_id: `reply/${draft_id}/3/${id}`,
+						},
+					]
+				: [],
+			instruction,
+		);
+	}
+});
+
+test("manual length changes need five tokens and one fifth of the saved body", async () => {
+	const send = client();
+	const words = (count: number) => "word ".repeat(count).trim();
+	for (const [before, after, expected] of [
+		[words(25), words(20), "shorter_drafts_for"],
+		[words(26), words(21), null],
+		[words(10), words(6), null],
+		[words(25), words(30), "shorter_drafts_against"],
+		[words(26), words(31), null],
+		[words(20), words(20), null],
+		[
+			words(10),
+			"ＷＯＲＤ, word. WORD WORD! word word word word word word",
+			null,
+		],
+		[words(10), "?!", null],
+		[words(4001), "short", null],
+	] as const) {
+		const {
+			target: { draft_id },
+		} = await input();
+		const url = `/reply-drafts/${draft_id}/edit`;
+		await send(url, 200, {
+			subject: "Plan",
+			body: before,
+			version: 1,
+			idempotency_key: randomUUID(),
+		});
+		await send(url, 200, {
+			subject: "Plan",
+			body: after,
+			version: 2,
+			idempotency_key: randomUUID(),
+			rewrite_id: null,
+		});
+		await send(url, 200, {
+			subject: "Plan",
+			body: "short",
+			version: 3,
+			idempotency_key: randomUUID(),
+			rewrite_id: randomUUID(),
+		});
+		assert.deepEqual(
+			(
+				await db.query(
+					"select signal from doc_preference_signal where source_action_id like $1",
+					[`reply/${draft_id}/%`],
+				)
+			).rows,
+			expected ? [{ signal: expected }] : [],
+		);
+	}
+});

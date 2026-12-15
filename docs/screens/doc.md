@@ -100,6 +100,12 @@ Open a pending reply and choose **Edit**. Type or dictate a change in **Ask Doc 
 
 Use **Ask Doc to rewrite** on a reply proposal or a saved email draft. Review and edit the wording in place before confirming the proposal or saving the draft.
 
+## Personal draft length
+
+After you shorten three different drafts in 30 days, Doc can offer **Use shorter drafts?** A later request for more detail that you keep, a longer edit or a reply dropped as too short starts the count over. Only **Use** changes Draft length. **Undo** restores your previous choice unless you have saved a newer one. Dismissal and Undo close this suggestion permanently.
+
+Only you can see your examples. Shared guidance still requires a sourced Knowledge draft and approval of the exact version.
+
 ## Approve and send
 
 The mailbox owner reviews and authorizes the exact draft, To and partner Cc addresses, and attachments. If the partner’s work address is unavailable or changes after approval, the copy needs review before any new send. Sending can leave an uncertain result that needs delivery evidence. An introduction email's approval does not also change the vendor relationship. A chosen send time is part of the approval. [Reply drafts](../new-database.md#reply-drafts)

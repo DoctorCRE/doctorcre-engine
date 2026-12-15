@@ -2823,6 +2823,12 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	doc_skill_session: ["completed_at", "completed_position"],
 	follow_up_dispatch: ["paused", "retry_at"],
+	doc_preference_learning: [
+		"applied_revision",
+		"decision",
+		"preference_revision",
+		"prior_value",
+	],
 	doc_draft_rewrite: ["claim_id", "claim_until", "result", "state"],
 	doc_judgment_job: [
 		"claim_id",
@@ -3174,6 +3180,8 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_preference_learning: ["user_id"],
+	doc_preference_signal: ["observed_at", "user_id"],
 	deal_mail_change: ["created_at", "decided_at", "decided_by", "id"],
 	marketing_inquiry_response: ["first_revision", "recorded_at"],
 	doc_skill_push_event: [

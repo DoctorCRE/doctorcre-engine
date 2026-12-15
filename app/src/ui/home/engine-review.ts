@@ -557,9 +557,10 @@ export async function saveEngineReview(
     attempt_id,
   } = args;
   const base = { id, idempotency_key, version };
+  const text = { subject, body, ...(args.rewrite_id !== undefined && { rewrite_id: args.rewrite_id }) };
   const result =
     verb === "edit-email-draft"
-      ? await answer(rpc, "edit-engine-home-draft", { ...base, subject, body })
+      ? await answer(rpc, "edit-engine-home-draft", { ...base, ...text })
       : verb === "dismiss-email-proposal"
         ? await answer(rpc, "dismiss-engine-home-draft", { ...base, reason })
         : verb === "retry-engine-home-draft"
@@ -569,8 +570,7 @@ export async function saveEngineReview(
                 ...base,
                 to: args.to[0],
                 cc: args.cc[0],
-                subject,
-                body,
+                ...text,
                 document_ids,
                 delivery_contract: typeof scheduled_for === "string" ? "managed" : delivery_contract,
                 ...(typeof scheduled_for === "string" && { scheduled_for }),

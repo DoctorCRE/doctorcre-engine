@@ -7,6 +7,11 @@ import type {
 	DocPreferences,
 } from "../shared/doc.ts";
 import { Refusal, refuse } from "./answer.ts";
+import {
+	learningState,
+	lockDraftLength,
+	suggestion,
+} from "./doc-preference-learning.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -136,16 +141,14 @@ export async function proposeDocPreference(
 	};
 }
 
-async function listDocPreferences(
+async function readPreferences<T>(
 	c: Context<PartnerSessionEnv & NextSaveEnv>,
-	read: (
-		tx: Transaction<DB>,
-	) => Promise<DocPreference[] | DocActionPreference[]>,
+	read: (tx: Transaction<DB>) => Promise<T>,
 ) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
 	try {
-		const preferences = await nextTransaction(
+		const result = await nextTransaction(
 			writer.connectionString,
 			"job",
 			async (tx) => {
@@ -153,9 +156,7 @@ async function listDocPreferences(
 				return read(tx);
 			},
 		);
-		return c.json({ preferences } satisfies DocPreferences<
-			DocPreference | DocActionPreference
-		>);
+		return c.json(result);
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 		console.warn("Doc preference read failed:", failureKind(error));
@@ -185,6 +186,7 @@ export async function writeDocPreference(
 			}),
 		);
 
+	if (key === "draft_length") await lockDraftLength(tx);
 	const owner = definition.scope === "personal" ? ACTING_USER : sql`null::uuid`;
 	if (value === null) {
 		await sql`delete from doc_preference where key = ${key}
@@ -197,6 +199,128 @@ export async function writeDocPreference(
 				changed_by_user_id = excluded.changed_by_user_id
 			where doc_preference.value <> excluded.value`.execute(tx);
 	}
+	if (key === "draft_length") {
+		const {
+			rows: [saved],
+		} = await sql<{ preference_revision: string }>`
+			insert into doc_preference_learning (preference_revision) values (gen_random_uuid())
+			on conflict (user_id) do update set preference_revision = excluded.preference_revision
+			returning preference_revision
+		`.execute(tx);
+		return saved?.preference_revision;
+	}
+}
+
+const offerVersion = z.string().regex(/^[0-9a-f]{64}$/);
+const suggestionKey = z.uuid().toLowerCase();
+const docSuggestionAction = z.discriminatedUnion("action", [
+	z.strictObject({
+		action: z.enum(["use", "dismiss"]),
+		offer_version: offerVersion,
+		idempotency_key: suggestionKey,
+	}),
+	z.strictObject({
+		action: z.literal("undo"),
+		applied_revision: suggestionKey,
+		idempotency_key: suggestionKey,
+	}),
+]);
+const docSuggestion = z
+	.discriminatedUnion("state", [
+		z.strictObject({
+			lesson: z.literal("shorter_drafts"),
+			state: z.literal("offered"),
+			offer_version: offerVersion,
+			examples: z
+				.array(
+					z.strictObject({
+						kind: z.enum(["reply", "doc_email", "daily"]),
+						date: z.iso.date(),
+					}),
+				)
+				.length(3),
+		}),
+		z.strictObject({
+			lesson: z.literal("shorter_drafts"),
+			state: z.literal("applied"),
+			applied_revision: suggestionKey,
+		}),
+	])
+	.nullable();
+
+async function readSuggestion(tx: Transaction<DB>) {
+	if (!(await preferenceStorage(tx))) return null;
+	return docSuggestion.parse(await suggestion(tx, await learningState(tx)));
+}
+
+async function decideSuggestion(
+	tx: Transaction<DB>,
+	request: z.infer<typeof docSuggestionAction>,
+) {
+	await lockDraftLength(tx);
+	const state = (await preferenceStorage(tx))
+		? await learningState(tx)
+		: undefined;
+	const conflict = new SaveRefusal(new Refusal(409, "version_conflict"));
+	if (request.action === "undo") {
+		if (state?.applied_revision !== request.applied_revision)
+			throw new SaveRefusal(new Refusal(404, "not_found"));
+		if (
+			state.decision !== "used" ||
+			state.preference_revision !== request.applied_revision ||
+			state.value !== "short"
+		)
+			throw conflict;
+		await writeDocPreference(tx, {
+			key: "draft_length",
+			value: state.prior_value,
+		});
+		await sql`update doc_preference_learning set decision='undone' where user_id=next.knowledge_partner()`.execute(
+			tx,
+		);
+		return { outcome: "undone" };
+	}
+	const current = await suggestion(tx, state);
+	if (
+		!state ||
+		current?.state !== "offered" ||
+		current.offer_version !== request.offer_version
+	)
+		throw conflict;
+	if (request.action === "dismiss") {
+		await sql`
+			insert into doc_preference_learning (decision) values ('dismissed')
+			on conflict (user_id) do update set decision = 'dismissed'
+		`.execute(tx);
+		return { outcome: "dismissed" };
+	}
+	const revision = await writeDocPreference(tx, {
+		key: "draft_length",
+		value: "short",
+	});
+	await sql`
+		update doc_preference_learning set decision = 'used', prior_value = ${state.value}, applied_revision = ${revision}
+		where user_id = next.knowledge_partner()
+	`.execute(tx);
+	return { outcome: "used" };
+}
+
+function saveSuggestion(c: Context<NextSaveEnv>) {
+	return answerNextSave(
+		c,
+		"doc-preference-suggestion",
+		(body) =>
+			docSuggestionAction.safeParse(body).data ??
+			new Refusal(400, "invalid_field_value"),
+		decideSuggestion,
+		200,
+		undefined,
+		{ partnerReceipt: true },
+		async (tx, _input, { outcome }) => ({
+			outcome,
+			suggestion: await readSuggestion(tx),
+		}),
+	);
 }
 
 function saveDocPreference(c: Context<NextSaveEnv>) {
@@ -342,9 +466,25 @@ async function saveActionPreference(
 }
 
 export const docPreferenceRoutes = new Hono<PartnerSessionEnv & NextSaveEnv>()
-	.get("/preferences", (c) => listDocPreferences(c, readDocPreferences))
+	.get("/preferences", (c) =>
+		readPreferences<DocPreferences>(c, async (tx) => ({
+			preferences: await readDocPreferences(tx),
+		})),
+	)
+	.use("/preferences/suggestion", async (c, next) => {
+		c.header("Cache-Control", "no-store");
+		await next();
+	})
+	.get("/preferences/suggestion", (c) =>
+		readPreferences(c, async (tx) => ({
+			suggestion: await readSuggestion(tx),
+		})),
+	)
+	.post("/preferences/suggestion", userStamp, saveSuggestion)
 	.post("/preferences", userStamp, saveDocPreference)
 	.get("/action-preferences", (c) =>
-		listDocPreferences(c, readDocActionPreferences),
+		readPreferences<DocPreferences<DocActionPreference>>(c, async (tx) => ({
+			preferences: await readDocActionPreferences(tx),
+		})),
 	)
 	.post("/action-preferences", userStamp, saveActionPreference);

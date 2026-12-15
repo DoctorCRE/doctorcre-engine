@@ -135,6 +135,8 @@
 | [next.doc_local_filing](next.doc_local_filing.md)                                             | 15      |         | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                             | 9       |         | BASE TABLE |
 | [next.doc_ontology_revision](next.doc_ontology_revision.md)                                   | 6       |         | BASE TABLE |
+| [next.doc_preference_learning](next.doc_preference_learning.md)                               | 5       |         | BASE TABLE |
+| [next.doc_preference_signal](next.doc_preference_signal.md)                                   | 4       |         | BASE TABLE |
 | [next.doc_provider_thread](next.doc_provider_thread.md)                                       | 10      |         | BASE TABLE |
 | [next.doc_skill_push_event](next.doc_skill_push_event.md)                                     | 6       |         | BASE TABLE |
 | [next.doc_skill_session](next.doc_skill_session.md)                                           | 10      |         | BASE TABLE |

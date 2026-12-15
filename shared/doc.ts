@@ -303,6 +303,7 @@ export type DraftRewriteTarget =
 	| { kind: "daily"; enrollment_id: string; preview_fingerprint: string }
 	| { kind: "local"; editor_id: string };
 export type DraftText = { subject: string; body: string };
+export type AttributedDraft = DraftText & { rewrite_id: string | null };
 export type DraftRewriteRequest = DraftText & {
 	idempotency_key: string;
 	target: DraftRewriteTarget;
