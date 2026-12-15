@@ -38,7 +38,9 @@ const filing = sql`${visibleMail}
 const state = sql<HandledMail["state"]>`case
 	when exists (
 		select from proposal p where p.activity_id = h.activity_id and (
-			p.held_deal_id = d.id or (p.kind in ('file_to_deal', 'possible_new_deal')
+			p.held_deal_id = d.id
+			or (p.deal_id = d.id and p.status = 'pending' and p.mail_event is not null)
+			or (p.kind in ('file_to_deal', 'possible_new_deal')
 				and p.status in ('accepted', 'dismissed')))
 	) or exists (
 		select from deal_todo_mail_proof p where p.activity_id = h.activity_id and p.deal_id = d.id
