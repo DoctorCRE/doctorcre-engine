@@ -2,14 +2,19 @@ import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type {
+	DecisionWatchChoice as Choice,
+	DecisionWatchCommand,
 	WatchChoice,
 	WatchComparison,
 	WatchItem,
 } from "../shared/doc-watches.ts";
+import { Refusal } from "./answer.ts";
+import { nudgeReason, nudgeSources } from "./deals/nudge.ts";
 import { readAgendaPreps } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { activityDay, daysUntil } from "./plain-activity.ts";
+import { SaveRefusal } from "./save.ts";
 
 type Tx = Transaction<DB>;
 const text = z
@@ -58,8 +63,9 @@ type Row = {
 type Finding = Pick<WatchItem, "summary" | "draft" | "state"> & {
 	comparison: WatchComparison | null;
 };
+type Item = Omit<WatchItem, "choice"> & { choice: Choice | null };
 type Evidence = {
-	choice: WatchChoice;
+	choice: Choice;
 	stamp: unknown;
 	prepare: (s: Settings) => Finding;
 };
@@ -401,27 +407,105 @@ async function leases(
 	}));
 }
 
-async function evidence(tx: Tx, now: string, keys?: string[]) {
+async function decisionSources(tx: Tx, now: string) {
+	const owner = await tx
+		.selectNoFrom(ACTING_USER.as("id"))
+		.executeTakeFirstOrThrow();
+	if (!owner.id) return [];
+	return nudgeSources(tx, owner.id, now);
+}
+
+function decisionEvidence(
+	sources: Awaited<ReturnType<typeof nudgeSources>>,
+	keys?: string[],
+): Evidence[] {
+	return sources.flatMap((s) => {
+		if (s.source.kind === "thread" || (keys && !keys.includes(s.target)))
+			return [];
+		const proposed =
+			s.source.kind === "deadline" && s.source.status === "proposed";
+		const summary = nudgeReason(s) + " · " + s.label + " · " + s.due_on;
+		return [
+			{
+				choice: {
+					kind: s.source.kind,
+					key: s.target,
+					basis: s.digest,
+					title: s.name,
+					source: summary,
+					scope:
+						s.source.kind === "deadline"
+							? [s.deal_id, s.source.date_id]
+							: [s.deal_id],
+					href: "/deals?deal=" + s.deal_id,
+				},
+				stamp: s.digest,
+				prepare: () =>
+					proposed || s.blocked || s.newer_file || s.competing
+						? finding("verify", summary)
+						: s.deferred
+							? finding("waiting", summary)
+							: finding(
+									"ready",
+									summary,
+									"Review the next step for " + s.name + ".",
+								),
+			},
+		];
+	});
+}
+
+async function evidence(
+	tx: Tx,
+	now: string,
+	keys?: string[],
+	decisions = false,
+) {
 	const wants = (kind: string) =>
 		!keys || keys.some((key) => key.startsWith(kind + ":"));
+	const needsDecisions = keys
+		? wants("stalled") || wants("deadline") || (decisions && wants("thread"))
+		: decisions;
+	const sources = needsDecisions ? await decisionSources(tx, now) : [];
+	const mail = wants("thread") ? await threads(tx, now, keys ?? [], !keys) : [];
+	if (decisions) {
+		for (const { choice } of mail) {
+			const source = sources.find((s) => s.target === choice.key);
+			if (source?.conversation) choice.basis = source.digest;
+		}
+	}
 	return [
+		...decisionEvidence(sources, keys),
 		...(wants("meeting") ? await meetings(tx, now, keys) : []),
-		...(wants("thread") ? await threads(tx, now, keys ?? [], !keys) : []),
+		...mail,
 		...(wants("lease") ? await leases(tx, now, keys ?? [], !keys) : []),
 	];
 }
-export async function watchChoices(tx: Tx, now: string) {
-	return (await evidence(tx, now)).map((item) => item.choice);
+export async function watchChoices(tx: Tx, now: string, decisions = false) {
+	return (await evidence(tx, now, undefined, decisions)).map(
+		(item) => item.choice,
+	);
 }
 
-async function lockRows(tx: Tx, sweep: boolean) {
+async function lockRows(tx: Tx, sweep: boolean, decisions = false) {
+	const latest = decisions
+		? sql`or id in (
+		select distinct on (target) id from doc_watch
+		where owner_user_id=${ACTING_USER} and target ~ '^(stalled|deadline|thread):'
+		order by target,ended,checked_at desc nulls last,id desc
+	)`
+		: sql``;
 	const { rows } =
 		await sql<Row>`select id,settings,version,paused,ended,doc_only,
- case when target not like 'thread:%' or exists(select from email_mailbox m where m.user_id=doc_watch.owner_user_id and m.activity_id=case when target like 'thread:%' then substr(target,8)::uuid end) then note end note,
+ case when target like 'stalled:%' or target like 'deadline:%' then
+ case when exists(select from deal d where d.id::text=split_part(target,':',2) and d.owner_user_id=doc_watch.owner_user_id) then note end
+ when target like 'thread:%' then
+ case when exists(select from email_mailbox m where m.user_id=doc_watch.owner_user_id and m.activity_id::text=substr(target,8)) then note end
+ else note end note,
  note_revision,revision,history,
  to_jsonb(checked_at)#>>'{}' checked,to_jsonb(snoozed_until)#>>'{}' snoozed
  from doc_watch where doc_watch.is_account_partner and owner_user_id=${ACTING_USER} and
- ${sweep ? sql`not paused and not ended` : sql`(not ended or note is not null)`}
+ ${sweep ? sql`not paused and not ended` : sql`(not ended or note is not null ${latest})`}
  order by ended,id for update`.execute(tx);
 	return rows;
 }
@@ -431,7 +515,7 @@ async function refresh(
 	r: Row,
 	e: Evidence | undefined,
 	now: string,
-): Promise<WatchItem> {
+): Promise<Item> {
 	const result = r.ended
 		? finding("ended", "Watch ended. Private notes are kept.")
 		: r.paused
@@ -475,42 +559,71 @@ async function refresh(
 	};
 }
 
-export async function readWatches(tx: Tx, now: string, sweep = false) {
-	const rows = await lockRows(tx, sweep);
-	const sources = await evidence(
-		tx,
-		now,
-		rows.filter((r) => !r.paused && !r.ended).map((r) => r.settings.key),
+export async function readWatches(
+	tx: Tx,
+	now: string,
+	sweep = false,
+	decisions = false,
+) {
+	const rows = (await lockRows(tx, sweep, decisions)).filter(
+		(r) => sweep || decisions || !/^(stalled|deadline):/.test(r.settings.key),
 	);
-	const items: WatchItem[] = [];
-	for (const r of rows)
-		items.push(
-			await refresh(
-				tx,
-				r,
-				sources.find((e) => e.choice.key === r.settings.key),
-				now,
-			),
+	const decision = (r: Row) =>
+		decisions && /^(stalled|deadline|thread):/.test(r.settings.key);
+	const keys = rows
+		.filter((r) => (!r.paused && !r.ended) || decision(r))
+		.map((r) => r.settings.key);
+	const sources = await evidence(tx, now, keys, decisions);
+	const items: Item[] = [];
+	for (const r of rows) {
+		const source = sources.find((e) => e.choice.key === r.settings.key);
+		if (decisions && r.ended && !r.note && !source?.choice.basis) continue;
+		// A paused or ended watch has the same revision in both views.
+		const item = await refresh(
+			tx,
+			r,
+			decision(r) && (r.paused || r.ended) ? undefined : source,
+			now,
 		);
+		if (decision(r) && !source) {
+			items.push({
+				...item,
+				...finding("unavailable", "Source unavailable."),
+				note: null,
+				stale: false,
+			});
+			continue;
+		}
+		if (source?.choice.basis) item.choice = source.choice;
+		items.push(item);
+	}
 	return items;
 }
 
-async function createWatch(tx: Tx, c: Settings, now: string) {
-	const candidate = (await watchChoices(tx, now)).find(
-		(item) => item.key === c.key,
-	);
-	if (!candidate) return false;
-	if (candidate.kind === "thread" && (!c.detail || !c.due)) return false;
-	if ((c.area === undefined) !== (c.target === undefined)) return false;
+async function lockOwner(tx: Tx) {
 	await sql`select pg_advisory_xact_lock(hashtextextended('doc_watch:'||${ACTING_USER}::text,0))`.execute(
 		tx,
 	);
-	const { rows } =
-		await sql`insert into doc_watch(owner_user_id,target,settings,doc_only)
+}
+async function createWatch(tx: Tx, c: Settings, now: string) {
+	const candidate = (
+		await watchChoices(tx, now, /^(stalled|deadline):/.test(c.key))
+	).find((item) => item.key === c.key);
+	if (!candidate) return false;
+	if (candidate.kind === "thread" && (!c.detail || !c.due)) return false;
+	if ((c.area === undefined) !== (c.target === undefined)) return false;
+	return !!(await insertWatch(tx, c));
+}
+async function insertWatch(tx: Tx, c: Settings) {
+	await lockOwner(tx);
+	const { rows } = await sql<{
+		id: string;
+		version: number;
+	}>`insert into doc_watch(owner_user_id,target,settings,doc_only)
  select ${ACTING_USER},${c.key},${JSON.stringify(c)}::jsonb,${c.docOnly ?? false}
  where (select count(*) from doc_watch where doc_watch.is_account_partner and owner_user_id=${ACTING_USER} and not ended)<30
- on conflict do nothing returning id`.execute(tx);
-	return rows.length === 1;
+ on conflict do nothing returning id,version`.execute(tx);
+	return rows[0];
 }
 export async function changeWatch(tx: Tx, input: unknown, now: string) {
 	const parsed = z.union([create, update]).safeParse(input);
@@ -542,5 +655,61 @@ export async function changeWatch(tx: Tx, input: unknown, now: string) {
 	await sql`update doc_watch set paused=${paused},ended=${c.action === "end"},snoozed_until=${snooze},
  doc_only=${c.action === "delivery" ? !r.doc_only : r.doc_only},version=version+1
  where id=${r.id} and owner_user_id=${ACTING_USER}`.execute(tx);
+	return true;
+}
+
+export async function changeDecisionWatch(
+	tx: Tx,
+	command: DecisionWatchCommand,
+	now: string,
+) {
+	await lockOwner(tx);
+	const { target, action, watch } = command;
+	const owner = await tx
+		.selectNoFrom(ACTING_USER.as("id"))
+		.executeTakeFirstOrThrow();
+	await lockRows(tx, false);
+	const {
+		rows: [prior],
+	} = await sql<{
+		id: string;
+		version: number;
+		ended: boolean;
+	}>`select id,version,ended from doc_watch
+ where owner_user_id=${ACTING_USER} and target=${target} order by ended,checked_at desc nulls last,id desc limit 1 for update`.execute(
+		tx,
+	);
+	const source = (await nudgeSources(tx, owner.id, now)).find(
+		(s) => s.target === target,
+	);
+	if (!source) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (source.digest !== command.basis) return false;
+	if (prior && !prior.ended) {
+		if (
+			prior.id !== watch?.id ||
+			prior.version !== watch.version ||
+			action === "create"
+		)
+			return false;
+		return changeWatch(tx, { ...watch, action }, now);
+	}
+	if (watch || (prior && action !== "create")) return false;
+	const settings: Settings = { action: "create", key: target };
+	if (source.source.kind === "thread") {
+		if (!source.conversation) return false;
+		settings.detail = (
+			source.source.request.trim() ||
+			source.label ||
+			"the request"
+		).slice(0, 160);
+		settings.due = new Date(source.due_at).toISOString();
+	}
+	const created = await insertWatch(tx, settings);
+	if (!created) return false;
+	if (
+		action !== "create" &&
+		!(await changeWatch(tx, { action, ...created }, now))
+	)
+		throw new SaveRefusal(new Refusal(409, "version_conflict"));
 	return true;
 }

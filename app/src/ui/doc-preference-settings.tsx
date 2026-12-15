@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import type { DocActionPreference, DocPreferences } from "../../../shared/doc.ts";
 import type { DocLinkRequest } from "./doc-link";
@@ -15,9 +15,105 @@ const preference = z.object({
 });
 const response = z.object({ preferences: z.array(preference) }) satisfies z.ZodType<DocPreferences>;
 const receipt = z.object({ ok: z.literal(true) });
+const suggestionPath = `${path}/suggestion`;
+const suggestionExample = z.strictObject({
+  kind: z.enum(["reply", "doc_email", "daily"]),
+  date: z.iso.date(),
+});
+const suggestionSchema = z.discriminatedUnion("state", [
+  z.strictObject({
+    lesson: z.literal("shorter_drafts"),
+    state: z.literal("offered"),
+    offer_version: z.string().regex(/^[0-9a-f]{64}$/),
+    examples: z.tuple([suggestionExample, suggestionExample, suggestionExample]),
+  }),
+  z.strictObject({
+    lesson: z.literal("shorter_drafts"),
+    state: z.literal("applied"),
+    applied_revision: z.uuid(),
+  }),
+]);
+const suggestionResponse = z.strictObject({ suggestion: suggestionSchema.nullable() });
+const suggestionReceipt = suggestionResponse.extend({ outcome: z.enum(["used", "dismissed", "undone"]) });
+const refusal = z.object({ error: z.literal("version_conflict") });
 type Preference = z.infer<typeof preference>;
-type Change = { key: string; value: string | null; idempotency_key: string };
+type Suggestion = z.infer<typeof suggestionSchema>;
+type SuggestionAction =
+  | { action: "use" | "dismiss"; offer_version: string }
+  | { action: "undo"; applied_revision: string };
+type Change = { key: string; value: string | null } | SuggestionAction;
 type View = { kind: "loading" } | { kind: "error" } | { kind: "ready"; preferences: Preference[] };
+
+const exampleLabels = { reply: "Reply edit", doc_email: "Doc email edit", daily: "Daily outreach edit" };
+const exampleDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+const outcomes = {
+  used: "Preference saved.",
+  dismissed: "Suggestion dismissed.",
+  undone: "Draft length restored.",
+};
+
+function DraftLengthExample({ kind, date }: z.infer<typeof suggestionExample>) {
+  return (
+    <li>
+      <span>{exampleLabels[kind]}</span>
+      <time dateTime={date}>{exampleDate.format(new Date(date))}</time>
+    </li>
+  );
+}
+
+function DraftLengthSuggestion({
+  suggestion,
+  saving,
+  save,
+  card,
+}: {
+  suggestion: Suggestion;
+  saving: boolean;
+  save: (change: SuggestionAction) => void;
+  card: Ref<HTMLElement>;
+}) {
+  const offered = suggestion.state === "offered";
+  return (
+    <section className="doc-preference-suggestion" aria-labelledby="draftLengthSuggestionTitle" ref={card}>
+      <div>
+        <h3 id="draftLengthSuggestionTitle">{offered ? "Use shorter drafts?" : "Short drafts enabled."}</h3>
+        {offered && (
+          <ul className="doc-suggestion-examples">
+            <DraftLengthExample {...suggestion.examples[0]} />
+            <DraftLengthExample {...suggestion.examples[1]} />
+            <DraftLengthExample {...suggestion.examples[2]} />
+          </ul>
+        )}
+      </div>
+      <div className="pref-act">
+        <button
+          className={`v2-btn v2-btn--${offered ? "primary" : "secondary"}`}
+          type="button"
+          aria-disabled={saving}
+          onClick={() =>
+            save(
+              offered
+                ? { action: "use", offer_version: suggestion.offer_version }
+                : { action: "undo", applied_revision: suggestion.applied_revision },
+            )
+          }
+        >
+          {offered ? "Use" : "Undo"}
+        </button>
+        {offered && (
+          <button
+            className="v2-btn v2-btn--secondary"
+            type="button"
+            aria-disabled={saving}
+            onClick={() => save({ action: "dismiss", offer_version: suggestion.offer_version })}
+          >
+            Dismiss
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 function PreferenceRow({ row, busy, save }: { row: Preference; busy: boolean; save: (value: string | null) => void }) {
   const [value, setValue] = useState(row.value);
@@ -77,15 +173,53 @@ function PreferenceRow({ row, busy, save }: { row: Preference; busy: boolean; sa
   );
 }
 
+async function readSuggestion(request: DocLinkRequest, signal: AbortSignal) {
+  try {
+    const read = await request(suggestionPath, { signal });
+    if (read.ok) return suggestionResponse.parse(await read.json()).suggestion;
+  } catch {
+    if (!signal.aborted) console.warn("Couldn’t load the Doc suggestion.");
+  }
+}
+
+function changeResult(saved: Response, body: unknown, change: Change) {
+  const isSuggestion = "action" in change;
+  if (saved.status === 409 && refusal.safeParse(body).success) {
+    return { suggestion: null, message: isSuggestion ? "This suggestion changed." : "This preference changed." };
+  }
+  if (!saved.ok) throw Error("Doc preference save failed");
+  if (isSuggestion) {
+    const result = suggestionReceipt.parse(body);
+    return { suggestion: result.suggestion, message: outcomes[result.outcome] };
+  }
+  receipt.parse(body);
+  return {
+    suggestion: change.key === "draft_length" ? null : undefined,
+    message: change.value === null ? "Default restored." : "Preference saved.",
+  };
+}
+
 export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) {
   const [view, setView] = useState<View>({ kind: "loading" });
+  const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
-  const pending = useRef<Change | null>(null);
+  const pending = useRef<{ intent: string; body: string } | null>(null);
+  const writing = useRef(false);
   const lifetime = useRef<AbortController | null>(null);
+  const suggestionRead = useRef<AbortController | null>(null);
+  const card = useRef<HTMLElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
 
   const load = useCallback(
     async (signal: AbortSignal) => {
+      suggestionRead.current?.abort();
+      const controller = new AbortController();
+      suggestionRead.current = controller;
+      const readSignal = AbortSignal.any([signal, controller.signal]);
+      void readSuggestion(request, readSignal).then((suggestion) => {
+        if (!readSignal.aborted && suggestion !== undefined) setSuggestion(suggestion);
+      });
       try {
         const read = await request(path, { signal });
         if (!read.ok) throw Error("Doc preferences unavailable");
@@ -105,42 +239,59 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
     addEventListener(
       "doctorcre-session-invalidated",
       () => {
+        controller.abort();
         setView({ kind: "loading" });
+        setSuggestion(null);
         setNotice("");
         pending.current = null;
         lifetime.current = null;
-        controller.abort();
+        writing.current = false;
+        setSaving(false);
       },
       { once: true, signal: controller.signal },
     );
     return () => controller.abort();
   }, [load]);
 
-  async function save(key: string, value: string | null) {
-    if (saving || !lifetime.current) return;
-    const { signal } = lifetime.current;
-    const prior = pending.current;
-    const change =
-      prior?.key === key && prior.value === value ? prior : { key, value, idempotency_key: crypto.randomUUID() };
-    pending.current = change;
+  async function save(change: Change) {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || writing.current) return;
+    const intent = JSON.stringify(change);
+    if (pending.current?.intent !== intent) {
+      pending.current = { intent, body: JSON.stringify({ ...change, idempotency_key: crypto.randomUUID() }) };
+    }
+    const isSuggestion = "action" in change;
+    writing.current = true;
     setSaving(true);
     setNotice("");
     try {
-      const saved = await request(path, {
+      const saved = await request(isSuggestion ? suggestionPath : path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(change),
+        body: pending.current.body,
         signal,
       });
-      if (!saved.ok) throw Error("Doc preference save failed");
-      receipt.parse(await saved.json());
+      const body: unknown = await saved.json().catch(() => null);
+      if (signal.aborted) return;
+      if ([400, 404, 409].includes(saved.status)) pending.current = null;
+      const result = changeResult(saved, body, change);
       pending.current = null;
+      // An aria-disabled action keeps focus until its result replaces the card.
+      if (card.current?.contains(document.activeElement)) status.current?.focus({ preventScroll: true });
+      if (result.suggestion !== undefined) setSuggestion(result.suggestion);
       await load(signal);
-      if (!signal.aborted) setNotice(value === null ? "Default restored." : "Preference saved.");
+      if (!signal.aborted) setNotice(result.message);
     } catch {
-      if (!signal.aborted) setNotice("Couldn’t save the preference. Try again.");
+      if (!signal.aborted) {
+        setNotice(
+          isSuggestion ? "Couldn’t confirm the change. Try again." : "Couldn’t save the preference. Try again.",
+        );
+      }
     } finally {
-      if (!signal.aborted) setSaving(false);
+      if (!signal.aborted) {
+        writing.current = false;
+        setSaving(false);
+      }
     }
   }
 
@@ -149,12 +300,22 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
       <h2 id="docPreferencesTitle">Doc preferences</h2>
       {view.kind === "ready" &&
         view.preferences.map((row) => (
-          <PreferenceRow
-            key={`${row.key}:${row.value}:${row.saved}`}
-            row={row}
-            busy={saving}
-            save={(value) => void save(row.key, value)}
-          />
+          <Fragment key={row.key}>
+            <PreferenceRow
+              key={`${row.value}:${row.saved}`}
+              row={row}
+              busy={saving}
+              save={(value) => void save({ key: row.key, value })}
+            />
+            {row.key === "draft_length" && suggestion && (
+              <DraftLengthSuggestion
+                suggestion={suggestion}
+                saving={saving}
+                save={(change) => void save(change)}
+                card={card}
+              />
+            )}
+          </Fragment>
         ))}
       {view.kind === "error" && (
         <button
@@ -169,7 +330,7 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
           Retry
         </button>
       )}
-      <p role="status">
+      <p role="status" tabIndex={-1} ref={status}>
         {view.kind === "loading"
           ? "Loading Doc preferences…"
           : view.kind === "error"

@@ -83,3 +83,25 @@ export async function deleteGeneratedNotes(
 		throw error;
 	}
 }
+
+export async function decisionNote(
+	tx: Transaction<DB>,
+	change: string,
+	deal: string,
+) {
+	const {
+		rows: [note],
+	} = await sql<{
+		activity_id: string;
+		state: "applied" | "changed" | "undone";
+	}>`
+ select n.record->>'id' activity_id, case when doc_note_has_other_ask((n.record->>'id')::uuid,null)
+ then 'changed' else effect.state end state
+ from change n join change l on ${noteLinkInsert}
+ left join activity live on live.id=(n.record->>'id')::uuid
+ cross join lateral (${generatedNoteState}) effect
+ where n.id=${change} and n.table_name='activity' and n.action='insert'
+ and n.changed_by_job='mail_capture' and n.changed_for_user_id=knowledge_partner()
+ and n.new_value->>'kind'='note' and l.record->>'deal_id'=${deal}`.execute(tx);
+	return note;
+}

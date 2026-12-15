@@ -57,6 +57,7 @@ import { typicalLengths } from "./deals/typical-lengths.ts";
 import { dealWatch } from "./deals/watch.ts";
 import { workflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { docRoutes } from "./doc.ts";
+import { decisionCommands, withDecisionMail } from "./doc-deal-decisions.ts";
 import { draftRewriteRoutes } from "./doc-draft-rewrites.ts";
 import { docHandledRoutes } from "./doc-handled.ts";
 import {
@@ -74,7 +75,7 @@ import { docPreferenceRoutes } from "./doc-preferences.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
-import { homeInbox } from "./home-inbox.ts";
+import { homeDealDecisions, homeInbox } from "./home-inbox.ts";
 import { homeMarks } from "./home-marks.ts";
 import { homeToday } from "./home-today.ts";
 import {
@@ -245,6 +246,7 @@ function workerRouter() {
 const app = workerRouter();
 export const partnerApp = workerRouter();
 app.route("/", claudeResource);
+partnerApp.use("*", (_c, next) => withDecisionMail(next));
 partnerApp.route("/", claudeApp);
 
 app.get("/health", (c) => {
@@ -285,6 +287,8 @@ const engine = new Hono<WorkerEnv>()
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine/doc", docHandledRoutes);
+partnerApi.get("/api/engine/doc/deal-decisions", homeDealDecisions);
+partnerApi.route("/api/engine/doc/deal-decisions", decisionCommands);
 partnerApi.route("/api/engine", territoryRadar);
 partnerApi.route("/api/engine", leadManagement);
 partnerApi.route("/api/engine", dealTours);
@@ -487,4 +491,9 @@ app.route("/jobs", paymentReceiptEvidence);
 app.route("/jobs", signInFixtures);
 app.route("/jobs", agentVerifyMint);
 
-export default app;
+export default {
+	fetch: (...args: Parameters<typeof app.fetch>) =>
+		withDecisionMail(() => app.fetch(...args)),
+	// In-process callers supply their own source validator.
+	request: app.request,
+};

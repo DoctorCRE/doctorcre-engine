@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { StepPurpose } from "../shared/deals.ts";
 import {
@@ -26,10 +26,12 @@ import {
 	releasedAttentionRows,
 } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
+import { failureKind } from "./failure.ts";
 import { homeDisplayDeal } from "./home-deal-context.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
+	readHomeDealDecisions,
 	readHomeMailPriorities,
 	readHomeReviewCards,
 	readHomeReviewDisposition,
@@ -71,12 +73,16 @@ import {
 import { contactSummary } from "./leads/follow-up-reads.ts";
 import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
 import { pendingInquiryCount } from "./marketing/inquiries/policy.ts";
+import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
+import type { NextSaveEnv } from "./next-door.ts";
+import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
 import type { ActivityContact } from "./plain-activity.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
+import { SaveRefusal } from "./save.ts";
 
 const LIMIT = 1000;
 const QUIET_LIMIT = 10;
@@ -1246,3 +1252,28 @@ homeInbox.get("/home/mail-priorities", (c) => {
 		readHomeMailPriorities,
 	);
 });
+
+export async function homeDealDecisions(c: Context<NextSaveEnv>) {
+	const invalid = checkFields(new URL(c.req.url).searchParams, []);
+	if (invalid) return refuse(c, invalid);
+	const writer = c.env.DATABASE_WRITER;
+	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		const result = await nextTransaction(
+			writer.connectionString,
+			"job",
+			async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				const { owner } = await tx
+					.selectNoFrom(ACTING_USER.as("owner"))
+					.executeTakeFirstOrThrow();
+				return readHomeDealDecisions(tx, owner, new Date().toISOString());
+			},
+		);
+		return c.json(result, 200, { "Cache-Control": "private, no-store" });
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		console.warn("Deal decisions read failed:", failureKind(error));
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	}
+}

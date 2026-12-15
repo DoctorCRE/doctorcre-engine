@@ -38,6 +38,11 @@ import {
 	validateDocumentClauseContext,
 } from "./deals/document-comments.ts";
 import {
+	processInboundDecision,
+	reconcileInbound,
+} from "./deals/inbound-decision.ts";
+import { reconcileNudges } from "./deals/nudge.ts";
+import {
 	decideDocApproval,
 	pendingDocApprovals,
 	readDocGrants,
@@ -64,6 +69,9 @@ import {
 	requirePendingDocDraft,
 	undoDocSave,
 } from "./doc-confirmation.ts";
+import { withDecisionMail } from "./doc-deal-decisions.ts";
+import { prepareDealEmail } from "./doc-deal-mail.ts";
+import { debriefDraft, debriefUndo, readDebriefReview } from "./doc-debrief.ts";
 import { cleanRewrites } from "./doc-draft-rewrites.ts";
 import {
 	changeDocEmail,
@@ -354,10 +362,13 @@ function templatePrerequisites(c: Context<DocEnv>) {
 	});
 }
 
+const optedIn = z.literal("1");
+
 type Ask = {
 	files?: Awaited<ReturnType<typeof parseQuestionFiles>>;
 	key: string;
 	knowledgeDraft?: boolean;
+	debrief?: boolean;
 	edit?: HistoricalEdit;
 	args: {
 		question: string;
@@ -441,7 +452,8 @@ async function parseAsk(
 	const request = {
 		key,
 		args,
-		knowledgeDraft: c.req.query("knowledge_draft") === "1",
+		debrief: optedIn.safeParse(c.req.query("debrief")).success,
+		knowledgeDraft: optedIn.safeParse(c.req.query("knowledge_draft")).success,
 		...(files && { files }),
 		...(historical && { edit: historical }),
 	};
@@ -487,6 +499,41 @@ type Turn = Pick<
 		progress: NonNullable<DocTurn["progress"]> | null;
 		backend: DocLinkBackend | null;
 	};
+
+function withoutCapabilities<T>(context: T) {
+	const value = withoutKnowledgeDraftContext(context);
+	if (!isArguments(value) || !("debrief" in value)) return value;
+	const { debrief: _debrief, ...rest } = value;
+	return rest;
+}
+async function projectDebrief(
+	tx: DocTransaction,
+	turn: Turn,
+	enabled = false,
+): Promise<Turn> {
+	const { answer, confirmation } = turn;
+	if (
+		!isArguments(answer) ||
+		!isArguments(answer.proposal) ||
+		answer.proposal.kind !== "debrief"
+	)
+		return turn;
+	if (!enabled)
+		return {
+			...turn,
+			answer: { ...answer, proposal: null },
+			confirmation: null,
+		};
+	if (!confirmation) return turn;
+	const review = await readDebriefReview(tx, turn.id);
+	return {
+		...turn,
+		...review,
+		...("undone" in review.confirmation && {
+			answer: { ...answer, proposal: null },
+		}),
+	};
+}
 
 function projectKnowledgeDraft(turn: Turn, compatible: boolean): Turn {
 	if (compatible) return turn;
@@ -554,8 +601,8 @@ const queued = sql`t.state = 'queued'`;
 const actingLink = sql`link as materialized (select * from ${docLinkState(ACTING_USER)} l)`;
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
 	t.has_question_files,
-	nullif(t.context - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft', '{}'::jsonb) as context,
-	t.answer - 'answered_model' - 'guidance_digest' as answer, t.idempotency_key,
+	nullif(t.context - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft' - 'debrief', '{}'::jsonb) as context,
+	t.answer - 'answered_model' - 'guidance_digest' - 'undo' as answer, t.idempotency_key,
 	t.context ->> 'second_opinion_of' as second_opinion_of,
 	t.answer -> 'answered_model' as answered_model,
 	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
@@ -894,6 +941,7 @@ function opinionContext(context: Turn["context"]) {
 	const {
 		tour_evidence: _tourEvidence,
 		knowledge_draft: _knowledgeDraft,
+		debrief: _debrief,
 		...current
 	} = context;
 	return current;
@@ -1174,7 +1222,7 @@ async function forkChat(
 
 async function reserve(
 	tx: DocTransaction,
-	{ key, args, edit, files, knowledgeDraft }: Ask,
+	{ key, args, edit, files, knowledgeDraft, debrief }: Ask,
 	{
 		skillLaunch,
 		staged,
@@ -1249,7 +1297,14 @@ async function reserve(
 				and t.id = ${prior.id}`.execute(tx);
 		if (!turn) return reject(404, "not_found");
 		if (turn.state !== "failed" || skillLaunch === "button" || files)
-			return { conversation_id, turn: await projectTurnContext(tx, turn) };
+			return {
+				conversation_id,
+				turn: await projectDebrief(
+					tx,
+					await projectTurnContext(tx, turn),
+					debrief,
+				),
+			};
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
 		if (bound) await requirePendingDocDraft(tx, bound);
@@ -1295,7 +1350,7 @@ async function reserve(
 		: { rows: [latest] };
 	const previousTurn = standing ? undefined : (fork?.anchor ?? previousAsk);
 	const previous = draftContext.safeParse(
-		withoutKnowledgeDraftContext(previousTurn?.context),
+		withoutCapabilities(previousTurn?.context),
 	).data;
 	const previousRevision = docEmailContext.safeParse(
 		previousTurn?.context,
@@ -1385,13 +1440,21 @@ async function reserve(
 				},
 			}
 		: context;
-	const turnContext =
+	const capableContext =
 		knowledgeDraft &&
 		!standing &&
 		!skillLaunch &&
 		!(boundContext && "skill" in boundContext)
 			? { ...boundContext, knowledge_draft: true }
 			: boundContext;
+	const turnContext =
+		debrief &&
+		args.context?.kind === "deal" &&
+		recordContext.safeParse(args.context).success &&
+		!skillLaunch &&
+		!standing
+			? { ...capableContext, debrief: true }
+			: capableContext;
 	const answer =
 		active || revision || files || standing || emailQuote || documentClause
 			? null
@@ -1819,7 +1882,7 @@ async function previewOrCreateShare(
 			rows.map((turn) =>
 				prepareDocShareTurn({
 					...turn,
-					context: withoutKnowledgeDraftContext(turn.context),
+					context: withoutCapabilities(turn.context),
 				}),
 			),
 		);
@@ -1935,7 +1998,7 @@ function editedQuestionHash(turn: WaitingAsk, question: string) {
 	if (sortedHash(args) === turn.request_hash)
 		return sortedHash({ ...args, question });
 	// Saved context can be inherited or expanded from a draft reference.
-	const storedContext = withoutKnowledgeDraftContext(turn.context);
+	const storedContext = withoutCapabilities(turn.context);
 	const draft = draftContext.safeParse(storedContext).data;
 	const context = draft ? draftReference.strip().parse(draft) : storedContext;
 	const explicit = { ...args, context };
@@ -2033,55 +2096,68 @@ async function queueStandingJob(
 	return reserved;
 }
 
-export async function dispatchStandingJobs(
+export function dispatchStandingJobs(
 	connection: string,
 	scheduledTime: number,
 	binding?: LiveChannelBinding,
 ) {
-	const now = new Date(scheduledTime).toISOString();
-	const owners = await nextTransaction(connection, "job", (tx) =>
-		tx
-			.selectFrom("app_user")
-			.select("id")
-			.where("is_account_partner", "=", true)
-			.execute(),
-	);
-	for (const { id: owner } of owners) {
-		await docLinkOwnerTransaction(connection, owner, (tx) =>
-			readWatches(tx, now, true),
-		).catch((error: unknown) => {
-			console.warn("Doc watch refresh failed:", failureKind(error));
-		});
-		const jobs = await docLinkOwnerTransaction(
-			connection,
-			owner,
-			async (tx) => {
-				await cleanRewrites(tx, owner);
-				return tx
-					.selectFrom("doc_standing_job")
-					.select("id")
-					.where("paused", "=", false)
-					.orderBy("id")
-					.execute();
-			},
+	return withDecisionMail(async () => {
+		const now = new Date(scheduledTime).toISOString();
+		const owners = await nextTransaction(connection, "job", (tx) =>
+			tx
+				.selectFrom("app_user")
+				.select("id")
+				.where("is_account_partner", "=", true)
+				.execute(),
 		);
-		for (const { id } of jobs) {
-			try {
-				const live = new DocNotices(binding);
-				await live.afterCommit(
-					docLinkOwnerTransaction(
-						connection,
-						owner,
-						live.watch(async (tx) => {
-							await expireDocTurns(tx, owner);
-							await queueStandingJob(tx, id, now);
-						}),
-					),
-				);
-			} catch (error) {
-				if (!(error instanceof DocTurnConflict))
-					console.warn("Doc standing job failed:", failureKind(error));
-			}
+		for (const { id: owner } of owners)
+			await refreshOwnerJobs(connection, owner, now, binding);
+	});
+}
+async function refreshOwnerJobs(
+	connection: string,
+	owner: string,
+	now: string,
+	binding?: LiveChannelBinding,
+) {
+	await docLinkOwnerTransaction(connection, owner, (tx) =>
+		readWatches(tx, now, true),
+	).catch((error: unknown) => {
+		console.warn("Doc watch refresh failed:", failureKind(error));
+	});
+	const keys = await docLinkOwnerTransaction(connection, owner, (tx) =>
+		reconcileInbound(tx, owner),
+	);
+	for (const key of keys)
+		await docLinkOwnerTransaction(connection, owner, (tx) =>
+			processInboundDecision(tx, owner, key, prepareDealEmail),
+		);
+	await reconcileNudges(connection, owner, now, prepareDealEmail);
+	const jobs = await docLinkOwnerTransaction(connection, owner, async (tx) => {
+		await cleanRewrites(tx, owner);
+		return tx
+			.selectFrom("doc_standing_job")
+			.select("id")
+			.where("paused", "=", false)
+			.orderBy("id")
+			.execute();
+	});
+	for (const { id } of jobs) {
+		try {
+			const live = new DocNotices(binding);
+			await live.afterCommit(
+				docLinkOwnerTransaction(
+					connection,
+					owner,
+					live.watch(async (tx) => {
+						await expireDocTurns(tx, owner);
+						await queueStandingJob(tx, id, now);
+					}),
+				),
+			);
+		} catch (error) {
+			if (!(error instanceof DocTurnConflict))
+				console.warn("Doc standing job failed:", failureKind(error));
 		}
 	}
 }
@@ -2132,11 +2208,15 @@ export function docRoutes() {
 			return refuse(c, new Refusal(503, "database_unavailable"));
 		})
 		.get("/watches", async (c) => {
+			const decisions = z
+				.literal("decisions")
+				.safeParse(c.req.query("view")).success;
 			const now = new Date().toISOString();
 			const result = await transact(c, async (tx) => ({
-				items: await readWatches(tx, now),
-				choices:
-					c.req.query("choose") === "1" ? await watchChoices(tx, now) : [],
+				items: await readWatches(tx, now, false, decisions),
+				choices: optedIn.safeParse(c.req.query("choose")).success
+					? await watchChoices(tx, now, decisions)
+					: [],
 			}));
 			return c.json(result, 200, { "Cache-Control": "private, no-store" });
 		})
@@ -2206,7 +2286,10 @@ export function docRoutes() {
 		)
 		.get("/conversations/:id", async (c) => {
 			const id = c.req.param("id");
-			const compatible = c.req.query("knowledge_draft") === "1";
+			const compatible = optedIn.safeParse(
+				c.req.query("knowledge_draft"),
+			).success;
+			const debrief = optedIn.safeParse(c.req.query("debrief")).success;
 			if (!isUuid(id)) return reject(404, "not_found");
 			return c.json(
 				await transactWithExpiry(c, async (tx) => {
@@ -2246,13 +2329,16 @@ export function docRoutes() {
 					);
 					const { turns: projectedTurns, clauseDraftComments } =
 						await projectTurnContexts(tx, turns);
-					const latest = projectedTurns.at(-1);
+					const visible: Turn[] = [];
+					for (const turn of projectedTurns)
+						visible.push(await projectDebrief(tx, turn, debrief));
+					const latest = visible.at(-1);
 					const choices = await playbookChoices(tx, latest);
 					return {
 						conversation,
 						child_jobs,
 						forked_from,
-						turns: projectedTurns.map((turn) => {
+						turns: visible.map((turn) => {
 							const approval = approvals?.get(turn.id);
 							const rawEmailDraft = emailDrafts.get(turn.id);
 							const email_draft = rawEmailDraft
@@ -2263,6 +2349,12 @@ export function docRoutes() {
 								: undefined;
 							return {
 								...projectKnowledgeDraft(turn, compatible),
+								...(rawEmailDraft?.unavailable && {
+									answer: isArguments(turn.answer)
+										? { ...turn.answer, proposal: null }
+										: null,
+									evidence_unavailable: "source" as const,
+								}),
 								...(turn === latest &&
 									choices && { playbook_choices: choices }),
 								...(approval && { approval }),
@@ -2484,6 +2576,12 @@ export function docRoutes() {
 			return downloadDocLocalFiling((run) => transact(c, run), c.env, id);
 		})
 		.get("/turns/:id/skill-artifact/:sha256", userStamp, openDocSkillArtifact)
+		.post(
+			"/turns/:id/debrief/:line/draft",
+			userStamp,
+			debriefDraft(prepareDealEmail),
+		)
+		.post("/turns/:id/debrief/undo", userStamp, debriefUndo)
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)
 		.post("/turns/:id/confirmation/:line/undo", userStamp, undoDocSave)
 		.post("/approvals/:id/decision", userStamp, decideDocApproval)

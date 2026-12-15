@@ -958,7 +958,7 @@ test("A reopened Doc question keeps its place and lets the partner draft a follo
   );
 });
 
-const optedInDetailPath = `${detailPath}?knowledge_draft=1`;
+const optedInDetailPath = `${detailPath}?knowledge_draft=1&debrief=1`;
 const queuedTurn = { ...answeredTurn, idempotency_key: id, state: "queued", answer: null };
 const answered = { ...answeredTurn, idempotency_key: id };
 

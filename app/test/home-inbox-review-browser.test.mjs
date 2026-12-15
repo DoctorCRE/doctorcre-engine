@@ -8,8 +8,15 @@ import { animationsSettled } from './browser-harness.mjs';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
 import { controlFloor } from "./control-floor.ts";
-import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, dashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, mailSuggestions, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
+import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, dashboard as fixtureDashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, mailSuggestions, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
+
+async function dashboard(...args) {
+  const fixture = await fixtureDashboard(...args);
+  await fixture.page.route('**/api/engine/doc/deal-decisions', route =>
+    route.fulfill({ json: { decisions: [], withdrawn: [], handled: [] } }));
+  return fixture;
+}
 
 describe('test/home-inbox-review-browser.test.mjs', () => {
 useHomeSectionsArtifact();
@@ -389,6 +396,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   page.setDefaultTimeout(5000);
   await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+
+  await page.route('**/api/engine/doc/deal-decisions', route =>
+    route.fulfill({ json: { decisions: [], withdrawn: [], handled: [] } }));
 
   const dealId = '00000000-0000-0000-0000-000000000001';
   const callId = '00000000-0000-0000-0000-000000000002';
@@ -2364,4 +2374,231 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(state.draft.body, 'Keep this local edit.');
 });
 
+});
+
+describe('Home deal decisions', () => {
+useHomeSectionsArtifact();
+for (const width of [1440, 390]) {
+  test(`Home groups deal evidence, broker and client drafts, and a timely nudge at ${width}px`, async t => {
+    const { D2, B1 } = await import('../../shared/doc-deal-decisions.ts');
+    const { page, open, state } = await dashboard(t, width, 'dark', 'America/Chicago');
+    const path = '/api/engine/doc/deal-decisions';
+    const draft = D2.effects.find(e => e.kind === 'draft' && e.audience === 'client').draft;
+    const broker = D2.effects.find(e => e.kind === 'draft' && e.audience === 'broker').draft;
+    const note = D2.effects.find(e => e.kind === 'note');
+    const inbound = structuredClone(D2);
+    const reads = { decisions: [inbound, B1], withdrawn: [], handled: [{ deal_id: D2.deal_id, activity_id: D2.source.activity_id, effect: note }] };
+    state.draft = { ...state.draft, draft_id: broker.id, subject: 'Broker wording' };
+    state.items = [{ ...draftCard(), item_id: `reply_draft:${broker.id}`, source_id: broker.id, reply_draft_id: broker.id }];
+    const writes = [];
+    const watches = [];
+    await page.route(`**${path}/watch`, route => {
+      watches.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route(url => url.pathname === path, route => route.fulfill({ json: reads }));
+    await page.route(`**/api/engine/doc/email-drafts/${draft.turn_id}`, route => route.fulfill({ json: {
+      id: draft.turn_id, version: draft.version, conversation_id: id(165), target_kind: 'deal', target_id: D2.deal_id,
+      subject: 'Client wording', body: 'A separate draft for the client.',
+    } }));
+    await page.route(`**${path}/${D2.source.activity_id}/undo-note`, route => {
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 1) return route.abort();
+      inbound.effects = inbound.effects.filter(effect => effect.kind !== 'note');
+      reads.handled = [];
+      return route.fulfill({ json: { status: 'undone', activity_id: D2.source.activity_id, deal_id: D2.deal_id, change_id: note.change_id } });
+    });
+    await open('/?mode=live');
+    const moves = page.getByRole('region', { name: 'Your Moves' });
+    const inboundRow = moves.getByRole('button', { name: /Proposed rent changed/ });
+    await expect(inboundRow).toBeVisible();
+    await expect(moves.getByRole('button', { name: 'All 2' })).toBeVisible();
+    await expect(moves.getByRole('button', { name: 'Email 1' })).toBeVisible();
+    await expect(moves.getByRole('button', { name: 'Tasks 1' })).toBeVisible();
+    await expect(moves.getByText(/2 moves\./)).toBeVisible();
+    await expect(page).toHaveTitle(/^\(2\)/);
+    await inboundRow.click();
+    const workbench = page.getByRole('region', { name: 'Deal decision' });
+    await expect(workbench).toContainText('30 → 32 $/sf/year');
+    await expect(workbench).toContainText('Page 2');
+    await expect(workbench).toContainText('We propose $32 per square foot per year.');
+    await expect(workbench.getByRole('link', { name: 'Update client' })).toHaveAttribute('href', `/doc-chats?chat=${id(165)}&turn=${draft.turn_id}`);
+    await workbench.getByRole('button', { name: 'Reply to broker' }).click();
+    await expect(workbench.getByText('Broker wording', { exact: true })).toBeVisible();
+    await workbench.getByRole('button', { name: 'Undo timeline note' }).click();
+    await workbench.getByRole('button', { name: 'Retry Undo timeline note' }).click();
+    await expect.poll(() => writes.length).toBe(2);
+    assert.deepEqual(writes[1], writes[0]);
+    assert.match(writes[0].idempotency_key, /^[\da-f-]{36}$/);
+    await expect(workbench.getByRole('button', { name: 'Undo timeline note' })).toHaveCount(0);
+    await expect(moves.getByText('Reversible timeline notes (1)')).toHaveCount(0);
+    if (width === 390) await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await moves.getByRole('button', { name: /Awaiting broker/ }).click();
+    const followUp = page.getByRole('region', { name: 'Deal follow-up' });
+    await expect(followUp).toContainText('Please confirm availability.');
+    await followUp.getByRole('button', { name: 'Watch this' }).click();
+    await expect.poll(() => watches.length).toBe(1);
+    assert.deepEqual(watches[0], { target: B1.target, basis: B1.digest, watch: null, action: 'create', idempotency_key: watches[0].idempotency_key });
+    assert.match(watches[0].idempotency_key, /^[\da-f-]{36}$/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+  });
+}
+
+test('D3 keeps local broker text, re-reviews separate messages, and recovers text when a card disappears', async t => {
+  const { D2 } = await import('../../shared/doc-deal-decisions.ts');
+  const { page, open, state } = await dashboard(t, 1440, 'dark', 'America/Chicago');
+  const path = '/api/engine/doc/deal-decisions';
+  const inbound = structuredClone(D2);
+  const reply = inbound.effects.find(e => e.kind === 'draft' && e.audience === 'broker').draft;
+  const client = inbound.effects.find(e => e.kind === 'draft' && e.audience === 'client').draft;
+  state.draft = { ...state.draft, draft_id: reply.id, subject: 'Broker draft' };
+  state.items = [{ ...draftCard(), item_id: `reply_draft:${reply.id}`, source_id: reply.id, reply_draft_id: reply.id }];
+  const reads = { decisions: [inbound], withdrawn: [], handled: [] };
+  const writes = [];
+  const acknowledge = Promise.withResolvers();
+  t.after(() => acknowledge.resolve());
+  await page.route(url => url.pathname === path, route => route.fulfill({ json: reads }));
+  await page.route(`**${path}/${inbound.source.activity_id}/review`, async route => {
+    writes.push(route.request().postDataJSON());
+    if (writes.length < 3) return route.abort();
+    await acknowledge.promise;
+    return route.fulfill({ json: { status: 'reviewed', deal_id: inbound.deal_id, activity_id: inbound.source.activity_id } });
+  });
+  const pending = Promise.withResolvers();
+  t.after(() => pending.resolve());
+  const rewrite = [];
+  await page.route('**/api/engine/doc/draft-rewrites', async route => {
+    const request = route.request().postDataJSON();
+    rewrite.push(request);
+    await pending.promise;
+    return route.fulfill({ json: { id: request.idempotency_key } });
+  });
+  await page.route('**/api/engine/doc/draft-rewrites/*', route =>
+    route.fulfill({ json: { state: 'answered', subject: 'Older rewrite', body: 'Old broker response.' } }));
+
+  await open('/?mode=live');
+  const workbench = page.getByRole('region', { name: 'Deal decision' });
+  await workbench.getByRole('button', { name: 'Reply to broker' }).click();
+  await workbench.getByRole('button', { name: 'Edit', exact: true }).click();
+  const message = workbench.getByRole('textbox', { name: 'Message' });
+  await message.fill('My local broker reply.');
+  await workbench.getByRole('textbox', { name: 'Ask Doc to rewrite' }).fill('Make it shorter.');
+  await workbench.getByRole('button', { name: 'Rewrite', exact: true }).click();
+  await expect.poll(() => rewrite.length).toBe(1);
+  assert.deepEqual(rewrite[0].target, { kind: 'reply', draft_id: reply.id, version: 1 });
+  assert.equal(rewrite[0].body, 'My local broker reply.');
+  await message.fill('Keep this broker text.');
+  pending.resolve();
+
+  inbound.digest = 'b'.repeat(64);
+  inbound.comparisons[0] = { ...inbound.comparisons[0], previous: '32', proposed: '33', quote: 'Revised to 33.' };
+  inbound.questions = [{ text: 'Which reading applies?', href: '/deals' }];
+  inbound.effects = inbound.effects.map(effect => effect.kind === 'draft' ? { ...effect, state: 'changed' } : effect);
+  await refreshOnReturn(page);
+  await expect(workbench).toContainText('32 → 33');
+  await expect(workbench.getByRole('link', { name: 'Which reading applies?' })).toBeVisible();
+  await expect(workbench.getByRole('button', { name: 'Reply to broker' })).toHaveCount(0);
+  await workbench.getByText('Your broker reply', { exact: true }).click();
+  await expect(message).toHaveValue('Keep this broker text.');
+
+  inbound.questions = [];
+  await workbench.getByRole('button', { name: 'Refresh evidence' }).click();
+  await workbench.getByRole('button', { name: 'Review revised messages' }).click();
+  const editor = workbench.getByRole('region', { name: 'Re-review messages' });
+  await editor.getByRole('button', { name: 'Use this wording' }).click();
+  const clientEditor = editor.getByRole('group', { name: 'Client update' });
+  await clientEditor.getByRole('textbox', { name: 'Subject' }).fill('Client subject');
+  await clientEditor.getByRole('textbox', { name: 'Message' }).fill('Only for the client.');
+  await editor.getByRole('button', { name: 'Save reviewed messages' }).click();
+  await editor.getByRole('button', { name: 'Retry Save reviewed messages' }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.deepEqual(writes[0].drafts.map(({ draft, body }) => ({ draft, body })), [
+    { draft: reply, body: 'Keep this broker text.' },
+    { draft: client, body: 'Only for the client.' },
+  ]);
+  assert.equal(writes[0].previous_hash, D2.digest);
+  assert.equal(writes[0].current_hash, inbound.digest);
+  await clientEditor.getByRole('textbox', { name: 'Message' }).fill('Updated client intent.');
+  await editor.getByRole('button', { name: 'Save reviewed messages' }).click();
+  await expect.poll(() => writes.length).toBe(3);
+  assert.notEqual(writes[1].idempotency_key, writes[2].idempotency_key);
+  assert.equal(writes[2].drafts[1].body, 'Updated client intent.');
+
+  await clientEditor.getByRole('textbox', { name: 'Message' }).fill('Local text typed before the save returned.');
+  reads.decisions = [];
+  reads.withdrawn = [reply, client];
+  acknowledge.resolve();
+  await expect(workbench).toHaveCount(0);
+  const recovery = page.getByRole('region', { name: 'Unsaved deal messages' });
+  await recovery.getByText('Recover unsaved email update').click();
+  await expect(recovery.getByRole('textbox', { name: 'Message' })).toHaveValue('Local text typed before the save returned.');
+});
+
+test('Home keeps approved messages read-only and preserves edits on a refused re-review', async t => {
+  const { D2 } = await import('../../shared/doc-deal-decisions.ts');
+  const { page, open } = await dashboard(t, 1440, 'dark', 'America/Chicago');
+  const path = '/api/engine/doc/deal-decisions';
+  const inbound = structuredClone(D2);
+  inbound.digest = 'b'.repeat(64);
+  for (const effect of inbound.effects)
+    if (effect.kind === 'draft') effect.state = effect.audience === 'broker' ? 'changed' : 'approved';
+  const writes = [];
+  await page.route(url => url.pathname === path, route =>
+    route.fulfill({ json: { decisions: [inbound], withdrawn: [], handled: [] } }));
+  await page.route(`**${path}/${inbound.source.activity_id}/review`, route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { error: 'draft_changed' } });
+  });
+  await open('/?mode=live');
+  await page.getByRole('button', { name: /Proposed rent changed/ }).click();
+  const card = page.getByRole('region', { name: 'Deal decision' });
+  await expect(card).toContainText('Client update was approved.');
+  await card.getByRole('button', { name: 'Review revised messages' }).click();
+  const editor = card.getByRole('region', { name: 'Re-review messages' });
+  await expect(editor.getByRole('group', { name: 'Client update' })).toHaveCount(0);
+  await editor.getByLabel('Subject').fill('Revised subject');
+  const message = editor.getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('Keep my wording.');
+  await editor.getByRole('button', { name: 'Save reviewed messages' }).click();
+  await expect(editor).toContainText('The decision could not be saved.');
+  assert.deepEqual(writes[0].drafts.map(line => line.audience), ['broker']);
+  await expect(message).toHaveValue('Keep my wording.');
+});
+
+test('Home keeps legacy work when deal reads disagree or fail, and Cover skips the private read', async t => {
+  const { D2 } = await import('../../shared/doc-deal-decisions.ts');
+  const { page, open, state } = await dashboard(t, 1440, 'dark', 'America/Chicago');
+  const path = '/api/engine/doc/deal-decisions';
+  const reply = D2.effects.find(e => e.kind === 'draft' && e.audience === 'broker').draft;
+  state.items = [{ ...draftCard(), item_id: `reply_draft:${reply.id}`, source_id: reply.id, reply_draft_id: reply.id, source_version: '2' }];
+  let status = 200;
+  let reads = 0;
+  await page.route(url => url.pathname === path, route => {
+    reads++;
+    return status === 200
+      ? route.fulfill({ json: { decisions: [D2], withdrawn: [], handled: [] } })
+      : route.fulfill({ status, json: { error: status === 404 ? 'not_found' : 'database_unavailable' } });
+  });
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6&cover=other', route =>
+    route.fulfill({ json: { ...dashboardOf([]), cover: { user_id: id(94), name: 'Dell' } } }));
+  await open('/?mode=live');
+  const moves = page.getByRole('region', { name: 'Your Moves' });
+  const row = moves.getByRole('button', { name: /Reply to the practice manager/ });
+  await expect(row).toBeVisible();
+  await expect(moves.getByText('Some deal decisions changed.')).toBeVisible();
+  await expect(page).toHaveTitle(/^\(1\)/);
+  status = 503;
+  await moves.getByRole('button', { name: 'Refresh deal decisions' }).click();
+  await expect(moves.getByText('Deal decisions unavailable.')).toBeVisible();
+  await expect(row).toBeVisible();
+  status = 404;
+  await moves.getByRole('button', { name: 'Refresh deal decisions' }).click();
+  await expect(moves.getByText('Deal decisions unavailable.')).toHaveCount(0);
+  await expect(row).toBeVisible();
+  const privateReads = reads;
+  await page.goto(new URL('/?mode=live&cover=other', page.url()).href);
+  await expect(page.getByRole('heading', { name: 'Covering Dell’s shared work' })).toBeVisible();
+  assert.equal(reads, privateReads);
+});
 });

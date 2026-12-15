@@ -444,8 +444,10 @@ flowchart LR
 | [deal_town_history_agent](next.deal_town_history_agent.md) (`history_id`)                         | [deal_town_history](next.deal_town_history.md) (`id`)                      |
 | [deal_town_history_agent](next.deal_town_history_agent.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                                                |
 | [deal_town_history_agent](next.deal_town_history_agent.md) (`party_id`)                           | [party](next.party.md) (`id`)                                              |
+| [doc_deal_decision](next.doc_deal_decision.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                                |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                          | [deal](next.deal.md) (`id`)                                                |
 | [doc_judgment_job](next.doc_judgment_job.md) (`follow_up_deal_id`)                                | [deal](next.deal.md) (`id`)                                                |
+| [doc_nudge_draft](next.doc_nudge_draft.md) (`deal_id`)                                            | [deal](next.deal.md) (`id`)                                                |
 | [doc_skill_session](next.doc_skill_session.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                                |
 | [document](next.document.md) (`deal_id`)                                                          | [deal](next.deal.md) (`id`)                                                |
 | [home_update](next.home_update.md) (`deal_id`)                                                    | [deal](next.deal.md) (`id`)                                                |
@@ -514,7 +516,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (6) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (8) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (5) · [Knowledge](viewpoint-knowledge.md) (6) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (8) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (37) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
+[Activity](viewpoint-activity.md) (6) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (8) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (5) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (5) · [Knowledge](viewpoint-knowledge.md) (6) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (8) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (37) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
 
 ## Tables
 

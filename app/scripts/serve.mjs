@@ -25,6 +25,7 @@ const partner = {
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === '/api/engine/deals') return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals: [] });
+    if (path === '/api/engine/doc/deal-decisions') return Response.json({ decisions: [], withdrawn: [], handled: [] });
     if (path === '/api/engine/doc/conversations') return Response.json({ conversations: chats, next_before: null });
     if (path === '/api/engine/territory-radar/snapshot') return new Response(null, { status: 204 });
     if (path === '/api/engine/territory-radar') return Response.json({

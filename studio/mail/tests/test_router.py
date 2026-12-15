@@ -605,6 +605,34 @@ class OfferTourTests(unittest.TestCase):
     def writes(self, offers=(), tours=(), mail=None):
         return writes(mail or self.mail, self.deals, proposals=[], offers=offers, tour_plans=tours)
 
+    def test_reviewed_offer_pass_preserves_filing_and_recovers_only_the_same_link(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        for bucket in ("routed", "routing_review"):
+            original = {DRAFT: NOW.timestamp() if bucket == "routed" else "write_refused"}
+            state = {"version": 2, bucket: original.copy()}
+            mail = {**self.mail, "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+            reviewed = {**mail, "link_change_id": "9007199254740993", "thread": [{"subject": "Old terms"}]}
+            page = {"emails": [mail], "reviewed": [reviewed], "open_deals": list(self.deals.values())}
+            door = Engine(**{queue: page, OFFER_PATH: lambda _: Reply(503)})
+            def model(context, deals, steps, day):
+                self.assertEqual([row["deal_id"] for row in deals], [DEAL])
+                self.assertNotIn("thread", context)
+                self.assertNotIn("tour_plans", deals[0])
+                return {"offers": [OFFER_ROW], "tour_plans": [TOUR_ROW], "proposals": [FILE_ROW]}
+            self.assertFalse(route(CONFIG, state, lambda: None, door, model, NOW))
+            door.routes[OFFER_PATH] = {}
+            for _ in range(2):
+                self.assertTrue(route(CONFIG, state, lambda: None, door, lambda *_: self.fail("reclassified"), NOW))
+            posts = [(path, request) for method, path, request in door.calls if method == "POST"]
+            self.assertEqual([path for path, _ in posts], [OFFER_PATH, OFFER_PATH])
+            self.assertEqual(posts[0], posts[1])
+            self.assertEqual(posts[0][1]["link_change_id"], reviewed["link_change_id"])
+            self.assertEqual(posts[0][1]["activity_id"], DRAFT)
+            self.assertEqual(state[bucket][DRAFT], original[DRAFT])
+            reviewed["link_change_id"] = "9007199254740995"
+            self.assertTrue(route(CONFIG, state, lambda: None, door, model, NOW))
+            self.assertNotEqual(door.calls[-1][2]["idempotency_key"], posts[0][1]["idempotency_key"])
+
     def test_classification_defaults_both_arrays_and_accepts_extractions(self):
         with patch("studio.mail.router.subprocess.run") as call:
             for value in ('{"response":{"event":"unknown","intent":null,"proof":null}, "proposals":[]}',

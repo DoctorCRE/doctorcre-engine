@@ -46,6 +46,7 @@ import {
   undoAutomaticCompletion,
 } from "./dashboard-read";
 import { useHomeDealContext } from "./deal-context-read.ts";
+import { DealDecisionWorkbench, RecoveredDecisionDrafts } from "./deal-decision-workbench.tsx";
 import type { DealGlance } from "./deal-tiles.ts";
 import { DocHandled } from "./doc-handled.tsx";
 import { DocSpark } from "./doc-spark.tsx";
@@ -60,6 +61,7 @@ import {
   draftRequiresReview,
   hasEngineReview,
   openStepRefusal,
+  proposalIds,
 } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
 import {
@@ -88,9 +90,11 @@ import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { MoveFocus, watchScope } from "./move-focus.tsx";
 import {
+  decisionQueue,
   type HomeMove,
   leadMove,
   type MoveFilter,
+  moveCount,
   moveDealFee,
   moveGroups,
   moveMatches,
@@ -664,6 +668,36 @@ function WarmReplyFocus({
   phone: boolean;
   close: () => void;
 }) {
+  return (
+    <ReviewMovePane move={move} phone={phone} close={close} openHref={move.openHref} openLabel="Open">
+      <dl className="v2-pane-facts">
+        {move.facts.map(({ label, value }) => (
+          <div className="home-warm-reply-fact" key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <OutreachDraft move={move} actor={actor} />
+    </ReviewMovePane>
+  );
+}
+
+function ReviewMovePane({
+  move,
+  phone,
+  close,
+  openHref,
+  openLabel,
+  children,
+}: {
+  move: QueueMove;
+  phone: boolean;
+  close: () => void;
+  openHref: string;
+  openLabel: string;
+  children: ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     if (phone) dialog.current?.showModal();
@@ -686,19 +720,11 @@ function WarmReplyFocus({
           </span>
         </div>
         <h2 className="v2-pane-title">{move.title}</h2>
-        <dl className="v2-pane-facts">
-          {move.facts.map(({ label, value }) => (
-            <div className="home-warm-reply-fact" key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-        <OutreachDraft move={move} actor={actor} />
+        {children}
       </div>
       <footer className="v2-pane-actions">
-        <a className="v2-btn v2-btn--primary" href={move.openHref}>
-          Open
+        <a className="v2-btn v2-btn--primary" href={openHref}>
+          {openLabel}
         </a>
       </footer>
     </>
@@ -965,31 +991,7 @@ function Inbox({
     }
     const snapshot = cache.getQueryData<InboxSnapshot>(queryKey);
     const rows = dashboardCards(snapshot?.items ?? [], meetingDay);
-    if (redesigned) {
-      const live = queueMoves(
-        rows,
-        comingUpDates.rows,
-        meetingOutcomes,
-        snapshotQuiet(snapshot),
-        meetingDay,
-        partner,
-        snapshotPreps(snapshot),
-        snapshotWarmReplies(snapshot),
-      ).filter((move) => filter !== "leads" && moveMatches(move, filter));
-      const kept = live.find(
-        (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
-      );
-      const next = kept ?? leadMove(live, meetingDay)?.move;
-      setMoveId(kept?.id ?? null);
-      setReviewing(next?.kind === "item" ? next.item : null);
-      if (!next) {
-        setSheetOpen(false);
-        focusRow();
-      } else if (!phone && !kept) {
-        focusRow([next.kind === "item" ? next.item.item_id : next.id]);
-      }
-      return kept?.kind === "item" ? kept.item : null;
-    }
+    if (redesigned) return advanceMove(saved, snapshot, rows);
     const live = rows[tileOf(saved)];
     const kept = live.find((item) => cardKey(item) === cardKey(saved));
     const at = queue.findIndex((item) => cardKey(item) === cardKey(saved));
@@ -1001,6 +1003,33 @@ function Inbox({
       null;
     setReviewing(next);
     return kept ?? null;
+  }
+  function advanceMove(saved: InboxItem, snapshot: InboxSnapshot | undefined, rows: ReturnType<typeof dashboardCards>) {
+    const work = decisionQueue(rows, snapshot && "grouped" in snapshot ? snapshot.deal_decisions : undefined);
+    const live = queueMoves(
+      work.tiles,
+      comingUpDates.rows,
+      meetingOutcomes,
+      snapshotQuiet(snapshot),
+      meetingDay,
+      partner,
+      snapshotPreps(snapshot),
+      snapshotWarmReplies(snapshot),
+      work.decisions,
+    ).filter((move) => filter !== "leads" && moveMatches(move, filter));
+    const kept = live.find(
+      (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
+    );
+    const next = kept ?? leadMove(live, meetingDay)?.move;
+    setMoveId(kept?.id ?? null);
+    setReviewing(next?.kind === "item" ? next.item : null);
+    if (!next) {
+      setSheetOpen(false);
+      focusRow();
+    } else if (!phone && !kept) {
+      focusRow([next.kind === "item" ? next.item.item_id : next.id]);
+    }
+    return kept?.kind === "item" ? kept.item : null;
   }
   const reviewFocus = useRef<{
     opener: HTMLElement;
@@ -1513,14 +1542,25 @@ function Inbox({
         placed[tile] = placed[tile].filter((item) => cardKey(item) !== cardKey(reviewing));
     return placed;
   }, [items, today, reviewing, pinnedTile, redesigned]);
+  const decisionRead = query.data && "grouped" in query.data && !query.isError ? query.data.deal_decisions : null;
+  const workbench = useMemo(
+    () => decisionQueue(tiles, redesigned ? decisionRead : undefined),
+    [tiles, decisionRead, redesigned],
+  );
+  const workTiles = workbench.tiles;
+  const decisionCoverage = workbench.decisions.length > 0 || !!decisionRead?.withdrawn.length;
+  const priorCoverage = useRef(false);
   const pinnedReminder = !redesigned && pinnedTile === "reminders" && !reviewing?.covered_by_meeting ? reviewing : null;
   const drawn = {
-    reminders: useTileRows(tiles.reminders, pinnedReminder, true),
-    inbox: useTileRows(tiles.inbox, !redesigned && pinnedTile === "inbox" ? reviewing : null),
-    waiting: useTileRows(tiles.waiting, !redesigned && pinnedTile === "waiting" ? reviewing : null),
+    reminders: useTileRows(workTiles.reminders, pinnedReminder, true),
+    inbox: useTileRows(workTiles.inbox, !redesigned && pinnedTile === "inbox" ? reviewing : null),
+    waiting: useTileRows(workTiles.waiting, !redesigned && pinnedTile === "waiting" ? reviewing : null),
   };
   const homeLoaded = query.data != null;
-  useHomeTabBadge(home, homeLoaded ? outstandingDecisions([...tiles.reminders, ...tiles.inbox]) : null);
+  useHomeTabBadge(
+    home,
+    homeLoaded ? outstandingDecisions([...workTiles.reminders, ...workTiles.inbox]) + workbench.decisions.length : null,
+  );
   const moves = queueMoves(
     drawn,
     comingUpDates.rows,
@@ -1530,6 +1570,7 @@ function Inbox({
     partner,
     meetingPreps,
     snapshotWarmReplies(query.data),
+    workbench.decisions,
   );
   const leadsOnly = filter === "leads";
   const showOutreach = filter === "all" || leadsOnly;
@@ -1555,6 +1596,8 @@ function Inbox({
       ? drawn[tileOf(reviewing)]
       : [];
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
+  const refreshDecisions = () => query.refetch();
+  const coveredWatchIds = workbench.coveredWatchIds;
   const paneShown = !phone || sheetOpen;
   useLayoutEffect(() => {
     if (!redesigned || !settled || !paneShown || !chosenMove || moveId) return;
@@ -1563,8 +1606,16 @@ function Inbox({
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;
-    setReviewing((current) => (item && current && cardKey(current) === cardKey(item) ? current : item));
-  }, [chosenItem, phone, redesigned, saving, sheetOpen]);
+    const checkMembers = decisionCoverage || priorCoverage.current;
+    priorCoverage.current = decisionCoverage;
+    setReviewing((current) => {
+      if (!item || !current || cardKey(current) !== cardKey(item)) return item;
+      if (!checkMembers) return current;
+      const next = [draftReference(item)?.id, ...proposalIds(item)].join(":");
+      const open = [draftReference(current)?.id, ...proposalIds(current)].join(":");
+      return next === open ? current : item;
+    });
+  }, [chosenItem, decisionCoverage, phone, redesigned, saving, sheetOpen]);
   function position(open: InboxItem) {
     const at = queue.findIndex((item) => cardKey(item) === cardKey(open));
     if (at < 0) return undefined;
@@ -1952,7 +2003,11 @@ function Inbox({
     const needsReviewElement = Boolean(reviewing && (renderReviewOnly || (!redesigned && open)));
     const reviewElement = needsReviewElement && reviewing && (
       <ReviewCard
-        key={cardKey(reviewing)}
+        key={
+          decisionCoverage
+            ? [cardKey(reviewing), draftReference(reviewing)?.id, ...proposalIds(reviewing)].join(":")
+            : cardKey(reviewing)
+        }
         item={reviewing.checklist ? item : reviewing}
         liveVersion={items.find((current) => cardKey(current) === cardKey(reviewing))?.base_version}
         docLinkRequest={docLinkRequest}
@@ -2438,6 +2493,26 @@ function Inbox({
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
       return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
+    if (move.kind === "decision")
+      return (
+        <ReviewMovePane
+          key={move.id}
+          move={move}
+          phone={phone}
+          close={closeSheet}
+          openHref={`/deals?deal=${move.work.decision.deal_id}`}
+          openLabel="Open deal"
+        >
+          <DealDecisionWorkbench
+            work={move.work}
+            drafts={drafts}
+            client={client.linkedReview.client}
+            docLinkRequest={docLinkRequest}
+            readOnly={readOnly}
+            refresh={refreshDecisions}
+          />
+        </ReviewMovePane>
+      );
     const item = move.kind === "item" ? move.item : null;
     const dealId = moveDealId(move);
     const glance = dealId ? dealContext.data?.[dealId] : undefined;
@@ -2637,14 +2712,35 @@ function Inbox({
           >
             {docLinkRequest && (
               <section className="home-ribbon-watch" aria-label="Doc watch">
-                <DocWatches request={docLinkRequest} home scope={watchScope(chosenMove)} />
+                <DocWatches
+                  request={docLinkRequest}
+                  home
+                  scope={chosenMove?.kind === "decision" ? chosenMove.work.decision.deal_id : watchScope(chosenMove)}
+                  {...{ coveredWatchIds }}
+                />
               </section>
             )}
           </DayRibbon>
           <section className="home-queue" aria-label="Your Moves">
             {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
             {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
+            {settled && !readStatus && (decisionRead === null || workbench.stale) && (
+              <p className="home-read-status" role="status">
+                {workbench.stale ? "Some deal decisions changed." : "Deal decisions unavailable."}{" "}
+                <button className="v2-btn v2-btn--quiet" type="button" onClick={() => void refreshDecisions()}>
+                  Refresh deal decisions
+                </button>
+              </p>
+            )}
+            {settled && (
+              <RecoveredDecisionDrafts
+                drafts={drafts}
+                decisions={workbench.decisions}
+                withdrawn={decisionRead?.withdrawn}
+              />
+            )}
             <DocHandled
+              notes={decisionRead?.handled}
               day={meetingDay}
               show={settled}
               phone={phone}
@@ -2671,7 +2767,7 @@ function Inbox({
                     const count =
                       value === "leads"
                         ? outreachDraftCount
-                        : moves.filter((move) => moveMatches(move, value)).length +
+                        : moveCount(moves.filter((move) => moveMatches(move, value))) +
                           (value === "all" ? outreachDraftCount : 0);
                     return (
                       <button
@@ -2722,7 +2818,7 @@ function Inbox({
                   const lead = group === "Today" ? leadMove(rows, meetingDay)?.move : undefined;
                   const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
                   const todayOutreach = filter === "all" && group === "Today";
-                  const count = rows.length + (todayOutreach ? outreachDraftCount : 0);
+                  const count = moveCount(rows) + (todayOutreach ? outreachDraftCount : 0);
                   if (!count && !(todayOutreach && outreach.confirmed)) return null;
                   return (
                     <section key={group} aria-label={group} className="home-move-group">
@@ -3094,8 +3190,10 @@ function LinkedReview({
 
   useEffect(() => {
     if (data?.state === "deal") location.replace(data.href);
-    else if (data && data.state !== "active" && itemId.startsWith("reply_draft:"))
-      drafts.engine.write(itemId.slice("reply_draft:".length).toLowerCase(), null);
+    else if (data && data.state !== "active" && itemId.startsWith("reply_draft:")) {
+      const id = itemId.slice("reply_draft:".length).toLowerCase();
+      if (!drafts.decisionReplies.has(id)) drafts.engine.write(id, null);
+    }
   }, [data, drafts, itemId]);
 
   if (!data)

@@ -6,6 +6,7 @@ import {
 	type Transaction,
 } from "kysely";
 import { jsonObjectFrom } from "kysely/helpers/postgres";
+import type { DealDecisions } from "../shared/doc-deal-decisions.ts";
 import type { HomeDisplayDeal } from "../shared/home.ts";
 import { callFollowUpFor } from "./activity/call-recorder.ts";
 import {
@@ -1677,5 +1678,21 @@ export async function readHomeMailPriorities(
 				}),
 			),
 		more: rows.length > limit,
+	};
+}
+
+export async function readHomeDealDecisions(
+	tx: Transaction<DB>,
+	owner: string,
+	now: string,
+): Promise<DealDecisions> {
+	const { readInboundDecisions } = await import("./deals/inbound-decision.ts");
+	const { readNudges } = await import("./deals/nudge.ts");
+	const inbound = await readInboundDecisions(tx, owner);
+	const nudges = await readNudges(tx, owner, now);
+	return {
+		decisions: [...inbound.decisions, ...nudges.decisions],
+		withdrawn: [...inbound.withdrawn, ...nudges.withdrawn],
+		handled: inbound.handled,
 	};
 }

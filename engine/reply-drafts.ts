@@ -3,6 +3,7 @@ import { type Context, Hono } from "hono";
 import { sql, type Transaction, type Updateable } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
+import type { DealDraft } from "../shared/doc-deal-decisions.ts";
 import type { ReplyDraftReceipt } from "../shared/home.ts";
 import {
 	checkTypedMail,
@@ -25,11 +26,19 @@ import { assignAttentionRelease } from "./attention-sweeps.ts";
 import type { JsonObject } from "./database.d.ts";
 import { partnerAddress } from "./deals/attention.ts";
 import {
+	checkDecisionDraft,
+	decisionDraftRefusal,
+	noRecipientHold,
+} from "./doc-deal-mail.ts";
+import {
 	checkDocEmailDestination,
+	currentDocEmailGuidance,
 	freezeDocEmailCopy,
+	liveDocEmailDestination,
 	lockDocEmailCopy,
 	requireFilledEmail,
 } from "./doc-email.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
 import {
 	learnDraft,
 	recordSignal,
@@ -188,13 +197,39 @@ const attachmentQuery = z.object({
 	claim_token: uuid,
 });
 
-export function changePendingDraft(
+type PendingDraftEdit = { version: number } & (
+	| { subject: string; body: string }
+	| { reason: string }
+);
+type PendingReply = { id: string; revision: number; status: string };
+
+export async function changePendingDraft(
 	tx: Transaction<DB>,
-	draft: { id: string; revision: number; status: string },
-	request: { version: number } & (
-		| { subject: string; body: string }
-		| { reason: string }
-	),
+	draft: PendingReply &
+		({ owner_user_id: string } | { mailbox_user_id: string }),
+	request: PendingDraftEdit,
+) {
+	if (!("reason" in request)) {
+		const owner =
+			"owner_user_id" in draft ? draft.owner_user_id : draft.mailbox_user_id;
+		const ref = {
+			kind: "reply",
+			id: draft.id,
+			revision: draft.revision,
+		} as const;
+		const refusal = decisionDraftRefusal(
+			await checkDecisionDraft(tx, ref, owner, "edit"),
+			ref,
+		);
+		if (refusal) fail(refusal);
+	}
+	return saveReviewedReplyText(tx, draft, request);
+}
+
+export function saveReviewedReplyText(
+	tx: Transaction<DB>,
+	draft: PendingReply,
+	request: PendingDraftEdit,
 ) {
 	const current = { version: draft.revision };
 	if (request.version !== draft.revision)
@@ -244,6 +279,27 @@ async function locked(
 	if (!draft) return fail(new Refusal(404, "not_found"));
 	if (draft.owner_user_id !== user.id)
 		fail(new Refusal(403, "not_mailbox_owner"));
+	return draft;
+}
+
+async function lockedForReview(
+	tx: Transaction<DB>,
+	c: Context<NextSaveEnv>,
+	id: string,
+) {
+	const user = await owner(tx, c);
+	const first = await tx
+		.selectFrom("reply_draft")
+		.select(["email_activity_id", "owner_user_id"])
+		.where("id", "=", id)
+		.executeTakeFirst();
+	if (!first) return fail(new Refusal(404, "not_found"));
+	if (first.owner_user_id !== user.id)
+		return fail(new Refusal(403, "not_mailbox_owner"));
+	await lockReplyReviewConversation(tx, first.email_activity_id);
+	const draft = await locked(tx, c, id);
+	if (draft.email_activity_id !== first.email_activity_id)
+		return fail(draftChanged(draft.revision));
 	return draft;
 }
 
@@ -436,6 +492,36 @@ function savePendingDraft(
 	);
 }
 
+async function checkLegacyApproval(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	request: Fitted<typeof submission>,
+) {
+	if (request.scheduled_for !== undefined)
+		fail(
+			new Refusal(400, "invalid_field_value", { fields: ["scheduled_for"] }),
+		);
+	if (
+		request.review_activity_id ||
+		(await hasManagedRelease(tx, draft.id)) ||
+		draft.status === "dismissed"
+	)
+		fail(draftChanged(draft.revision));
+}
+
+function replyNeedsDocReview(reader: string | undefined, draft: LockedDraft) {
+	return (
+		(draft.proposed_by_job === "mail_capture" ||
+			draft.proposed_by_job === "follow_up_draft") &&
+		needsDocReview(reader, {
+			owner_user_id: draft.owner_user_id,
+			activity_id: draft.email_activity_id,
+			kind: "reply_draft",
+			follow_up: draft.proposed_by_job === "follow_up_draft",
+		})
+	);
+}
+
 export const replyDrafts = new Hono<ReplyEnv>().post(
 	"/reply-drafts/:id/submission",
 	async (c) => {
@@ -457,41 +543,33 @@ export const replyDrafts = new Hono<ReplyEnv>().post(
 				return parsed instanceof Refusal ? parsed : { ...parsed, draft_id };
 			},
 			async (tx, request) => {
-				const draft = await locked(tx, c, request.draft_id);
+				const draft = await lockedForReview(tx, c, request.draft_id);
 				const managed = request.delivery_contract === "managed";
-				if (!managed) {
-					if (request.scheduled_for !== undefined)
-						fail(
-							new Refusal(400, "invalid_field_value", {
-								fields: ["scheduled_for"],
-							}),
-						);
-					if (
-						request.review_activity_id ||
-						(await hasManagedRelease(tx, draft.id)) ||
-						draft.status === "dismissed"
-					)
-						fail(draftChanged(draft.revision));
-				}
+				if (!managed) await checkLegacyApproval(tx, draft, request);
 				if (draft.revision !== request.version)
 					fail(
 						new Refusal(409, "version_conflict", { version: draft.revision }),
 					);
+				const ref = decisionRef(draft);
+				const checked = await checkDecisionDraft(
+					tx,
+					ref,
+					draft.owner_user_id,
+					"approval",
+					[request.to],
+				);
+				const refusal = decisionDraftRefusal(checked, ref);
+				if (refusal) fail(refusal);
+				if (checked.kind === "current" && !managed)
+					fail(draftChanged(draft.revision, "review_required"));
 				if (managed && draft.status !== "pending") {
 					const release = await currentRelease(tx, draft);
 					if (!release?.review_required_at || !request.review_activity_id)
 						fail(draftChanged(draft.revision));
 				}
 				if (
-					draft.status === "pending" &&
-					(draft.proposed_by_job === "mail_capture" ||
-						draft.proposed_by_job === "follow_up_draft") &&
-					(await needsDocReview(c.env.DATABASE?.connectionString, {
-						owner_user_id: draft.owner_user_id,
-						activity_id: draft.email_activity_id,
-						kind: "reply_draft",
-						follow_up: draft.proposed_by_job === "follow_up_draft",
-					}))
+					(draft.status === "pending" || checked.kind === "current") &&
+					(await replyNeedsDocReview(c.env.DATABASE?.connectionString, draft))
 				)
 					fail(draftChanged(draft.revision, "review_in_doc"));
 				requireFilledEmail(request, draft.revision);
@@ -963,9 +1041,19 @@ async function lockManagedDraft(
 	tx: Transaction<DB>,
 	c: Context<NextSaveEnv>,
 	id: string,
+	review = false,
 ) {
 	await owner(tx, c);
-	return (await lockDocEmailCopy(tx, id)) ?? locked(tx, c, id);
+	return (
+		(await lockDocEmailCopy(tx, id)) ??
+		(review ? lockedForReview(tx, c, id) : locked(tx, c, id))
+	);
+}
+
+function decisionRef(draft: ReleaseDraft): DealDraft {
+	return "doc" in draft
+		? { kind: "doc_email", turn_id: draft.doc.id, version: draft.doc.version }
+		: { kind: "reply", id: draft.id, revision: draft.revision };
 }
 const draftChanged = (version: number, reason?: string) =>
 	new Refusal(409, "draft_changed", { version, ...(reason && { reason }) });
@@ -1070,7 +1158,6 @@ async function checkReview(
 	draft: LockedDraft,
 	refreshed?: string,
 ) {
-	await lockReplyReviewConversation(tx, draft.email_activity_id);
 	const evidence = await replyEvidence(tx, draft.id);
 	const {
 		conversation_id,
@@ -1276,7 +1363,24 @@ function saveRetry(c: Context<ReplyEnv>) {
 				["attempt_id", "previous_attempt_id"],
 			),
 		async (tx, request) => {
-			const draft = await lockManagedDraft(tx, c, request.draft_id);
+			const draft = await lockManagedDraft(tx, c, request.draft_id, true);
+			const ref = decisionRef(draft);
+			const recipient = "doc" in draft ? draft.recipient : draft.to_address;
+			const checked = await checkDecisionDraft(
+				tx,
+				ref,
+				draft.owner_user_id,
+				"retry",
+				recipient ? [recipient] : [],
+			);
+			const decisionRefusal = decisionDraftRefusal(checked, ref);
+			if (decisionRefusal) return fail(decisionRefusal);
+			if (
+				"doc" in draft &&
+				checked.kind === "current" &&
+				!(await currentDocEmailGuidance(tx, draft.doc))
+			)
+				return fail(new Refusal(409, "guidance_changed"));
 			const successor = await tx
 				.selectFrom("reply_draft_release")
 				.select([
@@ -1337,6 +1441,11 @@ function saveRetry(c: Context<ReplyEnv>) {
 				);
 				return { ...copy, status: "approved", sha256: digest(draft.doc) };
 			}
+			if (
+				checked.kind === "current" &&
+				(await replyNeedsDocReview(c.env.DATABASE?.connectionString, draft))
+			)
+				return fail(draftChanged(draft.revision, "review_in_doc"));
 			if (draft.to_address === null) return fail(draftChanged(draft.revision));
 			const review = await checkReview(tx, draft, request.review_activity_id);
 			if (review instanceof Refusal) return fail(review);
@@ -1428,6 +1537,49 @@ function closeForReview(tx: Transaction<DB>, draft: ReleaseDraft) {
 		.execute();
 }
 
+async function rescheduleReview(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	reader: string | undefined,
+) {
+	const ref = decisionRef(draft);
+	const checked = await checkDecisionDraft(
+		tx,
+		ref,
+		draft.owner_user_id,
+		"reschedule",
+		draft.to_address ? [draft.to_address] : [],
+	);
+	const guidanceChanged =
+		checked.kind === "current" && (await replyNeedsDocReview(reader, draft));
+	const review =
+		decisionDraftRefusal(checked, ref) ??
+		(guidanceChanged ? draftChanged(draft.revision, "review_in_doc") : null) ??
+		(await checkReview(tx, draft));
+	if (!(review instanceof Refusal)) return;
+	await closeForReview(tx, draft);
+	const refusal = {
+		state: "review_required",
+		status: review.status,
+		error: review.error,
+		version: draft.revision,
+	};
+	const {
+		reason,
+		review_activity_id: blocked_activity_id,
+		review_happened_at: blocked_at,
+	} = review.extra;
+	if (reason !== "newer_partner_reply")
+		return {
+			...refusal,
+			reason:
+				typeof reason === "string" ? reason : "review_evidence_unavailable",
+		};
+	if (!isUuid(blocked_activity_id) || typeof blocked_at !== "string")
+		throw new Error("Blocking reply metadata missing");
+	return { ...refusal, reason, blocked_activity_id, blocked_at };
+}
+
 async function changeSchedule(
 	c: Context<ReplyEnv>,
 	action: "send-now" | "cancel",
@@ -1437,7 +1589,10 @@ async function changeSchedule(
 		`reply-release-${action}`,
 		(body) => releaseRequest(c, body, {}, []),
 		async (tx, request) => {
-			const draft = await locked(tx, c, request.draft_id);
+			const draft =
+				action === "send-now"
+					? await lockedForReview(tx, c, request.draft_id)
+					: await locked(tx, c, request.draft_id);
 			const release = await currentRelease(tx, draft, request.version);
 			if (!release?.scheduled_for) return fail(draftChanged(draft.revision));
 			const receipt = {
@@ -1478,30 +1633,12 @@ async function changeSchedule(
 				};
 			}
 			if (release.review_required_at) return fail(draftChanged(draft.revision));
-			const review = await checkReview(tx, draft);
-			if (review instanceof Refusal) {
-				await closeForReview(tx, draft);
-				const refusal = {
-					state: "review_required",
-					status: review.status,
-					error: review.error,
-					version: draft.revision,
-				};
-				const {
-					reason,
-					review_activity_id: blocked_activity_id,
-					review_happened_at: blocked_at,
-				} = review.extra;
-				if (reason === "review_evidence_unavailable")
-					return { ...refusal, reason };
-				if (
-					reason !== "newer_partner_reply" ||
-					!isUuid(blocked_activity_id) ||
-					typeof blocked_at !== "string"
-				)
-					throw new Error("Blocking reply metadata missing");
-				return { ...refusal, reason, blocked_activity_id, blocked_at };
-			}
+			const review = await rescheduleReview(
+				tx,
+				draft,
+				c.env.DATABASE?.connectionString,
+			);
+			if (review) return review;
 			await requireSender(c.env, draft.owner_user_id);
 			if (!release.due)
 				await changeRelease(tx, draft)
@@ -1518,7 +1655,13 @@ async function changeSchedule(
 	if (!isChangeId(version))
 		return refuse(c, new Refusal(503, "database_unavailable"));
 	if (reason !== "newer_partner_reply")
-		return refuse(c, draftChanged(version, "review_evidence_unavailable"));
+		return refuse(
+			c,
+			draftChanged(
+				version,
+				typeof reason === "string" ? reason : "review_evidence_unavailable",
+			),
+		);
 	if (!isUuid(blocked_activity_id) || typeof blocked_at !== "string")
 		return refuse(c, draftChanged(version, reason));
 	const happenedAt = new Date(blocked_at);
@@ -1678,6 +1821,128 @@ function claimRelease(c: Context<ReplyEnv>) {
 	);
 }
 
+type DispatchClaim = {
+	claim_token: string;
+	attempt_id: string;
+	manifest_sha256: string;
+};
+
+function dispatchWindow(
+	tx: Transaction<DB>,
+	draft: ReleaseDraft,
+	claim: DispatchClaim,
+) {
+	return changeRelease(tx, draft)
+		.where("mailbox_user_id", "=", draft.owner_user_id)
+		.where("claim_token", "=", claim.claim_token)
+		.where("manifest_sha256", "=", claim.manifest_sha256)
+		.where("claim_expires_at", ">", sql<string>`clock_timestamp()`)
+		.where("ready_at", "<=", sql<string>`clock_timestamp()`)
+		.where("outcome", "=", "pending")
+		.where("cancelled_at", "is", null)
+		.where("dispatched_at", "is", null)
+		.where("review_required_at", "is", null)
+		.where((eb) =>
+			eb.or([
+				eb("attempt_id", "is", null),
+				eb("attempt_id", "=", claim.attempt_id),
+			]),
+		);
+}
+
+async function ownerDispatchReview(
+	connection: string,
+	reader: string | undefined,
+	draft: ReleaseDraft,
+	release: Release,
+	recipient: string,
+) {
+	const ref = decisionRef(draft);
+	return docLinkOwnerTransaction(
+		connection,
+		draft.owner_user_id,
+		async (tx) => {
+			const current = await currentRelease(tx, draft);
+			if (
+				!current ||
+				current.mailbox_user_id !== draft.owner_user_id ||
+				current.manifest_sha256 !== release.manifest_sha256 ||
+				current.claim_token !== release.claim_token ||
+				!waitingRelease(current)
+			)
+				return { refusal: draftChanged(draft.revision), bound: false };
+			const checked = await checkDecisionDraft(
+				tx,
+				ref,
+				draft.owner_user_id,
+				"dispatch",
+				[recipient],
+			);
+			const refusal = decisionDraftRefusal(checked, ref);
+			if (refusal) return { refusal, bound: true };
+			const bound = checked.kind === "current";
+			if (
+				"doc" in draft &&
+				bound &&
+				!(await currentDocEmailGuidance(tx, draft.doc))
+			)
+				return { refusal: new Refusal(409, "guidance_changed"), bound };
+			if (
+				bound &&
+				!("doc" in draft) &&
+				(await replyNeedsDocReview(reader, draft))
+			)
+				return {
+					refusal: draftChanged(draft.revision, "review_in_doc"),
+					bound,
+				};
+			return { refusal: null, bound };
+		},
+	);
+}
+
+async function grantDispatch(
+	tx: Transaction<DB>,
+	draft: ReleaseDraft,
+	claim: DispatchClaim,
+	release: Release,
+	recipient: string,
+	bound: boolean,
+) {
+	const destination =
+		"doc" in draft
+			? liveDocEmailDestination(draft.doc, recipient)
+			: bound
+				? noRecipientHold(recipient)
+				: sql<boolean>`true`;
+	const window = dispatchWindow(tx, draft, claim);
+	const granted = await window
+		.set({
+			attempt_id: claim.attempt_id,
+			dispatched_at: sql<string>`clock_timestamp()`,
+		})
+		.where(currentReleaseCc)
+		.where(destination)
+		.where(
+			sql<boolean>`doc_release_matches(draft_id, approved_revision, manifest_sha256, claim_token)`,
+		)
+		.returning("attempt_id")
+		.executeTakeFirst();
+	if (granted) return granted;
+	const cc = await currentFrozenCc(tx, release);
+	await window
+		.set({
+			review_required_at: sql<string>`clock_timestamp()`,
+			claim_token: null,
+			claim_expires_at: null,
+		})
+		.execute();
+	return draftChanged(
+		draft.revision,
+		!cc ? "partner_cc_changed" : bound ? "review_required" : undefined,
+	);
+}
+
 async function dispatchRelease(c: Context<ReplyEnv>) {
 	const body: unknown = await c.req.json().catch(() => undefined);
 	if (!isArguments(body)) return refuse(c, new Refusal(400, "invalid_json"));
@@ -1701,7 +1966,7 @@ async function dispatchRelease(c: Context<ReplyEnv>) {
 			"save",
 			async (tx) => {
 				await stampNextSave(tx, c.get("stamp"));
-				const draft = await lockManagedDraft(tx, c, request.draft_id);
+				const draft = await lockManagedDraft(tx, c, request.draft_id, true);
 				const release = await requireRelease(tx, draft, request.version);
 				if (
 					release.manifest_sha256 !== request.manifest_sha256 ||
@@ -1725,9 +1990,22 @@ async function dispatchRelease(c: Context<ReplyEnv>) {
 				if (!sameAttachments(attachments, request.staged_attachments ?? []))
 					return draftChanged(draft.revision, "attachments_not_staged");
 				await checkFrozenAttachments(tx, c.env, release, attachments);
+				const recipient = isArguments(release.manifest) && release.manifest.to;
+				if (typeof recipient !== "string") return draftChanged(draft.revision);
+				const ownerReview = await ownerDispatchReview(
+					writer.connectionString,
+					c.env.DATABASE?.connectionString,
+					draft,
+					release,
+					recipient,
+				);
+				if (ownerReview.refusal) {
+					await closeForReview(tx, draft);
+					return ownerReview.refusal;
+				}
 				if ("doc" in draft) {
 					const refusal = await checkDocEmailDestination(tx, draft.doc, [
-						draft.recipient,
+						recipient,
 					]);
 					if (refusal) {
 						await changeRelease(tx, draft)
@@ -1752,22 +2030,15 @@ async function dispatchRelease(c: Context<ReplyEnv>) {
 					}
 				}
 				await requireSender(c.env, draft.owner_user_id);
-				const fenced = await changeRelease(tx, draft)
-					.set({
-						attempt_id: request.attempt_id,
-						dispatched_at: sql<string>`clock_timestamp()`,
-					})
-					.where("claim_expires_at", ">", sql<string>`clock_timestamp()`)
-					.where(currentReleaseCc)
-					.returning("attempt_id")
-					.executeTakeFirst();
-				if (!fenced && !(await currentFrozenCc(tx, release))) {
-					await closeForReview(tx, draft);
-					return draftChanged(draft.revision, "partner_cc_changed");
-				}
-				return fenced
-					? { ...receipt, granted: true }
-					: draftChanged(draft.revision);
+				const grant = await grantDispatch(
+					tx,
+					draft,
+					request,
+					release,
+					recipient,
+					ownerReview.bound,
+				);
+				return grant instanceof Refusal ? grant : { ...receipt, granted: true };
 			},
 		);
 		return result instanceof Refusal ? refuse(c, result) : c.json(result);

@@ -12,6 +12,7 @@ import { ACTING_USER } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { reviewReplacementOffer } from "./auto-offer-tour.ts";
 import {
 	groundLeaseReadings,
 	leaseCandidateOf,
@@ -33,6 +34,7 @@ import {
 	sameSuites,
 	storedEvidence,
 } from "./lease-projection.ts";
+import { seedInboundMail } from "./mail-comparison.ts";
 
 type Tx = Transaction<DB>;
 type DealDocument = { deal_id: string; document_id: string };
@@ -460,9 +462,34 @@ async function saveStructured(
 
 async function saveExtraction(tx: Tx, request: Extraction) {
 	const document = await lockDocument(tx, request, true, "not_found");
-	return request.method === "pdf_text"
+	const result = await (request.method === "pdf_text"
 		? savePdfText(tx, document, request)
-		: saveStructured(tx, document, request);
+		: saveStructured(tx, document, request));
+	if (
+		!result.existing &&
+		(result.candidate.document_type === "lease" ||
+			versionsExistingLease(result.candidate.document_type))
+	)
+		await seedInboundMail(tx, document.deal_id, document);
+	if (!result.existing && result.candidate.document_type === "loi") {
+		const read = await inboundDocument(tx, document);
+		if (read?.target.status === "resolved") {
+			const pdf = await tx
+				.selectFrom("document_extraction")
+				.select("pages")
+				.where("id", "=", read.extraction_id)
+				.executeTakeFirst();
+			if (pdf?.pages)
+				await reviewReplacementOffer(
+					tx,
+					document.deal_id,
+					read.target.property_id,
+					read.candidate,
+					pdf.pages,
+				);
+		}
+	}
+	return result;
 }
 
 async function replayExtraction(
@@ -785,3 +812,33 @@ export const leaseSaves = new Hono<NextSaveEnv>().post(
 		);
 	},
 );
+
+export async function inboundDocument(tx: Tx, ids: DealDocument) {
+	const document = await readDocument(tx, ids, true);
+	if (!document) return;
+	const selection = await engineSelection(tx, document);
+	if (!selection?.extraction_id || !selection.evidence) return;
+	const projected = projectedCandidate(document, selection);
+	const saved = await currentLease(tx, ids.deal_id);
+	const review = leaseReview(
+		projected,
+		await dealProperties(tx, ids.deal_id),
+		saved,
+	);
+	const version =
+		saved &&
+		(await tx
+			.selectFrom("lease_version")
+			.select("id")
+			.where("lease_id", "=", saved.lease_id)
+			.where("version", "=", saved.version)
+			.executeTakeFirst());
+	return {
+		candidate: projected.candidate,
+		target: review.target,
+		saved,
+		base_version_id: version?.id ?? null,
+		extraction_id: selection.extraction_id,
+		coverage: selection.coverage ?? "unknown",
+	};
+}

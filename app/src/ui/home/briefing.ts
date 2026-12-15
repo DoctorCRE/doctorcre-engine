@@ -1,7 +1,7 @@
 import { centralToday } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import { draftReference } from "./engine-review.ts";
-import { type LeadMove, leadMove, paneHeader, type QueueMove } from "./move-queue.ts";
+import { type LeadMove, leadMove, moveCount, paneHeader, type QueueMove } from "./move-queue.ts";
 import { tileOf } from "./sections.tsx";
 import { type MeetingRow, nowLine } from "./today-lines.ts";
 
@@ -35,7 +35,8 @@ export function docsRead(
 ): string | null {
   if (!moves) return null;
   const sentences: string[] = [];
-  if (moves.length) sentences.push(`${moves.length} move${moves.length === 1 ? "" : "s"}.`);
+  const count = moveCount(moves);
+  if (count) sentences.push(`${count} move${count === 1 ? "" : "s"}.`);
   const lead = leadMove(moves, today);
   if (lead) {
     const name = paneHeader(lead.move) ?? lead.move.title;
@@ -55,6 +56,10 @@ type DocWork = "draft" | "prep" | "in motion";
 /** What Doc already did for a move: a reply it drafted, one it is sending, or a meeting brief it built. */
 export function docWork(move: QueueMove): DocWork | null {
   if (move.kind === "prep") return "prep";
+  if (move.kind === "decision")
+    return move.work.decision.effects.some((effect) => effect.kind === "draft" && effect.state === "review")
+      ? "draft"
+      : null;
   if (move.kind !== "item") return null;
   const draft = draftReference(move.item);
   if (!draft) return null;
@@ -91,6 +96,7 @@ export function docsTake(
   today: string,
   nextStep?: string | null,
 ): string | null {
+  if (move.kind === "decision") return null;
   const work = docWork(move);
   const lead = leadMove(moves, today);
   const isLead = lead?.move.id === move.id;

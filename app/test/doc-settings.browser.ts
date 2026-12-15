@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
@@ -19,7 +20,7 @@ async function settingsFixture(
   t: TestContext,
   width: number,
   respond: (request: Request) => Promise<Response>,
-  actor: () => "joe" | "dell" = () => "joe",
+  actor: () => "joe" | "dell" | null = () => "joe",
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
@@ -30,7 +31,9 @@ async function settingsFixture(
         async fetch(request: Request) {
           if (new URL(request.url).pathname === "/auth/session") {
             const slug = actor();
-            return Response.json({ actor: { slug }, csrf_token: `${slug}-test` });
+            return slug
+              ? Response.json({ actor: { slug }, csrf_token: `${slug}-test` })
+              : new Response(null, { status: 401 });
           }
           return respond(request);
         },
@@ -40,7 +43,10 @@ async function settingsFixture(
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 900 } });
+  const page = await browser.newPage({
+    viewport: { width, height: width === 390 ? 844 : 900 },
+    hasTouch: width === 390,
+  });
   await page.goto(`${server.origin}/settings?mode=live`);
   return page;
 }
@@ -466,4 +472,372 @@ test("Standing jobs confirms deletion and uses the latest version after a confli
   await confirm.click();
   await expect(jobs.getByText("No standing jobs.")).toBeVisible();
   assert.deepEqual(attempts, [{ version: 3 }, { version: 4 }]);
+});
+
+const preferencesPath = "/api/engine/doc/preferences";
+const suggestionPath = `${preferencesPath}/suggestion`;
+const offer = {
+  lesson: "shorter_drafts",
+  state: "offered",
+  offer_version: "a".repeat(64),
+  examples: [
+    { kind: "reply", date: "2026-12-14" },
+    { kind: "doc_email", date: "2026-12-13" },
+    { kind: "daily", date: "2026-12-12" },
+  ],
+};
+const applied = {
+  lesson: "shorter_drafts",
+  state: "applied",
+  applied_revision: "00000000-0000-4000-8000-000000000015",
+};
+
+function draftPreferences(value: string, saved = value !== "standard") {
+  return Response.json({
+    preferences: [
+      {
+        key: "draft_length",
+        label: "Draft length",
+        scope: "personal",
+        value,
+        default_value: "standard",
+        saved,
+        options: [
+          { value: "standard", label: "Standard" },
+          { value: "short", label: "Short" },
+          { value: "detailed", label: "Detailed" },
+        ],
+      },
+      {
+        key: "deal_comparison_format",
+        label: "Deal comparison format",
+        scope: "team",
+        value: "side_by_side_table",
+        default_value: "side_by_side_table",
+        saved: false,
+        options: [
+          { value: "side_by_side_table", label: "Side-by-side table" },
+          { value: "one_section_per_deal", label: "One section per deal" },
+        ],
+      },
+    ],
+  });
+}
+
+function docPreferences(page: Page) {
+  const section = page.getByRole("region", { name: "Doc preferences", exact: true });
+  return {
+    section,
+    length: section.getByRole("combobox", { name: "Draft length" }),
+    offerCard: section.getByRole("region", { name: "Use shorter drafts?" }),
+    use: section.getByRole("button", { name: "Use", exact: true }),
+    dismiss: section.getByRole("button", { name: "Dismiss", exact: true }),
+    undo: section.getByRole("button", { name: "Undo", exact: true }),
+    status: section.getByRole("status"),
+  };
+}
+
+function readSuggestion(page: Page) {
+  return page.waitForResponse(
+    (response) => new URL(response.url()).pathname === suggestionPath && response.request().method() === "GET",
+  );
+}
+
+test("Doc suggestions stay private and Use and Undo survive reload", async (t) => {
+  let actor: "joe" | "dell" = "joe";
+  let examples = 0;
+  let length = "detailed";
+  let suggestion: typeof offer | typeof applied | null = null;
+  const writes: Record<string, string>[] = [];
+  const page = await settingsFixture(
+    t,
+    390,
+    async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === preferencesPath) return draftPreferences(actor === "joe" ? length : "standard");
+      if (path !== suggestionPath) return new Response(null, { status: 404 });
+      if (request.method === "GET") {
+        return Response.json({ suggestion: actor === "joe" && examples === 3 ? suggestion : null });
+      }
+      assert.equal(request.headers.get("x-carr-csrf"), "joe-test");
+      const edit = await request.json();
+      writes.push(edit);
+      if (edit.action === "use") {
+        length = "short";
+        suggestion = applied;
+        return Response.json({ outcome: "used", suggestion });
+      }
+      assert.equal(edit.action, "undo");
+      length = "detailed";
+      suggestion = null;
+      return Response.json({ outcome: "undone", suggestion });
+    },
+    () => actor,
+  );
+  const settings = docPreferences(page);
+  await expect(settings.length).toHaveValue("detailed");
+  await expect(settings.offerCard).toHaveCount(0);
+  examples = 2;
+  await Promise.all([readSuggestion(page), page.reload()]);
+  await expect(settings.length).toHaveValue("detailed");
+  await expect(settings.offerCard).toHaveCount(0);
+  examples = 3;
+  suggestion = offer;
+  actor = "dell";
+  await Promise.all([readSuggestion(page), page.reload()]);
+  await expect(settings.length).toHaveValue("standard");
+  await expect(settings.offerCard).toHaveCount(0);
+  actor = "joe";
+  await page.reload();
+  await expect(settings.offerCard).toHaveCount(1);
+  await expect(settings.offerCard.getByRole("heading")).toHaveText("Use shorter drafts?");
+  await expect(settings.offerCard.locator("time")).toHaveText(["Dec 14, 2026", "Dec 13, 2026", "Dec 12, 2026"]);
+  for (const label of ["Reply edit", "Doc email edit", "Daily outreach edit"]) {
+    await expect(settings.offerCard.getByText(label, { exact: true })).toBeVisible();
+  }
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 800],
+    [1440, 900],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    assert.deepEqual(
+      await settings.offerCard.evaluate((card) => [
+        document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        card.scrollWidth - card.clientWidth,
+      ]),
+      [0, 0],
+    );
+    if (width === 390) {
+      for (const action of [settings.use, settings.dismiss]) {
+        const box = await action.boundingBox();
+        assert.ok(box && box.width >= 44 && box.height >= 44);
+      }
+    }
+  }
+  await settings.length.focus();
+  await page.keyboard.press("Tab");
+  await expect(settings.section.getByRole("button", { name: "Reset draft length" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(settings.use).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(settings.dismiss).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(settings.section.getByRole("combobox", { name: "Deal comparison format" })).toBeFocused();
+
+  await settings.use.click();
+  await expect(settings.length).toHaveValue("short");
+  await expect(settings.section.getByText("Short drafts enabled.", { exact: true })).toBeVisible();
+  await expect(settings.offerCard).toHaveCount(0);
+
+  actor = "dell";
+  await Promise.all([readSuggestion(page), page.reload()]);
+  await expect(settings.length).toHaveValue("standard");
+  await expect(settings.offerCard).toHaveCount(0);
+  await expect(settings.undo).toHaveCount(0);
+  actor = "joe";
+  await page.reload();
+  await expect(settings.undo).toBeVisible();
+  await settings.undo.press("Enter");
+  await expect(settings.length).toHaveValue("detailed");
+  await expect(settings.undo).toHaveCount(0);
+  await expect(settings.status).toHaveText("Draft length restored.");
+  await expect(settings.status).toBeFocused();
+  assert.deepEqual(writes, [
+    { action: "use", offer_version: offer.offer_version, idempotency_key: writes[0]?.idempotency_key },
+    { action: "undo", applied_revision: applied.applied_revision, idempotency_key: writes[1]?.idempotency_key },
+  ]);
+  for (const write of writes) assert.match(write.idempotency_key ?? "", /^[0-9a-f-]{36}$/);
+  assert.notEqual(writes[0]?.idempotency_key, writes[1]?.idempotency_key);
+});
+
+test("Dismissing a Doc suggestion keeps it closed and manual saves work during an outage", async (t) => {
+  let dismissed = false;
+  let unavailable = false;
+  let length = "standard";
+  const page = await settingsFixture(t, 1440, async (request) => {
+    switch (new URL(request.url).pathname) {
+      case preferencesPath:
+        if (request.method === "GET") return draftPreferences(length);
+        length = (await request.json()).value;
+        return Response.json({ ok: true });
+      case suggestionPath:
+        if (unavailable) return new Response(null, { status: 503 });
+        if (request.method === "GET") return Response.json({ suggestion: dismissed ? null : offer });
+        {
+          const edit = await request.json();
+          assert.equal(edit.action, "dismiss");
+          assert.equal(edit.offer_version, offer.offer_version);
+          assert.match(edit.idempotency_key, /^[0-9a-f-]{36}$/);
+          dismissed = true;
+          return Response.json({ outcome: "dismissed", suggestion: null });
+        }
+      default:
+        return new Response(null, { status: 404 });
+    }
+  });
+  const settings = docPreferences(page);
+  await settings.dismiss.press("Enter");
+  await expect(settings.offerCard).toHaveCount(0);
+  await expect(settings.status).toHaveText("Suggestion dismissed.");
+  await expect(settings.status).toBeFocused();
+  await Promise.all([readSuggestion(page), page.reload()]);
+  await expect(settings.length).toHaveValue("standard");
+  await expect(settings.offerCard).toHaveCount(0);
+  unavailable = true;
+  await Promise.all([readSuggestion(page), page.reload()]);
+  await settings.length.selectOption("detailed");
+  await settings.section.getByRole("button", { name: "Save draft length" }).click();
+  await expect(settings.status).toHaveText("Preference saved.");
+  await expect(settings.length).toHaveValue("detailed");
+  await expect(settings.length).toBeEnabled();
+});
+
+test("Doc suggestion retries a lost response and refreshes a stale Undo after a second-tab save", async (t) => {
+  let length = "standard";
+  let suggestion: typeof offer | typeof applied | null = offer;
+  const uses: string[] = [];
+  const writing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  const page = await settingsFixture(t, 1440, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === preferencesPath) {
+      if (request.method === "GET") return draftPreferences(length);
+      length = (await request.json()).value;
+      suggestion = null;
+      return Response.json({ ok: true });
+    }
+    if (path !== suggestionPath) return new Response(null, { status: 404 });
+    if (request.method === "GET") return Response.json({ suggestion });
+    const body = await request.text();
+    if (JSON.parse(body).action === "undo") {
+      assert.equal(JSON.parse(body).applied_revision, applied.applied_revision);
+      return Response.json({ error: "version_conflict" }, { status: 409 });
+    }
+    uses.push(body);
+    length = "short";
+    suggestion = applied;
+    if (uses.length === 1) {
+      writing.resolve();
+      await release.promise;
+    }
+    return Response.json({ outcome: "used", suggestion });
+  });
+  const settings = docPreferences(page);
+  await page.route(`**${suggestionPath}`, async (route) => {
+    if (route.request().method() === "POST" && uses.length === 0) {
+      await route.fetch();
+      await route.abort();
+    } else {
+      await route.continue();
+    }
+  });
+  await settings.use.click();
+  await writing.promise;
+  try {
+    await expect(settings.length).toBeDisabled();
+    await expect(settings.dismiss).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(settings.status).toContainText("Try again.");
+  await settings.use.click();
+  await expect(settings.length).toHaveValue("short");
+  await expect(settings.undo).toBeEnabled();
+  assert.equal(uses.length, 2);
+  assert.equal(uses[0], uses[1]);
+
+  const second = await page.context().newPage();
+  await second.goto(page.url());
+  const other = docPreferences(second);
+  await expect(other.length).toHaveValue("short");
+  await other.length.selectOption("detailed");
+  await other.section.getByRole("button", { name: "Save draft length" }).click();
+  await expect(other.status).toHaveText("Preference saved.");
+  await expect(other.undo).toHaveCount(0);
+
+  await expect(settings.undo).toBeVisible();
+  await settings.undo.press("Enter");
+  await expect(settings.length).toHaveValue("detailed");
+  await expect(settings.undo).toHaveCount(0);
+  await expect(settings.status).toHaveText("This suggestion changed.");
+  await expect(settings.status).toBeFocused();
+});
+
+test("Sign-out clears Doc suggestion dates and a delayed read cannot restore them", async (t) => {
+  let actor: "joe" | null = "joe";
+  let delay = false;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  const page = await settingsFixture(
+    t,
+    1440,
+    async (request) => {
+      switch (new URL(request.url).pathname) {
+        case preferencesPath:
+          return request.method === "POST" ? Response.json({ ok: true }) : draftPreferences("standard");
+        case suggestionPath:
+          if (delay) {
+            started.resolve();
+            await release.promise;
+          }
+          return Response.json({ suggestion: offer });
+        case "/auth/signout":
+          actor = null;
+          return new Response(null, { status: 303, headers: { location: "/" } });
+        default:
+          return new Response(null, { status: 404 });
+      }
+    },
+    () => actor,
+  );
+  const settings = docPreferences(page);
+  await expect(settings.offerCard.locator("time")).toHaveCount(3);
+  const format = settings.section.getByRole("combobox", { name: "Deal comparison format" });
+  delay = true;
+  await format.selectOption("one_section_per_deal");
+  await settings.section.getByRole("button", { name: "Save deal comparison format" }).click();
+  await started.promise;
+  try {
+    await expect(settings.status).toHaveText("Preference saved.");
+    await expect(settings.offerCard.locator("time")).toHaveCount(3);
+    const cancelled = page.waitForEvent("requestfailed", {
+      predicate: (request) => new URL(request.url()).pathname === suggestionPath,
+    });
+    await page.evaluate(() => dispatchEvent(new Event("doctorcre-session-invalidated")));
+    await expect(settings.status).toHaveText("Loading Doc preferences…");
+    await expect(settings.offerCard).toHaveCount(0);
+    await cancelled;
+  } finally {
+    release.resolve();
+  }
+  delay = false;
+  await page.reload();
+  await expect(settings.offerCard.locator("time")).toHaveCount(3);
+  await page.getByRole("button", { name: "Joe: account and settings" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Sign in again" })).toBeVisible();
+  await expect(settings.offerCard).toHaveCount(0);
+  await expect(page.getByText("Dec 14, 2026", { exact: true })).toHaveCount(0);
+  await expect(settings.undo).toHaveCount(0);
+});
+
+test("Home does not fetch or display the Doc suggestion", async (t) => {
+  const page = await settingsFixture(t, 1440, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === preferencesPath) return draftPreferences("standard");
+    if (path === suggestionPath) return Response.json({ suggestion: offer });
+    if (path === "/api/engine/home/inbox") return Response.json(homeReminderDashboard);
+    return new Response(null, { status: 404 });
+  });
+  await expect(docPreferences(page).offerCard).toBeVisible();
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(new URL(request.url()).pathname));
+  await page.goto(new URL("/?mode=live", page.url()).href);
+  await page.locator("#homeRoot[data-home-ready]").waitFor();
+  await expect(page.getByRole("heading", { name: homeReminder.title, exact: true })).toBeVisible();
+  await expect(page.getByText("Use shorter drafts?", { exact: true })).toHaveCount(0);
+  assert.ok(!requests.includes(suggestionPath));
 });
