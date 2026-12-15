@@ -33,8 +33,9 @@ import {
 	docHistoryLimit,
 	docLinkPromptBoundary,
 	docOpinionPrompt,
+	docPublicationInput,
 	macDocPrompt,
-	withDocPublication,
+	withDocPublicationInstructions,
 } from "../engine/doc-prompt.ts";
 import {
 	rewriteClaim,
@@ -197,6 +198,7 @@ const claimSchema = z.union([
 
 function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 	const current = {
+		ontology_publication: docPublicationInput(claim.ontology_publication),
 		turn: claim.turn,
 		calendar: claim.calendar,
 		preferences: claim.preference_details,
@@ -1320,9 +1322,8 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						config,
 						claim.claim_id,
 						JSON.stringify(turnInput),
-						withDocPublication(
+						withDocPublicationInstructions(
 							claim.read_only ? docOpinionPrompt : macDocPrompt,
-							claim.ontology_publication,
 						),
 						diagrams,
 						claim.read_only,
