@@ -94,8 +94,7 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   const lateStep = late.locator('[data-inbox-row]').filter({ hasText: step.title });
   await lateStep.getByText('3 days late', { exact: false }).waitFor();
   assert.equal(await page.getByRole('region', { name: 'Hidden from inbox', exact: true }).count(), 0);
-  // A row is one button; the selected move's actions sit in the focus pane, or in its sheet on a phone.
-  assert.equal(await lateStep.getByRole('button').count(), 1);
+  assert.equal(await lateStep.getByRole('button', { name: step.title }).count(), 1);
   const phone = width < 760;
   const select = async title => {
     await late.locator('.home-move-row', { hasText: title }).click();

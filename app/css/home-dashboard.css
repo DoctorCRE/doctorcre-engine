@@ -147,6 +147,8 @@
 .home-focus-host > .v2-pane .v2-pane-band a.v2-btn { min-block-size: var(--touch); margin-inline-end: -12px; }
 .home-focus-host .v2-pane-eyebrow { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-2); }
 .home-focus-host .v2-pane-title { margin-block: 0; }
+.home-focus-host .v2-pane-body:has(> .v2-pane-title) { padding-block-start: var(--space-3); }
+.home-focus-host .v2-pane-title + section > h3 { margin-block: var(--space-2) var(--space-1); }
 .home-focus-meta {
   display: flex;
   flex-wrap: wrap;
@@ -297,6 +299,33 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 .home-v2 [data-inbox-row] { overflow: clip; }
+.home-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-2);
+  border: 0;
+}
+.home-quick-actions:empty { display: none; }
+.home-quick-actions .v2-btn { min-inline-size: 44px; }
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  .home-move-list [data-inbox-row]:not(:hover, :focus-within) > .home-quick-actions:not(:has([role="status"])) { display: none; }
+  .home-move-list [data-inbox-row] { position: relative; }
+  .home-quick-actions:not(:has([role="status"])) {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: var(--space-2);
+    padding: 0;
+  }
+  [data-inbox-row]:is(:hover, :focus-within) > .home-move-row:has(+ .home-quick-actions:not(:empty)) {
+    .v2-row-meta { padding-inline-end: 128px; overflow: hidden; }
+    :is(.home-move-due, .home-move-doc) { display: none; }
+  }
+  .home-quick-actions .v2-btn { padding-inline: var(--space-2); font-size: var(--font-size-small); }
+}
 
 /* The ribbon keeps its height while the schedule loads and grows for timed meetings. */
 .home-day-ribbon {

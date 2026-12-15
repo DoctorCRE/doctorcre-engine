@@ -17,9 +17,7 @@ async function open(t, { width = 390, theme = 'light', time = opening, uncertain
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme, walkthroughSeen: { joe: true } })), theme);
   const calls = await installFixture(page, { time, uncertain, invalid });
   await page.goto(`${server.origin}${path}?mode=live`);
-  // Home lists moves; a tap opens the move's sheet, whose action bar holds Snooze.
-  if (path === '/') await page.locator('.home-move-row').first().click();
-  if (!invalid) await page.getByRole('button', { name: 'Snooze', exact: true }).first().waitFor();
+  if (path === '/inbox' && !invalid) await page.getByRole('button', { name: 'Snooze', exact: true }).waitFor();
   return { page, calls };
 }
 for (const width of [390, 1280]) for (const theme of ['light', 'dark']) test(`fixed Central preview cancel focus ${width} ${theme}`, async t => {
@@ -86,9 +84,20 @@ test('bulk and swipe entry freeze choices; refresh retains them; invalidation di
   assert.equal(calls.filter(call => call.name === 'snooze-home-inbox').length, 0);
 });
 
-test('Home row opens the same fixed preview', async t => {
+test('Home move sheet shows the fixed preview and restores focus to Snooze', async t => {
   const { page } = await open(t, { path: '/' });
-  await observe(page);
+  await page.locator('.home-move-row').first().click();
+  const opener = page.getByRole('dialog').getByRole('button', { name: 'Snooze', exact: true });
+  await opener.click();
+  const preview = page.getByRole('dialog', { name: 'Snooze cards' });
+  const choices = preview.locator('time');
+  const endpoints = () => choices.evaluateAll(nodes => nodes.map(node => node.dateTime));
+  assert.deepEqual(await endpoints(), expected[opening]);
+  assert.deepEqual(await choices.allTextContents(), ['Mon, Nov 2', 'Mon, Nov 9']);
+  await page.clock.setFixedTime(new Date(Date.parse(opening) + 30000));
+  assert.deepEqual(await endpoints(), expected[opening]);
+  await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.equal(await opener.evaluate(node => node === document.activeElement), true);
 });
 test('malformed v5 response is refused by the production parser', async t => {
   const { page, calls } = await open(t, { invalid: true });

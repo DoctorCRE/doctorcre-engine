@@ -328,8 +328,8 @@ test("Drop renders up to five chips from the stubbed read, saves on one tap, and
   const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
 
   // Reminders row 1: chips appear (capped at 5), fine-pointer height is 28-32px, one tap saves.
-  const firstStep = reminders.locator("[data-inbox-row]").filter({ hasText: "Call the sample landlord" });
-  await firstStep.getByRole("button").click();
+  const firstStep = reminders.getByRole("button", { name: "Call the sample landlord" });
+  await firstStep.click();
   await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
   const chips = dialog.getByRole("group", { name: "Common reasons" }).getByRole("button");
   await chips.first().waitFor();
@@ -349,8 +349,8 @@ test("Drop renders up to five chips from the stubbed read, saves on one tap, and
   assert.equal(writes[0]?.args.reason, "Client paused");
 
   // Reminders row 2 (same category): no second fetch, typing still works.
-  const secondStep = reminders.locator("[data-inbox-row]").filter({ hasText: "Send the sample floor plan" });
-  await secondStep.getByRole("button").click();
+  const secondStep = reminders.getByRole("button", { name: "Send the sample floor plan" });
+  await secondStep.click();
   await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
   await chips.first().waitFor();
   assert.equal(
@@ -364,8 +364,8 @@ test("Drop renders up to five chips from the stubbed read, saves on one tap, and
   assert.equal(writes[1]?.args.reason, "Site was leased");
 
   // The selected filing move uses the filing category.
-  const filingRow = inbox.locator("[data-inbox-row]").filter({ hasText: "Choose the deal for Maya's email" });
-  await filingRow.getByRole("button").click();
+  const filingRow = inbox.getByRole("button", { name: "Choose the deal for Maya's email" });
+  await filingRow.click();
   await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
   await chips.getByText("Not about a deal", { exact: true }).click();
   await filingRow.waitFor({ state: "detached" });
@@ -394,9 +394,9 @@ test("Drop renders up to five chips from the stubbed read, saves on one tap, and
 test("When the drop-reasons read fails, Drop shows only the text box with no error text", async (t) => {
   const { page, writes } = await openDropHome(t, { reasonsByCategory: { next_step: "fail" } });
   const reminders = page.getByRole("region", { name: "Your Moves", exact: true });
-  const row = reminders.locator("[data-inbox-row]").filter({ hasText: "Call the sample landlord" });
+  const row = reminders.getByRole("button", { name: "Call the sample landlord" });
   const failedRead = page.waitForResponse((response) => response.url().includes("/api/engine/home/drop-reasons"));
-  await row.getByRole("button").click();
+  await row.click();
   await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
   assert.equal((await failedRead).status(), 500);
   const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
@@ -422,15 +422,15 @@ test("Drop leaves next_step_done suggestion rows without a category or chips", a
   const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
 
   // Prime the next_step cache first so a wrong next_step_done -> next_step mapping would render chips immediately.
-  const stepRow = reminders.locator("[data-inbox-row]").filter({ hasText: "Call the sample landlord" });
-  await stepRow.getByRole("button").click();
+  const stepRow = reminders.getByRole("button", { name: "Call the sample landlord" });
+  await stepRow.click();
   await page.locator(".home-focus-host .v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).click();
   await dialog.getByRole("group", { name: "Common reasons" }).getByRole("button").first().waitFor();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
 
-  const row = inbox.locator("[data-inbox-row]").filter({ hasText: "Confirm the sample site visit finished" });
-  await row.getByRole("button").click();
+  const row = inbox.getByRole("button", { name: "Confirm the sample site visit finished" });
+  await row.click();
   await page.locator(".home-focus-host .v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).click();
   await dialog.waitFor();
   assert.deepEqual(reasonReads, ["next_step"]);
@@ -456,8 +456,8 @@ test("Drop reserves the chip row height while reading and keeps no space on an e
   const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
 
   // While next_step is pending, the chip row height is reserved so the textarea does not jump when chips arrive.
-  const stepRow = reminders.locator("[data-inbox-row]").filter({ hasText: "Call the sample landlord" });
-  await stepRow.getByRole("button").click();
+  const stepRow = reminders.getByRole("button", { name: "Call the sample landlord" });
+  await stepRow.click();
   await page.locator(".home-focus-host .v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).click();
   await dialog.waitFor();
   const slot = dialog.locator(".drop-chips");
@@ -474,8 +474,8 @@ test("Drop reserves the chip row height while reading and keeps no space on an e
   await dialog.waitFor({ state: "detached" });
 
   // When a read returns no reasons, the reserved slot disappears completely.
-  const filingRow = inbox.locator("[data-inbox-row]").filter({ hasText: "Choose the deal for Maya's email" });
-  await filingRow.getByRole("button").click();
+  const filingRow = inbox.getByRole("button", { name: "Choose the deal for Maya's email" });
+  await filingRow.click();
   await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
   await dialog.waitFor();
   assert.equal(await slot.count(), 1, "pending empty read reserves a chip slot before settling");

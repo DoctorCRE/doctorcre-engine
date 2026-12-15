@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
 import type { DealBoard } from "../../../../shared/deals.ts";
 import { reportAppFailure } from "../failure-report.ts";
@@ -79,15 +79,26 @@ export async function readMeetings(signal: AbortSignal) {
 }
 export type MeetingRead = Awaited<ReturnType<typeof readMeetings>>;
 
+export async function dismissMeetingReview(actor: string, key: string): Promise<string> {
+  const reviews = await sibling("./home-meeting-reviews.js");
+  const result: { notice: string } = await reviews.dismissMeetingReview(actor, key);
+  return result.notice;
+}
+
 export function MeetingReview({
   review,
   data,
   finish,
+  saving,
+  disabled,
 }: {
   review: MeetingRead["reviews"][number];
   data: MeetingRead | undefined;
   finish: (key: string, message: string) => void;
+  saving: (busy: boolean) => void;
+  disabled: boolean;
 }) {
+  const onSaving = useEffectEvent(saving);
   const { key, title, start, end } = review;
   const { actor, deals } = data ?? {};
   // Updating the controller rebuilds its controls, even when the review displays the same data.
@@ -106,6 +117,7 @@ export function MeetingReview({
         document,
         host: host.current,
         engine: true,
+        onSaving,
         onAnswer: (message: string) => finish(key, message),
       });
       controller.current?.update(view.current);
@@ -119,7 +131,7 @@ export function MeetingReview({
     view.current = nextView;
     controller.current?.update(nextView);
   }, [nextView]);
-  return <div ref={host} />;
+  return <div ref={host} inert={disabled} />;
 }
 
 type Review = MeetingRead["reviews"][number];

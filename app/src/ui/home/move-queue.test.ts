@@ -386,6 +386,41 @@ test("Work tied to an active deal leads with Deal and keeps where it came from a
   assert.equal(draft.item.deal_id, null, "the reply still saves against its own draft");
 });
 
+test("Home names each deal follow-up without counting weekly review or changing the order", async () => {
+  const { B1 } = await import("../../../../shared/doc-deal-decisions.ts");
+  const { decisionQueue, moveCount } = await import("./move-queue.ts");
+  const stalled = {
+    ...B1,
+    key: `stalled:${deal.id}`,
+    deal_id: deal.id,
+    source: { kind: "stalled" as const, event: "Call", last_day: "2026-11-06" },
+    reason: "Stalled",
+    due_on: today,
+    evidence: [{ label: "Earlier name", href: "/deals" }],
+  };
+  const tiles = { reminders: [], inbox: [], waiting: [] };
+  for (const [name, evidence, expected] of [
+    [deal.name, stalled.evidence, deal.name],
+    [" ", stalled.evidence, "Earlier name"],
+    ["", [], "Call on 2026-11-06"],
+  ] as const) {
+    const { decisions } = decisionQueue(tiles, {
+      decisions: [
+        { ...stalled, deal_name: name, evidence: [...evidence] },
+        { ...B1, deal_name: "Sample move" },
+      ],
+      handled: [],
+      withdrawn: [],
+    });
+    const rows = queueMoves(tiles, [], [], [], today, "Joe", [], [], decisions, today);
+    assert.deepEqual(
+      rows.map((row) => row.title),
+      [`Stalled · ${expected}`, "Weekly opportunities", "Awaiting broker · Sample move"],
+    );
+    assert.equal(moveCount(rows), 2);
+  }
+});
+
 test("exact deal coverage removes only matching members and gives a shared reply to the inbound decision", async () => {
   const { D2, B1 } = await import("../../../../shared/doc-deal-decisions.ts");
   const { decisionQueue, outstandingDecisions } = await import("./move-queue.ts");
