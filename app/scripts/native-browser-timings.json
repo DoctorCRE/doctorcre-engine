@@ -115,6 +115,7 @@
     "test/doc-chat-review-sharing.browser.ts": 33211,
     "test/doc-chat-review.browser.ts": 65866,
     "test/doc-chat.browser.ts": 272777,
+    "test/doc-preference-attribution.browser.ts": 20845,
     "test/doc-presence.browser.ts": 17368,
     "test/doc-quick-actions.browser.ts": 18290,
     "test/doc-request-target.test.mjs": 38742,
