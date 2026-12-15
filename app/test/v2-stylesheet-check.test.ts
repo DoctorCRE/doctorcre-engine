@@ -1,23 +1,108 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { relative } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
+type StylesheetCheck = {
+  assertNoCssGradients(path: string, source: string): void;
+  isFirstPartyStylesheet(path: string): boolean;
+};
+
+function isStylesheetCheck(value: unknown): value is StylesheetCheck {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "assertNoCssGradients" in value &&
+    typeof value.assertNoCssGradients === "function" &&
+    "isFirstPartyStylesheet" in value &&
+    typeof value.isFirstPartyStylesheet === "function"
+  );
+}
+
+const check: unknown = await import(import.meta.resolve("../scripts/check-repository.mjs"));
+assert.ok(isStylesheetCheck(check));
+const { assertNoCssGradients, isFirstPartyStylesheet } = check;
+
+const boundaries: unknown = await import(import.meta.resolve("../scripts/repository-boundaries.mjs"));
+assert.ok(
+  typeof boundaries === "object" &&
+    boundaries !== null &&
+    "repositoryFiles" in boundaries &&
+    typeof boundaries.repositoryFiles === "function",
+);
+const { repositoryFiles } = boundaries;
+
+const root = fileURLToPath(new URL("../", import.meta.url));
 const paths = ["tokens.css", "primitives.css", "app-shell.css", "record-panel.css"];
 const edge = /\bborder-(?:top|bottom|left|right|(?:inline|block)-(?:start|end))\b/;
 const accent = /--(?:accent|focus|status-|tag-mark|ok\b|warn\b|danger\b|info\b|hold\b)/;
 const rawColor = /#[\da-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(/i;
-const gradient = /\b(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
-const daylightTokens = new Set(["--surface-daylight", "--surface-rail-glow"]);
 const ramp = new Set([12, 13, 14, 16, 18, 24]);
+
+function runRepositoryCheck(path: string, css: string) {
+  const fixture = fileURLToPath(new URL(`../${path}`, import.meta.url));
+  const preload = `
+    import fs from "node:fs/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    const read = fs.readFile;
+    fs.readFile = (path, ...options) => path === ${JSON.stringify(fixture)}
+      ? Promise.resolve(${JSON.stringify(css)})
+      : read(path, ...options);
+    syncBuiltinESMExports();
+  `;
+  return spawnSync(
+    process.execPath,
+    [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(preload)}`,
+      fileURLToPath(new URL("../scripts/check-repository.mjs", import.meta.url)),
+    ],
+    { encoding: "utf8" },
+  );
+}
+
+for (const name of ["linear-gradient", "LINEAR-GRADIENT"]) {
+  const css = `.demo { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg/%3E"), ${name}(red, blue) }`;
+  test(`the stylesheet check rejects ${name} after a data URI`, () => {
+    assert.throws(() => assertNoCssGradients("css/app-shell.css", css), /app-shell\.css.*gradient/i);
+  });
+  test(`the repository check rejects ${name} after a data URI`, () => {
+    const result = runRepositoryCheck("css/app-shell.css", css);
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    assert.match(result.stderr, /css\/app-shell\.css.*gradient/i);
+  });
+}
+
+test("both checks accept the two daylight gradients in the token stylesheet", async () => {
+  const css = await readFile(new URL("../css/tokens.css", import.meta.url), "utf8");
+  assertNoCssGradients("css/tokens.css", css);
+  const result = runRepositoryCheck("css/tokens.css", css);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("a daylight token cannot exempt a second gradient in its value", () => {
+  const css = `:root {
+  --surface-daylight: radial-gradient(red, blue), linear-gradient(red, blue);
+}`;
+  assert.throws(() => assertNoCssGradients("css/tokens.css", css), /tokens\.css.*gradient/i);
+});
+
+test("every first-party stylesheet uses only approved gradients", async () => {
+  const files: unknown = repositoryFiles(root);
+  assert.ok(Array.isArray(files) && files.every((file) => typeof file === "string"));
+  for (const file of files) {
+    const path = relative(root, file);
+    if (isFirstPartyStylesheet(path)) assertNoCssGradients(path, await readFile(file, "utf8"));
+  }
+});
 
 for (const path of paths) {
   test(`${path} uses the v2 type ramp, palette tokens and full state rings`, async () => {
     const css = (await readFile(new URL(`../css/${path}`, import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
     for (const [, property, value] of css.matchAll(/(?:^|[;{])\s*([\w-]+)\s*:\s*([^;{}]+)/gm)) {
       if (!property || !value) continue;
-      if (path !== "tokens.css" || !daylightTokens.has(property)) {
-        assert.doesNotMatch(value, gradient, `${path}: ${property}: ${value}`);
-      }
       if (edge.test(property)) {
         assert.doesNotMatch(value, accent, `${path}: ${property}: ${value}`);
         assert.doesNotMatch(value, rawColor, `${path}: ${property}: ${value}`);

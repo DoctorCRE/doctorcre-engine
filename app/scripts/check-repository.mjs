@@ -1,41 +1,13 @@
 import { hasCrossRepositoryImport, repositoryFiles } from './repository-boundaries.mjs';
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { extname, join, relative } from "node:path";
+import { extname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = new URL("../", import.meta.url);
 const ROOT_PATH = fileURLToPath(ROOT);
 const read = (path) => readFile(new URL(path, ROOT), "utf8");
 const json = async (path) => JSON.parse(await read(path));
-
-const fixture = await json("data/board-seed.json");
-assert.equal(fixture.fixture?.synthetic, true, "the local board fixture must be explicitly synthetic");
-assert.equal(fixture.fixture?.schema, "doctorcre-demo-board.v1");
-assert.ok(fixture.deals.length >= 8, "the fixture must exercise a useful board");
-assert.ok(fixture.deals.every((deal) => /^Demo /.test(deal.name)), "fixture deal names must be visibly fictional");
-
-const textExtensions = new Set([".js", ".mjs", ".ts", ".tsx", ".json", ".html", ".css", ".md", ".yml", ".yaml"]);
-const forbidden = [
-  [/BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/, "private key"],
-  [/postgres(?:ql)?:\/\//i, "database connection string"],
-  [/@neondatabase|DATABASE_URL/, "database implementation or credential name", (path) => path.startsWith("js/")],
-
-];
-
-const sourceFiles = repositoryFiles(ROOT_PATH);
-
-for (const path of sourceFiles) {
-  if (!textExtensions.has(extname(path))) continue;
-  const repositoryPath = relative(ROOT_PATH, path);
-  if (repositoryPath === "scripts/check-repository.mjs") continue;
-  const source = await readFile(path, "utf8");
-  assert.equal(hasCrossRepositoryImport(source, repositoryPath), false, `${repositoryPath} contains a cross-repository source import`);
-  for (const [pattern, label, applies = () => true] of forbidden) {
-    if (!applies(repositoryPath)) continue;
-    assert.doesNotMatch(source, pattern, `${repositoryPath} contains a ${label}`);
-  }
-}
 
 // V2 look tells (plan F4), repo-wide: every first-party stylesheet, page and script stays free
 // of the V1 tells, so css/tokens.css is the one place a colour is written. Tests, vendored
@@ -51,9 +23,8 @@ const RAW_COLOUR_EXCEPTIONS = new Map([
   ["tours/itinerary-map.js", "MapLibre placeholder basemap background"],
 ]);
 const HEX = "#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})";
-const daylightTokenGradient = /^([ \t]*--surface-(?:daylight|rail-glow):[ \t]*)radial-gradient(?=\()/gm;
 const v2Tells = [
-  [/(?<!repeating-linear-)gradient\(|<(?:linear|radial)Gradient\b|create(?:Linear|Radial)Gradient\(/, "gradient outside the daylight tokens or repeating-linear-gradient pattern encoding"],
+  [/(?<!repeating-linear-)gradient\(|<(?:linear|radial)Gradient\b|create(?:Linear|Radial)Gradient\(/, "gradient", (path) => !path.endsWith(".css")],
   [/backdrop-filter/, "backdrop-filter"],
   [/Barlow|Oswald|Montserrat/, "font family other than the token faces"],
   // In CSS any hex is a colour. In pages and scripts a colour is a quoted literal or a style
@@ -64,18 +35,68 @@ const v2Tells = [
   [/:root\s*\{[^}]*--(?:ground|surface-\d|hairline|fg|accent|font-size-\d|font-text)\s*:/, "palette or type token outside css/tokens.css", (path) => path.endsWith(".css") && path !== "css/tokens.css"],
 ];
 const withoutComments = (source) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/<!--[\s\S]*?-->/g, "");
-let tellFiles = 0;
-for (const path of sourceFiles) {
-  const repositoryPath = relative(ROOT_PATH, path);
-  if (!TELL_EXTENSIONS.has(extname(path)) || notFirstParty(repositoryPath) || repositoryPath === "scripts/check-repository.mjs") continue;
-  tellFiles++;
-  const source = withoutComments(await readFile(path, "utf8"));
-  const checkedSource = repositoryPath === "css/tokens.css" ? source.replace(daylightTokenGradient, "$1") : source;
-  for (const [pattern, label, applies = () => true] of v2Tells) {
-    if (!applies(repositoryPath)) continue;
-    assert.doesNotMatch(checkedSource, pattern, `${repositoryPath} contains a V2 tell: ${label}`);
+
+const daylightDeclaration = /^[ \t]*--surface-(?:daylight|rail-glow):\s*radial-gradient\((?:[^();{}]|rgba\([^();{}]*\))*\)[ \t]*;/gm;
+const demographicsPattern = ".demographics-projection > span { background: repeating-linear-gradient(90deg, var(--data-4) 0 5px, transparent 5px 8px); }";
+
+export function isFirstPartyStylesheet(path) {
+  return path.endsWith(".css") && !notFirstParty(path);
+}
+
+export function assertNoCssGradients(path, source) {
+  let css = withoutComments(source);
+  if (path === "css/tokens.css") css = css.replace(daylightDeclaration, "");
+  if (path === "portal/demographics-core.css") css = css.replace(demographicsPattern, "");
+  const gradient = css.match(/[\w-]*gradient\(/i);
+  assert.ok(!gradient, `${path} contains a V2 tell: unapproved CSS gradient (${gradient?.[0]})`);
+}
+
+async function checkSourceBoundaries(sourceFiles) {
+  const textExtensions = new Set([".js", ".mjs", ".ts", ".tsx", ".json", ".html", ".css", ".md", ".yml", ".yaml"]);
+  const forbidden = [
+    [/BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/, "private key"],
+    [/postgres(?:ql)?:\/\//i, "database connection string"],
+    [/@neondatabase|DATABASE_URL/, "database implementation or credential name", (path) => path.startsWith("js/")],
+  ];
+
+  for (const path of sourceFiles) {
+    if (!textExtensions.has(extname(path))) continue;
+    const repositoryPath = relative(ROOT_PATH, path);
+    if (repositoryPath === "scripts/check-repository.mjs") continue;
+    const source = await readFile(path, "utf8");
+    assert.equal(hasCrossRepositoryImport(source, repositoryPath), false, `${repositoryPath} contains a cross-repository source import`);
+    for (const [pattern, label, applies = () => true] of forbidden) {
+      if (!applies(repositoryPath)) continue;
+      assert.doesNotMatch(source, pattern, `${repositoryPath} contains a ${label}`);
+    }
   }
 }
-assert.ok(tellFiles > 100, "the V2 tells rule must reach the whole first-party tree");
 
-console.log(`repository check passed: ${fixture.deals.length} synthetic deals, V2 tells absent from ${tellFiles} first-party files`);
+async function checkRepository() {
+  const fixture = await json("data/board-seed.json");
+  assert.equal(fixture.fixture?.synthetic, true, "the local board fixture must be explicitly synthetic");
+  assert.equal(fixture.fixture?.schema, "doctorcre-demo-board.v1");
+  assert.ok(fixture.deals.length >= 8, "the fixture must exercise a useful board");
+  assert.ok(fixture.deals.every((deal) => /^Demo /.test(deal.name)), "fixture deal names must be visibly fictional");
+
+  const sourceFiles = repositoryFiles(ROOT_PATH);
+  await checkSourceBoundaries(sourceFiles);
+  let tellFiles = 0;
+  for (const path of sourceFiles) {
+    const repositoryPath = relative(ROOT_PATH, path);
+    if (!TELL_EXTENSIONS.has(extname(path)) || notFirstParty(repositoryPath) || repositoryPath === "scripts/check-repository.mjs") continue;
+    tellFiles++;
+    const rawSource = await readFile(path, "utf8");
+    if (isFirstPartyStylesheet(repositoryPath)) assertNoCssGradients(repositoryPath, rawSource);
+    const source = withoutComments(rawSource);
+    for (const [pattern, label, applies = () => true] of v2Tells) {
+      if (!applies(repositoryPath)) continue;
+      assert.doesNotMatch(source, pattern, `${repositoryPath} contains a V2 tell: ${label}`);
+    }
+  }
+  assert.ok(tellFiles > 100, "the V2 tells rule must reach the whole first-party tree");
+
+  console.log(`repository check passed: ${fixture.deals.length} synthetic deals, V2 tells absent from ${tellFiles} first-party files`);
+}
+
+if (import.meta.main) await checkRepository();

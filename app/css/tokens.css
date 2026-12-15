@@ -36,8 +36,7 @@
   --edge-highlight-accent: rgba(255,255,255,.22);
   --surface-daylight: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255,248,240,.042) 0%, rgba(255,248,240,.01) 48%, transparent 78%);
   --surface-rail-glow: radial-gradient(ellipse 90% 55% at 0% 0%, rgba(255,244,232,.024) 0%, transparent 70%);
-  --surface-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-  --surface-grain-opacity: 0.032;
+  --surface-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
   --shadow-sheet: 0 2px 10px rgba(0,0,0,.38);
   --shadow-folio: inset 0 1px 0 var(--edge-highlight), inset 0 0 0 1px var(--line-1), 0 6px 20px rgba(0,0,0,.3);
 
@@ -223,7 +222,7 @@
   --edge-highlight-strong: rgba(255,255,255,.95);
   --surface-daylight: none;
   --surface-rail-glow: none;
-  --surface-grain-opacity: 0;
+  --surface-grain: none;
   --shadow-sheet: 0 1px 3px rgba(16,20,28,.06);
   --shadow-folio: inset 0 0 0 1px var(--line-1), 0 2px 8px rgba(16,20,28,.05);
   --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.05);
@@ -273,7 +272,7 @@
 :root[data-color-assist="on"] {
   --surface-daylight: none;
   --surface-rail-glow: none;
-  --surface-grain-opacity: 0;
+  --surface-grain: none;
   --ok: #56b4e9;
   --ok-ink: #8ccdf0;
   --warn: #e69f00;

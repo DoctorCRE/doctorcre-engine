@@ -260,7 +260,7 @@ test("graphite surfaces have material tokens, with ambient effects off in light 
   ] as const) {
     assert.match(required(dark[token]), pattern, token);
   }
-  const grainOpacity = Number(dark["--surface-grain-opacity"]);
+  const grainOpacity = Number(required(dark["--surface-grain"]).match(/opacity='([\d.]+)'/)?.[1]);
   assert.ok(grainOpacity >= 0.02 && grainOpacity <= 0.035, "dark grain is a faint matte texture");
   for (const token of [
     "--bg-well",
@@ -275,8 +275,17 @@ test("graphite surfaces have material tokens, with ambient effects off in light 
   for (const tokens of [light, assist]) {
     assert.equal(tokens["--surface-daylight"], "none");
     assert.equal(tokens["--surface-rail-glow"], "none");
-    assert.equal(tokens["--surface-grain-opacity"], "0");
+    assert.equal(tokens["--surface-grain"], "none");
   }
+});
+
+test("a focused card keeps its focus ring and pressed fill while active", async () => {
+  const css = await readFile(new URL("../css/primitives.css", import.meta.url), "utf8");
+  const combined = css.match(
+    /\.v2-card:is\(:focus-visible, \[data-preview-state="focus"\]\):where\(:active, \[data-preview-state="active"\]\)\s*\{([^}]+)\}/,
+  );
+  assert.ok(combined?.[1], "expected a style for cards that are both focused and active");
+  assert.match(combined[1], /box-shadow:\s*inset 0 0 0 2px var\(--focus\),\s*inset 0 0 0 99px var\(--card-pressed\)/);
 });
 
 test("primary, secondary and tertiary text meet WCAG AA across dark and light surfaces", async () => {
@@ -305,7 +314,7 @@ test("only css/tokens.css declares palette or type tokens", async () => {
     );
     assert.doesNotMatch(
       source,
-      /--(?:bg-(?:app|well|sheet|folio|raised|overlay)|fg-[1-4]|line-[12]|ring(?:-on-state)?|edge-highlight(?:-strong|-accent)?|surface-(?:daylight|rail-glow|grain(?:-opacity)?)|shadow-(?:sheet|folio))\s*:\s*(?!(?:var|color-mix)\()[^\s;]/,
+      /--(?:bg-(?:app|well|sheet|folio|raised|overlay)|fg-[1-4]|line-[12]|ring(?:-on-state)?|edge-highlight(?:-strong|-accent)?|surface-(?:daylight|rail-glow|grain)|shadow-(?:sheet|folio))\s*:\s*(?!(?:var|color-mix)\()[^\s;]/,
       `css/${name} hardcodes a surface or palette token`,
     );
   }
