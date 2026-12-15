@@ -188,9 +188,23 @@ function selfTest() {
 		]);
 		put(".github/workflows/check.yml", workflow);
 		put("app/test/extra.browser.ts", "");
+		const missing = invoke("--checks", "shards");
+		assert.equal(missing.status, 2);
+		assert.match(
+			missing.error,
+			/Missing native browser timings.*test\/extra\.browser\.ts/,
+		);
+		const nativeFiles = ["example", "extra", "third", "fourth", "fifth"].map(
+			(name) => `test/${name}.browser.ts`,
+		);
+		for (const file of nativeFiles) put(`app/${file}`, "");
+		put("app/scripts/native-browser-timings.json", {
+			milliseconds: Object.fromEntries(
+				nativeFiles.map((file) => [file, 35_000]),
+			),
+		});
 		assert.deepEqual(check(1, "--checks", "shards").failures, [
-			"App browser job count 8 exceeds 7",
-			"Merge group job count 11 exceeds 10",
+			"App native shard 1 wallMilliseconds 80000 exceeds 50000",
 		]);
 		put(".perf-audit.json", {
 			...config,
@@ -529,7 +543,7 @@ function browserShards(dir, config, failures) {
 		config.maxBrowserWallMs,
 		"browser shard budget",
 	);
-	const jobs = appBrowserShards({ root: dir, maxWallMs: maxBrowserShardMs });
+	const jobs = appBrowserShards({ root: dir, budgets: config });
 	bound(
 		failures,
 		"App browser job count",

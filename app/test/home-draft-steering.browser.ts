@@ -124,11 +124,19 @@ for (const status of [409, 503])
 
 test("Home shows queue progress and retires Undo when the partner edits the preview", async (t) => {
   const { page, body, review, rewrite, undo } = await start(t);
-  const states = [{ state: "queued" }, { state: "working" }, answer];
-  await page.route("**/api/engine/doc/draft-rewrites/*", (route) => route.fulfill({ json: states.shift() }));
+  const queued = Promise.withResolvers<Route>();
+  const working = Promise.withResolvers<Route>();
+  const completed = Promise.withResolvers<Route>();
+  const polls = [queued, working, completed];
+  await page.route("**/api/engine/doc/draft-rewrites/*", (route) => polls.shift()?.resolve(route), {
+    times: polls.length,
+  });
   await rewrite.click();
+  await (await queued.promise).fulfill({ json: { state: "queued" } });
   await expect(review.getByText("Waiting for Doc", { exact: true })).toBeVisible();
+  await (await working.promise).fulfill({ json: { state: "working" } });
   await expect(review.getByText("Rewriting", { exact: true })).toBeVisible();
+  await (await completed.promise).fulfill({ json: answer });
   await expect(body).toHaveValue(answer.body);
   await expect(undo).toBeVisible();
   await body.fill("My edit");
