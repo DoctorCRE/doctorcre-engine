@@ -267,6 +267,7 @@ viewpoints:
       - next.doc_standing_occurrence
       - next.doc_turn
       - next.doc_turn_attachment
+      - next.doc_handled_mail
       - next.doc_watch
       - next.doc_knowledge_revision
       - next.doc_ontology_revision

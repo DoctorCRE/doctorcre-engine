@@ -423,6 +423,23 @@ flowchart LR
   center --- n0
 ```
 
+### Doc handled mail
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc handled mail"]
+  n0["Changes and preferences (area)"]
+  center --- n0
+  n1["Email (area)"]
+  center --- n1
+```
+
 ### Doc watch
 
 ```mermaid
@@ -557,6 +574,8 @@ flowchart LR
 | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                           | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                                         | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
+| [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                           | [change](next.change.md) (`id`)                                                                                |
+| [doc_handled_mail](next.doc_handled_mail.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                                             | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `job_kind`)                                  | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `kind`)                                                    |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`)                                           | [party](next.party.md) (`id`)                                                                                  |
@@ -605,7 +624,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (9)
+[Changes and preferences](viewpoint-changes-preferences.md) (4) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (9)
 
 ## Tables
 
@@ -630,6 +649,7 @@ Numbers count foreign keys between the two areas.
 - [Doc standing occurrence](next.doc_standing_occurrence.md)
 - [Doc turn](next.doc_turn.md)
 - [Doc turn attachment](next.doc_turn_attachment.md)
+- [Doc handled mail](next.doc_handled_mail.md)
 - [Doc watch](next.doc_watch.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)
 - [Doc ontology revision](next.doc_ontology_revision.md)
