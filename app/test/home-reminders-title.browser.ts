@@ -172,7 +172,7 @@ test("Long move titles fit the queue and keep their full text in Details", async
   await row.click();
   await page.getByRole("heading", { name: title, exact: true }).waitFor();
   assert.equal(await row.getByRole("button", { name: "Drop", exact: true }).count(), 0);
-  await page.locator(".v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).waitFor();
+  await page.locator(".v2-pane-actions").getByRole("button", { name: "Drop card", exact: true }).waitFor();
 });
 
 async function verifyTypedSnooze(t: TestContext, width: number) {

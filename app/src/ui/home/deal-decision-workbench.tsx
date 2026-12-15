@@ -25,7 +25,11 @@ type Command =
 
 type Refresh = (keyboard?: boolean) => Promise<unknown>;
 
-export const DecisionSave = createContext<{ disabled: boolean; saving: (busy: boolean) => void } | null>(null);
+export const DecisionSave = createContext<{
+  disabled: boolean;
+  saving: (busy: boolean) => void;
+  canSave?: () => boolean;
+} | null>(null);
 
 async function dealRequest(path: string, init: RequestInit): Promise<Response> {
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
@@ -69,7 +73,7 @@ function DecisionCommand({
   const state = result?.intent === intent ? result.state : undefined;
 
   async function submit(keyboard: boolean) {
-    if (lock.current || queue?.disabled) return;
+    if (lock.current || disabled || queue?.disabled || queue?.canSave?.() === false) return;
     lock.current = true;
     queue?.saving(true);
     try {

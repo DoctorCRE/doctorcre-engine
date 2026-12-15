@@ -88,12 +88,22 @@ async function dashboard(t, width, theme, timezone) {
     draftThread: undefined,
     proposalEvidence: undefined,
     draftWrites: [],
+    cardDrops: [],
     unavailable: false,
   };
   await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => {
     state.dashboardReads++;
     if (state.unavailable) return route.fulfill({ status: 400, json: { error: 'unregistered_operation_fields', fields: ['other'] } });
     return route.fulfill({ json: dashboardOf(state.items) });
+  });
+  await page.route('**/api/engine/home/cards/drop', route => {
+    const body = route.request().postDataJSON();
+    state.cardDrops.push(body);
+    state.items = state.items.filter(item => item.item_id !== body.item_id && item.card_id !== body.card_id);
+    return route.fulfill({ json: {
+      ok: true, card_id: body.card_id, item_id: body.item_id,
+      dropped: { draft_id: body.draft?.id ?? null, proposal_ids: body.proposals.map(({ id }) => id) },
+    } });
   });
   await page.route('**/api/engine/deals/filing-options', route =>
     route.fulfill({ json: { deals: state.filingDeals ?? [{ id: id(61), name: 'Sample clinic' }] } }));
@@ -126,8 +136,22 @@ async function dashboard(t, width, theme, timezone) {
       if (state.filingReasonRequired && !args.reason) return route.fulfill({
         status: 422, json: { error: 'database_refused_the_statement', rule: 'proposal_filing_reason' },
       });
-      const exactItem = state.items.find(item => item.item_id === `suggestion:${args.id}`);
-      state.items = state.items.filter(item => item.item_id !== (exactItem?.item_id ?? mailCard.item_id));
+      state.items = state.items.flatMap(item => {
+        const present = item.suggestions?.some(({ id }) => id === args.id) ||
+          item.filing_members?.some(({ proposal_id }) => proposal_id === args.id);
+        if (!present) return [item];
+        const suggestions = (item.suggestions ?? []).filter(({ id }) => id !== args.id);
+        const filing_members = item.filing_members?.filter(({ proposal_id }) => proposal_id !== args.id);
+        const anchor = filing_members?.[0]?.proposal_id ?? suggestions[0]?.id;
+        if (!anchor && !item.reply_draft_id) return [];
+        return [{
+          ...item, suggestions, ...(filing_members && { filing_members }),
+          ...(anchor && !item.reply_draft_id && {
+            source_id: anchor, item_id: `suggestion:${anchor}`,
+            title: filing_members?.[0]?.subject ?? item.title,
+          }),
+        }];
+      });
       if (state.filingConflict) return route.fulfill({ status: 409, json: { error: 'already_decided' } });
       result = { proposal_id: args.id, status: args.decision === 'accept' ? 'accepted' : 'dismissed' };
     }
@@ -183,7 +207,10 @@ const mailThread = [
   { activity_id: id(40), sender_name: 'Maya Example', happened_at: mailSource.happened_at, body: 'Can you send the plan?' },
   { activity_id: id(41), sender_name: 'Pat Example', happened_at: '2026-11-03T16:00:00Z', body: 'The east suite also works.' },
 ];
-const mailSuggestions = [{ id: id(41) }, { id: id(42) }];
+const mailSuggestions = [
+  { id: id(41), kind: 'file_to_deal', activity_kind: 'email', activity_id: id(40), routing_revision: '0' },
+  { id: id(42), kind: 'next_step', activity_kind: 'email', activity_id: id(40), routing_revision: '0' },
+];
 const mailCard = { ...step(40, 'Review the floor plan request'), item_id: `suggestion:${id(40)}`,
   source_type: 'email_proposal', kind_label: 'Suggestion', suggestions: mailSuggestions, card_id: 'conversation:2',
   action_id: null, action_version: null, open_url: null, deal_id: null, primary_action: null };
@@ -194,7 +221,7 @@ const draftCard = () => ({
   ...step(20, 'Reply to the practice manager'), item_id: `reply_draft:${id(20)}`,
   source_type: 'email_proposal', reply_draft_id: id(20), reply_draft_status: 'pending', kind_label: 'Reply draft',
   action_id: null, action_version: null, due_on: null, open_url: null, deal_id: null, card_id: 'conversation:1',
-  primary_action: null,
+  primary_action: null, source_activity: { ...mailSource, id: id(40) },
 });
 
 export { closeReview, snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, snapshot, dashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, mailSuggestions, useHomeSectionsArtifact };

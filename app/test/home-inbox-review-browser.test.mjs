@@ -443,7 +443,16 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const details = new Map();
   const proposalRefusals = new Map();
   const snapshot = reader => ({ ...state, items: state.items.map(item => ({
+    card_id: item.card_id ?? (item.item_id.startsWith('suggestion:') ? `email:${item.source_id}` : item.item_id),
+
     ...item, title: `${item.title} (${reader})`,
+    ...(item.suggestions && { suggestions: item.suggestions.map(row => ({
+      routing_revision: '0',
+      kind: details.get(row.id)?.kind,
+      activity_kind: details.get(row.id)?.source_activity?.kind,
+      activity_id: details.get(row.id)?.source_activity?.id ?? null,
+      ...row,
+    })) }),
     ...(item.completion_review && item.disposition === 'inbox' && { title: 'Did this happen? Review the sample site', source_type: 'notification', action_id: null }),
   })) });
   const reads = [];
@@ -520,6 +529,14 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
           section: action === 'submission' ? 'working' : 'inbox' });
         return Response.json(receipt);
       }
+      if (path === '/api/engine/home/cards/drop') {
+        const args = await request.json();
+        writes.push([path, args]);
+        state.items = state.items.filter(item => item.item_id !== args.item_id);
+        return Response.json({ ok: true, card_id: args.card_id, item_id: args.item_id, dropped: {
+          draft_id: args.draft?.id ?? null, proposal_ids: args.proposals.map(({ id }) => id),
+        } });
+      }
       assert.equal(path, '/api/engine/home/marks');
       const args = await request.json();
       writes.push([path, args]);
@@ -545,6 +562,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
   };
   await page.route('**/mcp', routeWorker);
+  await page.route('**/api/engine/home/cards/drop', routeWorker);
 
   await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => {
     reads.push('dashboard');
@@ -563,7 +581,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const today = inbox.getByRole('region', { name: 'Your Moves', exact: true });
   // Each card is one row in Your Moves; selecting it shows the card in the focus pane, or in a sheet on a phone.
   const detail = page.locator('.home-focus-host');
-  const actions = () => detail.locator('.v2-pane-actions button');
+  const actions = () => detail.locator('.v2-pane-actions button:not(.drop-chip)');
   const rowFor = name => today.locator('[data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
   const activeRow = name => today.locator('.home-move-group [data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
   const closeSheet = async () => {
@@ -585,9 +603,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     await row.locator('.home-move-row').click();
   };
   const confirmDrop = async (reason) => {
-    const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
-    await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill(reason);
-    await dialog.getByRole('button', { name: 'Drop', exact: true }).click();
+    await detail.getByRole('button', { name: 'Other…', exact: true }).click();
+    await detail.getByRole('textbox', { name: 'Reason for dropping' }).fill(reason);
+    await detail.getByRole('button', { name: 'Drop card', exact: true }).click();
   };
   const first = rowFor(tasks[0].title);
   await first.waitFor();
@@ -610,7 +628,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     assert.equal(await row.locator('.home-move-due').count(), 0);
     await select(row);
     await detail.getByRole('heading', { name: title, exact: true }).waitFor();
-    assert.deepEqual(await actions().allTextContents(), ['Mark done', 'Snooze', 'Drop']);
+    assert.deepEqual(await actions().allTextContents(), ['Mark done', 'Snooze', 'Drop card']);
     assert.ok(await detail.getByRole('button', { name: 'Mark done' }).isEnabled());
     assert.ok((await detail.locator('a[href]').evaluateAll(links => links.map(link => link.getAttribute('href')))).includes(task.path), task.title);
     if (task.call) {
@@ -654,7 +672,6 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const notice = { ...state.items[3] };
   const update = rowFor(/The sample deal moved ahead/);
   await select(update);
-  await detail.getByRole('button', { name: 'Drop', exact: true }).click();
   await confirmDrop('Already reviewed.');
   await update.waitFor({ state: 'detached' });
   assert.equal(writes[3][1].action, 'drop');
@@ -714,7 +731,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   details.set(next, { ...evidence, proposal_id: next, kind: 'next_step', what: 'Share the plan', due_on: '2026-11-04' });
   details.set(phase, { ...evidence, proposal_id: phase, kind: 'phase_move', to_phase: 'legal' });
   details.set(leading, { ...evidence, proposal_id: leading, kind: 'possible_new_deal',
-    source_activity: { kind: 'email' },
+    source_activity: { kind: 'email', id: leading },
     thread: [{ activity_id: leading, happened_at: NOW.toISOString(), sender_name: null,
       body: '&amp;lt; is a literal reference. Our R&D team said &lt;strong&gt;Ready&#33;&lt;/strong&gt;' }] });
   details.set(nested, { ...evidence, proposal_id: nested, kind: 'next_step', what: 'Share the sample plan', due_on: '2026-11-04' });
@@ -753,7 +770,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await detail.getByText(/Jan 8, 2026/).waitFor();
   const leadReview = detail.getByRole('region', { name: /Details for New Example/ });
   assert.equal(await leadReview.getByRole('button', { name: 'Accept', exact: true }).count(), 1);
-  assert.equal(await detail.getByRole('button', { name: 'Drop', exact: true }).count(), 1);
+  assert.equal(await detail.getByRole('button', { name: 'Drop card', exact: true }).count(), 1);
   await leadReview.getByRole('button', { name: 'Accept', exact: true }).click();
   await leadCard.waitFor({ state: 'detached' });
   await closeModalReview();
@@ -774,7 +791,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await detail.getByText('Words that prompted this suggestion', { exact: true }).waitFor();
   await detail.getByText(/This step changed after the suggestion/).waitFor();
   assert.equal(await detail.getByRole('button', { name: 'Yes, it’s done' }).isDisabled(), true);
-  await detail.getByRole('button', { name: 'Not yet', exact: true }).click();
+  await detail.getByRole('button', { name: 'Keep open', exact: true }).click();
   await review.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'dismiss');
@@ -820,18 +837,10 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await detail.getByRole('button', { name: 'Accept', exact: true }).click();
   await detail.getByRole('alert').filter({ hasText: /This deal has moved since the suggestion/ }).waitFor();
   assert.equal(await detail.getByRole('button', { name: 'Review updated card' }).count(), 0);
-  const callReview = detail.getByRole('region', { name: /Details for Call suggestions/ });
-  const callDrop = detail.locator('.v2-pane-actions').getByRole('button', { name: 'Drop', exact: true });
-  await callDrop.click();
-  await page.keyboard.press('Escape');
-  await page.getByRole('dialog', { name: 'Drop with a reason' }).waitFor({ state: 'detached' });
-  assert.equal(await callReview.isVisible(), true);
-  assert.equal(await callDrop.evaluate(node => node === document.activeElement), true);
-  await callDrop.click();
   await confirmDrop('The deal already moved.');
   await suggestions.waitFor({ state: 'detached' });
   await closeModalReview();
-  assert.equal(writes.at(-1)[1].decision, 'dismiss');
+  assert.match(writes.at(-1)[0], /home\/cards\/drop$/);
   const email = today.locator(`[data-inbox-row="suggestion:${leading}"]`);
   const sameSubject = today.locator(`[data-inbox-row="suggestion:${otherEmail}"]`);
   // Two emails with one subject stay separate rows.
@@ -846,11 +855,10 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(await email.getByRole('button', { name: 'Mark done', exact: true }).count(), 0);
   const possibleDeal = detail.getByRole('region', { name: 'Possible new deal', exact: true });
   await possibleDeal.getByRole('button', { name: 'Accept', exact: true }).waitFor();
-  const suggestionExcerpt = detail.getByRole('region', { name: 'Email thread', exact: true })
-    .getByText(/is a literal reference/);
+  const suggestionExcerpt = detail.locator('.home-filing-excerpt').filter({ hasText: 'is a literal reference' });
   assert.equal(await suggestionExcerpt.textContent(), '&lt; is a literal reference. Our R&D team said <strong>Ready!</strong>');
   assert.equal(await suggestionExcerpt.locator('strong').count(), 0);
-  await possibleDeal.getByRole('button', { name: 'Drop', exact: true }).waitFor();
+  await detail.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(next);
   const step = detail.getByRole('region', { name: 'Next step', exact: true });
   for (const [error, status, message] of [
     ['open_step_exists', 409, /You already have an open step for this client or deal/],
@@ -865,6 +873,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     if (!phone) await openModalRow(sameSubject);
     await openModalRow(email);
   }
+  await step.getByRole('button', { name: 'Edit suggestion', exact: true }).click();
   await step.getByRole('textbox', { name: 'Next step', exact: true }).fill('Share the revised plan');
   await step.getByRole('button', { name: 'Accept', exact: true }).click();
   await detail.getByRole('textbox', { name: 'Next step', exact: true }).waitFor({ state: 'detached' });
@@ -877,29 +886,18 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(await replyExcerpt.textContent(), "Tom & Pat's <sample>\u00a0plan.");
   await detail.getByRole('link', { name: 'Sample plan', exact: true }).waitFor();
   assert.equal(await cardFor(/Remaining email suggestion/).count(), 0);
-  await detail.getByRole('button', { name: 'Accept', exact: true }).first().click();
-  await detail.getByText('Suggestion accepted.', { exact: true }).waitFor();
-  assert.match(writes.at(-1)[0], new RegExp(`/proposals/${nested}/decision$`));
-  const filingRegion = detail.getByRole('region', { name: 'File this email', exact: true });
-  assert.equal(await filingRegion.getByRole('button', { name: 'Dismiss' }).count(), 0);
-  await filingRegion.getByRole('button', { name: 'Drop', exact: true }).click();
-  const filingDialog = page.getByRole('dialog', { name: 'Drop with a reason' });
-  await filingDialog.getByRole('heading', { name: 'Drop this filing suggestion?' }).waitFor();
-  await page.keyboard.press('Escape');
-  await filingDialog.waitFor({ state: 'detached' });
-  const dropFiling = filingRegion.getByRole('button', { name: 'Drop', exact: true });
-  assert.equal(await dropFiling.evaluate(node => node === document.activeElement), true);
-  await dropFiling.click();
-  await confirmDrop('Already filed.');
-  await detail.getByText('Suggestion dropped.', { exact: true }).waitFor();
-  assert.match(writes.at(-1)[0], new RegExp(`/proposals/${dismissNested}/decision$`));
-  assert.equal(writes.at(-1)[1].decision, 'dismiss');
-  assert.equal(writes.at(-1)[1].reason, 'Already filed.');
-  assert.equal(await detail.getByRole('region', { name: /Details for Reply to the sample email/ }).evaluate(node => node === document.activeElement), true);
   assert.equal(await detail.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), 'Edited reply.');
   await detail.getByRole('button', { name: 'Save draft', exact: true }).click();
   await detail.getByText('Saved as a draft. Nothing was sent.', { exact: true }).waitFor();
   assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 1, subject: 'Revised sample reply', body: 'Edited reply.', rewrite_id: null });
+  await detail.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(nested);
+  await detail.getByRole('button', { name: 'Accept', exact: true }).click();
+  await detail.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(dismissNested);
+  await detail.getByRole('button', { name: 'Not a deal / Don’t file', exact: true }).click();
+  await expect(detail.getByRole('combobox', { name: 'Decision', exact: true }).getByRole('option')).toHaveCount(2);
+  await detail.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
+  assert.match(writes.at(-1)[0], new RegExp(`/proposals/${dismissNested}/decision$`));
+  assert.equal(writes.at(-1)[1].decision, 'dismiss');
   const draftCard = state.items.find(row => row.reply_draft_id === draft);
   const draftRecord = details.get(draft);
   await closeModalReview();
@@ -922,13 +920,19 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeModalReview();
   await ensureModalOpen();
   const fallback = cardFor(/Remaining email suggestion/);
+  const deliveryView = async () => {
+    await openModalRow(fallback);
+    await detail.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(draft);
+  };
   await select(fallback);
+  assert.equal(await detail.getByRole('button', { name: 'Accept', exact: true }).isEnabled(), true);
+  await deliveryView();
   await detail.getByText(/(^| · )Sending( · |$)/).first().waitFor();
   assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 3, subject: 'Revised sample reply', rewrite_id: null,
     body: 'Final edited reply.', to: 'sender@example.test', cc: 'partner@example.test', document_ids: [dealId] });
-  await openModalRow(fallback);
+  await deliveryView();
   await detail.getByRole('status').filter({ hasText: 'Sending' }).waitFor();
-  assert.equal(await detail.getByRole('button', { name: 'Accept', exact: true }).isEnabled(), true);
+  assert.equal(await detail.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
   assert.equal(await detail.getByRole('button', { name: 'Send reply', exact: true }).count(), 0);
   await closeModalReview();
   const fallbackCard = state.items.find(row => row.item_id === `suggestion:${remaining}`);
@@ -938,13 +942,13 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await ensureModalOpen();
   await select(fallback);
   await detail.getByText(/Didn't send/).first().waitFor();
-  await openModalRow(fallback);
+  await deliveryView();
   await detail.getByRole('status').filter({ hasText: /^Didn't send/ }).waitFor();
   await detail.getByRole('status').filter({ hasText: /Correct them and send again/ }).waitFor();
   assert.equal(await detail.getByRole('textbox', { name: 'Reason for declining' }).count(), 0);
   const to = detail.getByRole('textbox', { name: 'To', exact: true });
-  await assertBefore(detail.getByRole('button', { name: 'Send reply', exact: true }),
-    detail.getByRole('button', { name: 'Accept', exact: true }), 'retrying the draft comes before the remaining suggestion');
+  assert.equal(await detail.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
+  await detail.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
   assert.equal(await to.inputValue(), 'sender@example.test');
   await to.fill('not an address');
   await detail.getByRole('button', { name: 'Send reply', exact: true }).click();
@@ -966,7 +970,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await ensureModalOpen();
   await select(fallback);
   await detail.getByText(/Didn't send/).first().waitFor();
-  await openModalRow(fallback);
+  await deliveryView();
   await detail.getByRole('status').filter({ hasText: /Reply from Outlook/ }).waitFor();
   assert.equal(await detail.getByRole('button', { name: 'Send reply', exact: true }).count(), 0);
   assert.equal(await detail.getByRole('textbox', { name: /^(To|CC)$/ }).count(), 0);
@@ -997,17 +1001,14 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(await declinedMessage.inputValue(), 'Final edited reply.');
   await declinedMessage.fill('Unsaved text to drop.');
   const draftReview = detail.getByRole('region', { name: /Details for Another sample draft/ });
-  const draftDrop = draftReview.getByRole('button', { name: 'Drop', exact: true });
-  await draftDrop.click();
-  await page.keyboard.press('Escape');
-  await page.getByRole('dialog', { name: 'Drop with a reason' }).waitFor({ state: 'detached' });
-  assert.equal(await draftReview.isVisible(), true);
-  assert.equal(await draftDrop.evaluate(node => node === document.activeElement), true);
-  await draftDrop.click();
+  const draftDrop = detail.getByRole('button', { name: 'Drop card', exact: true });
+  assert.equal(await draftDrop.isDisabled(), true);
+  await draftReview.getByRole('button', { name: 'Discard', exact: true }).click();
   await confirmDrop('Already answered.');
   await declined.waitFor({ state: 'detached' });
   await closeModalReview();
-  assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 1, reason: 'Already answered.' });
+  assert.equal(writes.at(-1)[1].draft.id, decline);
+  assert.equal(writes.at(-1)[1].reason, 'Already answered.');
   const lease = /Read the revised sample lease/;
   await select(activeRow(lease));
   await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
@@ -1145,7 +1146,7 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   // Selecting a move shows it in the focus pane, or in a sheet on a phone.
   const detail = page.locator('.home-focus-host');
   const review = detail.getByRole('region', { name: /Details for/ });
-  const paneActions = () => detail.locator('.v2-pane-actions button').allTextContents();
+  const paneActions = () => detail.locator('.v2-pane-actions button:not(.drop-chip)').allTextContents();
   const closeSheet = async () => {
     const sheet = page.locator('dialog.v2-sheet[open]');
     if (phone && await sheet.count()) {
@@ -1180,7 +1181,7 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
     await select(item);
     assert.ok((await detail.innerText()).includes(item.why), `${item.title} shows why`);
     const actions = await paneActions();
-    if (item.action_id !== null) assert.deepEqual(actions, ['Mark done', 'Snooze', 'Drop']);
+    if (item.action_id !== null) assert.deepEqual(actions, ['Mark done', 'Snooze', 'Drop card']);
     else assert.ok(actions.includes('Snooze') && !actions.includes('Review'), `${item.title} snoozes from its pane: ${actions}`);
   }
   await closeSheet();
@@ -1197,7 +1198,7 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   assert.equal(await card(otherDone).count(), 0);
   await show(legacy);
   await select(legacy);
-  assert.deepEqual(await paneActions(), ['Snooze', 'Drop']);
+  assert.deepEqual(await paneActions(), ['Snooze']);
 
   await show(meeting);
   await select(meeting);
@@ -1437,6 +1438,8 @@ for (const width of [390, 1440]) test(`Home review shows the whole next-step ins
   state.proposalInstruction = 'Check the dimensions and send the revised floor plan to the practice manager. '.repeat(8).trim();
   await open('/?mode=live');
   await page.getByRole('button', { name: mailCard.title }).click();
+  await page.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(id(42));
+  await page.getByRole('button', { name: 'Edit suggestion', exact: true }).click();
   const field = page.getByRole('textbox', { name: 'Next step', exact: true });
   await field.waitFor();
   assert.equal(await field.inputValue(), state.proposalInstruction);
@@ -1452,6 +1455,8 @@ test('Home shows suggestion validation below the form and in view at 390×844', 
   state.items = [mailCard];
   await open('/?mode=live');
   await page.getByRole('button', { name: mailCard.title }).click();
+  await page.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(id(42));
+  await page.getByRole('button', { name: 'Edit suggestion', exact: true }).click();
   const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
   const nextStep = review.getByRole('region', { name: 'Next step' });
   await nextStep.getByRole('textbox', { name: 'Next step', exact: true }).fill('');
@@ -1476,7 +1481,7 @@ test('Home shows suggestion validation below the form and in view at 390×844', 
   await accept.click();
   const uncertain = review.getByRole('alert').filter({ hasText: 'The result is uncertain.' });
   await assertBefore(form, uncertain, 'the uncertain result follows the suggestion form');
-  await assertBefore(uncertain, review.getByRole('button', { name: 'Retry same review request' }), 'the retry follows the uncertain result');
+  await assertBefore(uncertain, review.getByRole('button', { name: 'Check outcome' }), 'the retry follows the uncertain result');
 });
 
 test('Home suggestion instructions submit on Enter and add a line on Shift+Enter', async t => {
@@ -1485,6 +1490,8 @@ test('Home suggestion instructions submit on Enter and add a line on Shift+Enter
   state.filingWrites = [];
   await open('/?mode=live');
   await page.getByRole('button', { name: mailCard.title }).click();
+  await page.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(id(42));
+  await page.getByRole('button', { name: 'Edit suggestion', exact: true }).click();
   const field = page.getByRole('textbox', { name: 'Next step', exact: true });
   await field.fill('Check the floor plan');
   await field.press('Shift+Enter');
@@ -1546,6 +1553,7 @@ for (const scenario of ['after refreshing a conflict', 'without a current step',
   const draftStep = review.getByRole('textbox', { name: 'Next step', exact: true });
   const draftDate = review.getByLabel('Due date', { exact: true });
   const owner = review.getByRole('combobox', { name: 'Owner', exact: true });
+  await review.getByRole('button', { name: 'Edit suggestion', exact: true }).click();
   const accept = review.getByRole('button', { name: 'Accept', exact: true });
   assert.equal(await owner.inputValue(), joe);
   if (changeOwner) await owner.selectOption({ label: 'Dell' });
@@ -1586,6 +1594,7 @@ for (const available of [true, false]) test(`Home email suggestions ${available 
   const row = queue.locator('[data-inbox-row]').filter({ has: page.getByRole('button', { name: mailCard.title }) });
   await row.getByRole('button', { name: mailCard.title }).click();
   const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
+  await review.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(id(42));
   await page.locator('.home-focus-host .v2-pane-facts').getByText(why).waitFor();
   if (available) {
     const thread = review.getByRole('region', { name: 'Email thread' });
@@ -1600,10 +1609,11 @@ for (const available of [true, false]) test(`Home email suggestions ${available 
     await review.getByText('The original email is unavailable.', { exact: true }).waitFor();
     assert.equal(await review.getByText(mailSource.subject, { exact: true }).count(), 0);
   }
-  await review.getByText('The email names the suite.', { exact: true }).waitFor();
   await review.getByText('The manager needs the floor plan.', { exact: true }).waitFor();
   assert.equal(await review.getByText(mailSource.body, { exact: true }).count(), 0);
-  assert.equal(await review.getByRole('button', { name: 'Accept', exact: true }).count(), 2);
+  assert.equal(await review.getByRole('button', { name: 'Accept', exact: true }).count(), 1);
+  await review.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(id(41));
+  await review.getByText('The email names the suite.', { exact: true }).waitFor();
 });
 
 const dealChoiceEmail = (number, name, sender, subject, why, happened_at) => {
@@ -1611,7 +1621,7 @@ const dealChoiceEmail = (number, name, sender, subject, why, happened_at) => {
   return { ...mailCard, item_id, card_id: item_id, source_id: id(number),
     title: `Choose the deal for ${name}'s email`, why, primary_action: 'Choose deal',
     source_activity: { kind: 'email', id: id(number + 100), sender, sender_name: name, subject, happened_at },
-    suggestions: [{ id: id(number) }], filing_choices: [dealChoice] };
+    suggestions: [{ id: id(number), kind: 'possible_new_deal', activity_kind: 'email', activity_id: id(number + 100), routing_revision: '0' }], filing_choices: [dealChoice] };
 };
 const fridayEmail = dealChoiceEmail(71, 'Maya Example', 'maya@example.test', 'Friday tour', 'Friday morning works.', '2026-11-03T15:00:00Z');
 const parkingEmail = dealChoiceEmail(72, 'Maya Example', 'MAYA@example.test', 'Parking plan', 'Use the west entrance.', '2026-11-02T20:00:00Z');
@@ -1643,7 +1653,7 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
   await friday.focus();
   await page.keyboard.press('Enter');
   await detail.getByText('More about Friday tour.', { exact: true }).waitFor();
-  assert.match(await detail.innerText(), /Friday morning works\./);
+  assert.equal(await detail.getByText('More about Friday tour.', { exact: true }).count(), 1);
   if (width < 760) {
     await page.keyboard.press('Escape');
     // The dialog closes at once; Home lets it go on the close event that follows.
@@ -1657,19 +1667,19 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
   await filing.getByRole('button', { name: 'File email' }).click();
   await detail.getByText('More about Suite photos.', { exact: true }).waitFor();
   assert.deepEqual(state.filingWrites.map(({ id, decision, deal_id }) => [id, decision, deal_id]), [[id(71), 'accept', id(61)]]);
-  await detail.locator('.v2-pane-actions').getByRole('button', { name: 'Drop', exact: true }).click();
-  const drop = page.getByRole('dialog', { name: 'Drop with a reason' });
-  await drop.getByRole('textbox', { name: 'Reason for dropping' }).fill('A copy was already filed.');
-  await drop.getByRole('button', { name: 'Drop', exact: true }).click();
-  await detail.getByText('More about Parking plan.', { exact: true }).waitFor();
-  assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[id(71), 'accept'], [id(73), 'dismiss']]);
+  await detail.getByRole('button', { name: 'Other…', exact: true }).click();
+  await detail.getByRole('textbox', { name: 'Reason for dropping' }).fill('A copy was already filed.');
+  await detail.getByRole('button', { name: 'Drop card', exact: true }).click();
+  await detail.locator('.home-filing-excerpt').getByText('More about Parking plan.', { exact: true }).waitFor();
+  assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[id(71), 'accept']]);
+  assert.deepEqual(state.cardDrops[0].proposals.map(({ id }) => id), [id(73)]);
   if (width < 760) {
     await page.keyboard.press('Escape');
     await detail.waitFor({ state: 'detached' });
   }
   await row(second).getByRole('button', { name: second.title }).click();
   await detail.getByText('More about Parking plan.', { exact: true }).waitFor();
-  assert.match(await detail.innerText(), /Use the west entrance\./);
+  assert.equal(await detail.getByText('More about Parking plan.', { exact: true }).count(), 1);
 });
 
 for (const width of [390, 1440]) test(`Home refresh keeps focus on a surviving email row at ${width}px`, async t => {
@@ -1702,7 +1712,7 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
   { name: 'an older filing keeps Accept', choices: undefined },
 ]) test(`Home filing: ${name}`, async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
-  state.items = [{ ...mailCard, suggestions: [{ id: id(41) }], ...(choices && {
+  state.items = [{ ...mailCard, suggestions: [mailSuggestions[0]], ...(choices && {
     filing_choices: choices, primary_action: choices.length === 1 ? choices[0].label : 'Review filing',
   }) }];
   state.filingChoices = choices;
@@ -1739,19 +1749,13 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
     }
     assert.equal(await filing.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
     if (dismiss) {
-      await page.locator('.home-focus-host .v2-pane-actions').getByRole('button', { name: 'Drop', exact: true }).click();
-      let dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
-      await dialog.waitFor();
-      assert.equal(await dialog.getByRole('button', { name: 'Drop', exact: true }).isDisabled(), true);
-      await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill('   ');
-      assert.equal(await dialog.getByRole('button', { name: 'Drop', exact: true }).isDisabled(), true);
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await page.getByRole('button', { name: 'Other…', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Reason for dropping' }).fill('  Not relevant  ');
+      await page.getByRole('button', { name: 'Drop card', exact: true }).click();
+      await card.waitFor({ state: 'detached' });
       assert.deepEqual(state.filingWrites, []);
-      await page.locator('.home-focus-host .v2-pane-actions').getByRole('button', { name: 'Drop', exact: true }).click();
-      dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
-      await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill('  Not relevant  ');
-      await dialog.getByRole('button', { name: 'Drop', exact: true }).click();
-      expected.reason = 'Not relevant';
+      assert.deepEqual(state.cardDrops.map(({ reason, proposals }) => [reason, proposals.map(({ id }) => id)]), [['Not relevant', [id(41)]]]);
+      return;
     }
     else {
       await filing.getByRole('button', { name: `Choose ${kind}` }).click();
@@ -1835,7 +1839,7 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
 
 for (const width of [390, 1440]) test(`Home preserves authored lines and empty message disclosures at ${width}px`, async t => {
   const { page, open, state } = await dashboard(t, width, 'light');
-  state.items = [mailCard];
+  state.items = [{ ...mailCard, suggestions: [mailSuggestions[1]] }];
   state.thread = [
     { ...mailThread[0], body: 'First line\nSecond line\n\nA postscript.', folded: null },
     { ...mailThread[1], body: '', folded: '' },
@@ -1865,7 +1869,7 @@ for (const width of [390, 1440]) test(`Home preserves authored lines and empty m
 test('Home collapses earlier emails when switching moves', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
   const draft = draftCard();
-  state.items = [mailCard, draft];
+  state.items = [{ ...mailCard, suggestions: [mailSuggestions[1]] }, draft];
   await open('/?mode=live');
   await page.getByRole('button', { name: mailCard.title }).click();
   await page.getByRole('button', { name: /Show earlier emails/ }).click();
@@ -1878,7 +1882,7 @@ test('Home collapses earlier emails when switching moves', async t => {
 test('Home reveals earlier text only for the selected email message', async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
   const earlier = ['Can we use the east entrance?\n\nPat Example', 'The sample suite is open.'];
-  state.items = [mailCard];
+  state.items = [{ ...mailCard, suggestions: [mailSuggestions[1]] }];
   state.thread = [
     ...mailThread.map((message, index) => ({ ...message, folded: earlier[index] })),
     { ...mailThread[1], activity_id: id(43), body: 'This message has nothing folded.', folded: null },
@@ -1964,9 +1968,9 @@ for (const [width, height] of [[1440, 900], [390, 844]]) test(`Home shows Your r
   const send = review.getByRole('button', { name: 'Send reply', exact: true });
   const suggestion = review.getByRole('heading', { name: 'File this email · Example Dental' });
   await assertBefore(label, thread, 'the draft starts before the thread');
-  await assertBefore(send, suggestion, 'draft actions come before suggestions');
+  assert.equal(await suggestion.count(), 0, 'filing is a separate decision');
   await assertBefore(send, review.getByRole('link', { name: 'Call summary' }), 'draft actions come before card details');
-  await assertBefore(send, review.getByRole('button', { name: 'Open item', exact: true }), 'the draft comes before the evidence button');
+  assert.equal(await review.getByRole('button', { name: 'Open item', exact: true }).count(), 0);
   const sendBox = await send.boundingBox();
   assert.ok(sendBox.y + sendBox.height <= (await thread.boundingBox()).y);
   assert.equal(await label.evaluate(node => getComputedStyle(node).borderTopWidth), '1px');
@@ -1999,21 +2003,22 @@ for (const draftHasMail of [false, true]) test(`Home combines a draft with its p
   assert.equal(await review.getByText('The original email is unavailable.', { exact: true }).count(), 0);
 });
 
-test('Home shows the email once and keeps the reasons and targets of its suggestions', async t => {
+test('Home shows the exact filing source and keeps each suggestion rationale in its own view', async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
   state.items = [mailCard];
   state.proposalEvidence = 'From: maya@example.test\n' + mailThread[0].body;
   await open('/?mode=live');
   await page.getByRole('button', { name: mailCard.title }).click();
   const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
-  const suggestion = review.getByRole('heading', { name: 'File this email · Example Dental' });
-  await suggestion.waitFor();
-  await assertBefore(review.getByRole('region', { name: 'Email thread' }), suggestion, 'the source comes before a suggestion without a draft');
-  await review.getByRole('button', { name: /Show earlier emails/ }).click();
+  const picker = review.getByRole('combobox', { name: 'Decision', exact: true });
+  await review.getByRole('button', { name: 'Read email', exact: true }).click();
   assert.equal(await review.getByText(mailThread[0].body).count(), 1);
-  assert.equal(await review.getByText('From: maya@example.test', { exact: false }).count(), 0);
+  assert.equal(await review.getByText(mailThread[1].body, { exact: true }).count(), 0);
   await review.getByText('The email names the suite.', { exact: true }).waitFor();
+  assert.equal(await review.getByText('The manager needs the floor plan.', { exact: true }).count(), 0);
+  await picker.selectOption(id(42));
   await review.getByText('The manager needs the floor plan.', { exact: true }).waitFor();
+  assert.equal(await review.getByText('The email names the suite.', { exact: true }).count(), 0);
 });
 
 async function reviewShot(page, name) {
@@ -2029,7 +2034,7 @@ for (const [width, theme] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1
   const written = 'The east suite also works.\n\nThanks,\nPat Example\nExample Realty Group\nP: (555) 010-0100 | F: 555.010.0101\npat@example.test';
   const unsplit = 'What is the story on this building?\n\nFrom: Sam Example <sam@example.test>\nSent: Monday, November 23, 2026 3:23 PM\nSubject: Building';
   const earlier = 'On Nov 2, Maya Example wrote:\nCan you send the plan?';
-  state.items = [mailCard];
+  state.items = [{ ...mailCard, suggestions: [mailSuggestions[1]] }];
   state.thread = [
     { ...mailThread[0], body: unsplit, folded: null },
     { ...mailThread[1], body: written, folded: earlier },
@@ -2057,6 +2062,10 @@ for (const [width, theme] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1
 test('Home shows who and why for a possible new deal from an email', async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
   state.items = [mailCard];
+  state.thread = [
+    { ...mailThread[0], sender_name: 'Pat Example' },
+    mailThread[1],
+  ];
   state.proposals = { [id(41)]: {
     kind: 'possible_new_deal', target_name: null, reason: null,
     evidence: 'From: pat@example.test\nOn Nov 2, 2026, Maya Example wrote:\n> Hi Joe,\n> Pat is opening a second clinic in the spring.',
@@ -2065,14 +2074,15 @@ test('Home shows who and why for a possible new deal from an email', async t => 
   await open('/?mode=live');
   await page.getByRole('button', { name: mailCard.title }).click();
   const suggestion = page.getByRole('region', { name: 'Possible new deal' });
-  await suggestion.getByRole('heading', { name: 'Possible new deal · Pat Example', exact: true }).waitFor();
-  assert.deepEqual(await suggestion.getByRole('paragraph').allTextContents(), ['Pat is opening a second clinic in the spring.']);
+  await page.getByRole('heading', { name: 'Where should I file this email?', exact: true }).waitFor();
+  await suggestion.getByText(/Pat · .*Nov 2/).waitFor();
+  await suggestion.getByText('Pat is opening a second clinic in the spring.', { exact: true }).waitFor();
   await reviewShot(page, 'possible-new-deal');
 });
 
 test('Home shows every next step and settles only the one the partner decides', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
-  const draft = { ...draftCard(), suggestions: [{ id: id(42) }, { id: id(43) }] };
+  const draft = { ...draftCard(), suggestions: [mailSuggestions[1], { ...mailSuggestions[1], id: id(43) }] };
   state.items = [draft];
   state.filingWrites = [];
   state.proposals = {
@@ -2085,14 +2095,14 @@ test('Home shows every next step and settles only the one the partner decides', 
   await review.getByRole('button', { name: 'Edit', exact: true }).waitFor();
   const steps = review.getByRole('region', { name: 'Next step' });
   assert.equal(await steps.count(), 2);
-  await steps.nth(0).getByText('Already late. Due Nov 1.', { exact: true }).waitFor();
-  await steps.nth(1).getByText('Already late. Due Oct 20.', { exact: true }).waitFor();
-  await steps.nth(1).getByLabel('Due date').fill('2026-12-15');
-  assert.equal(await steps.nth(1).getByText(/Already late/).count(), 0);
-  await steps.nth(0).getByLabel('Due date').fill('2026-11-02');
-  await steps.nth(0).getByText('Already late. Due Nov 2.', { exact: true }).waitFor();
-  await reviewShot(page, 'next-steps-and-doc-status');
-  await steps.nth(0).getByRole('button', { name: 'Accept', exact: true }).click();
+  await steps.nth(0).getByText(/Still awaiting approval · Due Nov 1/).waitFor();
+  await steps.nth(1).getByText(/Still awaiting approval · Due Oct 20/).waitFor();
+  await steps.nth(0).getByRole('button', { name: 'Edit suggestion', exact: true }).click();
+  assert.equal(await steps.count(), 1);
+  await steps.getByLabel('Due date').fill('2026-11-02');
+  await steps.getByText('Already late. Due Nov 2.', { exact: true }).waitFor();
+  await reviewShot(page, 'next-step-edit-and-doc-status');
+  await steps.getByRole('button', { name: 'Accept', exact: true }).click();
   await review.getByText('Suggestion accepted.', { exact: true }).waitFor();
   assert.deepEqual(state.filingWrites.map(({ id, decision, edits }) => [id, decision, edits?.due_on]), [
     [id(42), 'accept', '2026-11-02'],
@@ -2190,7 +2200,7 @@ test('Home keeps other moves reachable while a review is open', async t => {
 for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home holds the open review while it saves at ${width}px`, async t => {
   const { page, open, state } = await dashboard(t, width, 'light');
   await page.setViewportSize({ width, height });
-  const draft = { ...draftCard(), suggestions: [{ id: id(42) }] };
+  const draft = { ...draftCard(), suggestions: [mailSuggestions[1]] };
   const other = { ...step(32, 'Send the sample floor plan', { card_id: 'other' }), tile: 'inbox', action_id: null, action_version: null, deal_id: null, open_url: null, source_type: 'email_proposal', kind_label: 'Suggestion', item_id: `suggestion:${id(32)}`, suggestions: [{ id: id(132) }] };
   state.items = [draft, other];
   state.filingWrites = [];
@@ -2225,7 +2235,7 @@ for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home holds the o
 
 test('Home refreshes on return around a review save and stays quiet during the save', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
-  const draft = { ...draftCard(), suggestions: [{ id: id(42) }] };
+  const draft = { ...draftCard(), suggestions: [mailSuggestions[1]] };
   state.items = [draft, step(30, 'Call the practice manager', { card_id: 'other' })];
   state.filingWrites = [];
   await page.clock.install({ time: now });
@@ -2242,7 +2252,7 @@ test('Home refreshes on return around a review save and stays quiet during the s
   await page.getByRole('button', { name: draft.title }).click();
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('region', { name: 'Next step' }).getByRole('button', { name: 'Accept', exact: true }).click();
-  const retry = review.getByRole('button', { name: 'Retry same review request', exact: true });
+  const retry = review.getByRole('button', { name: 'Check outcome', exact: true });
   await retry.waitFor();
   const uncertain = review.getByRole('alert').filter({ hasText: 'The result is uncertain.' });
   await assertBefore(uncertain, review.getByRole('region', { name: 'Email thread' }), 'uncertainty is visible before the email thread');

@@ -17,6 +17,7 @@ import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../d
 import { DraftSteering } from "../draft-steering.tsx";
 import { submitOnEnter } from "../keyboard-input.ts";
 import { SendOutcomeBadge } from "../send-outcome-badge.tsx";
+import type { CardObjective } from "./card-triage.ts";
 import {
   type DraftEdit,
   type DraftEdits,
@@ -28,7 +29,7 @@ import {
   unchangedDraft,
 } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
-import { type DropCategory, dropCategoryForKey } from "./drop-reasons.ts";
+import { type DropCategory, dropCategoryForKey, reasonlessDrop } from "./drop-reasons.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote, formatReplyQuote } from "./email-quote.ts";
 import { emailMainPoint } from "./email-signature.ts";
 import type { EmailThread } from "./email-thread.ts";
@@ -102,6 +103,12 @@ const labels: Record<Operation["verb"], string> = {
   "edit-email-draft": "Save draft",
   "dismiss-email-proposal": "Decline draft",
   "submit-email-draft": "Submit reply for sending",
+};
+const replyActionOrder: Record<Operation["verb"], number> = {
+  "submit-email-draft": 0,
+  "edit-email-draft": 1,
+  "dismiss-email-proposal": 2,
+  "complete-one-action": 0,
 };
 const emailDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
@@ -262,6 +269,90 @@ function ProposalSource({ proposal }: { proposal: Suggestion }) {
         ))}
     </>
   );
+}
+
+type SuggestionEdit = { what: string; dueOn: string; owner: string };
+
+function SuggestionHeading({
+  proposal,
+  compact,
+  collapsed,
+  edited,
+  overdue,
+}: {
+  proposal: Suggestion;
+  compact: boolean;
+  collapsed: boolean;
+  edited: SuggestionEdit | undefined;
+  overdue: boolean;
+}) {
+  const due = edited?.dueOn ?? proposal.dueOn;
+  const ownerId = edited?.owner ?? proposal.owner?.defaultId;
+  const owner = proposal.owner?.options.find(({ id }) => id === ownerId)?.label;
+  const title = compact ? edited?.what || proposal.what || proposal.label : proposal.label;
+  const target = compact ? owner : proposal.target;
+  const time = Date.parse(`${due}T12:00:00Z`);
+  return (
+    <>
+      {!collapsed && proposal.member && <h4>{proposal.member.subject}</h4>}
+      <h4>
+        {title}
+        {target && ` · ${target}`}
+        {collapsed && !overdue && Number.isFinite(time) && ` · ${threadDate.format(time)}`}
+      </h4>
+    </>
+  );
+}
+
+function FilingSource({ proposal }: { proposal: Suggestion }) {
+  const exact = proposal.thread?.messages.find(({ id }) => id === proposal.emailId);
+  const [expanded, setExpanded] = useState(false);
+  const excerpt = useId();
+  return (
+    <div className="home-filing-source">
+      {exact && (
+        <>
+          <p>
+            {[proposal.member?.subject ?? proposal.thread?.subject, exact.sender].filter(Boolean).join(" · ")} ·{" "}
+            <time dateTime={exact.occurredAt}>{emailDate.format(new Date(exact.occurredAt))}</time>
+          </p>
+          <button type="button" aria-expanded={expanded} aria-controls={excerpt} onClick={() => setExpanded(!expanded)}>
+            {expanded ? "Show excerpt" : "Read email"}
+          </button>
+          <p id={excerpt} className={expanded ? "home-email-message-body" : "home-filing-excerpt"}>
+            {sourceExcerptText(exact.body)}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SuggestionDates({ instant, due, today }: { instant: string | null; due: string; today: string }) {
+  const time = Date.parse(instant ?? "");
+  return (
+    <p className="home-suggestion-date">
+      {Number.isFinite(time) && (
+        <>
+          From <time dateTime={instant ?? undefined}>{threadDate.format(time)}</time> ·{" "}
+        </>
+      )}
+      Still awaiting approval · Due <time dateTime={due}>{threadDate.format(Date.parse(`${due}T12:00:00Z`))}</time>
+      {" · Today is "}
+      <time dateTime={today}>{threadDate.format(Date.parse(`${today}T12:00:00Z`))}</time>
+    </p>
+  );
+}
+
+function suggestionActionLabel(
+  action: "accept" | "dismiss",
+  proposal: Suggestion,
+  embedded: boolean,
+  forToday: boolean,
+) {
+  if (proposal.completion) return action === "accept" ? "Yes, it’s done" : embedded ? "Keep open" : "Not yet";
+  if (action === "accept") return forToday ? "Accept for today" : "Accept";
+  return embedded ? "Skip suggestion" : "Drop";
 }
 
 type JumpToEmail = (emailId: string, headingId?: string) => void;
@@ -478,7 +569,17 @@ type Props<Item extends ReviewItem> = {
   drafts: DraftEdits;
   children?: ReactNode;
   embedded?: boolean;
-  externalDropFor?: string | undefined;
+  triage?: {
+    objectives: readonly CardObjective[];
+    selected: CardObjective | undefined;
+    delivery: string | null;
+    today: string;
+    disabled: boolean;
+    canSave(): boolean;
+    readback(item: Item, request: ReviewRequest): Promise<Item | null>;
+    select(id: string): void;
+    editing(value: "draft" | "decision" | null): void;
+  };
   openItem?: (opener: HTMLButtonElement) => void;
   /** The close button's name when the pane covers the list, as on a phone. */
   closeLabel?: string | undefined;
@@ -510,7 +611,7 @@ export function ReviewCard<Item extends ReviewItem>({
   liveVersion,
   decisionBasis,
   embedded = false,
-  externalDropFor,
+  triage,
   readOnly = false,
   allowScheduleActions = true,
   docLinkRequest,
@@ -550,6 +651,7 @@ export function ReviewCard<Item extends ReviewItem>({
   const [refusedEvidence, setRefusedEvidence] = useState<{ version: unknown; evidence: ReplyEvidence } | null>(null);
   const newerReply = useRef<HTMLQuoteElement>(null);
   const [reason, setReason] = useState("");
+  const [recipientsEdited, setRecipientsEdited] = useState(false);
   const [drop, setDrop] = useState<{
     id: string;
     title: string;
@@ -632,6 +734,12 @@ export function ReviewCard<Item extends ReviewItem>({
   const thread = review && "thread" in review ? review.thread : undefined;
   const proposals = review && "proposals" in review ? (review.proposals ?? []) : [];
   const proposalLed = item.item_id.startsWith("suggestion:");
+  const selectedProposal = triage && proposals.find(({ id }) => id === triage.selected?.id);
+  const showReply = !triage?.selected || triage.selected.kind === "draft";
+  const filing = triage?.selected?.kind === "filing";
+  const [suggestionEdit, setSuggestionEdit] = useState<string | null>(null);
+  const [showMore, setShowMore] = useState(false);
+  const suggestionEdits = useRef(new Map<string, SuggestionEdit>());
   const savedDraft = review?.kind === "reply_draft" ? review : null;
   const delivery = savedDraft?.sendOutcome;
   const evidence =
@@ -641,13 +749,17 @@ export function ReviewCard<Item extends ReviewItem>({
   const operations = readOnly
     ? []
     : review?.operations.filter((operation) => !evidence || operation.verb !== "edit-email-draft");
+  const replyActions =
+    triage && showReply ? operations?.sort((a, b) => replyActionOrder[a.verb] - replyActionOrder[b.verb]) : operations;
   const engineReply = Boolean(item.engine_marks && savedDraft);
   const reviewedItem = anchor.current;
   const sourceActivity = "source_activity" in reviewedItem ? reviewedItem.source_activity : null;
   const rowSourceId = object(sourceActivity) && sourceActivity.kind === "email" ? sourceActivity.id : null;
   const draftSourceId = savedDraft && "sourceActivityId" in savedDraft ? savedDraft.sourceActivityId : null;
   const answeredId =
-    engineReply && reviewedItem.item_id.startsWith("reply_draft:") ? (draftSourceId ?? rowSourceId) : null;
+    engineReply && (embedded || reviewedItem.item_id.startsWith("reply_draft:"))
+      ? (draftSourceId ?? rowSourceId)
+      : null;
   const answeredMessage = thread?.messages.find(({ id }) => id === answeredId);
   const editOperation = savedDraft?.operations.find((op) => op.verb === "edit-email-draft");
   const canSaveDraft = Boolean(editOperation && !evidence);
@@ -668,6 +780,30 @@ export function ReviewCard<Item extends ReviewItem>({
   }, [savedDraft, engineDraftId, canEditDraft, evidence, drafts, decisionBasis]);
   const editingDraft = Boolean(item.engine_marks && canEditDraft && draftEdits && !staleEdit);
   const draft = (!item.engine_marks || editingDraft ? draftEdits : null) ?? savedDraft;
+  const editingReply = editingDraft || Boolean(staleEdit) || scheduleOpen || recipientsEdited;
+  const editingDecision =
+    suggestionEdit !== null || suggestionEdits.current.size > 0 || scheduleOpen || recipientsEdited;
+  const editing = editingDecision || editingReply;
+  const reportEditing = triage?.editing;
+  useLayoutEffect(() => {
+    reportEditing?.(editingDecision ? "decision" : editingReply ? "draft" : null);
+    return () => reportEditing?.(null);
+  }, [editingDecision, editingReply, reportEditing]);
+  const editingProposal = proposals.find(({ id }) => id === suggestionEdit);
+  const relatedSteps = proposals.filter(
+    (proposal) => proposal.editable && answeredId && proposal.emailId === answeredId,
+  );
+  const shownProposals = !triage
+    ? proposals
+    : editingProposal
+      ? [editingProposal]
+      : selectedProposal
+        ? [selectedProposal]
+        : showReply && savedDraft
+          ? showMore
+            ? relatedSteps
+            : relatedSteps.slice(0, 2)
+          : [];
 
   function editDraft({ subject, body }: Pick<DraftEdit, "subject" | "body">) {
     if (!savedDraft) return;
@@ -702,12 +838,13 @@ export function ReviewCard<Item extends ReviewItem>({
   const canDeclineDraft = operations?.some((op) => op.verb === "dismiss-email-proposal");
   const editable =
     !readOnly &&
+    !triage?.disabled &&
     (state.phase === "ready" ||
       state.phase === "editing" ||
       state.phase === "proposal-refused" ||
       state.phase === "step-conflict");
   async function refreshCallStep() {
-    if (!client || lock.current) return;
+    if (!client || lock.current || (triage && !triage.canSave())) return;
     lock.current = true;
     busy?.(true);
     setMessage("Refreshing the current next step…");
@@ -724,7 +861,7 @@ export function ReviewCard<Item extends ReviewItem>({
     }
   }
   async function reload() {
-    if (!client || lock.current) return;
+    if (!client || lock.current || (triage && !triage.canSave())) return;
     lock.current = true;
     busy?.(true);
     setMessage("Loading the updated card. Your edits are kept.");
@@ -750,22 +887,58 @@ export function ReviewCard<Item extends ReviewItem>({
     }
   }
   async function run(request: ReviewRequest, detail: Review) {
-    if (!client || lock.current) return;
+    if (!client || lock.current || (triage && !triage.canSave())) return;
     lock.current = true;
     busy?.(true);
     setState({ phase: "submitting", review: detail, request });
     setMessage("Waiting for server confirmation…");
     try {
-      const result = await client.run(anchor.current, request);
+      const homeRead =
+        triage && item.engine_marks && (engineDraftId || proposals.length)
+          ? () => triage.readback(anchor.current, request)
+          : undefined;
+      const result = await client.run(anchor.current, request, homeRead);
       if (!alive.current) return;
       if (request.verb === "submit-email-draft" || request.verb === "dismiss-email-proposal") {
         updateDraftEdits(null);
         setReplyQuote(null);
+        setRecipientsEdited(false);
       }
       if (request.verb === "submit-email-draft" || request.verb === "retry-engine-home-draft") setRefusedEvidence(null);
       const scheduledSubmit = request.verb === "submit-email-draft" && typeof request.args.scheduled_for === "string";
-      await confirmed?.(result.item, result.receipt, result.snapshot, scheduledSubmit);
+      if (!homeRead) await confirmed?.(result.item, result.receipt, result.snapshot, scheduledSubmit);
+      if (request.verb === "decide-engine-home-proposal" && typeof request.args.id === "string") {
+        suggestionEdits.current.delete(request.args.id);
+        setSuggestionEdit(null);
+      }
       if (!alive.current) return;
+      if (homeRead && request.verb !== "edit-email-draft") {
+        if (result.item) {
+          try {
+            const current = await client.load(result.item);
+            if (!alive.current) return;
+            anchor.current = result.item;
+            setScheduleOpen(false);
+            setState({ phase: "ready", review: keepSuggestionOwners(detail, current) });
+            setMessage(
+              request.verb === "decide-engine-home-proposal" && !result.alreadyResolved
+                ? reviewDispositionLabel(request.args.decision === "accept" ? "done" : "dropped", false)
+                : "",
+            );
+          } catch {
+            if (alive.current) setState({ phase: "done", message: "Saved. Refresh unavailable." });
+          }
+        } else {
+          setMessage("");
+          setState({ phase: "done", message: "" });
+        }
+        return;
+      }
+      if (homeRead && !result.item) {
+        setMessage("");
+        setState({ phase: "done", message: "Saved. Refresh unavailable." });
+        return;
+      }
       if (
         request.verb === "decide-engine-home-proposal" &&
         result.item &&
@@ -991,6 +1164,7 @@ export function ReviewCard<Item extends ReviewItem>({
       !savedDraft?.draftId ||
       savedDraft.draftVersion === undefined ||
       lock.current ||
+      (triage && !triage.canSave()) ||
       !allowScheduleActions
     )
       return;
@@ -1100,11 +1274,14 @@ export function ReviewCard<Item extends ReviewItem>({
     decision: "accept" | "dismiss",
     reason?: string,
     destination?: FilingDestination,
+    dueToday?: string,
   ) {
     if (!review || !form.current || !editable) return;
     const fields = new FormData(form.current);
-    const what = fields.get(`${proposal.id}-what`);
-    const owner = fields.get(`${proposal.id}-owner`);
+    const saved = suggestionEdits.current.get(proposal.id);
+    const what = fields.get(`${proposal.id}-what`) ?? saved?.what ?? proposal.what;
+    const dueOn = dueToday ?? fields.get(`${proposal.id}-date`) ?? saved?.dueOn ?? proposal.dueOn;
+    const owner = fields.get(`${proposal.id}-owner`) ?? saved?.owner ?? proposal.owner?.defaultId;
     const ownerEdit = proposal.owner?.options.find(({ id }) => id === owner && id !== proposal.owner?.defaultId);
     const edits = decision === "accept" && proposal.editable;
     if (edits && (typeof what !== "string" || !what.trim())) {
@@ -1123,7 +1300,7 @@ export function ReviewCard<Item extends ReviewItem>({
           ...(edits && {
             edits: {
               what,
-              due_on: fields.get(`${proposal.id}-date`) || null,
+              due_on: dueOn || null,
               ...(ownerEdit && { owner_party_id: ownerEdit.id }),
             },
           }),
@@ -1151,145 +1328,233 @@ export function ReviewCard<Item extends ReviewItem>({
   }
   function suggestionDecisions(proposal: Suggestion): readonly ("accept" | "dismiss")[] {
     if (readOnly || proposal.filingChoices) return [];
-    return !item.engine_marks || proposal.completion || item.home_proposal_drop ? ["accept", "dismiss"] : ["accept"];
+    return !item.engine_marks ||
+      proposal.completion ||
+      (item.home_proposal_drop && (!triage || triage.objectives.length > 1))
+      ? ["accept", "dismiss"]
+      : ["accept"];
+  }
+  function renderSuggestionActions(
+    proposal: Suggestion,
+    collapsed: boolean,
+    compact: boolean,
+    dueToday: string | undefined,
+  ) {
+    return (
+      <div className="inbox-actions">
+        {!embedded && editable && docLinkRequest && review?.kind === "suggestions" && (
+          <DraftReplyWithDoc item={item} proposal={proposal.id} />
+        )}
+        {suggestionDecisions(proposal).map((decision) => (
+          <button
+            key={decision}
+            type="button"
+            className={
+              embedded
+                ? decision === "dismiss"
+                  ? "v2-btn v2-btn--quiet"
+                  : compact
+                    ? "v2-btn v2-btn--secondary"
+                    : "v2-btn v2-btn--primary"
+                : undefined
+            }
+            disabled={decision === "accept" && !canAcceptSuggestion(proposal)}
+            onClick={(event) => submitSuggestion(proposal, decision, event.currentTarget, dueToday)}
+          >
+            {decision === "dismiss" && !item.engine_marks
+              ? "Dismiss"
+              : suggestionActionLabel(decision, proposal, embedded, Boolean(dueToday))}
+          </button>
+        ))}
+        {triage && !readOnly && proposal.editable && (
+          <button
+            type="button"
+            className="v2-btn v2-btn--quiet"
+            aria-label={collapsed ? "Edit suggestion" : "Cancel suggestion edit"}
+            onClick={() => {
+              if (!collapsed) suggestionEdits.current.delete(proposal.id);
+              setSuggestionEdit(collapsed ? proposal.id : null);
+            }}
+          >
+            {collapsed ? "Edit" : "Cancel"}
+          </button>
+        )}
+      </div>
+    );
+  }
+  function submitSuggestion(
+    proposal: Suggestion,
+    decision: "accept" | "dismiss",
+    opener: HTMLButtonElement,
+    dueToday?: string,
+  ) {
+    if (embedded || !item.engine_marks || decision === "accept" || proposal.completion) {
+      decideSuggestion(proposal, decision, undefined, undefined, decision === "accept" ? dueToday : undefined);
+      return;
+    }
+    setDrop({
+      id: proposal.id,
+      title: proposal.label.toLowerCase(),
+      category: dropCategoryForKey(proposal.kind),
+      opener,
+      confirm: (reason) => decideSuggestion(proposal, decision, reason),
+    });
+  }
+  function renderSuggestionEditor(proposal: Suggestion, saved: SuggestionEdit | undefined) {
+    return (
+      <>
+        <label>
+          Next step
+          <textarea
+            className="home-suggestion-instruction"
+            name={`${proposal.id}-what`}
+            defaultValue={saved?.what ?? proposal.what ?? ""}
+            onKeyDown={(event) => {
+              if (editable && !proposal.filingChoices && canAcceptSuggestion(proposal))
+                submitOnEnter(event.nativeEvent, () => decideSuggestion(proposal, "accept"));
+            }}
+          />
+        </label>
+        <DueDate name={`${proposal.id}-date`} suggested={saved?.dueOn ?? proposal.dueOn ?? ""} />
+        {proposal.owner && (
+          <label>
+            Owner
+            <select name={`${proposal.id}-owner`} defaultValue={saved?.owner ?? proposal.owner.defaultId}>
+              {!proposal.owner.defaultId && <option value="">Suggested owner</option>}
+              {proposal.owner.options.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </>
+    );
+  }
+  function renderFilingControls(proposal: Suggestion) {
+    if (!proposal.filingChoices || readOnly || !client) return null;
+    const askDoc = !embedded && editable && docLinkRequest && proposal.filingEmailId;
+    return (
+      <FilingControls
+        proposalId={proposal.id}
+        checkReason={client.checkFilingReason}
+        reasonDraft={(dealId) => drafts.filingReason(proposal.id, dealId)}
+        choices={proposal.filingChoices}
+        askDocHref={
+          askDoc
+            ? `/doc-chats?${new URLSearchParams({
+                email: askDoc,
+                proposal: proposal.id,
+                workflow: "email_filing",
+              })}#${new URLSearchParams({ question: "Where should I file this email?" })}`
+            : undefined
+        }
+        refusal={state.phase === "proposal-refused" && state.id === proposal.id ? state.filing : null}
+        file={(destination, reason) => decideSuggestion(proposal, "accept", reason, destination)}
+        dismiss={
+          embedded
+            ? undefined
+            : (opener) =>
+                setDrop({
+                  id: proposal.id,
+                  title: proposal.label.toLowerCase(),
+                  heading: "Drop this filing suggestion?",
+                  category: dropCategoryForKey(proposal.kind),
+                  opener,
+                  confirm: (reason) => decideSuggestion(proposal, "dismiss", reason),
+                })
+        }
+      />
+    );
+  }
+  function renderStepComparison(proposal: Suggestion) {
+    return (
+      <>
+        {proposal.currentStep !== undefined && (
+          <CurrentCallStep
+            step={proposal.currentStep}
+            stale={state.phase === "step-conflict" && state.id === proposal.id}
+          />
+        )}
+        {state.phase === "step-conflict" && state.id === proposal.id && (
+          <>
+            <p role="alert">{stepConflictMessage(proposal)}</p>
+            <button type="button" disabled={waiting} onClick={() => void refreshCallStep()}>
+              Refresh current next step
+            </button>
+          </>
+        )}
+      </>
+    );
   }
   const suggestionFields = (
     <>
-      {review?.kind === "reply_draft" && proposals.length > 0 && <h4>Suggestions</h4>}
-      {proposals.length > 0 &&
-        renderFilingGroups(proposals, (proposal) => (
-          <section key={proposal.id} aria-label={proposal.member?.subject ?? proposal.label}>
-            {proposal.member && <h4>{proposal.member.subject}</h4>}
-            <h4>
-              {proposal.label}
-              {proposal.target ? ` · ${proposal.target}` : ""}
-            </h4>
-            <ProposalSource proposal={proposal} />
-            {proposal.currentStep !== undefined && (
-              <CurrentCallStep
-                step={proposal.currentStep}
-                stale={state.phase === "step-conflict" && state.id === proposal.id}
+      {!triage && review?.kind === "reply_draft" && proposals.length > 0 && <h4>Suggestions</h4>}
+      {renderFilingGroups(shownProposals, (proposal) => {
+        const collapsed = Boolean(triage && proposal.editable && suggestionEdit !== proposal.id);
+        const compact = collapsed && showReply && !!savedDraft;
+        const savedEdit = suggestionEdits.current.get(proposal.id);
+        const due = savedEdit?.dueOn ?? proposal.dueOn;
+        const overdue = Boolean(triage && due && due < triage.today);
+        return (
+          <section
+            key={proposal.id}
+            className={compact ? "home-compact-suggestion" : undefined}
+            aria-label={proposal.member?.subject ?? proposal.label}
+          >
+            {filing && <FilingSource proposal={proposal} />}
+            {!filing && (
+              <SuggestionHeading
+                proposal={proposal}
+                compact={compact}
+                collapsed={collapsed}
+                edited={savedEdit}
+                overdue={overdue}
               />
             )}
-            {state.phase === "step-conflict" && state.id === proposal.id && (
-              <>
-                <p role="alert">{stepConflictMessage(proposal)}</p>
-                <button type="button" disabled={waiting} onClick={() => void refreshCallStep()}>
-                  Refresh current next step
-                </button>
-              </>
+            {!compact && <ProposalSource proposal={proposal} />}
+            {overdue && due && triage && (
+              <SuggestionDates instant={proposal.sourceDate} due={proposal.dueOn ?? due} today={triage.today} />
             )}
-            {proposal.editable ? (
-              <>
-                <label>
-                  Next step
-                  <textarea
-                    className="home-suggestion-instruction"
-                    name={`${proposal.id}-what`}
-                    defaultValue={proposal.what ?? ""}
-                    onKeyDown={(event) => {
-                      if (editable && !proposal.filingChoices && canAcceptSuggestion(proposal))
-                        submitOnEnter(event.nativeEvent, () => decideSuggestion(proposal, "accept"));
-                    }}
-                  />
-                </label>
-                <DueDate name={`${proposal.id}-date`} suggested={proposal.dueOn ?? ""} />
-                {proposal.owner && (
-                  <label>
-                    Owner
-                    <select name={`${proposal.id}-owner`} defaultValue={proposal.owner.defaultId}>
-                      {!proposal.owner.defaultId && <option value="">Suggested owner</option>}
-                      {proposal.owner.options.map(({ id, label }) => (
-                        <option key={id} value={id}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-              </>
-            ) : (
-              proposal.what && <p>{proposal.what}</p>
-            )}
+            {renderStepComparison(proposal)}
+            {proposal.editable && !collapsed
+              ? renderSuggestionEditor(proposal, savedEdit)
+              : !compact && (savedEdit?.what ?? proposal.what) && <p>{savedEdit?.what ?? proposal.what}</p>}
             {!readOnly && !proposal.canAccept && (
-              <p>This step changed after the suggestion. Mark it done from the step, or choose Not yet.</p>
+              <p>
+                This step changed after the suggestion. Mark it done from the step, or choose{" "}
+                {embedded ? "Keep open" : "Not yet"}.
+              </p>
             )}
-            {proposal.filingChoices && !readOnly && client && (
-              <FilingControls
-                proposalId={proposal.id}
-                checkReason={client.checkFilingReason}
-                reasonDraft={(dealId) => drafts.filingReason(proposal.id, dealId)}
-                choices={proposal.filingChoices}
-                askDocHref={
-                  editable && docLinkRequest && proposal.filingEmailId
-                    ? `/doc-chats?${new URLSearchParams({
-                        email: proposal.filingEmailId,
-                        proposal: proposal.id,
-                        workflow: "email_filing",
-                      })}#${new URLSearchParams({
-                        question: "Where should I file this email?",
-                      })}`
-                    : undefined
-                }
-                refusal={state.phase === "proposal-refused" && state.id === proposal.id ? state.filing : null}
-                file={(destination, reason) => decideSuggestion(proposal, "accept", reason, destination)}
-                dismiss={
-                  externalDropFor === proposal.id
-                    ? undefined
-                    : (opener) =>
-                        setDrop({
-                          id: proposal.id,
-                          title: proposal.label.toLowerCase(),
-                          heading: "Drop this filing suggestion?",
-                          category: dropCategoryForKey(proposal.kind),
-                          opener,
-                          confirm: (reason) => decideSuggestion(proposal, "dismiss", reason),
-                        })
-                }
-              />
-            )}
-            <div className="inbox-actions">
-              {editable && docLinkRequest && review?.kind === "suggestions" && (
-                <DraftReplyWithDoc item={item} proposal={proposal.id} />
-              )}
-              {suggestionDecisions(proposal)
-                .filter((decision) => decision !== "dismiss" || proposal.completion || proposal.id !== externalDropFor)
-                .map((decision) => (
-                  <button
-                    key={decision}
-                    type="button"
-                    disabled={decision === "accept" && !canAcceptSuggestion(proposal)}
-                    onClick={(event) => {
-                      if (item.engine_marks && decision === "dismiss" && !proposal.completion) {
-                        setDrop({
-                          id: proposal.id,
-                          title: proposal.label.toLowerCase(),
-                          category: dropCategoryForKey(proposal.kind),
-                          opener: event.currentTarget,
-                          confirm: (reason) => decideSuggestion(proposal, decision, reason),
-                        });
-                      } else decideSuggestion(proposal, decision);
-                    }}
-                  >
-                    {proposal.completion
-                      ? decision === "accept"
-                        ? "Yes, it’s done"
-                        : "Not yet"
-                      : decision === "accept"
-                        ? "Accept"
-                        : item.engine_marks
-                          ? "Drop"
-                          : "Dismiss"}
-                  </button>
-                ))}
-            </div>
+            {renderFilingControls(proposal)}
+            {renderSuggestionActions(proposal, collapsed, compact, collapsed && overdue ? triage?.today : undefined)}
           </section>
-        ))}
+        );
+      })}
+      {triage && showReply && savedDraft && !editingProposal && relatedSteps.length > 2 && (
+        <button type="button" className="v2-btn v2-btn--quiet" onClick={() => setShowMore(!showMore)}>
+          {showMore ? "Show fewer" : `Show ${relatedSteps.length - 2} more`}
+        </button>
+      )}
     </>
   );
-  const supportingDetails = (
+  const evidenceProposal = editingProposal ?? selectedProposal;
+  const supportReview: Review | null =
+    evidenceProposal && triage
+      ? evidenceProposal.thread && {
+          kind: "suggestions" as const,
+          operations: [],
+          proposals: [evidenceProposal],
+          thread: {
+            ...evidenceProposal.thread,
+            messages: evidenceProposal.thread.messages,
+          },
+        }
+      : review;
+  const supportingDetails = !filing && (
     <Fragment key="supporting-details">
-      {openItem && review && (
+      {!embedded && openItem && review && (
         <div className="inbox-actions">
           <button
             id={`home-evidence-${item.item_id}`}
@@ -1304,7 +1569,7 @@ export function ReviewCard<Item extends ReviewItem>({
       )}
       {children}
       <ReviewSource
-        review={review}
+        review={supportReview ?? null}
         key={`${item.item_id}:${thread?.messages[0]?.id}`}
         jumpToEmail={jumpToEmail}
         answeredHeading={(id) => (id === answeredId ? { id: sourceHeadingId, tabIndex: -1 } : {})}
@@ -1315,7 +1580,7 @@ export function ReviewCard<Item extends ReviewItem>({
             : null
         }
         allowQuoteActions={Boolean(item.engine_marks && !readOnly)}
-        canQuoteInReply={Boolean(engineReply && canEditDraft && !readOnly)}
+        canQuoteInReply={Boolean(showReply && engineReply && canEditDraft && !readOnly)}
         onQuoteInReply={quoteInReply}
       />
     </Fragment>
@@ -1332,9 +1597,9 @@ export function ReviewCard<Item extends ReviewItem>({
       )}
       {state.phase === "uncertain" && (
         <>
-          <p role="alert">The result is uncertain. Your exact request is kept. Nothing retries automatically.</p>
+          <p role="alert">The result is uncertain. Your exact request is kept.</p>
           <button type="button" onClick={() => void run(state.request, state.review)}>
-            Retry same review request
+            {embedded ? "Check outcome" : "Retry same review request"}
           </button>
         </>
       )}
@@ -1368,6 +1633,36 @@ export function ReviewCard<Item extends ReviewItem>({
           </button>
         </header>
       )}
+      {triage && (triage.objectives.length > 1 || (triage.delivery && triage.objectives.length > 0)) && (
+        <label className="home-objective-picker">
+          <span>
+            {triage.selected
+              ? `${triage.objectives.findIndex(({ id }) => id === triage.selected?.id) + 1} of ${triage.objectives.length} decisions`
+              : "Delivery status"}
+          </span>
+          <select
+            aria-label="Decision"
+            value={suggestionEdit ?? triage.selected?.id ?? triage.delivery ?? ""}
+            disabled={triage.disabled || holding || editingReply}
+            onChange={(event) => {
+              setSuggestionEdit(null);
+              triage.select(event.currentTarget.value);
+            }}
+          >
+            {triage.delivery && <option value={triage.delivery}>Sending status</option>}
+            {triage.objectives.map(({ id, label, kind }) => {
+              const proposal = proposals.find((proposal) => proposal.id === id);
+              return (
+                <option value={id} key={id}>
+                  {kind === "draft"
+                    ? (savedDraft?.subject ?? label)
+                    : (label ?? proposal?.what ?? proposal?.label ?? "Suggestion")}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      )}
       {client && state.phase === "loading" && <p role="status">Loading current evidence…</p>}
       {(state.phase === "refused" || state.phase === "done") && <p role="status">{state.message}</p>}
       {state.phase === "proposal-refused" && !state.filing && <p role="alert">{state.message}</p>}
@@ -1378,28 +1673,42 @@ export function ReviewCard<Item extends ReviewItem>({
         <form
           ref={form}
           onSubmit={(event) => event.preventDefault()}
-          onChange={() => {
+          onChange={(event) => {
+            if (event.target instanceof HTMLInputElement && ["to", "cc"].includes(event.target.name))
+              setRecipientsEdited(true);
+            if (suggestionEdit) {
+              const fields = new FormData(event.currentTarget);
+              suggestionEdits.current.set(suggestionEdit, {
+                what: String(fields.get(`${suggestionEdit}-what`) ?? ""),
+                dueOn: String(fields.get(`${suggestionEdit}-date`) ?? ""),
+                owner: String(fields.get(`${suggestionEdit}-owner`) ?? ""),
+              });
+            }
             if (state.phase === "ready") setState({ phase: "editing", review });
             setMessage("");
           }}
         >
           <fieldset disabled={!editable}>
-            <legend className={engineReply ? "home-reply-label" : undefined}>
-              {review.kind === "reply_draft"
-                ? engineReply
-                  ? review.replyTo
-                    ? `Your reply to ${review.replyTo}`
-                    : "Your reply"
-                  : proposalLed
-                    ? "Suggestions and reply draft"
-                    : "Exact reply for review"
-                : review.kind === "suggestions"
-                  ? "Suggestions"
-                  : "Task"}
-            </legend>
+            {(!triage || (showReply && !editingProposal && savedDraft)) && (
+              <legend className={engineReply ? "home-reply-label" : undefined}>
+                {review.kind === "reply_draft"
+                  ? engineReply
+                    ? review.replyTo
+                      ? `Your reply to ${review.replyTo}`
+                      : "Your reply"
+                    : proposalLed
+                      ? "Suggestions and reply draft"
+                      : "Exact reply for review"
+                  : review.kind === "suggestions"
+                    ? "Suggestions"
+                    : "Task"}
+              </legend>
+            )}
             {review.kind === "action" && <p>{review.title}</p>}
-            {proposalLed && !savedDraft && suggestionFields}
-            {review.kind === "reply_draft" && draft && (
+            {triage
+              ? (!showReply || editingProposal) && suggestionFields
+              : proposalLed && !savedDraft && suggestionFields}
+            {review.kind === "reply_draft" && draft && showReply && !editingProposal && (
               <>
                 {answeredMessage && (
                   <a
@@ -1425,17 +1734,28 @@ export function ReviewCard<Item extends ReviewItem>({
                     </label>
                   </>
                 ) : review.addresses ? (
-                  <>
-                    <p>To: {review.addresses.to || "Unavailable"}</p>
-                    <p>CC: {review.addresses.cc || "Unavailable"}</p>
-                  </>
+                  <p className="home-recipients">
+                    <span>To: {review.addresses.to || "Unavailable"}</span>
+                    <span>CC: {review.addresses.cc || "Unavailable"}</span>
+                  </p>
                 ) : review.recipients ? (
-                  <>
-                    <p>To: {review.recipients.to.join(", ")}</p>
-                    <p>CC: {review.recipients.cc.join(", ")}</p>
-                  </>
+                  <p className="home-recipients">
+                    <span>To: {review.recipients.to.join(", ")}</span>
+                    <span>CC: {review.recipients.cc.join(", ")}</span>
+                  </p>
                 ) : (
                   <p>Send recipients are unavailable.</p>
+                )}
+                {embedded && recipientsEdited && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      form.current?.reset();
+                      setRecipientsEdited(false);
+                    }}
+                  >
+                    Cancel recipient changes
+                  </button>
                 )}
                 {delivery && (
                   <p role="status">
@@ -1645,7 +1965,7 @@ export function ReviewCard<Item extends ReviewItem>({
                       Undo rewrite
                     </button>
                   )}
-                {engineReply && editable && !draftEdits && canSaveDraft && editOperation && (
+                {!embedded && engineReply && editable && !draftEdits && canSaveDraft && editOperation && (
                   <TalkToDoc
                     request={docLinkRequest}
                     href={`/doc-chats?${new URLSearchParams({
@@ -1688,42 +2008,51 @@ export function ReviewCard<Item extends ReviewItem>({
                   Send again
                 </button>
               )}
-            {operations?.map((op) => {
-              const startDraftEdit = item.engine_marks && op.verb === "edit-email-draft" && !editingDraft && !staleEdit;
-              return (
-                <button
-                  type="button"
-                  key={op.verb}
-                  className={op.verb === "submit-email-draft" ? "inbox-primary v2-btn v2-btn--primary" : undefined}
-                  disabled={
-                    !editable ||
-                    Boolean(staleEdit && writesDraftText(op.verb)) ||
-                    (op.verb === "submit-email-draft" && Boolean(evidence && !evidence.activityId))
-                  }
-                  onClick={(event) => {
-                    if (startDraftEdit && draft) beginDraftEdit(draft);
-                    else if (item.engine_marks && op.verb === "dismiss-email-proposal")
-                      setDrop({
-                        id: item.item_id,
-                        title: "draft",
-                        category: dropCategoryForKey("reply_draft"),
-                        opener: event.currentTarget,
-                        confirm: (reason) => choose(op, reason),
-                      });
-                    else choose(op);
-                  }}
-                >
-                  {startDraftEdit
-                    ? "Edit"
-                    : item.engine_marks && op.verb === "dismiss-email-proposal"
-                      ? "Drop"
-                      : item.engine_marks && op.verb === "submit-email-draft"
-                        ? "Send reply"
-                        : labels[op.verb]}
-                </button>
-              );
-            })}
-            {engineReply &&
+            {(!triage || (showReply && !editingProposal)) &&
+              replyActions?.map((op) => {
+                if (triage && op.verb === "dismiss-email-proposal" && (triage.objectives.length < 2 || editing))
+                  return null;
+                const startDraftEdit =
+                  item.engine_marks && op.verb === "edit-email-draft" && !editingDraft && !staleEdit;
+                return (
+                  <button
+                    type="button"
+                    key={op.verb}
+                    className={op.verb === "submit-email-draft" ? "inbox-primary v2-btn v2-btn--primary" : undefined}
+                    disabled={
+                      !editable ||
+                      Boolean(staleEdit && writesDraftText(op.verb)) ||
+                      (op.verb === "submit-email-draft" && Boolean(evidence && !evidence.activityId))
+                    }
+                    onClick={(event) => {
+                      if (startDraftEdit && draft) beginDraftEdit(draft);
+                      else if (embedded && op.verb === "dismiss-email-proposal") choose(op, reasonlessDrop);
+                      else if (item.engine_marks && op.verb === "dismiss-email-proposal")
+                        setDrop({
+                          id: item.item_id,
+                          title: "draft",
+                          category: dropCategoryForKey("reply_draft"),
+                          opener: event.currentTarget,
+                          confirm: (reason) => choose(op, reason),
+                        });
+                      else choose(op);
+                    }}
+                  >
+                    {startDraftEdit
+                      ? "Edit"
+                      : item.engine_marks && op.verb === "dismiss-email-proposal"
+                        ? embedded
+                          ? "Skip draft"
+                          : "Drop"
+                        : item.engine_marks && op.verb === "submit-email-draft"
+                          ? "Send reply"
+                          : labels[op.verb]}
+                  </button>
+                );
+              })}
+            {showReply &&
+              !editingProposal &&
+              engineReply &&
               !readOnly &&
               savedDraft?.draftId &&
               savedDraft.managedSender?.ready &&
@@ -1739,7 +2068,9 @@ export function ReviewCard<Item extends ReviewItem>({
                 </button>
               )}
           </div>
-          {scheduleOpen &&
+          {showReply &&
+            !editingProposal &&
+            scheduleOpen &&
             engineReply &&
             !readOnly &&
             savedDraft?.draftId &&
@@ -1760,20 +2091,21 @@ export function ReviewCard<Item extends ReviewItem>({
                 }}
               />
             )}
-          {savedDraft?.schedule && savedDraft.schedule.kind !== "none" && (
+          {showReply && !editingProposal && savedDraft?.schedule && savedDraft.schedule.kind !== "none" && (
             <ScheduledSendStatus
               schedule={savedDraft.schedule}
               senderReady={Boolean(savedDraft.managedSender?.ready)}
               timeZone={scheduleZone}
               busy={waiting || scheduleBusy}
-              canControl={allowScheduleActions && state.phase !== "conflict" && state.phase !== "uncertain"}
+              canControl={
+                !triage?.disabled && allowScheduleActions && state.phase !== "conflict" && state.phase !== "uncertain"
+              }
               onSendNow={() => void runScheduleAction("send-now")}
               onCancel={() => void runScheduleAction("cancel")}
             />
           )}
-          {(savedDraft || !proposalLed) && proposals.length > 0 && (
-            <fieldset disabled={!editable}>{suggestionFields}</fieldset>
-          )}
+          {(triage ? showReply && !editingReply && !editingProposal && savedDraft : savedDraft || !proposalLed) &&
+            shownProposals.length > 0 && <fieldset disabled={!editable}>{suggestionFields}</fieldset>}
         </form>
       )}
       {savedDraft && supportingDetails}

@@ -110,6 +110,8 @@ type HomeFixture = {
   /** Critical dates also land under Tasks; a steps-only test passes none. */
   dates?: unknown[];
   stepOwner?: string;
+  proposalDetails?: Record<string, Record<string, unknown>>;
+  clock?: string;
   decide?: (args: Record<string, unknown>) => void;
   thread?: typeof thread;
   draft?: { version: number; subject: string; body: string } & Record<string, unknown>;
@@ -128,7 +130,7 @@ async function openHome(
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport, colorScheme: theme, timezoneId: "America/Chicago" });
   page.setDefaultTimeout(5000);
-  await page.clock.setFixedTime(new Date("2026-11-25T16:00:00Z"));
+  await page.clock.setFixedTime(new Date(remote.clock ?? "2026-11-25T16:00:00Z"));
   await page.addInitScript(
     (theme) =>
       localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme, walkthroughSeen: { joe: true } })),
@@ -257,6 +259,7 @@ async function openHome(
         evidence: "Can you send the plan?",
         due_on: "2026-11-28",
         owner_party_id: remote.stepOwner ?? null,
+        ...remote.proposalDetails?.[args.id],
       };
     if (name === "decide-engine-home-proposal") {
       remote.decide?.(args);
@@ -306,8 +309,10 @@ test("Accepting an Inbox item keeps it open while decisions are left, then remov
     .click();
   const first = pane(page, "Choose the deal for Maya's email");
   const accept = first.getByRole("button", { name: "Accept", exact: true });
-  await accept.nth(1).waitFor();
-  await accept.first().click();
+  const switcher = first.getByRole("combobox", { name: "Decision", exact: true });
+  await switcher.waitFor();
+  assert.equal(await switcher.getByRole("option").count(), 2);
+  await accept.click();
   await page.waitForFunction(
     () =>
       Array.from(document.querySelectorAll(".home-inline-review button")).filter(
@@ -391,10 +396,17 @@ test("Accepting one decision keeps the card open with the text typed into anothe
     .getByRole("button", { name: "Choose the deal for Maya's email" })
     .click();
   const open = pane(page, "Choose the deal for Maya's email");
+  const switcher = open.getByRole("combobox", { name: "Decision", exact: true });
+  const edit = open.getByRole("button", { name: "Edit suggestion", exact: true });
+  await switcher.selectOption(id(111));
+  await edit.click();
   const words = open.locator("textarea.home-suggestion-instruction");
-  await words.nth(1).fill("Send the revised floor plan");
-  await open.getByRole("button", { name: "Accept", exact: true }).first().click();
-  await page.waitForFunction(() => document.querySelectorAll(".home-inline-review textarea").length === 1);
+  await words.fill("Send the revised floor plan");
+  await switcher.selectOption(id(110));
+  await open.getByRole("button", { name: "Accept", exact: true }).click();
+  await switcher.waitFor({ state: "detached" });
+  await open.getByText("Send the revised floor plan", { exact: true }).waitFor();
+  await edit.click();
   assert.equal(await words.inputValue(), "Send the revised floor plan");
 });
 
@@ -424,6 +436,7 @@ test("Home accepts a suggested next step for the selected partner", async (t) =>
   await page.getByRole("button", { name: title }).click();
   const open = pane(page, title);
   const owner = open.getByRole("combobox", { name: "Owner", exact: true });
+  await open.getByRole("button", { name: "Edit suggestion", exact: true }).click();
   assert.equal(await owner.inputValue(), id(1));
   await owner.selectOption({ label: "Dell" });
   assert.equal(writes.length, 0);
@@ -447,16 +460,22 @@ test("Home keeps the second suggestion's owner edit when the partner list return
   const open = pane(page, title);
   const owners = open.getByRole("combobox", { name: "Owner", exact: true });
   const accept = open.getByRole("button", { name: "Accept", exact: true });
-  await owners.nth(1).selectOption({ label: "Dell" });
+  const edit = open.getByRole("button", { name: "Edit suggestion", exact: true });
+  const switcher = open.getByRole("combobox", { name: "Decision", exact: true });
+  await switcher.selectOption(id(111));
+  await edit.click();
+  await owners.selectOption({ label: "Dell" });
+  await switcher.selectOption(id(110));
   await page.route("**/api/engine/deals/step-owners", (route) =>
     route.fulfill({ status: 503, json: { error: "unavailable" } }),
   );
   const failedRead = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/engine/deals/step-owners" && response.status() === 503,
   );
-  await accept.first().click();
+  await accept.click();
   await failedRead;
-  await accept.nth(1).waitFor({ state: "detached" });
+  await switcher.waitFor({ state: "detached" });
+  await edit.click();
   assert.deepEqual(await owners.getByRole("option").allTextContents(), ["Joe", "Dell"]);
   assert.equal(await owners.inputValue(), id(2));
   await accept.click();
@@ -468,6 +487,43 @@ test("Home keeps the second suggestion's owner edit when the partner list return
     due_on: "2026-11-28",
     owner_party_id: id(2),
   });
+});
+
+test("Collapsed next steps save the displayed null date or today at the Central midnight boundary", async (t) => {
+  const title = "Review two sample follow-ups";
+  const cards = [suggestion(11, title, 2)];
+  const writes: Record<string, unknown>[] = [];
+  const page = await openHome(t, cards, {
+    cards,
+    clock: "2026-11-26T05:59:59Z",
+    proposalDetails: {
+      [id(110)]: {
+        due_on: "2026-11-24",
+        source_activity: { kind: "call", happened_at: "2026-11-24T02:00:00Z" },
+      },
+      [id(111)]: { due_on: null },
+    },
+    decide: (args) => writes.push(args),
+  });
+  const open = pane(page, title);
+  await page.getByRole("button", { name: title }).click();
+  const acceptToday = open.getByRole("button", { name: "Accept for today", exact: true });
+  await acceptToday.waitFor();
+  assert.equal(await open.locator("textarea.home-suggestion-instruction").count(), 0);
+  assert.match(
+    (await open.locator(".home-suggestion-date").textContent()) ?? "",
+    /From Nov 23 · Still awaiting approval · Due Nov 24/,
+  );
+  await acceptToday.click();
+  await open.getByRole("button", { name: "Accept", exact: true }).click();
+  await open.waitFor({ state: "detached" });
+  assert.deepEqual(
+    writes.map(({ edits }) => edits),
+    [
+      { what: "Send the floor plan", due_on: "2026-11-25" },
+      { what: "Send the floor plan", due_on: null },
+    ],
+  );
 });
 
 for (const viewport of [
@@ -681,6 +737,7 @@ for (const width of [390, 1440])
       const row = page.locator("[data-inbox-row]", { hasText: fallbackTitle });
       await row.getByRole("button", { name: fallbackTitle }).click();
       const mixed = pane(page, fallbackTitle);
+      await page.getByRole("combobox", { name: "Decision", exact: true }).selectOption(replyId);
       await mixed.getByText("Pending", { exact: true }).first().waitFor();
       await mixed.getByText("Your reply to Sam", { exact: true }).waitFor();
 
@@ -751,7 +808,9 @@ for (const width of [390, 1440])
       await body.fill("Updated after seeing the other reply.");
       await review.getByRole("button", { name: "See it", exact: true }).click();
       assert.equal(await body.inputValue(), "Updated after seeing the other reply.");
-      await review.getByLabel("Due date", { exact: true }).fill("2026-11-30");
+      await review.getByLabel("Decision", { exact: true }).waitFor();
+      assert.equal(await review.getByLabel("Decision", { exact: true }).isDisabled(), true);
+      assert.equal(await review.getByLabel("Due date", { exact: true }).count(), 0);
       assert.equal(await body.inputValue(), "Updated after seeing the other reply.");
       assert.equal(submissions.length, 0);
       await Promise.all([

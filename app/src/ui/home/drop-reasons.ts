@@ -13,6 +13,7 @@ export const DROP_CATEGORIES: Readonly<Record<string, DropCategory>> = {
   next_step: "next_step",
   file_to_deal: "filing",
   possible_new_deal: "filing",
+  file_to_vendor: "filing",
   phase_move: "phase_move",
   new_lead: "lead",
   email_lead: "lead",
@@ -71,6 +72,27 @@ export function dropCategoryForItem(item: DropItemShape): DropCategory | null {
   return null;
 }
 
+export const reasonlessDrop = "Dropped without a reason";
+export const dontFileReason = "Not a deal / Don’t file";
+const normalize = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+
+export function homeDropReasons(category: DropCategory | null, learned: readonly string[]) {
+  const presets = ["Already handled", "Not needed", ...(category === "reply_draft" ? ["Not a deal / Personal"] : [])];
+  if (category === "filing") presets.unshift(dontFileReason);
+  const seen = new Set([...presets, reasonlessDrop].map(normalize));
+  return [
+    ...presets,
+    ...learned
+      .filter((reason) => {
+        const key = normalize(reason);
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, Math.max(0, MAX_REASONS - presets.length)),
+  ];
+}
+
 export function parseDropReasons(value: unknown, category: DropCategory): readonly string[] {
   if (!isRecord(value) || value.category !== category || !Array.isArray(value.reasons)) return EMPTY_DROP_REASONS;
   const seen = new Set<string>();
@@ -78,9 +100,9 @@ export function parseDropReasons(value: unknown, category: DropCategory): readon
   for (const entry of value.reasons) {
     if (typeof entry !== "string") continue;
     const text = entry.trim();
-    if (!text) continue;
-    const folded = text.toLowerCase();
-    if (seen.has(folded)) continue;
+    if (!text || text.length > 500) continue;
+    const folded = normalize(text);
+    if (folded === normalize(reasonlessDrop) || seen.has(folded)) continue;
     seen.add(folded);
     reasons.push(text);
     if (reasons.length === MAX_REASONS) break;

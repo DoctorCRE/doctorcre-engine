@@ -1,7 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { TextDraft } from "./draft-edits.ts";
-import { type DropCategory, EMPTY_DROP_REASONS, readDropReasons } from "./drop-reasons.ts";
+import {
+  type DropCategory,
+  dontFileReason,
+  EMPTY_DROP_REASONS,
+  homeDropReasons,
+  readDropReasons,
+} from "./drop-reasons.ts";
 
 export function DropReason({
   title,
@@ -84,5 +90,97 @@ export function DropReason({
         </div>
       </form>
     </dialog>
+  );
+}
+
+export function HomeDropActions({
+  category,
+  draft,
+  disabled,
+  count,
+  drop,
+  skipFiling,
+}: {
+  category: DropCategory | null;
+  draft: TextDraft | undefined;
+  disabled: boolean;
+  count: string;
+  drop(reason: string): void;
+  skipFiling?: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState(() => draft?.read() ?? "");
+  const [other, setOther] = useState(Boolean(reason));
+  const otherButton = useRef<HTMLButtonElement>(null);
+  const reasonField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (other) reasonField.current?.focus();
+  }, [other]);
+  const { data: learned = EMPTY_DROP_REASONS } = useQuery({
+    queryKey: ["home-drop-reasons", category],
+    queryFn: () => (category ? readDropReasons(category) : Promise.resolve(EMPTY_DROP_REASONS)),
+    enabled: category !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: Number.POSITIVE_INFINITY,
+  });
+  return (
+    <form
+      className="home-drop-actions"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!disabled) drop(other ? reason.trim() : "");
+      }}
+    >
+      <fieldset className="home-drop-chips">
+        <legend className="sr-only">Drop reasons</legend>
+        {homeDropReasons(category, learned).map((choice) => (
+          <button
+            className="drop-chip"
+            type="button"
+            key={choice}
+            disabled={disabled}
+            onClick={() => (choice === dontFileReason && skipFiling ? skipFiling : drop)(choice)}
+          >
+            {choice}
+          </button>
+        ))}
+        <button
+          ref={otherButton}
+          className="drop-chip"
+          type="button"
+          disabled={disabled}
+          aria-expanded={other}
+          onClick={() => setOther(true)}
+        >
+          Other…
+        </button>
+      </fieldset>
+      {other && (
+        <input
+          ref={reasonField}
+          aria-label="Reason for dropping"
+          placeholder="Reason (optional)"
+          maxLength={500}
+          disabled={disabled}
+          value={reason}
+          onChange={(event) => {
+            setReason(event.currentTarget.value);
+            draft?.write(event.currentTarget.value, { evictOnFailure: true });
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setReason("");
+            draft?.write("");
+            setOther(false);
+            otherButton.current?.focus();
+          }}
+        />
+      )}
+      {count && <span className="home-drop-count">{count}</span>}
+      <button className="v2-btn v2-btn--secondary" type="submit" disabled={disabled}>
+        Drop card
+      </button>
+    </form>
   );
 }

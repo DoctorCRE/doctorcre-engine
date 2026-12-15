@@ -368,7 +368,7 @@ nodeTest.describe('Thread filing', () => {
     const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
     const members = ['Newer plan', 'Older plan'].map((subject, index) => ({
       subject, proposal_id: uid(41 + index), activity_id: uid(41 - index),
-      kind: 'file_to_deal', activity_kind: 'email', display_group: 'same-thread-and-deal',
+      kind: 'file_to_deal', activity_kind: 'email', routing_revision: '0', display_group: 'same-thread-and-deal',
     }));
     const card = { ...(mixed ? draftCard() : { ...mailCard, item_id: `suggestion:${uid(41)}` }), filing_members: members,
       suggestions: [{ ...members[0], id: members[0].proposal_id }] };
@@ -376,23 +376,27 @@ nodeTest.describe('Thread filing', () => {
     state.proposals = { [uid(42)]: { kind: 'file_to_deal', what: null } };
     state.filingWrites = [];
     await open('/?mode=live');
-    await page.getByText('2 emails to file', { exact: true }).click();
+    await page.locator(`[data-inbox-row="${card.item_id}"] .home-move-row`).click();
     assert.equal(await page.locator('.home-move-row').count(), 2);
     assert.match(await page.title(), mixed ? /^\(3\)/ : /^\(2\)/);
     const older = page.getByRole('region', { name: 'Older plan', exact: true });
-    await page.getByRole('region', { name: 'Newer plan', exact: true }).waitFor();
-    card.filing_members = members.slice(0,1);
+    const picker = page.getByRole('combobox', { name: 'Decision', exact: true });
+    await picker.selectOption(uid(42));
+    await older.waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Newer plan', exact: true }).count(), 0);
     if (mixed) {
-      await older.getByRole('button', { name: 'Drop', exact: true }).click();
-      const drop = page.getByRole('dialog', { name: 'Drop with a reason' });
-      await drop.getByRole('textbox', { name: 'Reason for dropping' }).fill('The older copy was filed.');
-      await drop.getByRole('button', { name: 'Drop', exact: true }).click();
+      await page.getByRole('button', { name: 'Not a deal / Don’t file', exact: true }).click();
     } else await older.getByRole('button', { name: 'Accept', exact: true }).click();
+    if (mixed) {
+      await page.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
+      await picker.selectOption(uid(41));
+    }
     await page.getByRole('region', { name: 'Newer plan', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('section[aria-label="Older plan"]'));
     assert.deepEqual(state.filingWrites.map(({ id, activity_id }) => [id, activity_id]), [[uid(42), uid(40)]]);
     assert.equal(state.filingWrites[0].decision, mixed ? 'dismiss' : 'accept');
     await page.reload();
+    if (mixed) await page.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(uid(41));
     await page.getByRole('region', { name: 'Newer plan', exact: true }).waitFor();
     assert.equal(await older.count(), 0);
   });
@@ -401,9 +405,12 @@ nodeTest.describe('Thread filing', () => {
     const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
     const members = ['West plan', 'North plan', 'South plan'].map((subject,index) => ({
       subject, proposal_id: uid(51+index), activity_id: uid(61+index), kind: 'file_to_deal',
-      activity_kind: 'email', display_group: 'deal-' + index, deal_id: uid(71+index),
+      activity_kind: 'email', routing_revision: '0', display_group: 'deal-' + index, deal_id: uid(71+index),
     }));
-    state.items = [{...mailCard, filing_members: members, suggestions: members.map(row => ({...row,id: row.proposal_id}))}];
+    state.items = members.map(row => ({
+      ...mailCard, title: row.subject, item_id: `suggestion:${row.proposal_id}`, card_id: `email:${row.activity_id}`,
+      filing_members: [row], suggestions: [{...row, id: row.proposal_id}],
+    }));
     state.proposals = Object.fromEntries(members.map(row => [row.proposal_id, {kind: 'file_to_deal', target_name: row.subject}]));
     await open('/?mode=live');
     const rows = page.locator('.home-move-row');

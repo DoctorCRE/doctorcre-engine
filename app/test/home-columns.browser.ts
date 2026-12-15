@@ -90,9 +90,9 @@ for (const [width, height] of [
     await expect(focus.getByRole("textbox", { name: "Ask Doc" })).toBeVisible();
     const ask = focus.locator(".home-ask-doc-host");
     const actions = focus.locator(".v2-pane-actions");
-    for (const action of ["Mark done", "Snooze", "Drop"])
+    for (const action of ["Mark done", "Snooze", "Drop card"])
       await expect(actions.getByRole("button", { name: action })).toBeVisible();
-    await expect(actions.getByRole("link", { name: "Talk to Doc" })).toBeVisible();
+    await expect(actions.getByRole("link", { name: "Talk to Doc" })).toHaveCount(0);
     const askBox = await ask.boundingBox();
     const actionBox = await actions.boundingBox();
     assert.ok(askBox && actionBox);
@@ -740,7 +740,7 @@ for (const [width, height] of [
           const eyebrow = pane.locator(".v2-pane-eyebrow");
           assert.equal(await eyebrow.textContent(), await eyebrow.locator(".v2-tag").textContent());
         });
-        const send = pane.getByRole("button", { name: "Send", exact: true });
+        const send = pane.getByRole("button", { name: "Ask", exact: true });
         await expect(send).toBeDisabled();
         const type = await pane.evaluate((el) => {
           const probe = document.createElement("span");
@@ -972,7 +972,7 @@ test("Ask Doc sits under a move's details with a suggestion that fills the quest
   await expect(question).toHaveValue("Gather the details and draft the follow-up.");
   await expect(question).toBeFocused();
   await expect(suggestion).toHaveCount(0);
-  await ask.getByRole("button", { name: "Send", exact: true }).click();
+  await ask.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(focus.getByRole("link", { name: "Open conversation" })).toHaveAttribute(
     "href",
     `/doc-chats?chat=${id(86)}`,
@@ -1747,15 +1747,12 @@ for (const action of ["Snooze", "Drop"]) {
       await expect(button).toBeFocused();
     }
     assert.deepEqual(await row.boundingBox(), before);
-    await button.click();
-    await expect(selected).toHaveAttribute("aria-pressed", "true");
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(row.locator(".home-move-row")).toBeFocused();
-    await button.click();
-    if (action === "Drop") {
-      await expect(dialog).toContainText(step.title);
-      await dialog.getByRole("textbox").fill("Already sent");
+    if (action === "Snooze") {
+      await button.click();
+      await expect(selected).toHaveAttribute("aria-pressed", "true");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(row.locator(".home-move-row")).toBeFocused();
     }
     const method = action === "Drop" ? "end-engine-home-step" : "save-engine-home-mark";
     const writes: Record<string, unknown>[] = [];
@@ -1765,7 +1762,9 @@ for (const action of ["Snooze", "Drop"]) {
       writes.push(params.arguments);
       return new Promise<void>(() => {});
     });
-    await dialog.getByRole("button", { name: action === "Drop" ? "Drop" : /Tomorrow/ }).click();
+    await button.click();
+    if (action === "Snooze") await dialog.getByRole("button", { name: /Tomorrow/ }).click();
+    else await expect(page.getByRole("dialog", { name: "Drop with a reason" })).toHaveCount(0);
     await expect.poll(() => writes.length).toBe(1);
     assert.ok(writes[0]);
     const { idempotency_key, ...body } = writes[0];
@@ -1773,7 +1772,7 @@ for (const action of ["Snooze", "Drop"]) {
     assert.deepEqual(
       body,
       action === "Drop"
-        ? { id: id(12), base_version: 1, resolution: "cancelled", reason: "Already sent" }
+        ? { id: id(12), base_version: 1, resolution: "cancelled", reason: "Dropped without a reason" }
         : { item_id: step.item_id, base_version: "1:0:inbox", action: "snooze", until: "2026-11-26T14:00:00.000Z" },
     );
     await row.hover();

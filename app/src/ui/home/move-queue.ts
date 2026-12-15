@@ -11,8 +11,9 @@ import { centralToday, centralWallTime } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, leadSuggestionKind, queueTagForItem } from "./bento.ts";
+import { cardObjectives } from "./card-triage.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
-import { draftReference, filingMembers, proposalIds } from "./engine-review.ts";
+import { draftReference, filingMembers } from "./engine-review.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
 import { isRecord } from "./record.ts";
@@ -134,14 +135,10 @@ export function paneHeader(move: QueueMove) {
 export function outstandingDecisions(items: readonly InboxItem[]) {
   const decisions = new Set<string>();
   for (const item of items) {
-    if (!filingMembers(item)) {
-      decisions.add(item.item_id);
-      continue;
-    }
-    const proposals = proposalIds(item);
-    for (const id of proposals) decisions.add(id);
-    const draft = draftReference(item);
-    if (draft?.status === "pending" || (draft && !proposals.length)) decisions.add(draft.id);
+    const objectives = cardObjectives(item);
+    if (objectives.length) {
+      for (const { id } of objectives) decisions.add(id);
+    } else decisions.add(item.item_id);
   }
   return decisions.size;
 }

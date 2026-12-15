@@ -56,7 +56,7 @@ const stepCard = (n: number, title: string) => ({
 
 const filingCard = (n: number, title: string, suggestionKind = "file_to_deal") => ({
   item_id: `suggestion:${id(n)}`,
-  card_id: `suggestion:${id(n)}`,
+  card_id: `email:${id(n)}`,
   source_type: "email_proposal",
   source_id: id(n),
   source_version: "1",
@@ -80,7 +80,9 @@ const filingCard = (n: number, title: string, suggestionKind = "file_to_deal") =
   action_id: null,
   action_version: null,
   merged_source_ids: [id(n)],
-  suggestions: [{ id: id(n), kind: suggestionKind, activity_kind: "email", activity_id: id(90) }],
+  suggestions: [
+    { id: id(n), kind: suggestionKind, activity_kind: "email", activity_id: id(90), routing_revision: "0" },
+  ],
   waiting_version: 0,
   waiting_on: null,
   source_activity: null,
@@ -120,7 +122,9 @@ const draftCard = (draftId: number, proposalId: number, title: string) => ({
   merged_source_ids: [id(draftId), id(proposalId)],
   reply_draft_id: id(draftId),
   reply_draft_status: "pending",
-  suggestions: [{ id: id(proposalId), kind: "phase_move", activity_kind: "email", activity_id: id(91) }],
+  suggestions: [
+    { id: id(proposalId), kind: "phase_move", activity_kind: "email", activity_id: id(91), routing_revision: "0" },
+  ],
   waiting_version: 0,
   waiting_on: null,
   source_activity: null,
@@ -142,6 +146,7 @@ async function openDropHome(
     reasonsByCategory?: Record<string, string[] | "fail">;
     holdCategories?: readonly string[];
     extraInbox?: readonly ReturnType<typeof filingCard>[];
+    dropOutcome?: "lost" | "stale" | "refresh unavailable";
   } = {},
 ) {
   const {
@@ -162,6 +167,7 @@ async function openDropHome(
     },
     holdCategories = [],
     extraInbox = [],
+    dropOutcome,
   } = options;
   const held = new Map<string, { promise: Promise<void>; release(): void }>();
   for (const category of holdCategories) {
@@ -196,6 +202,26 @@ async function openDropHome(
     draftCard(12, 13, "Send your reply to Sam Example"),
     ...extraInbox,
   ];
+  const requests: Record<string, unknown>[] = [];
+  let saved = false;
+  await page.route("**/api/engine/home/cards/drop", async (route) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    if (dropOutcome === "stale" && requests.length === 1)
+      return route.fulfill({ status: 409, json: { error: "version_conflict" } });
+    const index = inbox.findIndex((row) => row.item_id === body.item_id);
+    if (index >= 0) inbox.splice(index, 1);
+    saved = true;
+    if (dropOutcome === "lost" && requests.length === 1) return route.abort("connectionreset");
+    return route.fulfill({
+      json: {
+        ok: true,
+        card_id: body.card_id,
+        item_id: body.item_id,
+        dropped: { draft_id: body.draft?.id ?? null, proposal_ids: body.proposals.map(({ id }: { id: string }) => id) },
+      },
+    });
+  });
   const reasonReads: string[] = [];
   const writes: Array<{ name: string; args: Record<string, unknown> }> = [];
 
@@ -209,17 +235,19 @@ async function openDropHome(
     return route.fulfill({ json: { category, reasons: configured ?? [] } });
   });
   await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        schema_version: "home-inbox.v6",
-        home_mark_drop: true,
-        home_proposal_drop: true,
-        reminders: group(reminders),
-        inbox: group(inbox),
-        waiting: group([]),
-      },
-    }),
+    saved && dropOutcome === "refresh unavailable"
+      ? route.fulfill({ status: 503, json: { error: "unavailable" } })
+      : route.fulfill({
+          json: {
+            ok: true,
+            schema_version: "home-inbox.v6",
+            home_mark_drop: true,
+            home_proposal_drop: true,
+            reminders: group(reminders),
+            inbox: group(inbox),
+            waiting: group([]),
+          },
+        }),
   );
   await page.route("**/api/engine/home/today", (route) =>
     route.fulfill({
@@ -285,8 +313,8 @@ async function openDropHome(
       };
     } else if (name === "read-engine-home-proposal") {
       payload = {
-        proposal_id: id(13),
-        kind: "phase_move",
+        proposal_id: args.id,
+        kind: args.id === id(13) ? "phase_move" : args.id === id(14) ? "next_step_done" : "file_to_deal",
         target_name: "Example Dental",
         to_phase: "Legal",
         evidence: "Landlord sent the lease draft.",
@@ -317,169 +345,138 @@ async function openDropHome(
     page,
     reasonReads,
     writes,
+    requests,
     release: (category: string) => held.get(category)?.release(),
   };
 }
 
-test("Drop renders up to five chips from the stubbed read, saves on one tap, and fetches once per category", async (t) => {
+test("Home combines stable presets with distinct learned reasons and saves a typed step from a chip", async (t) => {
   const { page, reasonReads, writes } = await openDropHome(t);
-  const reminders = page.getByRole("region", { name: "Your Moves", exact: true });
-  const inbox = page.getByRole("region", { name: "Your Moves", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
-
-  // Reminders row 1: chips appear (capped at 5), fine-pointer height is 28-32px, one tap saves.
-  const firstStep = reminders.getByRole("button", { name: "Call the sample landlord" });
-  await firstStep.click();
-  await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
-  const chips = dialog.getByRole("group", { name: "Common reasons" }).getByRole("button");
-  await chips.first().waitFor();
-  assert.deepEqual(await chips.allTextContents(), [
-    "Client paused",
+  const queue = page.getByRole("region", { name: "Your Moves", exact: true });
+  const pane = page.getByRole("region", { name: "Selected move" });
+  const first = queue.getByRole("button", { name: "Call the sample landlord" });
+  await first.click();
+  const chips = pane.getByRole("group", { name: "Drop reasons" });
+  await chips.getByRole("button", { name: "Client paused", exact: true }).waitFor();
+  assert.deepEqual(await chips.getByRole("button").allTextContents(), [
     "Already handled",
     "Not needed",
+    "Client paused",
     "Duplicate",
     "Not ours to do",
+    "Other…",
   ]);
-  const chipHeight = (await chips.first().boundingBox())?.height ?? 0;
-  assert.ok(chipHeight >= 28 && chipHeight <= 32, `fine-pointer chip height is ${chipHeight}px`);
-  await chips.getByText("Client paused", { exact: true }).click();
-  await firstStep.waitFor({ state: "detached" });
-  assert.equal(writes.length, 1);
+  const bounds = await chips.getByRole("button").first().boundingBox();
+  assert.ok(bounds && bounds.height >= 28);
+  await chips.getByRole("button", { name: "Client paused", exact: true }).click();
+  await first.waitFor({ state: "detached" });
   assert.equal(writes[0]?.name, "end-engine-home-step");
   assert.equal(writes[0]?.args.reason, "Client paused");
 
-  // Reminders row 2 (same category): no second fetch, typing still works.
-  const secondStep = reminders.getByRole("button", { name: "Send the sample floor plan" });
-  await secondStep.click();
-  await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
-  await chips.first().waitFor();
-  assert.equal(
-    reasonReads.filter((category) => category === "next_step").length,
-    1,
-    "next_step is fetched once per page load",
-  );
-  await dialog.getByLabel("Reason for dropping").fill("Site was leased");
-  await dialog.getByRole("button", { name: "Drop", exact: true }).click();
-  await secondStep.waitFor({ state: "detached" });
+  const second = queue.getByRole("button", { name: "Send the sample floor plan" });
+  await second.click();
+  await chips.getByRole("button", { name: "Other…", exact: true }).click();
+  const input = pane.getByRole("textbox", { name: "Reason for dropping" });
+  await input.fill("Site was leased");
+  await pane.getByRole("button", { name: "Drop card", exact: true }).click();
+  await second.waitFor({ state: "detached" });
   assert.equal(writes[1]?.args.reason, "Site was leased");
-
-  // The selected filing move uses the filing category.
-  const filingRow = inbox.getByRole("button", { name: "Choose the deal for Maya's email" });
-  await filingRow.click();
-  await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
-  await chips.getByText("Not about a deal", { exact: true }).click();
-  await filingRow.waitFor({ state: "detached" });
-  assert.equal(writes[2]?.name, "decide-engine-home-proposal");
-  assert.equal(writes[2]?.args.reason, "Not about a deal");
-
-  // Opened item: reply draft and phase_move suggestion each use their own category chips.
-  await inbox.getByRole("button", { name: "Send your reply to Sam Example" }).click();
-  const details = page.getByRole("region", { name: "Details for Send your reply to Sam Example" });
-  await details.getByRole("button", { name: "Send reply", exact: true }).waitFor();
-  const suggestionSection = details.getByRole("region", { name: "Deal progress" });
-  await suggestionSection.getByRole("button", { name: "Drop", exact: true }).click();
-  await chips.getByText("Too early", { exact: true }).click();
-  await suggestionSection.waitFor({ state: "detached" });
-  assert.equal(writes[3]?.name, "decide-engine-home-proposal");
-  assert.equal(writes[3]?.args.reason, "Too early");
-
-  await details.getByRole("button", { name: "Drop", exact: true }).click();
-  await chips.getByText("Already replied", { exact: true }).click();
-  await details.waitFor({ state: "detached" });
-  assert.equal(writes[4]?.name, "dismiss-engine-home-draft");
-  assert.equal(writes[4]?.args.reason, "Already replied");
-  assert.deepEqual(reasonReads, ["next_step", "filing", "phase_move", "reply_draft"]);
+  assert.equal(reasonReads.filter((category) => category === "next_step").length, 1);
 });
 
-test("When the drop-reasons read fails, Drop shows only the text box with no error text", async (t) => {
-  const { page, writes } = await openDropHome(t, { reasonsByCategory: { next_step: "fail" } });
-  const reminders = page.getByRole("region", { name: "Your Moves", exact: true });
-  const row = reminders.getByRole("button", { name: "Call the sample landlord" });
-  const failedRead = page.waitForResponse((response) => response.url().includes("/api/engine/home/drop-reasons"));
-  await row.click();
-  await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
-  assert.equal((await failedRead).status(), 500);
-  const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
-  await dialog.waitFor();
-  await dialog.locator(".drop-chips").waitFor({ state: "detached" });
-  assert.equal(await dialog.getByRole("group", { name: "Common reasons" }).count(), 0);
-  assert.equal(await dialog.locator(".drop-chips").count(), 0);
-  assert.equal(await dialog.getByRole("alert").count(), 0);
-  assert.equal(await dialog.getByRole("status").count(), 0);
-  assert.equal(await dialog.getByRole("button").count(), 2);
-  await dialog.getByLabel("Reason for dropping").fill("Typed fallback reason");
-  await dialog.getByRole("button", { name: "Drop", exact: true }).click();
-  await row.waitFor({ state: "detached" });
-  assert.equal(writes[0]?.args.reason, "Typed fallback reason");
-});
-
-test("Drop leaves next_step_done suggestion rows without a category or chips", async (t) => {
-  const { page, reasonReads, writes } = await openDropHome(t, {
-    extraInbox: [filingCard(14, "Confirm the sample site visit finished", "next_step_done")],
+test("Custom reasons stay inline, cancel with Escape and retain text after a stale drop", async (t) => {
+  const { page, requests } = await openDropHome(t, {
+    reasonsByCategory: { filing: "fail" },
+    dropOutcome: "stale",
   });
-  const reminders = page.getByRole("region", { name: "Your Moves", exact: true });
-  const inbox = page.getByRole("region", { name: "Your Moves", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
-
-  // Prime the next_step cache first so a wrong next_step_done -> next_step mapping would render chips immediately.
-  const stepRow = reminders.getByRole("button", { name: "Call the sample landlord" });
-  await stepRow.click();
-  await page.locator(".home-focus-host .v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).click();
-  await dialog.getByRole("group", { name: "Common reasons" }).getByRole("button").first().waitFor();
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await dialog.waitFor({ state: "detached" });
-
-  const row = inbox.getByRole("button", { name: "Confirm the sample site visit finished" });
+  const row = page.locator(`[data-inbox-row="suggestion:${id(11)}"] .home-move-row`);
   await row.click();
-  await page.locator(".home-focus-host .v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).click();
-  await dialog.waitFor();
-  assert.deepEqual(reasonReads, ["next_step"]);
-  assert.equal(await dialog.locator(".drop-chips").count(), 0);
-  assert.equal(await dialog.getByRole("button").count(), 2);
-  await dialog.getByLabel("Reason for dropping").fill("Not done yet");
-  await dialog.getByRole("button", { name: "Drop", exact: true }).click();
+  const pane = page.getByRole("region", { name: "Selected move" });
+  const other = pane.getByRole("button", { name: "Other…", exact: true });
+  const field = pane.getByRole("textbox", { name: "Reason for dropping" });
+  await pane.getByRole("button", { name: "Not a deal / Don’t file", exact: true }).waitFor();
+  await other.click();
+  await field.fill("Wrong draft");
+  await field.press("Escape");
+  await field.waitFor({ state: "detached" });
+  assert.equal(await other.evaluate((button) => button === document.activeElement), true);
+  await other.click();
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await field.getAttribute("maxlength"), "500");
+  await field.fill("Client already filed the original.");
+  const refused = page.waitForResponse((response) => response.url().endsWith("/cards/drop"));
+  await pane.getByRole("button", { name: "Drop card", exact: true }).click();
+  assert.equal((await refused).status(), 409);
+  await row.waitFor();
+  assert.equal(await field.inputValue(), "Client already filed the original.");
+  await pane.getByRole("button", { name: "Drop card", exact: true }).click();
   await row.waitFor({ state: "detached" });
-  assert.equal(writes[0]?.name, "decide-engine-home-proposal");
-  assert.equal(writes[0]?.args.reason, "Not done yet");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1]?.reason, "Client already filed the original.");
+  assert.notEqual(requests[0]?.idempotency_key, requests[1]?.idempotency_key);
+  assert.equal(await page.getByRole("dialog", { name: "Drop with a reason" }).count(), 0);
 });
 
-test("Drop reserves the chip row height while reading and keeps no space on an empty read", async (t) => {
-  const { page, release } = await openDropHome(t, {
-    reasonsByCategory: {
-      next_step: ["Already handled", "Not needed"],
-      filing: [],
-    },
-    holdCategories: ["next_step", "filing"],
+test("An unknown drop checks the original intent and stays in the active Email filter", async (t) => {
+  const { page, requests } = await openDropHome(t, { dropOutcome: "lost" });
+  await page.getByRole("button", { name: /^Email \d+$/ }).click();
+  const row = page.locator(`[data-inbox-row="suggestion:${id(11)}"] .home-move-row`);
+  await row.click();
+  const pane = page.getByRole("region", { name: "Selected move" });
+  await pane.getByRole("button", { name: "Already handled", exact: true }).click();
+  await page.getByRole("button", { name: "Check outcome", exact: true }).click();
+  await row.waitFor({ state: "detached" });
+  assert.deepEqual(requests[1], requests[0]);
+  await pane.getByRole("button", { name: "Send reply", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Email \d+$/ }).getAttribute("aria-pressed"), "true");
+});
+
+test("A confirmed drop retires the row even when its dashboard refresh fails", async (t) => {
+  const { page, requests } = await openDropHome(t, { dropOutcome: "refresh unavailable" });
+  const row = page.locator(`[data-inbox-row="suggestion:${id(11)}"] .home-move-row`);
+  await row.click();
+  await page
+    .getByRole("region", { name: "Selected move" })
+    .getByRole("button", { name: "Drop card", exact: true })
+    .click();
+  await row.waitFor({ state: "detached" });
+  await page.getByText("Saved. Refresh unavailable.", { exact: true }).waitFor();
+  assert.equal(requests.length, 1);
+});
+
+test("a reply bundle has one reasonless Drop card even when learned reasons are unavailable", async (t) => {
+  const { page } = await openDropHome(t, { reasonsByCategory: { reply_draft: "fail" } });
+  const writes: unknown[] = [];
+  const saved = Promise.withResolvers<void>();
+  const observed = Promise.withResolvers<void>();
+  await page.route("**/api/engine/home/cards/drop", async (route) => {
+    const request = route.request().postDataJSON();
+    writes.push(request);
+    observed.resolve();
+    await saved.promise;
+    await route.fulfill({
+      json: {
+        ok: true,
+        card_id: request.card_id,
+        item_id: request.item_id,
+        dropped: { draft_id: id(12), proposal_ids: [id(13)] },
+      },
+    });
   });
-  const reminders = page.getByRole("region", { name: "Your Moves", exact: true });
-  const inbox = page.getByRole("region", { name: "Your Moves", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
-
-  // While next_step is pending, the chip row height is reserved so the textarea does not jump when chips arrive.
-  const stepRow = reminders.getByRole("button", { name: "Call the sample landlord" });
-  await stepRow.click();
-  await page.locator(".home-focus-host .v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).click();
-  await dialog.waitFor();
-  const slot = dialog.locator(".drop-chips");
-  assert.equal(await slot.count(), 1, "pending read reserves a chip slot");
-  const slotHeight = (await slot.boundingBox())?.height ?? 0;
-  assert.ok(slotHeight >= 28 && slotHeight <= 32, `pending chip slot height is ${slotHeight}px`);
-  const textarea = dialog.getByLabel("Reason for dropping");
-  const pendingTop = (await textarea.boundingBox())?.y ?? 0;
-  release("next_step");
-  await dialog.getByRole("group", { name: "Common reasons" }).getByRole("button").first().waitFor();
-  const loadedTop = (await textarea.boundingBox())?.y ?? 0;
-  assert.equal(loadedTop, pendingTop, "textarea must not shift when chips load");
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await dialog.waitFor({ state: "detached" });
-
-  // When a read returns no reasons, the reserved slot disappears completely.
-  const filingRow = inbox.getByRole("button", { name: "Choose the deal for Maya's email" });
-  await filingRow.click();
-  await page.getByRole("region", { name: "Selected move" }).getByRole("button", { name: "Drop", exact: true }).click();
-  await dialog.waitFor();
-  assert.equal(await slot.count(), 1, "pending empty read reserves a chip slot before settling");
-  release("filing");
-  await slot.waitFor({ state: "detached" });
-  assert.equal(await dialog.locator(".drop-chips").count(), 0);
+  t.after(() => saved.resolve());
+  await page.getByRole("button", { name: "Send your reply to Sam Example" }).click();
+  const pane = page.getByRole("region", { name: "Selected move" });
+  await pane.getByRole("button", { name: "Send reply", exact: true }).waitFor();
+  assert.equal(await pane.getByRole("button", { name: "Drop card", exact: true }).count(), 1);
+  assert.equal(await pane.getByRole("button", { name: "Drop", exact: true }).count(), 0);
+  assert.equal(await pane.getByRole("button", { name: "Open item", exact: true }).count(), 0);
+  await pane.getByRole("button", { name: "Already handled", exact: true }).waitFor();
+  const request = page.waitForRequest("**/api/engine/home/cards/drop");
+  await pane.getByRole("button", { name: "Drop card", exact: true }).dblclick();
+  assert.equal("reason" in (await request).postDataJSON(), false);
+  await observed.promise;
+  assert.equal(writes.length, 1);
+  assert.equal(await pane.getByRole("button", { name: "Send reply", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("dialog", { name: "Drop with a reason" }).count(), 0);
+  saved.resolve();
 });

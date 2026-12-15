@@ -89,7 +89,7 @@ type FilingMember = {
   subject: string;
   group: string | null;
 };
-type ProposalReference = { id: string; emailId: string | null; member?: FilingMember };
+type ProposalReference = { id: string; emailId: string | null; raw: Record<string, unknown>; member?: FilingMember };
 
 export function filingMembers(item: ReviewItem) {
   if (!("filing_members" in item) || !Array.isArray(item.filing_members)) return;
@@ -112,18 +112,20 @@ function isEmailFiling(row: Record<string, unknown>) {
   return row.activity_kind === "email" && (row.kind === "file_to_deal" || row.kind === "possible_new_deal");
 }
 
-function proposalReferences(item: ReviewItem): ProposalReference[] {
+export function proposalReferences(item: ReviewItem): ProposalReference[] {
   const review = "completion_review" in item ? item.completion_review : null;
-  if (isRecord(review) && typeof review.proposal_id === "string") return [{ id: review.proposal_id, emailId: null }];
+  if (isRecord(review) && typeof review.proposal_id === "string")
+    return [{ id: review.proposal_id, emailId: null, raw: review }];
   const suggestions = "suggestions" in item ? item.suggestions : null;
   const members = filingMembers(item);
   const refs = new Map<string, ProposalReference>();
   for (const row of Array.isArray(suggestions) ? suggestions : []) {
     if (!isRecord(row) || typeof row.id !== "string") continue;
     if (members && isEmailFiling(row)) continue;
-    refs.set(row.id, { id: row.id, emailId: row.activity_kind === "email" ? string(row.activity_id) : null });
+    refs.set(row.id, { id: row.id, emailId: row.activity_kind === "email" ? string(row.activity_id) : null, raw: row });
   }
-  for (const member of members?.values() ?? []) refs.set(member.id, { id: member.id, emailId: member.emailId, member });
+  for (const member of members?.values() ?? [])
+    refs.set(member.id, { id: member.id, emailId: member.emailId, raw: member.raw, member });
   return [...refs.values()];
 }
 
@@ -147,7 +149,7 @@ export function draftReference(item: ReviewItem) {
     isRecord(fallback) &&
     typeof fallback.id === "string" &&
     typeof fallback.version === "string" &&
-    ["approved", "failed", "sent"].includes(String(fallback.status))
+    ["pending", "approved", "failed", "sent"].includes(String(fallback.status))
   )
     return {
       id: fallback.id,
@@ -332,6 +334,9 @@ export type Suggestion = {
   canAccept: boolean;
   filingChoices: FilingChoice[] | undefined;
   filingEmailId: string | null;
+  emailId: string | null;
+  sourceDate: string | null;
+  thread: EmailThread | null;
   member?: FilingMember;
 };
 
@@ -355,6 +360,9 @@ function parseProposal(value: Record<string, unknown>, { id, emailId, member }: 
   const leadCandidate = value.kind === "email_lead" && activity?.id === null && !Array.isArray(value.thread);
   const thread =
     !leadCandidate && (Array.isArray(value.thread) || activity?.kind === "email") ? emailThread(value) : null;
+  const exactWhen = thread?.messages.find(({ id }) => id === emailId)?.occurredAt;
+  const sourceDate =
+    exactWhen ?? (activity?.kind !== "email" || activity.id === emailId ? string(activity?.happened_at) : null);
   const choices = filingChoices(value.filing_choices);
   const newDeal = value.kind === "possible_new_deal";
   const leadStep =
@@ -380,6 +388,9 @@ function parseProposal(value: Record<string, unknown>, { id, emailId, member }: 
     canAccept,
     filingChoices: choices,
     filingEmailId: choices?.length ? emailId : null,
+    emailId,
+    sourceDate,
+    thread: thread ? combineThreads([thread]) : null,
     ...(member && { member }),
   };
   return { proposal, thread, ownerId: string(value.owner_party_id) };
