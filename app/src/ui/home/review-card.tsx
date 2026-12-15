@@ -455,6 +455,7 @@ export function ReviewEvidence({ review }: { review: Review }) {
 
 type Props<Item extends ReviewItem> = {
   item: Item;
+  liveVersion?: string | undefined;
   readOnly?: boolean;
   allowScheduleActions?: boolean;
   docLinkRequest: DocLinkRequest | undefined;
@@ -491,6 +492,7 @@ export function reviewDispositionLabel(
 
 export function ReviewCard<Item extends ReviewItem>({
   item,
+  liveVersion,
   embedded = false,
   externalDropFor,
   readOnly = false,
@@ -1529,6 +1531,7 @@ export function ReviewCard<Item extends ReviewItem>({
                       draftEdits &&
                       review.draftVersion !== undefined && (
                         <DraftSteering
+                          liveVersion={liveVersion}
                           owner={edits}
                           text={draftEdits}
                           target={{ kind: "reply", draft_id: engineDraftId, version: review.draftVersion }}

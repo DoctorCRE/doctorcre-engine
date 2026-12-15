@@ -1,14 +1,18 @@
-import type { DraftRewriteRequest, DraftRewriteTarget, DraftText } from "../../../shared/doc.ts";
+import type { DraftRewriteRequest, DraftText } from "../../../shared/doc.ts";
 import { isRecord } from "./home/record.ts";
 
 const path = "/api/engine/doc/draft-rewrites";
 const unavailable = "Doc’s Mac is unavailable. Try again when it’s connected.";
 const failed = "Doc couldn’t rewrite this draft. Try again.";
 
+export class RewriteRefusal extends Error {}
+
 async function readResponse(response: Response) {
-  if (response.status === 409) throw Error("This draft changed. Review the latest version before rewriting.");
-  if (response.status === 400) throw Error("Check the subject, message and rewrite instruction.");
-  if (!response.ok) throw Error(response.status === 404 ? "This draft is no longer available." : unavailable);
+  if (response.status === 409)
+    throw new RewriteRefusal("This draft changed. Review the latest version before rewriting.");
+  if (response.status === 400) throw new RewriteRefusal("Check the subject, message and rewrite instruction.");
+  if (response.status === 404) throw new RewriteRefusal("This draft is no longer available.");
+  if (!response.ok) throw Error(unavailable);
   const data: unknown = await response.json();
   if (!isRecord(data)) throw Error(failed);
   return data;
@@ -31,15 +35,12 @@ function wait(signal: AbortSignal) {
 }
 
 export async function requestRewrite(
-  target: DraftRewriteTarget,
-  { subject, body }: DraftText,
-  instruction: string,
+  request: DraftRewriteRequest,
   signal: AbortSignal,
   onStatus?: (state: "queued" | "working") => void,
 ): Promise<DraftText> {
   const timeout = AbortSignal.timeout(60_000);
   const active = AbortSignal.any([signal, timeout]);
-  const request: DraftRewriteRequest = { target, subject, body, instruction, idempotency_key: crypto.randomUUID() };
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
   async function send(url: string, init?: RequestInit) {
     active.throwIfAborted();
@@ -64,6 +65,7 @@ export async function requestRewrite(
       active.throwIfAborted();
       if (data.state === "answered" && typeof data.subject === "string" && typeof data.body === "string")
         return { subject: data.subject, body: data.body };
+      if (data.state === "failed") throw new RewriteRefusal(failed);
       if (data.state !== "queued" && data.state !== "working") throw Error(failed);
       onStatus?.(data.state);
     }

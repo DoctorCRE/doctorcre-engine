@@ -619,13 +619,15 @@ function linkBackend(
 		checks[kind] = next;
 		readinessChanged();
 	}
-	async function verifyPlan(kind: DocWorkKind, tools = usesTools(kind)) {
+	async function verifyPlan(kind: DocWorkKind | "draft_rewrite") {
+		const tools = kind !== "draft_rewrite" && usesTools(kind);
 		const status = await backend.signIn(
 			binary,
 			tools,
 			tools ? codexDirectory : verifiedCodexHome,
 		);
 		if (status === "ready") return true;
+		if (kind === "draft_rewrite") return false;
 		const signedOut = typeof status === "string";
 		remember(kind, {
 			status: signedOut ? "signed_out" : null,
@@ -1288,7 +1290,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		)
 			return "more";
 		if (signal?.aborted) return "empty";
-		const verified = await driver.verifyPlan(kind, !isolated);
+		const verified = await driver.verifyPlan(rewrite ? claim.kind : kind);
 		if ((!runWith && !verified) || (isolated && !(await driver.canIsolate())))
 			return "more";
 		if (signal?.aborted) return "empty";
@@ -1425,7 +1427,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					outcome = { kind: "failed" };
 				}
 			}
-			if (verified && !progress?.signal.aborted)
+			if (verified && !rewrite && !progress?.signal.aborted)
 				driver.rememberBlocker(kind, outcome);
 			const { claim_id } = claim;
 			let retriedCorrection = false;

@@ -167,9 +167,15 @@ test("a dropped rewrite response reuses the key until the instruction changes", 
   assert.match(String(first), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(requests[1]?.idempotency_key, first);
   await instruction.fill("Make it warmer");
+  await page.route("**/api/engine/doc/draft-rewrites/*", (route) => route.fulfill({ json: { state: "failed" } }), {
+    times: 1,
+  });
+  await rewrite.click();
+  await expect(review.getByText(/couldn’t rewrite/i)).toBeVisible();
+  assert.notEqual(requests[2]?.idempotency_key, first);
   await rewrite.click();
   await expect(body).toHaveValue(answer.body);
-  assert.notEqual(requests[2]?.idempotency_key, first);
+  assert.notEqual(requests[3]?.idempotency_key, requests[2]?.idempotency_key);
 });
 
 test("a focus refresh to a newer draft discards a late rewrite and keeps unsaved text", async (t) => {
