@@ -225,6 +225,7 @@ before(async () => {
 		drop trigger bind_doc_turn_attachments on next.doc_turn;
 		drop function next.settle_doc_standing_turn(), next.bind_doc_turn_attachments();
 		drop table next.doc_watch;
+		drop function next.mail_filing_choice();
 		drop table next.doc_standing_occurrence, next.doc_standing_job, next.doc_turn_attachment,
 			next.doc_action_preference, next.doc_action_policy;
 		alter table next.doc_turn drop column has_question_files;
