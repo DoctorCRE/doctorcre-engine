@@ -2736,7 +2736,7 @@ function EmailDraftCard({
     setPrevious(undefined);
     setEdits((previous) => ({
       version: previous?.version ?? card.version,
-      rewrite_id: previous?.rewrite_id ?? null,
+      rewrite_id: previous && field !== "body" ? previous.rewrite_id : (previous?.rewrite_id ?? null),
       values: { ...previous?.values, [field]: value },
     }));
     setNotice(undefined);

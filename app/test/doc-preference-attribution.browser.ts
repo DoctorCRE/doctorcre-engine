@@ -63,7 +63,7 @@ for (const [action, change] of [
       await expect.poll(() => state.draftWrites.length).toBe(1);
       const save = state.draftWrites[0];
       assert.partialDeepStrictEqual(save, { subject, body, version: 2 });
-      if (change === "body") assert.equal(save?.rewrite_id, null);
+      if (change === "body") assert.partialDeepStrictEqual(save, { rewrite_id: null });
       else assert.ok(save && !("rewrite_id" in save));
       return;
     }
@@ -202,6 +202,6 @@ async function saveRebasedChat(t: TestContext, change: (typeof chatEdits)[number
   assert.partialDeepStrictEqual(saves[0], { ...wording, version: 1, rewrite_id: rewriteId });
   assert.partialDeepStrictEqual(saves[1], { subject, body: message, version: 2 });
   if (change === "recipients") assert.deepEqual(saves[1]?.recipients, recipients);
-  if (change === "body") assert.equal(saves[1]?.rewrite_id, null);
+  if (change === "body") assert.partialDeepStrictEqual(saves[1], { rewrite_id: null });
   else assert.ok(saves[1] && !("rewrite_id" in saves[1]));
 }
