@@ -17,7 +17,16 @@ import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../d
 import { DraftSteering } from "../draft-steering.tsx";
 import { submitOnEnter } from "../keyboard-input.ts";
 import { SendOutcomeBadge } from "../send-outcome-badge.tsx";
-import type { DraftEdit, DraftEdits } from "./draft-edits.ts";
+import {
+  type DraftEdit,
+  type DraftEdits,
+  editDraftBody,
+  manualDraft,
+  readDraftProvenance,
+  rebaseDraftProvenance,
+  serializeDraftProvenance,
+  unchangedDraft,
+} from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { type DropCategory, dropCategoryForKey } from "./drop-reasons.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote, formatReplyQuote } from "./email-quote.ts";
@@ -661,17 +670,12 @@ export function ReviewCard<Item extends ReviewItem>({
   const draft = (!item.engine_marks || editingDraft ? draftEdits : null) ?? savedDraft;
 
   function editDraft({ subject, body }: Pick<DraftEdit, "subject" | "body">) {
-    if (savedDraft)
-      updateDraftEdits({
-        subject,
-        body,
-        baseVersion: savedDraft.reference.source_version,
-        ...(item.engine_marks &&
-          (!staleEdit || staleEdit.rewrite_id === null) &&
-          (draftEdits?.rewrite_id !== undefined || body !== draftEdits?.body) && {
-            rewrite_id: draftEdits?.rewrite_id ?? null,
-          }),
-      });
+    if (!savedDraft) return;
+    let provenance = draftEdits ? (draftEdits.provenance ?? unchangedDraft) : manualDraft;
+    if (!item.engine_marks) provenance = unchangedDraft;
+    else if (staleEdit) provenance = rebaseDraftProvenance(provenance);
+    else if (body !== draftEdits?.body) provenance = editDraftBody(provenance);
+    updateDraftEdits({ subject, body, baseVersion: savedDraft.reference.source_version, provenance });
   }
   function beginDraftEdit(draft: Pick<DraftEdit, "subject" | "body">) {
     focusDraftSubject.current = true;
@@ -830,7 +834,7 @@ export function ReviewCard<Item extends ReviewItem>({
           throw Object.assign(Error("The saved draft changed again."), { payload: { error: "version_conflict" } });
         updateDraftEdits(
           null,
-          previous && { ...previous, rewrite_id: null, baseVersion: next.reference.source_version },
+          previous && { ...previous, provenance: manualDraft, baseVersion: next.reference.source_version },
         );
         setReplyQuote(null);
         setState({ phase: "ready", review: next });
@@ -962,7 +966,7 @@ export function ReviewCard<Item extends ReviewItem>({
       input = {
         subject: draft.subject,
         body: draft.body,
-        ...(editingDraft && draftEdits?.rewrite_id !== undefined && { rewrite_id: draftEdits.rewrite_id }),
+        ...(editingDraft && draftEdits && serializeDraftProvenance(draftEdits.provenance)),
         ...(op.verb === "submit-email-draft" &&
           review.kind === "reply_draft" && {
             ...(review.attachments && { document_ids: review.attachments.map((row) => row.id) }),
@@ -1564,8 +1568,16 @@ export function ReviewCard<Item extends ReviewItem>({
                           owner={edits}
                           text={draftEdits}
                           target={{ kind: "reply", draft_id: engineDraftId, version: review.draftVersion }}
-                          apply={(next) =>
-                            updateDraftEdits({ ...next, baseVersion: draftEdits.baseVersion }, draftEdits)
+                          apply={({ subject, body, rewrite_id }) =>
+                            updateDraftEdits(
+                              {
+                                subject,
+                                body,
+                                baseVersion: draftEdits.baseVersion,
+                                provenance: readDraftProvenance(rewrite_id),
+                              },
+                              draftEdits,
+                            )
                           }
                           undo={previous && (() => updateDraftEdits(previous))}
                         />
