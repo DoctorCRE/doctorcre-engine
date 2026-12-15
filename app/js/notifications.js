@@ -316,11 +316,16 @@ function mountSectionTabs() {
   const sync = () => {
     const shown = shownLinks().filter(section);
     const scroller = [$("appMainSlot"), document.scrollingElement].find((node) => node && node.scrollHeight > node.clientHeight + 1);
-    // The last sections may never reach the band; at the end of the page the last one shown is current.
-    const atEnd = scroller && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
-    const line = nav.getBoundingClientRect().bottom + 48;
+    const bandBottom = nav.getBoundingClientRect().bottom;
+    if (scroller && scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) {
+      // Several jump links can land at the same scroll limit.
+      const target = shown.find((link) => link.hash === location.hash && section(link).getBoundingClientRect().top >= bandBottom);
+      mark(target ?? shown.at(-1));
+      return;
+    }
+    const line = bandBottom + 48;
     const reached = shown.filter((link) => section(link).getBoundingClientRect().top <= line);
-    mark((atEnd && scroller.scrollTop > 0 ? shown.at(-1) : reached.at(-1)) ?? shown[0]);
+    mark(reached.at(-1) ?? shown[0]);
   };
   document.addEventListener("scroll", sync, { capture: true, passive: true });
   nav.addEventListener("click", (event) => {

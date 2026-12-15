@@ -536,9 +536,14 @@ test("The settings band marks the section in view as its selected tab", async (t
   assert.equal(shape.labelHeight, 28);
   assert.ok(shape.offset <= 0.5);
 
+  await page.getByRole("region", { name: "Commission splits" }).getByRole("form", { name: "Joe" }).waitFor();
   await band.getByRole("link", { name: "Notifications", exact: true }).click();
-  await page.waitForFunction(
-    () => document.querySelector('.settings-nav [aria-current="true"]')?.textContent === "Notifications",
+  await page.waitForFunction(() => {
+    const sheet = document.getElementById("appMainSlot");
+    return sheet && sheet.scrollTop > 0 && sheet.scrollHeight - sheet.clientHeight - sheet.scrollTop <= 1;
+  });
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   );
   assert.deepEqual(await current(), ["Notifications"], "one tab is selected at a time");
 });
