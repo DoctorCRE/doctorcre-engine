@@ -574,6 +574,7 @@ test("a signature without a sign-off cannot supply a building or practice", () =
 		"Meadowlark Property Center",
 		"Meadowlark Center.",
 		"Meadowlark Leasing",
+		"meadowlark property center, LLC",
 		"Meadowlark Property Center\n17 Novel Ave",
 	]) {
 		assert.deepEqual(
@@ -589,12 +590,41 @@ test("a signature without a sign-off cannot supply a building or practice", () =
 	}
 });
 
+test("a company name beside contact details is not a transaction cue", () => {
+	for (const name of [
+		"Mayfly Leasing",
+		"Mayfly Property",
+		"Mayfly Leasing Center",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [{ ...annex, name }],
+			subject: "Update",
+			text: `Alex Example\n${name}\n17 Novel Ave\nalex@broker.test`,
+		});
+		assert.deepEqual(choices, [], name);
+	}
+});
+
 test("a paragraph above a contact block still supplies deal evidence", () => {
 	const choices = rankFilingChoices({
 		...franchise,
 		deals: [annex],
 		subject: "Update",
 		text: "Silverwing Annex\n\nAlex Example\nExample Brokerage\nalex@broker.test",
+	});
+	assert.deepEqual(
+		choices.map((c) => c.id),
+		[annex.deal_id],
+	);
+});
+
+test("a transaction sentence in the last paragraph can still name a building", () => {
+	const choices = rankFilingChoices({
+		...franchise,
+		deals: [annex],
+		subject: "Update",
+		text: "One more thing.\n\nPlease send the lease for Meadowlark.\nalex@broker.test",
 	});
 	assert.deepEqual(
 		choices.map((c) => c.id),
@@ -629,7 +659,8 @@ test("a contact line leaves the preceding message and its competing street intac
 		"19 Fable Ave\nPlease confirm",
 		"Please confirm the lease at 19 Fable Ave.",
 		"Please confirm.\n\nTour 19 Fable Ave",
-		"Please confirm.\n\nNew site:\n19 Fable Ave",
+		"Please confirm.\n\nNew Site\n19 Fable Ave",
+		"Meadowlark - new site at 19 Fable Ave",
 	]) {
 		const choices = rankFilingChoices({
 			...franchise,

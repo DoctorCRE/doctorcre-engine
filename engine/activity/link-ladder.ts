@@ -213,6 +213,7 @@ const streetTypes = [
 const streetWord =
 	"(?!(?:[ap]\\.?m|years?|months?|days?|hours?|minutes?|options?|weeks?|seconds?)\\b)[\\p{L}\\d][\\p{L}\\d'’-]*\\.?";
 const direction = [
+	"[ns]\\.[ew]",
 	...Object.keys(directions),
 	...Object.values(directions),
 ].join("|");
@@ -241,9 +242,9 @@ const words = (text: string) =>
 
 function normalizedStreet(address: string) {
 	const [street = ""] = address.split(",");
-	return words(
-		street.match(STREET_ADDRESS)?.[0] ?? street.replace(UNIT_DESIGNATOR, ""),
-	)
+	const addressLine =
+		street.match(STREET_ADDRESS)?.[0] ?? street.replace(UNIT_DESIGNATOR, "");
+	return words(addressLine.replace(/\b([ns])\.([ew])$/i, "$1$2"))
 		.map((word) => directions[word] ?? STREET_TYPES[word] ?? word)
 		.join(" ");
 }
@@ -271,37 +272,75 @@ const closing =
 const venue =
 	/^(?:location|where|venue|meeting location|office|mailing address|office address)\s*:/i;
 
-function contactBlockStart(lines: string[]) {
-	let start = lines.findLastIndex((line) => contact.test(line));
-	if (start < 0 || lines.length - start > 8) return lines.length;
-	while (start > Math.max(0, lines.length - 8)) {
-		const previous = lines[start - 1];
-		if (!previous || transaction.test(previous) || /[.!?]$/.test(previous))
-			break;
-		start--;
-	}
-	return start;
+const buildingSuffix =
+	/(?:\s+(?:medical|building|center|centre|plaza|office|suite|property))+$/;
+
+function contactStreet(lines: string[], i: number) {
+	return (
+		/^\d/.test(lines[i] ?? "") &&
+		(contact.test(lines[i - 1] ?? "") || contact.test(lines[i + 1] ?? ""))
+	);
 }
 
-function passagesOf(text: string, subject: string) {
+function contactBlockStart(lines: string[], aliases: ReadonlySet<string>) {
+	const separator = lines.lastIndexOf("");
+	const start = Math.max(separator + 1, lines.length - 8);
+	let index = lines.findLastIndex((line) => contact.test(line));
+	if (index < start) return lines.length;
+	if (separator >= 0) return start;
+	while (index > start) {
+		const above = lines[index - 1] ?? "";
+		if (
+			!contact.test(above) &&
+			!contactStreet(lines, index - 1) &&
+			!bareAlias(above, aliases)
+		)
+			break;
+		index--;
+	}
+	return index;
+}
+
+function bareAlias(line: string, aliases: ReadonlySet<string>) {
+	const name = words(line.replace(LEGAL_SUFFIX, " ")).join(" ");
+	const building = name.replace(buildingSuffix, "");
+	return (
+		aliases.has(name) ||
+		aliases.has(building) ||
+		aliases.has(building.replace(/ leasing$/, ""))
+	);
+}
+
+function passagesOf(
+	text: string,
+	subject: string,
+	aliases: ReadonlySet<string>,
+) {
 	const lines = beforeEmailHistory(text)
+		.trimEnd()
 		.split(/\r?\n/)
 		.map((line) => line.trim());
 	const end = lines.findIndex(
 		(line, i) => line === "--" || (lines.length - i <= 8 && closing.test(line)),
 	);
 	const recent = end < 0 ? lines : lines.slice(0, end);
-	const contactStart = contactBlockStart(recent);
+	const contactStart = contactBlockStart(recent, aliases);
+	let previous = "";
 	const passages = recent.flatMap((line, i) => {
 		if (!line || line.startsWith(">")) return [];
-		const previous = recent[i - 1] ?? "";
 		const wrapped = transaction.test(previous) && !/[.!?]$/.test(previous);
-		if (!transaction.test(line) && !wrapped) {
-			if (contact.test(line) || venue.test(line)) return [];
-			const contactStreet =
-				/^\d/.test(line) &&
-				(contact.test(previous) || contact.test(recent[i + 1] ?? ""));
-			if (i >= contactStart || contactStreet) return [];
+		const inBlock = i >= contactStart;
+		const label = inBlock && bareAlias(line, aliases);
+		previous = label ? "" : line;
+		if (!wrapped && label) return [];
+		if (!wrapped && !transaction.test(line)) {
+			if (
+				inBlock ||
+				contact.test(line) ||
+				venue.test(line) ||
+				contactStreet(recent, i)
+			)
+				return [];
 		}
 		return line.split(sentenceBreak);
 	});
@@ -371,12 +410,7 @@ function aliasesOf(deal: FilingDealOption, subject: string) {
 		.filter(distinctive);
 	const buildings = deal.properties
 		.flatMap((p) =>
-			brandAliases(p.name).map((name) =>
-				name.replace(
-					/(?:\s+(?:medical|building|center|centre|plaza|office|suite|property))+$/,
-					"",
-				),
-			),
+			brandAliases(p.name).map((name) => name.replace(buildingSuffix, "")),
 		)
 		.filter(distinctive);
 	return [
@@ -421,15 +455,14 @@ const streetsOf = (deal: FilingDealOption) =>
 function dealChoice(
 	deal: FilingDealOption,
 	passages: Passage[],
-	subject: string,
+	aliases: string[],
 	address: string | undefined,
 ) {
 	const streets = streetsOf(deal);
 	const site = passages.find((p) =>
 		p.streets.some((s) => streets.includes(s.street)),
 	);
-	const passage =
-		site?.text ?? namedPassage(passages, aliasesOf(deal, subject)) ?? address;
+	const passage = site?.text ?? namedPassage(passages, aliases) ?? address;
 	return passage
 		? [
 				{
@@ -496,11 +529,16 @@ export function matchFiling({
 	vendors: FilingNamedRecord[];
 	leads: FilingNamedRecord[];
 }) {
-	const lines = passagesOf(text, subject ?? "");
-	const passages = lines.map(parsePassage);
 	const title = subject ?? text.split("\n")[0] ?? "";
 	const domain = sender?.toLowerCase().split("@")[1];
 	const active = deals.filter((d) => !d.parked);
+	const namedDeals = active.map((deal) => ({
+		deal,
+		aliases: aliasesOf(deal, title),
+	}));
+	const aliases = new Set(namedDeals.flatMap((entry) => entry.aliases));
+	const lines = passagesOf(text, subject ?? "", aliases);
+	const passages = lines.map(parsePassage);
 	const practices =
 		domain && !personalDomains.has(domain)
 			? active.flatMap((d) =>
@@ -516,8 +554,8 @@ export function matchFiling({
 		addresses.find((a) => d.client_addresses?.includes(a)) ??
 		(supported && matchingDeals.has(d.deal_id) ? sender : undefined);
 	const choices: FilingChoice[] = [
-		...active.flatMap((deal) =>
-			dealChoice(deal, passages, title, addressFor(deal)),
+		...namedDeals.flatMap(({ deal, aliases }) =>
+			dealChoice(deal, passages, aliases, addressFor(deal)),
 		),
 		...vendors.flatMap((vendor) => recordChoice("vendor", vendor, passages)),
 		...leads.flatMap((lead) => recordChoice("lead", lead, passages)),
