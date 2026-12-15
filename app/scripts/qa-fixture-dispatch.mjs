@@ -141,6 +141,7 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       try{return json({jsonrpc:'2.0',id:input.id,result:{content:[{type:'text',text:JSON.stringify(await call(state,viewer,input.params.name,input.params.arguments||{}))}]}});}
       catch(error){return json({jsonrpc:'2.0',id:input.id,result:{isError:true,content:[{type:'text',text:JSON.stringify(error.payload||{error:error.message})}]}});}
     }
+    if(url.pathname==='/api/engine/deals/filing-options' && request.method==='GET')return json(await (await fallback(state,viewer)).getFilingDeals());
     if(url.pathname==='/pipeline/changes')return json(await (await fallback(state,viewer)).getChanges(url.searchParams.get('cursor')));
     if(['/api/system-work/session','/auth/session'].includes(url.pathname))return json({actor:{slug:viewer},csrf_token:`synthetic-qa-${viewer}`});
     const directory=directoryRead(url,state,viewer,namespace);

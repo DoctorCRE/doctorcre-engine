@@ -804,12 +804,36 @@ const filingRow = () => ({ ...proposal(), kind: 'file_to_deal', confirm_verb: 'c
   preview: { contract: 'email-filing.v1', proposal_id: proposal().id, kind: 'file_to_deal', deal: proposal().deal,
     activity_id: proposal().source.activity_id, evidence_quote: proposal().source.evidence_quote, sender: { party_id: 'demo-person' }, new_people: [], proposal_digest: digest, requires_confirmation: true } });
 
+test('matching retries the filing read, keeps suggestions first and cancels an unfinished search', async () => {
+  const row = filingRow(), reads = [];
+  const client = createLiveClient({ fetchImpl: async (path, init) => {
+    reads.push({ path, signal: init.signal });
+    if (reads.length === 1) return Response.json({ error: 'unavailable' }, { status: 503 });
+    if (reads.length === 2) return Response.json({ deals: [{ id: 'other', name: 'Demo clinic' }, { id: row.deal, name: 'Duplicate' }] });
+    return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  } });
+  const { container, view } = setup({ ...client, listEmailProposals: async () => response([row]) });
+  await view.refresh();
+  await clickFollowup(container, 'File to existing deal');
+  assert.match(container.textContent, /Could not load deals/);
+  await clickFollowup(container, 'Retry');
+  assert.deepEqual([...container.querySelectorAll('option')].map(option => option.textContent),
+    ['Choose a deal', 'Demo Harbor expansion', 'Demo clinic']);
+  await clickFollowup(container, 'Cancel');
+  await clickFollowup(container, 'File to existing deal');
+  assert.deepEqual(reads.map(read => read.path), Array(3).fill('/api/engine/deals/filing-options'));
+  assert.equal(reads[2].signal.aborted, false);
+  await clickFollowup(container, 'Cancel');
+  assert.equal(reads[2].signal.aborted, true);
+  view.dispose();
+});
+
 for (const kind of ['file_to_deal', 'possible_new_deal']) test(`${kind} files to the exact selected existing deal with note and no creation`, async () => {
   const row = filingRow(); row.kind = kind; row.preview.kind = kind;
   if (kind === 'possible_new_deal') { row.deal = null; row.deal_name = null; row.preview.deal = null; }
   const calls = [], previews = [];
   const { container, view } = setup({ listEmailProposals: async () => response([row]),
-    getBoard: async () => ({ deals: [{ id: proposal().deal, name: 'Demo Harbor expansion' }] }),
+    getFilingDeals: async () => ({ deals: [{ id: proposal().deal, name: 'Demo Harbor expansion' }] }),
     previewEmailFiling: async args => { previews.push(args); return { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version }; },
     createDeal: async () => assert.fail('existing deal must not create'),
     confirmEmailFiling: async args => { calls.push(args); return { ok: true, proposal_id: row.id, version: 4, status: 'confirmed', disposition: 'filed', note: args.note, deal: args.deal, activity_id: row.source.activity_id }; } });
@@ -853,7 +877,7 @@ test('Not now retains notes and reviewed version across refresh and replays an u
 test('handled filing requires a deal, Cancel writes nothing and stale refusals require explicit review', async () => {
   const row = filingRow(); row.kind = 'possible_new_deal'; row.deal = null; row.deal_name = null; row.preview.kind = row.kind; row.preview.deal = null;
   const writes = [];
-  const { container, view } = setup({ listEmailProposals: async () => response([row]), getBoard: async () => ({ deals: [] }),
+  const { container, view } = setup({ listEmailProposals: async () => response([row]), getFilingDeals: async () => ({ deals: [] }),
     previewEmailFiling: async args => ({ ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: 3 }),
     confirmEmailFiling: async args => { writes.push(args); throw Object.assign(Error('stale'), { payload: { error: 'version_conflict' } }); } });
   await view.refresh(); await clickFollowup(container, 'Already handled'); await clickFollowup(container, 'Review selected deal');
@@ -896,7 +920,7 @@ for (const kind of ['next_step', 'reply_draft']) test(`${kind} handled stores th
 
 for (const mismatch of ['proposal_id', 'deal', 'activity_id', 'note', 'version']) test(`filing keeps an unconfirmed ${mismatch} receipt uncertain and replays the same request`, async () => {
   const row = filingRow(), calls = [];
-  const { container, view } = setup({ listEmailProposals: async () => response([row]), getBoard: async () => ({ deals: [] }),
+  const { container, view } = setup({ listEmailProposals: async () => response([row]), getFilingDeals: async () => ({ deals: [] }),
     previewEmailFiling: async args => ({ ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: 3 }),
     confirmEmailFiling: async args => { calls.push(args); const result = { ok: true, proposal_id: row.id, status: 'confirmed', disposition: 'filed', version: 4, note: args.note, deal: args.deal, activity_id: row.source.activity_id }; return calls.length === 1 ? { ...result, [mismatch]: 'different' } : result; } });
   await view.refresh(); await clickFollowup(container, 'File to existing deal'); fillFollowup(container, 'note', 'Reviewed'); await clickFollowup(container, 'Review selected deal'); await clickFollowup(container, 'Confirm filing');
@@ -954,10 +978,10 @@ for (const action of ['defer', 'file', 'handled']) test(`remounted live ${action
   const verb = { defer: 'snooze-email-proposal', file: 'confirm-email-filing', handled: 'handle-email-proposal' }[action];
   const client = createLiveClient({ selfActor: 'joe', fetchImpl: async (path, init) => {
     if (path === '/auth/session') return Response.json({ actor: { slug: 'joe' }, csrf_token: 'synthetic-session' });
+    if (path === '/api/engine/deals/filing-options') return Response.json({ deals: [] });
     const { name, arguments: args } = JSON.parse(init.body).params;
     let result;
     if (name === 'list-email-proposals') result = response([row]);
-    else if (name === 'deal-room-board') result = { deals: [] };
     else if (name === 'preview-email-filing') result = { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version };
     else if (name === verb) {
       calls.push(args);
@@ -1019,10 +1043,10 @@ for (const outcome of ['lost', 'success', 'refusal', 'in-flight']) test(`changed
   const waiting = new Promise(resolve => { release = resolve; });
   const client = createLiveClient({ selfActor: 'joe', fetchImpl: async (path, init) => {
     if (path === '/auth/session') return Response.json({ actor: { slug: 'joe' }, csrf_token: 'synthetic-session' });
+    if (path === '/api/engine/deals/filing-options') return Response.json({ deals: [] });
     const { name, arguments: args } = JSON.parse(init.body).params;
     let result;
     if (name === 'list-email-proposals') result = response([row]);
-    else if (name === 'deal-room-board') result = { deals: [] };
     else if (name === 'preview-email-filing') result = { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version };
     else if (name === 'confirm-email-filing') {
       calls.push(args);
@@ -1072,10 +1096,10 @@ for (const outcome of ['offline', 'malformed']) test(`round-three changed-target
   let online = true;
   const client = createLiveClient({ online: () => online, selfActor: 'joe', fetchImpl: async (path, init) => {
     if (path === '/auth/session') return Response.json({ actor: { slug: 'joe' }, csrf_token: 'synthetic-session' });
+    if (path === '/api/engine/deals/filing-options') return Response.json({ deals: [] });
     const { name, arguments: args } = JSON.parse(init.body).params;
     let result;
     if (name === 'list-email-proposals') result = response([row]);
-    else if (name === 'deal-room-board') result = { deals: [] };
     else if (name === 'preview-email-filing') result = { ...row.preview, contract: 'email-followups.v2', deal: args.deal, base_version: row.version };
     else if (name === 'confirm-email-filing') {
       calls.push(args);

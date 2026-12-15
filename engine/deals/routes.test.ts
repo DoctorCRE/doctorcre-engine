@@ -10,6 +10,7 @@ import {
 	DEAL_TIMELINE_VERSION,
 	type DealBoard,
 	type LegacyDealTimeline,
+	type NextDealBoard,
 } from "../../shared/deals.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
@@ -17,11 +18,13 @@ import { nextPartnerRead } from "../next-connection.ts";
 import { readSnapshot } from "../reader.ts";
 import { doorTest } from "../test-door.ts";
 import { countDriverCalls } from "../test-driver-calls.ts";
+import { readWithPlans } from "../test-read-plan.ts";
 import worker from "../test-worker.ts";
 import { readBoard } from "./board.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
 import { readDealDetail } from "./detail.ts";
 import { readNextBoard } from "./next-board.ts";
+import { readFilingDeals } from "./next-read.ts";
 
 const cookie = "__Host-example_session=made-up-session";
 // biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
@@ -37,6 +40,7 @@ const signedIn = (slug: string) => ({
 const reads = [
 	["/deals", "deal-room-board"],
 	["/deals/Example", "get-deal-room"],
+	["/deals/filing-options", "deal-room-board"],
 	["/client-fit", "ideal-client-profile"],
 	["/capture-queue", "capture-queue"],
 	["/find?query=Example", "find"],
@@ -854,6 +858,80 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 	);
 	assert.equal(missing.status, 404);
 	assert.deepEqual(overviewCalls, [7, 7, 6, 6]);
+});
+
+test("filing options match the ordered open board for both partners", async (t) => {
+	const { db, get, request, readerUrl } = await dealsBoardFixture(t);
+	const initial: NextDealBoard = await get("deals");
+	assert.deepEqual(await get("deals/filing-options"), {
+		deals: initial.deals.map(({ id, name }) => ({ id, name })),
+	});
+	await db.query(`begin;
+		set local engine.user_id = '${joeId}';
+		insert into deal (id, name, owner_user_id) values ('${lost}', 'Example lost deal', '${joeId}');
+		insert into deal_party (deal_id, party_id, role) values ('${lost}', '${localClient}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at, reason)
+			values ('${lost}', 'dead', now(), 'Example no longer looking');
+		update next_step set due_on = '2099-06-01', what = 'Call C-123' where id = '${step}';
+		insert into next_step (deal_id, owner_party_id, what, due_on) values
+			('${dellDeal}', '${dellId}', 'Example earlier step', '2099-03-01'),
+			('${national}', '${joeId}', 'Example earliest step', '2099-02-01');
+		insert into critical_date (deal_id, kind, due_on, source)
+			values ('${joeDeal}', 'other', (now() at time zone 'America/Chicago')::date + 2, 'Example contract');
+		commit;`);
+	for (const user of ["joe", "dell"]) {
+		const board: NextDealBoard = await get("deals", user);
+		const options = await get("deals/filing-options", user);
+		assert.deepEqual(options, {
+			deals: board.deals.map(({ id, name }) => ({ id, name })),
+		});
+		assert.deepEqual(
+			board.deals.map(({ id }) => id),
+			[joeDeal, unplaced, national, dellDeal, parked],
+		);
+		assert.ok(JSON.stringify(options).length < JSON.stringify(board).length);
+	}
+	const invalid = await request(
+		{ user: "joe" },
+		"deals/filing-options?workspace=team",
+		{},
+	);
+	assert.equal(invalid.status, 400);
+	const unknown = await request(
+		{ user: "unknown" },
+		"deals/filing-options",
+		{},
+	);
+	assert.equal(unknown.status, 422);
+
+	const board = await readWithPlans(
+		readerUrl,
+		joeId,
+		(tx) => readNextBoard(tx, { partner: "joe" }),
+		() => true,
+	);
+	const picker = await readWithPlans(
+		readerUrl,
+		joeId,
+		readFilingDeals,
+		() => true,
+	);
+	assert.equal(picker.queries.length, 1);
+	assert.ok(picker.queries.length < board.queries.length);
+	const heavy =
+		/workflow_plan_for_deal|deal_plan_date|timeline|commission|deal_invoice|deal_state/i;
+	assert.match(board.queries.map((q) => q.sql).join(" "), heavy);
+	assert.doesNotMatch(picker.queries.map((q) => q.sql).join(" "), heavy);
+	const buffers = (plans: typeof picker.plans) =>
+		plans.reduce(
+			(total, plan) =>
+				total + plan["Shared Hit Blocks"] + plan["Shared Read Blocks"],
+			0,
+		);
+	assert.ok(buffers(picker.plans) < buffers(board.plans));
+	t.diagnostic(
+		`Board and filing options: ${board.queries.length} vs ${picker.queries.length} queries, ${buffers(board.plans)} vs ${buffers(picker.plans)} shared buffers`,
+	);
 });
 
 test("both partners get the published Local Deals count with the team board rows", async (t) => {

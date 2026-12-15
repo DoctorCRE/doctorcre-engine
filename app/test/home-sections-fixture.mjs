@@ -95,6 +95,8 @@ async function dashboard(t, width, theme, timezone) {
     if (state.unavailable) return route.fulfill({ status: 400, json: { error: 'unregistered_operation_fields', fields: ['other'] } });
     return route.fulfill({ json: dashboardOf(state.items) });
   });
+  await page.route('**/api/engine/deals/filing-options', route =>
+    route.fulfill({ json: { deals: state.filingDeals ?? [{ id: id(61), name: 'Sample clinic' }] } }));
   await page.route('**/mcp', async route => {
     const request = route.request().postDataJSON();
     const { name, arguments: args } = request.params;
@@ -119,7 +121,6 @@ async function dashboard(t, width, theme, timezone) {
       ...(args.id === id(41) && state.filingChoices && { filing_choices: state.filingChoices }),
       ...state.proposals?.[args.id],
     };
-    if (name === 'deal-room-board') result = { deals: state.filingDeals ?? [{ id: id(61), name: 'Sample clinic' }] };
     if (name === 'decide-engine-home-proposal' && state.filingWrites) {
       state.filingWrites.push(args);
       if (state.filingReasonRequired && !args.reason) return route.fulfill({

@@ -35,6 +35,8 @@ async function filingReviewFixture(t: TestContext, grouped = false, legacy = fal
   const writes: unknown[] = [];
   const { page, origin } = await docChatFixture(t, async (request) => {
     switch (new URL(request.url).pathname) {
+      case "/api/engine/deals/filing-options":
+        return Response.json({ deals: [deal] });
       case "/api/engine/doc/conversations":
         return Response.json({ conversations: [], next_before: null });
       case "/api/engine/doc/turns": {
@@ -103,8 +105,6 @@ async function filingReviewFixture(t: TestContext, grouped = false, legacy = fal
         action_version: null,
         completed_at: null,
       };
-    } else if (name === "deal-room-board") {
-      payload = { deals: [deal] };
     } else if (name === "read-engine-home-proposal" && args.deal_id) {
       previews.push(args);
       payload = { reason_required: true, hint };

@@ -1523,6 +1523,8 @@ export async function createFixtureClient(opts = {}) {
     return { open_actions, last_step: last ? { kind: last.kind, summary: last.summary, occurred_at: last.occurred_at } : null };
   }
 
+  const boardDeals = () => [...deals.values()].filter(d =>
+    !d.invoiced_on && (d.client_status !== 'prospect' || d.prospect_engagement_status === 'active'));
   const emailSeedDeals = [...deals.values()].map(({ id, phase }) => ({ id, phase }));
   const askRequests = new Map();
   const { workflowDeal, client: knowledge } = fixtureKnowledge(selfActor);
@@ -1548,15 +1550,19 @@ export async function createFixtureClient(opts = {}) {
       });
     },
 
+    async getFilingDeals() {
+      return { deals: boardDeals().map(({ id, name }) => ({ id, name })) };
+    },
+
     async getBoard() {
       const today = (opts.today || localToday)();
-      const eligible = [...deals.values()].filter(d => d.client_status !== 'prospect' || d.prospect_engagement_status === 'active');
-      const national = eligible.filter((d) => d.account_client_id === fixtureAccountId && !d.invoiced_on);
+      const eligible = boardDeals();
+      const national = eligible.filter((d) => d.account_client_id === fixtureAccountId);
       const activeNational = national.filter((d) => d.operating_state === 'active');
       return {
         schema_version: 'local-deals-board.v2',
         actor: selfActor,
-        deals: eligible.filter(d => !d.invoiced_on).map((d) => ({ ...d, ...boardSteps(d), phase_change: phaseChangeFor(d.id), field_base: fieldBaseFor(d.id) })),
+        deals: eligible.map((d) => ({ ...d, ...boardSteps(d), phase_change: phaseChangeFor(d.id), field_base: fieldBaseFor(d.id) })),
         lost_deals: [...deals.values()].filter(d => d.outcome === 'lost').map(d => ({...d})),
         closed_deals: [...deals.values()].filter(d => (d.outcome === 'won' || !d.outcome && (d.closed_on || d.invoiced_on))).map(d => ({...d})),
         accounts: [{ account_client_id: fixtureAccountId, account_client_ref: 'DEMO-ACCOUNT-001',

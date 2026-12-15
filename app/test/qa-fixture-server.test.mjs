@@ -116,6 +116,7 @@ test('signed-in live creation persists the selected owner and attributed initial
   assert.equal(created.status,'ok');
   const board = await joe.getBoard();
   assert.equal(board.deals.length,17);
+  assert.deepEqual(await joe.getFilingDeals(), { deals: board.deals.map(({ id, name }) => ({ id, name })) });
   const seeded = board.deals.find(deal => deal.id === 'qa-deal-1');
   assert.equal(seeded.prospect_engagement_status,'active');
   assert.equal(seeded.client_version,1);

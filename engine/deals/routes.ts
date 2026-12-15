@@ -39,6 +39,7 @@ import {
 	readNextDealEmailThread,
 	readNextDealPage,
 } from "./next-detail.ts";
+import { readFilingDeals } from "./next-read.ts";
 import { lookupRefusal } from "./resolve.ts";
 import { rfpLoi } from "./rfp-loi.ts";
 
@@ -192,6 +193,13 @@ deals.get("/deals", async (c): Promise<Response> => {
 
 		return { ...board, open_deals: await readLocalOpenDeals(db, headline) };
 	});
+});
+
+deals.get("/deals/filing-options", async (c): Promise<Response> => {
+	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	return refused
+		? refuse(c, refused)
+		: answerNextRead(c, "deal-room-board", readFilingDeals);
 });
 
 deals.get("/calendar/critical-dates", async (c): Promise<Response> => {

@@ -30,7 +30,7 @@ type Request = {
 };
 type Client = {
   getPendingEmailAction?(proposalId: string): { method: Method; request: Request } | null;
-  getBoard(): Promise<{ deals: { id: string; name: string }[] }>;
+  getFilingDeals(signal: AbortSignal): Promise<{ deals: { id: string; name: string }[] }>;
   previewEmailFiling(args: { proposal_id: string; deal: string; correction_reason?: string }): Promise<unknown>;
   confirmEmailFiling(args: Request, context?: { activityId: string }): Promise<unknown>;
   snoozeEmailProposal(args: Request): Promise<unknown>;
@@ -124,8 +124,8 @@ export function mountEmailActions(
         });
   }
   // An access denial still applies after the picker closes.
-  const readBoard = () =>
-    client.getBoard().catch((error: unknown) => {
+  const readDeals = (signal: AbortSignal) =>
+    client.getFilingDeals(signal).catch((error: unknown) => {
       if (current()) retireIfDenied(error);
       throw error;
     });
@@ -178,7 +178,7 @@ export function mountEmailActions(
           ) : matching ? (
             <>
               <DealPicker
-                readBoard={readBoard}
+                readDeals={readDeals}
                 suggested={row.suggested_deals?.map(({ deal, name }) => ({ id: deal, name })) ?? []}
                 initialDeal={draft.deal}
                 onSelect={(deal) => {

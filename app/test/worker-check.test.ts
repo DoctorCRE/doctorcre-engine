@@ -710,6 +710,7 @@ test("Deal Workbench and Side Panel engine routes forward cleanly with session a
     ["POST", `/api/engine/deals/${dealId}/documents/${docId}/notes`],
     ["POST", `/api/engine/deals/${dealId}/document-comments/email-draft`],
     ["GET", "/api/engine/deals/step-owners"],
+    ["GET", "/api/engine/deals/filing-options"],
     ["GET", `/api/engine/records/deal/${dealId}/visits`],
     ["POST", `/api/engine/records/deal/${dealId}/visits`],
     ["GET", `/api/engine/records/lead/${dealId}/visits`],

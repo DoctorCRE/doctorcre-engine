@@ -141,7 +141,7 @@ export function createLiveClient(opts = {}) {
     if (!response.ok) throw Object.assign(new Error(`engine ${response.status}`), { status: response.status, payload: body });
     return body;
   };
-  const engineRead = async path => engineAnswer(await fetchReadImpl(path, { headers: { accept: 'application/json' } }));
+  const engineRead = async (path, signal) => engineAnswer(await fetchReadImpl(path, { signal, headers: { accept: 'application/json' } }));
   const engineSave = (path, body, csrf) => readWithDeadline(async signal => engineAnswer(await fetchImpl(path, {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'content-type': 'application/json', ...(csrf && { 'x-carr-csrf': csrf }) }, body: JSON.stringify(body),
@@ -392,6 +392,8 @@ export function createLiveClient(opts = {}) {
       if (data?.schema_version !== 'calendar-meetings.v1' || !Array.isArray(data.meetings)) throw new Error('Meetings could not be read.');
       return data;
     },
+
+    getFilingDeals(signal) { return engineRead('/api/engine/deals/filing-options', signal); },
 
     async getBoard(options = {}) {
       const board = await rpc('deal-room-board', {

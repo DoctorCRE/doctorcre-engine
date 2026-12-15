@@ -3,30 +3,30 @@ import { useEffect, useState } from "react";
 type DealOption = { id: string; name: string };
 
 export function DealPicker({
-  readBoard,
+  readDeals,
   suggested = [],
   initialDeal = "",
   onSelect,
 }: {
-  readBoard(signal: AbortSignal): Promise<unknown>;
+  readDeals(signal: AbortSignal): Promise<unknown>;
   suggested?: readonly DealOption[];
   initialDeal?: string;
   onSelect(deal: DealOption | null): void;
 }) {
-  const [board, setBoard] = useState<DealOption[] | "unavailable" | null>(null);
+  const [options, setOptions] = useState<DealOption[] | "unavailable" | null>(null);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(initialDeal);
 
-  const loading = board === null;
+  const loading = options === null;
   useEffect(() => {
     if (!loading) return;
     const controller = new AbortController();
-    void readBoard(controller.signal)
+    void readDeals(controller.signal)
       .then((value) => {
         if (controller.signal.aborted) return;
         if (!value || typeof value !== "object" || !("deals" in value) || !Array.isArray(value.deals))
           throw Error("Deal records unavailable.");
-        setBoard(
+        setOptions(
           value.deals.filter(
             (deal: unknown): deal is DealOption =>
               !!deal &&
@@ -40,14 +40,14 @@ export function DealPicker({
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        setBoard("unavailable");
+        setOptions("unavailable");
       });
     return () => controller.abort();
-  }, [loading, readBoard]);
+  }, [loading, readDeals]);
 
   const deals = new Map<string, DealOption>();
-  if (Array.isArray(board)) {
-    for (const deal of [...suggested, ...board]) if (!deals.has(deal.id)) deals.set(deal.id, deal);
+  if (Array.isArray(options)) {
+    for (const deal of [...suggested, ...options]) if (!deals.has(deal.id)) deals.set(deal.id, deal);
   }
   const query = search.trim().toLowerCase();
   return (
@@ -56,11 +56,11 @@ export function DealPicker({
         Search existing deals
         <input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
       </label>
-      {board === null && <p role="status">Loading deals…</p>}
-      {board === "unavailable" && (
+      {options === null && <p role="status">Loading deals…</p>}
+      {options === "unavailable" && (
         <p role="status">
           Could not load deals.{" "}
-          <button type="button" onClick={() => setBoard(null)}>
+          <button type="button" onClick={() => setOptions(null)}>
             Retry
           </button>
         </p>
@@ -70,7 +70,7 @@ export function DealPicker({
         <select
           aria-label="Selected deal"
           value={deals.has(selected) ? selected : ""}
-          disabled={!Array.isArray(board)}
+          disabled={!Array.isArray(options)}
           onChange={(event) => {
             const id = event.currentTarget.value;
             setSelected(id);
