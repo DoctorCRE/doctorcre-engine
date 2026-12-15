@@ -5,6 +5,7 @@ import {
 	type RadarSignal,
 	readSource,
 	type SourceFor,
+	SourceShapeError,
 	utcTimestamp,
 } from "../http.ts";
 
@@ -44,6 +45,7 @@ const recordSchema = z.object({
 	ZIP5: z.union([z.string(), z.number()]).nullish(),
 	RECEIVED_DATE: z.union([z.string(), z.number()]).nullish(),
 	PARCEL_ID: z.string().nullish(),
+	DOR_UC: z.union([z.string(), z.number()]).nullish(),
 	CO_NO: z.union([z.string(), z.number()]).nullish(),
 	PHY_ADDR1: z.string().nullish(),
 	PHY_CITY: z.string().nullish(),
@@ -59,23 +61,16 @@ type ArcgisSource = SourceFor<"arcgis-rest">;
 
 function filterAt(source: ArcgisSource, startedAt: string): string {
 	const date = new Date(startedAt);
-	if (source.id === "fdep-erp-nwd") {
-		date.setUTCDate(date.getUTCDate() - 14);
-		return (
-			source.params.where +
-			" AND RECEIVED_DATE >= DATE '" +
-			date.toISOString().slice(0, 10) +
-			"'"
-		);
-	}
-	if (source.id === "floridagio-cadastral") {
-		const year = new Intl.DateTimeFormat("en-US", {
-			year: "numeric",
-			timeZone: "America/Chicago",
-		}).format(date);
-		return `${source.params.where} AND SALE_YR1 = ${year}`;
-	}
-	return source.params.where;
+	const where = source.params.where;
+	if (source.id !== "fdep-erp-nwd") return where;
+	date.setUTCDate(date.getUTCDate() - 14);
+	const district = where.replace(
+		/\s+AND\s+RECEIVED_DATE\s*>=\s*(?:CURRENT_TIMESTAMP\s*-\s*INTERVAL\s*'14'\s*DAY|DATE\s*'[^']+')/gi,
+		"",
+	);
+	return /\bRECEIVED_DATE\b/i.test(district)
+		? district
+		: `${district} AND RECEIVED_DATE >= DATE '${date.toISOString().slice(0, 10)}'`;
 }
 
 function queryUrl(address: string, params: Record<string, string>): URL {
@@ -137,19 +132,90 @@ function signalFor(feature: Feature, source: ArcgisSource): RadarSignal {
 	};
 }
 
+async function readPage(
+	source: ArcgisSource,
+	http: RadarHttp,
+	where: string,
+	offset: number,
+	size: number,
+) {
+	const url = queryUrl(source.url, {
+		f: "json",
+		where,
+		outFields: source.params.out_fields.join(","),
+		returnGeometry: "false",
+		orderByFields: "OBJECTID",
+		resultOffset: String(offset),
+		resultRecordCount: String(size),
+	});
+	const { features } = pageSchema.parse(
+		await fetchRadarJson(url, http, 60_000),
+	);
+	return features.map(({ attributes }) => attributes);
+}
+
+function configuredNumbers(where: string, field: "CO_NO" | "DOR_UC") {
+	const match = new RegExp(
+		`\\b${field}\\s*(?:IN\\s*\\(([^)]+)\\)|=\\s*'?(\\d+)'?)`,
+		"i",
+	).exec(where);
+	const values = match?.[1] ?? match?.[2];
+	if (!values) throw new SourceShapeError();
+	return new Set(
+		values.split(",").map((value) => Number(value.trim().replaceAll("'", ""))),
+	);
+}
+
+async function cadastralSales(
+	source: ArcgisSource,
+	http: RadarHttp,
+	startedAt: string,
+	size: number,
+) {
+	const { where, cap_records } = source.params;
+	const counties = configuredNumbers(where, "CO_NO");
+	const uses = configuredNumbers(where, "DOR_UC");
+	const year = new Intl.DateTimeFormat("en-US", {
+		year: "numeric",
+		timeZone: "America/Chicago",
+	}).format(new Date(startedAt));
+	const signals: RadarSignal[] = [];
+	for (const county of counties) {
+		const filter = `CO_NO = ${county} AND SALE_YR1 = ${year}`;
+		for (let offset = 0; ; offset += size) {
+			const rows = await readPage(source, http, filter, offset, size);
+			const sales = rows.filter((row) => uses.has(Number(row.DOR_UC)));
+			signals.push(
+				...sales
+					.slice(0, cap_records - signals.length)
+					.map((row) => signalFor(row, source)),
+			);
+			if (signals.length === cap_records)
+				return { signals, error_kind: "truncated" as const };
+			if (rows.length < size) break;
+		}
+	}
+	return { signals, error_kind: null };
+}
+
 export function readArcgisSource(
 	source: ArcgisSource,
 	http: RadarHttp,
 	startedAt = new Date().toISOString(),
 ) {
 	return readSource(async () => {
+		const metadata = queryUrl(source.params.layer_url, { f: "json" });
+		metadata.pathname = metadata.pathname.replace(/\/query\/?$/i, "");
 		const layer = layerSchema.parse(
-			await fetchRadarJson(
-				queryUrl(source.params.layer_url, { f: "json" }),
-				http,
-				60_000,
-			),
+			await fetchRadarJson(metadata, http, 60_000),
 		);
+		if (source.id === "floridagio-cadastral") {
+			const size = Math.min(source.params.page_size, layer.maxRecordCount);
+			return {
+				status: "ok",
+				...(await cadastralSales(source, http, startedAt, size)),
+			};
+		}
 		const where = filterAt(source, startedAt);
 		const { count } = countSchema.parse(
 			await fetchRadarJson(
@@ -165,21 +231,15 @@ export function readArcgisSource(
 		});
 		const signals: RadarSignal[] = [];
 		for (const page of pages) {
-			const url = queryUrl(source.url, {
-				f: "json",
+			const rows = await readPage(
+				source,
+				http,
 				where,
-				outFields: source.params.out_fields.join(","),
-				returnGeometry: "false",
-				orderByFields: "OBJECTID",
-				resultOffset: String(page.resultOffset),
-				resultRecordCount: String(page.resultRecordCount),
-			});
-			const { features } = pageSchema.parse(
-				await fetchRadarJson(url, http, 60_000),
+				page.resultOffset,
+				page.resultRecordCount,
 			);
-			for (const { attributes } of features.slice(0, page.resultRecordCount)) {
-				signals.push(signalFor(attributes, source));
-			}
+			for (const row of rows.slice(0, page.resultRecordCount))
+				signals.push(signalFor(row, source));
 		}
 		return {
 			status: "ok",

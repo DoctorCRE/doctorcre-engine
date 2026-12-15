@@ -20,6 +20,7 @@ import {
 	radarMatchInputs,
 	radarStoryReads,
 } from "./match-read.ts";
+import { activeRadar } from "./noise.ts";
 import { partnerStateSchema, saveRadarState } from "./partner-state.ts";
 import {
 	personalSnapshot,
@@ -102,18 +103,20 @@ async function feed(
 	const {
 		rows: [result],
 	} = await sql<MatchInputs & { items: RadarItem[] }>`
-		with selected_story as (
-			select distinct i.story_key from territory_radar_item i
+		with eligible as not materialized (
+			select * from territory_radar_item i where ${activeRadar}
+		), selected_story as (
+			select distinct i.story_key from eligible i
 			${filters.length ? sql`where ${sql.join(filters, sql` and `)}` : sql``}
 		), page as (
 			select i.id, i.story_key, i.source_id, i.source_name, i.source_url, i.corridor,
 				i.market_id, i.jurisdiction, i.category, i.stage, i.previous_stage, i.stage_changed_at,
 				i.confidence, i.signal_tier, i.relevance, i.title, i.summary, i.location_text,
 				i.published_at, i.detected_at, s.state as my_state,
-				array(select id from territory_radar_item where story_key = story.story_key and id <> i.id) as source_item_ids
+				array(select id from eligible where story_key = story.story_key and id <> i.id) as source_item_ids
 			from selected_story story
 			cross join lateral (
-				select * from territory_radar_item where story_key = story.story_key
+				select * from eligible where story_key = story.story_key
 				order by detected_at, id limit 1
 			) i
 			left join lateral (
@@ -125,7 +128,7 @@ async function feed(
 				${before ? sql`and (i.detected_at, i.id) < (${before[0]}::timestamptz, ${before[1]}::uuid)` : sql``}
 			order by i.detected_at desc, i.id desc limit ${limit + 1}
 		), radar_scope as (
-			select i.* from territory_radar_item i join page using (story_key)
+			select i.* from eligible i join page using (story_key)
 			where page.my_state is distinct from 'dismissed'
 		)
 		select (select coalesce(jsonb_agg(page order by detected_at desc, id desc), '[]') from page) as items,

@@ -110,8 +110,8 @@ describe("Doc Territory Radar search", () => {
 				title, summary, location_text, source_url, source_name, published_at, detected_at, updated_at)
 			select ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
 				lpad(n::text, 64, '0'), repeat('b', 64), 'example-radar', $1, $1, n::text,
-				corridor, 'Example County', category, 'filed', 'reported', 4, 50,
-				title, summary, location, $2, 'Example Notices', case when n <> 202 then $3::timestamptz end,
+				corridor, 'Example County', category, 'filed', 'reported', 4, case when n=208 then 0 else 50 end,
+				title, summary || ' Site plan', location, $2, 'Example Notices', case when n <> 202 then $3::timestamptz end,
 				now() - make_interval(days => age), now()
 			from (values
 				(201, 'pensacola', 'medical', 'Example Clinic', 'On Lantern Mile', 'Lantern Mile Rd', 1),
@@ -119,7 +119,9 @@ describe("Doc Territory Radar search", () => {
 				(203, 'pensacola', 'medical', 'Example Health Pavilion', '', 'Lantern Mile Road', 100),
 				(204, 'bay', 'medical', 'Example Surgery Center', '', null, 2),
 				(205, 'pensacola', 'retail', 'Example Market', '', 'Lantern Mile Road', 2),
-				(206, 'pensacola', 'medical', 'Example Hospital', '', 'Lantern Avenue', 2)
+				(206, 'pensacola', 'medical', 'Example Hospital', '', 'Lantern Avenue', 2),
+				(207, 'pensacola', 'medical', 'Hospital football standouts', '', 'Lantern Mile Road', 0),
+				(208, 'pensacola', 'medical', 'Clinic expansion', '', 'Lantern Mile Road', 0)
 			) as fixtures(n, corridor, category, title, summary, location, age)`,
 			[id(301), sourceUrl, publishedAt],
 		);

@@ -88,6 +88,10 @@ test("CivicClerk prefers the agenda packet and skips unlisted and fileless event
 		[
 			{
 				external_id: "1001:52",
+				agenda: {
+					external_id: "1001:51",
+					source_url: "https://records.example.test/stream/51",
+				},
 				title: "Development Review Committee agenda, 2027-01-06",
 				published_at: "2027-01-06T19:00:00Z",
 				source_url: "https://records.example.test/stream/52",
@@ -188,8 +192,9 @@ test("ArcGIS caps replay pages and marks the source truncated while keeping fetc
 		adapter: "arcgis-rest",
 		url: `${layer}/query`,
 		params: {
-			layer_url: layer,
-			where: "DISTRICT='NWD'",
+			layer_url: `${layer}/query`,
+			where:
+				"DISTRICT='NWD' AND RECEIVED_DATE >= CURRENT_TIMESTAMP - INTERVAL '14' DAY",
 			out_fields: ["OBJECTID", "PROJECT_NAME", "CITY", "ZIP5", "RECEIVED_DATE"],
 			page_size: 2,
 			cap_records: 3,
@@ -202,6 +207,10 @@ test("ArcGIS caps replay pages and marks the source truncated while keeping fetc
 		const endpoint = url.origin + url.pathname;
 		if (endpoint === layer) return Response.json(arcgis.layer);
 		assert.equal(endpoint, source.url);
+		assert.equal(
+			url.searchParams.get("where")?.match(/RECEIVED_DATE/g)?.length,
+			1,
+		);
 		if (url.searchParams.get("returnCountOnly") === "true") {
 			return Response.json(arcgis.count);
 		}
@@ -291,7 +300,7 @@ test("ArcGIS cadastral sales use the source county and omit owner data", async (
 		if (url.pathname === "/0") return Response.json({ maxRecordCount: 1000 });
 		assert.equal(
 			url.searchParams.get("where"),
-			"CO_NO = 13 AND DOR_UC = 10 AND SALE_YR1 = 2027",
+			"CO_NO = 13 AND SALE_YR1 = 2027",
 		);
 		if (url.searchParams.has("returnCountOnly"))
 			return Response.json({ count: 1 });
@@ -300,6 +309,7 @@ test("ArcGIS cadastral sales use the source county and omit owner data", async (
 				{
 					attributes: {
 						OBJECTID: 1001,
+						DOR_UC: "010",
 						CO_NO: 13,
 						PARCEL_ID: "1234-5678",
 						OWNER_NAME: "Example Owner",
@@ -414,10 +424,10 @@ test("Index reader collapses a page linked twice into one signal with the longer
 		() =>
 			new Response(`<table>
 				<tr><td><a href="/proposal-details/4102/">321</a></td>
-					<td><a href="/proposal-details/4102/" class="table-appname">Example County School District - Career Training Expansion</a></td></tr>
+					<td><a href="/proposal-details/4102/" class="table-appname">Example County - Medical Training Center Expansion</a></td></tr>
 				<tr><td><a href="/proposal-details/4103/">322</a></td>
 					<td><a href="/proposal-details/4103/">Example Harbor Marina Upgrade</a></td></tr>
-				<tr><td><a href="/proposal-details/4104/">Example Airport Hangar Project</a></td>
+				<tr><td><a href="/proposal-details/4104/">Example Airport Hangar Construction</a></td>
 					<td><a href="/proposal-details/4104/">323</a></td></tr>
 			</table>`),
 	);
@@ -426,9 +436,9 @@ test("Index reader collapses a page linked twice into one signal with the longer
 	assert.deepEqual(
 		signals.map(({ external_id, title }) => ({ external_id, title })),
 		[
-			[4102, "Example County School District - Career Training Expansion"],
+			[4102, "Example County - Medical Training Center Expansion"],
 			[4103, "Example Harbor Marina Upgrade"],
-			[4104, "Example Airport Hangar Project"],
+			[4104, "Example Airport Hangar Construction"],
 		].map(([id, title]) => ({
 			external_id: `https://records.example.test/proposal-details/${id}/`,
 			title: String(title),
@@ -748,9 +758,284 @@ test("a generic agenda link or code clause scores no relevance while real signal
 	assert.equal(
 		classifySignal({
 			source,
-			title: "1200 Navy Blvd medical plaza",
+			title: "1200 Navy Blvd medical plaza proposed",
 			summary: "",
 		}).relevance,
 		70,
+	);
+});
+
+test("CivicClerk streams null URLs and falls back to the agenda within the same run budget", async () => {
+	const [parent] = civicClerkSignals({
+		tenant: "example",
+		category_ids: [1],
+		events: [
+			{
+				id: 3,
+				categoryId: 1,
+				eventName: "Planning",
+				startDateTime: "2027-01-06T19:00:00Z",
+				publishedFiles: [
+					{ type: "Agenda", fileId: 7 },
+					{ type: "Agenda Packet", fileId: 8, streamUrl: null },
+				],
+			},
+		],
+	});
+	assert.ok(parent);
+	const urls: string[] = [];
+	const read = createAgendaReader({
+		download: async (url) => {
+			urls.push(url);
+			return urls.length === 1 ? null : new Uint8Array(1);
+		},
+		pdfToText: async () => packet,
+	});
+	const entries = await read(parent);
+	assert.deepEqual(
+		urls,
+		[8, 7].map(
+			(id) =>
+				`https://example.api.civicclerk.com/v1/Meetings/GetMeetingFileStream(fileId=${id},plainText=false)`,
+		),
+	);
+	assert.equal(entries[0]?.source_url, urls[1]);
+	assert.equal(entries[0]?.external_id, "3:7#2");
+});
+
+test("district notices validate live dates and keep legacy notices in the same response", async () => {
+	const live = {
+		ruleTpAlias: "ERP Individual",
+		cntyNm: "BAY",
+		projNm: "Example Point",
+		recvDt: "2026-12-14 00:00:00.0",
+		fullAppNo: "NW-42",
+	};
+	const { http } = recordedHttp(() =>
+		Response.json([
+			live,
+			{ ...live, recvDt: "2026-02-30 12:00:00.0" },
+			...nwfRows,
+		]),
+	);
+	const result = await readNwfwmdSource(
+		{
+			...sourceDefaults,
+			adapter: "nwfwmd-json",
+			id: "district",
+			name: "District",
+			url: "https://example.test/notices",
+			params: {},
+		},
+		http,
+	);
+	assert.equal(result.signals.length, 3);
+	assert.partialDeepStrictEqual(result.signals[0], {
+		external_id: "NW-42",
+		title: "ERP Individual: Example Point",
+		published_at: "2026-12-14T00:00:00Z",
+		corridor: "bay",
+	});
+});
+
+test("cadastral scans individual counties and caps matching uses across pages without counts", async () => {
+	const url = "https://gis.example.test/0/query";
+	const pages: string[] = [];
+	const { http } = recordedHttp((request) => {
+		const page = new URL(request.url);
+		if (page.pathname === "/0") return Response.json({ maxRecordCount: 2 });
+		assert.equal(page.searchParams.has("returnCountOnly"), false);
+		assert.equal(page.searchParams.get("orderByFields"), "OBJECTID");
+		pages.push(
+			page.searchParams.get("where") +
+				" offset " +
+				page.searchParams.get("resultOffset"),
+		);
+		const codes = [["001", "010"], ["011"], ["050", "069"]][pages.length - 1];
+		assert.ok(codes);
+		return Response.json({
+			features: codes.map((DOR_UC, index) => ({
+				attributes: {
+					OBJECTID: pages.length * 10 + index,
+					CO_NO: pages.length === 3 ? 27 : 13,
+					DOR_UC,
+				},
+			})),
+		});
+	});
+	const result = await readArcgisSource(
+		{
+			...sourceDefaults,
+			adapter: "arcgis-rest",
+			id: "floridagio-cadastral",
+			name: "Sales",
+			url,
+			params: {
+				layer_url: url,
+				where:
+					"CO_NO IN (13, 27, 47) AND DOR_UC IN ('0010', '0050', '0069') AND SALE_YR1 = EXTRACT(YEAR FROM CURRENT_DATE)",
+				out_fields: ["OBJECTID", "CO_NO", "DOR_UC"],
+				page_size: 2,
+				cap_records: 2,
+			},
+		},
+		http,
+		"2027-01-01T01:00:00Z",
+	);
+	assert.deepEqual(pages, [
+		"CO_NO = 13 AND SALE_YR1 = 2026 offset 0",
+		"CO_NO = 13 AND SALE_YR1 = 2026 offset 2",
+		"CO_NO = 27 AND SALE_YR1 = 2026 offset 0",
+	]);
+	assert.deepEqual(
+		result.signals.map((s) => [s.external_id, s.county]),
+		[
+			["11", "12005"],
+			["30", "12033"],
+		],
+	);
+	assert.equal(result.error_kind, "truncated");
+});
+
+test("SHPDA follows the linked board index and separates multiline cases by county", async () => {
+	const { http } = recordedHttp(
+		(req) =>
+			new Response(
+				req.url.endsWith("conannouncements.aspx")
+					? '<a href="notice.pdf">CON notice</a><a href="../CONRB/conrbmeetings.aspx">Meetings</a><a href="policy.pdf">Policy</a>'
+					: '<a href="meeting.pdf">CONRB Agenda</a>',
+			),
+	);
+	const result = await readShpdaSource(
+		{
+			...sourceDefaults,
+			id: "shpda-con-announcements",
+			name: "Example",
+			adapter: "shpda-http",
+			params: {},
+			url: "http://example.test/Announcements/certificateofneed/conannouncements.aspx",
+		},
+		http,
+	);
+	assert.deepEqual(
+		result.signals.map((s) => [s.source_url, s.pdf]),
+		[
+			["http://example.test/Announcements/certificateofneed/notice.pdf", true],
+			["http://example.test/Announcements/CONRB/meeting.pdf", true],
+		],
+	);
+	const parent = result.signals[1];
+	assert.ok(parent);
+	const cases = agendaSignals({
+		parent,
+		text: "AL2026-123\nExample Center\nMobile County\nProject Description:\nConstruct a new\noutpatient clinic.\nAL2026-124 Jefferson County\nNew hospital project\nAL2027-9\nCounty: Houston\nExpand a dialysis facility.\nAL2027-10\nMobile County",
+	});
+	assert.deepEqual(
+		cases.map((s) => [s.county, s.category]),
+		[
+			["Mobile", "medical"],
+			["Houston", "medical"],
+		],
+	);
+	assert.equal(cases[0]?.summary, "Construct a new outpatient clinic.");
+	assert.doesNotMatch(cases[0]?.summary ?? "", /Jefferson/);
+});
+
+test("meeting indexes follow detail pages once, keeping only agenda downloads and actual projects", async () => {
+	const { http, requests } = recordedHttp(
+		(req) =>
+			new Response(
+				req.url.endsWith("/index")
+					? `<a href="MeetingInformation.aspx?Id=9">Planning Board</a>
+		<a href="Detail_Meeting.aspx?ID=2">Regular Meeting</a>
+		<a href="/AgendaCenter/ViewFile/Agenda/123">Packet</a>
+		<a href="/AgendaCenter/ViewFile/Minutes/123">Minutes</a>
+		<a href="June-Agenda.pdf"><img src="icon.png"></a>
+		<a href="/agenda">Agenda Center</a>`
+					: req.url.includes("Information")
+						? '<a href="/files/packet.pdf">Packet</a>'
+						: '<a href="FileOpen.aspx?Type=14&amp;ID=1">Agenda</a><a href="FileOpen.aspx?Type=12">Minutes</a>',
+			),
+	);
+	const result = await readHtmlIndexSource(
+		{
+			...sourceDefaults,
+			id: "meetings",
+			name: "Example",
+			adapter: "html-index",
+			url: "https://example.test/index",
+			params: {
+				link_pattern: "MeetingInformation|Detail_Meeting|agenda|ViewFile",
+			},
+		},
+		http,
+	);
+	assert.equal(requests.length, 3);
+	assert.deepEqual(
+		result.signals.map((s) => new URL(s.source_url).pathname).sort(),
+		[
+			"/AgendaCenter/ViewFile/Agenda/123",
+			"/FileOpen.aspx",
+			"/June-Agenda.pdf",
+			"/files/packet.pdf",
+		],
+	);
+	assert.ok(result.signals.every((s) => s.pdf && s.title));
+});
+
+test("SHPDA follows application indexes without queuing rules or administrative announcements", async () => {
+	const { http } = recordedHttp(
+		(request) =>
+			new Response(
+				request.url.endsWith("conannouncements.aspx")
+					? `<a href="CONApplications/EmergencyCONApplications.aspx">Emergency CON</a>
+		<a href="CONApplications/RegularCONApplications.aspx">Regular CON</a>
+		<a href="CONRules.pdf">Rules</a><a href="resolution-1.pdf">Board action</a>
+		<a href="notice.pdf">Administrative announcement</a>
+		<a href="other.pdf">Policy notice</a>`
+					: request.url.includes("Emergency")
+						? '<a href="emergency.pdf">Emergency application</a>'
+						: '<a href="application.pdf">Application</a>',
+			),
+	);
+	const result = await readShpdaSource(
+		{
+			...sourceDefaults,
+			id: "shpda-con-announcements",
+			name: "Example",
+			adapter: "shpda-http",
+			params: {},
+			url: "http://example.test/Announcements/certificateofneed/conannouncements.aspx",
+		},
+		http,
+	);
+	assert.deepEqual(
+		result.signals.map((s) => new URL(s.source_url).pathname.split("/").at(-1)),
+		["emergency.pdf", "application.pdf"],
+	);
+});
+
+test("SHPDA uses the project county and ignores references to other clinics", () => {
+	const result = agendaSignals({
+		parent: {
+			external_id: "cases",
+			title: "CON cases",
+			category: "medical",
+			source_url: "http://example.test/cases.pdf",
+		},
+		text: `AL2027-101 Jefferson County
+Project Description: Relocate services from an existing Mobile County clinic.
+AL2027-102
+County: Jefferson
+Expand the Mobile County clinic.
+AL2027-103
+Houston County
+Project Description: Transfer services from a Mobile County office.
+AL2027-104
+Project Description: Relocate a Mobile County office.`,
+	});
+	assert.deepEqual(
+		result.map((s) => [s.external_id, s.county]),
+		[["cases#AL2027-103", "Houston"]],
 	);
 });

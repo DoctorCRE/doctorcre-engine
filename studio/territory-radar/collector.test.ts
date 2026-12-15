@@ -174,6 +174,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	const duplicate =
 		"<item><guid>2</guid><title>Ignored duplicate</title><link>https://news.example.test/2</link></item>";
 	const news = `<rss><channel>
+${Array.from({ length: 2000 }, (_, i) => `<item><guid>noise-${i}</guid><title>Daphne hospital sports standouts</title><link>https://news.example.test/noise/${i}</link></item>`).join("")}
 		<item><guid>1</guid><title>${title}</title><link>https://news.example.test/1</link></item>
 		<item><guid>2</guid><title>${title}</title><link>https://news.example.test/2</link></item>
 		${duplicate}
@@ -263,7 +264,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
 	assert.equal(batch.collector_version, "territory-radar-collector.v1");
 	assert.deepEqual(batch.sources, [
-		{ source_id: source.id, status: "ok", items_seen: 5, error_kind: null },
+		{ source_id: source.id, status: "ok", items_seen: 2005, error_kind: null },
 	]);
 	assert.partialDeepStrictEqual(batch.items, [
 		{
@@ -412,4 +413,147 @@ test("schedules the weekly runtime for Sunday at 20:00 Central on the Studio", (
 	const setup = readFileSync(new URL("./README.md", import.meta.url), "utf8");
 	assert.match(setup, /America\/Chicago/);
 	assert.match(setup, /pdftotext/);
+});
+
+test("headlines need a property use and development event before tier and story bonuses", async () => {
+	const { classifySignal } = await import("./classify.ts");
+	for (const title of [
+		"Hospital announces student of the month",
+		"Hospital expansion fundraiser football standouts",
+		"Office awards school students",
+		"Police arrest suspect as store opens",
+		"Obituary for hospital construction director",
+		"Office announces holiday hours",
+		"Store hours",
+		"Bridge results",
+		"Commission agenda",
+		"Project approved",
+		"Hospital",
+		"New office staff",
+		"Hospital opens applications for school awards",
+		"Office of the Mayor announces public hearing",
+		"Store sells winning lottery ticket",
+		"Bridge opens after crash",
+		"Hospital holds open house for students",
+		"School community open house",
+		"Clinic open house cancelled",
+		"Hospital project open house cancelled",
+		"School development office cancels community open house",
+		"School office approves community open house",
+		"Hospital hosts school open house after expansion",
+		"Hospital event cancelled",
+		"Office to open late for holiday",
+		"Hospital announces new chief",
+		"Office plans holiday party",
+	]) {
+		assert.equal(
+			classifySignal({
+				source,
+				title,
+				summary: "",
+				corroborations: 4,
+				changed_this_week: true,
+			}).relevance,
+			0,
+			title,
+		);
+	}
+	for (const title of [
+		"New medical office opens",
+		"Hospital expansion approved",
+		"Bridge construction begins",
+		"Retail store relocates",
+		"Warehouse sold",
+		"Clinic site plan",
+		"Clinic filing",
+		"Medical office project approved after a public open house",
+		"Hospital expansion unveiled at open house",
+		"Clinic site rezoned after open house",
+		"Clinic project cancelled",
+		"Retail development canceled",
+		"Office project withdrawn",
+		"Hospital project denied",
+		"Dentistry practice adds a second location",
+		"Clinic development",
+	]) {
+		assert.ok(
+			classifySignal({ source, title, summary: "" }).relevance > 0,
+			title,
+		);
+	}
+	for (const adapter of ["nwfwmd-json", "arcgis-rest"] as const) {
+		assert.ok(
+			classifySignal({
+				source: { ...source, adapter, default_confidence: "official" },
+				title: "Example Point",
+				summary: "",
+				category: "other",
+			}).relevance > 0,
+		);
+	}
+});
+
+test("a 200-document calendar leaves PDF attempts for the health board and prioritizes recent agendas", async () => {
+	const { runWeekly } = await import("./runtime.ts");
+	const calendar = {
+		...source,
+		id: "calendar",
+		adapter: "html-index",
+		params: { link_pattern: "agenda" },
+		url: "https://calendar.example.test/index",
+	};
+	const board = {
+		...source,
+		id: "health",
+		adapter: "shpda-http",
+		params: {},
+		url: "http://health.example.test/certificateofneed/conannouncements.aspx",
+	};
+	const downloads: string[] = [];
+	await runWeekly({
+		env: config,
+		lookup: publicLookup,
+		now: () => instant,
+		sleep: async () => {},
+		fetcher: async (input, init) => {
+			const request = new Request(input, init);
+			const url = new URL(request.url);
+			if (request.url === calendar.url)
+				return new Response(
+					Array.from(
+						{ length: 200 },
+						(_, i) =>
+							`<a href="agenda-${i}.pdf">${i === 199 ? "Planning Commission 2027-01-05" : "Council 2024-01-01"}</a>`,
+					).join(""),
+				);
+			if (request.url === board.url)
+				return new Response('<a href="application.pdf">CON application</a>');
+			if (url.pathname.endsWith(".pdf")) {
+				downloads.push(url.pathname);
+				return new Response(null, {
+					headers: { "content-length": "40000001" },
+				});
+			}
+			switch (url.pathname) {
+				case "/jobs/territory-radar/sources":
+					return Response.json({
+						schema_version: "territory-radar-sources.v1",
+						sources: [calendar, board],
+						markets,
+					});
+				case "/jobs/territory-radar/recent":
+					return Response.json({
+						schema_version: "territory-radar-recent.v1",
+						items: [],
+					});
+				case "/jobs/territory-radar/ingest":
+					return Response.json(emptyReceipt);
+				default:
+					assert.fail(request.url);
+			}
+		},
+	});
+	assert.equal(downloads.at(-1), "/certificateofneed/application.pdf");
+	assert.equal(downloads[0], "/agenda-199.pdf");
+	assert.ok(downloads.length <= 150);
 });

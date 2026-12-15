@@ -5,21 +5,50 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import {
 	codeClause,
-	structuralNoise,
+	hasDevelopmentEvidence,
 } from "../../engine/territory-radar/noise.ts";
 import type { RadarHttp, RadarSignal } from "./http.ts";
 
 const numbered = /^\s*(\d+(?:\.\d+)*)(?:[.)]\s+|\s{2,})(\S.*)/;
-const development = [
-	/\b(?:medical|clinic|hospital|surgery center|surgical|ambulatory|urgent care|dental|dentist|physicians?|health ?care|emergency department|freestanding emergency|certificate of need)\b/i,
-	/\b(?:mixed[- ]use|restaurant|drive-(?:thru|through)|coffee|cafe|eatery|brewery|breweries|taprooms?|brewpub|retail|shopping center|store|grocery|outparcels?|pad site|convenience|bowling|entertainment (?:venue|center|complex)|movie theat(?:er|re)s?|cinemas?|pickleball|amusement|hotel|motel|resort|inn|short-term rental)\b/i,
-	/\b(?:apartments?|multi-?family|townhomes?|townhouses?|condominiums?|condos?|subdivision|dwelling units|residential units|industrial|warehouse|distribution|manufacturing|flex space|logistics|offices?)\b/i,
-	/\b(?:widening|interchange|sewer|water main|stormwater facility|lift station|bridge|land sale)\b|\b\d[\d,.]*\s+acres\b[^.!?]*\b(?:sale|sold|purchase|purchased|bought)\b/i,
-	/\b(?:withdrawn|withdraws|denied|denies|under construction|groundbreaking|broke ground|breaks ground|permit issued|permitted|approved|approves|approval granted|public hearing|hearing scheduled|first reading|second reading)\b/i,
-	/\b(?:pre-app(?:lication)?|site preview|technical review|concept review|application|notice of receipt|filed|submitted|rezoning request|site plan|letter of intent|sold|sale closed|purchased|acquired|announced|announces|plans|planned|proposed|coming)\b/i,
-];
 const location =
 	/\b\d{1,6}\s+(?:[\p{L}\d.'’-]+\s+){1,8}?(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|highway|hwy|lane|ln|parkway|pkwy|court|ct|way|circle|cir|place|pl|terrace|ter|trail|trl)\b|\bparcel(?:\s+(?:id|number|no\.?))?\s*[:#]?\s*(\d[\d.-]*\d)\b/iu;
+
+function conCases(parent: RadarSignal, text: string): RadarSignal[] {
+	const cases = text.split(/(?=\bAL\d{4}-\d+\b)/i);
+	return cases.flatMap((block) => {
+		const [id] = block.match(/^AL\d{4}-\d+/i) ?? [];
+		if (!id) return [];
+		const [header = "", description] = block
+			.slice(id.length)
+			.split(/project\s+description\s*:/i, 2);
+		const county =
+			/\bCounty\s*:\s*([a-z]+)/i.exec(header) ??
+			/(?:^|[,(;:–—-])\s*([a-z]+)\s+County\b/im.exec(header);
+		const name = county?.[1];
+		if (!county || !name || !/^(Baldwin|Mobile|Houston)$/i.test(name))
+			return [];
+		const summary = (description ?? header.replace(county[0], ""))
+			.replace(/\s+/g, " ")
+			.trim();
+		if (!/[a-z]/i.test(summary)) return [];
+		const title = `Certificate of Need application ${id}: ${summary}`.slice(
+			0,
+			200,
+		);
+		return [
+			{
+				external_id: `${parent.external_id}#${id}`,
+				source_url: parent.source_url,
+				title,
+				summary,
+				county: name,
+				jurisdiction: `${name} County`,
+				category: "medical" as const,
+				stage: "filed" as const,
+			},
+		];
+	});
+}
 
 export function agendaSignals({
 	parent,
@@ -28,16 +57,12 @@ export function agendaSignals({
 	parent: RadarSignal;
 	text: string;
 }): RadarSignal[] {
+	if (parent.category === "medical") return conCases(parent, text);
 	const lines = text.split(/\r?\n/);
 	return lines.flatMap((line, index) => {
 		const entry = numbered.exec(line);
 		const headline = entry?.[2];
-		if (
-			!entry ||
-			!headline ||
-			!development.some((words) => words.test(headline))
-		)
-			return [];
+		if (!entry || !headline) return [];
 		const details = lines.slice(index + 1, index + 3);
 		const next = details.findIndex((detail) => numbered.test(detail));
 		const summary = details
@@ -46,7 +71,10 @@ export function agendaSignals({
 			.filter((detail) => detail && !codeClause.test(detail))
 			.join(" ");
 		const title = line.trim();
-		if (structuralNoise({ title, summary }) || codeClause.test(headline))
+		if (
+			!hasDevelopmentEvidence({ title, summary }) ||
+			codeClause.test(headline)
+		)
 			return [];
 		const match = location.exec(`${title} ${summary}`);
 		const locationText = match?.[1] ?? match?.[0];
@@ -94,8 +122,9 @@ export async function pdfToText(
 	}
 }
 
-const maxFiles = 150;
-const maxBytes = 40_000_000;
+export function agendaBudget() {
+	return { files: 150, bytes: 40_000_000 };
+}
 
 export function createAgendaReader(
 	options:
@@ -107,21 +136,33 @@ export function createAgendaReader(
 				) => Promise<Uint8Array | null>;
 				pdfToText: (bytes: Uint8Array) => Promise<string>;
 		  },
+	run = agendaBudget(),
+	sourcesLeft = 1,
 ) {
 	const download = "http" in options ? options.http.pdf : options.download;
 	const extract = "http" in options ? pdfToText : options.pdfToText;
-	let files = 0;
-	let bytes = 0;
+	let files = Math.floor(run.files / sourcesLeft);
+	let bytes = Math.floor(run.bytes / sourcesLeft);
 	let pending = Promise.resolve();
 
 	return (parent: RadarSignal): Promise<RadarSignal[]> => {
 		const result = pending.then(async () => {
-			if (files >= maxFiles || bytes >= maxBytes) return [];
-			files++;
-			const pdf = await download(parent.source_url, maxBytes - bytes);
-			if (!pdf || pdf.byteLength > maxBytes - bytes) return [];
-			bytes += pdf.byteLength;
-			return agendaSignals({ parent, text: await extract(pdf) });
+			const { agenda, ...packet } = parent;
+			for (const file of agenda
+				? [packet, { ...packet, ...agenda }]
+				: [packet]) {
+				if (files === 0 || bytes === 0) return [];
+				files--;
+				run.files--;
+				const pdf = await download(file.source_url, bytes, {
+					httpOnly: file.category === "medical",
+				});
+				if (!pdf || pdf.byteLength > bytes) continue;
+				bytes -= pdf.byteLength;
+				run.bytes -= pdf.byteLength;
+				return agendaSignals({ parent: file, text: await extract(pdf) });
+			}
+			return [];
 		});
 		pending = result.then(
 			() => undefined,

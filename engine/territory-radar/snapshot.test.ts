@@ -55,3 +55,25 @@ test("each endpoint of the snapshot window follows its own Chicago offset", () =
 		to: "2027-03-15T11:30:00Z",
 	});
 });
+
+test("ineligible signals cannot displace or corroborate a snapshot pick", () => {
+	const [project] = items;
+	const snapshot = composeSnapshot({
+		week_of: "2027-01-04",
+		states: {},
+		latest_run_finished_at,
+		items: [
+			project,
+			{ ...project, id: "zero", relevance: 0 },
+			{
+				...project,
+				id: "noise",
+				title: "Hospital football standouts",
+				relevance: 100,
+			},
+			{ ...project, id: "withdrawn", stage: "withdrawn" },
+		],
+	});
+	assert.equal(snapshot.counts.items, 1);
+	assert.equal(snapshot.top[0]?.corroborations, 0);
+});

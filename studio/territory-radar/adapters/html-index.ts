@@ -1,3 +1,5 @@
+import { DomUtils, parseDocument } from "htmlparser2";
+import { hasDevelopmentEvidence } from "../../../engine/territory-radar/noise.ts";
 import type { RadarCategory } from "../../../shared/territory-radar.ts";
 import {
 	type RadarHttp,
@@ -7,74 +9,55 @@ import {
 	SourceShapeError,
 } from "../http.ts";
 
-const entities = new Map([
-	["amp", "&"],
-	["apos", "'"],
-	["gt", ">"],
-	["lt", "<"],
-	["nbsp", " "],
-	["quot", '"'],
-	["ndash", "–"],
-	["mdash", "—"],
-	["lsquo", "‘"],
-	["rsquo", "’"],
-	["ldquo", "“"],
-	["rdquo", "”"],
-]);
-
-function decodeEntities(text: string): string {
-	return text.replace(
-		/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,
-		(entity, key: string) => {
-			if (key[0] !== "#") return entities.get(key) ?? entity;
-			const hex = /^#x/i.test(key);
-			const code = Number.parseInt(key.slice(hex ? 2 : 1), hex ? 16 : 10);
-			return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
-		},
-	);
+function* anchors(html: string, base: URL, httpOnly: boolean) {
+	const document = parseDocument(html);
+	for (const anchor of DomUtils.findAll(
+		(node) => node.name === "a",
+		document,
+	)) {
+		const { href } = anchor.attribs;
+		const url = href && URL.parse(href, base);
+		if (
+			!url ||
+			!(url.protocol === "http:" || (!httpOnly && url.protocol === "https:"))
+		)
+			continue;
+		url.hash = "";
+		const title =
+			DomUtils.textContent(anchor).replace(/\s+/g, " ").trim() ||
+			anchor.attribs.title ||
+			anchor.attribs["aria-label"] ||
+			url.pathname.split("/").at(-1) ||
+			"";
+		if (
+			/minutes|polic(?:y|ies)|bylaws|procedures|guidelines/i.test(
+				`${url.pathname} ${title}`,
+			) ||
+			url.searchParams.get("Type") === "12"
+		)
+			continue;
+		yield { url, title };
+	}
 }
 
-function anchors(html: string, base: URL) {
-	const visible = html.replace(
-		/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
-		"",
-	);
-	return Array.from(
-		visible.matchAll(
-			/<a(?=[\s>])((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a\s*>/gi,
-		),
-		([, attributes = "", content = ""]) => {
-			const href = Array.from(
-				attributes.matchAll(
-					/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))/g,
-				),
-			).find((match) => match[1]?.toLowerCase() === "href");
-			const address = href?.[2] ?? href?.[3] ?? href?.[4];
-			return {
-				href: address && decodeEntities(address),
-				url: address && URL.parse(decodeEntities(address), base),
-				title: decodeEntities(content.replace(/<[^>]*>/g, ""))
-					.replace(/\s+/g, " ")
-					.trim(),
-			};
-		},
-	);
-}
+const documentLink =
+	/\.pdf$|\/FileOpen\.aspx$|\/AgendaCenter\/ViewFile\/(?:Agenda|Packet)\/|\/DocumentCenter\/View\/|\/document\/\d+\//i;
+const meeting =
+	/\/(?:Detail_Meeting|MeetingInformation|MeetingView|MeetingSchedule)\.aspx$/i;
 
-function linkSignal(
+function indexSignal(
 	url: URL,
 	title: string,
 	category: RadarCategory | undefined,
-): RadarSignal {
+) {
+	const pdf = documentLink.test(url.pathname);
+	if (!pdf && !hasDevelopmentEvidence({ title })) return;
 	return {
 		external_id: url.href,
 		title,
 		source_url: url.href,
-		...(category
-			? { category }
-			: /\.pdf$/i.test(url.pathname)
-				? { pdf: true }
-				: {}),
+		...(category ? { category } : {}),
+		...(pdf ? { pdf: true as const } : {}),
 	};
 }
 
@@ -83,32 +66,48 @@ export function readIndex({
 	pattern,
 	http,
 	httpOnly = false,
+	otherIndex,
 	category,
 }: {
 	address: string;
 	pattern: string | RegExp;
 	http: RadarHttp;
 	httpOnly?: boolean;
+	otherIndex?: RegExp;
 	category?: RadarCategory;
 }) {
 	return readSource(async () => {
 		const links =
 			typeof pattern === "string" ? new RegExp(pattern, "i") : pattern;
-		const response = await http.text(address, { httpOnly });
-		if (response.kind !== "ok") throw new SourceShapeError();
 		const signals = new Map<string, RadarSignal>();
-		for (const { href, url, title } of anchors(response.body, response.url)) {
-			if (!href || !url || !title || !links.test(href)) continue;
+		const pages = new Set([address]);
+		function collect(url: URL, title: string, base: URL, initial: boolean) {
+			const matches = links.test(url.href);
+			const detail = initial && matches && meeting.test(url.pathname);
 			if (
-				httpOnly
-					? url.protocol !== "http:"
-					: !["http:", "https:"].includes(url.protocol)
-			)
-				continue;
-			// A table can link one page twice, as an ID cell and as a title cell.
-			const seen = signals.get(url.href);
-			if (!seen) signals.set(url.href, linkSignal(url, title, category));
-			else if (title.length > seen.title.length) seen.title = title;
+				url.origin === base.origin &&
+				(detail || otherIndex?.test(url.pathname))
+			) {
+				pages.add(url.href);
+				return;
+			}
+			const linkedDocument =
+				!initial && !otherIndex && documentLink.test(url.pathname);
+			if (!matches && !linkedDocument) return;
+			const signal = indexSignal(url, title, category);
+			if (signal && title.length > (signals.get(url.href)?.title.length ?? 0))
+				signals.set(url.href, signal);
+		}
+		for (const page of pages) {
+			const response = await http.text(page, { httpOnly });
+			if (response.kind !== "ok") throw new SourceShapeError();
+			for (const { url, title } of anchors(
+				response.body,
+				response.url,
+				httpOnly,
+			)) {
+				collect(url, title, response.url, page === address);
+			}
 		}
 		return { status: "ok", error_kind: null, signals: [...signals.values()] };
 	});

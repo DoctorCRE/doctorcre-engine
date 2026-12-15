@@ -6,6 +6,7 @@ import {
 	type RadarItem,
 } from "../../shared/territory-radar.ts";
 import type { DB } from "../next-database.d.ts";
+import { activeRadar } from "./noise.ts";
 
 const stopwords = new Set(
 	"what whats is are the a an any new coming to in on at of for near around about there anything developments development projects project going up county city me show tell happening planned plans".split(
@@ -58,7 +59,7 @@ export async function searchTerritoryRadar(
 			i.summary, i.location_text, i.published_at, i.detected_at, s.state as my_state
 		from next.territory_radar_item i
 		left join next.territory_radar_partner_state s on s.item_id = i.id and s.user_id = ${partnerId}
-		where s.state is distinct from 'dismissed'
+		where ${activeRadar} and s.state is distinct from 'dismissed'
 			and i.detected_at >= now() - make_interval(days => ${since_days})
 			${corridor ? sql`and i.corridor = ${corridor}` : sql``}
 			${category ? sql`and i.category = ${category}` : sql``}

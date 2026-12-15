@@ -14,6 +14,7 @@ import { nextTransaction } from "../next-connection.ts";
 import { runNextSave, stampNextSave } from "../next-save.ts";
 import { SaveRefusal, type WriterEnv } from "../save.ts";
 import { RadarIngestRefusal, saveRadarBatch } from "./ingest.ts";
+import { activeRadar } from "./noise.ts";
 import { editionInput, saveEdition } from "./snapshot.ts";
 
 export const territoryRadarJobs = new Hono<WriterEnv>();
@@ -62,8 +63,8 @@ territoryRadarJobs.get("/territory-radar/recent", async (c) => {
 	if (!connection) return c.json({ error: "database_unavailable" }, 503);
 	const { rows: items } = await nextTransaction(connection, "job", (tx) =>
 		sql<RadarRecent["items"][number]>`
-			select fingerprint, story_key, corridor, title, stage from territory_radar_item
-			where detected_at between now() - interval '45 days' and now()
+			select fingerprint, story_key, corridor, title, stage from territory_radar_item i
+			where ${activeRadar} and detected_at between now() - interval '45 days' and now()
 			order by detected_at desc, id desc limit 5000`.execute(tx),
 	);
 	return c.json({

@@ -27,10 +27,12 @@ type CivicEvent = z.infer<typeof eventsSchema>[number];
 export function civicClerkSignals({
 	tenant,
 	category_ids,
+	base = `https://${tenant}.api.civicclerk.com`,
 	events,
 }: {
 	tenant: string;
 	category_ids: number[];
+	base?: string;
 	events: CivicEvent[];
 }) {
 	const categories = new Set(category_ids);
@@ -38,11 +40,19 @@ export function civicClerkSignals({
 		if (event.categoryId == null || !categories.has(event.categoryId))
 			return [];
 		const files = event.publishedFiles ?? [];
-		const eligible = files.filter((file) => file.streamUrl);
-		const selected =
-			eligible.find((file) => file.type === "Agenda Packet") ??
-			eligible.find((file) => file.type === "Agenda");
-		if (!selected?.streamUrl) return [];
+		const packet = files.find((file) => file.type === "Agenda Packet");
+		const agenda = files.find((file) => file.type === "Agenda");
+		const selected = packet ?? agenda;
+		if (!selected) return [];
+		const stream = (file: z.infer<typeof fileSchema>) => ({
+			external_id: `${event.id}:${file.fileId}`,
+			source_url:
+				file.streamUrl ??
+				new URL(
+					`/v1/Meetings/GetMeetingFileStream(fileId=${file.fileId},plainText=false)`,
+					base,
+				).href,
+		});
 		const start = event.startDateTime;
 		const published = utcTimestamp(
 			/(?:Z|[+-]\d\d:\d\d)$/.test(start) ? start : `${start}Z`,
@@ -50,10 +60,10 @@ export function civicClerkSignals({
 		if (!published) return [];
 		return [
 			{
-				external_id: `${event.id}:${selected.fileId}`,
+				...stream(selected),
+				...(packet && agenda ? { agenda: stream(agenda) } : {}),
 				title: `${event.eventName} agenda, ${start.slice(0, 10)}`,
 				published_at: published,
-				source_url: selected.streamUrl,
 				pdf: true as const,
 				tenant,
 			},
@@ -95,7 +105,11 @@ export function readCivicClerkSource(
 		return {
 			status: "ok",
 			error_kind: null,
-			signals: civicClerkSignals({ ...source.params, events }),
+			signals: civicClerkSignals({
+				...source.params,
+				base: source.url,
+				events,
+			}),
 		};
 	});
 }

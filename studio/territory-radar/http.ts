@@ -30,6 +30,7 @@ export type RadarSignal = {
 	category?: RadarCategory;
 	stage?: RadarStage;
 	pdf?: true;
+	agenda?: Pick<RadarSignal, "external_id" | "source_url">;
 	tenant?: string;
 };
 
@@ -112,7 +113,7 @@ function isChallenge(text: string): boolean {
 		)
 	)
 		return false;
-	return /<title\b[^>]*>\s*(?:just a moment|attention required|access denied|verify (?:that )?you are human|captcha|sign in|log in)\b|id\s*=\s*["']challenge-form["']|\/cdn-cgi\/challenge-platform\//i.test(
+	return /<title\b[^>]*>\s*(?:just a moment|attention required|access denied|verify (?:that )?you are human|captcha|sign in|log in)\b|id\s*=\s*["']challenge-form["']|\/cdn-cgi\/challenge-platform\/(?!(?:[^"'\s<>]*\/)?precursor\/main\.js\b)/i.test(
 		text,
 	);
 }
