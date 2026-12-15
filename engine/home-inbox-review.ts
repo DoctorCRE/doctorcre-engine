@@ -216,6 +216,7 @@ function draftRows(
 	mailGroups: RawBuilder<unknown> | undefined,
 	draftId: string | undefined,
 	at: string | undefined,
+	dashboard: boolean,
 	releasedIds?: string[],
 	requireMailbox = false,
 ) {
@@ -263,6 +264,22 @@ function draftRows(
 					r.status in ('pending', 'approved', 'failed')
 					or (r.status = 'sent' and (not delivery.sent_confirmed or r.sent_at >= now() - interval '7 days'))
 				)
+				${
+					dashboard && at && !draftId
+						? sql`and (r.status <> 'pending' or not exists (
+					select from email newer
+					join activity source on source.id = newer.activity_id
+					join reply_draft dismissed on dismissed.email_activity_id = newer.activity_id
+						and dismissed.owner_user_id = r.owner_user_id
+					where newer.conversation_id = e.conversation_id
+						and (source.happened_at, source.id) > (a.happened_at, a.id)
+						and dismissed.status = 'dismissed' and dismissed.changed_by_job is null
+						-- A draft created after the dismissal is fresh work, even on earlier mail.
+						and dismissed.decided_at >= r.created_at
+						and ${sourceInMailbox(sql.ref("newer.activity_id"), userId, { requireMailbox })}
+				))`
+						: sql``
+				}
 		),
 		-- A replaced or dropped draft keeps its rank so an older draft in the same conversation stays hidden.
 		shown as (select * from drafts where position = 1 and not replaced and not dropped)
@@ -669,6 +686,7 @@ function homeReviewGroups(
 			mailGroups,
 			draftId,
 			at,
+			dashboard,
 			released
 				?.filter((item) => item.source_kind === "reply_draft")
 				.map((item) => item.source_id),
@@ -834,6 +852,44 @@ function markedReviews<Row extends ReviewRow>(
 		left join home_mark m on m.user_id = ${userId}::uuid
 			and m.item_kind = ${kind} and m.item_id = coalesce(history.item_id, card.id)
 	) marked`;
+}
+
+export function homeFilingIsMarked(
+	userId: string,
+	proposalId: Expression<string>,
+	activityId: string,
+	at: string,
+) {
+	const groups = homeReviewGroups(userId, {
+		dashboard: true,
+		emailActivityIds: [activityId],
+		at,
+		requireMailbox: true,
+	});
+	const member = sql`${proposalId}::uuid = any(pending_member_ids)`;
+	const drafts = markedReviews(
+		sql<Draft>`select * from draft_cards where status = 'pending' and ${member} limit 1`,
+		userId,
+		"reply_draft",
+	);
+	const suggestions = markedReviews(
+		sql<Suggestion>`select * from suggestion_cards where ${member} limit 1`,
+		userId,
+		"proposal",
+	);
+	return sql<boolean>`exists (
+		${groups}
+		select from home_mark m
+		where m.user_id = ${userId}::uuid
+			and (m.disposition = 'dropped' or m.snoozed_until > now() or m.waiting_on_party_id is not null)
+			and (m.item_kind, m.item_id) in (
+				select 'proposal', ${proposalId}::uuid
+				union all
+				select 'proposal', mark_item_id from (${suggestions}) suggestion
+				union all
+				select 'reply_draft', mark_item_id from (${drafts}) draft
+			)
+	)`;
 }
 
 export async function lockHomeReview(

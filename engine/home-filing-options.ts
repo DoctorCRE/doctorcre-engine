@@ -17,6 +17,7 @@ import { attentionReleaseAllows } from "./attention-sweeps.ts";
 import { readFilingDeals } from "./deals/next-read.ts";
 import {
 	authorizedProposalRoutes,
+	homeFilingIsMarked,
 	mailFilingKinds,
 	readProposal,
 	visibleProposalDetail,
@@ -100,6 +101,7 @@ function parseQuery(params: URLSearchParams): FilingQuery | Refusal {
 }
 
 function filingQuestion(tx: Tx, user: string, query: FilingQuery) {
+	const now = new Date().toISOString();
 	return tx
 		.selectFrom("proposal as p")
 		.leftJoin("activity as a", "a.id", "p.activity_id")
@@ -119,12 +121,17 @@ function filingQuestion(tx: Tx, user: string, query: FilingQuery) {
 				user,
 				"proposal",
 				sql.ref("p.id"),
-				new Date().toISOString(),
+				now,
 			)}`,
 		)
-		.where(sql<boolean>`not exists (select from home_mark m
-			where m.user_id = ${user} and m.proposal_id = p.id
-				and (m.disposition = 'dropped' or m.snoozed_until > now() or m.waiting_on_party_id is not null))`)
+		.where(
+			sql<boolean>`not ${homeFilingIsMarked(
+				user,
+				sql.ref("p.id"),
+				query.activity_id,
+				now,
+			)}`,
+		)
 		.select([
 			"p.deal_id",
 			"route.routing_revision",
