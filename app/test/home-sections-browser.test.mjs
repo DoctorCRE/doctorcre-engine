@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
-import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, snapshot, dashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
+import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, snapshot, dashboard, mailSource, mailThread, mailCard, mailSuggestions, dealChoice, vendorChoice, draftCard, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
 describe('test/home-sections-browser.test.mjs', () => {
 useHomeSectionsArtifact();
@@ -226,12 +226,14 @@ for (const event of ['sign-out', 'partner change', 'drop']) test(`Home clears re
   assert.equal(await draftTextIsStored(page, localEdit), true);
 
   if (event === 'drop') {
-    await review.getByRole('button', { name: 'Drop', exact: true }).click();
-    const reason = page.getByRole('dialog', { name: 'Drop with a reason' });
-    await reason.getByRole('textbox', { name: 'Reason for dropping' }).fill('Handled elsewhere');
-    await reason.getByRole('button', { name: 'Drop', exact: true }).click();
+    const drop = page.getByRole('button', { name: 'Drop card', exact: true });
+    assert.equal(await drop.isDisabled(), true);
+    await review.getByRole('button', { name: 'Discard', exact: true }).click();
+    await page.getByRole('button', { name: 'Other…', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Reason for dropping' }).fill('Handled elsewhere');
+    await drop.click();
     await title.waitFor({ state: 'detached' });
-    assert.equal(state.draft.status, 'dismissed');
+    assert.equal(state.cardDrops[0]?.draft?.id, id(20));
   } else if (event === 'sign-out') {
     await page.locator('#selfAvatar').click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -250,7 +252,7 @@ test('Home skips edits from a retired session when the same partner signs back i
   const { page, open, state } = await dashboard(t, 1440, 'light');
   const draft = draftCard();
   const edit = 'Sample edit from the retired session.';
-  const filingCard = { ...mailCard, suggestions: [{ id: id(41) }], filing_choices: [dealChoice] };
+  const filingCard = { ...mailCard, suggestions: [mailSuggestions[0]], filing_choices: [dealChoice] };
   const filingReason = 'Sample reason for filing.';
   const dropReason = 'Sample reason for dropping.';
   state.items = [draft, filingCard];
@@ -275,7 +277,7 @@ test('Home skips edits from a retired session when the same partner signs back i
   await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
   await filing.getByRole('combobox', { name: 'Selected deal', exact: true }).selectOption({ label: 'Sample clinic' });
   await filing.getByRole('textbox', { name: 'Reason for filing', exact: true }).fill(filingReason);
-  await movePane(page, filingCard.title).getByRole('button', { name: 'Drop', exact: true }).click();
+  await page.getByRole('button', { name: 'Other…', exact: true }).click();
   await page.getByRole('textbox', { name: 'Reason for dropping', exact: true }).fill(dropReason);
   for (const text of [edit, filingReason, dropReason]) assert.equal(await draftTextIsStored(page, text), true);
   await open('/public-shell/session-ended.html');
@@ -479,13 +481,17 @@ test('Home clears a filing reason after an accepted receipt even when inbox read
   const text = 'The sample clinic sent this floor plan.';
   let acceptFiling = false;
   let storedWhenReadbackStarted;
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', async route => {
+    if (!state.filingWrites.length) return route.fallback();
+    storedWhenReadbackStarted = await localDraftIsStored(page, text);
+    return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+  });
   await page.route('**/mcp', async route => {
     const { name } = route.request().postDataJSON().params;
     if (name === 'decide-engine-home-proposal' && !acceptFiling) return route.fulfill({
       status: 503, json: { error: 'unavailable' },
     });
     if (name === 'read-home-inbox-v5' && state.filingWrites.length) {
-      storedWhenReadbackStarted ??= await localDraftIsStored(page, text);
       return route.fulfill({ status: 503, json: { error: 'unavailable' } });
     }
     return route.fallback();
@@ -496,17 +502,14 @@ test('Home clears a filing reason after an accepted receipt even when inbox read
   await destination.selectOption({ label: 'Sample clinic' });
   await reason.fill(text);
   await filing.getByRole('button', { name: 'File email', exact: true }).click();
-  const retry = review.getByRole('button', { name: 'Retry same review request' });
+  const retry = review.getByRole('button', { name: 'Check outcome' });
   await retry.waitFor();
   assert.equal(await localDraftIsStored(page, text), true, 'A failed filing write keeps the reason');
 
   acceptFiling = true;
-  await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/mcp') &&
-      response.request().postDataJSON().params.name === 'read-home-inbox-v5' && response.status() === 503),
-    retry.click(),
-  ]);
-  await retry.waitFor();
+  await retry.click();
+  await page.getByText('Saved. Refresh unavailable.', { exact: true }).waitFor();
+  assert.equal(await retry.count(), 0);
   assert.equal(state.filingWrites[0].reason, text);
   assert.equal(await localDraftIsStored(page, text), false, 'An accepted filing clears the draft despite the 503');
   assert.equal(storedWhenReadbackStarted, false, 'The draft is already clear when readback starts');
@@ -559,35 +562,30 @@ test('Home keeps a filing reason when the write returns already decided', async 
   assert.equal(await localDraftIsStored(page, text), true, 'An already-decided response keeps the reason');
 });
 
-test('Home isolates Drop drafts for same-label suggestions and focuses the reason on open', async t => {
+test('Home isolates inline drop reasons for cards with the same title and focuses the field', async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
-  const item = { ...mailCard, suggestions: [{ id: id(41) }, { id: id(42) }] };
-  state.items = [item];
-  state.filingChoices = [dealChoice];
-  state.proposals = { [id(42)]: { kind: 'possible_new_deal', filing_choices: [dealChoice] } };
+  const first = { ...mailCard, suggestions: [mailSuggestions[0]] };
+  const second = { ...mailCard, item_id: `suggestion:${id(42)}`, source_id: id(42),
+    card_id: 'conversation:3', suggestions: [mailSuggestions[1]] };
+  state.items = [first, second];
   await open('/?mode=live');
 
-  const card = moveButton(page, item.title);
-  const review = page.getByRole('region', { name: `Details for ${item.title}` });
-  const drops = review.getByRole('region', { name: 'File this email', exact: true }).getByRole('button', { name: 'Drop', exact: true });
-  const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
-  const reason = dialog.getByRole('textbox', { name: 'Reason for dropping' });
-  const text = 'The first suggestion belongs to another email.';
-
-  await card.click();
-  await drops.first().waitFor();
-  assert.equal(await drops.count(), 2);
-  await drops.first().click();
-  // Type before waiting for the field so a disabled textarea cannot steal the first keystroke.
+  const openCard = item => page.locator(`[data-inbox-row="${item.item_id}"] .home-move-row`).click();
+  const other = page.getByRole('button', { name: 'Other…', exact: true });
+  const reason = page.getByRole('textbox', { name: 'Reason for dropping' });
+  const text = 'The first card belongs to another email.';
+  await openCard(first);
+  await other.click();
   await page.keyboard.insertText(text);
   assert.equal(await reason.inputValue(), text);
   await page.reload();
-  await card.click();
-  await drops.last().click();
+  await openCard(second);
+  await other.click();
   assert.equal(await reason.inputValue(), '');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await drops.first().click();
+  await leaveMove(page);
+  await openCard(first);
   assert.equal(await reason.inputValue(), text);
+  assert.equal(await page.getByRole('dialog', { name: 'Drop with a reason' }).count(), 0);
 });
 
 test('Home keeps a drop reason through Back and reload and clears it on Cancel or Drop', async t => {
@@ -596,29 +594,26 @@ test('Home keeps a drop reason through Back and reload and clears it on Cancel o
   state.items = [draft];
   await open('/?mode=live');
   const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('button', { name: draft.title });
-  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
-  const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
-  const reason = dialog.getByRole('textbox', { name: 'Reason for dropping' });
+  const other = page.getByRole('button', { name: 'Other…', exact: true });
+  const reason = page.getByRole('textbox', { name: 'Reason for dropping' });
   const text = 'Already handled in the synthetic fixture.';
 
   await title.click();
-  await review.getByRole('button', { name: 'Drop', exact: true }).click();
+  await other.click();
   await reason.fill(text);
   await page.goto(new URL('/deals?mode=live', page.url()).href);
   await page.goBack();
   await title.click();
-  await review.getByRole('button', { name: 'Drop', exact: true }).click();
-  await page.waitForFunction(value => document.querySelector('[aria-label="Drop with a reason"] textarea')?.value === value, text);
+  assert.equal(await reason.inputValue(), text);
   await page.reload();
   await title.click();
-  await review.getByRole('button', { name: 'Drop', exact: true }).click();
-  await page.waitForFunction(value => document.querySelector('[aria-label="Drop with a reason"] textarea')?.value === value, text);
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await review.getByRole('button', { name: 'Drop', exact: true }).click();
+  assert.equal(await reason.inputValue(), text);
+  await reason.press('Escape');
+  await other.click();
   assert.equal(await reason.inputValue(), '');
   assert.equal(await draftTextIsStored(page, text), false);
   await reason.fill(text);
-  await dialog.getByRole('button', { name: 'Drop', exact: true }).click();
+  await page.getByRole('button', { name: 'Drop card', exact: true }).click();
   await title.waitFor({ state: 'detached' });
   assert.equal(await draftTextIsStored(page, text), false);
 });
@@ -663,7 +658,8 @@ test('Home reply draft still lets the partner edit and save when storage throws'
 for (const width of [390, 1440]) test(`Home links open exact mailbox reviews without loading the inbox at ${width}px`, async t => {
   const { page, open, state } = await dashboard(t, width, 'light');
   const draft = { ...draftCard(), suggestions: [{ id: id(43) }] };
-  const suggestion = { ...mailCard, source_id: id(41), item_id: `suggestion:${id(41)}` };
+  const suggestion = { ...mailCard, source_id: id(41), item_id: `suggestion:${id(41)}`,
+    suggestions: [{ id: id(41) }, { id: id(42) }] };
   const writes = [];
   const listReads = [];
   let cardRouteAvailable = true;
@@ -1372,11 +1368,7 @@ async function homeDropFixture(t, width, { items, invalidDrop = false, theme, pa
   const rows = items.map(card => page.locator(`[data-inbox-row="${card.item_id}"]`));
   for (const row of rows) await row.waitFor();
   const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
-  const confirm = async (reason) => {
-    await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill(reason);
-    await dialog.getByRole('button', { name: 'Drop', exact: true }).click();
-  };
-  return { page, state, rows, writes, dialog, confirm, confirmation: page.locator('.toast[role="status"]'), alert: page.locator('.inbox-notice[role="alert"]') };
+  return { page, state, rows, writes, dialog, confirmation: page.locator('.toast[role="status"]'), alert: page.locator('.inbox-notice[role="alert"]') };
 }
 
 const dropCard = (number, fields) => ({
@@ -1418,24 +1410,42 @@ for (const [label, card, expectedPath, expectedBody, path = '/'] of [
     '/inbox',
   ],
 ]) for (const width of [390, 1440]) test(`${path === '/' ? 'Home' : 'Inbox'} drops a ${label} card through its engine route with a trimmed reason at ${width}px`, async t => {
-  const { page, rows: [row], writes, dialog, confirm, confirmation } = await homeDropFixture(t, width, { items: [card], path });
-  // Home keeps Snooze and Drop in the opened move's footer; the Inbox page keeps them on the row.
+  const { page, rows: [row], writes, dialog, confirmation } = await homeDropFixture(t, width, { items: [card], path });
   if (path !== '/') await row.hover();
   const pane = path === '/' ? await openRow(page, row) : row;
-  const buttons = await (path === '/' ? pane.locator('footer') : row).getByRole('button').allTextContents();
-  assert.equal(buttons[buttons.indexOf('Snooze') + 1], 'Drop', buttons.join(', '));
-  const drop = pane.getByRole('button', { name: 'Drop', exact: true });
-  await drop.click();
-  const submit = dialog.getByRole('button', { name: 'Drop', exact: true });
-  assert.equal(await submit.isDisabled(), true);
-  await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill('   ');
-  assert.equal(await submit.isDisabled(), true);
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
-  assert.equal(writes.length, 0);
-  assert.equal(await drop.evaluate(node => node === document.activeElement), true);
-  await drop.click();
-  await confirm('  Already handled.  ');
+  if (path === '/') {
+    const footer = pane.locator('footer');
+    const drop = footer.getByRole('button', { name: 'Drop card', exact: true });
+    const other = footer.getByRole('button', { name: 'Other…', exact: true });
+    const reason = footer.getByRole('textbox', { name: 'Reason for dropping' });
+    assert.equal(await drop.count(), 1);
+    await other.click();
+    await reason.press('Escape');
+    assert.equal(await other.evaluate(node => node === document.activeElement), true);
+    assert.equal(writes.length, 0);
+    await other.click();
+    await reason.fill('  Already handled.  ');
+    assert.equal(await dialog.count(), 0);
+    await drop.click();
+  } else {
+    const buttons = await row.getByRole('button').allTextContents();
+    assert.equal(buttons[buttons.indexOf('Snooze') + 1], 'Drop', buttons.join(', '));
+    const drop = pane.getByRole('button', { name: 'Drop', exact: true });
+    await drop.click();
+    const submit = dialog.getByRole('button', { name: 'Drop', exact: true });
+    const reason = dialog.getByRole('textbox', { name: 'Reason for dropping' });
+    assert.equal(await submit.isDisabled(), true);
+    await reason.fill('   ');
+    assert.equal(await submit.isDisabled(), true);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(writes.length, 0);
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Drop');
+    assert.equal(await drop.evaluate(node => node === document.activeElement), true);
+    await drop.click();
+    await reason.fill('  Already handled.  ');
+    await submit.click();
+  }
   await row.waitFor({ state: 'detached' });
   assert.equal(writes.length, 1);
   assert.equal(writes[0].path, expectedPath);
@@ -1457,7 +1467,7 @@ for (const width of [390, 1440]) test(`Home hides Drop on Tour feedback, Fact re
   for (const row of rows) {
     const pane = await openRow(page, row);
     await pane.getByRole('button', { name: 'Snooze', exact: true }).waitFor();
-    assert.equal(await pane.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
+    assert.equal(await pane.getByRole('button', { name: 'Drop card', exact: true }).count(), 0);
     await leaveMove(page);
   }
 });
@@ -1542,9 +1552,8 @@ test('Home keeps the bottom Undo unusable while a later save is unresolved', asy
 
 for (const width of [390, 1440]) test(`Home alerts and keeps a card when the engine refuses Drop with 400 invalid_field_value at ${width}px`, async t => {
   const card = dropCard(77, { item_id: `notification:${id(77)}`, source_type: 'notification', kind_label: 'Update', title: 'Reminder the server refuses to drop' });
-  const { page, rows: [row], writes, confirm, alert } = await homeDropFixture(t, width, { items: [card], invalidDrop: true });
-  await (await openRow(page, row)).getByRole('button', { name: 'Drop', exact: true }).click();
-  await confirm('Already handled.');
+  const { page, rows: [row], writes, alert } = await homeDropFixture(t, width, { items: [card], invalidDrop: true });
+  await (await openRow(page, row)).getByRole('button', { name: 'Already handled', exact: true }).click();
   await alert.getByText("This card can't be dropped. Nothing was saved.", { exact: true }).waitFor();
   await page.clock.fastForward(5000);
   assert.equal(writes.length, 1);

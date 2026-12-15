@@ -109,19 +109,3 @@ export function parseDropReasons(value: unknown, category: DropCategory): readon
   }
   return reasons;
 }
-
-/** Fetches drop reasons for one category; any read failure returns an empty list quietly. */
-export async function readDropReasons(category: DropCategory): Promise<readonly string[]> {
-  try {
-    const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
-    const response: Response = await sessionFetch(
-      `/api/engine/home/drop-reasons?category=${encodeURIComponent(category)}`,
-      { signal: AbortSignal.timeout(10_000) },
-    );
-    if (!response.ok) return EMPTY_DROP_REASONS;
-    const payload: unknown = await response.json().catch(() => null);
-    return parseDropReasons(payload, category);
-  } catch {
-    return EMPTY_DROP_REASONS;
-  }
-}

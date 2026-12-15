@@ -360,7 +360,7 @@ for (const sourceUrl of ['/deals?deal=synthetic', 'https://invalid.example.test/
   }
 });
 
-import { dashboard, id as uid, mailCard, draftCard, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
+import { dashboard, id as uid, mailCard, draftCard, refreshOnReturn, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
 nodeTest.describe('Thread filing', () => {
   useHomeSectionsArtifact();
@@ -407,10 +407,12 @@ nodeTest.describe('Thread filing', () => {
       subject, proposal_id: uid(51+index), activity_id: uid(61+index), kind: 'file_to_deal',
       activity_kind: 'email', routing_revision: '0', display_group: 'deal-' + index, deal_id: uid(71+index),
     }));
-    state.items = members.map(row => ({
-      ...mailCard, title: row.subject, item_id: `suggestion:${row.proposal_id}`, card_id: `email:${row.activity_id}`,
-      filing_members: [row], suggestions: [{...row, id: row.proposal_id}],
-    }));
+    const card = {
+      ...mailCard, card_id: `email:${uid(40)}`, item_id: `suggestion:${members[0].proposal_id}`,
+      source_id: members[0].proposal_id, title: members[0].subject, filing_members: members,
+      suggestions: members.map(row => ({ ...row, id: row.proposal_id })),
+    };
+    state.items = [card];
     state.proposals = Object.fromEntries(members.map(row => [row.proposal_id, {kind: 'file_to_deal', target_name: row.subject}]));
     await open('/?mode=live');
     const rows = page.locator('.home-move-row');
@@ -421,5 +423,70 @@ nodeTest.describe('Thread filing', () => {
       await page.getByRole('region', {name:subject,exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:'Accept', exact:true}).count(),1);
     }
+    await page.getByRole('button', { name: 'Drop card', exact: true }).click();
+    await rows.filter({ hasText: 'South plan' }).waitFor({ state: 'detached' });
+    assert.deepEqual(state.cardDrops.map(({ card_id, item_id, proposals }) => ({ card_id, item_id, proposals })), [{
+      card_id: card.card_id, item_id: card.item_id,
+      proposals: members.map(row => ({ id: row.proposal_id, activity_id: row.activity_id, routing_revision: '0' })),
+    }]);
+  });
+
+  test('a confirmed filing skip stays saved when the dashboard is unavailable', async t => {
+    const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
+    state.items = [{
+      ...draftCard(), suggestions: [{ id: uid(41), kind: 'file_to_deal', activity_id: uid(42), routing_revision: '0' }],
+    }];
+    state.filingWrites = [];
+    await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+      state.filingWrites.length ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.fallback());
+    await page.route('**/mcp', route =>
+      state.filingWrites.length && route.request().postDataJSON().params.name === 'read-home-inbox-v5'
+        ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.fallback());
+    await open('/?mode=live');
+    await page.getByRole('combobox', { name: 'Decision' }).selectOption(uid(41));
+    await page.getByRole('button', { name: 'Not a deal / Don’t file', exact: true }).press('Enter');
+    await page.getByText('Saved. Refresh unavailable.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
+    assert.equal(await page.getByRole('combobox', { name: 'Decision' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Check outcome', exact: true }).count(), 0);
+    assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[uid(41), 'dismiss']]);
+  });
+
+  test('Home reads the next bundle again after dropping a card and keeps edits on tab return', async t => {
+    const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
+    const first = { ...mailCard, suggestions: [mailCard.suggestions[0]] };
+    const original = { ...mailCard.suggestions[1] };
+    const added = { ...original, id: uid(46), what: 'Check the opening date' };
+    const draft = { ...draftCard(), suggestions: [original] };
+    state.items = [first, draft];
+    state.proposals = { [added.id]: { kind: 'next_step', what: added.what } };
+    state.filingWrites = [];
+    await page.route('**/api/engine/home/cards/drop', route => {
+      draft.suggestions = [original, added];
+      return route.fallback();
+    });
+    await open('/?mode=live');
+    await page.getByRole('button', { name: first.title }).click();
+    await page.getByRole('button', { name: 'Drop card', exact: true }).click();
+    const picker = page.getByRole('combobox', { name: 'Decision' });
+    await picker.getByRole('option', { name: added.what }).waitFor({ state: 'attached' });
+    await page.getByText('1 draft + 2 suggestions', { exact: true }).waitFor();
+    assert.match(await page.title(), /^\(3\)/);
+    await picker.selectOption(added.id);
+    const section = page.getByRole('region', { name: `Details for ${draft.title}` });
+    await section.getByRole('region', { name: 'Next step', exact: true }).getByText(added.what, { exact: true }).waitFor();
+    await section.getByRole('button', { name: 'Skip suggestion', exact: true }).press('Enter');
+    await page.getByText('1 draft + 1 suggestion', { exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches('.home-embedded-review'));
+
+    await picker.selectOption(draft.reply_draft_id);
+    await section.getByRole('button', { name: 'Edit', exact: true }).click();
+    await section.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep this unsaved reply.');
+    state.items = [{ ...draft, suggestions: [] }];
+    await refreshOnReturn(page);
+    await picker.waitFor({ state: 'detached' });
+    await page.getByText('1 draft', { exact: true }).waitFor();
+    assert.equal(await section.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), 'Keep this unsaved reply.');
+    assert.match(await page.title(), /^\(1\)/);
   });
 });

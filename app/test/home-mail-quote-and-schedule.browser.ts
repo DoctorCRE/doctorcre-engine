@@ -850,6 +850,8 @@ for (const viewport of [
 
     // Verify Engine #1764 payload: managed contract, scheduled_for, frozen ordered document_ids!
     await dialog.getByText(/Scheduled for Mon, Jul 6.*8:00 AM/).waitFor();
+    const waitingRow = page.locator(".home-move-row").filter({ hasText: "Reply scheduled to Sam" });
+    assert.equal(await waitingRow.getAttribute("aria-pressed"), "true");
     assert.equal(submissions.length, 1);
     assert.equal(submissions[0]?.delivery_contract, "managed");
     assert.equal(submissions[0]?.scheduled_for, "2099-07-06T13:00:00.000Z");

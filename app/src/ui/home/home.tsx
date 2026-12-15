@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
@@ -1072,15 +1072,16 @@ function Inbox({
       snapshot && dashboardWeek(meetingDay),
     ).filter((move) => filter !== "leads" && moveMatches(move, filter));
     const members = new Set(cardObjectives(saved).map(({ id }) => id));
-    const kept = retire
-      ? undefined
-      : live.find(
+    const survivors = retire
+      ? []
+      : live.filter(
           (move) =>
             move.kind === "item" &&
             tileOf(move.item) === tileOf(saved) &&
-            (move.id === cardKey(saved) || cardObjectives(move.item).some(({ id }) => members.has(id))) &&
+            (cardKey(move.item) === cardKey(saved) || cardObjectives(move.item).some(({ id }) => members.has(id))) &&
             !isWaitingCard(move.item),
         );
+    const kept = survivors.find((move) => move.id === chosenMove?.id) ?? survivors[0];
     const next = kept || leadMove(live, meetingDay)?.move;
     setMoveId(next?.id ?? null);
     setReviewing(next?.kind === "item" ? next.item : null);
@@ -1110,14 +1111,12 @@ function Inbox({
   function advanceAfterReview(item: InboxItem, snapshot: InboxSnapshot | undefined, finished: boolean) {
     return advanceMove(item, snapshot, dashboardCards(snapshot?.items ?? [], meetingDay), finished);
   }
-  function keepCurrentReview(item: InboxItem, snapshot: InboxSnapshot, scheduledDraft: string | null = null) {
+  function keepCurrentReview(item: InboxItem, snapshot: InboxSnapshot) {
     const { tiles } = decisionQueue(
       dashboardCards(snapshot.items, meetingDay),
       "grouped" in snapshot ? snapshot.deal_decisions : undefined,
     );
-    const current = scheduledDraft
-      ? snapshot.items.find((row) => draftReference(row)?.id === scheduledDraft)
-      : tiles[tileOf(item)].find((row) => cardKey(row) === cardKey(item));
+    const current = tiles[tileOf(item)].find((row) => cardKey(row) === cardKey(item));
     if (current) setReviewing(current);
     return current ?? null;
   }
@@ -1136,6 +1135,17 @@ function Inbox({
     }
     const { draftId, proposals, sending, scheduled } = resolved;
     const remainder = removeCardDecisions(item, draftId, proposals);
+    if (scheduled && !remainder) {
+      const fresh = await refreshSavedReview();
+      const waiting = fresh?.items.find((row) => draftReference(row)?.id === draftId);
+      if (waiting) {
+        setMoveId(cardKey(waiting));
+        setReviewing(waiting);
+        return waiting;
+      }
+      const snapshot = await retireReviewMembers(item, draftId, proposals);
+      return advanceAfterReview(item, snapshot, true);
+    }
     const snapshot = await retireReviewMembers(item, draftId, proposals);
     if (!remainder && !sending) {
       advanceAfterReview(item, snapshot, true);
@@ -1143,7 +1153,6 @@ function Inbox({
       return null;
     }
     const fresh = await refreshSavedReview();
-    if (fresh && scheduled && !remainder) return keepCurrentReview(item, fresh, draftId);
     return advanceAfterReview(remainder ?? item, fresh ?? snapshot, !remainder);
   }
   const reviewFocus = useRef<{
@@ -1446,6 +1455,7 @@ function Inbox({
   async function confirmDrop(saved: InboxItem, target: Extract<Command, { action: "drop" }>["target"]) {
     await cache.cancelQueries({ queryKey });
     if (!mounted.current) return;
+    const proposals = target.kind === "suggestions" ? new Set(target.ids) : null;
     const snapshot = cache.setQueryData<InboxSnapshot>(
       queryKey,
       (current) =>
@@ -1453,17 +1463,25 @@ function Inbox({
           ...current,
           items: current.items.flatMap((item) => {
             if (target.kind === "card") return retireCardDrop(item, target) ?? [];
+            if (proposals)
+              return cardKey(item) === cardKey(saved) && item.base_version === saved.base_version
+                ? (removeCardDecisions(item, null, proposals) ?? [])
+                : item;
             return item.item_id === saved.item_id && item.base_version === saved.base_version ? [] : item;
           }),
         },
     );
     if (target.kind === "card" && target.draft) drafts.engine.write(target.draft.id, null);
     drafts.dropReason(saved.item_id)?.write("");
-    if (chosenMove?.id === cardKey(saved)) advanceAfterReview(saved, snapshot, true);
+    if (chosenItem && cardKey(chosenItem) === cardKey(saved)) {
+      const remainder = proposals ? removeCardDecisions(saved, null, proposals) : null;
+      advanceAfterReview(remainder ?? saved, snapshot, !remainder);
+      if (remainder) root.current?.querySelector<HTMLElement>(".home-embedded-review")?.focus({ preventScroll: true });
+    }
     setPending(null);
     setUndo([]);
     setFailures([]);
-    confirmSave(savedMessage(SAVED.drop, [saved]));
+    confirmSave(proposals ? "Suggestion dropped." : savedMessage(SAVED.drop, [saved]));
     await refreshSavedReview();
   }
   async function run(operation: Pending) {
@@ -1480,7 +1498,7 @@ function Inbox({
       await cancelled;
       if (!mounted.current) return;
       const target = operation.request.action === "drop" ? operation.request.target : null;
-      const retireDrop = redesigned && target && ["card", "step", "mark"].includes(target.kind);
+      const retireDrop = redesigned && target && ["card", "step", "mark", "suggestions"].includes(target.kind);
       const known = cache.getQueryData<InboxSnapshot>(queryKey);
       const readback =
         retireDrop && known
@@ -1618,7 +1636,7 @@ function Inbox({
         showNotice("This card changed. Refreshing your inbox.", true);
         const fresh = await query.refetch();
         const saved = operation.before[0];
-        if (saved && fresh.data && chosenMove?.id === cardKey(saved)) {
+        if (saved && fresh.data && chosenItem && cardKey(chosenItem) === cardKey(saved)) {
           const rows = dashboardCards(fresh.data.items, meetingDay);
           advanceMove(saved, fresh.data, rows);
           setReviewRevision((revision) => revision + 1);
@@ -1720,7 +1738,6 @@ function Inbox({
   );
   const workTiles = workbench.tiles;
   const decisionCoverage = workbench.decisions.length > 0 || !!decisionRead?.withdrawn.length;
-  const priorCoverage = useRef(false);
   const pinnedReminder = !redesigned && pinnedTile === "reminders" && !reviewing?.covered_by_meeting ? reviewing : null;
   const drawn = {
     reminders: useTileRows(workTiles.reminders, pinnedReminder, true),
@@ -1778,16 +1795,13 @@ function Inbox({
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;
-    const checkMembers = decisionCoverage || priorCoverage.current;
-    priorCoverage.current = decisionCoverage;
     setReviewing((current) => {
       if (!item || !current || cardKey(current) !== cardKey(item)) return item;
-      if (!checkMembers) return current;
-      const next = [item.item_id, draftReference(item)?.id, ...proposalIds(item)].join(":");
-      const open = [current.item_id, draftReference(current)?.id, ...proposalIds(current)].join(":");
-      return next === open ? current : item;
+      const basis = (row: InboxItem) =>
+        JSON.stringify([row.item_id, row.base_version, draftReference(row), cardObjectives(row)]);
+      return basis(item) === basis(current) ? current : item;
     });
-  }, [chosenItem, decisionCoverage, phone, redesigned, saving, sheetOpen]);
+  }, [chosenItem, phone, redesigned, saving, sheetOpen]);
   function position(open: InboxItem) {
     const at = queue.findIndex((item) => cardKey(item) === cardKey(open));
     if (at < 0) return undefined;
@@ -1856,9 +1870,9 @@ function Inbox({
     if (opener.isConnected) opener.focus();
   }, [sheetOpen]);
   const openCard = useCallback(
-    (item: InboxItem, opener: HTMLElement | null) => {
+    (item: InboxItem, opener: HTMLElement | null, moveKey = cardKey(item)) => {
       if (redesigned) {
-        setMoveId(cardKey(item));
+        setMoveId(moveKey);
         if (phone) {
           sheetOpener.current = opener;
           setSheetOpen(true);
@@ -1881,8 +1895,14 @@ function Inbox({
     const opener = root.current?.querySelector<HTMLElement>(`[data-current="true"] ${cardTitle}`);
     if (!opener && !redesigned) return;
     openedLink.current = route.key;
-    openCard(item, opener ?? root.current);
-  }, [home, openCard, openingLocked, placed.current, redesigned, route.key]);
+    const filing = visibleMoves.find(
+      (move) =>
+        move.kind === "item" &&
+        cardKey(move.item) === cardKey(item) &&
+        `suggestion:${move.filingObjective}` === item_id,
+    );
+    openCard(item, opener ?? root.current, filing?.id);
+  }, [home, item_id, openCard, openingLocked, placed.current, redesigned, route.key, visibleMoves]);
   function reviewClientFor(item: InboxItem | null) {
     return item && (hasEngineReview(item) || (item.review_reference && item.source_state === "needs_attention"))
       ? client.review
@@ -1902,8 +1922,11 @@ function Inbox({
     const draft = draftReference(item);
     const anchor = item.item_id.startsWith("suggestion:") ? item.source_id : null;
     const delivery = draft && (draft.status !== "pending" || draft.delivery) ? draft.id : null;
+    const move = chosenMove?.kind === "item" && cardKey(chosenMove.item) === cardKey(item) ? chosenMove : null;
     const choice =
-      pickedObjective?.card === cardKey(item) ? pickedObjective.id : (item_id?.split(":")[1] ?? anchor ?? delivery);
+      pickedObjective?.card === (move?.id ?? cardKey(item))
+        ? pickedObjective.id
+        : (item_id?.split(":")[1] ?? move?.filingObjective ?? anchor ?? delivery);
     const selected = choice && choice === delivery ? undefined : selectObjective(objectives, choice, anchor);
     return { objectives, selected, delivery };
   }
@@ -2265,7 +2288,7 @@ function Inbox({
             disabled: !!pending || saving.has("card") || !online,
             canSave: () => !inFlight.current.size && !pending,
             readback: reconcileReview,
-            select: (id: string) => pickObjective({ card: cardKey(reviewing), id }),
+            select: (id: string) => pickObjective({ card: chosenMove?.id ?? cardKey(reviewing), id }),
             editing: setEditingReview,
           },
         })}
@@ -2699,9 +2722,9 @@ function Inbox({
     // Reselecting the open move can leave React with no state change to commit.
     if (move.id === chosenId) focusMoveTitle();
     outreach.pick(null);
-    setMoveId(move.id);
-    if (move.kind === "item") openCard(move.item, opener);
+    if (move.kind === "item") openCard(move.item, opener, move.id);
     else {
+      setMoveId(move.id);
       setReviewing(null);
       if (phone) {
         sheetOpener.current = opener;
@@ -3321,8 +3344,8 @@ function Inbox({
           draft={drafts.dropReason(dropping.item.item_id)}
           category={dropCategoryForItem(dropping.item)}
           cancel={() => {
+            flushSync(() => setDropping(null));
             dropping.opener.focus();
-            setDropping(null);
           }}
           confirm={(reason) => {
             const item = dropping.item;

@@ -6,8 +6,22 @@ import {
   dontFileReason,
   EMPTY_DROP_REASONS,
   homeDropReasons,
-  readDropReasons,
+  parseDropReasons,
 } from "./drop-reasons.ts";
+
+async function readDropReasons(category: DropCategory): Promise<readonly string[]> {
+  try {
+    const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+    const response: Response = await sessionFetch(
+      `/api/engine/home/drop-reasons?category=${encodeURIComponent(category)}`,
+      { signal: AbortSignal.timeout(10_000) },
+    );
+    if (!response.ok) return EMPTY_DROP_REASONS;
+    return parseDropReasons(await response.json(), category);
+  } catch {
+    return EMPTY_DROP_REASONS;
+  }
+}
 
 export function DropReason({
   title,

@@ -46,6 +46,7 @@ export async function bootInbox(host: HTMLElement) {
     let stepOwners: StepOwnerRead | undefined;
     let reviewDraftStore: ReviewDraftStore | undefined;
     let docLinkRequest: DocLinkRequest | undefined;
+    let fetchEngine: Parameters<typeof createInboxClient>[3];
     const boot = resolveDealroomBoot(location);
     let actor: "joe" | "dell" | null = null;
     let readOnly = false;
@@ -56,6 +57,7 @@ export async function bootInbox(host: HTMLElement) {
         sibling("./mcp-requests.mjs"),
       ]);
       const session = privateSession();
+      fetchEngine = session.fetch;
       const verified = await session.verify();
       readOnly = verified.read_only === true;
       const slug: unknown = verified?.actor?.slug;
@@ -95,7 +97,7 @@ export async function bootInbox(host: HTMLElement) {
     const drafts = createDraftEdits(reviewDraftStore);
     mountInbox(
       host,
-      createInboxClient(rpc, drafts.clearFilingReasons, stepOwners),
+      createInboxClient(rpc, drafts.clearFilingReasons, stepOwners, fetchEngine),
       docLinkRequest,
       drafts,
       actor,

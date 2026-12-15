@@ -676,11 +676,21 @@ export function ReviewCard<Item extends ReviewItem>({
   const focusDraftSubject = useRef(false);
   const focusDraftBody = useRef(false);
   const anchor = useRef(item);
+  const dashboardItem = triage ? item : null;
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!embedded) host.current?.focus();
-    if (!client) return;
+    if (!client || lock.current) return;
     const controller = new AbortController();
-    alive.current = true;
+    if (dashboardItem && dashboardItem !== anchor.current) {
+      anchor.current = dashboardItem;
+      setState({ phase: "loading" });
+    }
     void client
       .load(anchor.current, controller.signal)
       .catch(async (error: unknown) => {
@@ -706,11 +716,8 @@ export function ReviewCard<Item extends ReviewItem>({
                 : reviewError(error).message,
           });
       });
-    return () => {
-      alive.current = false;
-      controller.abort();
-    };
-  }, [client, decisionBasis, embedded]);
+    return () => controller.abort();
+  }, [client, dashboardItem, decisionBasis, embedded]);
   const waiting = state.phase === "submitting" || lock.current;
   // Opening another review would replace this one while its save is unresolved.
   const holding = waiting || state.phase === "uncertain";
@@ -852,6 +859,7 @@ export function ReviewCard<Item extends ReviewItem>({
       const refreshed = await client.load(anchor.current);
       if (!alive.current) return;
       setState({ phase: "ready", review: refreshed });
+      if (triage && state.phase === "step-conflict") setSuggestionEdit(state.id);
       setMessage("Your edits are kept. Review the current next step before accepting again.");
     } catch {
       if (alive.current) setMessage("Could not refresh the current next step. Try again.");
@@ -913,6 +921,7 @@ export function ReviewCard<Item extends ReviewItem>({
       }
       if (!alive.current) return;
       if (homeRead && request.verb !== "edit-email-draft") {
+        if (request.args.decision === "dismiss") host.current?.focus({ preventScroll: true });
         if (result.item) {
           try {
             const current = await client.load(result.item);
@@ -1733,6 +1742,11 @@ export function ReviewCard<Item extends ReviewItem>({
                       <input name="cc" type="email" defaultValue={review.recipients.cc[0]} maxLength={320} required />
                     </label>
                   </>
+                ) : review.addresses && !embedded ? (
+                  <>
+                    <p>To: {review.addresses.to || "Unavailable"}</p>
+                    <p>CC: {review.addresses.cc || "Unavailable"}</p>
+                  </>
                 ) : review.addresses ? (
                   <p className="home-recipients">
                     <span>To: {review.addresses.to || "Unavailable"}</span>
@@ -2117,8 +2131,8 @@ export function ReviewCard<Item extends ReviewItem>({
           category={drop.category}
           {...(drop.heading && { heading: drop.heading })}
           cancel={() => {
+            flushSync(() => setDrop(null));
             drop.opener.focus();
-            setDrop(null);
           }}
           confirm={(reason) => {
             setDrop(null);

@@ -1047,9 +1047,10 @@ function exactSavedDraft(item: InboxItem, request: ReviewRequest, outcome: unkno
     : null;
 }
 
-async function saveCardDrop(body: HomeCardDropRequest): Promise<HomeCardDropReceipt> {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
-  const response: Response = await sessionFetch("/api/engine/home/cards/drop", {
+type EngineFetch = (path: string, init: RequestInit) => Promise<Response>;
+
+async function saveCardDrop(fetchEngine: EngineFetch, body: HomeCardDropRequest): Promise<HomeCardDropReceipt> {
+  const response = await fetchEngine("/api/engine/home/cards/drop", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -1086,6 +1087,7 @@ export function createInboxClient(
   rpc: (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>,
   clearFilingReasons?: (proposalId: string) => void,
   stepOwners?: StepOwnerRead,
+  fetchEngine?: EngineFetch,
 ): InboxClient {
   const loadProposalReview = (item: ReviewItem, signal?: AbortSignal) =>
     loadEngineReview(rpc, item, signal, stepOwners);
@@ -1126,7 +1128,8 @@ export function createInboxClient(
     switch (target.kind) {
       case "card": {
         const { kind: _, ...scope } = target;
-        await saveCardDrop({ ...scope, idempotency_key, ...(reason && { reason }) });
+        if (!fetchEngine) throw Error("Card drop unavailable.");
+        await saveCardDrop(fetchEngine, { ...scope, idempotency_key, ...(reason && { reason }) });
         return [{ item_id: item.item_id, ok: true as const, item: null }];
       }
       case "step":
