@@ -66,6 +66,9 @@ Use the partners' words when a record or action is named. See [business record b
 - **Expected commission.** A forecast of what the deal may earn.
 - **Payment.** One actual or expected instalment of a commission. Invoice and receipt are separate evidence.
 - **Split.** The division of commission between parties.
+- **Partner share.** The fraction of the full commission that goes to the other partner.
+- **Brokerage split.** How the closer and their brokerage divide the balance after partner and outside shares.
+- **Closed volume.** The total gross commission on a partner's currently closed deals over their lifetime.
 - **Closing user.** The partner whose closing is credited for the applicable share or ladder.
 - **Ladder.** The partner's schedule for computing their share.
 - **Playbook.** Approved deal workflow guidance and applicable evidence. It advises the partner on decisions.

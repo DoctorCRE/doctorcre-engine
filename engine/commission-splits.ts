@@ -1,0 +1,272 @@
+import { Hono } from "hono";
+import {
+	type Expression,
+	type RawBuilder,
+	sql,
+	type Transaction,
+} from "kysely";
+import { answerNextRead, Refusal, refuse } from "./answer.ts";
+import type { DB } from "./next-database.d.ts";
+import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import type { DatabaseEnv } from "./reader.ts";
+import {
+	type Fitted,
+	fit,
+	fitting,
+	isChangeId,
+	isStoredText,
+	isUuid,
+	orNull,
+} from "./request-shape.ts";
+import { SaveRefusal } from "./save.ts";
+
+const amount = (v: unknown): v is string =>
+	typeof v === "string" && /^\d{1,12}(?:\.\d{1,2})?$/.test(v);
+const share = (v: unknown): v is string =>
+	typeof v === "string" && /^(?:0(?:\.\d{1,5})?|1(?:\.0{1,5})?)$/.test(v);
+const tier = { from_volume: orNull(amount), agent_share: share };
+type Tier = Fitted<typeof tier>;
+const versioned = { idempotency_key: isUuid, base_version: orNull(isChangeId) };
+const settings = {
+	...versioned,
+	partner_user: isStoredText,
+	partner_share: (v: unknown): v is string => share(v) && Number(v) <= 0.5,
+	brokerage: (v: unknown): v is { party_id: string } | { name: string } =>
+		fitting({ party_id: isUuid })(v) || fitting({ name: isStoredText })(v),
+	tiers: (v: unknown): v is Tier[] =>
+		Array.isArray(v) && v.every(fitting(tier)),
+};
+const commission = {
+	...versioned,
+	gross: orNull(amount),
+	expected: orNull(amount),
+	closing_share: orNull(share),
+	agent_share: orNull(share),
+};
+
+const planVersion = (user: string | Expression<string>) => sql<number | null>`(
+	select max(c.id)::float8 from change c
+	where (c.table_name = 'commission_tier' and c.record ->> 'user_id' = ${user}::text)
+		or (c.table_name = 'brokerage_split_tier' and (
+			c.record in (select jsonb_build_object('id', b.id) from brokerage_split_tier b where b.user_id = ${user})
+			or c.old_value ->> 'user_id' = ${user}::text))
+)`;
+
+export const commissionVersion = (deal: string | Expression<string>) => sql<
+	number | null
+>`(
+	select max(c.id)::float8 from change c
+	where c.table_name = 'commission' and c.record = jsonb_build_object('deal_id', ${deal}::uuid)
+)`;
+
+async function readPlans(db: Transaction<DB>) {
+	const { rows: partners } = await sql<{
+		user: string;
+		partner_user: string | null;
+		partner_share: string | null;
+		brokerage: { party_id: string; name: string } | null;
+		tiers: Tier[];
+		closed_volume: string;
+		next_agent_share: string | null;
+		base_version: number | null;
+	}>`
+		select u.slug as "user", partner.slug as partner_user, (1 - t.closing_share)::text as partner_share,
+			case when p.id is not null then json_build_object('party_id', p.id, 'name', p.name) end as brokerage,
+			coalesce((select json_agg(json_build_object('from_volume', b.from_volume::text, 'agent_share', b.agent_share::text)
+				order by b.from_volume) from brokerage_split_tier b where b.user_id = u.id), '[]') as tiers,
+			v.total::text as closed_volume,
+			(select b.agent_share::text from brokerage_split_tier b where b.user_id = u.id and b.from_volume <= v.total
+				order by b.from_volume desc limit 1) as next_agent_share,
+			${planVersion(sql.ref("u.id"))} as base_version
+		from app_user u
+		left join commission_tier t on t.user_id = u.id and t.from_deal = 1
+		left join app_user partner on partner.id = t.partner_user_id
+		left join brokerage_split_tier first_tier on first_tier.user_id = u.id and first_tier.from_volume = 0
+		left join party p on p.id = first_tier.brokerage_party_id
+		cross join lateral (
+			select coalesce(sum(gross), 0.00) as total from commission_closed_deal where owner_user_id = u.id
+		) v
+		where u.is_account_partner order by u.slug`.execute(db);
+	return { partners };
+}
+
+async function checkVersion(
+	tx: Transaction<DB>,
+	version: RawBuilder<number | null>,
+	base: number | null,
+) {
+	const { current_version } = await tx
+		.selectNoFrom(version.as("current_version"))
+		.executeTakeFirstOrThrow();
+	if (current_version !== base)
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { current_version }),
+		);
+}
+
+async function partnerId(tx: Transaction<DB>, slug: string) {
+	const partner = await tx
+		.selectFrom("app_user")
+		.select("id")
+		.where("slug", "=", slug)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	if (!partner) throw new SaveRefusal(new Refusal(400, "unknown_owner"));
+	return partner.id;
+}
+
+async function brokerageId(
+	tx: Transaction<DB>,
+	brokerage: Fitted<typeof settings>["brokerage"],
+) {
+	if ("name" in brokerage) {
+		const company = await tx
+			.insertInto("party")
+			.values({
+				kind: "company",
+				name: brokerage.name.trim(),
+				changed_at: sql<string>`now()`,
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		return company.id;
+	}
+	const company = await tx
+		.selectFrom("party")
+		.select("id")
+		.where("id", "=", brokerage.party_id)
+		.where("kind", "=", "company")
+		.executeTakeFirst();
+	if (!company)
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", { fields: ["brokerage"] }),
+		);
+	return company.id;
+}
+
+async function savePlan(
+	tx: Transaction<DB>,
+	request: Fitted<typeof settings> & { user: string },
+) {
+	const user_id = await partnerId(tx, request.user);
+	const partner_user_id = await partnerId(tx, request.partner_user);
+	await sql`select pg_advisory_xact_lock(hashtextextended('commission_tier ' || ${user_id}, 0))`.execute(
+		tx,
+	);
+	await sql`select pg_advisory_xact_lock(hashtextextended('brokerage_split_tier ' || ${user_id}, 0))`.execute(
+		tx,
+	);
+	const version = planVersion(user_id);
+	await checkVersion(tx, version, request.base_version);
+	const brokerage_party_id = await brokerageId(tx, request.brokerage);
+	const changed_at = sql<string>`now()`;
+	await tx
+		.deleteFrom("commission_tier")
+		.where("user_id", "=", user_id)
+		.execute();
+	await tx
+		.insertInto("commission_tier")
+		.values({
+			user_id,
+			partner_user_id,
+			from_deal: 1,
+			closing_share: sql<string>`1 - ${request.partner_share}::numeric`,
+			changed_at,
+		})
+		.execute();
+	await tx
+		.deleteFrom("brokerage_split_tier")
+		.where("user_id", "=", user_id)
+		.execute();
+	if (request.tiers.length)
+		await tx
+			.insertInto("brokerage_split_tier")
+			.values(
+				request.tiers.map((t) => ({
+					...t,
+					user_id,
+					brokerage_party_id,
+					changed_at,
+				})),
+			)
+			.execute();
+	await sql`set constraints commission_ladder_holds, brokerage_split_holds immediate`.execute(
+		tx,
+	);
+	return tx
+		.selectNoFrom([sql.lit(true).as("ok"), version.as("base_version")])
+		.executeTakeFirstOrThrow();
+}
+
+async function saveCommission(
+	tx: Transaction<DB>,
+	request: Fitted<typeof commission> & { deal_id: string },
+) {
+	const { deal_id, gross, expected, closing_share, agent_share } = request;
+	const deal = await tx
+		.selectFrom("deal")
+		.select("id")
+		.where("id", "=", deal_id)
+		.forUpdate()
+		.executeTakeFirst();
+	if (!deal) throw new SaveRefusal(new Refusal(404, "deal_not_found"));
+	const version = commissionVersion(deal_id);
+	await checkVersion(tx, version, request.base_version);
+	const fields = { gross, expected, closing_share, agent_share };
+	await tx
+		.insertInto("commission")
+		.values({ deal_id, ...fields, changed_at: sql<string>`now()` })
+		.onConflict((c) => c.column("deal_id").doUpdateSet(fields))
+		.execute();
+	await sql`set constraints commission_adds_up, commission_ladder_holds immediate`.execute(
+		tx,
+	);
+	return tx
+		.selectNoFrom([sql.lit(true).as("ok"), version.as("base_version")])
+		.executeTakeFirstOrThrow();
+}
+
+export const commissionSplits = new Hono<DatabaseEnv & NextSaveEnv>()
+	.get("/commission-splits", (c) =>
+		answerNextRead(c, "read-commission-splits", readPlans),
+	)
+	.post("/commission-splits/:user", (c) =>
+		answerNextSave(
+			c,
+			"save-commission-splits",
+			(body) => {
+				const parsed = fit(body, settings, [
+					"idempotency_key",
+					"base_version",
+					"partner_user",
+					"partner_share",
+					"brokerage",
+					"tiers",
+				]);
+				return parsed instanceof Refusal
+					? parsed
+					: { ...parsed, user: c.req.param("user") };
+			},
+			savePlan,
+		),
+	)
+	.post("/deals/:deal/commission", async (c) => {
+		const deal_id = c.req.param("deal");
+		if (!isUuid(deal_id)) return refuse(c, new Refusal(404, "deal_not_found"));
+		return answerNextSave(
+			c,
+			"save-deal-commission",
+			(body) => {
+				const parsed = fit(body, commission, [
+					"idempotency_key",
+					"base_version",
+					"gross",
+					"expected",
+					"closing_share",
+					"agent_share",
+				]);
+				return parsed instanceof Refusal ? parsed : { ...parsed, deal_id };
+			},
+			saveCommission,
+		);
+	});

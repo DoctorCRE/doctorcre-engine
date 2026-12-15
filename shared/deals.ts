@@ -482,6 +482,20 @@ export type NextDealTimeline = DealTimeline &
 			toured: boolean;
 			toured_at: NullableText;
 		}[];
+		commission: {
+			gross: NullableText;
+			expected: NullableText;
+			closing_share: NullableText;
+			agent_share: NullableText;
+			base_version: number | null;
+		} | null;
+		commission_split: {
+			party_id: string;
+			name: string;
+			kind: string;
+			share: NullableText;
+			amount: NullableText;
+		}[];
 		vitals: {
 			target_size_min_sf: number | null;
 			target_size_max_sf: number | null;

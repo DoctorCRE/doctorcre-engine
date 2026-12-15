@@ -388,6 +388,7 @@ export type Verb =
 	| "read-home-inbox-v6"
 	| "read-home-mail-priorities-v1"
 	| "read-home-today-v1"
+	| "read-commission-splits"
 	| "read-invoice-tracker"
 	| "read-knowledge"
 	| "read-market-survey"

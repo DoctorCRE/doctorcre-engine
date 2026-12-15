@@ -2,14 +2,14 @@ import type { InvoiceStatus } from "../../shared/invoices.ts";
 
 type InvoiceFacts = {
 	gross: string | null;
-	ladder: boolean;
+	split_ready: boolean;
 	occurrences: readonly { invoiced_on: string }[];
 	installments: readonly { amount: string; received_on: string | null }[];
 };
 
 export function invoiceStatusOf({
 	gross,
-	ladder,
+	split_ready,
 	occurrences,
 	installments,
 }: InvoiceFacts): InvoiceStatus {
@@ -32,6 +32,6 @@ export function invoiceStatusOf({
 				: complete && received === installments.length
 					? "all"
 					: "partial",
-		allocation: gross !== null && ladder ? "ready" : "pending",
+		allocation: split_ready ? "ready" : "pending",
 	};
 }

@@ -8,42 +8,64 @@
 ```sql
 CREATE VIEW commission_split AS (
  WITH closed AS (
-         SELECT d.id AS deal_id,
-            row_number() OVER (PARTITION BY d.owner_user_id ORDER BY COALESCE(((imported.closed_on)::timestamp without time zone AT TIME ZONE 'America/Chicago'::text), closure.happened_at), d.id) AS number
-           FROM (((deal d
-             LEFT JOIN imported_deal_board imported ON (((imported.deal_id = d.id) AND (imported.phase = 'invoiced'::text) AND (imported.outcome = 'won'::text) AND (imported.closed_on IS NOT NULL) AND (NOT (EXISTS ( SELECT
-                   FROM deal_phase_change
-                  WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase <> ALL (ARRAY['closed'::text, 'invoiced'::text])) AND (deal_phase_change.happened_at > COALESCE(imported.phase_at, '-infinity'::timestamp with time zone)))))))))
-             LEFT JOIN LATERAL ( SELECT deal_phase_change.happened_at
-                   FROM deal_phase_change
-                  WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase <> 'closed'::text))
-                  ORDER BY deal_phase_change.happened_at DESC
-                 LIMIT 1) last_nonclosed ON (true))
-             LEFT JOIN LATERAL ( SELECT deal_phase_change.happened_at
-                   FROM deal_phase_change
-                  WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase = 'closed'::text) AND ((last_nonclosed.happened_at IS NULL) OR (deal_phase_change.happened_at > last_nonclosed.happened_at)))
-                  ORDER BY deal_phase_change.happened_at
-                 LIMIT 1) closure ON (true))
-          WHERE ((imported.closed_on IS NOT NULL) OR (closure.happened_at IS NOT NULL))
-        ), users AS (
-         SELECT m_1.deal_id,
+         SELECT commission_closed_deal.deal_id,
+            commission_closed_deal.owner_user_id,
+            commission_closed_deal.gross,
+            commission_closed_deal.number,
+            COALESCE(sum(commission_closed_deal.gross) OVER (PARTITION BY commission_closed_deal.owner_user_id ORDER BY commission_closed_deal.number ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), (0)::numeric) AS prior_volume
+           FROM commission_closed_deal
+        ), volume AS (
+         SELECT closed.owner_user_id,
+            count(*) AS closed_count,
+            sum(closed.gross) AS total
+           FROM closed
+          GROUP BY closed.owner_user_id
+        ), rates AS (
+         SELECT m.deal_id,
             d.owner_user_id,
             ladder.partner_user_id,
-            COALESCE(m_1.closing_share, ( SELECT t.closing_share
-                   FROM commission_tier t
-                  WHERE ((t.user_id = d.owner_user_id) AND (t.from_deal <= closed.number))
-                  ORDER BY t.from_deal DESC
-                 LIMIT 1)) AS closing_share,
-            ((1)::numeric - COALESCE(( SELECT sum(commission_share.share) AS sum
+            b.brokerage_party_id,
+            COALESCE(m.closing_share, ladder.closing_share) AS closing_share,
+                CASE
+                    WHEN (b.brokerage_party_id IS NULL) THEN (1)::numeric
+                    ELSE COALESCE(m.agent_share, b.agent_share)
+                END AS agent_share,
+            COALESCE(( SELECT sum(commission_share.share) AS sum
                    FROM commission_share
-                  WHERE (commission_share.deal_id = m_1.deal_id)), (0)::numeric)) AS left_share
-           FROM (((commission m_1
-             JOIN deal d ON ((d.id = m_1.deal_id)))
-             JOIN LATERAL ( SELECT commission_tier.partner_user_id
+                  WHERE (commission_share.deal_id = m.deal_id)), (0)::numeric) AS outside
+           FROM (((((commission m
+             JOIN deal d ON ((d.id = m.deal_id)))
+             LEFT JOIN closed ON ((closed.deal_id = m.deal_id)))
+             LEFT JOIN volume v ON ((v.owner_user_id = d.owner_user_id)))
+             JOIN LATERAL ( SELECT commission_tier.partner_user_id,
+                    commission_tier.closing_share
                    FROM commission_tier
-                  WHERE (commission_tier.user_id = d.owner_user_id)
+                  WHERE ((commission_tier.user_id = d.owner_user_id) AND (commission_tier.from_deal <= COALESCE(closed.number, (v.closed_count + 1), (1)::bigint)))
+                  ORDER BY commission_tier.from_deal DESC
                  LIMIT 1) ladder ON (true))
-             LEFT JOIN closed USING (deal_id))
+             LEFT JOIN LATERAL ( SELECT brokerage_split_tier.brokerage_party_id,
+                    brokerage_split_tier.agent_share
+                   FROM brokerage_split_tier
+                  WHERE ((brokerage_split_tier.user_id = d.owner_user_id) AND (brokerage_split_tier.from_volume <= COALESCE(closed.prior_volume, v.total, (0)::numeric)))
+                  ORDER BY brokerage_split_tier.from_volume DESC
+                 LIMIT 1) b ON (true))
+        ), users AS (
+         SELECT rates.deal_id,
+            rates.owner_user_id,
+            rates.partner_user_id,
+            rates.brokerage_party_id,
+            rates.closing_share,
+            rates.agent_share,
+            rates.outside,
+                CASE
+                    WHEN (rates.outside <= rates.closing_share) THEN (rates.closing_share - rates.outside)
+                    ELSE NULL::numeric
+                END AS remainder,
+                CASE
+                    WHEN (rates.outside <= rates.closing_share) THEN ((1)::numeric - rates.closing_share)
+                    ELSE NULL::numeric
+                END AS partner_share
+           FROM rates
         ), parts AS (
          SELECT s.deal_id,
             s.party_id,
@@ -57,7 +79,7 @@ CREATE VIEW commission_split AS (
          SELECT users.deal_id,
             users.owner_user_id,
             'closing_user'::text,
-            (users.left_share * users.closing_share),
+            (users.remainder * users.agent_share),
             1,
             NULL::uuid
            FROM users
@@ -65,19 +87,37 @@ CREATE VIEW commission_split AS (
          SELECT users.deal_id,
             users.partner_user_id,
             'partner'::text,
-            (users.left_share * ((1)::numeric - users.closing_share)),
+            users.partner_share,
             2,
             NULL::uuid
            FROM users
+        UNION ALL
+         SELECT users.deal_id,
+            users.brokerage_party_id,
+            'closing_brokerage'::text,
+            (users.remainder * ((1)::numeric - users.agent_share)),
+            3,
+            NULL::uuid
+           FROM users
+          WHERE (users.brokerage_party_id IS NOT NULL)
+        ), running AS (
+         SELECT p.deal_id,
+            p.party_id,
+            p.kind,
+            p.share,
+            p.part,
+            p.id,
+            COALESCE(m.gross, m.expected) AS basis,
+            sum(p.share) OVER (PARTITION BY p.deal_id ORDER BY p.part, p.id) AS cumulative
+           FROM (parts p
+             JOIN commission m USING (deal_id))
         )
- SELECT p.deal_id,
-    p.party_id,
-    p.kind,
-    p.share,
-    (round((m.gross * sum(p.share) OVER running), 2) - round((m.gross * (sum(p.share) OVER running - p.share)), 2)) AS amount
-   FROM (parts p
-     JOIN commission m USING (deal_id))
-  WINDOW running AS (PARTITION BY p.deal_id ORDER BY p.part, p.id)
+ SELECT deal_id,
+    party_id,
+    kind,
+    share,
+    (round((basis * cumulative), 2) - round((basis * (cumulative - share)), 2)) AS amount
+   FROM running
 )
 ```
 
@@ -95,17 +135,20 @@ CREATE VIEW commission_split AS (
 
 ## Referenced Tables
 
-| Name                                                    | Columns | Comment | Type       |
-| ------------------------------------------------------- | ------- | ------- | ---------- |
-| [next.deal](next.deal.md)                               | 20      |         | BASE TABLE |
-| [LATERAL](LATERAL.md)                                   | 0       |         |            |
-| [next.imported_deal_board](next.imported_deal_board.md) | 7       |         | BASE TABLE |
-| [next.deal_phase_change](next.deal_phase_change.md)     | 12      |         | BASE TABLE |
-| [next.commission_tier](next.commission_tier.md)         | 8       |         | BASE TABLE |
-| [next.commission_share](next.commission_share.md)       | 10      |         | BASE TABLE |
-| [next.commission](next.commission.md)                   | 9       |         | BASE TABLE |
-| [users](users.md)                                       | 0       |         |            |
-| [parts](parts.md)                                       | 0       |         |            |
+| Name                                                          | Columns | Comment | Type       |
+| ------------------------------------------------------------- | ------- | ------- | ---------- |
+| [next.commission_closed_deal](next.commission_closed_deal.md) | 4       |         | VIEW       |
+| [next.commission_share](next.commission_share.md)             | 10      |         | BASE TABLE |
+| [next.commission](next.commission.md)                         | 10      |         | BASE TABLE |
+| [next.deal](next.deal.md)                                     | 20      |         | BASE TABLE |
+| [volume](volume.md)                                           | 0       |         |            |
+| [LATERAL](LATERAL.md)                                         | 0       |         |            |
+| [next.commission_tier](next.commission_tier.md)               | 8       |         | BASE TABLE |
+| [next.brokerage_split_tier](next.brokerage_split_tier.md)     | 10      |         | BASE TABLE |
+| [rates](rates.md)                                             | 0       |         |            |
+| [users](users.md)                                             | 0       |         |            |
+| [parts](parts.md)                                             | 0       |         |            |
+| [running](running.md)                                         | 0       |         |            |
 
 ---
 

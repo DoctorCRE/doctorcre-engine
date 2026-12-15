@@ -160,13 +160,17 @@ Compare post observations at seven days after publication so older posts do not 
 
 ## Commissions
 
-Record installment invoices and receipts as they occur. Record the commission gross once it is known. Each partner's share follows their own commission ladder and any applicable approved arrangement. A fee counts as fully received once the recorded installments cover the gross and each has a receipt. Preserve the terms that establish entitlement and the invoice or receipt that establishes what happened.
+Record installment invoices and receipts as they occur. Record the commission gross once it is known. A fee counts as fully received once the recorded installments cover the gross and each has a receipt. Preserve the terms that establish entitlement and the invoice or receipt that establishes what happened.
+
+The other partner receives a share of the whole fee. Outside shares, including referrals, reduce what the closer splits with their brokerage. If the combined shares exceed the fee, keep the split pending until the partners resolve the conflict.
+
+Open and reopened deals project as the next close. A closed deal uses the closer's lifetime gross from earlier deals that remain closed. The deal that reaches a new brokerage tier keeps its previous rate. An unset threshold has no effect. Estimates show projected dollars but add nothing to closed volume. Invoices show the signed-in partner's deal total only when the gross and brokerage terms yield an amount for every party.
 
 Each partner's lifetime ladder counts deals that are currently closed. A deal takes its place when its current closed period starts. Later invoice entries and undos that leave the deal closed keep that place. A reopened deal drops out of the count and takes a new place if it closes again. Deals with the same close time sort by deal ID.
 
 A won deal imported as Invoiced takes its place at midnight Central on its recorded closing day. A lost import or an import with a missing closing day cannot establish a closed period this way. Undoing an invoice restores Invoiced when that was the imported board phase at the time of the prior event, even if the recorded event named an earlier phase. A later move outside Closed and Invoiced ends the imported period.
 
-On existing databases, apply the invoice occurrence migration, the commission order migration, then the invoiced import migration. The view recalculates splits on read. Counting these imports can change historical split calculations for any deal that moves across a tier boundary. [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql) · [Commission order migration](../schema/stabilize-commission-order.sql) · [Invoiced import migration](../schema/count-invoiced-imports-in-commission-order.sql)
+On existing databases, apply the invoice occurrence migration, the commission order migration, the invoiced import migration, then the [brokerage split migration](../schema/add-commission-brokerage-split.sql). The view recalculates splits on read. Counting these imports can change historical split calculations for any deal that moves across a tier boundary. [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql) · [Commission order migration](../schema/stabilize-commission-order.sql) · [Invoiced import migration](../schema/count-invoiced-imports-in-commission-order.sql)
 
 ### Invoices found in email
 

@@ -123,12 +123,35 @@ export function readUnpaidDealPayments(
 async function readNextInvoiceTracker(
 	db: Transaction<DB>,
 	partner: string,
+	userId: string,
 ): ReturnType<typeof readInvoiceTracker> {
+	const totals = db
+		.selectFrom("commission_split")
+		.select([
+			"deal_id",
+			sql<boolean>`bool_or(kind = 'closing_brokerage') and bool_and(amount is not null)`.as(
+				"allocated",
+			),
+			sql<
+				string | null
+			>`(sum(amount) filter (where party_id = ${userId}))::text`.as(
+				"your_take",
+			),
+		])
+		.groupBy("deal_id");
 	const rows = await nextInvoiceEntries(db)
-		.select((eb) => invoiceFactsOf(eb.ref("d.id")).as("invoice_facts"))
+		.leftJoin(totals.as("split"), "split.deal_id", "d.id")
+		.select("split.your_take")
+		.select((eb) =>
+			invoiceFactsOf(eb.ref("d.id"), eb.ref("split.allocated")).as(
+				"invoice_facts",
+			),
+		)
 		.execute();
 	const statuses = new Map<string, ReturnType<typeof trackerInvoiceStatus>>();
-	const entries = rows.map(({ invoice_facts, ...entry }) => {
+	const takes = new Map<string, string | null>();
+	const entries = rows.map(({ invoice_facts, your_take, ...entry }) => {
+		takes.set(entry.deal_id, invoice_facts.split_ready ? your_take : null);
 		if (!statuses.has(entry.deal_id))
 			statuses.set(entry.deal_id, trackerInvoiceStatus(invoice_facts));
 		return entry;
@@ -136,6 +159,7 @@ async function readNextInvoiceTracker(
 	return {
 		...trackerAnswer(partner, entries),
 		invoice_status_by_deal: Object.fromEntries(statuses),
+		your_take_by_deal: Object.fromEntries(takes),
 		billing_review: await readBillingReview(db, entries),
 	};
 }
@@ -149,8 +173,8 @@ invoices.get("/invoices", async (c) => {
 	if (refused) return refuse(c, refused);
 	const partner = c.get("partner").slug;
 	return c.env.INVOICES_READ_SCHEMA === "next"
-		? answerNextRead(c, "read-invoice-tracker", (db) =>
-				readNextInvoiceTracker(db, partner),
+		? answerNextRead(c, "read-invoice-tracker", (db, userId) =>
+				readNextInvoiceTracker(db, partner, userId),
 			)
 		: answer(c, "read-invoice-tracker", (db) =>
 				readInvoiceTracker(db, partner),

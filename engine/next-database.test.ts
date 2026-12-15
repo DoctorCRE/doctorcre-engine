@@ -26,7 +26,7 @@ const DEAL = id(5);
 const MISSING = id(99);
 const LENDERS = [id(6), id(7)];
 const LENDER_DEAL = id(8);
-const BROKERAGES = [id(9), id(10)];
+const BROKERAGES = [id(9), id(10)] as const;
 const EMAIL = id(300);
 const CALL = id(301);
 const NOTE = id(302);
@@ -535,6 +535,7 @@ const STAMPED = [
 	"vendor_vertical",
 	"weekly_review",
 	"vendor_loan_program",
+	"brokerage_split_tier",
 	"commission",
 	"commission_payment",
 	"commission_share",
@@ -709,6 +710,7 @@ const STORED_AT = [
 	"suite",
 	"space_need",
 	"building_ownership",
+	"brokerage_split_tier",
 	"commission",
 	"commission_payment",
 	"commission_share",
@@ -2791,7 +2793,8 @@ const CHANGEABLE: Record<string, string[]> = {
 		"ready_at",
 		"review_required_at",
 	],
-	commission: ["closing_share", "expected", "gross"],
+	brokerage_split_tier: ["agent_share", "brokerage_party_id", "from_volume"],
+	commission: ["agent_share", "closing_share", "expected", "gross"],
 	commission_payment: ["amount", "due_on", "invoiced_on", "received_on"],
 	commission_share: ["share"],
 	commission_tier: ["closing_share"],
@@ -8240,6 +8243,13 @@ const tiers = (...rows: [number, number][]) =>
 		.join(", ")}`;
 // Made up, and each count a broken rule could give lands on a different tier.
 const LADDER = tiers([1, 0.9], [3, 0.7], [4, 0.6]);
+const brokerage = (...rows: [number | null, number, string?][]) =>
+	`insert into brokerage_split_tier (user_id, from_volume, agent_share, brokerage_party_id) values ${rows
+		.map(
+			([from, rate, company = BROKERAGES[0]]) =>
+				`('${USER}', ${from}, ${rate}, '${company}')`,
+		)
+		.join(", ")}`;
 const COMMISSION = `${LADDER}; insert into commission (deal_id, gross) values ('${DEAL}', 10000)`;
 
 // biome-ignore format: one row per refusal
@@ -8277,6 +8287,16 @@ const COMMISSION_REFUSALS: Record<string, Case[]> = {
 		[`${tiers([2, 0.9])}; ${CHECK_AT_COMMIT}`, "commission_ladder_steps_down"],
 		[`${tiers([1, 0.7], [3, 0.9])}; ${CHECK_AT_COMMIT}`, "commission_ladder_steps_down"],
 		[`${LADDER}; delete from commission_tier where user_id = '${USER}' and from_deal = 1; ${CHECK_AT_COMMIT}`, "commission_ladder_steps_down"],
+	],
+	"brokerage tiers start at zero and never decrease, including the unset rate, at one company": [
+		[`${brokerage([1, 0.55])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
+		[`${brokerage([null, 0.55])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
+		[`${brokerage([0, 0.55], [1, 0.5])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
+		[`${brokerage([0, 0.55], [1, 0.65], [null, 0.55])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
+		[`${brokerage([0, 0.55], [1, 0.65, BROKERAGES[1]])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
+		[brokerage([0, 0.55], [null, 0.65], [null, 0.75]), "brokerage_split_tier_one_unset"],
+		[brokerage([0, 0]), "brokerage_split_tier_agent_share_check"],
+		[`insert into commission (deal_id, agent_share) values ('${DEAL}', 1.1)`, "commission_agent_share_check"],
 	],
 	"a gross needs its closing user's ladder, so its split names both users": [
 		[`insert into commission (deal_id, gross) values ('${DEAL}', 10000); ${CHECK_AT_COMMIT}`, "commission_split_names_both_users"],
@@ -8327,7 +8347,7 @@ const IMPORT_WITH_HISTORY = id(766);
 const LOST_IMPORT = id(767);
 const UNDATED_IMPORT = id(768);
 const IMPORTED_COMMISSION_DEALS = `
-${tiers([1, 0.9], [2, 0.8], [3, 0.7], [4, 0.6])};
+${tiers([1, 0.9], [2, 0.8], [3, 0.75], [4, 0.55])};
 insert into phase values ('closed', 'Closed'), ('invoiced', 'Invoiced');
 insert into deal (id, name, owner_user_id) values
 	('${BEFORE_IMPORT}', 'Example Native Before', '${USER}'),
@@ -8359,12 +8379,15 @@ const IMPORTED_CLOSING_SHARES = `select deal_id, share::float8, amount::text fro
 	where kind = 'closing_user' and deal_id between '${BEFORE_IMPORT}' and '${UNDATED_IMPORT}' order by deal_id`;
 const importedClosingShares = [
 	{ deal_id: BEFORE_IMPORT, share: 0.9, amount: "90.01" },
-	{ deal_id: AFTER_IMPORT, share: 0.6, amount: "60.01" },
+	{ deal_id: AFTER_IMPORT, share: 0.55, amount: "55.01" },
 	{ deal_id: IMPORT_WITHOUT_CLOSE, share: 0.8, amount: "80.01" },
-	{ deal_id: IMPORT_WITH_HISTORY, share: 0.7, amount: "70.01" },
+	{ deal_id: IMPORT_WITH_HISTORY, share: 0.75, amount: "75.01" },
 	{ deal_id: LOST_IMPORT, share: null, amount: null },
 	{ deal_id: UNDATED_IMPORT, share: null, amount: null },
 ];
+const projectedImports = importedClosingShares.map((row) =>
+	row.share === null ? { ...row, share: 0.55, amount: "55.01" } : row,
+);
 const commissionView = `select oid, relowner, relacl, pg_get_viewdef(oid) as definition
 	from pg_class where oid = 'commission_split'::regclass`;
 const split = async (deal: string) =>
@@ -8375,9 +8398,9 @@ const split = async (deal: string) =>
 		)
 	).rows;
 
-test("each user's share comes from their ladder, by their lifetime count of closed deals, after the others' shares", () =>
+test("outside shares leave the partner's share of the whole gross intact", () =>
 	rolledBack(async () => {
-		await db.query(`${LADDER}; ${CLOSED_DEALS};
+		await db.query(`${tiers([1, 0.9], [3, 0.8])}; ${CLOSED_DEALS};
 			insert into commission (deal_id, gross) values ('${THIRD}', 10000);
 			insert into commission_share (deal_id, party_id, kind, share) values
 				('${THIRD}', '${AGENT}', 'referral', 0.25), ('${THIRD}', '${BROKERAGES[0]}', 'brokerage', 0.1);
@@ -8385,9 +8408,9 @@ test("each user's share comes from their ladder, by their lifetime count of clos
 				('${THIRD}', 5000, '2026-02-01', '2026-03-01', '2026-02-20'), ('${THIRD}', 5000, '2026-06-01', '2026-07-01', null);
 			${CHECK_AT_COMMIT}`);
 		assert.deepEqual(await split(THIRD), [
-			{ kind: "closing_user", party_id: USER, share: 0.455, amount: "4550.00" },
+			{ kind: "closing_user", party_id: USER, share: 0.45, amount: "4500.00" },
 			{ kind: "referral", party_id: AGENT, share: 0.25, amount: "2500.00" },
-			{ kind: "partner", party_id: TEAMMATE, share: 0.195, amount: "1950.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.2, amount: "2000.00" },
 			{
 				kind: "brokerage",
 				party_id: BROKERAGES[0],
@@ -8401,10 +8424,7 @@ test("a reopened deal leaves the ladder and a genuine reclose takes a new place"
 	rolledBack(async () => {
 		await db.query(`${TIER_BOUNDARY};
 			insert into deal_phase_change values ('${SECOND}', '2026-02-03', 'legal', null)`);
-		assert.deepEqual(await split(SECOND), [
-			{ kind: "closing_user", party_id: USER, share: null, amount: null },
-			{ kind: "partner", party_id: TEAMMATE, share: null, amount: null },
-		]);
+		const projected = await split(SECOND);
 		assert.deepEqual(await split(THIRD), [
 			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "18000.00" },
 			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "2000.00" },
@@ -8413,6 +8433,7 @@ test("a reopened deal leaves the ladder and a genuine reclose takes a new place"
 		await db.query(`insert into deal_phase_change values
 			('${SECOND}', '2026-02-05', 'closed', null),
 			('${THIRD}', '2026-02-06', 'closed', 'Example later installment')`);
+		assert.deepEqual(await split(SECOND), projected);
 		assert.deepEqual(await split(SECOND), [
 			{ kind: "closing_user", party_id: USER, share: 0.7, amount: "7000.00" },
 			{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "3000.00" },
@@ -8492,14 +8513,118 @@ test("the imported commission order migration ranks imports on replay with the s
 	);
 	for (const run of [1, 2]) {
 		await legacy.db.query(migration);
+		assert.deepEqual(await closingShares(), importedClosingShares);
+		await legacy.db.query(
+			await readSchema("add-commission-brokerage-split.sql"),
+		);
 		assert.deepEqual(
 			(await legacy.db.query(commissionView)).rows,
 			fresh,
 			`migration run ${run}`,
 		);
-		assert.deepEqual(await closingShares(), importedClosingShares);
+		assert.deepEqual(await closingShares(), projectedImports);
 	}
 });
+
+test("brokerage split upgrades replay with fresh permissions and history before any seed", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const metadata = async () => ({
+		view: (await legacy.db.query(commissionView)).rows,
+		tiers: (
+			await legacy.db.query(`select relacl, array(select pg_get_triggerdef(oid) from pg_trigger
+				where tgrelid = c.oid and not tgisinternal order by tgname) as triggers,
+				array(select attacl::text from pg_attribute where attrelid = c.oid and attacl is not null order by attname) as grants
+			from pg_class c where oid = 'brokerage_split_tier'::regclass`)
+		).rows,
+	});
+	const fresh = await metadata();
+	await legacy.db.query(
+		await readSchema("count-invoiced-imports-in-commission-order.sql"),
+	);
+	await legacy.db.query(
+		"drop view commission_closed_deal; drop table brokerage_split_tier; alter table commission drop column agent_share; drop function brokerage_split_holds()",
+	);
+	const migration = await readSchema("add-commission-brokerage-split.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(await metadata(), fresh, `run ${run}`);
+	}
+	await legacy.db.query("set role engine_reader");
+	for (const table of ["commission_split", "brokerage_split_tier"])
+		assert.equal((await legacy.db.query(`select * from ${table}`)).rowCount, 0);
+	await legacy.db.query(`reset role; begin; ${asJob("old_system")}; ${USERS}; set local role engine; ${asUser(USER)};
+		insert into party (id, kind, name) values ('${BROKERAGES[0]}', 'company', 'Example North Realty');
+		${brokerage([0, 0.55])}; commit`);
+	assert.equal(
+		(
+			await legacy.db.query(`select from brokerage_split_tier b join change c on c.table_name = 'brokerage_split_tier'
+				and c.record = jsonb_build_object('id', b.id) where b.changed_by_user_id = '${USER}'`)
+		).rowCount,
+		1,
+	);
+});
+
+test("a brokerage splits only the closer's remainder, rounding running cents", () =>
+	rolledBack(async () => {
+		await db.query(
+			`${tiers([1, 0.75])}; ${brokerage([0, 0.55])}; insert into commission (deal_id, gross) values ('${DEAL}', 100.01)`,
+		);
+		const amounts = async () =>
+			Object.fromEntries(
+				(await split(DEAL)).map((row) => [row.kind, row.amount]),
+			);
+		assert.deepEqual(await amounts(), {
+			closing_user: "41.25",
+			partner: "25.01",
+			closing_brokerage: "33.75",
+		});
+		await db.query(share({ share: 0.1 }));
+		assert.deepEqual(await amounts(), {
+			referral: "10.00",
+			closing_user: "35.75",
+			partner: "25.01",
+			closing_brokerage: "29.25",
+		});
+		await db.query(
+			`update commission set gross = 20000 where deal_id = '${DEAL}'; update commission_share set share = 0.2 where deal_id = '${DEAL}'`,
+		);
+		assert.deepEqual(await amounts(), {
+			referral: "4000.00",
+			closing_user: "6050.00",
+			partner: "5000.00",
+			closing_brokerage: "4950.00",
+		});
+	}));
+
+test("only prior closed gross graduates the next deal, including after a reopen and reclose", () =>
+	rolledBack(async () => {
+		await db.query(`${tiers([1, 0.75])}; ${brokerage([0, 0.55], [150, 0.65], [null, 0.85])}; ${CLOSED_DEALS};
+		insert into commission (deal_id, gross, expected) values ('${FIRST}', null, 500), ('${SECOND}', 100, null), ('${THIRD}', 75, null), ('${DEAL}', null, 100);
+		${CHECK_AT_COMMIT}`);
+		const take = async (id: string) =>
+			(await split(id)).find((row) => row.kind === "closing_user")?.amount;
+		assert.equal(await take(SECOND), "41.25");
+		assert.equal(await take(THIRD), "30.94");
+		assert.equal(await take(DEAL), "48.75");
+		await db.query(
+			`insert into deal_phase_change values ('${SECOND}', '2026-02-02', 'legal', null)`,
+		);
+		assert.equal(await take(DEAL), "41.25");
+		await db.query(`insert into deal_phase_change values ('${DEAL}', '2026-04-01', 'closed', null);
+			update commission set gross = 100 where deal_id = '${DEAL}'`);
+		assert.equal(await take(DEAL), "41.25");
+		assert.equal(await take(SECOND), "48.75");
+		await db.query(
+			`insert into deal_phase_change values ('${SECOND}', '2026-04-02', 'closed', null)`,
+		);
+		assert.equal(await take(SECOND), "48.75");
+		await db.query(
+			`update commission set agent_share = 0.5, closing_share = 0.8 where deal_id = '${SECOND}'`,
+		);
+		assert.equal(await take(SECOND), "40.00");
+	}));
 
 test("a deal's own split overrides the ladder, and the amounts add up to the gross to the cent", () =>
 	rolledBack(async () => {
@@ -8511,21 +8636,21 @@ test("a deal's own split overrides the ladder, and the amounts add up to the gro
 		]);
 	}));
 
-test("an open deal carries its expected commission, and its users' shares wait for it to close", () =>
+test("an open deal projects its expected commission as the next close", () =>
 	rolledBack(async () => {
 		await db.query(
 			`${LADDER}; insert into commission (deal_id, expected) values ('${DEAL}', 8000)`,
 		);
 		assert.deepEqual(await split(DEAL), [
-			{ kind: "closing_user", party_id: USER, share: null, amount: null },
-			{ kind: "partner", party_id: TEAMMATE, share: null, amount: null },
+			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "7200.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "800.00" },
 		]);
 	}));
 
 test("rounding never makes an amount negative, and the amounts still add up to the gross", () =>
 	rolledBack(async () => {
 		await db.query(`${LADDER};
-			insert into commission (deal_id, gross, closing_share) values ('${DEAL}', 0.01, 0.5);
+			insert into commission (deal_id, gross, closing_share) values ('${DEAL}', 0.01, 1);
 			${share({ id: id(760), share: 0.5 })};
 			${share({ id: id(761), party_id: `${BROKERAGES[0]}`, kind: "brokerage", share: 0.5 })}`);
 		assert.deepEqual(
@@ -10143,7 +10268,7 @@ test("invoiced imports keep their original ladder places through installment app
 		);
 		const closingShares = async () =>
 			(await db.query(IMPORTED_CLOSING_SHARES)).rows;
-		assert.deepEqual(await closingShares(), importedClosingShares);
+		assert.deepEqual(await closingShares(), projectedImports);
 
 		for (const deal of [IMPORT_WITHOUT_CLOSE, IMPORT_WITH_HISTORY]) {
 			await db.query(`
@@ -10165,7 +10290,7 @@ test("invoiced imports keep their original ladder places through installment app
 					[deal],
 				);
 				assert.deepEqual(rows, [{ status, invoiced_on, phase }]);
-				assert.deepEqual(await closingShares(), importedClosingShares);
+				assert.deepEqual(await closingShares(), projectedImports);
 			}
 		}
 
@@ -10175,11 +10300,11 @@ test("invoiced imports keep their original ladder places through installment app
 			[IMPORT_WITHOUT_CLOSE],
 		);
 		const reopenedShares = [
-			importedClosingShares[0],
-			{ deal_id: AFTER_IMPORT, share: 0.7, amount: "70.01" },
-			{ deal_id: IMPORT_WITHOUT_CLOSE, share: null, amount: null },
+			projectedImports[0],
+			{ deal_id: AFTER_IMPORT, share: 0.75, amount: "75.01" },
+			{ deal_id: IMPORT_WITHOUT_CLOSE, share: 0.55, amount: "55.01" },
 			{ deal_id: IMPORT_WITH_HISTORY, share: 0.8, amount: "80.01" },
-			...importedClosingShares.slice(4),
+			...projectedImports.slice(4),
 		];
 		assert.deepEqual(await closingShares(), reopenedShares);
 		await db.query(
@@ -10189,8 +10314,8 @@ test("invoiced imports keep their original ladder places through installment app
 		);
 		reopenedShares[2] = {
 			deal_id: IMPORT_WITHOUT_CLOSE,
-			share: 0.6,
-			amount: "60.01",
+			share: 0.55,
+			amount: "55.01",
 		};
 		assert.deepEqual(await closingShares(), reopenedShares);
 

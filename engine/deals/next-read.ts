@@ -116,10 +116,14 @@ export function selectDealClosedOn(db: Transaction<DB>) {
 		]);
 }
 
-export const invoiceFactsOf = (deal: Expression<string>) =>
+export const invoiceFactsOf = (
+	deal: Expression<string>,
+	allocated: Expression<boolean | null>,
+) =>
 	sql<Parameters<typeof invoiceStatusOf>[0]>`jsonb_build_object(
 		'gross', (select gross::text from commission where deal_id = ${deal}),
-		'ladder', exists (select from commission_tier t join deal d on d.owner_user_id = t.user_id where d.id = ${deal}),
+		'split_ready', coalesce(${allocated}, false) and exists (
+			select from commission where deal_id = ${deal} and gross is not null),
 		'occurrences', coalesce((select jsonb_agg(jsonb_build_object('invoiced_on', i.invoiced_on::text))
 			from deal_invoice i where i.deal_id = ${deal}), '[]'::jsonb),
 		'installments', coalesce((select jsonb_agg(jsonb_build_object('amount', p.amount::text,

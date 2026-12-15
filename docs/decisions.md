@@ -54,7 +54,9 @@
 
 **Owners may remove retained personal wording when the underlying record is removed.** Preserve audit meaning where possible while honoring the authorized removal of sensitive content.
 
-**Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct. The ladder ranks each currently closed deal from the start of its current closure. [Commission rules](new-database.md#commissions)
+**Record gross commission once.** Keep the gross agreement, partner allocation and evidence of payment distinct. The ladder ranks each currently closed deal from the start of its current closure. [Commission rules](new-database.md#commissions)
+
+**Keep the partner share independent of referrals.** Only the closer splits the remaining fee with their brokerage. Use prior closed volume so a deal earns one rate even when it crosses a threshold. A deal can override either split without changing the plan. [Commission rules](new-database.md#commissions)
 
 **Count won Invoiced imports from their recorded closing day.** Use midnight Central for the ladder. Applying or undoing an installment keeps that place until the deal reopens or is lost. [Commission rules](new-database.md#commissions)
 
