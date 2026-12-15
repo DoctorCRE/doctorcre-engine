@@ -74,7 +74,7 @@ async function readPlans(db: Transaction<DB>) {
 			case when p.id is not null then json_build_object('party_id', p.id, 'name', p.name) end as brokerage,
 			coalesce((select json_agg(json_build_object('from_volume', b.from_volume::text, 'agent_share', b.agent_share::text)
 				order by b.from_volume) from brokerage_split_tier b where b.user_id = u.id), '[]') as tiers,
-			v.total::text as closed_volume,
+			round(v.total, 2)::text as closed_volume,
 			(select b.agent_share::text from brokerage_split_tier b where b.user_id = u.id and b.from_volume <= v.total
 				order by b.from_volume desc limit 1) as next_agent_share,
 			${planVersion(sql.ref("u.id"))} as base_version
@@ -186,6 +186,7 @@ async function savePlan(
 					...t,
 					user_id,
 					brokerage_party_id,
+					created_at: changed_at,
 					changed_at,
 				})),
 			)

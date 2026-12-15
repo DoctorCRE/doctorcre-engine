@@ -49,7 +49,6 @@ CREATE VIEW commission_closed_deal AS (
 | [next.commission](next.commission.md)                   | 10      |         | BASE TABLE |
 | [next.imported_deal_board](next.imported_deal_board.md) | 11      |         | BASE TABLE |
 | [next.deal_phase_change](next.deal_phase_change.md)     | 12      |         | BASE TABLE |
-| [LATERAL](LATERAL.md)                                   | 0       |         |            |
 
 ---
 

@@ -141,14 +141,8 @@ CREATE VIEW commission_split AS (
 | [next.commission_share](next.commission_share.md)             | 10      |         | BASE TABLE |
 | [next.commission](next.commission.md)                         | 10      |         | BASE TABLE |
 | [next.deal](next.deal.md)                                     | 20      |         | BASE TABLE |
-| [volume](volume.md)                                           | 0       |         |            |
-| [LATERAL](LATERAL.md)                                         | 0       |         |            |
 | [next.commission_tier](next.commission_tier.md)               | 8       |         | BASE TABLE |
 | [next.brokerage_split_tier](next.brokerage_split_tier.md)     | 10      |         | BASE TABLE |
-| [rates](rates.md)                                             | 0       |         |            |
-| [users](users.md)                                             | 0       |         |            |
-| [parts](parts.md)                                             | 0       |         |            |
-| [running](running.md)                                         | 0       |         |            |
 
 ---
 
