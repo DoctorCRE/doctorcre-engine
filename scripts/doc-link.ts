@@ -853,6 +853,15 @@ type LiveRuntime = {
 	connect: (url: string, headers: Record<string, string>) => DocSocket;
 	signal: AbortSignal;
 };
+
+// Node accepts handshake headers, which the Worker's global declaration omits.
+declare const WebSocket: typeof globalThis.WebSocket & {
+	new (url: string, options: { headers: Record<string, string> }): DocSocket;
+};
+
+export const connectDocSocket: LiveRuntime["connect"] = (url, headers) =>
+	new WebSocket(url, { headers });
+
 type ClaimResult =
 	| "more"
 	| "empty"
@@ -1648,10 +1657,7 @@ if (import.meta.main) {
 			live: {
 				signal: stop.signal,
 				notify: displayMacNotification,
-				connect(url, headers) {
-					// @ts-expect-error Cloudflare's WebSocket types omit Node's headers option.
-					return new WebSocket(url, { headers });
-				},
+				connect: connectDocSocket,
 			},
 			localWriter: openDocLocalWriter(
 				join(dirname(resolve(path)), "Local Filing"),

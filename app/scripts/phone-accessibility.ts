@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { parseExpression } from "@babel/parser";
-import type { AxeResults } from "axe-core";
+import type { run } from "axe-core";
 import type { CDPSession, Frame, Page } from "playwright";
 
 declare const sendCdp: CDPSession["send"];
@@ -331,10 +331,12 @@ export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.
     const positiveTabindex = [...document.querySelectorAll<HTMLElement>("[tabindex]")]
       .filter((node) => node.tabIndex > 0)
       .map(describeTarget);
-    // The isolated world contains the locked axe runtime injected below.
-    const runtime = window as unknown as { axe?: { run(options: unknown): Promise<AxeResults> } };
-    if (!runtime.axe) throw Error("axe dependency was not loaded");
-    const result = await runtime.axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] } });
+    function hasAxe(value: unknown): value is { run: typeof run } {
+      return typeof value === "object" && value !== null && "run" in value && typeof value.run === "function";
+    }
+    const axe = "axe" in window ? window.axe : undefined;
+    if (!hasAxe(axe)) throw Error("axe dependency was not loaded");
+    const result = await axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] } });
     return {
       overflow: document.documentElement.scrollWidth > innerWidth,
       small,
