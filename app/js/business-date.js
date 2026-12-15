@@ -4,13 +4,19 @@ const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIME_ZON
 const zoneName = (date, timeZone) => new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' })
   .formatToParts(date).find(part => part.type === 'timeZoneName')?.value;
 
+const meetingFormat = (timeZone, date, showZone = false) => new Intl.DateTimeFormat('en-US', {
+  timeZone, ...(date ? { month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', hour12: true,
+  ...(showZone ? { timeZoneName: 'short' } : {}),
+});
+const centralTime = meetingFormat(BUSINESS_TIME_ZONE, false);
+const centralDateTime = meetingFormat(BUSINESS_TIME_ZONE, true);
+
 /** A clock time. Both partners work in Central, so only a time shown in another zone names its zone. */
 export const meetingTime = (value, timeZone, { date = false } = {}) => {
   const instant = new Date(value);
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone, ...(date ? { month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', hour12: true,
-    ...(zoneName(instant, timeZone) === zoneName(instant, BUSINESS_TIME_ZONE) ? {} : { timeZoneName: 'short' }),
-  }).format(instant);
+  if (timeZone === BUSINESS_TIME_ZONE) return (date ? centralDateTime : centralTime).format(instant);
+  const showZone = zoneName(instant, timeZone) !== zoneName(instant, BUSINESS_TIME_ZONE);
+  return meetingFormat(timeZone, date, showZone).format(instant);
 };
 
 export const parseTimestamp = Date.parse;

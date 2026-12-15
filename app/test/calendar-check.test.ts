@@ -548,6 +548,8 @@ test("Calendar reads Engine dates and meetings through the bundled wire parsers"
           },
           { title: "Example check-in", start: `${day}T16:00:00Z`, location: "   " },
           { title: "Example handoff", start: `${day}T17:00:00Z` },
+          { title: "Late call", start: "2026-12-02T05:30:00Z", end: "2026-12-02T06:30:00Z" },
+          { title: "Office closed", start: `${day}T06:00:00Z`, end: "2026-12-02T06:00:00Z", all_day: true },
         ],
       },
     ],
@@ -560,11 +562,13 @@ test("Calendar reads Engine dates and meetings through the bundled wire parsers"
   );
   const schedule = await readMeetings({ getCalendarMeetings: async () => parseCalendarMeetings(meetings) }, range);
   assert.deepEqual(
-    schedule.entries.map(({ day, label, location }) => [day, label, location]),
+    schedule.entries.map((entry) => [entry.day, entry.label, entry.location, entryWhen(entry, day)]),
     [
-      [day, "Example meeting", "Example Conference Room"],
-      [day, "Example check-in", null],
-      [day, "Example handoff", null],
+      [day, "Example meeting", "Example Conference Room", "9:00 AM"],
+      [day, "Example check-in", null, "10:00 AM"],
+      [day, "Example handoff", null, "11:00 AM"],
+      [day, "Late call", null, "11:30 PM"],
+      [day, "Office closed", null, "All day"],
     ],
   );
   const { meetings: sections, ...missingMeetings } = meetings;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { businessDateChoices, businessDay, parseBusinessDate } from "../js/business-date.js";
+import { businessDateChoices, businessDay, meetingTime, parseBusinessDate } from "../js/business-date.js";
 import { mountDateInput } from "../src/ui/date-input.ts";
 
 function required<T>(value: T | null | undefined): T {
@@ -60,6 +60,31 @@ for (const [instant, day, cutoff] of boundaries)
     assert.equal(localToday(now), day);
     assert.equal(overnightCutoff(now), cutoff);
   });
+
+test("Central meeting labels reuse both formats across daylight saving changes", (t) => {
+  const zone = "America/Chicago";
+  meetingTime("2026-01-01T06:00:00Z", zone);
+  meetingTime("2026-01-01T06:00:00Z", zone, { date: true });
+  const formatter = t.mock.method(Intl, "DateTimeFormat");
+  for (const [instant, day, time] of [
+    ["2026-01-01T05:59:00Z", "Dec 31", "11:59 PM"],
+    ["2026-01-01T06:00:00Z", "Jan 1", "12:00 AM"],
+    ["2026-03-08T07:59:59Z", "Mar 8", "1:59 AM"],
+    ["2026-03-08T08:00:00Z", "Mar 8", "3:00 AM"],
+    ["2026-07-15T17:00:00Z", "Jul 15", "12:00 PM"],
+    ["2026-11-01T06:59:59Z", "Nov 1", "1:59 AM"],
+    ["2026-11-01T07:00:00Z", "Nov 1", "1:00 AM"],
+  ] as const) {
+    assert.equal(meetingTime(instant, zone), time);
+    assert.equal(meetingTime(instant, zone, { date: true }), `${day}, ${time}`);
+  }
+  assert.equal(formatter.mock.callCount(), 0);
+});
+
+test("Regina meeting labels name CST only when Chicago observes daylight time", () => {
+  assert.equal(meetingTime("2026-01-15T15:05:00Z", "America/Regina", { date: true }), "Jan 15, 9:05 AM");
+  assert.equal(meetingTime("2026-07-15T15:05:00Z", "America/Regina", { date: true }), "Jul 15, 9:05 AM CST");
+});
 
 test("date-only and serialized DATE values keep their day while due eligibility uses Chicago", () => {
   function section<T>(items: T[]) {
