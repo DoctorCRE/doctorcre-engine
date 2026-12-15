@@ -282,11 +282,12 @@ function contactStreet(lines: string[], i: number) {
 	);
 }
 
-function contactBlockStart(lines: string[], aliases: ReadonlySet<string>) {
+function contactBlockStarts(lines: string[], aliases: ReadonlySet<string>) {
 	const separator = lines.lastIndexOf("");
 	const start = Math.max(separator + 1, lines.length - 8);
 	let index = lines.findLastIndex((line) => contact.test(line));
-	if (index < start) return lines.length;
+	if (index < start)
+		return { contactStart: lines.length, trailingContactStart: lines.length };
 	while (index > start) {
 		const above = lines[index - 1] ?? "";
 		if (
@@ -297,7 +298,7 @@ function contactBlockStart(lines: string[], aliases: ReadonlySet<string>) {
 			break;
 		index--;
 	}
-	return index;
+	return { contactStart: index, trailingContactStart: start };
 }
 
 function bareAlias(line: string, aliases: ReadonlySet<string>) {
@@ -323,13 +324,16 @@ function passagesOf(
 		(line, i) => line === "--" || (lines.length - i <= 8 && closing.test(line)),
 	);
 	const recent = end < 0 ? lines : lines.slice(0, end);
-	const contactStart = contactBlockStart(recent, aliases);
+	const { contactStart, trailingContactStart } = contactBlockStarts(
+		recent,
+		aliases,
+	);
 	let previous = "";
 	const passages = recent.flatMap((line, i) => {
 		if (!line || line.startsWith(">")) return [];
 		const wrapped = transaction.test(previous) && !/[.!?]$/.test(previous);
 		const inBlock = i >= contactStart;
-		const label = inBlock && bareAlias(line, aliases);
+		const label = i >= trailingContactStart && bareAlias(line, aliases);
 		previous = label ? "" : line;
 		if (!wrapped && label) return [];
 		if (!wrapped && !transaction.test(line)) {
