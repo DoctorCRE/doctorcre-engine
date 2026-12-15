@@ -49,8 +49,10 @@ const developmentEvent =
 	/\b(?:site plan|site preview|pre-application|(?:technical|concept|development) review|public hearing|rezon(?:e|ing)|zoning (?:request|change)|application|letter of intent|filed|filings?|submitted|approved|approves|approval|proposed|planned|plans (?:to build|a new)|coming to|construction|constructs?|groundbreaking|(?:broke|breaks?|breaking) ground|permits?|permitted|expands?|expanding|expansion|relocat(?:e[sd]?|ing|ion)|opens?|opened|opening|builds?|redevelopment|development(?! (?:board|committee|authority|commission|calendar|office|agenda))|adds? (?:an? |a second |another |a new )?location|renovation|widening|upgrade|leased?|acquired|purchased|bought|sold|sells?|land sale|sale closed|withdrawn|denied|(?:project|development|application|permit|proposal) (?:has been |was |is )?cancell?ed|cancell?ed (?:project|development|application|permit|proposal)|rumored (?:site|location|opening)|(?:lanes|site|location) rumored)\b/i;
 
 const openHouse = /\bopen house\b/i;
+const communityEvent =
+	/\b(?:(?:school|community) open house|open house for (?:the )?(?:school|community|students))\b/i;
 const projectAction =
-	/\b(?:project|development|approved|approves|approval|permits?|permitted|rezon(?:e|ing)|construction)\b/i;
+	/\b(?:approved|approves|approval|permits?|permitted|rezon(?:ed?|ing)|site plan|groundbreaking|construction|certificate of need|expansion|building|built|leased?|sale|sold|opening|opens)\b/i;
 
 type Evidence = Pick<RadarItem, "title"> &
 	Partial<
@@ -72,7 +74,7 @@ export function hasDevelopmentEvidence(item: Evidence) {
 		!unrelated.test(text) &&
 		propertyUse.test(text) &&
 		(openHouse.test(text)
-			? projectAction.test(text)
+			? projectAction.test(text) && !communityEvent.test(text)
 			: developmentEvent.test(text))
 	);
 }
@@ -86,7 +88,8 @@ export const radarEvidence = sql`i.relevance > 0 and i.stage <> 'withdrawn'
 	and (
 	(i.confidence='official' and i.source_id = any(${structuredSources}::text[])) or (
 		${text} ~* ${pgPattern(propertyUse)} and
-		case when ${text} ~* ${pgPattern(openHouse)} then ${text} ~* ${pgPattern(projectAction)}
+		case when ${text} ~* ${pgPattern(openHouse)}
+			then ${text} ~* ${pgPattern(projectAction)} and ${text} !~* ${pgPattern(communityEvent)}
 			else ${text} ~* ${pgPattern(developmentEvent)} end
 		and ${text} !~* ${pgPattern(unrelated)}
 		and i.title !~* ${pgPattern(genericHeading)} and i.title !~* ${pgPattern(dateOnlyTitle)}

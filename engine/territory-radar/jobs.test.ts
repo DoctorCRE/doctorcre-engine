@@ -23,6 +23,11 @@ const valid = radarIngestBatchSchema.parse(
 	).valid_batch,
 );
 const source = "civicclerk-escambiacofl";
+const openHouseNoise = [
+	"Hospital project open house cancelled",
+	"School development office cancels community open house",
+	"School office approves community open house",
+];
 const item = {
 	fingerprint: "a".repeat(64),
 	story_key: "a".repeat(64),
@@ -267,6 +272,12 @@ test("ingest filters before fingerprint dedup and preserves structured permits a
 			sources: [],
 			items: [
 				{ ...item, title: "Hospital announces football standouts" },
+				...openHouseNoise.map((title, index) => ({
+					...item,
+					fingerprint: String(index + 3).repeat(64),
+					title,
+					summary: "",
+				})),
 				item,
 				{
 					...item,
@@ -345,6 +356,13 @@ test("a clinic cancellation retires the saved project after open-house approval"
 	const title = "Medical office project approved after a public open house";
 	assert.equal((await save(title)).items_new, 1);
 	assert.equal((await recent())[0]?.title, title);
+	for (const headline of openHouseNoise) {
+		await fresh.db.query("update territory_radar_item set title = $1", [
+			headline,
+		]);
+		assert.deepEqual(await recent(), [], headline);
+	}
+	await fresh.db.query("update territory_radar_item set title = $1", [title]);
 	assert.equal((await save("Clinic project cancelled")).stage_changes, 1);
 	assert.deepEqual(
 		(
