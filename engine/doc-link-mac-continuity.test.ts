@@ -52,7 +52,7 @@ async function replay(
 	provider: "claude" | "codex",
 	events: object[],
 	input: object,
-	session?: "ephemeral" | "resume",
+	session?: "ephemeral" | "resume" | "fork",
 ) {
 	await using directory = await mkdtempDisposable(join(tmpdir(), "doc-usage-"));
 	const binary = join(directory.path, `${provider}.cjs`);
@@ -81,13 +81,69 @@ else require("node:readline").createInterface({input: process.stdin}).on("line",
 		...(session && {
 			chat: { url: engine, claimId: firstClaim, credential },
 			nativeSession:
-				session === "resume"
-					? { mode: session, id: "private-thread" }
-					: { mode: session },
+				session === "ephemeral"
+					? { mode: session }
+					: {
+							mode: session,
+							id: session === "fork" ? sessionId : "private-thread",
+						},
 			beforePrompt: async () => true,
 		}),
 	};
 	return await backends[provider].run(binary, 10_000, task);
+}
+
+for (const mode of ["resume", "fork"] as const) {
+	const ids = { threadId: "private-thread", turnId: "private-turn" };
+	const last = {
+		inputTokens: 100,
+		cachedInputTokens: 70,
+		cacheWriteInputTokens: 0,
+		outputTokens: 20,
+	};
+	const update = {
+		method: "thread/tokenUsage/updated",
+		params: {
+			...ids,
+			tokenUsage: { total: { ...last, outputTokens: 80 }, last },
+		},
+	};
+
+	test(`Codex ${mode} leaves usage unknown when a plan limit replays stored tokens before a response`, async (t) => {
+		const log = t.mock.method(console, "warn", () => {});
+		const turn = {
+			id: ids.turnId,
+			status: "failed",
+			error: { message: "You've hit your usage limit." },
+		};
+		const finish = { method: "turn/completed", params: { ...ids, turn } };
+		const result = await replay("codex", [update, finish], {}, mode);
+		assert.equal(result.kind, "plan_limited");
+		const [row] = log.mock.calls;
+		assert.ok(row);
+		assert.partialDeepStrictEqual(JSON.parse(row.arguments[0]), {
+			outcome: "plan_limited",
+			...missing,
+		});
+	});
+
+	test(`Codex ${mode} counts a single usage update when the model answers`, async (t) => {
+		const log = t.mock.method(console, "warn", () => {});
+		const message = {
+			method: "item/completed",
+			params: { ...ids, item: { type: "agentMessage", text: reply } },
+		};
+		const turn = { id: ids.turnId, status: "completed" };
+		const finish = { method: "turn/completed", params: { ...ids, turn } };
+		const result = await replay("codex", [update, message, finish], {}, mode);
+		assert.equal(result.kind, "answered");
+		const [row] = log.mock.calls;
+		assert.ok(row);
+		assert.partialDeepStrictEqual(JSON.parse(row.arguments[0]), {
+			...counts,
+			output_tokens: 20,
+		});
+	});
 }
 
 test("Mac CLI logs a single disjoint total per launch without exposing the conversation", async (t) => {
@@ -208,10 +264,12 @@ test("Mac CLI logs a single disjoint total per launch without exposing the conve
 		finish,
 	];
 	assert.deepEqual(await replay("codex", events, {}, "ephemeral"), answered);
-	assert.deepEqual(await replay("codex", events, {}, "resume"), {
-		...answered,
-		nativeSessionId: ids.threadId,
-	});
+	for (const mode of ["resume", "fork"] as const) {
+		assert.deepEqual(await replay("codex", events, {}, mode), {
+			...answered,
+			nativeSessionId: ids.threadId,
+		});
+	}
 	assert.deepEqual(
 		await replay(
 			"claude",
@@ -263,6 +321,7 @@ test("Mac CLI logs a single disjoint total per launch without exposing the conve
 		},
 		{ ...base, provider: "codex", job: "rewrite", ...missing },
 		{ ...base, provider: "codex", job: "chat", ...counts },
+		{ ...base, provider: "codex", job: "chat", ...counts, output_tokens: 9 },
 		{ ...base, provider: "codex", job: "chat", ...counts, output_tokens: 9 },
 		{
 			...base,
