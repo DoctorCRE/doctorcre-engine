@@ -132,6 +132,7 @@ export type OpportunityOutcome = {
 	href: string;
 	cents: number;
 	origins: OpportunityOrigin[];
+	recorded_sources: { label: string; detail: string | null }[];
 };
 
 export type OpportunityOutcomes = {

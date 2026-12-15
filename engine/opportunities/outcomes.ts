@@ -51,23 +51,23 @@ export async function readOpportunityOutcomes(
 			group by group_name
 		), events as (
 			select r.id, 'response' as kind, ${chicago("r.stopped_at")} as "on", p.name, '/leads/' || p.id as href,
-				0::numeric as cents, null::uuid as deal_id, r.send_id
+				0::numeric as cents, null::uuid as deal_id, r.send_id, p.id as party_id
 			from replies r join party p on p.id = r.party_id
 			union all
-			select i.id, 'response', ${chicago("i.received_at")}, p.name, '/leads/' || p.id, 0, null, null
+			select i.id, 'response', ${chicago("i.received_at")}, p.name, '/leads/' || p.id, 0, null, null, p.id
 			from marketing_inquiry i join party p on p.id = i.party_id
 			union all
-			select r.activity_id, 'qualified', r.evidence_on, p.name, '/leads/' || p.id, 0, null, null
+			select r.activity_id, 'qualified', r.evidence_on, p.name, '/leads/' || p.id, 0, null, null, p.id
 			from lead_opportunity_review r join party p on p.id = r.party_id
 			join activity_about link on link.activity_id = r.qualification_activity_id and link.party_id = r.party_id
 			join activity a on a.id = link.activity_id and r.evidence_on = ${chicago("a.happened_at")}
 			where r.review_kind = 'qualification' and (${sharedConversation})
 			union all
-			select d.id, 'signed', min(${chicago("doc.created_at")}), d.name, '/deals?deal=' || d.id, 0, d.id, null
+			select d.id, 'signed', min(${chicago("doc.created_at")}), d.name, '/deals?deal=' || d.id, 0, d.id, null, null
 			from document doc join deal d on d.id = doc.deal_id
 			where doc.kind = 'signed_representation_agreement' group by d.id
 			union all
-			select d.id, state.outcome, ended."on", d.name, '/deals?deal=' || d.id, 0, d.id, null
+			select d.id, state.outcome, ended."on", d.name, '/deals?deal=' || d.id, 0, d.id, null, null
 			from deal_state state join deal d on d.id = state.deal_id
 			cross join lateral (
 				select ${chicago("change.happened_at")} as "on" from deal_phase_change change
@@ -76,7 +76,7 @@ export async function readOpportunityOutcomes(
 			) ended
 			where state.outcome in ('won', 'lost')
 			union all
-			select p.id, 'collected', p.received_on, d.name, '/deals?deal=' || d.id, p.amount * 100, d.id, null
+			select p.id, 'collected', p.received_on, d.name, '/deals?deal=' || d.id, p.amount * 100, d.id, null, null
 			from commission_payment p join deal d on p.deal_id = d.id
 			where p.received_on is not null
 		), period as materialized (
@@ -131,7 +131,22 @@ export async function readOpportunityOutcomes(
 				), case when reply.id is not null then jsonb_build_array(jsonb_build_object(
 					'id', reply.id, 'on', ${chicago("reply.sent_at")}, 'label', 'Delivered outreach',
 					'href', e.href, 'offer', reply.arm, 'timing', reply.timing, 'channel', 'email', 'introducer', null, 'touch_id', reply.id
-				)) else '[]' end)
+				)) else '[]' end),
+				'recorded_sources', coalesce((
+					select jsonb_agg(to_jsonb(source) order by source.label, source.detail nulls first)
+					from (
+						select distinct h.label, p.how_found_detail as detail
+						from (
+							select link.party_id from deal_party link
+							where link.deal_id = e.deal_id and link.role in ('lead', 'client', 'client_contact')
+							union all
+							select e.party_id where e.deal_id is null
+						) parties
+						join party p on p.id = parties.party_id
+						join how_found h on h.slug = p.how_found
+						where p.how_found <> 'not_recorded'
+					) source
+				), '[]')
 			) order by e."on" desc, e.kind, e.id)
 			from period e left join delivered reply on reply.id = e.send_id
 		), '[]') as items, jsonb_build_object(

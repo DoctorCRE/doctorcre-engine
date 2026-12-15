@@ -1311,6 +1311,19 @@ test("outcomes dates and lesson actions use the shared controls", async (t) => {
                 },
               ],
             },
+            {
+              id: ownerId,
+              kind: "won",
+              on: "2026-11-20",
+              name: "Example deal with recorded sources",
+              href: `/deals?deal=${ownerId}`,
+              cents: 0,
+              origins: [],
+              recorded_sources: [
+                { label: "Inbound", detail: null },
+                { label: "Referral", detail: "Example introduction" },
+              ],
+            },
           ]
         : [];
     return Response.json({
@@ -1341,7 +1354,32 @@ test("outcomes dates and lesson actions use the shared controls", async (t) => {
   from.value = period.from;
   through.value = period.through;
   await act(async () => styledButton(details, "Apply dates", "primary").click());
-  await act(async () => styledButton(details, "Draft a lesson", "secondary").click());
+  const dated = details.querySelector(`ul a[href="/deals?deal=${candidateId}"]`)?.closest("li");
+  assert.ok(dated);
+  assert.match(dated.textContent ?? "", /Example referral · Timing unknown · Offer unknown · Channel unknown/);
+  const recorded = details.querySelector(`ul a[href="/deals?deal=${ownerId}"]`)?.closest("li");
+  assert.ok(recorded);
+  assert.match(recorded.textContent ?? "", /Recorded source: Inbound, Referral \(Example introduction\)/);
+  assert.doesNotMatch(recorded.textContent ?? "", /Draft a lesson/);
+  const gaps = details.querySelector("details");
+  assert.equal(gaps?.querySelector("summary")?.textContent, "Missing data · 1");
+  assert.match(
+    gaps?.textContent ?? "",
+    /No dated origin · Recorded source: Inbound, Referral \(Example introduction\)/,
+  );
+  await act(async () => styledButton(dated, "Draft a lesson", "secondary").click());
   await act(async () => styledButton(details, "Save Knowledge draft", "primary").click());
   assert.equal(details.querySelector(`a[href="${draftHref}"]`)?.textContent, "Open Knowledge draft");
+
+  const { items } = await client.outcomes(period.from, period.through, new AbortController().signal);
+  assert.deepEqual(
+    items.map(({ recorded_sources }) => recorded_sources),
+    [
+      [],
+      [
+        { label: "Inbound", detail: null },
+        { label: "Referral", detail: "Example introduction" },
+      ],
+    ],
+  );
 });
