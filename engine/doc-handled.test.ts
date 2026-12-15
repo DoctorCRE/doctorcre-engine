@@ -14,6 +14,7 @@ const partner = { user: "first" };
 const other = { user: "second" };
 const capture = { job: "mail_capture", for_user: partner.user };
 const subject = "Request for a tour";
+const body = "Is a tour possible?";
 before(async () => {
 	await setup();
 	await db.query(`
@@ -23,6 +24,7 @@ before(async () => {
 			('${a}', 'person', 'First Partner'), ('${b}', 'person', 'Second Partner'), ('${contact}', 'person', 'Example Contact');
 		insert into app_user (id, slug, is_account_partner) values ('${a}', 'first', true), ('${b}', 'second', true);
 		insert into party_email (party_id, address, label) values
+			('${a}', 'first@example.test', 'work'),
 			('${contact}', 'visitor@example.test', 'work'), ('${b}', 'partner@example.test', 'work');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${b}');
 		alter sequence change_id_seq restart with 9007199254740993;
@@ -40,9 +42,11 @@ async function deliver(about: object[] = [], sender = "visitor@example.test") {
 		email: {
 			message_id: randomUUID(),
 			sender,
-			recipients: [],
+			recipients: [{ address: "first@example.test", kind: "to" }],
 			subject,
-			body: "Is a tour possible?",
+			body,
+			authored: body,
+			history: "",
 		},
 	});
 	assert.equal(status, 201);
@@ -210,6 +214,36 @@ test("two tabs undo the same filing once, and only an identical request replays"
 			)
 		).rowCount,
 		1,
+	);
+});
+
+test("Undo preserves the deal link needed to accept a pending typed mail step", async () => {
+	const { id, day, effect } = await filed();
+	const proposal = randomUUID();
+	await db.query(`begin; set local engine.job = 'mail_capture'; set local engine.user_id = '${a}';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job,
+			deal_id, what, owner_party_id, mail_event)
+		values ('${proposal}', 'next_step', '${id}', 'email', '${body}', 'mail_capture',
+			'${deal}', 'Arrange a tour', '${a}', 'inbound_request');
+		commit`);
+	const view = await feed(day);
+	const result = await undo(effect);
+	const link = await db.query(
+		"select from activity_about where activity_id=$1 and deal_id=$2",
+		[id, deal],
+	);
+	const decision = await save(partner, `proposals/${proposal}/decision`, {
+		idempotency_key: randomUUID(),
+		decision: "accept",
+	});
+	assert.partialDeepStrictEqual(
+		{ view, result, links: link.rowCount, decision },
+		{
+			view: [200, { items: [{ effect, state: "changed" }] }],
+			result: [409, { error: "version_conflict" }],
+			links: 1,
+			decision: [200],
+		},
 	);
 });
 
