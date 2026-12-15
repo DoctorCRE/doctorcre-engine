@@ -19,7 +19,11 @@ import {
 	saveDocJudgment,
 } from "./doc-queue.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
-import { withDocTools } from "./doc-tool-session.ts";
+import {
+	type DocToolUnavailable,
+	docToolObserver,
+	withDocTools,
+} from "./doc-tool-session.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
 import { failureKind } from "./failure.ts";
 import {
@@ -119,6 +123,7 @@ async function answerTurn(
 	);
 	const toolSession = <T>(
 		run: (client: Client, timeout: number) => Promise<T>,
+		onUnavailable?: (outcome: DocToolUnavailable) => void,
 	) =>
 		backupOwnerTransaction(config, owner, (tx) =>
 			withDocTools(
@@ -126,6 +131,7 @@ async function answerTurn(
 				owner,
 				claim_id,
 				reader,
+				"backup",
 				async (server, timeout) => {
 					const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 					const client = new Client({ name: "doc-backup", version: "1.0.0" });
@@ -135,6 +141,7 @@ async function answerTurn(
 				},
 				undefined,
 				templateBindings,
+				onUnavailable,
 			),
 		);
 	const start = performance.now();
@@ -178,8 +185,12 @@ async function answerTurn(
 			),
 			async runTool({ name, arguments: args }, signal) {
 				signal.throwIfAborted();
-				const reply = await toolSession((client) =>
-					client.callTool({ name, arguments: args }, undefined, { signal }),
+				const started = performance.now();
+				const reply = await toolSession(
+					(client) =>
+						client.callTool({ name, arguments: args }, undefined, { signal }),
+					// The backup client checks tool names against the list before calling runTool.
+					(outcome) => docToolObserver("backup")(name, outcome, started),
 				);
 				if (!reply) throw new Error("Doc claim expired");
 				return CallToolResultSchema.parse(reply);

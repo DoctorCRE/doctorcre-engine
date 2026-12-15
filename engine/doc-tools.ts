@@ -641,6 +641,19 @@ export class DocAnswerRefusal extends Error {
 	}
 }
 
+class DocSaveProposalError extends Error {
+	readonly outcome;
+
+	constructor(outcome: "refusal" | "malformed") {
+		super(
+			outcome === "refusal"
+				? "Choose an authorized source first"
+				: "Invalid save proposal",
+		);
+		this.outcome = outcome;
+	}
+}
+
 function parseVisuals(payload: unknown) {
 	const parsed = visualsSchema.safeParse(payload);
 	if (parsed.success) return parsed.data;
@@ -880,7 +893,7 @@ function invalidShape(error: z.ZodError, root?: "proposal") {
 function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.filing) throw new Error("Open Home to decide this filing");
-	if (state.choices) throw new Error("Choose an authorized source first");
+	if (state.choices) throw new DocSaveProposalError("refusal");
 	if (
 		isArguments(payload) &&
 		payload.source !== undefined &&
@@ -985,7 +998,7 @@ function recordEditTarget(state: DocClaimState, source: unknown) {
 		isKnowledgeEvidence(record) ||
 		isFilingSource(record)
 	)
-		throw new Error("Choose an authorized source first");
+		throw new DocSaveProposalError("refusal");
 	return record;
 }
 
@@ -1009,7 +1022,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 		recipients !== undefined ||
 		document_ids !== undefined
 	)
-		throw new Error("Invalid save proposal");
+		throw new DocSaveProposalError("malformed");
 	const record = recordEditTarget(state, source ?? ref);
 	const replyOnly =
 		text === undefined && what === undefined && due_on === undefined;
@@ -1027,7 +1040,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 			body !== undefined
 		)
 			return { kind, target, subject, body, basis };
-		throw new Error("Invalid save proposal");
+		throw new DocSaveProposalError("malformed");
 	}
 	const target = citation(record);
 	if (
@@ -1043,7 +1056,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 			...(body !== undefined && { body }),
 		};
 	if ("version" in target || subject !== undefined || body !== undefined)
-		throw new Error("Invalid save proposal");
+		throw new DocSaveProposalError("malformed");
 	if (kind === "note" && text && what === undefined && due_on === undefined)
 		return { kind, target, text };
 	if (
@@ -1053,7 +1066,7 @@ function parseRecordEdit(payload: unknown, state: DocClaimState) {
 		text === undefined
 	)
 		return { kind, target, what, due_on };
-	throw new Error("Invalid save proposal");
+	throw new DocSaveProposalError("malformed");
 }
 
 const liveVerification =
@@ -1702,6 +1715,7 @@ const transportCodes = new Set([
 ]);
 
 export function docToolException(error: unknown): DocToolOutcome {
+	if (error instanceof DocSaveProposalError) return error.outcome;
 	if (error instanceof DocVisualRefusal) return "refusal";
 	if (error instanceof DocAnswerRefusal)
 		return error.body.error === "invalid_answer_shape"

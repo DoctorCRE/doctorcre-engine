@@ -78,6 +78,7 @@ export async function docMcp(
 						owner,
 						claim,
 						reader.connectionString,
+						"local",
 						async (
 							server,
 							_timeout,

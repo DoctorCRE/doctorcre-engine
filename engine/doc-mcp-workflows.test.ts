@@ -339,6 +339,42 @@ test("Doc tool observations count a backup exchange once", async (t) => {
 	assert.ok(!JSON.stringify(entries).includes(deal));
 });
 
+test("Doc tool observations classify save proposal refusals and malformed inputs", async (t) => {
+	const observe = toolObservations(t);
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const text = "Example note";
+	const propose = (args: object) =>
+		tool(
+			request,
+			"propose_save",
+			{ kind: "note", source: `deal:${deal}`, ...args },
+			true,
+		);
+	const refusal = "Choose an authorized source first";
+	const malformed = "Invalid save proposal";
+
+	assert.equal(await propose({ text }), refusal);
+	await tool(request, "find", { kind: "deal", query: deal });
+	assert.equal(
+		await propose({ text, document_ids: [randomUUID()] }),
+		malformed,
+	);
+	assert.equal(await propose({ subject: "Example subject" }), malformed);
+	assert.equal(await propose({}), malformed);
+	const message = await tool(request, "read_mail", { activity_id: mail });
+	assert.equal(await propose({ source: message.source, text }), malformed);
+	await tool(request, "find", { kind: "lead", query: "Example Juniper" });
+	assert.equal(await propose({ text }), refusal);
+
+	assert.deepEqual(
+		observe()
+			.filter(({ tool }) => tool === "propose_save")
+			.map(({ outcome }) => outcome),
+		["refusal", "malformed", "malformed", "malformed", "malformed", "refusal"],
+	);
+});
+
 test("Doc tool observations distinguish a missing attachment from a storage timeout", async (t) => {
 	const observe = toolObservations(t);
 	const { credential } = await issue(owner);

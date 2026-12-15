@@ -1310,6 +1310,54 @@ test("a backend-only Codex poll clears stale presence so backup can take fresh w
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
 
+for (const outcome of ["empty", "denied_or_expired", "cancelled"] as const) {
+	test(`backup records one tool call with outcome ${outcome}`, async (t) => {
+		const { conversation_id, turn } = await askDoc();
+		const log = t.mock.method(console, "info", () => {});
+		const observations = () =>
+			log.mock.calls.flatMap(({ arguments: [line] }) =>
+				typeof line === "string" && line.includes('"event":"doc_tool_call"')
+					? [JSON.parse(line)]
+					: [],
+			);
+		const fetch = t.mock.method(globalThis, "fetch", async () => {
+			if (fetch.mock.callCount() > 0) return reply();
+			assert.deepEqual(observations(), []);
+			if (outcome === "denied_or_expired") await expire(turn.id);
+			if (outcome === "cancelled")
+				await client()(`/turns/${turn.id}/cancel`, 200, {});
+			return modelReply(
+				[
+					{
+						type: "tool_use",
+						id: "synthetic-find",
+						name: "find",
+						input: { kind: "deal", query: "Synthetic absent backup deal" },
+					},
+				],
+				"tool_use",
+			);
+		});
+
+		await tick();
+
+		const saved = await chatTurn(conversation_id);
+		const entries = observations();
+		assert.equal(fetch.mock.callCount(), outcome === "empty" ? 2 : 1);
+		assert.deepEqual(
+			entries.map(({ mode, tool, outcome }) => ({ mode, tool, outcome })),
+			[{ mode: "backup", tool: "find", outcome }],
+		);
+		if (outcome === "empty") {
+			assert.equal(saved?.answered_by, "backup");
+			assert.ok(entries[0]?.output_bytes > 0);
+		} else {
+			assert.equal(saved?.answer, null);
+			assert.equal(entries[0]?.output_bytes, 0);
+		}
+	});
+}
+
 test("backup waits for an active Mac and an expired backup claim cannot be taken over", async (t) => {
 	const { conversation_id, turn } = await askDoc();
 	const credential = await issue(owner);

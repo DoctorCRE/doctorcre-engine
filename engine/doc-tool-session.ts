@@ -23,9 +23,10 @@ import { isUuid } from "./uuid.ts";
 
 const available = sql<boolean>`claim_until > clock_timestamp() + interval '15 seconds'`;
 
-type Unavailable = "denied_or_expired" | "cancelled";
+export type DocToolUnavailable = "denied_or_expired" | "cancelled";
+type DocToolMode = "local" | "backup";
 export type DocToolOutcome =
-	| Unavailable
+	| DocToolUnavailable
 	| "ok"
 	| "empty"
 	| "expected_absence"
@@ -51,7 +52,7 @@ export function markDocToolOutcome(outcome: DocToolOutcome) {
 	if (call) call.outcome = outcome;
 }
 
-export function docToolObserver(mode: "local" | "backup") {
+export function docToolObserver(mode: DocToolMode) {
 	const correlation_id = crypto.randomUUID();
 	return (
 		tool: string | null,
@@ -72,7 +73,7 @@ export function docToolObserver(mode: "local" | "backup") {
 		);
 }
 
-async function observeToolCalls(server: McpServer, mode: "local" | "backup") {
+async function observeToolCalls(server: McpServer, mode: DocToolMode) {
 	const { CallToolRequestSchema, CancelledNotificationSchema, ErrorCode } =
 		await import("@modelcontextprotocol/sdk/types.js");
 	const observe = docToolObserver(mode);
@@ -191,6 +192,7 @@ export async function withDocTools<T>(
 	owner: string,
 	claim: string,
 	readConnection: string,
+	mode: DocToolMode,
 	run: (
 		server: McpServer,
 		timeout: number,
@@ -202,7 +204,7 @@ export async function withDocTools<T>(
 	) => Promise<T>,
 	skillBindings?: DocSkillBindings,
 	templateBindings?: Pick<DocSkillBindings, "DEAL_DOCUMENTS">,
-	onUnavailable?: (outcome: Unavailable) => Promise<void>,
+	onUnavailable?: (outcome: DocToolUnavailable) => void | Promise<void>,
 ) {
 	const {
 		rows: [turn],
@@ -215,7 +217,7 @@ export async function withDocTools<T>(
 		has_question_files: boolean;
 		context: Json;
 		question: string;
-		unavailable: Unavailable | null;
+		unavailable: DocToolUnavailable | null;
 	}>`
 	with locked as (
 		select t.id, t.position, claim_state, claim_until, t.context, t.question, t.has_question_files, u.slug
@@ -239,7 +241,7 @@ from locked
 	// Load the SDK after Wrangler's bundled Zod constructors have initialized.
 	const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
 	const server = new McpServer({ name: "doctorcre-doc", version: "1.0.0" });
-	await observeToolCalls(server, onUnavailable ? "local" : "backup");
+	await observeToolCalls(server, mode);
 	const beforeHash = sortedHash(turn.state);
 	const contextWithoutCapability = withoutKnowledgeDraftContext(turn.context);
 	const {
