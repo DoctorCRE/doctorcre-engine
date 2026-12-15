@@ -408,3 +408,41 @@ test("the migration replays with the fresh table, policies, grants and indexes",
 	await legacy.db.query(migration);
 	assert.deepEqual(await describe(), fresh);
 });
+
+test("a late filing records one owner effect and Undo blocks another filing", async () => {
+	const source = await deliver();
+	await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${a}';
+		insert into proposal(kind,activity_kind,activity_id,proposed_by_job,evidence,deal_id)
+			values ('file_to_deal','email','${source}','mail_capture','Is a tour possible?','${deal}');
+		set local engine.job='old_system';
+		update deal set name='${subject}' where id='${deal}'; commit`);
+	const run = () =>
+		save(capture, "router-queue/recheck-filings", {
+			idempotency_key: randomUUID(),
+		});
+	const [status, result] = await run();
+	assert.equal(status, 200, JSON.stringify(result));
+	assert.equal(result.filed, 1);
+	const { rows } = await db.query(
+		"select change_id::text,reason,owner_user_id from doc_handled_mail where activity_id=$1",
+		[source],
+	);
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].owner_user_id, a);
+	assert.equal(rows[0].reason, "studio");
+	assert.equal(
+		(await undo({ kind: "mail_link", change_id: rows[0].change_id }))[0],
+		200,
+	);
+	assert.equal((await run())[1].filed, 0);
+	await file(source);
+	assert.equal(
+		(
+			await db.query(
+				"select from activity_about where activity_id=$1 and deal_id=$2",
+				[source, deal],
+			)
+		).rowCount,
+		0,
+	);
+});

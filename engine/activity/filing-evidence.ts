@@ -4,15 +4,9 @@ import {
 	sql,
 	type Transaction,
 } from "kysely";
-import { beforeEmailHistory } from "../leads/email-history.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
-import {
-	type LinkFacts,
-	linkLadder,
-	needsFilingReview,
-	rankFilingChoices,
-} from "./link-ladder.ts";
+import { type LinkFacts, linkLadder, matchFiling } from "./link-ladder.ts";
 
 export type About =
 	| { deal_id: string }
@@ -117,6 +111,7 @@ export async function eligibleMailLinks(
 	activityId: string,
 	about: About[],
 	allowConflictingDeals = false,
+	verifiedRequest?: string,
 ) {
 	if (!about.length) return about;
 	const { rows } = await sql<{ link: About }>`
@@ -130,10 +125,12 @@ export async function eligibleMailLinks(
 			))
 			and (${allowConflictingDeals} or candidate.deal_id is null or not exists (
 				select from proposal p where p.activity_id = ${activityId}
+					and p.id is distinct from ${verifiedRequest ?? null}::uuid
 					and (p.kind = 'file_to_deal' or p.kind = 'possible_new_deal' and coalesce(${filingScope("p")}, 'deal') <> 'vendor')
 					and (p.status in ('accepted', 'dismissed') or p.status = 'pending' and (
 						p.deal_id is distinct from candidate.deal_id or p.changed_for_user_id is distinct from ${ACTING_USER}
-						or p.ball_user_id is distinct from ${ACTING_USER}
+						or p.ball_user_id is distinct from ${ACTING_USER} or p.routing_revision <> 0
+						or p.proposed_by_job <> 'mail_capture'
 					))
 			))
 			and not exists (
@@ -177,6 +174,8 @@ const day = (time: string | RawBuilder<string>) =>
 	sql<string>`(${time}::timestamptz at time zone 'America/Chicago')::date`;
 
 type MessageFacts = {
+	sender: string;
+	authored: string | null;
 	activity_id: string | null;
 	happened_at: string | RawBuilder<string>;
 	conversation_id: string | null;
@@ -189,6 +188,7 @@ type MessageFacts = {
 export async function linkFacts(
 	tx: Transaction<DB>,
 	message: MessageFacts,
+	catalog?: FilingDeals,
 ): Promise<LinkFacts> {
 	const { activity_id, explicit_deal_id } = message;
 	const {
@@ -196,6 +196,10 @@ export async function linkFacts(
 	} = await sql<
 		Omit<LinkFacts["item"], "corroborators" | "explicit_deal_id"> & {
 			subject: string;
+			sender: string;
+			authored: string | null;
+			internal: boolean;
+			lead: boolean;
 			body: string;
 			happened_at: string;
 		}
@@ -204,26 +208,42 @@ export async function linkFacts(
 			${day(sql.ref("captured.happened_at"))}::text as occurred_on,
 			captured.happened_at::text as happened_at,
 			case when e.activity_id is null then ${message.conversation_id} else e.conversation_id end as conversation_id,
+			source_mail.sender, case when e.activity_id is null then ${message.authored} else e.authored end as authored,
+			exists (select from party_email pe join app_user u on u.id = pe.party_id where pe.label = 'work' and split_part(pe.address, '@', 2) = split_part(source_mail.sender, '@', 2)) as internal,
+			exists (select from lead_source_sender l where lower(l.address) = source_mail.sender or l.domain = split_part(source_mail.sender, '@', 2))
+			or exists (select from lead_email_source l where l.activity_id = e.activity_id) as lead,
 			coalesce(e.subject, ${message.subject}) as subject, coalesce(e.body, ${message.body}) as body,
 			${outsideAddresses(sql`case when e.activity_id is null then ${message.addresses}::text[] else ${emailAddresses} end`)} as external_addresses
 		from (values (${activity_id}::uuid)) as source(id)
 		left join email e on e.activity_id = source.id
 		left join activity a on a.id = e.activity_id
+		cross join lateral (select coalesce(e.sender::text, ${message.sender}) as sender) source_mail
 		cross join lateral (select coalesce(a.happened_at, ${message.happened_at}::timestamptz) as happened_at) captured
 	`.execute(tx);
 	if (!source) throw new Error("Missing mail link facts");
-	const { subject, body, happened_at, ...mail } = source;
+	const {
+		subject,
+		body,
+		authored,
+		sender,
+		internal,
+		lead,
+		happened_at,
+		...mail
+	} = source;
 	const reviewed_deal_id = activity_id
 		? await reviewedDeal(tx, activity_id)
 		: null;
 	const facts: LinkFacts = {
+		internal,
+		excluded: lead || automatedMailSender.test(sender),
 		item: { ...mail, explicit_deal_id, corroborators: [] },
 		conversation: [],
 		deals: [],
 		decisions: [],
 		reviewed_deal_id,
 	};
-	if (explicit_deal_id || reviewed_deal_id) return facts;
+	if (explicit_deal_id || reviewed_deal_id || facts.excluded) return facts;
 	if (activity_id) {
 		const { rows } = await sql<LinkFacts["decisions"][number]>`
 			select removed.old_value->>'deal_id' as deal_id, 'unlinked' as decision
@@ -274,15 +294,22 @@ export async function linkFacts(
 		`.execute(tx);
 		facts.conversation = rows;
 	}
-	const known = new Set(
-		facts.conversation.flatMap((row) => row.external_addresses),
-	);
+	const deals = catalog ?? (await filingDeals(tx));
+	const envelope = {
+		subject,
+		body,
+		authored,
+		sender,
+		addresses: mail.external_addresses,
+	};
+	const evidence = mailEvidence(envelope, deals);
+	facts.choices = evidence.choices;
 	const matched = await matchedDealFacts(
 		tx,
 		activity_id,
-		mail.external_addresses.filter((address) => !known.has(address)),
+		mail.external_addresses,
 		subject,
-		body,
+		evidence.mentionsStreet,
 	);
 	facts.deals = matched;
 	facts.item.corroborators = [
@@ -291,7 +318,8 @@ export async function linkFacts(
 	return facts;
 }
 
-const withoutSpaces = (text: string) => text.toLowerCase().replace(/\s+/gu, "");
+const automatedMailSender =
+	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk)(?:[+._-][^@]*)?@/u;
 
 function mentionsSource(subject: string, value: string) {
 	const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -306,7 +334,7 @@ async function matchedDealFacts(
 	activityId: string | null,
 	addresses: string[],
 	subject: string,
-	body: string,
+	streets: (address: string) => boolean,
 ): Promise<LinkFacts["deals"]> {
 	if (!addresses.length) return [];
 	const { rows } = await sql<
@@ -324,13 +352,13 @@ async function matchedDealFacts(
 			join lateral (
 				select pe.party_id
 				union all
-				select pc.company_id from party_company pc where pc.person_id = pe.party_id and pc.ended_on is null
+				select pc.company_id from party_company pc where pc.person_id = pe.party_id and ${currentAffiliation}
 			) participant on true
 			join deal_party dp on dp.party_id = participant.party_id
 			where pe.address = any(${addresses}::text[])
 			group by dp.deal_id
 		)
-		select m.*, state.cohort,
+		select m.*, state.cohort, state.parked,
 			coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'address', p.address))
 				from deal_property dp join property p on p.id = dp.property_id
 				where dp.deal_id = m.deal_id), '[]') as properties,
@@ -341,15 +369,11 @@ async function matchedDealFacts(
 					where ed.email_activity_id = ${activityId}::uuid and attached.sha256 = d.sha256)) as hashes
 		from matches m join deal_state state on state.deal_id = m.deal_id
 	`.execute(tx);
-	const text = [withoutSpaces(subject), withoutSpaces(body)];
 	return rows.map(({ properties, sources, hashes, ...deal }) => ({
 		...deal,
 		corroborators: [
 			...properties
-				.filter(({ address }) => {
-					const normalized = withoutSpaces(address);
-					return normalized && text.some((part) => part.includes(normalized));
-				})
+				.filter(({ address }) => streets(address))
 				.map(({ id }) => `property:${id}`),
 			...sources
 				.filter(({ value }) => mentionsSource(subject, value))
@@ -384,29 +408,25 @@ export async function firstDeliveryVendor(tx: Transaction<DB>, sender: string) {
 	return another ? undefined : vendor;
 }
 
-const SIGNATURE_TAIL_LINES = 8;
-const closing =
-	/^(?:--|(?:thanks|thank you|best|best regards|kind regards|regards|sincerely|cheers)[,.!]?|sent from my .*)$/i;
-
-// A sign-off address is the sender's office, not a site the email is about.
-function beforeSignature(text: string) {
-	const lines = text.split("\n");
-	const cut = lines.findIndex((line, index) => {
-		const mark = line.trim();
-		return (
-			mark === "--" ||
-			(closing.test(mark) && lines.length - index <= SIGNATURE_TAIL_LINES)
-		);
-	});
-	return cut < 0 ? text : lines.slice(0, cut).join("\n");
-}
-
-type FilingMail = { subject: string; body: string; authored: string | null };
-type FilingDeals = Parameters<typeof rankFilingChoices>[0]["deals"];
+type FilingMail = {
+	subject: string;
+	body: string;
+	authored: string | null;
+	sender?: string;
+	addresses?: string[];
+};
+type FilingDeals = Parameters<typeof matchFiling>[0]["deals"];
 
 export function rankMailFiling(mail: FilingMail, deals: FilingDeals) {
-	return rankFilingChoices({
-		text: `${mail.subject}\n${beforeSignature(mail.authored ?? beforeEmailHistory(mail.body))}`,
+	return mailEvidence(mail, deals).choices;
+}
+
+function mailEvidence(mail: FilingMail, deals: FilingDeals) {
+	return matchFiling({
+		text: mail.authored ?? mail.body,
+		subject: mail.subject,
+		sender: mail.sender ?? "",
+		addresses: mail.addresses ?? [],
 		deals,
 		vendors: [],
 		leads: [],
@@ -430,85 +450,151 @@ export async function mailFilingAllowed(tx: Transaction<DB>) {
 	return policy?.choice === "current_rules";
 }
 
-export const filingDealJoins = sql`
-    left join lateral (select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1) ph on true
-    left join lateral (select p.id as party_id, p.name from deal_party dp join party p on p.id = dp.party_id
-      where dp.deal_id = d.id and dp.role = 'client' order by p.id limit 1) cl on true
-    left join lateral (select jsonb_agg(jsonb_build_object('property_id', p.id, 'address', p.address, 'name', p.name)
-      order by dp.created_at, p.id) as properties from deal_property dp join property p on p.id = dp.property_id
-      where dp.deal_id = d.id) prop on true
-    where coalesce(ph.phase, '') not in ('closed', 'dead')`;
+const currentAffiliation = sql`(pc.started_on is null or pc.started_on <= current_date) and (pc.ended_on is null or pc.ended_on > current_date)`;
 
-export async function filingConflict(
-	tx: Transaction<DB>,
-	mail: FilingMail,
-	target: string,
-	requireActive = false,
-) {
+export const filingDealJoins = sql`
+		join deal_state ph on ph.deal_id = d.id
+		left join lateral (
+			with represented as (
+				select p.id, p.name, p.kind from deal_party dp join party p on p.id = dp.party_id
+				where dp.deal_id = d.id and dp.role = 'client'
+			), practices as (
+				select r.id, coalesce(pc.company_id, r.id) as practice from represented r
+				left join party_company pc on pc.person_id = r.id and ${currentAffiliation}
+			), contacts as (
+				select id from represented
+				union select pc.person_id from represented r join party_company pc on pc.company_id = r.id and ${currentAffiliation}
+				union select party_id from deal_party where deal_id = d.id and role = 'client_contact'
+			)
+			select (select id from represented order by id limit 1) as party_id,
+				(select name from represented order by id limit 1) as name,
+				(select coalesce(jsonb_agg(jsonb_build_object('name', name, 'kind', kind) order by id), '[]') from represented) as clients,
+				array(select distinct pe.address::text from contacts c join party_email pe on pe.party_id = c.id) as client_addresses,
+				(select coalesce(jsonb_agg(distinct jsonb_build_object('id', pr.practice, 'domain', split_part(pe.address, '@', 2))), '[]')
+					from practices pr join party_email pe on pe.party_id in (pr.id, pr.practice)
+					where pe.label = 'work' and not exists (select from party_email internal join app_user u on u.id = internal.party_id
+						where internal.label = 'work' and split_part(internal.address, '@', 2) = split_part(pe.address, '@', 2))) as practices
+		) cl on true
+		left join lateral (select jsonb_agg(jsonb_build_object('property_id', p.id, 'address', p.address, 'name', p.name)
+			order by dp.created_at, p.id) as properties from deal_property dp join property p on p.id = dp.property_id
+			where dp.deal_id = d.id) prop on true
+		where ph.cohort = 'open'`;
+
+export async function filingDeals(tx: Transaction<DB>) {
 	const {
-		rows: [open],
-	} = await sql<{
-		deals: (FilingDeals[number] & { parked: boolean })[] | null;
-	}>`
+		rows: [page],
+	} = await sql<{ deals: FilingDeals | null }>`
 		select jsonb_agg(candidate) as deals from (
-			select d.id as deal_id, d.name, d.parked_at is not null as parked, cl.name as client_name,
-				coalesce(prop.properties, '[]') as properties
+			select d.id as deal_id, d.name, ph.parked, cl.name as client_name,
+				cl.clients, cl.practices, cl.client_addresses, coalesce(prop.properties, '[]') as properties
 			from deal d ${filingDealJoins}
 		) candidate
 	`.execute(tx);
-	const deals = open?.deals ?? [];
-	if (requireActive && !deals.some((d) => d.deal_id === target && !d.parked))
-		return true;
-	const choices = rankMailFiling(mail, deals);
-	return (
-		needsFilingReview(choices) ||
-		choices.some((c) => c.kind === "deal" && c.id !== target)
-	);
+	return page?.deals ?? [];
 }
 
-// Callers hold the email lock across both this read and the link insert.
+type Recheck = { request: string; imported: boolean; deals: FilingDeals };
+
+// Callers hold the email lock across this read and the link insert.
 export async function decideAutomaticFiling(
 	tx: Transaction<DB>,
 	source: string,
-	proposedDeal: string,
+	proposedDeal: string | null,
+	mode?: "direct" | Recheck,
 ) {
 	const review = { outcome: "review" } as const;
+	const recheck = typeof mode === "object" ? mode : undefined;
+	const genericRequest = proposedDeal === null ? recheck?.request : undefined;
 	const {
 		rows: [mail],
-	} = await sql<
-		FilingMail & {
-			filed: boolean;
-			conversation_id: string | null;
-			happened_at: string;
-		}
-	>`
-		select e.subject, e.body, e.authored, e.conversation_id, a.happened_at::text,
-			exists (select from activity_about aa where aa.activity_id = e.activity_id and aa.deal_id = ${proposedDeal}) as filed
-		from email e join activity a on a.id = e.activity_id join email_mailbox m using (activity_id)
+	} = await sql<{
+		filed: boolean;
+		happened_at: string;
+	}>`
+		select a.happened_at::text, exists (
+			select from activity_about aa where aa.activity_id = a.id and aa.deal_id is not null
+				and (${proposedDeal}::uuid is null or aa.deal_id = ${proposedDeal}::uuid)
+		) as filed
+		from activity a join email_mailbox m on m.activity_id = a.id
 		where a.id = ${source} and m.user_id = ${ACTING_USER}
-			and a.changed_by_job = 'mail_capture' and a.changed_for_user_id = m.user_id
-			and not exists (select from proposal p where p.activity_id = e.activity_id and p.status = 'pending'
-				and p.kind = 'possible_new_deal' and coalesce(${filingScope("p")}, 'deal') <> 'vendor')
-			and not exists (select from lead_email_source l where l.activity_id = e.activity_id)
-			and not exists (select from lead_source_sender l where lower(l.address) = e.sender or l.domain = split_part(e.sender, '@', 2))
-	`.execute(tx);
+		and not exists (
+			select from reply_draft_release r join email e on e.activity_id = a.id
+			where r.mailbox_user_id = m.user_id and r.doc_email_draft_id is not null
+				and r.dispatched_at is not null and r.outcome = 'pending' and r.manifest ->> 'subject' = e.subject
+				and (select array_agg(array[er.kind::text, er.address::text] order by er.kind::text desc)
+					from email_recipient er where er.activity_id = a.id) =
+					case when r.manifest ->> 'cc' = '' then array[array['to', r.manifest ->> 'to']]
+					else array[array['to', r.manifest ->> 'to'], array['cc', r.manifest ->> 'cc']] end
+		)
+		and (${mode !== undefined} or (a.changed_for_user_id = m.user_id and a.changed_by_job = 'mail_capture'))
+		and not exists (select from proposal p where p.activity_id = a.id and p.status = 'pending'
+			and p.id is distinct from ${genericRequest ?? null}::uuid
+			and p.kind = 'possible_new_deal' and coalesce(${filingScope("p")}, 'deal') <> 'vendor')
+		`.execute(tx);
 	if (!mail) return review;
-	if (mail.filed) return { outcome: "unchanged" } as const;
+	if (mail.filed && proposedDeal) return { outcome: "unchanged" } as const;
 	if (!(await mailFilingAllowed(tx))) return review;
-	const match = linkLadder(
-		await linkFacts(tx, {
-			...mail,
+	const deals = recheck?.deals ?? (await filingDeals(tx));
+	const facts = await linkFacts(
+		tx,
+		{
 			activity_id: source,
+			happened_at: mail.happened_at,
+			conversation_id: null,
+			subject: "",
+			body: "",
+			authored: null,
+			sender: "",
 			addresses: [],
 			explicit_deal_id: null,
-		}),
+		},
+		deals,
 	);
-	if (match.outcome !== "linked" || match.deal_id !== proposedDeal)
+	const target = automaticTarget(facts, proposedDeal, mode);
+	if (!target || !deals.some((d) => d.deal_id === target.dealId && !d.parked))
 		return review;
-	if (await filingConflict(tx, mail, proposedDeal, true)) return review;
 	if (
-		!(await eligibleMailLinks(tx, source, [{ deal_id: proposedDeal }])).length
+		!(
+			await eligibleMailLinks(
+				tx,
+				source,
+				[{ deal_id: target.dealId }],
+				false,
+				genericRequest,
+			)
+		).length
 	)
 		return review;
-	return { outcome: "file", dealId: proposedDeal, reason: match.rule } as const;
+	if (mail.filed) return { outcome: "unchanged" } as const;
+	return { outcome: "file", ...target } as const;
+}
+
+function automaticTarget(
+	facts: LinkFacts,
+	proposed: string | null,
+	mode: "direct" | Recheck | undefined,
+) {
+	if (facts.excluded) return;
+	const match = linkLadder(facts);
+	if (
+		match.outcome === "review" &&
+		match.reason === "no_match" &&
+		mode === "direct" &&
+		proposed
+	)
+		return { dealId: proposed, reason: "studio" } as const;
+	if (
+		match.outcome !== "linked" ||
+		match.rule === "explicit" ||
+		match.rule === "reviewed"
+	)
+		return;
+	if (proposed && match.deal_id !== proposed) return;
+	if (
+		typeof mode === "object" &&
+		mode.imported &&
+		!facts.choices?.some((c) => c.id === proposed)
+	)
+		return;
+	return { dealId: match.deal_id, reason: match.rule };
 }

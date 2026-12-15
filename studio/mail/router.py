@@ -277,7 +277,7 @@ def thread_predecessor(mail, open_deals):
         if elapsed <= 0:
             continue
         if cid:
-            same = cid == prior.get("conversation_id")
+            same = cid == prior.get("conversation_id") and elapsed <= 180 * 86400
         else:
             same = (not prior.get("conversation_id") and subject and subject == normalized_subject(prior.get("subject"))
                     and elapsed <= 30 * 86400 and current & external_addresses(prior))
@@ -288,23 +288,9 @@ def thread_predecessor(mail, open_deals):
     prior = max(candidates, key=lambda row: row["happened_at"])
     if prior["deal_id"] in mail.get("suppressed_deal_ids", []):
         return None
-    added = current - external_addresses(prior)
-    if not added:
-        return prior
-    if not cid:
+    if not cid and current - external_addresses(prior):
         return None
-    competing_clients = set()
-    for deal_id, deal in open_deals.items():
-        if deal_id == prior["deal_id"]:
-            continue
-        if client := deal.get("client_party_id"):
-            competing_clients.add(client)
-        competing_clients.update(p["party_id"] for p in deal.get("participants", []) if p.get("role") == "client")
-    for person in people(mail):
-        if (not person.get("internal") and (person.get("address") or "").casefold() in added
-                and competing_clients.intersection([person.get("party_id"), *person.get("client_party_ids", [])])):
-            return None
-    return prior
+    return None if has_competing_open_deal(mail, open_deals, prior["deal_id"]) else prior
 
 
 MODEL_TEXT = 12000
@@ -327,10 +313,21 @@ def contact_parties(mail):
 
 
 def has_competing_open_deal(mail, open_deals, target_deal):
-    parties = {party_id for person in people(mail) if not person.get("internal")
-               for party_id in (person.get("party_id"), *person.get("client_party_ids", [])) if party_id}
-    return any(deal_id != target_deal and parties.intersection(deal.get("party_ids", []))
-               for deal_id, deal in open_deals.items())
+    if any(c.get("kind") == "deal" and c.get("id") != target_deal for c in mail.get("filing_choices") or []):
+        return True
+    direct = {p["party_id"] for p in people(mail) if p.get("party_id") and not p.get("internal")}
+    clients = direct.union(company for p in people(mail) if not p.get("internal")
+                           for company in p.get("client_party_ids", []))
+    for deal_id, deal in open_deals.items():
+        if deal_id == target_deal:
+            continue
+        if deal.get("client_party_id") in clients:
+            return True
+        for party in deal.get("participants", []):
+            if (party.get("role") == "client" and party["party_id"] in clients
+                    or party.get("role") == "client_contact" and party["party_id"] in direct):
+                return True
+    return False
 
 
 def filing_review(mail):
@@ -1058,6 +1055,26 @@ def routing_pages(door, unseen):
                 return
 
 
+def recheck_filings(door, clock, limit_at):
+    after = None
+    while clock() < limit_at:
+        request = {"idempotency_key": str(uuid4())}
+        if after:
+            request["after"] = after
+        reply = door("POST", "/jobs/router-queue/recheck-filings", request)
+        if reply.retry and clock() < limit_at:
+            reply = door("POST", "/jobs/router-queue/recheck-filings", request)
+        if not reply.ok or "next" not in reply.body:
+            return False
+        cursor = reply.body["next"]
+        if cursor is None:
+            return True
+        if not isinstance(cursor, str) or cursor <= (after or ""):
+            raise JobError("invalid_job_cursor")
+        after = cursor
+    return False
+
+
 def route(config, state, save, door, model, now, clock=monotonic):
     routed = state.setdefault("routed", {})
     attempts = state.setdefault("attempts", {})
@@ -1076,7 +1093,7 @@ def route(config, state, save, door, model, now, clock=monotonic):
             del routed[ident]
             recheck.pop(ident, None)
     limit_at = clock() + 20 * 60
-    failed = False
+    failed = not recheck_filings(door, clock, limit_at)
     for mails, _, response in routing_pages(door, unseen):
         deals = {item["deal_id"]: item for item in response["open_deals"]}
         open_steps = response.get("open_steps", [])

@@ -45,6 +45,26 @@ test("links.same_mailbox_conversation", () => {
 	});
 });
 
+test("a document for another deal conflicts with a conversation", () => {
+	const item = { ...conversation.item, corroborators: ["document"] };
+	assert.deepEqual(
+		linkLadder({
+			...conversation,
+			item,
+			deals: [
+				{
+					deal_id: birch.deal_id,
+					cohort: "open",
+					party_addresses: item.external_addresses,
+					client_addresses: [],
+					corroborators: item.corroborators,
+				},
+			],
+		}),
+		{ outcome: "review", reason: "several_deals" },
+	);
+});
+
 test("links.closed_deal_ambiguity", () => {
 	assert.deepEqual(linkLadder(compound), {
 		outcome: "review",
@@ -371,4 +391,329 @@ test("two competing locations need review even without a new site", () => {
 		["deal", "deal"],
 	);
 	assert.equal(needsFilingReview(choices), true);
+});
+
+const annex = {
+	deal_id: "annex",
+	name: "Silverwing Annex",
+	client_name: null,
+	clients: [
+		{ kind: "company" as const, name: "Thornapple Smiles LLC" },
+		{ kind: "person" as const, name: "Dr. Mira J. Van Fable, D.D.S., MD" },
+	],
+	properties: [
+		{
+			name: "Meadowlark Medical Plaza",
+			address: "742 North Fable Rd, Suite 400",
+		},
+	],
+};
+test("deal evidence preserves the original passage and requires a complete distinctive alias", () => {
+	const rank = (text: string) =>
+		rankFilingChoices({ ...franchise, deals: [annex], text });
+	for (const text of [
+		"RE: Fwd: Van Fable meeting",
+		"Executed lease for Dr. Mira J. Van Fable",
+		"Thornapple Smiles",
+		"Silverwing Annex",
+		"Meadowlark",
+		"742 n. fable road",
+	]) {
+		const choices = rank(text);
+		assert.deepEqual(
+			choices.map((c) => [c.id, c.passage]),
+			[[annex.deal_id, text]],
+			text,
+		);
+	}
+	for (const text of [
+		"Fable meeting",
+		"Van Fable",
+		"Notes\nVan Fable meeting",
+		"Smiles meeting",
+		"Medical Plaza",
+		"Silverwing Annexation",
+		"12 years in place",
+		"Meet at 2 p.m. CT",
+		"Location: 742 N Fable Rd",
+		"Update\n> 742 North Fable Rd",
+		"Update\nBest,\n742 North Fable Rd",
+		"Update\nListing Broker\n742 North Fable Rd\nOffice: 555-0100",
+	])
+		assert.deepEqual(rank(text), [], text);
+	for (const text of [
+		"1742 North Fable Rd",
+		"Location: tour 12 Novel Street",
+		"742 South Fable Rd",
+	])
+		assert.equal(needsFilingReview(rank(text)), true, text);
+	for (const text of [
+		"Van Fable meeting",
+		"Meadowlark",
+		"742 North Fable Rd",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [annex, { ...annex, deal_id: "other" }],
+			text,
+		});
+		assert.equal(needsFilingReview(choices), true, text);
+	}
+});
+
+test("domain evidence requires one practice, uses the full set and never overrides exact consumer mail", () => {
+	const rank = (domain: string, count = 1) => {
+		const sender = `associate@${domain}`;
+		return rankFilingChoices({
+			...franchise,
+			text: "Update",
+			sender,
+			addresses: [sender],
+			deals: Array.from({ length: count }, (_, i) => ({
+				...annex,
+				deal_id: String(i),
+				practices: [{ domain, id: "practice" }],
+				client_addresses: domain === "gmail.com" ? [sender] : [],
+			})),
+		});
+	};
+	for (const domain of [
+		"carr.us",
+		"googlemail.com",
+		"yahoo.com",
+		"outlook.com",
+		"hotmail.com",
+		"live.com",
+		"icloud.com",
+		"me.com",
+		"aol.com",
+		"comcast.net",
+		"att.net",
+		"bellsouth.net",
+		"cox.net",
+		"verizon.net",
+		"proton.me",
+		"protonmail.com",
+	])
+		assert.deepEqual(rank(domain), [], domain);
+	assert.equal(rank("gmail.com")[0]?.id, "0");
+	assert.equal(rank("practice.test")[0]?.id, "0");
+	const shared = rank("practice.test", 4);
+	assert.equal(shared.length, 4);
+	assert.equal(needsFilingReview(shared), true);
+});
+
+test("a calendar venue or contact block cannot supply or contradict the transaction street", () => {
+	const rank = (text: string) =>
+		rankFilingChoices({
+			...franchise,
+			subject: "742 N Fable Rd",
+			text,
+			deals: [annex],
+		});
+	for (const body of [
+		"Location: Meeting at 17 Novel Ave",
+		"Office: 17 Novel Ave | Mobile: 555-0100",
+		"Jane Example, Broker\n17 Novel Ave\nexample@broker.test",
+		"17 Novel Ave\nexample@broker.test\nMobile: 555-0100",
+		"> 17 Novel Ave",
+		"On Monday, Example wrote:\n17 Novel Ave",
+	])
+		assert.equal(needsFilingReview(rank(body)), false, body);
+	for (const body of [
+		"Location: Tour 17 Novel Ave",
+		"Location: Lease at 17 Novel Ave",
+		"Location: New site at 17 Novel Ave",
+	])
+		assert.equal(needsFilingReview(rank(body)), true, body);
+});
+
+test("a street direction after the suffix distinguishes sites and accepts abbreviations", () => {
+	for (const [short, long] of [
+		["N", "North"],
+		["S", "South"],
+		["E", "East"],
+		["W", "West"],
+		["NE", "Northeast"],
+		["NW", "Northwest"],
+		["SE", "Southeast"],
+		["SW", "Southwest"],
+	] as const) {
+		const address = `742 Fable Road ${long}`;
+		const rank = (text: string) =>
+			rankFilingChoices({
+				...franchise,
+				deals: [{ ...annex, properties: [{ name: null, address }] }],
+				text,
+				subject: "Update",
+			});
+		const text = `Floor plan 742 Fable Rd.  ${short}`;
+		assert.deepEqual(
+			rank(text).map((c) => [c.id, c.passage]),
+			[[annex.deal_id, text]],
+		);
+		if (short.length === 2) {
+			const dotted = `Floor plan 742 Fable Rd. ${short[0]}.${short[1]}.`;
+			assert.deepEqual(
+				rank(dotted).map((c) => [c.id, c.passage]),
+				[[annex.deal_id, dotted]],
+			);
+		}
+		const other = short === "SE" ? "NW" : "SE";
+		assert.deepEqual(
+			rank(`Floor plan 742 Fable Road ${other}`).map((c) => [c.kind, c.name]),
+			[["new_engagement", `742 Fable Road ${other}`]],
+		);
+	}
+});
+
+test("a signature without a sign-off cannot supply a building or practice", () => {
+	for (const alias of [
+		"Meadowlark Medical Plaza",
+		"Thornapple Smiles LLC",
+		"Meadowlark Property Center",
+		"Meadowlark Center.",
+		"Meadowlark Leasing",
+		"meadowlark property center, LLC",
+		"Meadowlark Property Center\n17 Novel Ave",
+	]) {
+		assert.deepEqual(
+			rankFilingChoices({
+				...franchise,
+				deals: [annex],
+				subject: "Update",
+				text: `See you then.\n\nAlex Example\n${alias}\nexample@broker.test`,
+			}),
+			[],
+			alias,
+		);
+	}
+});
+
+test("a job title between a building and an email address keeps the building in the signature", () => {
+	const choices = rankFilingChoices({
+		...franchise,
+		deals: [annex],
+		subject: "Update",
+		text: "Jane Doe\nMeadowlark Center.\nManaging Director\njane@example.com",
+	});
+	assert.deepEqual(choices, []);
+});
+
+test("a company name beside contact details is not a transaction cue", () => {
+	for (const name of [
+		"Mayfly Leasing",
+		"Mayfly Property",
+		"Mayfly Leasing Center",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [{ ...annex, name }],
+			subject: "Update",
+			text: `Alex Example\n${name}\n17 Novel Ave\nalex@broker.test`,
+		});
+		assert.deepEqual(choices, [], name);
+	}
+});
+
+test("a paragraph above a contact block still supplies deal evidence", () => {
+	const choices = rankFilingChoices({
+		...franchise,
+		deals: [annex],
+		subject: "Update",
+		text: "Silverwing Annex\n\nAlex Example\nExample Brokerage\nalex@broker.test",
+	});
+	assert.deepEqual(
+		choices.map((c) => c.id),
+		[annex.deal_id],
+	);
+});
+
+test("a transaction in the last paragraph can still name a building", () => {
+	for (const text of [
+		"One more thing.\n\nPlease send the lease for Meadowlark.\nalex@broker.test",
+		"Can we tour Meadowlark Center Tuesday?\ncoordinator@calendar.example.test",
+		"Property:\nMeadowlark Center\nManaging Director\njane@example.com",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [annex],
+			subject: "Update",
+			text,
+		});
+		assert.deepEqual(
+			choices.map((c) => c.id),
+			[annex.deal_id],
+			text,
+		);
+	}
+});
+
+test("a wrapped transaction street still conflicts with the subject near contact details", () => {
+	for (const cue of [
+		"New site:\n",
+		"New site:\n\n",
+		"Floor plan for\n",
+		"Tour:\n",
+		"New site:\nLocation: ",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [annex],
+			subject: "Silverwing Annex",
+			text: `${cue}17 Novel Ave\ncoordinator@calendar.example.test`,
+		});
+		assert.equal(needsFilingReview(choices), true, cue);
+		assert.equal(
+			choices.find((c) => c.kind === "new_engagement")?.name,
+			"17 Novel Ave",
+		);
+	}
+});
+
+test("a contact line leaves the preceding message and its competing street intact", () => {
+	for (const body of [
+		"19 Fable Ave\nPlease confirm",
+		"Hi Alex,\n\n19 Fable Ave\nPlease confirm.",
+		"Hi Alex,\n\n19 Fable Ave\nPlease confirm.\nAlex Morgan",
+		"Please confirm the lease at 19 Fable Ave.",
+		"Please confirm.\n\nTour 19 Fable Ave",
+		"Please confirm.\n\nNew Site\n19 Fable Ave",
+		"Meadowlark - new site at 19 Fable Ave",
+	]) {
+		const choices = rankFilingChoices({
+			...franchise,
+			deals: [annex],
+			subject: "Silverwing Annex",
+			text: `${body}\ncoordinator@calendar.example.test`,
+		});
+		assert.deepEqual(
+			choices.map((c) => c.name),
+			["19 Fable Ave", annex.name],
+			body,
+		);
+	}
+});
+
+test("a shared work domain keeps competing practices in review", () => {
+	const domain = "shared.example.test";
+	const choices = rankFilingChoices({
+		...franchise,
+		subject: "Update",
+		text: "Please confirm.",
+		sender: `staff@${domain}`,
+		deals: ["first", "second"].map((id) => ({
+			...annex,
+			deal_id: id,
+			practices: [{ domain, id }],
+		})),
+	});
+	assert.deepEqual(
+		choices.map((c) => c.id),
+		["first", "second"],
+	);
+	assert.deepEqual(linkLadder({ ...conversation, conversation: [], choices }), {
+		outcome: "review",
+		reason: "several_deals",
+	});
 });

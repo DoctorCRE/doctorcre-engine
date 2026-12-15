@@ -4,6 +4,7 @@ import { z } from "zod";
 import { filingDealJoins, rankMailFiling } from "./activity/filing-evidence.ts";
 import { needsFilingReview } from "./activity/link-ladder.ts";
 import { authoredRanges, mailRevision } from "./activity/mail-task.ts";
+import { recheckFilings } from "./activity/recheck-filings.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { reviewedMail } from "./deals/mail-comparison.ts";
@@ -34,12 +35,20 @@ const queuedDeals = z.array(
 		deal_id: z.string(),
 		name: z.string(),
 		client_name: z.string().nullable(),
+		clients: z.array(
+			z.object({ name: z.string(), kind: z.enum(["company", "person"]) }),
+		),
+		practices: z.array(z.object({ id: z.string(), domain: z.string() })),
+		client_addresses: z.array(z.string()),
+		parked: z.boolean(),
 		properties: z.array(
 			z.object({ address: z.string().nullable(), name: z.string().nullable() }),
 		),
 	}),
 );
 const queuedText = z.object({
+	sender: z.object({ address: z.string() }).passthrough(),
+	recipients: z.array(z.object({ address: z.string() }).passthrough()),
 	subject: z.string(),
 	body: z.string(),
 	authored: z.string().nullable(),
@@ -50,11 +59,27 @@ const queuedText = z.object({
 // Ranked places to file each email, so a router that cannot pick one never files by guess.
 function withFilingChoices(answer: JsonObject): JsonObject {
 	const deals = queuedDeals.safeParse(answer.open_deals);
-	if (!deals.success || !Array.isArray(answer.emails)) return answer;
+	if (
+		!deals.success ||
+		!Array.isArray(answer.emails) ||
+		!Array.isArray(answer.open_deals)
+	)
+		throw new Error("Invalid filing page");
 	return {
 		...answer,
+		open_deals: answer.open_deals.map((row) => {
+			if (!row || typeof row !== "object" || Array.isArray(row))
+				throw new Error("Invalid filing deal");
+			const {
+				clients: _clients,
+				client_addresses: _addresses,
+				practices: _practices,
+				...deal
+			} = row;
+			return deal;
+		}),
 		reviewed: z
-			.array(queuedText.passthrough())
+			.array(queuedText.omit({ sender: true, recipients: true }).passthrough())
 			.parse(answer.reviewed)
 			.map(
 				({
@@ -84,7 +109,15 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 				revision === undefined
 					? null
 					: authoredRanges(body, authored, history ?? null);
-			const filing_choices = rankMailFiling(text.data, deals.data);
+			const { sender, recipients } = text.data;
+			const filing_choices = rankMailFiling(
+				{
+					...text.data,
+					sender: sender.address,
+					addresses: [sender.address, ...recipients.map((p) => p.address)],
+				},
+				deals.data,
+			);
 			return {
 				...queued,
 				...(revision !== undefined && {
@@ -108,6 +141,23 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 }
 
 export const routerQueue = new Hono<NextSaveEnv>()
+	.post("/router-queue/recheck-filings", async (c) => {
+		const stamp = c.get("stamp");
+		if (stamp.job !== "mail_capture" || !stamp.for_user)
+			return refuse(c, new Refusal(403, "not_mailbox_owner"));
+		return answerNextSave(
+			c,
+			"recheck-filings",
+			(body) =>
+				z
+					.strictObject({
+						idempotency_key: z.string().refine(isUuid),
+						after: z.string().refine(isUuid).optional(),
+					})
+					.safeParse(body).data ?? new Refusal(400, "invalid_field_value"),
+			recheckFilings,
+		);
+	})
 	.post("/mail-introductions", async (c) => {
 		const stamp = c.get("stamp");
 		if (stamp.job !== "mail_capture" || !stamp.for_user)
@@ -176,6 +226,7 @@ export const routerQueue = new Hono<NextSaveEnv>()
     group by dp.deal_id
    ), open_deals as (
     select d.id as deal_id, d.name, ph.phase, d.kind, cl.party_id as client_party_id, cl.name as client_name,
+     cl.clients, cl.client_addresses, cl.practices,
      prop.properties->0->>'address' as property, coalesce(prop.properties, '[]') as properties,
      coalesce((select jsonb_agg(jsonb_build_object('round', o.round, 'property_id', o.property_id,
       'from_party_id', o.from_party_id, 'status', o.status, 'offered_at', o.offered_at) order by o.round)
@@ -184,7 +235,7 @@ export const routerQueue = new Hono<NextSaveEnv>()
       'completed', t.completed_activity_id is not null) order by t.planned_on, t.id)
       from tour_plan t where t.deal_id = d.id), '[]') as tour_plans,
      m.name as city, d.owner_user_id,
-     d.owner_user_id = ${user.id}::uuid as owned_by_mailbox_user, d.parked_at is not null as parked,
+     d.owner_user_id = ${user.id}::uuid as owned_by_mailbox_user, ph.parked,
      case when ${jobSlug} = 'mail_capture' then coalesce((select jsonb_agg(to_jsonb(todo))
       from next.router_deal_workflow_todos(d.id) todo), '[]') else '[]'::jsonb end as workflow_todos,
      coalesce((select jsonb_agg(linked.party_id order by linked.party_id) from (
@@ -251,7 +302,8 @@ export const routerQueue = new Hono<NextSaveEnv>()
       when exists (select from party_role r where r.party_id = p.id and r.role = 'vendor') then 'other_vendor' else null end) as person
     from addresses a left join contacts c on c.address = a.address left join party p on p.id = c.party_id
     cross join lateral (select coalesce(jsonb_agg(distinct pc.company_id), '[]') as ids from party_company pc
-     join party_role cr on cr.party_id = pc.company_id and cr.role = 'client' where pc.person_id = p.id and pc.ended_on is null) clients
+     join party_role cr on cr.party_id = pc.company_id and cr.role = 'client' where pc.person_id = p.id and (pc.ended_on is null or pc.ended_on > current_date)
+      and (pc.started_on is null or pc.started_on <= current_date)) clients
    ), participants as (
     select m.id, s.person || jsonb_build_object('name', coalesce(s.person->>'name', m.sender_name)) as sender,
      coalesce((select jsonb_agg(p.person || jsonb_build_object('kind', r.kind) order by r.position)

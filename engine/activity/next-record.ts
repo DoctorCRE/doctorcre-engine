@@ -35,8 +35,8 @@ import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
 import {
+	decideAutomaticFiling,
 	eligibleMailLinks,
-	filingConflict,
 	filingReviewEvidence,
 	firstDeliveryVendor,
 	linkFacts,
@@ -44,7 +44,7 @@ import {
 	reviewedDeal,
 } from "./filing-evidence.ts";
 import { introductionMail } from "./introduction-judgment.ts";
-import { type LinkResult, linkLadder } from "./link-ladder.ts";
+import { existingLink, type LinkResult, linkLadder } from "./link-ladder.ts";
 
 type Email = Omit<
 	CapturedActivityEmail,
@@ -513,34 +513,37 @@ export async function recordEmail(
 		.executeTakeFirst();
 	let link: LinkResult | undefined;
 	let withheld: string | undefined;
+	let relevant = false;
 	if (autoFile) {
 		const explicit = records.find((record) => "deal_id" in record);
 		const facts = await linkFacts(tx, {
 			...email,
+			authored: email.split?.authored ?? null,
 			addresses,
 			activity_id: stored?.activity_id ?? null,
 			happened_at: activity.happened_at,
 			explicit_deal_id: explicit?.deal_id.toLowerCase() ?? null,
 		});
-		link = linkLadder(facts);
+		// The dispatched draft owns the destination of a bound Sent copy.
+		link = email.sent_capture?.binding_id
+			? existingLink(facts)
+			: linkLadder(facts);
+		relevant =
+			!facts.excluded &&
+			(!!facts.internal || !!facts.choices?.some((c) => c.kind === "deal"));
 		if (link.outcome === "linked") {
-			const ask = !stored && !explicit && !(await mailFilingAllowed(tx));
-			if (
-				ask ||
-				(!stored &&
-					!explicit &&
-					(await filingConflict(
-						tx,
-						{ ...email, authored: email.split?.authored ?? null },
-						link.deal_id,
-					)))
-			) {
+			if (!stored && !explicit && !(await mailFilingAllowed(tx))) {
 				withheld = link.deal_id;
-				link = {
-					outcome: "review",
-					reason: ask ? "always_ask" : "several_deals",
-				};
+				link = { outcome: "review", reason: "always_ask" };
 			} else about.push({ deal_id: link.deal_id });
+		} else if (
+			!stored &&
+			!facts.excluded &&
+			link.outcome === "review" &&
+			link.reason === "several_deals"
+		) {
+			const prior = existingLink(facts);
+			if (prior.outcome === "linked") withheld = prior.deal_id;
 		}
 		if (!stored && !explicit && facts.conversation.length === 0) {
 			const vendor = await firstDeliveryVendor(tx, sender);
@@ -557,11 +560,7 @@ export async function recordEmail(
 		!(await keepUnfiledTrustedAccountingMail(tx, sender))
 	) {
 		// A bound Sent observation without a record settles through its release.
-		if (
-			!autoFile ||
-			email.sent_capture?.binding_id ||
-			!(await keepUnfiledDealRelevantMail(tx, email))
-		)
+		if (!autoFile || email.sent_capture?.binding_id || !relevant)
 			throw new UnfiledEmail(unmatched, link);
 		retainedForFiling = true;
 	}
@@ -721,58 +720,6 @@ async function keepUnfiledTrustedAccountingMail(
 	return Boolean(trusted);
 }
 
-const automatedMailSender =
-	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk)(?:[+._-][^@]*)?@/u;
-const genericDealNames = [
-	"client",
-	"company",
-	"property",
-	"new deal",
-	"new client",
-	"commercial",
-	"leasing",
-	"office space",
-	"retail",
-	"industrial",
-	"warehouse",
-];
-
-const normalizedMailText = (value: RawBuilder<string>) =>
-	sql<string>`btrim(regexp_replace(lower(${value}), '[^[:alnum:]_]+', ' ', 'g'))`;
-
-async function keepUnfiledDealRelevantMail(
-	tx: Transaction<DB>,
-	{ sender, subject, body }: CapturedEmail,
-) {
-	if (automatedMailSender.test(sender)) return false;
-	const { rows } = await sql<{ retained: boolean }>`
-		with open_deals as (
-			select d.id, d.name from deal d join deal_state s on s.deal_id = d.id
-			where s.cohort = 'open' and not s.parked
-		), mentions(value, minimum, is_name) as (
-			select p.address, 8, false from open_deals d
-			join deal_property dp on dp.deal_id = d.id join property p on p.id = dp.property_id
-			union all select d.name, 6, true from open_deals d
-			union all select p.name, 6, true from open_deals d
-			join deal_party dp on dp.deal_id = d.id and dp.role = 'client'
-			join party p on p.id = dp.party_id
-		), message_parts as (
-			select ' ' || ${normalizedMailText(sql.ref("part"))} || ' ' as text
-			from unnest(array[${subject}, ${body}]::text[]) as parts(part)
-		)
-		select exists (
-			select from app_user u join party_email pe on pe.party_id = u.id
-			where pe.label = 'work' and split_part(pe.address, '@', 2) = split_part(${sender}, '@', 2)
-		) or exists (
-			select from mentions m cross join lateral (select ${normalizedMailText(sql.ref("m.value"))} as value) normalized
-			where length(normalized.value) >= m.minimum
-				and (not m.is_name or normalized.value <> all(${genericDealNames}::text[]))
-				and exists (select from message_parts p where strpos(p.text, ' ' || normalized.value || ' ') > 0)
-		) as retained
-	`.execute(tx);
-	return rows[0]?.retained ?? false;
-}
-
 async function recordSentCapture(
 	tx: Transaction<DB>,
 	email: CapturedEmail,
@@ -898,11 +845,6 @@ async function studioLinks(
 ) {
 	const links = await eligibleMailLinks(tx, activity_id, about);
 	if (!links.some((link) => "deal_id" in link)) return links;
-	const mail = await tx
-		.selectFrom("email")
-		.select(["subject", "body", "authored"])
-		.where("activity_id", "=", activity_id)
-		.executeTakeFirstOrThrow();
 	const existing = await tx
 		.selectFrom("activity_about")
 		.select("deal_id")
@@ -918,8 +860,8 @@ async function studioLinks(
 	if (
 		target &&
 		(others.length ||
-			!(await mailFilingAllowed(tx)) ||
-			(await filingConflict(tx, mail, target, true)))
+			(await decideAutomaticFiling(tx, activity_id, target, "direct"))
+				.outcome === "review")
 	) {
 		for (const id of [target, ...others])
 			await requestDealFiling(tx, activity_id, id, filingReviewEvidence);

@@ -1401,7 +1401,7 @@ test("broker correspondence with unknown participants is retained for routing an
 	);
 });
 
-test("unlinked external mail requires a clear open deal mention from a human sender", async (t) => {
+test("a clear active deal mention files human mail without outside recipients", async (t) => {
 	const [open, closed, generic, short, property, tinyProperty, client] = [
 		id(9000),
 		id(9001),
@@ -1434,6 +1434,30 @@ test("unlinked external mail requires a clear open deal mention from a human sen
 		});
 	for (const [name, fields] of [
 		["street", { body: "Can you meet at 375 Fablewing   LANE?" }],
+		[
+			"internal",
+			{ sender: "team@example.com", subject: "Floor plan 375 Fablewing Ln." },
+		],
+		[
+			"sent",
+			{
+				sender: "joe@example.com",
+				subject: "Executed lease Fablewing Annex",
+				sent_capture: {
+					sent_item_id: "test-sent",
+					binding_id: null,
+					sent_at: null,
+				},
+			},
+		],
+		[
+			"split",
+			{
+				body: "375 Fablewing Ln\n> 55 Old Way",
+				authored: "375 Fablewing Ln",
+				history: "> 55 Old Way",
+			},
+		],
 		["deal", { subject: "Re: (FABLEWING ANNEX)" }],
 		["client", { body: "Can we send it to Thimblequill Works?" }],
 	] as const) {
@@ -1445,11 +1469,13 @@ test("unlinked external mail requires a clear open deal mention from a human sen
 			});
 			const { status, body } = await viaJob(message);
 			assert.equal(status, 201, JSON.stringify(body));
-			assert.deepEqual(body.about, []);
+			assert.deepEqual(body.about, [{ deal_id: open }]);
 			assert.equal((await stored(message.email.message_id)).length, 1);
 		});
 	}
 	for (const [name, fields] of [
+		["venue", { body: "Location: 375 Fablewing Lane" }],
+		["signature", { body: "Thanks,\n375 Fablewing Lane" }],
 		["generic", { subject: "Warehouse available" }],
 		["short-name", { subject: "Vireo available" }],
 		["short-street", { subject: "Available at 7 A St" }],
@@ -2843,4 +2869,55 @@ test("partner asks require a confirmed mention on the exact shared record", asyn
 			.rowCount,
 		0,
 	);
+});
+
+test("capture distinguishes street directions and transaction text from a signature", async (t) => {
+	const target = randomUUID(),
+		site = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into deal(id,name,owner_user_id) values ('${target}','Silverwing Annex','${JOE}');
+		insert into property(id,address,name) values ('${site}','742 Fable Road NW','Meadowlark Medical Plaza');
+		insert into deal_property(deal_id,property_id) values ('${target}','${site}'); commit`);
+	for (const [subject, body, reason] of [
+		["Floor plan 742 Fable Road SE", "Please check.", "several_deals"],
+		[
+			"Update",
+			"See you then.\n\nAlex Example\nMeadowlark Medical Plaza\nalex@broker.test",
+			"no_match",
+		],
+		[
+			"Silverwing Annex",
+			"New site:\n17 Novel Ave\ncoordinator@calendar.example.test",
+			"several_deals",
+		],
+	] as const) {
+		await t.test(subject, async () => {
+			const result = await viaJob(mail(randomUUID(), { subject, body }));
+			assert.equal(result.status, 201);
+			assert.deepEqual(result.body.link, { outcome: "review", reason });
+			assert.deepEqual(result.body.about, [{ party_id: CASEY }]);
+		});
+	}
+});
+
+test("capture retains mail from an unknown sender at two practices' shared domain", async () => {
+	const first = randomUUID(),
+		second = randomUUID(),
+		other = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into role(slug,label) values ('client','Client') on conflict do nothing;
+		insert into party(id,kind,name,how_found) values ('${first}','company','Fable Health','inbound'), ('${second}','company','Novel Health','inbound');
+		insert into party_role(party_id,role) values ('${first}','client'), ('${second}','client');
+		insert into party_email(party_id,address,label) values ('${first}','first@shared.example.test','work'), ('${second}','second@shared.example.test','work');
+		insert into deal(id,name,owner_user_id) values ('${other}','Novel Suite','${JOE}');
+		insert into deal_party(deal_id,party_id,role) values ('${DEAL}','${first}','client'), ('${other}','${second}','client'); commit`);
+	const message = mail(randomUUID(), {
+		sender: "staff@shared.example.test",
+		recipients: [],
+	});
+	const { status, body } = await viaJob(message);
+	assert.equal(status, 201, JSON.stringify(body));
+	assert.deepEqual(body.link, { outcome: "review", reason: "several_deals" });
+	assert.deepEqual(body.about, []);
+	assert.equal((await stored(message.email.message_id)).length, 1);
 });

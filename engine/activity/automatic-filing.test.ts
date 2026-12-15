@@ -8,6 +8,7 @@ import { nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { saveFilingJudgment } from "./filing-judgment.ts";
 import { recordEmail } from "./next-record.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
@@ -62,8 +63,8 @@ before(async () => {
 		insert into party_role (party_id, role) values
 			('${singleClient}', 'client'), ('${multiClient}', 'client');
 		insert into party_email (party_id, address, label) values
-			('${singleClient}', 'single-client@example.test', 'work'),
-			('${multiClient}', 'multi-client@example.test', 'work');
+			('${singleClient}', 'client@single.example.test', 'work'),
+			('${multiClient}', 'client@multi.example.test', 'work');
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Example Deal', '${partnerA}'), ('${otherDeal}', 'Other Deal', '${partnerA}'),
 			('${clientDeal}', 'Example Client Deal', '${partnerA}');
@@ -101,7 +102,7 @@ function mail(
 
 function clientMail(name: string, conversation: string, earlier = false) {
 	const message = mail(name, conversation, [], earlier);
-	message.email.sender = "single-client@example.test";
+	message.email.sender = "client@single.example.test";
 	message.email.body = "Confirmed, see you then.";
 	return message;
 }
@@ -299,7 +300,7 @@ test("a reply files to the only client deal from party-only conversation history
 test("party-only conversation history for a client with two deals leaves the reply in review", async () => {
 	const conversation = "Outlook-multi-client";
 	const earlier = clientMail("multi-client-parent", conversation, true);
-	earlier.email.sender = "multi-client@example.test";
+	earlier.email.sender = "client@multi.example.test";
 	assert.deepEqual((await store(earlier)).about, [{ party_id: multiClient }]);
 
 	const message = clientMail("multi-client-reply", conversation);
@@ -381,7 +382,7 @@ test("an added lender stays on the conversation deal and a competing client need
 	});
 	const competing = clientMail("client-competitor-reply", conversation);
 	competing.email.recipients.push({
-		address: "multi-client@example.test",
+		address: "client@multi.example.test",
 		kind: "to",
 	});
 	const reply = await store(competing);
@@ -445,7 +446,7 @@ test("direct client addresses and current company contacts file without a proper
 			('${current}', '${singleClient}', null), ('${former}', '${singleClient}', '2026-10-01');
 		commit;`);
 	for (const [sender, party_id] of [
-		["single-client@example.test", singleClient],
+		["client@single.example.test", singleClient],
 		["direct-client@example.test", direct],
 		["current-client@example.test", current],
 	] as const) {
@@ -1148,7 +1149,7 @@ test("a vendor-only fallback offers and accepts a vendor choice", async () => {
 	}
 });
 
-test("Home offers both filing choices when the email has both kinds of destination", async () => {
+test("Home offers only the remaining vendor choice when the thread answered the deal", async () => {
 	const thread = "Mixed filing review";
 	await store(mail("mixed-parent", thread, [{ deal_id: deal }], true));
 	const message = mail("mixed-review", thread);
@@ -1160,11 +1161,8 @@ test("Home offers both filing choices when the email has both kinds of destinati
 		[
 			{
 				title: "Where to file Example Vendor Contact's email — Floor plan",
-				primary_action: "Review filing",
-				filing_choices: [
-					{ kind: "deal", label: "Choose deal" },
-					{ kind: "vendor", label: "Choose vendor" },
-				],
+				primary_action: "Choose vendor",
+				filing_choices: [{ kind: "vendor", label: "Choose vendor" }],
 			},
 		],
 	);
@@ -1726,3 +1724,252 @@ for (const conflict of [false, true])
 			new Set(ids),
 		);
 	});
+
+test("represented people, practice senders and a site alone select one active deal", async (t) => {
+	const deal = randomUUID();
+	const person = randomUUID(),
+		practice = randomUUID(),
+		property = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party(id,kind,name,how_found) values ('${person}','person','Dr. Mira J. Van Fable, D.D.S., MD','referral'),
+			('${practice}','company','Fable Practice','referral');
+		insert into party_role(party_id,role) values ('${person}','client');
+		insert into deal(id,name,owner_user_id) values ('${deal}','Amberwing Suite','${partnerA}');
+		insert into deal_party(deal_id,party_id,role) values ('${deal}','${person}','client');
+		insert into party_company(person_id,company_id) values ('${person}','${practice}');
+		insert into party_email(party_id,address,label) values ('${practice}','desk@fable.example.test','work'),
+			('${person}','home@private.example.test','personal'), ('${person}','home@personal.example.test','personal');
+		insert into property(id,address,name) values ('${property}','742 North Fable Road','Meadowlark Medical Plaza');
+		insert into deal_property(deal_id,property_id) values ('${deal}','${property}');
+		commit`);
+	const send = (subject: string, sender = "staff@internal.example.test") => {
+		const message = mail(randomUUID(), randomUUID());
+		return save(capture, "activities", {
+			...message,
+			email: { ...message.email, subject, sender },
+		});
+	};
+	for (const [subject, sender] of [
+		["Executed lease Mira J. Van Fable"],
+		["Van Fable meeting"],
+		["Meadowlark"],
+		["Floor plan 742 N. Fable Rd"],
+		["Update", "billing@fable.example.test"],
+		["Update", "home@personal.example.test"],
+	] as const) {
+		const [status, result] = await send(subject, sender);
+		assert.equal(status, 201, JSON.stringify(result));
+		assert.partialDeepStrictEqual(result.about, [{ deal_id: deal }]);
+	}
+	for (const sender of [
+		"billing@sub.fable.example.test",
+		"office@private.example.test",
+		"other@personal.example.test",
+		"new@fakefable.example.test",
+	])
+		assert.equal((await send("Update", sender))[0], 422, sender);
+	for (const subject of [
+		"Meadowlark and Example Client Deal",
+		"Meadowlark and new site 17 Novel Ave",
+	]) {
+		const [status, result] = await send(subject);
+		assert.equal(status, 201);
+		assert.deepEqual(result.about, []);
+	}
+	for (const signature of [
+		"Alex Example\nMeadowlark Property Center\nexample@broker.test",
+		"Alex Example\nMeadowlark Center.\nexample@broker.test",
+		"Alex Example\nMeadowlark Leasing\nexample@broker.test",
+		"Jane Doe\nMeadowlark Center.\nManaging Director\njane@example.com",
+	]) {
+		await t.test(
+			`capture ignores unsigned signature ${signature.replaceAll("\n", " / ")}`,
+			async () => {
+				const message = mail(randomUUID(), randomUUID());
+				message.email.subject = "Update";
+				message.email.body = `See you then.\n\n${signature}`;
+				const result = await store(message);
+				assert.deepEqual(result.about, [{ party_id: contact }]);
+				assert.deepEqual(result.link, {
+					outcome: "review",
+					reason: "no_match",
+				});
+			},
+		);
+	}
+});
+
+test("capture leaves competing streets and distinct directions unfiled", async (t) => {
+	const site = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into property(id,address) values ('${site}','742 Fable Road North');
+		insert into deal_property(deal_id,property_id) values ('${clientDeal}','${site}'); commit`);
+	for (const [subject, body] of [
+		[
+			"Example Client Deal",
+			"New site:\n\n19 Fable Ave\ncoordinator@calendar.example.test",
+		],
+		[
+			"Example Client Deal",
+			"19 Fable Ave\nPlease confirm\ncoordinator@calendar.example.test",
+		],
+		[
+			"Example Client Deal",
+			"Hi Alex,\n\n19 Fable Ave\nPlease confirm.\ncoordinator@calendar.example.test",
+		],
+		[
+			"Example Client Deal",
+			"Hi Alex,\n\n19 Fable Ave\nPlease confirm.\nAlex Morgan\ncoordinator@calendar.example.test",
+		],
+		["Floor plan 742 Fable Road N.W.", "Please confirm"],
+	] as const) {
+		await t.test(`${subject} / ${body.replaceAll("\n", " ")}`, async () => {
+			const message = mail(randomUUID(), randomUUID());
+			message.email.subject = subject;
+			message.email.body = body;
+			const result = await store(message);
+			assert.deepEqual(result.about, [{ party_id: contact }]);
+			assert.deepEqual(result.link, {
+				outcome: "review",
+				reason: "several_deals",
+			});
+		});
+	}
+});
+
+test("empty deal judgment uses fresh evidence and leaves the vendor choice", async () => {
+	const message = mail(randomUUID(), randomUUID());
+	message.email.subject = "Lease at Moonlark Annex";
+	const { activity_id } = await store(message);
+	await db.query(
+		`begin; set local engine.job='old_system'; update deal set name='Moonlark Annex' where id='${deal}'; commit`,
+	);
+	await nextTransaction(writerUrl, "save", async (tx) => {
+		await stampNextSave(tx, partner);
+		await saveFilingJudgment(
+			tx,
+			{
+				...message.email,
+				id: randomUUID(),
+				activity_id,
+				authored: null,
+				history: null,
+				destinations: [
+					{ kind: "deal", id: deal },
+					{ kind: "vendor", id: vendor },
+				],
+			},
+			[],
+		);
+	});
+	assert.deepEqual(
+		(
+			await db.query(
+				"select reason from doc_handled_mail where activity_id=$1",
+				[activity_id],
+			)
+		).rows,
+		[{ reason: "judgment" }],
+	);
+	assert.deepEqual(
+		(
+			await db.query("select filing_scope from proposal where activity_id=$1", [
+				activity_id,
+			])
+		).rows,
+		[{ filing_scope: "vendor" }],
+	);
+});
+
+test("Studio and proposals use the stored envelope when active evidence changes", async () => {
+	const target = randomUUID(),
+		site = randomUUID(),
+		counterparty = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party (id,kind,name) values ('${counterparty}','person','Example Broker');
+		insert into party_email(party_id,address,label) values ('${counterparty}','listing@broker.test','work');
+		insert into deal(id,name,owner_user_id) values ('${target}','Frostwing Renewal','${partnerA}');
+		insert into deal_party(deal_id,party_id,role) values ('${target}','${counterparty}','vendor'), ('${otherDeal}','${counterparty}','vendor');
+		commit`);
+	const captureFloor = async () => {
+		const message = mail(randomUUID(), randomUUID());
+		message.email.subject = "Floor plan 728 West Flutter Lane";
+		message.email.sender = "listing@broker.test";
+		message.email.body = evidence + "\nLocation: 172 Unrelated Way";
+		return (await store(message)).activity_id;
+	};
+	const direct = await captureFloor(),
+		proposed = await captureFloor(),
+		wrong = await captureFloor();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into property(id,address) values ('${site}','728 W Flutter Ln');
+		insert into deal_property(deal_id,property_id) values ('${target}','${site}'); commit`);
+	const file = (source: string, deal_id: string) =>
+		save(capture, `activities/${source}/about`, {
+			idempotency_key: randomUUID(),
+			about: [{ deal_id }],
+		});
+	assert.equal((await file(direct, target))[0], 200);
+	await propose(proposed, target);
+	assert.equal((await file(wrong, otherDeal))[0], 200);
+	const { rows } = await db.query(
+		"select activity_id,deal_id from activity_about where activity_id=any($1::uuid[]) and deal_id is not null order by activity_id",
+		[[direct, proposed, wrong]],
+	);
+	assert.deepEqual(
+		rows,
+		[direct, proposed]
+			.sort()
+			.map((activity_id) => ({ activity_id, deal_id: target })),
+	);
+	assert.equal((await filingProposals(wrong)).length, 1);
+});
+
+test("a locked Always ask overrides a partner's current rules on a unique target", async () => {
+	const message = mail(randomUUID(), randomUUID());
+	message.email.subject = "Executed lease for Example Client Deal";
+	await db.query(
+		"update doc_action_policy set locked_choice='always_ask' where action_kind='filing'",
+	);
+	try {
+		const result = await store(message);
+		assert.deepEqual(result.link, { outcome: "review", reason: "always_ask" });
+		assert.deepEqual(result.about, [{ party_id: contact }]);
+		assert.equal((await filingProposals(result.activity_id)).length, 1);
+	} finally {
+		await db.query(
+			"update doc_action_policy set locked_choice=null where action_kind='filing'",
+		);
+	}
+});
+
+test("a shared practice domain keeps Studio direct and proposed filings pending", async () => {
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party_email(party_id,address,label) values
+			('${singleClient}','first@shared.example.test','work'),
+			('${multiClient}','second@shared.example.test','work'); commit`);
+	const receive = async () => {
+		const message = mail(randomUUID(), randomUUID());
+		message.email.sender = "staff@shared.example.test";
+		message.email.recipients.push({
+			address: "contact@example.test",
+			kind: "to",
+		});
+		return (await store(message)).activity_id;
+	};
+	const direct = await receive(),
+		proposed = await receive();
+	const [status] = await save(capture, `activities/${direct}/about`, {
+		idempotency_key: randomUUID(),
+		about: [{ deal_id: clientDeal }],
+	});
+	assert.equal(status, 200);
+	await propose(proposed, clientDeal);
+	const { rows } = await db.query(
+		"select deal_id from activity_about where activity_id=any($1::uuid[]) and deal_id is not null",
+		[[direct, proposed]],
+	);
+	assert.deepEqual(rows, []);
+	for (const activity of [direct, proposed])
+		assert.equal((await filingProposals(activity)).length, 1);
+});
