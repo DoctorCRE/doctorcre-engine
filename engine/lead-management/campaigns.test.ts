@@ -48,7 +48,7 @@ test("schedules deterministic non-round Central time slots through a DST weekend
 		);
 		for (const [index, time] of times.entries()) {
 			assert.ok(time % 30 !== 0);
-			assert.ok((time >= 465 && time <= 675) || (time >= 810 && time <= 1050));
+			assert.ok((time >= 465 && time <= 675) || (time >= 810 && time <= 1260));
 			const previous = times[index - 1];
 			if (previous !== undefined && previous < 810 === time < 810) {
 				assert.ok(
@@ -61,12 +61,13 @@ test("schedules deterministic non-round Central time slots through a DST weekend
 	assert.deepEqual(scheduleStaggeredSends({ ...request, dailyCap: 0 }), []);
 });
 
-test("Friday afternoon outreach schedules through 5:29 Central and resumes Monday morning after close", () => {
+test("Friday outreach schedules through 8:59 PM Central and resumes Monday morning", () => {
 	for (const [startAt, earliest, latest] of [
-		["2026-12-18T23:00:00Z", "2026-12-18 17:01", "2026-12-18 17:29"],
-		["2026-12-18T23:29:00Z", "2026-12-18 17:29", "2026-12-18 17:29"],
-		["2026-12-18T23:31:00Z", "2026-12-21 07:45", "2026-12-21 11:15"],
-		["2026-12-18T23:35:00Z", "2026-12-21 07:45", "2026-12-21 11:15"],
+		["2026-12-19T00:00:00Z", "2026-12-18 18:01", "2026-12-18 20:59"],
+		["2026-12-19T02:59:00Z", "2026-12-18 20:59", "2026-12-18 20:59"],
+		["2026-12-19T03:00:00Z", "2026-12-21 07:45", "2026-12-21 11:15"],
+		["2026-12-19T03:01:00Z", "2026-12-21 07:45", "2026-12-21 11:15"],
+		["2026-12-19T05:00:00Z", "2026-12-21 07:45", "2026-12-21 11:15"],
 	] as const) {
 		const [send] = scheduleStaggeredSends({
 			sends: touches.slice(0, 1),
@@ -75,7 +76,10 @@ test("Friday afternoon outreach schedules through 5:29 Central and resumes Monda
 		});
 		assert.ok(send);
 		const scheduled = central.format(new Date(send.scheduled_for));
-		assert.ok(scheduled >= earliest && scheduled <= latest, scheduled);
+		assert.ok(
+			scheduled >= earliest && scheduled <= latest,
+			`${startAt} scheduled for ${scheduled}`,
+		);
 	}
 });
 

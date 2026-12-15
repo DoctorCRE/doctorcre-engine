@@ -47,7 +47,7 @@ const DAY = 24 * 60 * MINUTE;
 const CENTRAL = "America/Chicago";
 const WINDOWS = [
 	[465, 675],
-	[810, 1050],
+	[810, 1260],
 ] as const;
 
 type ScheduleTouch = {

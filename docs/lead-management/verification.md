@@ -19,7 +19,7 @@ All verification runs hermetically with synthetic fixtures (zero real client/doc
    - Synthetic CoStar CSV fixture parses month-precision `estimated_lease_on`, sets explicit estimate source, and tags no-email rows as `walk_in`.
    - Synthetic `LocalMxVerifier` + stub `HttpApiVerifier` classify valid, invalid syntax, disposable, role address (`info@`), `mx_ok`, and `verified` accurately.
 4. **Staggered scheduler, DNC gate, kill switch & bounce circuit breaker (`engine/lead-management/campaigns.test.ts` + `studio/mail/tests/test_lead_outreach.py`):**
-   - Enrolling 12 verified candidates with `daily_cap = 5` schedules 5 sends on Day 1, 5 on Day 2, and 2 on Day 3, all inside Mon–Fri 07:45–11:15 / 13:30–17:30 Central with 22–58 minute gaps and zero round `:00/:30` timestamps.
+   - Enrolling 12 verified candidates with `daily_cap = 5` schedules 5 sends on Day 1, 5 on Day 2, and 2 on Day 3, all inside Mon–Fri 07:45–11:15 / 13:30–21:00 Central with 22–58 minute gaps and zero round `:00/:30` timestamps.
    - Recipient in `active_do_not_contact` is blocked at enrollment AND double-checked via `/jobs/mail-contact-policy` at Studio dispatch.
    - Enabling `paused = true` immediately causes `/jobs/lead-outreach/due` to return `[]`.
    - Inbound human reply stops remaining touches and promotes candidate to `Engaged` owned by the sending partner.

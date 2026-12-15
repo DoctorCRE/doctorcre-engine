@@ -89,10 +89,15 @@ class LeadOutreachTests(unittest.TestCase):
         self.assertEqual(list((self.root / "lead-outreach").glob("*.json")), [])
         self.assertEqual(len(self.presses), 1)
 
-    def test_central_afternoon_window_closes_after_530(self):
-        for minute, allowed in ((29, True), (30, True), (31, False)):
-            with self.subTest(minute=minute):
-                self.assertEqual(in_send_window(NOW.replace(hour=23, minute=minute)), allowed)
+    def test_central_evening_window_allows_sends_through_9_pm(self):
+        for instant, allowed in (
+            ("2026-12-15T00:00:00Z", True),
+            ("2026-12-15T03:00:00Z", True),
+            ("2026-12-15T03:01:00Z", False),
+            ("2026-12-15T05:00:00Z", False),
+        ):
+            with self.subTest(instant=instant):
+                self.assertEqual(in_send_window(datetime.fromisoformat(instant)), allowed)
 
     def test_overdue_backlog_waits_for_working_hours_and_one_send_per_slot(self):
         friday = "2026-03-06T18:00:00Z"

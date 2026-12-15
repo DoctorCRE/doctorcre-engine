@@ -409,7 +409,7 @@ test("the daily batch drafts the likeliest prospects once, one campaign at a tim
 	});
 	for (const [index, minute] of minutes.entries()) {
 		assert.ok(
-			(minute >= 465 && minute <= 675) || (minute >= 810 && minute <= 1050),
+			(minute >= 465 && minute <= 675) || (minute >= 810 && minute <= 1260),
 		);
 		const previous = minutes[index - 1];
 		if (previous !== undefined) assert.ok(minute - previous >= 22);
@@ -1048,7 +1048,7 @@ test("today's batch fits the sends already booked today and says when a late app
 		/^2026-12-15T/,
 	);
 
-	t.mock.timers.setTime(Date.parse("2026-12-16T23:35:00Z"));
+	t.mock.timers.setTime(Date.parse("2026-12-17T03:01:00Z"));
 	const late = await daily(partner("/outreach/daily-batch/prepare", {}));
 	assert.ok(late.drafts.length > 0);
 	const lateApproval = await expectJson(
@@ -1056,31 +1056,41 @@ test("today's batch fits the sends already booked today and says when a late app
 			preview_fingerprint: late.preview_fingerprint,
 		}),
 	);
-	assert.match(
-		String(
-			(lateApproval as { first_scheduled_at?: unknown }).first_scheduled_at,
-		),
-		/^2026-12-17T/,
+	const first = String(
+		(lateApproval as { first_scheduled_at?: unknown }).first_scheduled_at,
+	);
+	assert.ok(
+		Date.parse(first) >= Date.parse("2026-12-17T13:45:00Z") &&
+			Date.parse(first) <= Date.parse("2026-12-17T17:15:00Z"),
+		first,
 	);
 });
 
-test("an approval at 4:45 Central starts Touch 1 that afternoon", async (t) => {
-	const { partner, daily } = await setup(t);
-	await expectJson(await partner("/outreach/control", { daily_cap: 1 }));
-	const batch = await daily(partner("/outreach/daily-batch/prepare", {}));
-	t.mock.timers.setTime(Date.parse("2026-12-15T22:45:00Z"));
-	const approval = await expectJson(
-		await partner("/outreach/daily-batch/approve", {
-			preview_fingerprint: batch.preview_fingerprint,
-		}),
-	);
-	assert.partialDeepStrictEqual(approval, { approved: 1 });
-	const first = Date.parse(
-		String((approval as { first_scheduled_at?: unknown }).first_scheduled_at),
-	);
-	assert.ok(first >= Date.parse("2026-12-15T22:45:00Z"));
-	assert.ok(first <= Date.parse("2026-12-15T23:30:00Z"));
-});
+for (const [centralTime, approvedAt] of [
+	["6:00 PM", "2026-12-16T00:00:00Z"],
+	["8:59 PM", "2026-12-16T02:59:00Z"],
+] as const) {
+	test(`an approval at ${centralTime} Central starts Touch 1 that evening`, async (t) => {
+		const { partner, daily } = await setup(t);
+		await expectJson(await partner("/outreach/control", { daily_cap: 1 }));
+		const batch = await daily(partner("/outreach/daily-batch/prepare", {}));
+		t.mock.timers.setTime(Date.parse(approvedAt));
+		const approval = await expectJson(
+			await partner("/outreach/daily-batch/approve", {
+				preview_fingerprint: batch.preview_fingerprint,
+			}),
+		);
+		assert.partialDeepStrictEqual(approval, { approved: 1 });
+		const first = String(
+			(approval as { first_scheduled_at?: unknown }).first_scheduled_at,
+		);
+		assert.ok(
+			Date.parse(first) >= Date.parse(approvedAt) &&
+				Date.parse(first) <= Date.parse("2026-12-16T02:59:00Z"),
+			first,
+		);
+	});
+}
 
 test("a campaign roster past one page reports its true size and loads the rest", async (t) => {
 	const { partner, db } = await setup(t);
