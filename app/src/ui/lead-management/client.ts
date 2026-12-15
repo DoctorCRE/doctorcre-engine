@@ -556,6 +556,7 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       return dailyOutreach.parse(await response.json());
     },
     async editDailyDraft(input: {
+      rewrite_id: string | null;
       enrollment_id: string;
       subject: string;
       body: string;

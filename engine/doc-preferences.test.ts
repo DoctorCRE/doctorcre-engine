@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
+import { claimRewrite, finishRewrite } from "./doc-draft-rewrites.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import {
 	docActionAsks,
@@ -100,7 +101,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 	}
 	t.beforeEach(async () => {
 		await db.query(
-			"delete from next.doc_preference; delete from next.doc_turn; delete from next.doc_conversation",
+			"delete from next.doc_draft_rewrite; delete from next.doc_preference_signal; delete from next.doc_preference_learning; delete from next.doc_preference; delete from next.doc_turn; delete from next.doc_conversation",
 		);
 	});
 	const config = { appOrigin, connectionString, secret };
@@ -134,9 +135,9 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		PARTNER_APP_ORIGIN: appOrigin,
 		PARTNER_AUTH_SECRET: secret,
 	};
-	async function request(headers: HeadersInit, body?: object) {
+	async function request(headers: HeadersInit, body?: object, url = path) {
 		return partnerApp.request(
-			`${appOrigin}${path}`,
+			`${appOrigin}${url}`,
 			{
 				headers,
 				...(body && { method: "POST", body: JSON.stringify(body) }),
@@ -216,6 +217,505 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		);
 	};
 
+	async function rewriteLength(partner: keyof typeof users) {
+		const id = randomUUID();
+		await assertStatus(
+			await doc(partner === "joe" ? joe : dell, "draft-rewrites", {
+				idempotency_key: id,
+				target: { kind: "local", editor_id: randomUUID() },
+				subject: "Plan",
+				body: "Time for a review",
+				instruction: "Shorter",
+			}),
+			202,
+		);
+		const work = await docLinkOwnerTransaction(
+			connectionString,
+			users[partner],
+			(tx) =>
+				claimRewrite(
+					tx,
+					id,
+					{ provider: "claude", model: null, effort: null },
+					connectionString,
+				),
+		);
+		assert.ok(work);
+		assert.equal(
+			await docLinkOwnerTransaction(connectionString, users[partner], (tx) =>
+				finishRewrite(
+					tx,
+					users[partner],
+					work.claim_id,
+					{ kind: "answered", result: { subject: "Plan", body: "Review" } },
+					connectionString,
+				),
+			),
+			204,
+		);
+		return work.draft_length;
+	}
+	const suggestionPath = `${path}/suggestion`;
+	async function suggest(headers: HeadersInit, body?: object, status = 200) {
+		const response = await request(headers, body, suggestionPath);
+		await assertStatus(response, status);
+		assert.equal(response.headers.get("Cache-Control"), "no-store");
+		return response.json<{
+			suggestion: null | {
+				state: string;
+				offer_version: string;
+				applied_revision: string;
+				examples: unknown[];
+			};
+			outcome?: string;
+			error?: string;
+		}>();
+	}
+	async function examples(owner = users.joe) {
+		await db.query(
+			`insert into doc_preference_signal(user_id,signal,source_action_id)
+			select $1,'shorter_drafts_for',kind || '/' || gen_random_uuid() || '/2'
+			from unnest(array['reply','doc_email','daily']) kind`,
+			[owner],
+		);
+	}
+	async function offered(headers: HeadersInit = joe) {
+		const { suggestion } = await suggest(headers);
+		assert.ok(suggestion);
+		assert.equal(suggestion.state, "offered");
+		assert.match(suggestion.offer_version, /^[a-f0-9]{64}$/);
+		assert.equal(suggestion.examples.length, 3);
+		return suggestion.offer_version;
+	}
+	await t.test(
+		"the private migration rejects open-ended evidence and incomplete decisions on rerun",
+		async () => {
+			const migration = await readSchema("add-doc-preference-signal.sql");
+			await db.query(migration);
+			await db.query(migration);
+			for (const [signal, source] of [
+				["prompt", "raw text"],
+				["drop_reply", "drop_mark/1"],
+				["daily_skip", `daily_skip/${users.joe}/1`],
+				["rewrite_kept", `reply/${users.joe}/1`],
+				["shorter_drafts_for", `reply/${users.joe}/01`],
+				["undo_mail_link", "undo_mail_link/0"],
+			]) {
+				await assert.rejects(
+					db.query(
+						"insert into doc_preference_signal(user_id,signal,source_action_id) values ($1,$2,$3)",
+						[users.joe, signal, source],
+					),
+					{ code: "23514" },
+				);
+			}
+			await assert.rejects(
+				db.query(
+					"insert into doc_preference_learning(user_id,decision) values ($1,'used')",
+					[users.joe],
+				),
+				{ code: "23514" },
+			);
+		},
+	);
+	await t.test(
+		"invalid suggestion bodies never change the preference",
+		async () => {
+			for (const input of [
+				{ action: "use", offer_version: "a".repeat(64), owner: users.joe },
+				{ action: "dismiss", offer_version: "missing" },
+				{ action: "undo", applied_revision: "bad" },
+			])
+				await suggest(joe, { ...input, idempotency_key: randomUUID() }, 400);
+			assert.equal((await read(joe, "draft_length")).saved, false);
+		},
+	);
+	const use = (offer_version: string) => ({
+		action: "use",
+		offer_version,
+		idempotency_key: randomUUID(),
+	});
+	const undo = (applied_revision: string) => ({
+		action: "undo",
+		applied_revision,
+		idempotency_key: randomUUID(),
+	});
+	await t.test(
+		"three independent accepted replies offer one private choice, with no shared guidance",
+		async () => {
+			const body =
+				"one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
+			const knowledge = () =>
+				db.query("select id from knowledge_item order by id");
+			const before = await knowledge();
+			const ids = [randomUUID(), randomUUID(), randomUUID()];
+			for (const [i, id] of ids.entries()) {
+				await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${users.joe}';
+				insert into activity(id,kind,happened_at) values ('${id}','email',now());
+				insert into email(activity_id,message_id,sender,subject,body) values ('${id}','${id}@example.test','sender@example.test','Plan','Please reply');
+				insert into email_mailbox(activity_id,user_id) values ('${id}','${users.joe}');
+				insert into activity_about(activity_id,party_id) values ('${id}','${users.joe}');
+				insert into reply_draft(id,email_activity_id,owner_user_id,proposed_by_job,evidence,subject,body)
+					values ('${id}','${id}','${users.joe}','mail_capture','Please reply','Plan','${body}'); commit`);
+				const url = `/api/engine/reply-drafts/${id}/edit`;
+				const intent = {
+					idempotency_key: randomUUID(),
+					version: 1,
+					subject: "Plan",
+					body: body.split(" ").slice(0, 12).join(" "),
+					rewrite_id: null,
+				};
+				for (const _ of [1, 2])
+					await assertStatus(await request(joe, intent, url), 200);
+				await assertStatus(
+					await request(joe, { ...intent, rewrite_id: randomUUID() }, url),
+					409,
+				);
+				if (!i)
+					await assertStatus(
+						await request(
+							joe,
+							{
+								...intent,
+								version: 2,
+								idempotency_key: randomUUID(),
+								body: "one two three",
+							},
+							url,
+						),
+						200,
+					);
+				if (i < 2) assert.deepEqual(await suggest(joe), { suggestion: null });
+			}
+			assert.equal(
+				(await db.query("select from doc_preference_signal")).rowCount,
+				4,
+			);
+			const token = await offered();
+			assert.equal(await offered(), token);
+			assert.deepEqual(await suggest(dell), { suggestion: null });
+			assert.equal(
+				(await suggest(dell, use(token), 409)).error,
+				"version_conflict",
+			);
+			assert.ok(
+				(await claim("joe")).some(
+					(p) => p.key === "draft_length" && p.value === "standard",
+				),
+			);
+			assert.equal(await rewriteLength("joe"), "standard");
+			const stale = use(token);
+			await inOrder(
+				async () =>
+					assertStatus(
+						await request(
+							joe,
+							{
+								idempotency_key: randomUUID(),
+								version: 2,
+								subject: "Plan",
+								body: "one two three",
+								rewrite_id: null,
+							},
+							`/api/engine/reply-drafts/${ids[2]}/edit`,
+						),
+						200,
+					),
+				() => suggest(joe, stale, 409),
+			);
+			const intent = use(await offered());
+			assert.notEqual(intent.offer_version, token);
+			const applied = await suggest(joe, intent);
+			assert.equal(applied.outcome, "used");
+			assert.equal(applied.suggestion?.state, "applied");
+			assert.deepEqual(await suggest(joe, intent), applied);
+			assert.equal(
+				(await suggest(joe, { ...intent, action: "dismiss" }, 409)).error,
+				"key_reuse",
+			);
+			assert.equal(
+				(await suggest(dell, intent, 409)).error,
+				"version_conflict",
+			);
+			assert.ok(
+				(await claim("joe")).some(
+					(p) => p.key === "draft_length" && p.value === "short",
+				),
+			);
+			assert.ok(
+				(await claim("dell")).some(
+					(p) => p.key === "draft_length" && p.value === "standard",
+				),
+			);
+			assert.equal(await rewriteLength("joe"), "short");
+			assert.equal(await rewriteLength("dell"), "standard");
+			assert.ok(applied.suggestion);
+			const reverse = undo(applied.suggestion.applied_revision);
+			await suggest(dell, reverse, 404);
+			for (const _ of [1, 2])
+				assert.deepEqual(await suggest(joe, reverse), {
+					outcome: "undone",
+					suggestion: null,
+				});
+			assert.equal(
+				(
+					await suggest(
+						joe,
+						{ ...reverse, applied_revision: randomUUID() },
+						409,
+					)
+				).error,
+				"key_reuse",
+			);
+			assert.deepEqual(await suggest(joe, intent), {
+				outcome: "used",
+				suggestion: null,
+			});
+			assert.equal((await read(joe, "draft_length")).saved, false);
+			assert.equal(await rewriteLength("joe"), "standard");
+			assert.deepEqual(
+				(await claim("joe")).find((p) => p.key === "draft_length"),
+				draftLength("standard"),
+			);
+			await examples();
+			assert.deepEqual(await suggest(joe), { suggestion: null });
+			assert.deepEqual((await knowledge()).rows, before.rows);
+			assert.deepEqual(
+				(
+					await db.query(
+						"select answer from save_receipt where idempotency_key=$1",
+						[intent.idempotency_key],
+					)
+				).rows,
+				[{ answer: { outcome: "used" } }],
+			);
+		},
+	);
+	await t.test(
+		"the 30 day window excludes old and future examples, ties favor contradictions",
+		async () => {
+			await examples();
+			const initial = await offered();
+			await db.query(
+				"update doc_preference_signal set observed_at=now()-interval '30 days' where source_action_id like 'daily/%'",
+			);
+			assert.equal((await suggest(joe)).suggestion, null);
+			await suggest(joe, use(initial), 409);
+			await db.query(
+				"update doc_preference_signal set observed_at=now()+interval '1 day' where source_action_id like 'daily/%'",
+			);
+			assert.equal((await suggest(joe)).suggestion, null);
+			await db.query(
+				"update doc_preference_signal set observed_at=now()-interval '29 days'",
+			);
+			const token = await offered();
+			const {
+				rows: [expected],
+			} = await db.query(
+				"select (observed_at at time zone 'America/Chicago')::date::text as date from doc_preference_signal limit 1",
+			);
+			assert.deepEqual(
+				(await suggest(joe)).suggestion?.examples,
+				["daily", "doc_email", "reply"].map((kind) => ({
+					kind,
+					date: expected.date,
+				})),
+			);
+			await db.query(
+				`insert into doc_preference_signal select user_id, 'drop_reply_too_short','drop_reply/'||gen_random_uuid()||'/1',observed_at from doc_preference_signal limit 1`,
+			);
+			await suggest(joe, use(token), 409);
+			assert.equal((await suggest(joe)).suggestion, null);
+			await examples();
+			await db.query(`insert into doc_preference_signal (user_id,signal,source_action_id) values
+			('${users.joe}','daily_skip','daily_skip/'||gen_random_uuid()),('${users.joe}','undo_mail_link','undo_mail_link/1'),('${users.joe}','drop_mark','drop_mark/1')`);
+			await offered();
+			await db.query(
+				`insert into doc_preference_signal(user_id,signal,source_action_id) values ('${users.joe}','shorter_drafts_against','reply/'||gen_random_uuid()||'/1')`,
+			);
+			assert.equal((await suggest(joe)).suggestion, null);
+		},
+	);
+	await t.test(
+		"dismissal stays private and closed after new examples",
+		async () => {
+			await examples();
+			await examples(users.dell);
+			const intent = { ...use(await offered()), action: "dismiss" };
+			assert.notEqual(await offered(dell), intent.offer_version);
+			await suggest(dell, intent, 409);
+			for (const _ of [1, 2])
+				assert.deepEqual(await suggest(joe, intent), {
+					outcome: "dismissed",
+					suggestion: null,
+				});
+			await suggest(joe, { ...intent, action: "use" }, 409);
+			await examples();
+			assert.equal((await suggest(joe)).suggestion, null);
+			assert.ok(
+				(await claim("joe")).some(
+					(p) => p.key === "draft_length" && p.value === "standard",
+				),
+			);
+			assert.equal(await rewriteLength("joe"), "standard");
+			await offered(dell);
+		},
+	);
+	async function inOrder(
+		first: () => Promise<unknown>,
+		second: () => Promise<unknown>,
+	) {
+		await db.query("begin");
+		const pending: Promise<unknown>[] = [];
+		try {
+			await db.query(
+				"select pg_advisory_xact_lock(hashtextextended('doc draft length '||$1,0))",
+				[users.joe],
+			);
+			for (const action of [first, second]) {
+				const result = action();
+				const deadline = AbortSignal.timeout(15000);
+				pending.push(result);
+				for (;;) {
+					deadline.throwIfAborted();
+					const { rowCount } = await Promise.race([
+						db.query(`select from pg_locks held join pg_locks waiting using (locktype,database,classid,objid,objsubid)
+						where held.pid=pg_backend_pid() and held.locktype='advisory' and not waiting.granted`),
+						result.then(() => assert.fail("save bypassed the owner lock")),
+					]);
+					if (rowCount === pending.length) break;
+				}
+			}
+		} finally {
+			await db.query("rollback");
+			await Promise.all(pending);
+		}
+	}
+	await t.test(
+		"a queued Use closes the offer before a competing Dismiss",
+		async () => {
+			await examples();
+			const token = await offered();
+			await inOrder(
+				() => suggest(joe, use(token)),
+				() => suggest(joe, { ...use(token), action: "dismiss" }, 409),
+			);
+			assert.equal((await read(joe, "draft_length")).value, "short");
+		},
+	);
+	await t.test(
+		"a manual reset invalidates the waiting offer, and Undo restores a prior choice",
+		async () => {
+			await examples();
+			const intent = use(await offered());
+			await inOrder(
+				() => edit(joe, "draft_length", null),
+				() => suggest(joe, intent, 409),
+			);
+			await edit(joe, "draft_length", "detailed");
+			const { suggestion } = await suggest(joe, use(await offered()));
+			assert.ok(suggestion);
+			await suggest(joe, undo(suggestion.applied_revision));
+			assert.equal((await read(joe, "draft_length")).value, "detailed");
+		},
+	);
+	for (const prior of [null, "detailed"]) {
+		await t.test(
+			`Undo respects a later explicit short setting after ${prior}`,
+			async () => {
+				await examples();
+				const { suggestion } = await suggest(joe, use(await offered()));
+				assert.ok(suggestion);
+				if (prior) await edit(joe, "draft_length", prior);
+				await inOrder(
+					() => edit(joe, "draft_length", "short"),
+					() => suggest(joe, undo(suggestion.applied_revision), 409),
+				);
+				assert.equal((await read(joe, "draft_length")).value, "short");
+				assert.equal((await suggest(joe)).suggestion, null);
+			},
+		);
+	}
+	await t.test(
+		"only the stamped human can read evidence and receipts",
+		async () => {
+			await examples();
+			const command = use(await offered());
+			await suggest(joe, command);
+			for (const [stamp, actor] of [
+				["", null],
+				[`set local engine.user_id='${users.dell}'`, users.dell],
+				[
+					`set local engine.user_id='${users.joe}';set local engine.job='mail_capture'`,
+					null,
+				],
+			] as const) {
+				try {
+					await db.query(`begin; set local role engine; ${stamp}`);
+					for (const table of [
+						"doc_preference_signal",
+						"doc_preference_learning",
+					])
+						assert.equal((await db.query(`select from ${table}`)).rowCount, 0);
+					assert.equal(
+						(
+							await db.query(
+								"select from save_receipt where idempotency_key=$1",
+								[command.idempotency_key],
+							)
+						).rowCount,
+						0,
+					);
+					const insert = db.query(
+						"insert into doc_preference_signal(signal,source_action_id) values ('drop_mark','drop_mark/1') returning user_id",
+					);
+					if (actor)
+						assert.deepEqual((await insert).rows, [{ user_id: actor }]);
+					else await assert.rejects(insert);
+				} finally {
+					await db.query("rollback");
+				}
+			}
+			for (const table of [
+				"doc_preference_signal",
+				"doc_preference_learning",
+			]) {
+				try {
+					await db.query(
+						`begin;set local role engine_reader; set local engine.user_id='${users.joe}'`,
+					);
+					assert.equal(
+						(
+							await db.query(
+								"select from save_receipt where idempotency_key=$1",
+								[command.idempotency_key],
+							)
+						).rowCount,
+						0,
+					);
+					await assert.rejects(db.query(`select from ${table}`), {
+						code: "42501",
+					});
+				} finally {
+					await db.query("rollback");
+				}
+				assert.deepEqual(
+					(
+						await db.query(
+							`select has_table_privilege('engine_reader',$1,'select') as readable,to_regclass('next_partner.'||$1) as exposed`,
+							[table],
+						)
+					).rows,
+					[{ readable: false, exposed: null }],
+				);
+				assert.equal(
+					(await db.query("select from change where table_name=$1", [table]))
+						.rowCount,
+					0,
+				);
+			}
+		},
+	);
 	await t.test(
 		"saving filing Always ask routes verified vendor mail to partner review",
 		async () => {

@@ -66,6 +66,8 @@ Home shows the latest email first and summarizes earlier emails in dated bullets
 
 Email reviews separate the latest sender's words from quoted history and link to the exact source. The mailbox owner edits and authorizes the draft and recipients. The Engine checks the mailbox’s Outlook sender before scheduling and again before release. If the sender is unavailable, the draft stays editable. A scheduled reply can still be cancelled before dispatch. Existing direct mailbox delivery remains separate. A reply with an uncertain outcome stays pending until it can be checked. [Reply drafts](../new-database.md#reply-drafts)
 
+Only saved edits to replies and first outreach messages count toward [personal draft length](doc.md#personal-draft-length) on Home. Discarding a rewrite, copying a local draft or skipping an outreach message cannot teach Doc to shorten mail.
+
 The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history. Updates is no longer a separate screen; its address opens Home.
 
 ## Cover

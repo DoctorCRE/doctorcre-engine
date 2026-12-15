@@ -20,6 +20,7 @@ import {
 	uuid,
 } from "./doc-email-draft.ts";
 import { playbookChoiceField } from "./doc-playbook-choice.ts";
+import { learnDraft } from "./doc-preference-learning.ts";
 import { currentProposalGuidance } from "./doc-task-guidance.ts";
 import { findUnfilledTemplateSlots } from "./email-templates/template.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
@@ -452,7 +453,11 @@ export async function lockDocEmailCopy(tx: Transaction<DB>, id: string) {
 	};
 }
 
-const change = z.strictObject({ idempotency_key: uuid, version });
+const change = z.strictObject({
+	idempotency_key: uuid,
+	version,
+	rewrite_id: uuid.nullish(),
+});
 
 async function currentDocEmailGuidance(
 	tx: Transaction<DB>,
@@ -526,8 +531,12 @@ export function changeDocEmail(action: "edit" | "approve") {
 			(body) => {
 				const id = uuid.safeParse(c.req.param("id")).data;
 				if (!id) return new Refusal(404, "not_found");
-				const { idempotency_key, version, ...fields } = body;
-				const args = change.safeParse({ idempotency_key, version });
+				const { idempotency_key, version, rewrite_id, ...fields } = body;
+				const args = change.safeParse({
+					idempotency_key,
+					version,
+					...(rewrite_id !== undefined && { rewrite_id }),
+				});
 				const content = (action === "approve" ? approval : edits).safeParse(
 					fields,
 				);
@@ -541,7 +550,10 @@ export function changeDocEmail(action: "edit" | "approve") {
 					...(typeof cc === "string" && { cc }),
 				};
 			},
-			async (tx, { id, idempotency_key, version, cc, ...content }) => {
+			async (
+				tx,
+				{ id, idempotency_key, version, cc, rewrite_id, ...content },
+			) => {
 				const draft = await lockDraft(tx, id);
 				exactVersion(draft, version);
 				if (action === "approve") {
@@ -597,6 +609,14 @@ export function changeDocEmail(action: "edit" | "approve") {
 							attachments,
 						});
 				}
+				await learnDraft(
+					tx,
+					{ kind: "doc_email", draft_id: draft.id, version },
+					saved.version,
+					draft,
+					saved,
+					rewrite_id,
+				);
 				return readDocEmailCard(tx, id);
 			},
 			200,

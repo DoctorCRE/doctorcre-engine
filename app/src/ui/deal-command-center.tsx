@@ -917,7 +917,7 @@ export function mountDealReplySteering(host: HTMLElement) {
   const root = createRoot(host);
   return {
     update(props: Parameters<typeof DraftSteering>[0]) {
-      flushSync(() => root.render(<DraftSteering {...props} />));
+      flushSync(() => root.render(<DraftSteering key={props.liveVersion} {...props} />));
     },
     dispose: () => root.unmount(),
   };

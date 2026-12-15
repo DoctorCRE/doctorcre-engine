@@ -15,12 +15,12 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import {
+  type AttributedDraft,
   DOC_CHILD_JOB_STATES,
   type DocChildJob,
   type DocConversationDetail,
   type DocConversationList,
   type DocTurn,
-  type DraftText,
 } from "../../../shared/doc.ts";
 import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
@@ -270,6 +270,7 @@ const noteFields = z.object({ text: z.string() });
 const stepFields = z.object({ what: z.string(), due_on: z.iso.date().nullable() });
 const replyFields = z.object({ subject: z.string(), body: z.string() });
 const revisionFields = replyFields.partial();
+const attribution = { rewrite_id: z.guid().nullish() };
 const revisionTarget = source.extend({ ref: draftRef, version: draftVersion });
 const preferenceProposal = z.object({
   kind: z.literal("preference"),
@@ -504,7 +505,7 @@ const proposal = z.discriminatedUnion("kind", [
     .refine(({ subject, body }) => subject !== undefined || body !== undefined),
 ]);
 const proposalDraft = z.object({
-  edits: z.union([planDraft, noteFields, stepFields, revisionFields]),
+  edits: z.union([planDraft, noteFields, stepFields, revisionFields.extend(attribution)]),
   idempotency_key: z.guid().optional(),
 });
 const emailCopy = z.object({
@@ -2491,8 +2492,8 @@ function readProposalDraft(storage: TextDraft, suggestion: Proposal): ProposalDr
     preference: preferenceEdits,
     note: noteFields,
     next_step: stepFields,
-    reply_draft: replyFields,
-    reply_revision: revisionFields,
+    reply_draft: replyFields.extend(attribution),
+    reply_revision: revisionFields.extend(attribution),
   }[kind];
   const fallback = {
     edits:
@@ -2532,10 +2533,13 @@ type EmailField = z.infer<typeof emailField>;
 type EmailRevision = z.infer<typeof emailRevisionContext>;
 type EmailRevisionSelection = { context: EmailRevision; stale: boolean };
 type EmailInputs = Record<EmailField, string>;
-type EmailEdits = { version: number; values: Partial<EmailInputs> };
+type EmailEdits = { version: number; values: Partial<EmailInputs>; rewrite_id: string | null };
 const emailCommand = z.object({ idempotency_key: z.guid(), version: draftVersion });
 const pendingEmailAction = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("approval"), body: emailCommand.extend({ ...emailValues.shape, cc: z.string().min(1) }) }),
+  z.object({
+    kind: z.literal("approval"),
+    body: emailCommand.extend({ ...attribution, ...emailValues.shape, cc: z.string().min(1) }),
+  }),
   z.object({
     kind: z.literal("retry"),
     copyId: z.guid(),
@@ -2544,7 +2548,11 @@ const pendingEmailAction = z.discriminatedUnion("kind", [
 ]);
 type PendingEmailAction = z.infer<typeof pendingEmailAction>;
 type EmailAction =
-  | { kind: "edit"; body: z.infer<typeof emailCommand> & Partial<EmailValues>; revise: boolean }
+  | {
+      kind: "edit";
+      body: z.infer<typeof emailCommand> & Partial<EmailValues> & { rewrite_id: string | null };
+      revise: boolean;
+    }
   | PendingEmailAction;
 type EmailNotice =
   | { kind: "message" | "stale"; text: string }
@@ -2661,12 +2669,13 @@ function EmailDraftCard({
     return (
       approval && {
         version: approval.version,
+        rewrite_id: approval.rewrite_id ?? null,
         values: { recipients: approval.recipients.join(", "), subject: approval.subject, body: approval.body },
       }
     );
   });
   const [busy, setBusy] = useState(false);
-  const [previous, setPrevious] = useState<{ text: DraftText; applied: DraftText }>();
+  const [previous, setPrevious] = useState<{ text: AttributedDraft; applied: AttributedDraft }>();
   const request = useRef<AbortController>(null);
   const fieldId = useId();
   const card = updated && updated.version >= draft.version ? updated : draft;
@@ -2674,7 +2683,10 @@ function EmailDraftCard({
   const destination = emailDestination[card.target_kind] + card.target_id;
   const pending = card.copies.some(({ outcome, review_required_at }) => outcome === "pending" && !review_required_at);
   const inputs = { recipients: card.recipients.join(", "), subject: card.subject, body: card.body, ...edits?.values };
-  const text = useMemo(() => ({ subject: inputs.subject, body: inputs.body }), [inputs.subject, inputs.body]);
+  const text = useMemo(
+    () => ({ subject: inputs.subject, body: inputs.body, rewrite_id: edits?.rewrite_id ?? null }),
+    [inputs.subject, inputs.body, edits?.rewrite_id],
+  );
   const undo =
     previous?.applied.subject === text.subject && previous.applied.body === text.body ? previous.text : undefined;
   const locked = disabled || busy || notice?.kind === "uncertain" || notice?.kind === "stale";
@@ -2720,6 +2732,7 @@ function EmailDraftCard({
     setPrevious(undefined);
     setEdits((previous) => ({
       version: previous?.version ?? card.version,
+      rewrite_id: previous?.rewrite_id ?? null,
       values: { ...previous?.values, [field]: value },
     }));
     setNotice(undefined);
@@ -2738,9 +2751,13 @@ function EmailDraftCard({
     }
   }
 
-  function applyRewrite(next: DraftText, restore?: DraftText) {
+  function applyRewrite(next: AttributedDraft, restore?: AttributedDraft) {
     setPrevious(restore && { text: restore, applied: next });
-    setEdits({ version, values: { ...edits?.values, ...next } });
+    setEdits({
+      version,
+      rewrite_id: next.rewrite_id,
+      values: { ...edits?.values, subject: next.subject, body: next.body },
+    });
     setNotice(undefined);
   }
 
@@ -2775,6 +2792,7 @@ function EmailDraftCard({
         } else {
           const saved = await docFetch(`${path}/${action.kind}`, docEmailDraft, { body: action.body, signal });
           setUpdated(saved);
+          setPrevious(undefined);
           setEdits(undefined);
           if (action.kind === "edit") {
             if (action.revise && !saved.approved) onRevise?.(saved);
@@ -2814,7 +2832,7 @@ function EmailDraftCard({
       setNotice({ kind: "message", text: "Enter at least one To address, a subject and an email body." });
       return;
     }
-    const command = { idempotency_key: crypto.randomUUID(), version };
+    const command = { idempotency_key: crypto.randomUUID(), version, rewrite_id: text.rewrite_id };
     if (kind === "approval") {
       if (!card.cc) return;
       submit({ kind, body: { ...command, recipients, subject: inputs.subject, body: inputs.body, cc: card.cc } });
@@ -2839,7 +2857,8 @@ function EmailDraftCard({
       try {
         const current = await docFetch(path, docEmailDraft, { signal });
         setUpdated(current);
-        setEdits((previous) => previous && { ...previous, version: current.version });
+        setPrevious(undefined);
+        setEdits((previous) => previous && { ...previous, version: current.version, rewrite_id: null });
         setNotice({
           kind: "message",
           text:
@@ -4341,8 +4360,7 @@ function ProposalEditor({
     draft.idempotency_key ? { text: saveUncertain } : null,
   );
   const [saving, setSaving] = useState(false);
-  const [editorId] = useState(() => crypto.randomUUID());
-  const [previous, setPrevious] = useState<DraftText>();
+  const [previous, setPrevious] = useState<AttributedDraft>();
   const request = useRef<AbortController | null>(null);
   const { edits, idempotency_key } = draft;
   const { kind } = suggestion;
@@ -4353,7 +4371,7 @@ function ProposalEditor({
 
   useEffect(() => () => request.current?.abort(), []);
 
-  function writeDraft(next: ProposalDraft, undo?: DraftText) {
+  function writeDraft(next: ProposalDraft, undo?: AttributedDraft) {
     setPrevious(undo);
     setDraft(next);
     storage.write(JSON.stringify(next));
@@ -4367,7 +4385,11 @@ function ProposalEditor({
     }
     const controller = new AbortController();
     request.current = controller;
-    const body = { edits, idempotency_key: idempotency_key ?? crypto.randomUUID() };
+    const accepted =
+      !idempotency_key && (kind === "reply_draft" || kind === "reply_revision")
+        ? { rewrite_id: null, ...edits }
+        : edits;
+    const body = { edits: accepted, idempotency_key: idempotency_key ?? crypto.randomUUID() };
     writeDraft(body);
     setSaving(true);
     setNotice(null);
@@ -4523,14 +4545,17 @@ function ProposalEditor({
       )}
       {kind === "reply_draft" && "subject" in edits && edits.subject !== undefined && edits.body !== undefined && (
         <DraftSteering
-          target={{ kind: "local", editor_id: editorId }}
+          target={{ kind: "local", editor_id: turnId }}
           liveVersion={undefined}
           owner={draft}
           text={{ subject: edits.subject, body: edits.body }}
           disabled={saving || Boolean(idempotency_key)}
           apply={(next) => {
             if (edits.subject !== undefined && edits.body !== undefined)
-              writeDraft({ edits: next }, { subject: edits.subject, body: edits.body });
+              writeDraft(
+                { edits: next },
+                { subject: edits.subject, body: edits.body, rewrite_id: edits.rewrite_id ?? null },
+              );
           }}
           undo={previous && (() => writeDraft({ edits: previous }))}
         />

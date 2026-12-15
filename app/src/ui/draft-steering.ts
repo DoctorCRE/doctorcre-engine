@@ -1,4 +1,4 @@
-import type { DraftRewriteRequest, DraftText } from "../../../shared/doc.ts";
+import type { AttributedDraft, DraftRewriteRequest } from "../../../shared/doc.ts";
 import { isRecord } from "./home/record.ts";
 
 const path = "/api/engine/doc/draft-rewrites";
@@ -38,7 +38,7 @@ export async function requestRewrite(
   request: DraftRewriteRequest,
   signal: AbortSignal,
   onStatus?: (state: "queued" | "working") => void,
-): Promise<DraftText> {
+): Promise<AttributedDraft> {
   const timeout = AbortSignal.timeout(60_000);
   const active = AbortSignal.any([signal, timeout]);
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
@@ -64,7 +64,7 @@ export async function requestRewrite(
       const data = await send(`${path}/${id}`);
       active.throwIfAborted();
       if (data.state === "answered" && typeof data.subject === "string" && typeof data.body === "string")
-        return { subject: data.subject, body: data.body };
+        return { subject: data.subject, body: data.body, rewrite_id: id };
       if (data.state === "failed") throw new RewriteRefusal(failed);
       if (data.state !== "queued" && data.state !== "working") throw Error(failed);
       onStatus?.(data.state);

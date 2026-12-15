@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { DraftRewriteTarget, DraftText } from "../../../shared/doc.ts";
+import type { AttributedDraft, DraftRewriteTarget, DraftText } from "../../../shared/doc.ts";
 import { RewriteRefusal, requestRewrite } from "./draft-steering.ts";
 
 type Props = {
@@ -8,7 +8,7 @@ type Props = {
   text: DraftText;
   owner: object;
   disabled?: boolean;
-  apply: (next: DraftText) => void;
+  apply: (next: AttributedDraft) => void;
   undo?: (() => void) | undefined;
 };
 

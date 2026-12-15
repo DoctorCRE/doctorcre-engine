@@ -30,6 +30,7 @@ import {
 } from "./deals/call-review.ts";
 import { emailConfirmsRecordedEvent } from "./deals/confirmed-event-mail.ts";
 import { readWorkflowSuggestionStep } from "./deals/workflow-suggestion-read.ts";
+import { recordSignal } from "./doc-preference-learning.ts";
 import {
 	decisionKey,
 	decisionSource,
@@ -1038,6 +1039,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 								.where("id", "=", p.id)
 								.executeTakeFirst()
 						: undefined;
+				if (r.decision === "dismiss" && r.reason?.trim())
+					await recordSignal(tx, "drop_proposal", `drop_proposal/${p.id}`);
 				const created =
 					r.decision === "dismiss" || p.kind === "next_step_done"
 						? {}

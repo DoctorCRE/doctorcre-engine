@@ -6,6 +6,7 @@ import { recordActivity } from "./activity/next-record.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
+import { recordSignal } from "./doc-preference-learning.ts";
 import { lockHomeReview } from "./home-inbox-review.ts";
 import {
 	type AskResolution,
@@ -301,6 +302,12 @@ async function saveMark(tx: Transaction<DB>, request: MarkRequest) {
 					);
 				throw error;
 			});
+		const saved = await history
+			.select("id")
+			.orderBy("id", "desc")
+			.limit(1)
+			.executeTakeFirstOrThrow();
+		await recordSignal(tx, "drop_mark", `drop_mark/${saved.id}`);
 		return { ok: true, item_id } satisfies HomeMarkReceipt;
 	}
 

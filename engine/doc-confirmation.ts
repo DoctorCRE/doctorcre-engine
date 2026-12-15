@@ -17,6 +17,7 @@ import {
 	readCanonicalDocMail,
 } from "./doc-mail.ts";
 import { playbookChoiceField } from "./doc-playbook-choice.ts";
+import { learnDraft } from "./doc-preference-learning.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
 	docPlanLineId,
@@ -150,8 +151,9 @@ const fail = (status: 404 | 409, error: Refusal["error"]): never => {
 	throw new SaveRefusal(new Refusal(status, error));
 };
 
+const acceptedReply = revisionEdits.extend({ rewrite_id: uuid.nullish() });
 const editsSchema = z.union([
-	revisionEdits,
+	acceptedReply,
 	docRecordEdits,
 	docSavePlanEdits,
 	skillEdits,
@@ -365,10 +367,17 @@ export async function confirmDocSave(
 					await saveDocRecord(tx, turn.answer, edits, idempotency_key),
 				);
 			if (proposal.kind === "reply_draft") {
-				const { subject, body } = readDocEdits(revisionEdits, edits);
+				const { subject, body, rewrite_id } = readDocEdits(
+					acceptedReply,
+					edits,
+				);
+				const accepted = {
+					subject: subject ?? proposal.subject,
+					body: body ?? proposal.body,
+				};
 				// The draft's origin trigger checks the turn's key before the insert.
 				await markConfirmed();
-				const { id, existing } = await storeReplyDraft(
+				const { id, existing, revision } = await storeReplyDraft(
 					tx,
 					{
 						activity_id: proposal.target.ref.id,
@@ -376,10 +385,18 @@ export async function confirmDocSave(
 					},
 					{
 						confirmed_doc_turn_id: turn_id,
-						subject: subject ?? proposal.subject,
-						body: body ?? proposal.body,
+						...accepted,
 					},
 				);
+				if (!existing)
+					await learnDraft(
+						tx,
+						{ kind: "local", editor_id: turn_id, draft_id: id },
+						revision,
+						proposal,
+						accepted,
+						rewrite_id,
+					);
 				return {
 					result: { kind: proposal.kind, id, existing, href: draftHref(id) },
 				};
@@ -396,12 +413,28 @@ export async function confirmDocSave(
 			const { id, version } = context;
 			const draft = await readDocDraft(tx, context, ACTING_USER, true);
 			if (!draft) return fail(404, "not_found");
-			const { subject, body } = readDocEdits(revisionEdits, edits);
+			const { subject, body, rewrite_id } = readDocEdits(acceptedReply, edits);
+			const baseline = {
+				subject: proposal.subject ?? draft.subject,
+				body: proposal.body ?? draft.body,
+			};
+			const accepted = {
+				subject: subject ?? baseline.subject,
+				body: body ?? baseline.body,
+			};
 			const saved = await changePendingDraft(tx, draft, {
 				version,
-				subject: subject ?? proposal.subject ?? draft.subject,
-				body: body ?? proposal.body ?? draft.body,
+				...accepted,
 			});
+			if (body !== undefined)
+				await learnDraft(
+					tx,
+					{ kind: "reply", draft_id: id, version },
+					saved.version,
+					baseline,
+					accepted,
+					rewrite_id,
+				);
 			return confirm({
 				kind: "reply_revision",
 				id,

@@ -2426,3 +2426,46 @@ test("Home and the deal reload a typed step's purpose without inventing a due da
 		{ purpose: "follow_up", due_on: null },
 	);
 });
+
+test("only a human cancelling their own partner step leaves a private signal", async () => {
+	for (const [owner, actor, expected] of [
+		["alex", { user: "alex" }, false],
+		["joe", { user: "dell" }, false],
+		["joe", { job: "agent", for_user: "joe" }, false],
+		["joe", { user: "joe" }, true],
+	] as const) {
+		const [status, step] = await create(
+			{ user: owner },
+			{ property_id: PROPERTY, what: "Check the plan" },
+		);
+		assert.equal(status, 201);
+		const [ended, result] = await save(
+			actor,
+			`next-steps/${step.next_step_id}/end`,
+			{
+				idempotency_key: randomUUID(),
+				base_version: await seen(step.next_step_id),
+				resolution: "cancelled",
+				reason: "Already checked",
+			},
+		);
+		assert.equal(ended, 200, JSON.stringify(result));
+		assert.equal((await stepNow(step.next_step_id)).status, "cancelled");
+		assert.deepEqual(
+			(
+				await db.query(
+					"select user_id,source_action_id from doc_preference_signal where source_action_id like $1",
+					[`drop_step/${step.next_step_id}/%`],
+				)
+			).rows,
+			expected
+				? [
+						{
+							user_id: coverJoe,
+							source_action_id: `drop_step/${step.next_step_id}/${result.change_id}`,
+						},
+					]
+				: [],
+		);
+	}
+});

@@ -33,6 +33,7 @@ import {
 import { Refusal } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
+import { recordSignal } from "./doc-preference-learning.ts";
 import {
 	type AskTarget,
 	savePartnerAsk,
@@ -888,7 +889,10 @@ async function endStep(
 	stamp: Stamp,
 ): Promise<StepEndReceipt> {
 	const { next_step_id, resolution, done_at, reason, base_version } = request;
-	const { status, item_title } = await lockStepForLifecycle(tx, next_step_id);
+	const { status, item_title, owner_party_id } = await lockStepForLifecycle(
+		tx,
+		next_step_id,
+	);
 	await checkStepVersion(
 		tx,
 		next_step_id,
@@ -917,6 +921,13 @@ async function endStep(
 			.execute();
 	}
 	const change_id = await latestChange(tx, "next_step", next_step_id);
+	if (resolution === "cancelled" && reason?.trim() && change_id !== null)
+		await recordSignal(
+			tx,
+			"drop_step",
+			`drop_step/${next_step_id}/${change_id}`,
+			owner_party_id,
+		);
 	return {
 		next_step_id,
 		status: resolution,

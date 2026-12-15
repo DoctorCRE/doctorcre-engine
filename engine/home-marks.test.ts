@@ -312,6 +312,14 @@ test("drops call follow-ups, updates and tour feedback with a reason for good", 
 			200,
 			{ ok: true, item_id: target.item_id, replayed: true },
 		]);
+		assert.equal(
+			(
+				await db.query(
+					"select from doc_preference_signal where signal='drop_mark'",
+				)
+			).rowCount,
+			0,
+		);
 		assert.equal(await cardVersion(target.item_id), undefined);
 		const {
 			rows: [saved],

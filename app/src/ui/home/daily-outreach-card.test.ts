@@ -450,6 +450,7 @@ test("the partner edits the open draft, saves it, and approves the saved text un
       assert.partialDeepStrictEqual(body, {
         enrollment_id: draft(1, "").enrollment_id,
         preview_fingerprint: fingerprint,
+        rewrite_id: null,
         subject: "A suite near you",
         body: "Avery,\n\nA suite just opened.",
       });

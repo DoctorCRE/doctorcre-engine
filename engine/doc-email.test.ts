@@ -112,9 +112,13 @@ test("a plan saves and edits markers verbatim and approval freezes a copy only a
 		version: 1,
 		approval_id: null,
 	});
-	const body = `${fields.body}\nEscrow: [[FILL:`;
+	const body = `${fields.body}\nplease remove these six extra tokens too Escrow: [[FILL:`;
 	const path = `email-drafts/${turn}`;
-	const [edited, card] = await post(`${path}/edit`, { version: 1, body });
+	const [edited, card] = await post(`${path}/edit`, {
+		version: 1,
+		body,
+		rewrite_id: null,
+	});
 	assert.equal(edited, 200, JSON.stringify(card));
 	const state = {
 		subject: fields.subject,
@@ -164,6 +168,7 @@ test("a plan saves and edits markers verbatim and approval freezes a copy only a
 	assert.deepEqual(await docState(turn), state);
 	assert.equal((await copies(turn)).rowCount, 0);
 	const attempt = {
+		rewrite_id: null,
 		...filled,
 		recipients: fields.recipients,
 		version: 2,
@@ -187,13 +192,33 @@ test("a plan saves and edits markers verbatim and approval freezes a copy only a
 	} finally {
 		await setDocPartnerCc(docPartnerCc, true);
 	}
+	const signals = async () =>
+		(
+			await db.query(
+				"select signal,source_action_id from doc_preference_signal where source_action_id like $1 order by source_action_id",
+				[`doc_email/${turn}/%`],
+			)
+		).rows;
+	const longer = {
+		signal: "shorter_drafts_against",
+		source_action_id: `doc_email/${turn}/2`,
+	};
+	assert.deepEqual(await signals(), [longer]);
 	const [approved, reply] = await post(`${path}/approval`, {
+		rewrite_id: null,
 		cc: docPartnerCc,
 		recipients: fields.recipients,
 		...filled,
 		version: 2,
 	});
 	assert.equal(approved, 200, JSON.stringify(reply));
+	assert.deepEqual(await signals(), [
+		longer,
+		{
+			signal: "shorter_drafts_for",
+			source_action_id: `doc_email/${turn}/3`,
+		},
+	]);
 	const { rows } = await copies(turn);
 	assert.equal(rows.length, 1);
 	assert.partialDeepStrictEqual(rows[0]?.manifest, {

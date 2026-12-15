@@ -3575,16 +3575,17 @@ function stageOverviewReply(dialog, body, status, path, draft) {
     reply.focus();
   });
   if (send.disabled) status.textContent = 'This reply cannot be sent until its recipients and Outlook sender are available.';
-  let version = draft.version, attempt, previous, busy = false;
+  let version = draft.version, attempt, previous, rewrite_id = null, busy = false;
   const deal = state.panelDeal;
   const steering = mountDealReplySteering(steeringHost);
   dialog.addEventListener('close', steering.dispose, { once: true });
-  const textInEditor = () => ({ subject: subject.value, body: reply.value });
+  const textInEditor = () => ({ subject: subject.value, body: reply.value, rewrite_id });
   function showRewrite(next) {
     if (!dialog.open || !form.isConnected || state.panelDeal !== deal) return;
     enterEdit();
     subject.value = next.subject;
     reply.value = next.body;
+    rewrite_id = next.rewrite_id;
     attempt = undefined;
     updateSteering();
   }
@@ -3628,8 +3629,8 @@ function stageOverviewReply(dialog, body, status, path, draft) {
       status.textContent = 'Enter a subject and a reply before sending.';
       return;
     }
-    if (attempt?.action !== action || attempt.subject !== subjectText || attempt.body !== replyText)
-      attempt = { action, idempotency_key: crypto.randomUUID(), subject: subjectText, body: replyText };
+    if (attempt?.action !== action || attempt.subject !== subjectText || attempt.body !== replyText || attempt.rewrite_id !== rewrite_id)
+      attempt = { action, idempotency_key: crypto.randomUUID(), subject: subjectText, body: replyText, rewrite_id };
     const { action: _, ...text } = attempt;
     disable(true);
     status.textContent = editing ? 'Saving draft…' : 'Submitting reply…';
@@ -3656,6 +3657,8 @@ function stageOverviewReply(dialog, body, status, path, draft) {
         throw Error('Reply receipt was not confirmed');
       if (editing) {
         version = result.version;
+        rewrite_id = null;
+        previous = undefined;
         attempt = undefined;
         status.textContent = 'Draft saved.';
         disable(false);

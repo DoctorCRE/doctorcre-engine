@@ -2883,7 +2883,7 @@ test("Doc confirms an exact pending revision with the existing edit and receipt 
 	);
 	const edits = {
 		idempotency_key: randomUUID(),
-		edits: { subject: "Re: Updated plan" },
+		edits: { subject: "Re: Updated plan", rewrite_id: null },
 	};
 	await foreign(first.path, 404, edits);
 	const { result } = await send(first.path, 200, edits);
@@ -2893,6 +2893,15 @@ test("Doc confirms an exact pending revision with the existing edit and receipt 
 		version: 2,
 		href: `/inbox/card/reply_draft%3A${id}`,
 	});
+	assert.equal(
+		(
+			await db.query(
+				"select from doc_preference_signal where source_action_id like $1",
+				[`reply/${id}/%`],
+			)
+		).rowCount,
+		0,
+	);
 	assert.deepEqual(await send(first.path, 200, edits), {
 		result,
 		replayed: true,
@@ -3037,7 +3046,19 @@ const replyReceipt = (id: string, existing: boolean) => ({
 test("Doc saves one pending reply, opens its review, and preserves it on repeat", async () => {
 	const mail = await replyEmail();
 	const { id, path } = await newReply(mail);
-	const args = { ...newReplyEdits(), edits: { body: "Thursday works." } };
+	const rewrite_id = randomUUID();
+	const edits = { body: "Thursday works.", rewrite_id };
+	await db.query(
+		`insert into doc_draft_rewrite(id,owner_user_id,state,target,input,result) values ($1,$2,'answered',$3,$4,$5)`,
+		[
+			rewrite_id,
+			owner,
+			{ kind: "local", editor_id: id },
+			{ ...proposedReply, instruction: "Warmer" },
+			{ ...proposedReply, body: edits.body },
+		],
+	);
+	const args = { ...newReplyEdits(), edits };
 	const send = client();
 	const { result } = await send(path, 200, args);
 	const drafts = () =>
@@ -3074,6 +3095,16 @@ test("Doc saves one pending reply, opens its review, and preserves it on repeat"
 	assert.equal(
 		(await send(path, 409, { ...args, edits: {} })).error,
 		"key_reuse",
+	);
+	await send(path, 409, { ...args, edits: { ...edits, rewrite_id: null } });
+	assert.deepEqual(
+		(
+			await db.query(
+				"select signal from doc_preference_signal where source_action_id=$1",
+				[`reply/${draft.id}/1/${rewrite_id}`],
+			)
+		).rows,
+		[{ signal: "rewrite_kept" }],
 	);
 	const repeat = await newReply(mail);
 	assert.deepEqual(await send(repeat.path, 200, newReplyEdits()), {

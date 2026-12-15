@@ -30,6 +30,11 @@ import {
 	lockDocEmailCopy,
 	requireFilledEmail,
 } from "./doc-email.ts";
+import {
+	learnDraft,
+	recordSignal,
+	replyDrop,
+} from "./doc-preference-learning.ts";
 import { sqlState } from "./failure.ts";
 import {
 	draftSendOutcome,
@@ -60,6 +65,7 @@ import {
 	senderHold,
 } from "./reply-sender.ts";
 import {
+	clearable,
 	type Fitted,
 	fit,
 	isChangeId,
@@ -89,6 +95,7 @@ const create = {
 	mail: optional(isTypedMail),
 };
 const submission = {
+	rewrite_id: clearable(isUuid),
 	to: isText,
 	cc: isText,
 	delivery_contract: optional((v: unknown): v is "managed" => v === "managed"),
@@ -369,6 +376,23 @@ async function dismissOlderDrafts(
 		}).execute();
 }
 
+function learnReply(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	request: { body: string; subject: string; rewrite_id?: string | null },
+	revision: number,
+) {
+	if (draft.status === "pending")
+		return learnDraft(
+			tx,
+			{ kind: "reply", draft_id: draft.id, version: draft.revision },
+			revision,
+			draft,
+			request,
+			request.rewrite_id,
+		);
+}
+
 function savePendingDraft(
 	c: Context<NextSaveEnv>,
 	action: "edit" | "dismissal",
@@ -381,12 +405,11 @@ function savePendingDraft(
 			if (!isUuid(draft_id)) return new Refusal(404, "not_found");
 			const parsed =
 				action === "edit"
-					? fit(body, { ...draftVersion, ...text }, [
-							"idempotency_key",
-							"version",
-							"subject",
-							"body",
-						])
+					? fit(
+							body,
+							{ ...draftVersion, ...text, rewrite_id: clearable(isUuid) },
+							["idempotency_key", "version", "subject", "body"],
+						)
 					: fit(
 							body,
 							{
@@ -398,8 +421,18 @@ function savePendingDraft(
 						);
 			return parsed instanceof Refusal ? parsed : { ...parsed, draft_id };
 		},
-		async (tx, request) =>
-			changePendingDraft(tx, await locked(tx, c, request.draft_id), request),
+		async (tx, request) => {
+			const draft = await locked(tx, c, request.draft_id);
+			const saved = await changePendingDraft(tx, draft, request);
+			if ("reason" in request)
+				await recordSignal(
+					tx,
+					replyDrop(request.reason),
+					`drop_reply/${draft.id}/${saved.version}`,
+				);
+			else await learnReply(tx, draft, request, saved.version);
+			return saved;
+		},
 	);
 }
 
@@ -467,7 +500,11 @@ export const replyDrafts = new Hono<ReplyEnv>().post(
 					request.cc !== (await readOtherPartnerEmail(tx, draft.owner_user_id))
 				)
 					fail(draftChanged(draft.revision, "partner_cc_changed"));
-				if (managed) return approveRelease(tx, draft, request, c.env);
+				if (managed) {
+					const receipt = await approveRelease(tx, draft, request, c.env);
+					await learnReply(tx, draft, request, receipt.version);
+					return receipt;
+				}
 				// Attachments must change while the database still sees the editable draft.
 				await tx
 					.deleteFrom("reply_draft_document")
@@ -493,6 +530,7 @@ export const replyDrafts = new Hono<ReplyEnv>().post(
 				})
 					.returning("revision")
 					.executeTakeFirstOrThrow();
+				await learnReply(tx, draft, request, approved.revision);
 				return {
 					draft_id: draft.id,
 					version: approved.revision,

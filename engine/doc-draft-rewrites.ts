@@ -10,6 +10,7 @@ import type {
 import { Refusal, refuse } from "./answer.ts";
 import { docEmailRewriteRestriction } from "./doc-email.ts";
 import type { DocChoice } from "./doc-models.ts";
+import { retainedRewrite as retained } from "./doc-preference-learning.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import {
 	type rewriteClaim,
@@ -47,7 +48,6 @@ const requestSchema = rewriteInput.extend({
 	idempotency_key: uuid,
 	target: targetSchema,
 });
-const retained = sql<boolean>`created_at > clock_timestamp() - interval '1 day'`;
 const fresh = sql<boolean>`created_at > clock_timestamp() - interval '60 seconds'`;
 const expired = sql<boolean>`((state = 'queued' and not ${fresh})
 	or (state = 'working' and claim_until <= clock_timestamp()))`;

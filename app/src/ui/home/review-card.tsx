@@ -653,7 +653,13 @@ export function ReviewCard<Item extends ReviewItem>({
   const draft = (!item.engine_marks || editingDraft ? draftEdits : null) ?? savedDraft;
 
   function editDraft({ subject, body }: Pick<DraftEdit, "subject" | "body">) {
-    if (savedDraft) updateDraftEdits({ subject, body, baseVersion: savedDraft.reference.source_version });
+    if (savedDraft)
+      updateDraftEdits({
+        subject,
+        body,
+        baseVersion: savedDraft.reference.source_version,
+        ...(item.engine_marks && { rewrite_id: editingDraft ? (draftEdits?.rewrite_id ?? null) : null }),
+      });
   }
   function beginDraftEdit(draft: Pick<DraftEdit, "subject" | "body">) {
     focusDraftSubject.current = true;
@@ -810,7 +816,10 @@ export function ReviewCard<Item extends ReviewItem>({
           next.body !== request.args.body
         )
           throw Object.assign(Error("The saved draft changed again."), { payload: { error: "version_conflict" } });
-        updateDraftEdits(null, previous && { ...previous, baseVersion: next.reference.source_version });
+        updateDraftEdits(
+          null,
+          previous && { ...previous, rewrite_id: null, baseVersion: next.reference.source_version },
+        );
         setReplyQuote(null);
         setState({ phase: "ready", review: next });
         if (item.engine_marks) host.current?.focus();
@@ -941,6 +950,7 @@ export function ReviewCard<Item extends ReviewItem>({
       input = {
         subject: draft.subject,
         body: draft.body,
+        ...(editingDraft && draftEdits?.rewrite_id !== undefined && { rewrite_id: draftEdits.rewrite_id }),
         ...(op.verb === "submit-email-draft" &&
           review.kind === "reply_draft" && {
             ...(review.attachments && { document_ids: review.attachments.map((row) => row.id) }),

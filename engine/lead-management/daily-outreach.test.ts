@@ -355,6 +355,19 @@ test("the daily batch drafts the likeliest prospects once, one campaign at a tim
 		}),
 	);
 	assert.equal(skipped.drafts.length, 4);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select signal,source_action_id from doc_preference_signal",
+			)
+		).rows,
+		[
+			{
+				signal: "daily_skip",
+				source_action_id: `daily_skip/${finley.enrollment_id}`,
+			},
+		],
+	);
 	assert.notEqual(skipped.preview_fingerprint, ready.preview_fingerprint);
 	await expectJson(
 		await partner("/outreach/daily-batch/skip", {
@@ -568,7 +581,25 @@ for (const scenario of [
 				"select setval(pg_get_serial_sequence('next.change', 'id'), 99999999, false)",
 			);
 		}
-		const first = await daily(edit(intent(ready.preview_fingerprint)));
+		const attributed = {
+			...intent(ready.preview_fingerprint),
+			rewrite_id: null,
+		};
+		const first = await daily(edit(attributed));
+		await daily(edit(attributed));
+		await expectJson(
+			await edit({ ...attributed, rewrite_id: crypto.randomUUID() }),
+			409,
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					`select signal,source_action_id='daily/'||$1||'/'||c.id as exact from doc_preference_signal cross join change c where c.table_name='lead_outreach_draft_edit'`,
+					[enrollment_id],
+				)
+			).rows,
+			[{ signal: "shorter_drafts_for", exact: true }],
+		);
 		const middle = await daily(
 			edit({
 				...(scenario === "legacy middle edit"
@@ -1092,4 +1123,55 @@ test("a campaign roster past one page reports its true size and loads the rest",
 		201,
 	);
 	await expectJson(await partner("/campaigns/rosters?offset=-1"), 400);
+});
+
+test("a retained daily rewrite must match the saved preview fingerprint", async (t) => {
+	const { partner, daily, db } = await setup(t);
+	const route = "/outreach/daily-batch";
+	let current = await daily(partner(`${route}/prepare`, {}));
+	for (const match of [false, true]) {
+		const enrollment_id = current.drafts[match ? 1 : 0]?.enrollment_id;
+		assert.ok(enrollment_id);
+		const preview_fingerprint = current.preview_fingerprint;
+		const rewrite_id = crypto.randomUUID();
+		const target = {
+			kind: "daily",
+			enrollment_id,
+			preview_fingerprint: match ? preview_fingerprint : "0".repeat(64),
+		};
+		const result = { subject: "Plan", body: "Can we meet?" };
+		await db.query(
+			`insert into doc_draft_rewrite(id,owner_user_id,state,target,input,result)
+ values($1,$2,'answered',$3,$4,$5)`,
+			[
+				rewrite_id,
+				owner,
+				target,
+				{
+					subject: "Plan",
+					body: "Can we meet next week to review the options together?",
+					instruction: "shorter",
+				},
+				result,
+			],
+		);
+		current = await daily(
+			partner(`${route}/edit`, {
+				...result,
+				enrollment_id,
+				preview_fingerprint,
+				rewrite_id,
+				idempotency_key: crypto.randomUUID(),
+			}),
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select signal from doc_preference_signal where source_action_id like $1",
+					[`daily/${enrollment_id}/%/${rewrite_id}`],
+				)
+			).rows,
+			match ? [{ signal: "shorter_drafts_for" }] : [],
+		);
+	}
 });

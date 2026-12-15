@@ -269,6 +269,8 @@ viewpoints:
       - next.doc_turn
       - next.doc_turn_attachment
       - next.doc_draft_rewrite
+      - next.doc_preference_learning
+      - next.doc_preference_signal
       - next.doc_handled_mail
       - next.doc_watch
       - next.doc_knowledge_revision
