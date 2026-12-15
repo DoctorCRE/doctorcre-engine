@@ -20,6 +20,7 @@ import type {
 } from "../../shared/documents.ts";
 import { filingReviewNeeded } from "../activity/filing-evidence.ts";
 import { isoMillis } from "../answer.ts";
+import { commissionVersion } from "../commission-splits.ts";
 import {
 	decisionPosition,
 	mailGroup,
@@ -194,6 +195,34 @@ export function nextDealDetailQuery(
 				.select(sql<number | null>`expected::float8`.as("expected"))
 				.whereRef("deal_id", "=", "d.id")
 				.as("estimated_fee"),
+			jsonObjectFrom(
+				eb
+					.selectFrom("commission as m")
+					.whereRef("m.deal_id", "=", "d.id")
+					.select([
+						asText(sql.ref("m.gross")).as("gross"),
+						asText(sql.ref("m.expected")).as("expected"),
+						asText(sql.ref("m.closing_share")).as("closing_share"),
+						asText(sql.ref("m.agent_share")).as("agent_share"),
+						commissionVersion(eb.ref("d.id")).as("base_version"),
+					]),
+			).as("commission"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("commission_split as s")
+					.innerJoin("party as recipient", "recipient.id", "s.party_id")
+					.whereRef("s.deal_id", "=", "d.id")
+					.select([
+						"recipient.id as party_id",
+						"recipient.name",
+						sql<string>`s.kind`.as("kind"),
+						asText(sql.ref("s.share")).as("share"),
+						asText(sql.ref("s.amount")).as("amount"),
+					])
+					.orderBy(
+						sql`case s.kind when 'closing_user' then 1 when 'partner' then 2 when 'closing_brokerage' then 3 else 0 end`,
+					),
+			).as("commission_split"),
 			asText(sql`(now() at time zone 'America/Chicago')::date`)
 				.$notNull()
 				.as("today"),
@@ -709,6 +738,8 @@ async function readDealTimeline(
 		phase_label,
 		target_size,
 		estimated_fee,
+		commission,
+		commission_split,
 		commissions,
 		critical_dates,
 		email_follow_ups,
@@ -876,7 +907,8 @@ async function readDealTimeline(
 				: null,
 		})),
 		critical_dates: labeledDates,
-		checklist: workflowChecklist,
+		commission,
+		commission_split,
 		invoice: invoiceOf({
 			type: checklistType(detail),
 			lease_executed_on: detail.lease?.executed_on ?? null,
@@ -898,6 +930,7 @@ async function readDealTimeline(
 			...plan,
 			...(checklist.workflow && { workflow: checklist.workflow }),
 		},
+		checklist: workflowChecklist,
 	};
 	// Without a viewer, follow-ups stay unprojected and can carry another
 	// partner's private mailbox text, so the summary reads none of them.

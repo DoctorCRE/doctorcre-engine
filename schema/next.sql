@@ -3734,7 +3734,7 @@ create table commission (
 	created_at timestamptz not null default now(),
 	expected numeric(14, 2) check (expected > 0),
 	gross numeric(14, 2) check (gross > 0),
-	-- The closing user's part of what the others leave, on this deal only. None follows their ladder.
+	-- The partner gets the complement of this deal override, or follows the ladder.
 	closing_share numeric(6, 5) check (closing_share between 0 and 1)
 );
 
@@ -3751,7 +3751,7 @@ create table commission_payment (
 	constraint commission_payment_dates_in_order check (due_on >= invoiced_on and received_on >= invoiced_on)
 );
 
--- What goes to others before the users split the rest: a referring agent, the brokerage, anyone else.
+-- Outside shares of the gross come out of the closer's part.
 create table commission_share (
 	id uuid primary key default gen_random_uuid(),
 	created_at timestamptz not null default now(),
@@ -3761,8 +3761,7 @@ create table commission_share (
 	share numeric(6, 5) not null check (share > 0 and share <= 1)
 );
 
--- A user's ladder: from their nth closed deal ever, they take closing_share of what each deal they close leaves,
--- and their partner the rest. A tier runs until the next one starts, so tiers never overlap or leave a gap.
+-- The partner gets the complement of closing_share on the whole gross.
 create table commission_tier (
 	user_id uuid not null references app_user,
 	from_deal integer not null check (from_deal >= 1),
@@ -3837,55 +3836,40 @@ create constraint trigger commission_ladder_holds after insert or update of gros
 create constraint trigger commission_ladder_holds after update of owner_user_id on deal
 	initially deferred for each row execute function commission_ladder_holds();
 
--- Everyone's share of each deal's commission and its amount. The users' come from here, never typed.
--- A user's lifetime count orders currently closed deals by the start of their current closure.
-create view commission_split as
-with closed as (
-	select d.id as deal_id, row_number() over (partition by d.owner_user_id
-		order by coalesce(imported.closed_on::timestamp at time zone 'America/Chicago', closure.happened_at), d.id) as number
-	from deal d
-	left join imported_deal_board imported on imported.deal_id = d.id
-		and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
-		and not exists (
-			select from deal_phase_change where deal_id = d.id and phase not in ('closed', 'invoiced')
-				and happened_at > coalesce(imported.phase_at, '-infinity')
-		)
-	left join lateral (
-		select happened_at from deal_phase_change where deal_id = d.id and phase <> 'closed'
-		order by happened_at desc limit 1
-	) last_nonclosed on true
-	left join lateral (
-		select happened_at from deal_phase_change where deal_id = d.id and phase = 'closed'
-			and (last_nonclosed.happened_at is null or happened_at > last_nonclosed.happened_at)
-		order by happened_at limit 1
-	) closure on true
-	where imported.closed_on is not null or closure.happened_at is not null
-),
-users as (
-	select m.deal_id, d.owner_user_id, ladder.partner_user_id,
-		coalesce(m.closing_share, (
-			select t.closing_share from commission_tier t
-			where t.user_id = d.owner_user_id and t.from_deal <= closed.number order by t.from_deal desc limit 1
-		)) as closing_share,
-		1 - coalesce((select sum(share) from commission_share where deal_id = m.deal_id), 0) as left_share
-	from commission m
-	join deal d on d.id = m.deal_id
-	join lateral (select partner_user_id from commission_tier where user_id = d.owner_user_id limit 1) ladder on true
-	left join closed using (deal_id)
-),
-parts as (
-	select s.deal_id, s.party_id, s.kind, s.share, 0 as part, s.id
-	from commission_share s join users u on u.deal_id = s.deal_id
-	union all
-	select deal_id, owner_user_id, 'closing_user', left_share * closing_share, 1, null from users
-	union all
-	select deal_id, partner_user_id, 'partner', left_share * (1 - closing_share), 2, null from users
-)
--- Each amount is the cents its running share adds, so none is negative and together they are the gross.
-select p.deal_id, p.party_id, p.kind, p.share,
-	round(m.gross * sum(p.share) over running, 2) - round(m.gross * (sum(p.share) over running - p.share), 2) as amount
-from parts p join commission m using (deal_id)
-window running as (partition by p.deal_id order by p.part, p.id);
+create table brokerage_split_tier (
+	id uuid primary key default gen_random_uuid(),
+	created_at timestamptz not null default now(),
+	user_id uuid not null references app_user,
+	brokerage_party_id uuid not null references party,
+	from_volume numeric(14, 2) check (from_volume >= 0),
+	agent_share numeric(6, 5) not null check (agent_share > 0 and agent_share <= 1),
+	unique (user_id, from_volume)
+);
+create unique index brokerage_split_tier_one_unset on brokerage_split_tier (user_id) where from_volume is null;
+
+create function brokerage_split_holds() returns trigger
+language plpgsql as $$
+declare
+	owner_id uuid := coalesce(new.user_id, old.user_id);
+begin
+	perform pg_advisory_xact_lock(hashtextextended('brokerage_split_tier ' || owner_id, 0));
+	if exists (
+		select from (
+			select from_volume, brokerage_party_id, agent_share,
+				lag(agent_share) over (order by from_volume nulls last) as prior_share
+			from brokerage_split_tier where user_id = owner_id
+		) tiers
+		having count(*) > 0 and (min(from_volume) is distinct from 0
+			or count(distinct brokerage_party_id) <> 1 or bool_or(agent_share < prior_share))
+	) then
+		raise exception 'brokerage tiers start at zero, never decrease and name one company'
+			using errcode = 'check_violation', constraint = 'brokerage_split_steps_up';
+	end if;
+	return null;
+end $$;
+
+create constraint trigger brokerage_split_holds after insert or update or delete on brokerage_split_tier
+	initially deferred for each row execute function brokerage_split_holds();
 
 -- Invoice emails. Captured facts do not claim that a commission has been received.
 create table invoice_mailbox (
@@ -4567,7 +4551,7 @@ begin
 		'party_document', 'email_document', 'client_vertical', 'client_research', 'client_research_fact',
 		'lease_suite', 'suite', 'space_need', 'building_ownership', 'merged_party', 'change', 'client_type', 'client', 'national_account', 'client_brand', 'national_account_owner',
 		'invoice_email', 'invoice_mailbox', 'payment_receipt_email', 'payment_receipt_mailbox',
-		'commission', 'commission_payment', 'commission_share', 'commission_tier'] loop
+		'commission', 'commission_payment', 'commission_share', 'commission_tier', 'brokerage_split_tier'] loop
 		execute format('alter table %1$I add changed_by_user_id uuid references app_user %2$s,
 				add changed_by_job text references job,
 				add changed_for_user_id uuid references app_user,
@@ -4582,6 +4566,88 @@ begin
 			case when stamped = 'change' then 'insert' else 'insert or update' end);
 	end loop;
 end $$;
+
+alter table commission add agent_share numeric(6, 5) check (agent_share > 0 and agent_share <= 1);
+
+-- Settings and projected splits must count the same closures, including invoiced imports.
+create view commission_closed_deal as
+	select d.id as deal_id, d.owner_user_id, coalesce(m.gross, 0) as gross,
+	row_number() over (partition by d.owner_user_id
+		order by coalesce(imported.closed_on::timestamp at time zone 'America/Chicago', closure.happened_at), d.id) as number
+	from deal d
+	left join commission m on m.deal_id = d.id
+	left join imported_deal_board imported on imported.deal_id = d.id
+		and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
+		and not exists (
+			select from deal_phase_change where deal_id = d.id and phase not in ('closed', 'invoiced')
+				and happened_at > coalesce(imported.phase_at, '-infinity')
+		)
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase <> 'closed'
+		order by happened_at desc limit 1
+	) last_nonclosed on true
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase = 'closed'
+			and (last_nonclosed.happened_at is null or happened_at > last_nonclosed.happened_at)
+		order by happened_at limit 1
+	) closure on true
+	where imported.closed_on is not null or closure.happened_at is not null;
+
+create view commission_split as
+with closed as (
+	select *, coalesce(sum(gross) over (partition by owner_user_id order by number
+		rows between unbounded preceding and 1 preceding), 0) as prior_volume
+	from commission_closed_deal
+),
+volume as (
+	select owner_user_id, count(*) as closed_count, sum(gross) as total
+	from closed group by owner_user_id
+),
+rates as (
+	select m.deal_id, d.owner_user_id, ladder.partner_user_id, b.brokerage_party_id,
+		coalesce(m.closing_share, ladder.closing_share) as closing_share,
+		case when b.brokerage_party_id is null then 1 else coalesce(m.agent_share, b.agent_share) end as agent_share,
+		coalesce((select sum(share) from commission_share where deal_id = m.deal_id), 0) as outside
+	from commission m
+	join deal d on d.id = m.deal_id
+	left join closed on closed.deal_id = m.deal_id
+	left join volume v on v.owner_user_id = d.owner_user_id
+	join lateral (
+		select partner_user_id, closing_share from commission_tier
+		where user_id = d.owner_user_id and from_deal <= coalesce(closed.number, v.closed_count + 1, 1)
+		order by from_deal desc limit 1
+	) ladder on true
+	left join lateral (
+		select brokerage_party_id, agent_share from brokerage_split_tier
+		where user_id = d.owner_user_id and from_volume <= coalesce(closed.prior_volume, v.total, 0)
+		order by from_volume desc limit 1
+	) b on true
+),
+users as (
+	select *, case when outside <= closing_share then closing_share - outside end as remainder,
+		case when outside <= closing_share then 1 - closing_share end as partner_share
+	from rates
+),
+parts as (
+	select s.deal_id, s.party_id, s.kind, s.share, 0 as part, s.id
+	from commission_share s join users u on u.deal_id = s.deal_id
+	union all
+	select deal_id, owner_user_id, 'closing_user', remainder * agent_share, 1, null from users
+	union all
+	select deal_id, partner_user_id, 'partner', partner_share, 2, null from users
+	union all
+	select deal_id, brokerage_party_id, 'closing_brokerage', remainder * (1 - agent_share), 3, null
+	from users where brokerage_party_id is not null
+),
+running as (
+	select p.*, coalesce(m.gross, m.expected) as basis,
+		sum(p.share) over (partition by p.deal_id order by p.part, p.id) as cumulative
+	from parts p join commission m using (deal_id)
+)
+-- Each part gets the cents it adds to the running total.
+select deal_id, party_id, kind, share,
+	round(basis * cumulative, 2) - round(basis * (cumulative - share), 2) as amount
+from running;
 
 alter table social_account
 	add column x_owned_by_partner boolean generated always as (case when platform = 'x' then true end) stored,
@@ -5344,7 +5410,10 @@ grant update (expected, gross, closing_share) on commission to engine;
 grant update (amount, invoiced_on, due_on, received_on) on commission_payment to engine;
 grant update (share) on commission_share to engine;
 grant update (closing_share) on commission_tier to engine;
-grant delete on commission, commission_payment, commission_share, commission_tier to engine;
+grant update (from_volume, agent_share, brokerage_party_id) on brokerage_split_tier to engine;
+grant update (agent_share) on commission to engine;
+grant delete on commission, commission_payment, commission_share, commission_tier, brokerage_split_tier to engine;
+revoke insert on commission_closed_deal from engine;
 
 grant update (subject, body, owner_user_id, scheduled_for, time_zone, approved) on lead_contact_draft to engine;
 grant delete on lead_contact_draft to engine;

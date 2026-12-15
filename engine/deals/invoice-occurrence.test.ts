@@ -5,7 +5,7 @@ import { invoiceStatusOf } from "./invoice-occurrence.ts";
 test("Cedar's paid installment leaves the fee and split pending", () => {
 	const cedarMoney = {
 		gross: null,
-		ladder: false,
+		split_ready: false,
 		occurrences: [
 			{
 				invoiced_on: "2026-11-02",
@@ -47,12 +47,17 @@ test("fee receipt needs a complete schedule and every receipt", () => {
 		},
 		{
 			id: "second",
-			amount: "0.20",
+			amount: "0.21",
 			invoiced_on: "2026-11-10",
 			received_on: "2026-12-01",
 		},
 	] as const;
-	const facts = { gross: "0.30", ladder: true, installments, occurrences: [] };
+	const facts = {
+		gross: "0.31",
+		split_ready: true,
+		installments,
+		occurrences: [],
+	};
 	assert.deepEqual(invoiceStatusOf(facts), {
 		invoiced_on: null,
 		schedule: "complete",

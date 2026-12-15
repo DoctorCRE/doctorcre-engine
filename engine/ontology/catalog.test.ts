@@ -6,6 +6,7 @@ import {
 } from "../../scripts/ontology-catalog.ts";
 import { loadNextSection } from "../../scripts/test-database.ts";
 import {
+	beforeBrokerageSplits,
 	copyTest,
 	PRE_DIRECT_FILING_SETTLEMENT,
 	RAW_PHASE_CLIENT_STATUS,
@@ -26,6 +27,7 @@ before(async () => {
 		),
 	);
 	// Rewind the current database to the schema the historical publications describe.
+	await beforeBrokerageSplits(db);
 	await db.query(`
 		drop view next_partner.lease_projection;
 		drop table next.document_extraction_projection;

@@ -92,13 +92,13 @@ test("invoice schedules and allocation use exact cents across installment permut
 			permutations(installments),
 			fc.constantFrom("complete", "partial", "unknown"),
 			fc.boolean(),
-			([original, shuffled], schedule, ladder) => {
+			([original, shuffled], schedule, split_ready) => {
 				const total = original.reduce((sum, item) => sum + item.cents, 0);
 				const gross =
 					schedule === "unknown"
 						? null
 						: money(total + Number(schedule === "partial"));
-				const allocation = gross !== null && ladder ? "ready" : "pending";
+				const allocation = split_ready ? "ready" : "pending";
 				const status = {
 					invoiced_on: null,
 					schedule,
@@ -113,7 +113,7 @@ test("invoice schedules and allocation use exact cents across installment permut
 				for (const order of [original, shuffled]) {
 					const facts = {
 						gross,
-						ladder,
+						split_ready,
 						occurrences: [],
 						installments: order.map(({ cents: amount, received_on }) => ({
 							amount: money(amount),
@@ -141,7 +141,7 @@ test("the earliest invoice date survives reordering and can only move earlier as
 				const status = (order: number[]) =>
 					invoiceStatusOf({
 						gross: null,
-						ladder: false,
+						split_ready: false,
 						installments: [],
 						occurrences: order.map((day) => ({ invoiced_on: isoDay(day) })),
 					});

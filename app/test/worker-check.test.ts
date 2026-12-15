@@ -700,6 +700,9 @@ test("Deal Workbench and Side Panel engine routes forward cleanly with session a
   const routes: [string, string][] = [
     ["GET", "/api/engine/preferences/contract-date-warnings"],
     ["POST", "/api/engine/preferences/contract-date-warnings"],
+    ["GET", "/api/engine/commission-splits"],
+    ["POST", "/api/engine/commission-splits/alex"],
+    ["POST", `/api/engine/deals/${dealId}/commission`],
     ["GET", `/api/engine/deals/${dealId}/field-history`],
     ["POST", `/api/engine/deals/${dealId}/field-restore`],
     ["POST", `/api/engine/deals/${dealId}/field-restore/${receiptId}/undo`],

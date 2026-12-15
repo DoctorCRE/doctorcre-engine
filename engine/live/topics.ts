@@ -3,6 +3,7 @@ import type { Audience, NoticeInput } from "./core.ts";
 
 const sharedTables = [
 	"activity",
+	"brokerage_split_tier",
 	"building_ownership",
 	"candidate",
 	"claim_type",

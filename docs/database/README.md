@@ -37,7 +37,7 @@ flowchart LR
   a-offers["Offers"]
   a-people ---|3| a-offers
   a-commissions["Commissions"]
-  a-people ---|1| a-commissions
+  a-people ---|2| a-commissions
   a-documents["Documents"]
   a-people ---|2| a-documents
   a-email["Email"]
@@ -465,7 +465,7 @@ flowchart LR
   a-invoices["Invoices"]
   a-commissions ---|3| a-invoices
   a-users-jobs["Users and jobs"]
-  a-commissions ---|14| a-users-jobs
+  a-commissions ---|18| a-users-jobs
   click a-commissions href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-commissions.md"
   click a-invoices href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-invoices.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"

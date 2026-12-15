@@ -4,6 +4,7 @@
 
 | Name                | Type                     | Default | Nullable | Children                                                                                                | Parents                           | Comment |
 | ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
+| agent_share         | numeric(6,5)             |         | true     |                                                                                                         |                                   |         |
 | changed_at          | timestamp with time zone |         | false    |                                                                                                         |                                   |         |
 | changed_by_job      | text                     |         | true     |                                                                                                         | [next.job](next.job.md)           |         |
 | changed_by_user_id  | uuid                     |         | true     |                                                                                                         | [next.app_user](next.app_user.md) |         |
@@ -25,6 +26,7 @@
 | Name                                  | Type        | Definition                                                                                                                                                                                 |
 | ------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | commission_adds_up                    | TRIGGER     | CREATE CONSTRAINT TRIGGER commission_adds_up AFTER UPDATE OF gross ON next.commission DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION commission_adds_up()                     |
+| commission_agent_share_check          | CHECK       | CHECK (((agent_share > (0)::numeric) AND (agent_share <= (1)::numeric)))                                                                                                                   |
 | commission_changed_at_not_null        | n           | NOT NULL changed_at                                                                                                                                                                        |
 | commission_changed_by_a_user_or_a_job | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL))))                                                       |
 | commission_changed_by_job_fkey        | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                                                                          |

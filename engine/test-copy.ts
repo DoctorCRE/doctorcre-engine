@@ -62,6 +62,16 @@ export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }
 
+export async function beforeBrokerageSplits(db: pg.Client) {
+	await db.query(
+		await readSchema("count-invoiced-imports-in-commission-order.sql"),
+	);
+	await db.query(`drop view next.commission_closed_deal;
+		drop table next.brokerage_split_tier;
+		alter table next.commission drop column agent_share;
+		drop function next.brokerage_split_holds()`);
+}
+
 export function copyTest({
 	databaseCreated,
 	template,

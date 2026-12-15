@@ -48,6 +48,7 @@ export type InvoiceTracker = {
 	schema_version: "invoice-tracker.v1";
 	actor: string;
 	entries: InvoiceTrackerEntry[];
+	your_take_by_deal?: Record<string, string | null>;
 	invoice_status_by_deal?: Record<
 		string,
 		InvoiceStatus & { allocation_label: "split pending" | null }

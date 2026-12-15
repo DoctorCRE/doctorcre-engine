@@ -56,6 +56,7 @@
 | [next.attention_release_assignment](next.attention_release_assignment.md)                     | 6       |         | BASE TABLE |
 | [next.attention_sweep_delivery](next.attention_sweep_delivery.md)                             | 4       |         | BASE TABLE |
 | [next.brand_term](next.brand_term.md)                                                         | 1       |         | BASE TABLE |
+| [next.brokerage_split_tier](next.brokerage_split_tier.md)                                     | 10      |         | BASE TABLE |
 | [next.building_ownership](next.building_ownership.md)                                         | 12      |         | BASE TABLE |
 | [next.calendar_agenda](next.calendar_agenda.md)                                               | 7       |         | BASE TABLE |
 | [next.calendar_occurrence](next.calendar_occurrence.md)                                       | 7       |         | BASE TABLE |
@@ -75,7 +76,8 @@
 | [next.client_status](next.client_status.md)                                                   | 2       |         | VIEW       |
 | [next.client_type](next.client_type.md)                                                       | 6       |         | BASE TABLE |
 | [next.client_vertical](next.client_vertical.md)                                               | 9       |         | BASE TABLE |
-| [next.commission](next.commission.md)                                                         | 9       |         | BASE TABLE |
+| [next.commission](next.commission.md)                                                         | 10      |         | BASE TABLE |
+| [next.commission_closed_deal](next.commission_closed_deal.md)                                 | 4       |         | VIEW       |
 | [next.commission_payment](next.commission_payment.md)                                         | 11      |         | BASE TABLE |
 | [next.commission_share](next.commission_share.md)                                             | 10      |         | BASE TABLE |
 | [next.commission_split](next.commission_split.md)                                             | 5       |         | VIEW       |
@@ -384,6 +386,7 @@
 | next.attention_proposal_routes                   | record              |                                                                                                                                                                                                                             | FUNCTION |
 | next.attention_sweep_window                      | timestamptz         | day date, wall_time time without time zone                                                                                                                                                                                  | FUNCTION |
 | next.bind_doc_turn_attachments                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.brokerage_split_holds                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.calendar_agenda_monotonic                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.can_read_proposal_ask                       | bool                | id uuid, resolved boolean                                                                                                                                                                                                   | FUNCTION |
 | next.candidate_action_channel                    | text                | source jsonb, estimated date                                                                                                                                                                                                | FUNCTION |

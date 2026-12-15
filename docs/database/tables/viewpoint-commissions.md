@@ -2,6 +2,23 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Brokerage split tier
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Brokerage split tier"]
+  n0["People (area)"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Commission
 
 ```mermaid
@@ -80,6 +97,11 @@ flowchart LR
 
 | From table and columns                                                           | To table and columns                                               |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [brokerage_split_tier](next.brokerage_split_tier.md) (`changed_by_user_id`)      | [app_user](next.app_user.md) (`id`)                                |
+| [brokerage_split_tier](next.brokerage_split_tier.md) (`changed_for_user_id`)     | [app_user](next.app_user.md) (`id`)                                |
+| [brokerage_split_tier](next.brokerage_split_tier.md) (`user_id`)                 | [app_user](next.app_user.md) (`id`)                                |
+| [brokerage_split_tier](next.brokerage_split_tier.md) (`changed_by_job`)          | [job](next.job.md) (`slug`)                                        |
+| [brokerage_split_tier](next.brokerage_split_tier.md) (`brokerage_party_id`)      | [party](next.party.md) (`id`)                                      |
 | [commission](next.commission.md) (`changed_by_user_id`)                          | [app_user](next.app_user.md) (`id`)                                |
 | [commission](next.commission.md) (`changed_for_user_id`)                         | [app_user](next.app_user.md) (`id`)                                |
 | [commission](next.commission.md) (`deal_id`)                                     | [deal](next.deal.md) (`id`)                                        |
@@ -106,10 +128,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [Invoices](viewpoint-invoices.md) (3) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (14)
+[Deals](viewpoint-deals.md) (1) · [Invoices](viewpoint-invoices.md) (3) · [People](viewpoint-people.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (18)
 
 ## Tables
 
+- [Brokerage split tier](next.brokerage_split_tier.md)
 - [Commission](next.commission.md)
 - [Commission payment](next.commission_payment.md)
 - [Commission share](next.commission_share.md)
