@@ -107,6 +107,7 @@ import type { LiveChannelBinding } from "./live/session.ts";
 import { backupGraceMinutes } from "./live/timers.ts";
 import type { DB } from "./next-database.d.ts";
 import { readDocPublication } from "./ontology/connections.ts";
+import { isArguments } from "./save-door.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
 const clearJudgmentClaim = {
@@ -137,6 +138,13 @@ const judgmentStorage = sql<{ installed: boolean }>`
 type ChatClaimChoice = { choice: DocChoices; run_with: DocChoice };
 type NativeProvider = "claude" | "codex";
 type DocHistory = Awaited<ReturnType<typeof recentDocTurns>>;
+function omitDebriefLines(history: DocHistory) {
+	for (const turn of history) {
+		const proposal = turn.answer.proposal;
+		if (isArguments(proposal) && proposal.kind === "debrief")
+			turn.answer = { ...turn.answer, proposal: null };
+	}
+}
 
 /** @public */
 export type DocContinuityDispatch = {
@@ -659,6 +667,11 @@ async function claimDocTurn(
 						turn.position,
 					),
 		};
+	}
+	if (dispatch.history) omitDebriefLines(dispatch.history);
+	else {
+		omitDebriefLines(dispatch.delta_turns);
+		omitDebriefLines(dispatch.fallback_history);
 	}
 	const clause = documentClause ?? opinionClause;
 	const unavailable =
