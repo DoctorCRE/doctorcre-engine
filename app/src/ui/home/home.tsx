@@ -126,7 +126,7 @@ import type { MeetingRow } from "./today-lines.ts";
 import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useTodayTours } from "./today-meetings.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
-type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean };
+type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean; detailFacts?: RecordDetail["facts"] };
 type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
 type Save = "card" | "review";
 type Undo = { items: readonly InboxItem[] } & (
@@ -1798,6 +1798,9 @@ function Inbox({
       </a>
     );
     const compactCall = redesigned && !reviewClient && activity?.kind === "call";
+    const quote = typeof activity?.quote === "string" ? sourceExcerptText(activity.quote) : null;
+    const repeatedQuote =
+      compactCall && quote && options.detailFacts?.some(({ value, clamp }) => !clamp && value.includes(quote));
     const contact = typeof activity?.contact === "string" ? `Call with ${activity.contact}` : null;
     const sourceTime = activityAt && <time dateTime={activityAt}>{snoozeDate.format(new Date(activityAt))}</time>;
     const callDeal = deal && sourcePage === "call" && <a href={deal}>{item.context_label || "Open deal"}</a>;
@@ -2081,7 +2084,7 @@ function Inbox({
                   </>
                 )}
                 {typeof activity.summary === "string" && <p>{sourceExcerptText(activity.summary)}</p>}
-                {typeof activity.quote === "string" && <blockquote>{sourceExcerptText(activity.quote)}</blockquote>}
+                {quote && !repeatedQuote && <blockquote>{quote}</blockquote>}
               </div>
             )}
             {deal && sourcePage !== "deal" && !(compactCall && sourcePage === "call") && (
@@ -2457,7 +2460,7 @@ function Inbox({
             <SendOutcomeBadge outcome="pending" />
           </p>
         )}
-        {activeItem && renderRow(activeItem, { renderReviewOnly: true })}
+        {activeItem && renderRow(activeItem, { renderReviewOnly: true, detailFacts: record.facts })}
         <OutreachDraft move={move} actor={actor} />
         {move.kind === "meeting" && <MeetingReview data={meetings.data} review={move.meeting} finish={finishMeeting} />}
         {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
@@ -2701,6 +2704,8 @@ function Inbox({
                 )}
                 {moveGroups.map((group) => {
                   const rows = visibleMoves.filter((move) => move.group === group);
+                  const lead = group === "Today" ? leadMove(rows, meetingDay)?.move : undefined;
+                  const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
                   const todayOutreach = filter === "all" && group === "Today";
                   const count = rows.length + (todayOutreach ? outreachDraftCount : 0);
                   if (!count && !(todayOutreach && outreach.confirmed)) return null;
@@ -2709,7 +2714,7 @@ function Inbox({
                       <h3 className="home-group-heading">
                         {group} {count > 0 && <span className="v2-count">{count}</span>}
                       </h3>
-                      {rows.map(renderMove)}
+                      {orderedRows.map(renderMove)}
                       {todayOutreach && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
                     </section>
                   );

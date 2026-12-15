@@ -14,7 +14,7 @@ At 1280 × 640, Desk fits the window with a one-line ribbon. The queue and workb
 
 The queue combines email, steps, dates, meeting prep and reviews, partner asks, and quiet leads and vendors. **Tasks** shows the non-email moves. Snoozed and held work stays off Home until it returns, once. Work already in motion, such as a reply waiting to send, stays in the feed.
 
-Home opens the lead move in the first group with a decision to make. The oldest overdue move takes priority, followed by the nearest scheduled move today, the largest estimated fee, and then the first eligible row. Work in motion is ineligible. The partner's own selection stays open until they leave Home or the move leaves the queue. Changing the Desk filter opens that filter's lead.
+Home opens the lead move in the first group with a decision to make. The oldest overdue move takes priority, followed by the nearest scheduled move today, the largest estimated fee, and then the first eligible row. Work in motion is ineligible. Today puts its lead first. The partner's own selection stays open until they leave Home or the move leaves the queue. Changing the Desk filter opens that filter's lead.
 
 Doc's read uses the full queue, whatever the filter. It summarizes the move count, the lead and its reason, and the next meeting when available. When the queue holds work Doc prepared, a line under it counts the reply drafts waiting for review, the meeting briefs, and the replies already in motion. Home composes it on the device once the dashboard loads and leaves out information from failed reads.
 
@@ -38,7 +38,7 @@ For a quiet contact, warm reply, or Vendor Outreach or Vendor Nurture task with 
 
 A warm reply to a campaign appears under **Today** for the partner who sent the outreach. The pane shows the sequence, touch and reply time. **Open** goes to the lead profile. The move clears after that partner logs a follow-up on the lead. A reply from a contact who has since become a client or come under a hold offers no outreach; the reply itself stays on the lead. When the lead's address is held through another contact, the move stays but offers no address.
 
-Home orders confirmed dates and meeting prep by Central day and time. The viewer's dates come first on a tie. Warm replies appear before routine decisions in Today and replace older quiet reminders for the same lead. Quiet vendors and later follow-ups stay visible.
+Home orders confirmed dates and meeting prep by Central day and time. The viewer's dates come first on a tie. After Today's lead, warm replies appear before routine decisions. Warm replies replace older quiet reminders for the same lead. Quiet vendors and later follow-ups stay visible.
 
 A failed or incomplete read identifies the affected source and keeps the other moves available. The queue shows **No open moves** only after the dashboard, meeting reviews, and critical dates have loaded, including when every item is snoozed or held.
 

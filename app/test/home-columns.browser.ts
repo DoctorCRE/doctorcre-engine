@@ -33,8 +33,13 @@ for (const [width, height] of [
   [1280, 800],
 ] as const) {
   test(`The full call follow-up workbench fits at ${width} × ${height}`, async (t) => {
+    const quote =
+      "Please ask for the drawing with measurements and mark where the ramp would meet the existing sidewalk. " +
+      "We can review it with our architect before the next tour.";
     const call = {
-      ...card(14, "Confirm the accessibility changes with the landlord"),
+      ...card(14, "Confirm the accessibility changes with the landlord", {
+        why: `${quote} Call with Riley Example yesterday.`,
+      }),
       source_type: "capture_post_call_action",
       item_id: `capture_post_call_action:${id(14)}`,
       card_id: `capture_post_call_action:${id(14)}`,
@@ -51,9 +56,7 @@ for (const [width, height] of [
         summary:
           "The practice wants to confirm access from the visitor parking area to reception before reviewing the lease. " +
           "The landlord can send a revised drawing with the layout of the ramp and the location of the door controls.",
-        quote:
-          "Please ask for the drawing with measurements and mark where the ramp would meet the existing sidewalk. " +
-          "We can review it with our architect before the next tour.",
+        quote,
       },
       step_items: [
         { id: id(16), bullet: "Confirm who is drawing the revised entrance plan", completed_at: null },
@@ -77,10 +80,13 @@ for (const [width, height] of [
 
     const focus = page.getByRole("region", { name: "Selected move" });
     await expect(focus).toContainText("Doc's take:");
-    for (const fact of ["Why now", "Due", "Stage", "Next step", "Est. fee"]) await expect(focus).toContainText(fact);
+    for (const fact of ["Why now", "Due", "Stage", "Next step", "Last contact", "Est. fee"])
+      await expect(focus).toContainText(fact);
+    await expect(focus.getByText(`${quote} Call with Riley Example yesterday.`, { exact: true })).toBeVisible();
     for (const item of call.step_items) await expect(focus.getByRole("button", { name: item.bullet })).toBeVisible();
     await expect(focus.getByText(call.source_activity.summary)).toBeVisible();
-    const ask = focus.getByRole("textbox", { name: "Ask Doc" });
+    await expect(focus.getByRole("textbox", { name: "Ask Doc" })).toBeVisible();
+    const ask = focus.locator(".home-ask-doc-host");
     const actions = focus.locator(".v2-pane-actions");
     for (const action of ["Mark done", "Snooze", "Drop"])
       await expect(actions.getByRole("button", { name: action })).toBeVisible();
@@ -88,9 +94,13 @@ for (const [width, height] of [
     const askBox = await ask.boundingBox();
     const actionBox = await actions.boundingBox();
     assert.ok(askBox && actionBox);
-    assert.ok(askBox.y >= 0 && askBox.y + askBox.height <= height, JSON.stringify(askBox));
-    assert.ok(askBox.y + askBox.height <= actionBox.y && actionBox.y + actionBox.height <= height);
     assert.equal(await focus.evaluate((el) => el.scrollHeight - el.clientHeight), 0);
+    assert.ok(askBox.y >= 0 && askBox.y + askBox.height <= height, JSON.stringify(askBox));
+    assert.ok(
+      askBox.y + askBox.height <= actionBox.y && actionBox.y + actionBox.height <= height,
+      JSON.stringify({ askBox, actionBox }),
+    );
+    await expect(focus.getByText(quote)).toHaveCount(1);
   });
 }
 
@@ -167,6 +177,51 @@ const outreachBatch = {
   approved: 0,
   drafts: [outreachDraft(1, "AVERY EXAMPLE", "EXAMPLE BEACH"), outreachDraft(2, "Blair Example", "Example City")],
 };
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+] as const) {
+  test(`Today starts with the visible priority move at ${width} × ${height}`, async (t) => {
+    const call = {
+      ...card(32, "Call about the lease terms", { due_on: today, estimated_fee: 12500 }),
+      item_id: `capture_post_call_action:${id(32)}`,
+      card_id: `capture_post_call_action:${id(32)}`,
+      source_type: "capture_post_call_action",
+      kind_label: "Call follow-up",
+    };
+    const newerReminders = Array.from({ length: 12 }, (_, index) =>
+      card(20 + index, `Send floor plan ${index + 1}`, { due_on: today, activity_at: "2026-11-25T15:00:00Z" }),
+    );
+    const page = await openHome(
+      t,
+      width,
+      height,
+      [],
+      [],
+      { ...home, reminders: group([...newerReminders, call]), inbox: group([]) },
+      {
+        async configure(page) {
+          await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: outreachBatch }));
+        },
+      },
+    );
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const todayGroup = queue.getByRole("region", { name: "Today", exact: true });
+    await expect(todayGroup.getByRole("heading", { name: "Today 15" })).toBeVisible();
+    const selected = todayGroup.getByRole("button", { pressed: true });
+    await expect(selected).toContainText(call.title);
+    await expect(selected).toContainText("$12,500");
+    const row = await selected.boundingBox();
+    const lane = await queue.boundingBox();
+    assert.ok(row && lane);
+    assert.ok(
+      row.y >= lane.y && row.y >= 0 && row.y + row.height <= Math.min(lane.y + lane.height, height),
+      JSON.stringify({ row, lane, height }),
+    );
+    await expect(todayGroup.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
+  });
+}
 
 for (const [width, height] of [
   [1440, 900],

@@ -146,6 +146,7 @@ const deal = (n: number, phase: string, fields: Record<string, unknown> = {}) =>
 const deals = [
   deal(1, "Research", {
     attention: { reason: "A next step is late.", since: "2026-11-23" },
+    last_touch: "2026-11-24",
     open_actions: [{ id: id(201), owner: "joe", due_on: "2026-11-22", description: "Call" }],
   }),
   deal(2, "Legal", {
