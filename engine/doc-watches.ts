@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type {
+	DecisionWatchChoice as Choice,
 	DecisionWatchCommand,
-	decisionWatchKinds,
 	WatchChoice,
 	WatchComparison,
 	WatchItem,
@@ -62,9 +62,6 @@ type Row = {
 };
 type Finding = Pick<WatchItem, "summary" | "draft" | "state"> & {
 	comparison: WatchComparison | null;
-};
-type Choice = Omit<WatchChoice, "kind"> & {
-	kind: (typeof decisionWatchKinds)[number];
 };
 type Item = Omit<WatchItem, "choice"> & { choice: Choice | null };
 type Evidence = {
@@ -410,16 +407,18 @@ async function leases(
 	}));
 }
 
-async function decisionEvidence(
-	tx: Tx,
-	now: string,
-	keys?: string[],
-): Promise<Evidence[]> {
+async function decisionSources(tx: Tx, now: string) {
 	const owner = await tx
 		.selectNoFrom(ACTING_USER.as("id"))
 		.executeTakeFirstOrThrow();
 	if (!owner.id) return [];
-	const sources = await nudgeSources(tx, owner.id, now);
+	return nudgeSources(tx, owner.id, now);
+}
+
+function decisionEvidence(
+	sources: Awaited<ReturnType<typeof nudgeSources>>,
+	keys?: string[],
+): Evidence[] {
 	return sources.flatMap((s) => {
 		if (s.source.kind === "thread" || (keys && !keys.includes(s.target)))
 			return [];
@@ -431,6 +430,7 @@ async function decisionEvidence(
 				choice: {
 					kind: s.source.kind,
 					key: s.target,
+					basis: s.digest,
 					title: s.name,
 					source: summary,
 					scope:
@@ -459,16 +459,25 @@ async function evidence(
 	tx: Tx,
 	now: string,
 	keys?: string[],
-	decisions = true,
+	decisions = false,
 ) {
 	const wants = (kind: string) =>
 		!keys || keys.some((key) => key.startsWith(kind + ":"));
+	const needsDecisions = keys
+		? wants("stalled") || wants("deadline") || (decisions && wants("thread"))
+		: decisions;
+	const sources = needsDecisions ? await decisionSources(tx, now) : [];
+	const mail = wants("thread") ? await threads(tx, now, keys ?? [], !keys) : [];
+	if (decisions) {
+		for (const { choice } of mail) {
+			const source = sources.find((s) => s.target === choice.key);
+			if (source?.conversation) choice.basis = source.digest;
+		}
+	}
 	return [
-		...(decisions && (wants("stalled") || wants("deadline"))
-			? await decisionEvidence(tx, now, keys)
-			: []),
+		...decisionEvidence(sources, keys),
 		...(wants("meeting") ? await meetings(tx, now, keys) : []),
-		...(wants("thread") ? await threads(tx, now, keys ?? [], !keys) : []),
+		...mail,
 		...(wants("lease") ? await leases(tx, now, keys ?? [], !keys) : []),
 	];
 }
@@ -478,7 +487,14 @@ export async function watchChoices(tx: Tx, now: string, decisions = false) {
 	);
 }
 
-async function lockRows(tx: Tx, sweep: boolean) {
+async function lockRows(tx: Tx, sweep: boolean, decisions = false) {
+	const latest = decisions
+		? sql`or id in (
+		select distinct on (target) id from doc_watch
+		where owner_user_id=${ACTING_USER} and target ~ '^(stalled|deadline|thread):'
+		order by target,ended,checked_at desc nulls last,id desc
+	)`
+		: sql``;
 	const { rows } =
 		await sql<Row>`select id,settings,version,paused,ended,doc_only,
  case when target like 'stalled:%' or target like 'deadline:%' then
@@ -489,7 +505,7 @@ async function lockRows(tx: Tx, sweep: boolean) {
  note_revision,revision,history,
  to_jsonb(checked_at)#>>'{}' checked,to_jsonb(snoozed_until)#>>'{}' snoozed
  from doc_watch where doc_watch.is_account_partner and owner_user_id=${ACTING_USER} and
- ${sweep ? sql`not paused and not ended` : sql`(not ended or note is not null)`}
+ ${sweep ? sql`not paused and not ended` : sql`(not ended or note is not null ${latest})`}
  order by ended,id for update`.execute(tx);
 	return rows;
 }
@@ -549,24 +565,38 @@ export async function readWatches(
 	sweep = false,
 	decisions = false,
 ) {
-	const rows = (await lockRows(tx, sweep)).filter(
+	const rows = (await lockRows(tx, sweep, decisions)).filter(
 		(r) => sweep || decisions || !/^(stalled|deadline):/.test(r.settings.key),
 	);
-	const sources = await evidence(
-		tx,
-		now,
-		rows.filter((r) => !r.paused && !r.ended).map((r) => r.settings.key),
-	);
+	const decision = (r: Row) =>
+		decisions && /^(stalled|deadline|thread):/.test(r.settings.key);
+	const keys = rows
+		.filter((r) => (!r.paused && !r.ended) || decision(r))
+		.map((r) => r.settings.key);
+	const sources = await evidence(tx, now, keys, decisions);
 	const items: Item[] = [];
-	for (const r of rows)
-		items.push(
-			await refresh(
-				tx,
-				r,
-				sources.find((e) => e.choice.key === r.settings.key),
-				now,
-			),
+	for (const r of rows) {
+		const source = sources.find((e) => e.choice.key === r.settings.key);
+		if (decisions && r.ended && !r.note && !source?.choice.basis) continue;
+		// A paused or ended watch has the same revision in both views.
+		const item = await refresh(
+			tx,
+			r,
+			decision(r) && (r.paused || r.ended) ? undefined : source,
+			now,
 		);
+		if (decision(r) && !source) {
+			items.push({
+				...item,
+				...finding("unavailable", "Source unavailable."),
+				note: null,
+				stale: false,
+			});
+			continue;
+		}
+		if (source?.choice.basis) item.choice = source.choice;
+		items.push(item);
+	}
 	return items;
 }
 

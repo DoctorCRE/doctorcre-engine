@@ -25,6 +25,11 @@ export type WatchChoice = {
 	href: string;
 };
 
+export type DecisionWatchChoice = Omit<WatchChoice, "kind"> & {
+	kind: (typeof decisionWatchKinds)[number];
+	basis?: string;
+};
+
 export type WatchComparison =
 	| {
 			kind: "date";

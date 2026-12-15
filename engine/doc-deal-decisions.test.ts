@@ -4,6 +4,7 @@ import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
 import type { DealDecisions } from "../shared/doc-deal-decisions.ts";
 import { A1, type DebriefResult } from "../shared/doc-debrief.ts";
+import type { DecisionWatchChoice as Choice } from "../shared/doc-watches.ts";
 import { dispatchStandingJobs } from "./doc.ts";
 import { groundDebrief } from "./doc-debrief.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
@@ -552,6 +553,81 @@ async function outbound(f: Rig) {
 		age: 6,
 	});
 }
+type Watches = {
+	items: {
+		id: string;
+		version: number;
+		state: string;
+		choice: Choice | null;
+	}[];
+	choices: Choice[];
+};
+
+test("only the decision view supplies the broker thread basis for keyed controls", async (t) => {
+	const f = await fixture(t);
+	const doc = await signIn(f);
+	const mail = await outbound(f);
+	const [thread] = (await f.read()).decisions;
+	assert.ok(thread?.kind === "nudge" && thread.target === `thread:${mail}`);
+	const legacy = await doc<Watches>("watches?choose=1");
+	const expanded = await doc<Watches>("watches?view=decisions&choose=1");
+	const choice = expanded.choices.find((c) => c.key === thread.target);
+	assert.ok(legacy.choices[0] && !("basis" in legacy.choices[0]));
+	assert.deepEqual(choice, { ...legacy.choices[0], basis: thread.digest });
+	const command = { target: choice.key, basis: choice.basis, watch: null };
+	await f.post(partner, `${decisions}/watch`, { ...command, action: "pause" });
+	const [paused] = (await doc<Watches>("watches?view=decisions")).items;
+	assert.equal(paused?.state, "paused");
+	assert.deepEqual(paused.choice, choice);
+	const [old] = (await doc<Watches>("watches")).items;
+	assert.equal(old?.choice, null);
+	assert.equal(old.version, paused.version);
+	await f.post(partner, `${decisions}/watch`, {
+		...command,
+		action: "resume",
+		watch: { id: paused.id, version: paused.version },
+	});
+	const [active] = (await doc<Watches>("watches")).items;
+	assert.deepEqual(active?.choice, legacy.choices[0]);
+	assert.deepEqual(
+		(await doc<Watches>("watches?view=decisions")).items[0]?.choice,
+		choice,
+	);
+});
+
+test("only the latest ended decision without a note accompanies the recreate choice", async (t) => {
+	const f = await fixture(t);
+	const doc = await signIn(f);
+	await deadline(f);
+	const [date] = (await f.read()).decisions;
+	assert.ok(date?.kind === "nudge");
+	const path = `${decisions}/watch`;
+	const target = { target: date.target, basis: date.digest };
+	for (let round = 0; round < 2; round++) {
+		await f.post(partner, path, { ...target, watch: null, action: "create" });
+		const [item] = (await doc<Watches>("watches?view=decisions")).items;
+		assert.ok(item);
+		await f.post(partner, path, {
+			...target,
+			watch: { id: item.id, version: item.version },
+			action: "end",
+		});
+		const { items, choices } = await doc<Watches>(
+			"watches?view=decisions&choose=1",
+		);
+		assert.deepEqual(
+			items.map((i) => i.id),
+			[item.id],
+		);
+		assert.equal(items[0]?.state, "ended");
+		assert.equal(items[0]?.choice?.basis, date.digest);
+		assert.deepEqual(
+			items[0]?.choice,
+			choices.find((c) => c.key === date.target),
+		);
+	}
+});
+
 test("sweeps preserve independent deadlines and expanded watches stay out of the legacy view even when unavailable", async (t) => {
 	const f = await fixture(t),
 		doc = await signIn(f);
@@ -584,16 +660,17 @@ test("sweeps preserve independent deadlines and expanded watches stay out of the
 		(await f.post(partner, path, { ...watch, action: "pause" }, 409)).error,
 		"key_reuse",
 	);
-	type Watches = {
-		items: { id: string; version: number; choice: { key: string } | null }[];
-		choices: { key: string }[];
-	};
 	const watches = (expanded: boolean) =>
 		doc<Watches>(`watches?choose=1${expanded ? "&view=decisions" : ""}`);
 	const current = await watches(true);
 	const [item] = current.items;
 	assert.ok(item);
 	assert.equal(item.choice?.key, date.target);
+	assert.equal(item.choice.basis, date.digest);
+	assert.deepEqual(
+		current.choices.find((c) => c.key === date.target),
+		item.choice,
+	);
 	await f.post(
 		partner,
 		path,
@@ -616,7 +693,6 @@ test("sweeps preserve independent deadlines and expanded watches stay out of the
 		},
 		404,
 	);
-	assert.ok(current.choices.some((c) => c.key === date.target));
 	assert.ok(!(await watches(false)).choices.some((c) => c.key === date.target));
 	assert.deepEqual((await watches(false)).items, []);
 	await quietEmail(f.db, deal, owner, "request", {
