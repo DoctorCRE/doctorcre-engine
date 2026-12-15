@@ -3,9 +3,11 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { PARTNERS } from "../../shared/directory.ts";
+import { B1 } from "../../shared/doc-deal-decisions.ts";
 import {
   answerMoveQuestion,
   busyHome,
+  busyReplyRead,
   card,
   comingUpDates,
   criticalDate,
@@ -1795,6 +1797,69 @@ test("Quick actions fit a 320px touch queue and skip email, waiting work and Wee
   await row.getByRole("button", { name: "Snooze" }).tap();
   await expect(page.getByRole("dialog", { name: "Snooze cards" })).toBeVisible();
   await expect(page.locator(".home-focus-host")).toHaveCount(0);
+});
+
+test("Quick Drop waits for the broker reply submission to settle", async (t) => {
+  const draft = B1.effects.find((effect) => effect.kind === "draft")?.draft;
+  assert.ok(draft?.kind === "reply");
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  const writes: string[] = [];
+  const page = await openHome(t, 1280, 800, [], [], home, {
+    reviewReads: new Map([[draft.id, { ...busyReplyRead, draft_id: draft.id }]]),
+    async configure(page) {
+      await page.route(decisionsPath, (route) =>
+        route.fulfill({ json: { decisions: [{ ...B1, due_on: today }], handled: [], withdrawn: [] } }),
+      );
+      await page.route(`${decisionsPath}/watch`, (route) => {
+        writes.push(route.request().postDataJSON().action);
+        return route.fulfill({ json: { ok: true } });
+      });
+      await page.route("**/mcp", async (route) => {
+        const { id, params } = route.request().postDataJSON();
+        if (params.name !== "submit-engine-home-draft") return route.fallback();
+        writes.push(params.name);
+        await release.promise;
+        const text = JSON.stringify({ draft_id: draft.id, status: "approved", version: draft.revision + 1 });
+        return route.fulfill({ json: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } } });
+      });
+    },
+  });
+  const row = taskRow(page, "Awaiting broker");
+  await row.locator(".home-move-row").click();
+  await page.getByRole("button", { name: "Reply to broker" }).click();
+  await page.getByRole("button", { name: "Send reply", exact: true }).click();
+  await expect.poll(() => writes).toEqual(["submit-engine-home-draft"]);
+  await row.hover();
+  const drop = row.getByRole("button", { name: "Drop" });
+  await drop.click({ force: true });
+  await expect(drop).toBeDisabled();
+  assert.deepEqual(writes, ["submit-engine-home-draft"]);
+  release.resolve();
+  await expect(drop).toBeEnabled();
+  await drop.click();
+  await expect.poll(() => writes).toEqual(["submit-engine-home-draft", "end"]);
+});
+
+test("Keyboard quick Drop on a stalled deal moves focus to the following row", async (t) => {
+  const decisions = [stalled, { ...B1, due_on: today }];
+  const page = await openHome(t, 1280, 800, [], [], home, {
+    async configure(page) {
+      await page.route(decisionsPath, (route) => route.fulfill({ json: { decisions, handled: [], withdrawn: [] } }));
+      await page.route(`${decisionsPath}/watch`, (route) => {
+        decisions.shift();
+        return route.fulfill({ json: { ok: true } });
+      });
+    },
+  });
+  const row = taskRow(page, "Stalled");
+  await row.locator(".home-move-row").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(row.getByRole("button", { name: "Drop" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row).toHaveCount(0);
+  await expect(taskRow(page, "Awaiting broker").locator(".home-move-row")).toBeFocused();
 });
 
 test("Quick deal actions share the pane watch command and stay locked until confirmation", async (t) => {
