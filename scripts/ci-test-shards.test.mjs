@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import audit from "../.perf-audit.json" with { type: "json" };
+import nativeTimings from "../app/scripts/native-browser-timings.json" with {
+	type: "json",
+};
 import { regressionFiles, selectTests } from "./ci-test-selection.mjs";
 import {
 	appBrowserShards,
@@ -53,7 +56,6 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		[...unit, ...native.flatMap(({ files }) => files)].sort(),
 		[...new Set([...unit, ...originalBrowser])].sort(),
 	);
-	assert.equal(native.length, 9);
 	assert.deepEqual(
 		browser.filter(({ files }) => !files).map(({ lane }) => lane),
 		["journeys", "performance"],
@@ -62,6 +64,32 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		assert.equal(shard.workers, 4);
 		assert.deepEqual(shard.files, shard.files.toSorted());
 	}
+});
+
+test("every scheduled native App file has a measured timing", () => {
+	assert.deepEqual(
+		browserFiles().filter(
+			(file) => !Object.hasOwn(nativeTimings.milliseconds, file),
+		),
+		[],
+	);
+});
+
+test("a small native selection uses one shard while the full suite uses more", () => {
+	const browser = [
+		"test/app-shell-navigation.browser.ts",
+		"test/settings-navigation.browser.ts",
+	];
+	const jobs = appBrowserShards({
+		browser,
+		regressions: [],
+		screen: "settings",
+	});
+	assert.equal(jobs.length, 1);
+	assert.deepEqual(jobs[0].files, browser);
+	assert.ok(
+		appBrowserShards().filter(({ lane }) => lane === "shard").length > 1,
+	);
 });
 
 test("Engine spreads the four slowest files and balances the type check", () => {

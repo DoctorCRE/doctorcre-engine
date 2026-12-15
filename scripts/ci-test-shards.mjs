@@ -70,20 +70,6 @@ function queuedWallMilliseconds(files, timings, workers) {
 	return Math.max(...loads);
 }
 
-function nativeShards(files, timings) {
-	const workers = 4;
-	return balanceByWallTime(files, timings, 9, workers).map(
-		({ files, wallMilliseconds }, index) => ({
-			lane: "shard",
-			shard: index + 1,
-			files,
-			workers,
-			wallMilliseconds: 10_000 + wallMilliseconds,
-			browsers: "chromium webkit",
-		}),
-	);
-}
-
 function balanceByWallTime(
 	files,
 	timings,
@@ -132,30 +118,74 @@ function balanceByWallTime(
 		}));
 }
 
-function regressionShards(files, timings, targets, maxWallMs) {
-	const setup = 4_000;
-	// Aim for half the ceiling on average. A long file late in path order can extend one worker's queue.
-	const capacity = regressionWorkers * ((maxWallMs - setup) / 2);
-	const jobs = targets.flatMap((target) => {
-		const samples = timings[target];
-		const work = fileWeights(files, samples).reduce(
-			(sum, { ms }) => sum + ms,
-			0,
+function fitWallTime(
+	files,
+	timings,
+	{ workers, setup, maxWallMs, maxShards = files.length, scoreWall },
+) {
+	if (!files.length) return [];
+	const weights = fileWeights(files, timings);
+	const work = weights.reduce((sum, { ms }) => sum + ms, 0);
+	const wallLimit = Math.max(
+		1,
+		maxWallMs - setup,
+		...weights.map(({ ms }) => ms),
+	);
+	const last = Math.max(1, Math.min(maxShards, files.length));
+	const first = Math.max(
+		1,
+		Math.min(last, Math.ceil(work / (workers * wallLimit))),
+	);
+	let best;
+	let bestWall = Infinity;
+	for (let count = first; count <= last; count++) {
+		const jobs = balanceByWallTime(files, timings, count, workers, scoreWall);
+		const wall = Math.max(
+			...jobs.map(({ wallMilliseconds }) => wallMilliseconds),
 		);
-		const count = Math.max(1, Math.ceil(work / capacity));
+		if (wall < bestWall) {
+			best = jobs;
+			bestWall = wall;
+		}
+		if (wall <= wallLimit) break;
+	}
+	return best.map((job) => ({
+		...job,
+		wallMilliseconds: job.wallMilliseconds + setup,
+	}));
+}
+
+function nativeShards(files, timings, maxWallMs, maxShards) {
+	const workers = 4;
+	return fitWallTime(files, timings, {
+		workers,
+		setup: 10_000,
+		maxWallMs,
+		maxShards,
+	}).map((job, index) => ({
+		...job,
+		lane: "shard",
+		shard: index + 1,
+		workers,
+		browsers: "chromium webkit",
+	}));
+}
+
+function regressionShards(files, timings, targets, maxWallMs) {
+	// Leave room for variation within the longer regression files.
+	const targetWallMs = maxWallMs * 0.9;
+	const jobs = targets.flatMap((target) =>
 		// Prefer fitting heavy regression files onto idle workers over extending a queue.
-		return balanceByWallTime(
-			files,
-			samples,
-			count,
-			regressionWorkers,
-			(wall, previous) => wall + (wall - previous),
-		).map((job) => ({ ...job, target }));
-	});
+		fitWallTime(files, timings[target], {
+			workers: regressionWorkers,
+			setup: 4_000,
+			maxWallMs: targetWallMs,
+			scoreWall: (wall, previous) => wall + (wall - previous),
+		}).map((job) => ({ ...job, target })),
+	);
 	return jobs.map((job, index) => ({
 		...job,
 		shard: index + 1,
-		wallMilliseconds: job.wallMilliseconds + setup,
 		lane: "regressions",
 		browsers: "chromium",
 	}));
@@ -166,7 +196,7 @@ export function appBrowserShards({
 	browser = browserFiles(root),
 	regressions = regressionFiles(root),
 	targets = regressionTargets.map(({ name }) => name),
-	maxWallMs = audit.shards.maxBrowserWallMs,
+	budgets = audit.shards,
 	screen,
 } = {}) {
 	const nativeTimings = timing(
@@ -190,16 +220,42 @@ export function appBrowserShards({
 			throw new Error(`Invalid ${lane} test timings`);
 		}
 	}
-	const shards = [
-		...nativeShards(browser, nativeTimings),
-		...regressionShards(regressions, regressionTimings, targets, maxWallMs),
-	];
-	if (!screen)
-		shards.push(
-			{ lane: "journeys", browsers: "chromium" },
-			{ lane: "performance", browsers: "chromium webkit" },
+	const unmeasured = browser.filter(
+		(file) => !Object.hasOwn(nativeTimings, file),
+	);
+	if (unmeasured.length) {
+		throw new Error(
+			`Missing native browser timings in app/scripts/native-browser-timings.json: ${unmeasured.join(", ")}`,
 		);
-	return shards;
+	}
+	const { maxBrowserWallMs, maxBrowserJobs, maxMergeGroupJobs, shardCount } =
+		budgets;
+	const regressionJobs = regressionShards(
+		regressions,
+		regressionTimings,
+		targets,
+		maxBrowserWallMs,
+	);
+	const fullOnly = screen
+		? []
+		: [
+				{ lane: "journeys", browsers: "chromium" },
+				{ lane: "performance", browsers: "chromium webkit" },
+			];
+	const browserBudget = Math.min(
+		maxBrowserJobs,
+		maxMergeGroupJobs - mergeGroupJobCount(root, shardCount, 0),
+	);
+	return [
+		...nativeShards(
+			browser,
+			nativeTimings,
+			maxBrowserWallMs,
+			browserBudget - regressionJobs.length - fullOnly.length,
+		),
+		...regressionJobs,
+		...fullOnly,
+	];
 }
 
 export function mergeGroupJobCount(root, engine, browser) {

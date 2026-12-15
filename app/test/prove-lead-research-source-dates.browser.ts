@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { before } from "node:test";
 import { promisify } from "node:util";
+import { expect } from "@playwright/test";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
@@ -64,20 +65,23 @@ for (const mode of ["late launch", "stalled evaluation"])
     const { acquired, ownedPids } = await ready.promise;
     t.mock.timers.tick(10000);
     await expired;
+    t.mock.timers.reset();
     release.resolve();
     await closed.promise;
     assert.equal(acquired.isConnected(), false, "browser connection closed");
     assert.ok(ownedPids.length > 0, "owned process IDs recorded through browser CDP");
-    const survivors = ownedPids.filter((pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        if (errorCode(error) === "ESRCH") return false;
-        throw error;
-      }
-    });
-    assert.deepEqual(survivors, [], "zero owned browser process survivors");
+    const survivors = () =>
+      ownedPids.filter((pid) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch (error) {
+          if (errorCode(error) === "ESRCH") return false;
+          throw error;
+        }
+      });
+    // Chromium's close waits for the main process. The OS can still be reaping its helpers.
+    await expect.poll(survivors, { timeout: 1000, message: "zero owned browser process survivors" }).toEqual([]);
   });
 test("bounded CLI reports insufficient_evidence exit 78", async () => {
   await assert.rejects(
