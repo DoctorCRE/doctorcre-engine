@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page, Route } from "playwright";
-import { dashboard, draftCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
+import {
+  dashboard,
+  draftCard,
+  useHomeSectionsArtifact as prepareHome,
+  refreshOnReturn,
+  step,
+} from "./home-sections-fixture.mjs";
 
 prepareHome();
 const original = { subject: "  Re: Scope ", body: "  Unsaved text.\n\nThank you.  " };
@@ -140,4 +146,45 @@ test("a newer instruction wins even when the previous answer arrives last", asyn
   await expect(body).toHaveValue(answer.body);
   await first.fulfill({ json: { ...answer, body: "Old answer" } });
   await expect(body).toHaveValue(answer.body);
+});
+
+test("a dropped rewrite response reuses the key until the instruction changes", async (t) => {
+  const { page, instruction, rewrite, review, requests, body } = await start(t);
+  const unavailable = review.getByText(/Mac is unavailable/i);
+  await page.route(
+    "**/api/engine/doc/draft-rewrites",
+    (route) => {
+      requests.push(route.request().postDataJSON());
+      return route.abort("connectionreset");
+    },
+    { times: 2 },
+  );
+  await rewrite.click();
+  await expect(unavailable).toBeVisible();
+  await rewrite.click();
+  await expect(unavailable).toBeVisible();
+  const first = requests[0]?.idempotency_key;
+  assert.match(String(first), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(requests[1]?.idempotency_key, first);
+  await instruction.fill("Make it warmer");
+  await rewrite.click();
+  await expect(body).toHaveValue(answer.body);
+  assert.notEqual(requests[2]?.idempotency_key, first);
+});
+
+test("a focus refresh to a newer draft discards a late rewrite and keeps unsaved text", async (t) => {
+  const { page, state, subject, body, rewrite, review, undo } = await start(t);
+  const pending = Promise.withResolvers<Route>();
+  await page.route("**/api/engine/doc/draft-rewrites/*", (route) => pending.resolve(route));
+  await rewrite.click();
+  const route = await pending.promise;
+  state.draft = { ...state.draft, version: 2, body: "Saved elsewhere." };
+  state.items = [{ ...draftCard(), source_version: "2", base_version: "2:0:inbox" }, step(7, "Refreshed card")];
+  await refreshOnReturn(page);
+  await expect(page.getByRole("button", { name: "Refreshed card" })).toBeVisible();
+  await route.fulfill({ json: answer });
+  await expect(review.getByText("Waiting for Doc")).toHaveCount(0);
+  await expect(body).toHaveValue(original.body);
+  await expect(subject).toHaveValue(original.subject);
+  await expect(undo).toHaveCount(0);
 });
