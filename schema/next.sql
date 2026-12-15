@@ -15212,12 +15212,13 @@ create table if not exists doc_deal_decision (
 	client_turn_id uuid unique,
 	primary key (owner_user_id, activity_id, deal_id),
 	unique (activity_id, deal_id),
-	unique (source_session_id, deal_id),
 	foreign key (reply_id, owner_user_id) references reply_draft (id, owner_user_id),
 	foreign key (client_turn_id, owner_user_id) references doc_email_draft (id, owner_user_id),
 	check (basis_hash is not null or num_nonnulls(reply_id, client_turn_id) = 0),
 	check (source_session_id is null or num_nonnulls(reply_id, note_change_id) = 0)
 );
+
+alter table doc_deal_decision add unique (source_session_id, deal_id);
 
 create table if not exists doc_debrief_draft (
 	owner_user_id uuid not null,
@@ -15442,6 +15443,16 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 				and u.id = nullif(current_setting('engine.user_id', true), '')::uuid)
 			and (m.activity_id is not null or $2 = 'stalled:' || d.id or exists (
 				select from next.critical_date c where c.deal_id = d.id and $2 = 'deadline:' || d.id || ':' || c.id))
+	), bound as (
+		select j.id from next.reply_draft r join next.doc_judgment_job j
+			on j.owner_user_id = r.owner_user_id and j.activity_id = r.email_activity_id
+		where r.id = draft and digest is null and recipient is null
+			and j.kind = 'follow_up_draft' and j.state = 'answered' and j.result->>'draft_id' = draft::text
+			and j.follow_up_deal_id = $1 and $2 = 'thread:' || j.activity_id
+			and (j.result ? 'digest' or j.result ? 'recipient')
+			and (j.owner_user_id = next.knowledge_partner() or exists (select from source where owner = j.owner_user_id)
+				or current_setting('engine.job', true) = 'mail_capture'
+					and j.owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid)
 	), watches as (
 		select distinct on (w.target) w.target, w.paused, w.ended, w.snoozed_until, w.doc_only, w.settings
 		from source s join next.doc_watch w on w.owner_user_id = s.owner
@@ -15458,11 +15469,13 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 			when j.result->>'merged_step_id' is not null then 'merged'
 			when j.result->>'hold_until' is not null then 'held' else 'none' end,
 		(j.state = 'answered' and j.result->>'draft_id' = draft::text and j.result->>'digest' = digest
-			and j.result->>'recipient' = recipient) is true
+			and j.result->>'recipient' = recipient) is true or exists (select from bound where id = j.id)
 	from source s left join watches w on true
 	left join next.doc_judgment_job j on j.owner_user_id = s.owner and j.activity_id = s.activity_id
 		and j.follow_up_deal_id = $1 and j.kind = 'follow_up_draft'
 	group by j.id
+	union all
+	select false, false, false, false, 'drafted', true from bound where not exists (select from source)
 $$;
 
 -- The producer and release predicate share the same ordered, nullable text tuples.

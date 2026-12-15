@@ -520,6 +520,38 @@ test("the wire examples retain separate audiences, exact change IDs and reviewed
 	);
 });
 
+test("only the owner's exact bound follow-up survives a lost link or reassignment", async () => {
+	await db.query(`set local engine.job='follow_up_draft';
+	insert into doc_judgment_job(owner_user_id,activity_id,follow_up_deal_id,idempotency_key,kind,state,result)
+	values ('${owner}','${mail}','${deal}',gen_random_uuid(),'follow_up_draft','answered','{"draft_id":"${reply}"}');
+	${partner}`);
+	const probe = `(select matches from doc_nudge_controls('${deal}','thread:${mail}',now(),'${reply}',null,null))`;
+	assert.equal(await scalar(probe), false);
+	await db.query(`reset role; update doc_judgment_job set result=result || '{"digest":"${hash}"}'
+		where kind='follow_up_draft'; ${partner}`);
+	assert.equal(await scalar(probe), true);
+	assert.equal(await scalar(probe.replace(reply, randomUUID())), false);
+	await db.query(`reset role; update doc_judgment_job set result=result - 'digest' || '{"recipient":"broker@example.test"}'
+		where kind='follow_up_draft'; ${partner}`);
+	assert.equal(await scalar(probe), true);
+	await db.query(`reset role; update doc_judgment_job set result=result || '{"digest":"${hash}"}'
+		where kind='follow_up_draft'; ${partner}`);
+	const exact = probe.replace("null,null", `'${hash}','broker@example.test'`);
+	assert.equal(await scalar(exact), true);
+	assert.equal(await scalar(probe), true);
+	await db.query(`reset role; set local engine.job='old_system'; savepoint linked;
+		delete from activity_about where activity_id='${mail}' and deal_id='${deal}'; ${partner}`);
+	assert.equal(await scalar(probe), true);
+	assert.equal(await scalar(exact), null);
+	await db.query(
+		`rollback to linked; update deal set owner_user_id='${other}' where id='${deal}'; ${partner}`,
+	);
+	assert.equal(await scalar(probe), true);
+	assert.equal(await scalar(exact), null);
+	await db.query(`set local engine.user_id='${other}'`);
+	assert.equal(await scalar(probe), null);
+});
+
 test("a follow-up release needs its exact job answer and unchanged thread head", async () => {
 	await db.query(`set local engine.job='old_system';
 	update email set sender='first@example.test',conversation_id='outbound' where activity_id='${mail}';
@@ -540,6 +572,7 @@ test("a follow-up release needs its exact job answer and unchanged thread head",
 	const controls = `(select matches from doc_nudge_controls('${deal}','${target}',now(),'${reply}','${digest}','broker@example.test'))`;
 	assert.equal(await scalar(controls), true);
 	assert.equal(await scalar(controls.replace(digest, hash)), false);
+	assert.equal(await scalar(controls.replace("broker@", "other@")), false);
 	const answer = randomUUID();
 	await db.query(`reset role; insert into activity(id,kind,happened_at) values ('${answer}','email',now());
 	insert into email(activity_id,message_id,conversation_id,sender,subject,body)
