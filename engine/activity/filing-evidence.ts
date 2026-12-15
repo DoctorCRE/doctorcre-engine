@@ -132,7 +132,7 @@ export async function eligibleMailLinks(
 				select from proposal p where p.activity_id = ${activityId}
 					and (p.kind = 'file_to_deal' or p.kind = 'possible_new_deal' and coalesce(${filingScope("p")}, 'deal') <> 'vendor')
 					and (p.status in ('accepted', 'dismissed') or p.status = 'pending' and (
-						p.deal_id is distinct from candidate.deal_id or p.changed_for_user_id is distinct from ${ACTING_USER}
+						p.deal_id <> candidate.deal_id or p.changed_for_user_id is distinct from ${ACTING_USER}
 						or p.ball_user_id is distinct from ${ACTING_USER}
 					))
 			))
@@ -487,6 +487,8 @@ export async function decideAutomaticFiling(
 		from email e join activity a on a.id = e.activity_id join email_mailbox m using (activity_id)
 		where a.id = ${source} and m.user_id = ${ACTING_USER}
 			and a.changed_by_job = 'mail_capture' and a.changed_for_user_id = m.user_id
+			and not exists (select from proposal p where p.activity_id = e.activity_id and p.status = 'pending'
+				and p.kind = 'possible_new_deal' and coalesce(${filingScope("p")}, 'deal') <> 'vendor')
 			and not exists (select from lead_email_source l where l.activity_id = e.activity_id)
 			and not exists (select from lead_source_sender l where lower(l.address) = e.sender or l.domain = split_part(e.sender, '@', 2))
 	`.execute(tx);

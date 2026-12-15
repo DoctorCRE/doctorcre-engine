@@ -1037,6 +1037,18 @@ function suggestionCardTitle(
 		: emailSuggestionTitle(suggestion);
 }
 
+function emailDecisionCount(card: Draft | Suggestion) {
+	const ids = new Set(card.suggestions?.map(({ id }) => id));
+	for (const member of card.filing_members ?? []) ids.add(member.id);
+	if (
+		card.filing_members?.length &&
+		"email_activity_id" in card &&
+		card.status === "pending"
+	)
+		ids.add(card.id);
+	return ids.size;
+}
+
 function emailSuggestionText(
 	suggestion: Suggestion & ReviewMark,
 	activity: HomeActivity,
@@ -1067,7 +1079,7 @@ function emailSuggestionText(
 		lead_stage_move: destination && `Proposed lead stage is ${destination}`,
 		log_call: proposed,
 	}[suggestion.kind];
-	const count = suggestion.suggestions.length;
+	const count = emailDecisionCount(suggestion);
 	const filingReview = choices.length > 0;
 	return {
 		title: suggestionCardTitle(suggestion, filingReview),
@@ -1139,7 +1151,7 @@ function draftReviewText(
 	const sender = homeDisplayText(draft.email_sender);
 	const target = draft.deal_id ? homeDisplayText(draft.context_label) : "";
 	const request = emailRequest(draft);
-	const decisions = dashboard ? (draft.suggestions?.length ?? 0) : 0;
+	const decisions = dashboard ? emailDecisionCount(draft) : 0;
 	const why = homeWhy(
 		request,
 		receivedEmail(draft, request, activity),

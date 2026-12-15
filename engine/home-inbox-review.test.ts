@@ -1234,6 +1234,7 @@ test("Home shows a filing suggested on every message of a conversation once and 
 	);
 	assert.ok(currentCard);
 	assert.ok(Array.isArray(currentCard.filing_members));
+	assert.match(String(currentCard.why), /3 decisions to review/);
 	const members = currentCard.filing_members.filter(isArguments);
 	assert.deepEqual(
 		members.map((m) => m.proposal_id),
@@ -1810,7 +1811,7 @@ test("Home reads the action title and summary from the exact leading message", a
 			),
 			{
 				title: "Confirm the Friday tour with Pat",
-				why: "Pat asked for a Friday tour. Email from Pat Example on Friday. 3 decisions to review.",
+				why: "Pat asked for a Friday tour. Email from Pat Example on Friday. 4 decisions to review.",
 				primary_action: "Review reply",
 			},
 		);
