@@ -2,10 +2,10 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
-  type WatchChoice,
+  type DecisionWatchCommand,
+  decisionWatchKinds,
+  type WatchItem as LegacyWatchItem,
   type WatchComparison,
-  type WatchItem,
-  watchKinds,
   watchStates,
 } from "../../../shared/doc-watches.ts";
 import { openDoc } from "./doc-companion.ts";
@@ -15,13 +15,18 @@ import type { DocLinkRequest } from "./doc-link.ts";
 z.config({ jitless: true });
 
 const watchChoice = z.object({
-  kind: z.enum(watchKinds),
+  kind: z.enum(decisionWatchKinds),
   key: z.string(),
   title: z.string(),
   source: z.string(),
   scope: z.array(z.string()),
   href: z.string().regex(/^\/(?:deals|clients|doc-chats|calendar)\?/),
-}) satisfies z.ZodType<WatchChoice>;
+  basis: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
+type WatchChoice = z.infer<typeof watchChoice>;
 const watchState = z.enum(watchStates);
 const watchComparison = z.discriminatedUnion("kind", [
   z.object({
@@ -54,11 +59,19 @@ const watchItem = z.object({
   snoozed: z.string().nullable(),
   docOnly: z.boolean(),
   history: z.array(z.object({ at: z.string(), state: watchState })),
-}) satisfies z.ZodType<WatchItem>;
+}) satisfies z.ZodType<Omit<LegacyWatchItem, "choice"> & { choice: WatchChoice | null }>;
+type WatchItem = z.infer<typeof watchItem>;
 
 const path = "/api/engine/doc/watches";
+const decisionPath = "/api/engine/doc/deal-decisions/watch";
 const report = z.object({ items: z.array(watchItem), choices: z.array(watchChoice) });
-const names = { meeting: "Meeting brief", thread: "Follow-up", lease: "Lease notice" };
+const names = {
+  meeting: "Meeting brief",
+  thread: "Follow-up",
+  lease: "Lease notice",
+  stalled: "Stalled deal",
+  deadline: "Deadline",
+};
 const labels = {
   ready: "Ready for review",
   outcome: "Confirm outcome",
@@ -72,11 +85,47 @@ const labels = {
 const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const when = (value: string) => date.format(new Date(value));
 type Submit = (command: object) => Promise<boolean>;
+type DecisionIntent = Omit<DecisionWatchCommand, "idempotency_key">;
+type SubmitDecision = (intent: DecisionIntent) => Promise<boolean>;
+type WatchAction = DecisionIntent["action"];
+type PendingDecision = { target: DecisionIntent["target"]; intent: string; body: string };
+const decisionTarget = z.union([
+  z.templateLiteral(["thread:", z.guid()]),
+  z.templateLiteral(["stalled:", z.guid()]),
+  z.templateLiteral(["deadline:", z.guid(), ":", z.guid()]),
+]) satisfies z.ZodType<DecisionIntent["target"]>;
 
-function Choose({ choices, busy, submit }: { choices: WatchChoice[]; busy: boolean; submit: Submit }) {
+function decisionSource(choice: WatchChoice | null) {
+  if (!choice?.basis) return;
+  const target = decisionTarget.safeParse(choice.key);
+  if (target.success) return { target: target.data, basis: choice.basis };
+}
+
+function customWatch(choice: WatchChoice) {
+  return choice.kind === "meeting" || choice.kind === "thread" || choice.kind === "lease";
+}
+
+function Choose({
+  choices,
+  endedTargets,
+  busy,
+  submit,
+  submitDecision,
+}: {
+  choices: WatchChoice[];
+  endedTargets: ReadonlySet<string>;
+  busy: boolean;
+  submit: Submit;
+  submitDecision: SubmitDecision;
+}) {
   const [key, select] = useState(choices[0]?.key ?? "");
   const choice = key ? choices.find((c) => c.key === key) : choices[0];
   const [invalid, explain] = useState("");
+  const source = decisionSource(choice ?? null);
+  const legacy = choice && customWatch(choice);
+  const act = (action: WatchAction) => {
+    if (source) void submitDecision({ ...source, action, watch: null });
+  };
   if (!choices.length) return <p>No new sources available. Check back after mail or calendar sync.</p>;
   return (
     <form
@@ -84,6 +133,10 @@ function Choose({ choices, busy, submit }: { choices: WatchChoice[]; busy: boole
       onSubmit={(event) => {
         event.preventDefault();
         if (!choice) return;
+        if (!legacy) {
+          act("create");
+          return;
+        }
         const data = new FormData(event.currentTarget);
         const area = Number(data.get("area"));
         const target = String(data.get("rate") ?? "");
@@ -153,86 +206,85 @@ function Choose({ choices, busy, submit }: { choices: WatchChoice[]; busy: boole
                 <input type="number" name="rate" step="0.01" min="0" max="1000000" />
               </label>
             </>
-          ) : (
+          ) : choice.kind === "lease" ? (
             <p>
               Check recorded option dates across lease versions until you end the watch. Verify the signed documents
               before relying on a date. No reminder will be created.
             </p>
+          ) : null}
+          {legacy && (
+            <label className="watch-check">
+              <input name="private" type="checkbox" />
+              Show only in Doc
+            </label>
           )}
-          <label className="watch-check">
-            <input name="private" type="checkbox" />
-            Show only in Doc
-          </label>
           {invalid && <p role="alert">{invalid}</p>}
-          <button type="submit" className="v2-btn v2-btn--primary" disabled={busy}>
-            Start watching
-          </button>
+          {(legacy || source) && (
+            <button type="submit" className="v2-btn v2-btn--primary" disabled={busy}>
+              Start watching
+            </button>
+          )}
+          {source && !endedTargets.has(source.target) && (
+            <details>
+              <summary>Watch controls</summary>
+              <WatchActions busy={busy} act={act} />
+            </details>
+          )}
         </div>
       )}
     </form>
   );
 }
 
-function Controls({ item, busy, submit }: { item: WatchItem; busy: boolean; submit: Submit }) {
+function WatchActions({ item, busy, act }: { item?: WatchItem; busy: boolean; act: (action: WatchAction) => void }) {
   const [ending, end] = useState(false);
-  const { id, version, state } = item;
-  const done = state === "ended";
-  const act = (action: string) => void submit({ id, version, action });
   return (
-    <details>
-      <summary>Activity and controls</summary>
-      {item.history.map((h, i) => (
-        <small key={h.at + h.state + String(i)}>
-          {when(h.at)} · {labels[h.state]}
-        </small>
-      ))}
-      {!done && (
-        <fieldset className="watch-actions" disabled={busy}>
-          {state === "paused" ? (
-            <button type="button" onClick={() => act("resume")}>
-              Resume
-            </button>
-          ) : (
-            <>
-              <button type="button" onClick={() => act("pause")}>
-                Pause
-              </button>
-              <button type="button" onClick={() => act(item.snoozed ? "show" : "snooze")}>
-                {item.snoozed ? "Show now" : "Snooze 1 hour"}
-              </button>
-            </>
-          )}
-          <button type="button" onClick={() => act("delivery")}>
-            {item.docOnly ? "Show on Home" : "Doc only"}
+    <fieldset className="watch-actions" disabled={busy}>
+      {item?.state === "paused" ? (
+        <button type="button" onClick={() => act("resume")}>
+          Resume
+        </button>
+      ) : (
+        <>
+          <button type="button" onClick={() => act("pause")}>
+            Pause
           </button>
-          {ending ? (
-            <>
-              <button type="button" onClick={() => act("end")}>
-                End and keep saved drafts
-              </button>
-              <button type="button" onClick={() => end(false)}>
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button type="button" onClick={() => end(true)}>
-              End watch
-            </button>
-          )}
-        </fieldset>
+          <button type="button" onClick={() => act(item?.snoozed ? "show" : "snooze")}>
+            {item?.snoozed ? "Show now" : "Snooze 1 hour"}
+          </button>
+        </>
       )}
-    </details>
+      <button type="button" onClick={() => act("delivery")}>
+        {item?.docOnly ? "Show on Home" : "Doc only"}
+      </button>
+      {ending ? (
+        <>
+          <button type="button" onClick={() => act("end")}>
+            {item ? "End and keep saved drafts" : "Confirm end"}
+          </button>
+          <button type="button" onClick={() => end(false)}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={() => end(true)}>
+          {item ? "End watch" : "End follow-up"}
+        </button>
+      )}
+    </fieldset>
   );
 }
 function Review({
   item,
   busy,
   submit,
+  submitDecision,
   close,
 }: {
   item: WatchItem;
   busy: boolean;
   submit: Submit;
+  submitDecision: SubmitDecision;
   close: () => boolean;
 }) {
   const [edit, setEdit] = useState<{ version: number; text: string }>();
@@ -240,7 +292,10 @@ function Review({
   const [saved, mark] = useState(false);
   const [outcome, setOutcome] = useState("");
   const { state, choice, id, version } = item;
+  const source = decisionSource(choice);
   const changed = edit && edit.version !== version;
+  const act = (action: WatchAction) =>
+    void (source ? submitDecision({ ...source, action, watch: { id, version } }) : submit({ id, version, action }));
 
   return (
     <article className="watch-card">
@@ -264,13 +319,13 @@ function Review({
           {choice.source}
         </a>
       )}
-      {item.note && (
+      {state !== "unavailable" && item.note && (
         <details>
           <summary>{item.stale ? "Previous private draft" : "Saved private draft"}</summary>
           <p>{item.note}</p>
         </details>
       )}
-      {state === "outcome" && !edit && (
+      {choice && state === "outcome" && !edit && (
         <div className="watch-form">
           <label>
             What did you agree to?
@@ -335,6 +390,7 @@ function Review({
           </div>
         </div>
       ) : (
+        choice &&
         item.draft && (
           <button
             className="v2-btn v2-btn--secondary"
@@ -350,7 +406,17 @@ function Review({
         )
       )}
       {saved && !item.stale && <small role="status">Saved privately. Nothing sent.</small>}
-      <Controls item={item} submit={submit} busy={busy || !!edit} />
+      <details>
+        <summary>Activity and controls</summary>
+        {item.history.map((h, i) => (
+          <small key={h.at + h.state + String(i)}>
+            {when(h.at)} · {labels[h.state]}
+          </small>
+        ))}
+        {state !== "ended" && state !== "unavailable" && (source || !choice || customWatch(choice)) && (
+          <WatchActions item={item} act={act} busy={busy || !!edit} />
+        )}
+      </details>
     </article>
   );
 }
@@ -365,6 +431,7 @@ function useWatches(
   const [cache] = useState(() => new QueryClient());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<PendingDecision>();
   const posting = useRef(false);
   const {
     data: latest,
@@ -380,7 +447,7 @@ function useWatches(
       // eslint-disable-next-line no-restricted-syntax -- One Query refresh per visible minute, stopped on close or unmount.
       refetchInterval: 60000,
       queryFn: async ({ signal }) => {
-        const res = await request(path + (open ? "?choose=1" : ""), {
+        const res = await request(`${path}?view=decisions${open ? "&choose=1" : ""}`, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
           cache: "no-store",
         });
@@ -400,38 +467,64 @@ function useWatches(
     window.addEventListener("doctorcre-watches", refresh);
     return () => window.removeEventListener("doctorcre-watches", refresh);
   }, [visible, refetch, ref]);
-  const submit: Submit = async (command) => {
+  const post = async (body: string, decision?: PendingDecision) => {
     if (posting.current) return false;
 
     posting.current = true;
     setError("");
     setBusy(true);
     let ok = false;
+    let status = 0;
     try {
-      const res = await request(path, {
+      const res = await request(decision ? decisionPath : path, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(command),
+        body,
         signal: AbortSignal.timeout(15000),
       });
+      status = res.status;
       ok = res.ok && z.object({ ok: z.literal(true) }).safeParse(await res.json()).success;
     } catch {
       ok = false;
     }
+    const uncertain = !ok && (status < 400 || status >= 500);
+    if (decision) setPending(uncertain ? decision : undefined);
+    const next = await refetch();
+    if (next.data === null) setPending(undefined);
     posting.current = false;
-    await refetch();
     setBusy(false);
-    if (!ok) setError("Could not save. Check the latest source and try again.");
-    else window.dispatchEvent(new CustomEvent("doctorcre-watches", { detail: ref.current }));
+    if (ok) window.dispatchEvent(new CustomEvent("doctorcre-watches", { detail: ref.current }));
+    else if (status === 409) setError("This watch changed. Review the latest source and try again.");
+    else if (decision && uncertain) setError("Could not confirm the watch change.");
+    else setError("Could not save. Check the latest source and try again.");
     return ok;
   };
-  return { data, error, setError, busy, submit, refetch, isError, latest };
+  const submit: Submit = (command) => post(JSON.stringify(command));
+  const submitDecision: SubmitDecision = (intent) => {
+    const serialized = JSON.stringify(intent);
+    const decision =
+      pending?.intent === serialized
+        ? pending
+        : {
+            target: intent.target,
+            intent: serialized,
+            body: JSON.stringify({ ...intent, idempotency_key: crypto.randomUUID() }),
+          };
+    return post(decision.body, decision);
+  };
+  const canRetry =
+    pending &&
+    (data?.items.some((item) => item.choice?.key === pending.target) ||
+      data?.choices.some((choice) => choice.key === pending.target));
+  const resendDecision = canRetry ? () => void post(pending.body, pending) : undefined;
+  return { data, error, setError, busy, submit, submitDecision, resendDecision, refetch, isError, latest };
 }
 function watchList(
   data: z.infer<typeof report> | undefined,
   scope: string | undefined,
   home: boolean,
   isError: boolean,
+  coveredWatchIds: ReadonlySet<string>,
 ) {
   const matches = (c: WatchChoice | null) => !!scope && !!c?.scope.includes(scope);
   const ordered = (data?.items ?? [])
@@ -442,13 +535,18 @@ function watchList(
     : ordered.find(
         (i) =>
           !i.snoozed &&
+          !!i.choice &&
           ["outcome", "ready", "verify", "withdrawn"].includes(i.state) &&
+          (!home || !coveredWatchIds.has(i.id)) &&
           (home || !scope || matches(i.choice)),
       );
   const choices = (data?.choices ?? [])
-    .filter((c) => !data?.items.some((i) => i.choice?.key === c.key))
+    .filter((c) => !data?.items.some((i) => i.state !== "ended" && i.choice?.key === c.key))
     .sort((a, b) => Number(matches(b)) - Number(matches(a)));
-  return { ordered, highlight, choices };
+  const endedTargets = new Set(
+    (data?.items ?? []).flatMap((item) => (item.state === "ended" && item.choice ? [item.choice.key] : [])),
+  );
+  return { ordered, highlight, choices, endedTargets };
 }
 
 function preview(item: WatchItem | undefined, count: number) {
@@ -463,22 +561,24 @@ export function DocWatches({
   home = false,
   move = false,
   visible = true,
+  coveredWatchIds,
 }: {
   request: DocLinkRequest;
   scope?: string | undefined;
   home?: boolean;
   move?: boolean;
   visible?: boolean;
+  coveredWatchIds?: ReadonlySet<string> | readonly string[] | undefined;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  const { data, error, setError, busy, submit, refetch, isError, latest } = useWatches(
+  const { data, error, setError, busy, submit, submitDecision, resendDecision, refetch, isError, latest } = useWatches(
     request,
     open,
     visible && (!move || open),
     ref,
   );
-  const { ordered, highlight, choices } = watchList(data, scope, home, isError);
+  const { ordered, highlight, choices, endedTargets } = watchList(data, scope, home, isError, new Set(coveredWatchIds));
   const close = () => {
     if (!ref.current?.querySelector("textarea") || window.confirm("Close and discard your unsaved watch edits?")) {
       ref.current?.close();
@@ -531,6 +631,11 @@ export function DocWatches({
             </header>
             <p>Private to you. Doc can prepare drafts here. Nothing is sent or shared.</p>
             {error && <p role="alert">{error}</p>}
+            {resendDecision && (
+              <button type="button" disabled={busy || isError} onClick={resendDecision}>
+                Retry watch change
+              </button>
+            )}
             {isError && <p role="alert">Could not verify the latest sources. Refresh before saving.</p>}
             {latest === null && <p role="alert">Sign in again to view private watches.</p>}
             {latest === undefined && !isError && !error && <p role="status">Checking sources…</p>}
@@ -538,7 +643,13 @@ export function DocWatches({
               <>
                 <details open={!ordered.length} className="watch-new">
                   <summary>New watch</summary>
-                  <Choose choices={choices} submit={submit} busy={busy || isError} />
+                  <Choose
+                    choices={choices}
+                    endedTargets={endedTargets}
+                    submit={submit}
+                    submitDecision={submitDecision}
+                    busy={busy || isError}
+                  />
                 </details>
                 {ordered.map((item) => (
                   // Remounting when the source is lost drops private wording held in the editor.
@@ -547,6 +658,7 @@ export function DocWatches({
                     item={item}
                     busy={busy || isError}
                     submit={submit}
+                    submitDecision={submitDecision}
                     close={close}
                   />
                 ))}
