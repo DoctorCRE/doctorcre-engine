@@ -397,8 +397,7 @@ test("Accepting one decision keeps the card open with the text typed into anothe
   assert.equal(await words.inputValue(), "Send the revised floor plan");
 });
 
-// With its last item done, the Email column is confirmed empty, so focus lands on the queue's first heading, the Deal Board above Your Moves.
-test("Finishing the last item on Home closes the pane and puts focus on a tile heading, not the whole page", async (t) => {
+test("Finishing the last item on Home closes the pane and focuses Your Moves", async (t) => {
   const page = await openHome(t, [suggestion(12, "Send the plan to Pat")]);
   await queue(page)
     .getByRole("button", { name: /^Email \d+$/ })
@@ -412,7 +411,7 @@ test("Finishing the last item on Home closes the pane and puts focus on a tile h
   await open.waitFor({ state: "detached" });
   assert.match(
     await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent}`),
-    /^H2 Deal Board/,
+    /^H2 Your Moves$/,
   );
 });
 

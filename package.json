@@ -4,6 +4,7 @@
 	"type": "module",
 	"knip": {
 		"entry": [
+			"app/src/ui/home/home.tsx",
 			"scripts/mutate.ts",
 			"scripts/perf-probe/engine-routes.ts"
 		],

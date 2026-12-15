@@ -3633,13 +3633,10 @@ for (const [width, layout] of [
     const review = page.getByRole("region", { name: "Drafted for partner review" });
     await review.getByText("Pause Example unread ad until spend readings return.", { exact: true }).waitFor();
     await review.getByText("Nothing changes until a partner acts.", { exact: true }).waitFor();
-    assert.equal(
-      await page
-        .getByRole("region", { name: "Monthly ad spending" })
-        .getByText("at least $920.00", { exact: true })
-        .count(),
-      1,
-    );
+    await page
+      .getByRole("region", { name: "Monthly ad spending" })
+      .getByText("at least $920.00", { exact: true })
+      .waitFor();
     assert.equal(await adRow(page, unread.name).getByText("Unavailable", { exact: true }).count(), 1);
     const card = await inspect(page, unread.name);
     await card.getByText("Spend not read since Wed Dec 2, 7:30 AM", { exact: true }).waitFor();
@@ -3673,9 +3670,16 @@ test("Paid ads shows spend with no reading behind it as Unavailable, never $0.00
   engine.paidScorecard.ads = [
     { ...paidResults, ...unread, spend_complete: false, ad_id: due.id, name: due.name, status: "live" },
   ];
+  const scorecard = hold();
+  engine.gate = (pathname) => (pathname === `${adsPath}/scorecard` ? scorecard.held : Promise.resolve());
+  t.after(scorecard.release);
   const page = await openMarketing(t, viewports[0], engine, "tab=ads");
   const summary = page.getByRole("region", { name: "Monthly ad spending" });
   await summary.getByText("Unavailable of $1,000.00", { exact: true }).waitFor();
+  const delivery = summary.getByLabel("Delivery totals", { exact: true });
+  await delivery.getByText("—", { exact: true }).first().waitFor();
+  scorecard.release();
+  await delivery.getByText("Unavailable", { exact: true }).waitFor();
   const kpis = Object.fromEntries(
     await summary
       .locator("dl.marketing-ad-kpis > div")

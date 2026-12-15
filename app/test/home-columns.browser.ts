@@ -5,6 +5,7 @@ import type { Locator, Page } from "playwright";
 import { PARTNERS } from "../../shared/directory.ts";
 import {
   answerMoveQuestion,
+  busyHome,
   card,
   comingUpDates,
   criticalDate,
@@ -104,6 +105,112 @@ const outreachBatch = {
 for (const [width, height] of [
   [1440, 900],
   [390, 844],
+] as const) {
+  test(`Populated Home keeps boards, filters, and status legible in dark mode at ${width} × ${height}`, async (t) => {
+    const batch = {
+      ...outreachBatch,
+      drafts: [
+        ...outreachBatch.drafts,
+        outreachDraft(3, "Casey Example", "Sample Bay"),
+        outreachDraft(4, "Drew Example", "Sample Point"),
+        outreachDraft(5, "Emery Example", "Sample Springs"),
+      ],
+    };
+    let radarReads = 0;
+    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+      theme: "dark",
+      async configure(page) {
+        await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: batch }));
+        await page.route("**/api/engine/territory-radar/**", (route) => {
+          radarReads++;
+          return route.fulfill({ status: 503 });
+        });
+      },
+    });
+    await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+      route.fulfill({ status: 503 }),
+    );
+    await page.getByRole("button", { name: "Refresh Home" }).click();
+    const notice = page.locator(".home-read-status");
+    await expect(notice).toContainText("Reminders and Inbox unavailable.");
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const filters = queue.getByRole("group", { name: "Filter Your Moves" });
+    const tabs = filters.getByRole("button");
+    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    const first = queue.getByRole("button", { name: overdue.title });
+    const draft = outreach.getByRole("button", { name: /Avery Example/ });
+    const dealBoard = page.getByRole("region", { name: "Deal Board" });
+    const leadBoard = page.getByRole("region", { name: "Lead Board" });
+
+    await expect(outreach.getByRole("button")).toHaveCount(5);
+    await expect(first).toBeVisible();
+    const [deal, lead, row, filter, lane, status, ribbon, strip] = await Promise.all(
+      [
+        dealBoard,
+        leadBoard,
+        first,
+        filters,
+        queue,
+        notice,
+        page.locator(".home-day-ribbon"),
+        page.locator(".home-board-figures"),
+      ].map((el) => el.boundingBox()),
+    );
+    assert.ok(deal && lead && row && filter && lane && status && ribbon && strip);
+    if (width === 1440) {
+      assert.ok(deal.y === ribbon.y + ribbon.height && deal.y === lead.y && deal.x + deal.width === lead.x);
+      assert.ok(Math.abs(deal.width - lead.width) <= 1 && strip.height <= 80 && lane.y === strip.y + strip.height);
+      assert.ok(filter.y + filter.height < 320 && row.y < 650, JSON.stringify({ filter, row }));
+      assert.ok(status.x >= lane.x + lane.width && status.y >= lane.y, JSON.stringify({ lane, status }));
+      const surface = await notice.evaluate((el) => getComputedStyle(el).backgroundColor);
+      assert.match(surface, /^rgb\(/);
+      t.diagnostic(`Filters y=${filter.y}, first move y=${row.y}, overview height=${strip.height}`);
+    } else {
+      assert.ok(row.y < deal.y && deal.y < lead.y);
+    }
+    await expect(page.locator("#homeRoot").getByRole("region", { name: "Territory Radar" })).toHaveCount(0);
+    assert.equal(radarReads, 0);
+    await expect(tabs).toHaveText([/^All \d+$/, /^Email \d+$/, /^Tasks \d+$/, "Leads 5"]);
+    const [all, email, tasks, leads] = await tabs.locator(".v2-count").allTextContents();
+    assert.equal(Number(all), Number(email) + Number(tasks) + Number(leads));
+    const expectNoHorizontalOverflow = async () => {
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.equal(await filters.evaluate((el) => el.scrollWidth - el.clientWidth), 0);
+    };
+    await expectNoHorizontalOverflow();
+    const screenshots = width === 1440 && process.env.UI_SCREENSHOT_DIR;
+    if (screenshots) await page.screenshot({ path: `${screenshots}/home-all-1440-dark.png`, animations: "disabled" });
+
+    await filters.getByRole("button", { name: "Leads 5" }).click();
+    await expect(outreach.getByRole("button")).toHaveCount(5);
+    await expect(queue.locator(".home-move-group")).toHaveCount(1);
+    if (width === 390) {
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await draft.click();
+      const sheet = page.getByRole("dialog", { name: "Avery Example" });
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole("button", { name: "Close" }).click();
+    } else {
+      await expect(page.locator(".home-focus").getByRole("heading", { name: "Avery Example" })).toBeVisible();
+      if (screenshots)
+        await page.screenshot({ path: `${screenshots}/home-leads-1440-dark.png`, animations: "disabled" });
+    }
+    await expectNoHorizontalOverflow();
+    await filters.getByRole("button", { name: /^All / }).click();
+    await expect(first).toBeVisible();
+    await expect(draft).toHaveAttribute("aria-pressed", "false");
+    if (width === 1440)
+      await expect(page.locator(".home-focus").getByRole("heading", { name: overdue.title })).toBeVisible();
+    for (const label of ["Email", "Tasks"]) {
+      await filters.getByRole("button", { name: new RegExp(`^${label} `) }).click();
+      await expect(outreach).toHaveCount(0);
+    }
+  });
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
 ] as const)
   test(`Today's outreach leads the queue and opens each written draft in the detail pane at ${width} × ${height}`, async (t) => {
     let current = outreachBatch;
@@ -147,7 +254,7 @@ for (const [width, height] of [
     });
     assert.ok(order.outreach < order.moves, JSON.stringify(order));
     if (width === 390) assert.ok(order.boards > order.moves, `a phone reads its moves first ${JSON.stringify(order)}`);
-    else assert.ok(order.boards < order.filters, `the boards lead the desktop queue ${JSON.stringify(order)}`);
+    else assert.ok(order.boards < order.filters, `the overview precedes the queue ${JSON.stringify(order)}`);
 
     if (width === 390) {
       await avery.click();
@@ -211,7 +318,7 @@ test("Picking a move after a draft returns the pane to that move", async (t) => 
     .getByRole("button", { name: /^Email/ })
     .click();
   await expect(page.getByRole("heading", { name: email.title, exact: true })).toBeVisible();
-  await expect(blair).toHaveAttribute("aria-pressed", "false");
+  await expect(blair).toHaveCount(0);
 });
 
 test("E on a picked draft leaves the outreach batch alone", async (t) => {
@@ -251,10 +358,14 @@ test("A draft waits while a move's save is in flight", async (t) => {
   });
   const queue = page.getByRole("region", { name: "Your Moves" });
   const avery = queue.getByRole("button", { name: /Avery Example/ });
+  const leads = queue.getByRole("button", { name: "Leads 2" });
   await queue.getByRole("button", { name: overdue.title }).click();
   await expect(avery).not.toHaveAttribute("aria-disabled");
   await page.locator(".home-focus").getByRole("button", { name: "Mark done", exact: true }).click();
   await expect(avery).toHaveAttribute("aria-disabled", "true");
+  await expect(leads).toHaveAttribute("aria-disabled", "true");
+  await leads.click({ force: true });
+  await expect(leads).toHaveAttribute("aria-pressed", "false");
   await avery.click({ force: true });
   await expect(avery).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
@@ -380,7 +491,7 @@ function phoneLayout(page: Page) {
     if (!next || !queue || !heading || !filter || !first) throw Error("Missing the phone strip or queue");
     return {
       first: first.top,
-      sameRow: Math.abs(heading.top + heading.height / 2 - (filter.top + filter.height / 2)) <= 1,
+      filterBelowHeading: filter.top >= heading.bottom,
       nextFirst: Boolean(next.compareDocumentPosition(queue) & Node.DOCUMENT_POSITION_FOLLOWING),
       order: getComputedStyle(next).order,
     };
@@ -434,7 +545,7 @@ for (const [width, height] of [
         });
         const layout = await phoneLayout(page);
         assert.ok(layout.first < height / 2, JSON.stringify(layout));
-        assert.ok(layout.sameRow);
+        assert.ok(layout.filterBelowHeading);
         assert.ok(layout.nextFirst);
         assert.equal(layout.order, "0");
         assert.ok(((await first.boundingBox())?.height ?? 0) >= 56);
@@ -511,6 +622,8 @@ for (const [width, height] of [
           return {
             queue: bounds(".home-queue")?.width,
             ribbon: bounds(".home-day-ribbon")?.bottom,
+            boardsTop: bounds(".home-board-figures")?.top,
+            boardsBottom: bounds(".home-board-figures")?.bottom,
             queueTop: bounds(".home-queue")?.top,
             focusTop: bounds(".home-focus")?.top,
             scroll: main.scrollHeight - main.clientHeight,
@@ -518,8 +631,9 @@ for (const [width, height] of [
         });
         assert.ok(sizes.queue && sizes.queue >= 360 && sizes.queue <= 380);
         assert.equal(sizes.scroll, 0);
-        assert.equal(sizes.queueTop, sizes.ribbon);
-        assert.equal(sizes.focusTop, sizes.ribbon);
+        assert.equal(sizes.boardsTop, sizes.ribbon);
+        assert.equal(sizes.queueTop, sizes.boardsBottom);
+        assert.equal(sizes.focusTop, sizes.boardsBottom);
         const edges = await page.evaluate(() => {
           const filter = document.querySelector(".home-queue .home-band .v2-segmented");
           const row = document.querySelector(".home-move-row");
@@ -546,14 +660,14 @@ for (const [width, height] of [
   }
 }
 
-test("Phone Home keeps Your Moves and its filter on one row at 320", async (t) => {
+test("Phone Home fits all four filters beneath Your Moves at 320", async (t) => {
   const page = await openHome(t, 320, 700, [], comingUpDates, home);
   const layout = await phoneLayout(page);
-  assert.ok(layout.sameRow, JSON.stringify(layout));
-  assert.ok(layout.first < 350, JSON.stringify(layout));
+  assert.ok(layout.filterBelowHeading, JSON.stringify(layout));
+  assert.ok(layout.first < 400, JSON.stringify(layout));
   const filter = page.locator(".home-queue .v2-segmented");
   const segments = await filter.getByRole("button").all();
-  assert.equal(segments.length, 3);
+  assert.equal(segments.length, 4);
   for (const segment of segments) {
     const box = await segment.boundingBox();
     assert.ok(box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
@@ -631,8 +745,8 @@ test("Home separates moves with hairlines and uses quiet styling for empty filte
   });
 });
 
-async function expectBoardColumns(queue: Locator) {
-  const counts = queue.locator(".home-snapshot-count");
+async function expectBoardColumns(boards: Locator) {
+  const counts = boards.locator(".home-snapshot-count");
   await expect(counts).toHaveCount(6);
   const cells = await counts.evaluateAll((counts) =>
     counts.map((count) => {
@@ -656,30 +770,27 @@ async function expectBoardColumns(queue: Locator) {
   );
   const [dealColumns, leadColumns] = [cells.slice(0, 3), cells.slice(3)];
   assert.equal(new Set(dealColumns.map(({ x }) => x)).size, 3);
-  assert.deepEqual(
-    dealColumns.map(({ x }) => x),
-    leadColumns.map(({ x }) => x),
-  );
-  assert.equal(new Set(dealColumns.map(({ y }) => y)).size, 1);
-  assert.equal(new Set(leadColumns.map(({ y }) => y)).size, 1);
+  assert.equal(new Set(leadColumns.map(({ x }) => x)).size, 3);
+  assert.equal(new Set(cells.map(({ y }) => y)).size, 1);
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`The boards lead the queue and the moves scroll under them at 1280 × 640 in ${theme}`, async (t) => {
-    const page = await openHome(t, 1280, 640, [], comingUpDates, home, undefined, {
+  test(`The boards stay fixed as the queue scrolls at 1280 × 640 in ${theme}`, async (t) => {
+    const page = await openHome(t, 1280, 640, [], comingUpDates, busyHome, undefined, {
       theme,
       meetings: shortRailMeetings,
     });
     const queue = page.getByRole("region", { name: "Your Moves" });
-    await expectBoardColumns(queue);
-    await expect(queue.getByRole("link", { name: /ETL Sent/ })).toBeInViewport();
-    const [boards, band] = await Promise.all([
-      queue.locator(".home-board-figures").boundingBox(),
-      queue.locator(".home-band").boundingBox(),
-    ]);
-    assert.ok(boards && band && boards.y + boards.height <= band.y, JSON.stringify({ boards, band }));
+    const boards = page.locator(".home-board-figures");
+    await expectBoardColumns(boards);
+    await expect(boards.getByRole("link", { name: /ETL Sent/ })).toBeInViewport();
+    const boardTops = () =>
+      boards.getByRole("region").evaluateAll((panels) => panels.map((el) => el.getBoundingClientRect().top));
+    const before = await boardTops();
+    assert.equal(before.length, 2);
     await queue.locator(".home-move-row").last().scrollIntoViewIfNeeded();
     assert.ok(await queue.evaluate((el) => el.scrollTop > 0));
+    assert.deepEqual(await boardTops(), before);
     assert.equal(await page.locator(".home-focus").evaluate((el) => el.scrollTop), 0);
     assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
   });

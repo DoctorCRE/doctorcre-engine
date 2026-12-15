@@ -108,7 +108,7 @@
 
 **Keep both Desk work areas when Doc docks.** The workbench gives up its outer space first. At narrow desktop widths the queue has a 300 px floor and the card reflows.
 
-**Keep Territory Radar with the boards.** Position the card below the Deal and Lead boards at the foot of the Desk column or Memo. [Home design decisions Q1–Q5](home-desk-memo/questions.md)
+**Keep the Home boards outside the desktop scroll panes.** Deal Board and Lead Board share the strip below the Day Ribbon. Today's outreach appears in All and has its own Leads filter. Read Territory Radar on its dedicated page. [#3282](https://github.com/DoctorCRE/doctorcre-engine/issues/3282)
 
 ## Sign-in, live and Doc
 
