@@ -6,7 +6,8 @@ import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { act } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import type {
   LeadCampaignRosters,
   LeadCampaignScorecard,
@@ -18,8 +19,9 @@ import type {
 } from "../../../../shared/lead-management-wire.ts";
 import { FixtureHtmlRewriter } from "../../../test/fixtures/worker-html.ts";
 import worker from "../../worker.js";
-import { createLeadClient } from "./client.ts";
+import { createLeadClient, createOpportunityClient } from "./client.ts";
 import type { mountLeadHub } from "./hub.tsx";
+import type { OutcomesView } from "./outcomes-view.tsx";
 import type { mountLeadProfile } from "./profile-entry.tsx";
 
 async function entry<Screen>(name: string): Promise<Screen> {
@@ -1009,6 +1011,13 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
   assert.equal(manual?.open, false);
 });
 
+function styledButton(host: ParentNode, label: string, variant: "primary" | "secondary") {
+  const button = [...host.querySelectorAll("button")].find((item) => item.textContent === label);
+  assert.ok(button, `Found button ${label}`);
+  assert.ok(button.matches(`.v2-btn.v2-btn--${variant}`), `${label} has ${variant} button styling`);
+  return button;
+}
+
 test("opportunity profile shows a held practice's evidence and internal actions", async (t) => {
   const view = browser(t, `/leads/${candidateId}?mode=live`);
   const host = view.document.createElement("div");
@@ -1046,6 +1055,9 @@ test("opportunity profile shows a held practice's evidence and internal actions"
     details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
   });
   assert.match(details.textContent, /Possible timing.*Do not contact.*Brief me.*Refresh research/);
+  styledButton(details, "Brief me", "primary");
+  styledButton(details, "Refresh research", "secondary");
+  styledButton(details, "Remind me later", "secondary");
   assert.match(details.textContent, /Research only/);
   assert.doesNotMatch(details.textContent, /Compare outreach|Save draft/);
 });
@@ -1157,17 +1169,21 @@ test("saving a consultation keeps the next offer editable and shows the saved wo
     details.open = true;
     details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
   });
-  const compare = [...details.querySelectorAll("button")].find((button) => button.textContent === "Compare outreach");
-  assert.ok(compare);
+  const compare = styledButton(details, "Compare outreach", "secondary");
   await act(async () => compare.click());
   const invitation = details.querySelector<HTMLFormElement>(".lead-opportunity-options form");
   assert.ok(invitation);
+  styledButton(invitation, "Save draft", "primary");
+  styledButton(details, "File to lead", "secondary");
+  assert.ok(invitation.querySelector('input.v2-field[name="subject"]'));
+  assert.ok(invitation.querySelector('textarea.v2-field[name="body"]'));
   await act(async () => {
     invitation.dispatchEvent(new view.window.Event("submit", { bubbles: true, cancelable: true }));
   });
   assert.deepEqual(saved, { subject: "Consultation invitation", body: "Would you like to talk?" });
   const select = details.querySelector("select");
   assert.ok(select);
+  assert.ok(select.classList.contains("v2-field"));
   await act(async () => {
     select.value = "Lease timeline audit";
     select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
@@ -1229,6 +1245,7 @@ test("qualification choices distinguish same-day calls and open the selected con
   });
   const select = details.querySelector("select:has(option[value=''])");
   assert.ok(select instanceof view.window.HTMLSelectElement);
+  assert.ok(select.classList.contains("v2-field"));
   assert.deepEqual(
     [...select.options].slice(1).map(({ text }) => text),
     descriptions.map((description) => `Filed call · 2026-11-20 · ${description}`),
@@ -1243,7 +1260,88 @@ test("qualification choices distinguish same-day calls and open the selected con
     });
     const link = details.querySelector(`form a[href="${href}"]`);
     assert.match(link?.parentElement?.textContent ?? "", new RegExp(detail ?? ""));
+    assert.ok(details.querySelector('textarea.v2-field[name="reason"]'));
+    styledButton(details, "Qualify conversation", "primary");
   };
   await checkSource(0);
   await checkSource(1);
+});
+
+test("outcomes dates and lesson actions use the shared controls", async (t) => {
+  const view = browser(t, "/leads?view=campaigns", '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const { OutcomesView: Outcomes } = await entry<{ OutcomesView: typeof OutcomesView }>("./outcomes-view.tsx");
+  const period = { from: "2026-11-01", through: "2026-11-30" };
+  const draftHref = `/knowledge?draft=${sequenceId}`;
+  const client = createOpportunityClient(async (path, init) => {
+    const { pathname, searchParams } = new URL(path, "https://example.test");
+    if (pathname === `/api/engine/opportunities/outcomes/${candidateId}/lesson`) {
+      if (init?.method === "POST") {
+        const { from, through } = JSON.parse(String(init.body));
+        assert.deepEqual({ from, through }, period);
+        return Response.json({ href: draftHref });
+      }
+      assert.deepEqual(Object.fromEntries(searchParams), period);
+      return Response.json({ revision: { title: "Example lesson", notes: "Review the original deal." } });
+    }
+    assert.equal(pathname, "/api/engine/opportunities/outcomes");
+    const from = searchParams.get("from");
+    const through = searchParams.get("through");
+    const items =
+      from === period.from && through === period.through
+        ? [
+            {
+              id: candidateId,
+              kind: "won",
+              on: "2026-11-20",
+              name: "Example deal",
+              href: `/deals?deal=${candidateId}`,
+              cents: 0,
+              origins: [
+                {
+                  id: batchId,
+                  on: "2026-11-02",
+                  href: `/leads/${candidateId}`,
+                  label: "Example referral",
+                  channel: null,
+                  introducer: null,
+                  offer: null,
+                  timing: null,
+                },
+              ],
+            },
+          ]
+        : [];
+    return Response.json({
+      from,
+      through,
+      counts: { response: 0, qualified: 0, signed: 0, won: items.length, lost: 0, collected: 0 },
+      received_cents: 0,
+      items,
+      trial: {
+        deliverable: { delivered: 0, replies: 0 },
+        consultation: { delivered: 0, replies: 0 },
+        unknown_replies: 0,
+      },
+    });
+  });
+  const root = createRoot(host);
+  view.cleanups.push(() => root.unmount());
+  await act(async () => root.render(createElement(Outcomes, { client })));
+  const details = host.querySelector("details");
+  assert.ok(details);
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new view.window.Event("toggle", { bubbles: true }));
+  });
+  const from = details.querySelector<HTMLInputElement>('input.v2-field[name="from"][type="date"]');
+  const through = details.querySelector<HTMLInputElement>('input.v2-field[name="through"][type="date"]');
+  assert.ok(from && through);
+  from.value = period.from;
+  through.value = period.through;
+  await act(async () => styledButton(details, "Apply dates", "primary").click());
+  await act(async () => styledButton(details, "Draft a lesson", "secondary").click());
+  await act(async () => styledButton(details, "Save Knowledge draft", "primary").click());
+  assert.equal(details.querySelector(`a[href="${draftHref}"]`)?.textContent, "Open Knowledge draft");
 });
