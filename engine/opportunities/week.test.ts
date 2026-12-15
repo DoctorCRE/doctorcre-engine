@@ -71,6 +71,38 @@ test("ranks dated practice evidence before contact status and keeps nearby evide
 	});
 });
 
+test("weekly contact accepts clean primary MX checks and preserves contact restrictions", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into party_email (party_id, address, label, is_primary) values
+			('${f.coastal}', 'mx@example.test', 'work', true),
+			('${f.emerald}', 'role@example.test', 'work', true),
+			('${f.sound}', 'unverified@example.test', 'work', true),
+			('${f.seaside}', 'shared@example.test', 'work', true),
+			('${f.pine}', 'shared@example.test', 'work', true),
+			('${f.bayou}', 'held@example.test', 'work', true);
+		insert into candidate_email_check (email, status, provider, checked_at) values
+			('mx@example.test', 'mx_ok', 'fixture', '${f.at}'),
+			('role@example.test', 'role_address', 'fixture', '${f.at}'),
+			('harbor@example.test', 'invalid', 'fixture', '${f.at}'),
+			('shared@example.test', 'mx_ok', 'fixture', '${f.at}'),
+			('held@example.test', 'mx_ok', 'fixture', '${f.at}');
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+		const contact = new Map(
+			week.practices.map(({ id, contact }) => [id, contact]),
+		);
+		assert.equal(contact.get(f.coastal), "reachable");
+		assert.equal(contact.get(f.emerald), "research");
+		assert.equal(contact.get(f.harbor), "research");
+		assert.equal(contact.get(f.sound), "research");
+		assert.equal(contact.get(f.seaside), "research");
+		assert.equal(contact.get(f.bayou), "do_not_contact");
+	});
+});
+
 test("uses the first observation and existing snooze, then returns one held reminder on its due date", async (t) => {
 	const db = await opportunityDatabase(t);
 	const reminders = (slug: string, id: string, at: string) =>
@@ -194,10 +226,64 @@ test("a cleared unpromoted candidate has research and coverage without exposing 
 	await db.db.query(`set session_replication_role = replica;
 		update candidate set changed_at = '2026-12-01' where source_key = 'reservoir';
 		set session_replication_role = origin;
-		insert into candidate (source, source_key, name, qualification, source_row, reason, status)
-		values ('public-registry', 'held-reservoir', 'Held Example', 'Held', '{}', 'do_not_contact', 'suppressed');
+		insert into candidate (source, source_key, name, qualification, source_row, reason, status) values
+			('public-registry', 'held-reservoir', 'Held Example', 'Held', '{"email":"held-reservoir@example.test"}', 'do_not_contact', 'suppressed'),
+			('public-registry', 'same-held-address', 'Held Address Example', 'Research', '{"email":"held-reservoir@example.test"}', null, 'unreviewed'),
+			('public-registry', 'new-filing', 'New Filing Example', 'Research', '{}', null, 'unreviewed'),
+			('public-registry', 'old-filing', 'Old Filing Example', 'Research', '{}', null, 'unreviewed'),
+			('public-registry', 'future-filing', 'Future Filing Example', 'Research', '{}', null, 'unreviewed'),
+			('public-registry', 'unlinked-filing', 'Unlinked Filing Example', 'Research', '{}', null, 'unreviewed'),
+			('public-registry', 'unsupported-filing', 'Unsupported Filing Example', 'Research', '{}', null, 'unreviewed');
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
+		select c.id, 'fixture-lead', signal.kind, signal.filed_on::date, 'Example registry update', signal.href, '{}'
+		from (values
+			('new-filing', 'entity_formed', '2026-12-14', 'https://public.example.test/new'),
+			('old-filing', 'entity_formed', '2026-11-30', 'https://public.example.test/old'),
+			('future-filing', 'entity_formed', '2026-12-16', 'https://public.example.test/future'),
+			('unlinked-filing', 'entity_formed', '2026-12-14', null),
+			('unsupported-filing', 'practice_location_added', '2026-12-14', 'https://public.example.test/unsupported'),
+			('held-reservoir', 'entity_formed', '2026-12-14', 'https://public.example.test/held'),
+			('same-held-address', 'entity_formed', '2026-12-14', 'https://public.example.test/held'),
+			('harbor', 'entity_formed', '2026-12-14', 'https://public.example.test/promoted')
+		) signal(source_key, kind, filed_on, href) join candidate c using (source_key);
+		insert into candidate (source, source_key, name, qualification, source_row, estimated_lease_on, lease_estimate_source) values
+			('public-registry', 'past-lease', 'Past Lease Example', 'Research', '{}', '2026-12-14', 'Recorded estimate'),
+			('public-registry', 'distant-lease', 'Distant Lease Example', 'Research', '{}', '2028-12-16', 'Recorded estimate');
+		set session_replication_role = replica;
+		update candidate set changed_at = '2026-12-01' where source_key in ('past-lease', 'distant-lease');
+		set session_replication_role = origin;
 	`);
 	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+		assert.deepEqual(week.unavailable, []);
+		assert.deepEqual(
+			week.practices.slice(0, 3).map(({ name }) => name),
+			[
+				"Harbor Light Pediatric Dentistry",
+				"Sample Dental Group",
+				"New Filing Example",
+			],
+		);
+		assert.deepEqual(
+			week.practices
+				.filter(({ review }) => review === null)
+				.map(({ name, contact }) => [name, contact]),
+			[
+				["Sample Dental Group", "research"],
+				["New Filing Example", "research"],
+			],
+		);
+		assert.equal(
+			week.practices.find(({ name }) => name === "New Filing Example")
+				?.changes[0]?.href,
+			"https://public.example.test/new",
+		);
+		assert.equal(
+			week.practices.filter(
+				({ name }) => name === "Harbor Light Pediatric Dentistry",
+			).length,
+			1,
+		);
 		const profile = await readOpportunityProfile(
 			tx,
 			f.avery,
@@ -218,6 +304,38 @@ test("a cleared unpromoted candidate has research and coverage without exposing 
 		assert.ok(coverage.upcoming.some(({ id }) => id === candidate.id));
 		const all = await readOpportunityCoverage(tx, f.avery, f.at);
 		assert.ok(!all.known.some(({ name }) => name === "Held Example"));
+	});
+});
+
+test("weekly opportunities cap the ranked reservoir and retain one worked row per practice", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.job = 'old_system';
+		insert into party_company (person_id, company_id) values
+			('${f.coastal}', '${f.supply}'), ('${f.emerald}', '${f.supply}');
+		insert into candidate (source, source_key, name, qualification, source_row, estimated_lease_on, lease_estimate_source)
+		select 'public-registry', 'weekly-' || i, 'Sample Practice ' || i, 'Research',
+			'{}', '2027-01-01'::date + i, 'Recorded estimate'
+		from generate_series(1, 52) i;
+		set session_replication_role = replica;
+		update candidate set changed_at = '2026-12-01' where source_key like 'weekly-%';
+		set session_replication_role = origin;
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+		assert.deepEqual(
+			week.practices
+				.filter(({ review }) => review === null)
+				.map(({ name }) => name),
+			Array.from({ length: 50 }, (_, i) => `Sample Practice ${i + 1}`),
+		);
+		assert.deepEqual(
+			week.practices
+				.filter(({ id }) => id === f.coastal || id === f.emerald)
+				.map(({ id }) => id),
+			[f.coastal],
+		);
+		assert.ok(week.practices.some(({ id }) => id === f.harbor));
 	});
 });
 

@@ -52,7 +52,7 @@ export const reachablePracticeEmail = (
 		and check_email.status is distinct from 'invalid'
 		and check_email.status is distinct from 'role_address'
 		and not exists (select from party_email other where other.party_id <> ${party} and other.address = e.address)
-		and ((check_email.status = 'verified' and check_email.checked_at <= ${at}::timestamptz)
+		and ((check_email.status in ('verified', 'mx_ok') and check_email.checked_at <= ${at}::timestamptz)
 			or exists (select from activity_about aa join activity a on a.id = aa.activity_id
 				where aa.party_id = ${party} and (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
 					and a.happened_at between ${at}::timestamptz - interval '90 days' and ${at}::timestamptz)))`;
@@ -328,12 +328,14 @@ async function readCandidatePractices(
 	tx: Transaction<DB>,
 	{
 		at,
+		purpose,
 		party,
 		market,
 		specialty,
-	}: Pick<PracticeScope, "at" | "party" | "market" | "specialty">,
+	}: Pick<PracticeScope, "at" | "purpose" | "party" | "market" | "specialty">,
 ) {
 	const today = centralDay(at);
+	const { endYearTwo } = leaseDates(new Date(today));
 	const marketKey = normalizedFilter(market);
 	const specialtyKey = normalizedFilter(specialty);
 	const hasFilters = !party && (marketKey !== null || specialtyKey !== null);
@@ -383,10 +385,12 @@ async function readCandidatePractices(
 					: sql`where ${clearedCandidate}`
 			}
 		), registry as (
-			select candidate_id, jsonb_agg(item order by item->>'on' desc, item->>'id') as items
+			select candidate_id, max(signal_date) as latest_on,
+				jsonb_agg(item order by item->>'on' desc, item->>'id') as items
 			from (
 				select distinct on (g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload)
 					g.candidate_id,
+					g.signal_date,
 					jsonb_build_object(
 						'id', g.id::text,
 						'kind', 'registry',
@@ -429,6 +433,13 @@ async function readCandidatePractices(
 			else coalesce(r.items, '[]'::jsonb) end as evidence
 		from scoped c
 		left join registry r on r.candidate_id = c.id
+		${
+			purpose === "week"
+				? sql`where r.latest_on >= ${shiftDay(today, -14)}::date
+			or (c.estimated_lease_on >= ${today}::date and c.estimated_lease_on < ${endYearTwo}::date
+				and c.changed_at <= ${at}::timestamptz)`
+				: sql``
+		}
 		order by c.id
 	`.execute(tx);
 	return rows;
@@ -453,8 +464,14 @@ async function practices(
 		party,
 	});
 	const candidateRows =
-		purpose === "coverage" && (!party || !partyRows.length)
-			? await readCandidatePractices(tx, { at, party, market, specialty })
+		!party || !partyRows.length
+			? await readCandidatePractices(tx, {
+					at,
+					purpose,
+					party,
+					market,
+					specialty,
+				})
 			: [];
 	const rows = [...partyRows, ...candidateRows];
 
@@ -667,7 +684,7 @@ export async function readOpportunityWeek(
 		await sql`release savepoint opportunity_week_section`.execute(tx);
 		return rows;
 	}
-	const ranked = await section("practices", () =>
+	const practiceRows = await section("practices", () =>
 		practices(tx, viewer, week, at, "week"),
 	);
 	const follow_ups = await section("follow_ups", () =>
@@ -700,12 +717,25 @@ export async function readOpportunityWeek(
 	`.execute(tx)
 			).rows,
 	);
+	const identities = new Set<string>();
+	const ranked: OpportunityPractice[] = [];
+	let reservoirCount = 0;
+	for (const { identity, ...row } of rankPractices(
+		practiceRows,
+		centralDay(at),
+	)) {
+		if (identities.has(identity)) continue;
+		if (row.review === null) {
+			if (reservoirCount === 50) continue;
+			reservoirCount++;
+		}
+		identities.add(identity);
+		ranked.push(row);
+	}
 	return {
 		contract: "opportunity-week.v1",
 		week_of: week,
-		practices: rankPractices(ranked, centralDay(at)).map(
-			({ identity: _identity, ...row }) => row,
-		),
+		practices: ranked,
 		follow_ups,
 		replies,
 		prepared,
