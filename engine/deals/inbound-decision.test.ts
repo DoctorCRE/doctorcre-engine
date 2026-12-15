@@ -617,6 +617,7 @@ test("review advances only the displayed basis and exact pair of messages", asyn
 				f.key.activity_id,
 				{ ...input, drafts: lines },
 				async (_, line) => {
+					assert.ok(line.body);
 					edits.push(line.body);
 				},
 			),

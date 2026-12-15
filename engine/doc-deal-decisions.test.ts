@@ -6,6 +6,7 @@ import type { DealDecisions } from "../shared/doc-deal-decisions.ts";
 import { A1, type DebriefResult } from "../shared/doc-debrief.ts";
 import type { DecisionWatchChoice as Choice } from "../shared/doc-watches.ts";
 import { dispatchStandingJobs } from "./doc.ts";
+import { prepareDealEmail, withDealMailValidation } from "./doc-deal-mail.ts";
 import { groundDebrief } from "./doc-debrief.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { claimDocWork } from "./doc-queue.ts";
@@ -881,15 +882,59 @@ async function mailRelease(f: Rig) {
 		},
 	};
 }
-async function deadlineRelease(f: Rig) {
+async function deadlineRelease(f: Rig, change: string) {
 	const id = await deadline(f);
 	await f.refresh();
 	const [date] = (await f.read()).decisions;
 	const draft = date?.effects.find((e) => e.kind === "draft")?.draft;
-	assert.ok(draft?.kind === "doc_email", JSON.stringify(date));
+	assert.ok(
+		date?.kind === "nudge" && draft?.kind === "doc_email",
+		JSON.stringify(date),
+	);
 	return {
 		...(await scheduledCopy(f, draft.turn_id, brokerAddress)),
 		mutate: async () => {
+			if (change === "deadline unchanged") return;
+			if (change === "deadline quiet hours") {
+				await f.db.query(
+					`insert into user_preference(user_id,time_zone,quiet_from,quiet_until)
+                select $1, 'America/New_York', (local_now - interval '2 hours')::time, (local_now + interval '2 hours')::time
+                from (select now() at time zone 'America/New_York' local_now) clock`,
+					[owner],
+				);
+				return;
+			}
+			if (change === "deadline competing draft") {
+				const competing = await withDealMailValidation(
+					async () => ({
+						kind: "current",
+						audience: "broker",
+						recipient: brokerAddress,
+					}),
+					() =>
+						docLinkOwnerTransaction(f.writerUrl, owner, (tx) =>
+							prepareDealEmail(
+								tx,
+								{
+									kind: "nudge",
+									owner_user_id: owner,
+									deal_id: deal,
+									target: date.target,
+									digest: date.digest,
+								},
+								"broker",
+								{
+									recipient_party_id: broker,
+									recipient: brokerAddress,
+									subject: "Tour details",
+									body: "Please confirm the time.",
+								},
+							),
+						),
+				);
+				assert.equal(competing.kind, "prepared");
+				return;
+			}
 			await f.db.query(
 				"update critical_date set due_on=current_date+30 where id=$1",
 				[id],
@@ -924,14 +969,17 @@ for (const change of [
 	"unchanged",
 	"mail nudge",
 	"deadline",
+	"deadline quiet hours",
+	"deadline competing draft",
+	"deadline unchanged",
 ])
 	test(`mailbox dispatch compares live facts after owner review: ${change}`, async (t) => {
 		const f = await fixture(t);
 		const release =
 			change === "mail nudge"
 				? await mailRelease(f)
-				: change === "deadline"
-					? await deadlineRelease(f)
+				: change.startsWith("deadline")
+					? await deadlineRelease(f, change)
 					: await clientRelease(f, change);
 		const route = `reply-drafts/${release.draft_id}`;
 		const claim = await f.post(job, `${route}/claim`, {
@@ -951,7 +999,7 @@ for (const change of [
 		assert.ok(code === 403 || code === 404);
 		assert.ok(!("manifest" in body));
 		const res = await dispatchAfter(f, route, args, release.mutate);
-		const expected = change === "unchanged";
+		const expected = change.endsWith("unchanged");
 		const answer = await res.json<{ granted?: boolean }>();
 		assert.equal(res.status, expected ? 200 : 409, JSON.stringify(answer));
 		assert.equal(answer.granted === true, expected);
@@ -970,4 +1018,172 @@ for (const change of [
 				(await f.post(job, `${route}/dispatch`, args)).granted,
 				false,
 			);
+	});
+
+for (const [use, rent] of [
+	["file", "33"],
+	["email", "32"],
+] as const)
+	test(`a replacement offer can be settled through mail review and both messages re-reviewed using the ${use}`, async (t) => {
+		const f = await fixture(t);
+		const { activity_id, card, original, drafts } = await inbound(f, true);
+		assert.ok(original);
+		const file = await attach(f, activity_id, original);
+		await f.post(
+			job,
+			`deals/${deal}/documents/${file}/extractions`,
+			{
+				method: "pdf_text",
+				model: null,
+				extractor_version: "test",
+				text_format_version: "v1",
+				pages: [
+					"LETTER OF INTENT",
+					"Premises: Fixture property\nBase rent: $33 per square foot per year",
+				],
+			},
+			201,
+		);
+		await f.refresh();
+		const [conflict] = (await f.read()).decisions;
+		assert.ok(conflict?.kind === "inbound" && conflict.questions.length);
+		assert.deepEqual(
+			conflict.comparisons.map((c) => c.proposed),
+			["32", "33"],
+		);
+		const pending = conflict.effects.find((e) => e.kind === "mail_change");
+		assert.ok(pending);
+		const input = {
+			deal_id: deal,
+			previous_hash: card.digest,
+			drafts: drafts.map(({ audience, draft }) => ({
+				audience,
+				draft,
+				subject: "Terms",
+				body: `Reviewed ${rent} for ${audience}`,
+			})),
+		};
+		const path = `${decisions}/${activity_id}/review`;
+		await f.post(
+			partner,
+			path,
+			{ ...input, current_hash: conflict.digest },
+			409,
+		);
+		await f.post(partner, `deals/${deal}/mail-changes/${pending.id}/decision`, {
+			version: pending.version,
+			action: "round",
+			use: { rent_per_sf_yr: use },
+		});
+		await f.refresh();
+		const [resolved] = (await f.read()).decisions;
+		assert.ok(resolved?.kind === "inbound");
+		assert.deepEqual(resolved.questions, []);
+		assert.deepEqual(
+			resolved.comparisons.map((c) => c.proposed),
+			[rent],
+		);
+		assert.equal(
+			resolved.comparisons[0]?.document_id,
+			use === "file" ? file : null,
+		);
+		await f.post(partner, path, { ...input, current_hash: resolved.digest });
+		assert.deepEqual((await f.read()).withdrawn, []);
+		assert.deepEqual(
+			(
+				await f.db.query(
+					"select body from reply_draft union all select body from doc_email_draft order by body",
+				)
+			).rows,
+			[
+				{ body: `Reviewed ${rent} for broker` },
+				{ body: `Reviewed ${rent} for client` },
+			],
+		);
+	});
+
+test("review refuses changes to frozen wording and holds the copy while saving the editable reply", async (t) => {
+	const f = await fixture(t);
+	const { activity_id, card, copy } = await inbound(f);
+	const release = await scheduledCopy(f, copy.turn_id);
+	const frozen = async () =>
+		(
+			await f.db.query(
+				"select subject,body,version,manifest,review_required_at,dispatched_at from doc_email_draft d join reply_draft_release r on r.doc_email_draft_id=d.id where r.draft_id=$1",
+				[release.draft_id],
+			)
+		).rows[0];
+	const before = await frozen();
+	await extractedOffer(f, activity_id);
+	const [fresh] = (await f.read()).decisions;
+	assert.ok(fresh?.kind === "inbound");
+	const drafts = fresh.effects
+		.filter((e) => e.kind === "draft")
+		.map(({ audience, draft }) => ({
+			audience,
+			draft,
+			subject: "Updated terms",
+			body: `New wording for ${audience}`,
+		}));
+	const path = `${decisions}/${activity_id}/review`;
+	const input = {
+		deal_id: deal,
+		previous_hash: card.digest,
+		current_hash: fresh.digest,
+	};
+	await f.post(partner, path, { ...input, drafts }, 409);
+	assert.deepEqual(await frozen(), before);
+	assert.deepEqual((await f.read()).decisions, [fresh]);
+	assert.ok(
+		fresh.effects.some(
+			(e) =>
+				e.kind === "draft" && e.audience === "client" && e.state === "approved",
+		),
+	);
+	await f.post(partner, path, {
+		...input,
+		drafts: drafts.filter((d) => d.audience === "broker"),
+	});
+	const after = await frozen();
+	assert.ok(after.review_required_at);
+	assert.deepEqual(after, {
+		...before,
+		review_required_at: after.review_required_at,
+	});
+	assert.deepEqual(
+		(await f.db.query("select subject,body from reply_draft")).rows,
+		[{ subject: "Updated terms", body: "New wording for broker" }],
+	);
+	assert.deepEqual((await f.read()).withdrawn, []);
+});
+
+for (const edited of [false, true])
+	test(`direct Doc reads withdraw stale generated text and preserve owner edits: edited=${edited}`, async (t) => {
+		const f = await fixture(t);
+		const { activity_id, original, copy } = await inbound(f, true);
+		const doc = await signIn(f);
+		const path = `email-drafts/${copy.turn_id}`;
+		type Card = {
+			conversation_id: string;
+			subject: string;
+			body: string;
+			unavailable?: boolean;
+		};
+		const before = await doc<Card>(path);
+		const chat = `conversations/${before.conversation_id}`;
+		assert.ok(JSON.stringify(await doc(chat)).includes(before.subject));
+		const wording = { subject: "Owner subject", body: "Owner wording" };
+		if (edited)
+			await doc(`${path}/edit`, { ...intent(), version: 1, ...wording });
+		await attach(f, activity_id, original);
+		const direct = await doc<Card>(path);
+		const conversation = await doc<{ turns: { email_draft: Card }[] }>(chat);
+		for (const result of [direct, conversation]) {
+			assert.ok(!JSON.stringify(result).includes(before.subject));
+			assert.ok(!JSON.stringify(result).includes(before.body));
+		}
+		for (const draft of [direct, conversation.turns[0]?.email_draft]) {
+			assert.equal(draft?.unavailable, true);
+			if (edited) assert.partialDeepStrictEqual(draft, wording);
+		}
 	});

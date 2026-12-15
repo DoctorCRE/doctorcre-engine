@@ -1928,3 +1928,38 @@ test("Doc debrief edits one plan, keeps a shared broker and retries after reopen
   assert.deepEqual(confirmations[1]?.edits.lines.brokers[0]?.stop_ids, ["first"]);
   assert.deepEqual(confirmations[1]?.edits.lines.tour?.plan, tour.plan);
 });
+
+test("Doc shows saved wording for recovery when a deal draft loses its source", async (t) => {
+  const turn = {
+    ...answeredTurn,
+    idempotency_key: savedId,
+    evidence_unavailable: "source",
+    email_draft: {
+      id: answeredTurn.id,
+      conversation_id: id,
+      target_kind: "deal",
+      target_id: id,
+      recipients: ["example@example.test"],
+      subject: "",
+      body: "Keep this edit.",
+      version: 2,
+      approved: false,
+      copies: [],
+      unavailable: true,
+    },
+  };
+  const { page, origin } = await docChatFixture(t, (request) => {
+    switch (new URL(request.url).pathname) {
+      case "/api/engine/doc/conversations":
+        return Response.json({ conversations: [conversation], next_before: null });
+      case detailPath:
+        return Response.json({ conversation, turns: [turn] });
+      default:
+        return Response.json({}, { status: 404 });
+    }
+  });
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const recovery = page.getByRole("region", { name: "Email needs review" });
+  await expect(recovery).toContainText("Keep this edit.");
+  await expect(recovery.getByRole("button")).toHaveCount(0);
+});
