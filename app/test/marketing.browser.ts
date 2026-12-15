@@ -3633,13 +3633,10 @@ for (const [width, layout] of [
     const review = page.getByRole("region", { name: "Drafted for partner review" });
     await review.getByText("Pause Example unread ad until spend readings return.", { exact: true }).waitFor();
     await review.getByText("Nothing changes until a partner acts.", { exact: true }).waitFor();
-    assert.equal(
-      await page
-        .getByRole("region", { name: "Monthly ad spending" })
-        .getByText("at least $920.00", { exact: true })
-        .count(),
-      1,
-    );
+    await page
+      .getByRole("region", { name: "Monthly ad spending" })
+      .getByText("at least $920.00", { exact: true })
+      .waitFor();
     assert.equal(await adRow(page, unread.name).getByText("Unavailable", { exact: true }).count(), 1);
     const card = await inspect(page, unread.name);
     await card.getByText("Spend not read since Wed Dec 2, 7:30 AM", { exact: true }).waitFor();
