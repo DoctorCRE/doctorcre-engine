@@ -124,12 +124,12 @@ def pdf(*pages):
     return buffer.getvalue()
 
 
-def run_scenario(fixture, proof, work, studio, partner, local, now):
+def run_scenario(fixture, proof, work, studio, partner, harness, now):
     ids, mail = fixture["ids"], fixture["mail"]
     studio = proof.observe("studio", studio)
     owner = proof.observe("owner", partner("joe"))
     other = proof.observe("other", partner("dell"))
-    local = proof.observe("harness", local)
+    local = proof.observe("harness", harness)
     config = SimpleNamespace(owner="joe", account=mail["to"], partner_cc=mail["other"],
                              internal_domain="studio.example.test", account_id=1, timezone=timezone.utc, claude=None)
     intake_file, router_file = work / "intake.json", work / "router.json"
@@ -199,9 +199,11 @@ def run_scenario(fixture, proof, work, studio, partner, local, now):
 
     def read_owner_result():
         card = owner_read()
+        drafts = [row for row in card["effects"] if row["kind"] == "draft"]
+        saved = harness("GET", f"/replay/draft-references/{activity}").body
+        proof.check("saved draft references", {row["audience"]: row["draft"] for row in drafts}, saved)
         return {"rents": [row["proposed"] for row in card["comparisons"]],
-                "drafts": [[row["audience"], row["draft"]["kind"], row["state"]]
-                           for row in card["effects"] if row["kind"] == "draft"]}
+                "drafts": [[row["audience"], row["draft"]["kind"], row["state"]] for row in drafts]}
 
     proof.step("owner-reads-32", read_owner_result)
 
@@ -403,6 +405,16 @@ async function serve(db, url) {
             const path = req.url;
             if (path === "/cdn-cgi/access/certs") return Response.json({ keys: [jwk] });
             if (path === "/replay/durable") return durable(db);
+            if (path.startsWith("/replay/draft-references/")) {
+                const { rows: [drafts] } = await db.query(`select
+                  jsonb_build_object('kind','reply','id',r.id,'revision',r.revision) as broker,
+                  jsonb_build_object('kind','doc_email','turn_id',c.id,'version',c.version) as client
+                  from doc_deal_decision b join reply_draft r on r.id=b.reply_id
+                  join doc_email_draft c on c.id=b.client_turn_id
+                  where b.activity_id=$1 and b.deal_id=$2 and b.owner_user_id=$3`,
+                    [path.split("/").at(-1), fixture.ids.deal, fixture.ids.owner]);
+                return Response.json(drafts ?? {}, { status: drafts ? 200 : 404 });
+            }
             if (path === "/replay/tick") {
                 await dispatchStandingJobs(url, Date.parse(at));
                 return Response.json({});
