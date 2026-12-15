@@ -16,6 +16,29 @@ const maxToolRounds = 4;
 const maxOutputTokens = 4096;
 const maxTimeoutMs = 45_000;
 
+const count = z.int().nonnegative().nullable().catch(null);
+const reportedUsage = z.object({
+	input_tokens: count,
+	cache_read_input_tokens: count,
+	cache_creation_input_tokens: count,
+	output_tokens: count,
+});
+
+const responseUsage = z.object({ usage: reportedUsage });
+const unknownUsage = reportedUsage.parse({});
+
+type RoundOutcome =
+	| "ok"
+	| "credit_exhausted"
+	| "rate_limited"
+	| "timeout"
+	| "http_error"
+	| "invalid_response"
+	| "output_limit"
+	| "tool_limit"
+	| "request_failed"
+	| "aborted";
+
 type ToolCall = Required<Pick<CallToolRequestParams, "name" | "arguments">> & {
 	id: string;
 };
@@ -81,7 +104,12 @@ async function exchange(
 	request: BackupRequest,
 	signal: AbortSignal,
 ): Promise<BackupResult> {
-	const { default: Anthropic, APIError } = await loadAnthropic();
+	const {
+		default: Anthropic,
+		APIError,
+		APIConnectionTimeoutError,
+		APIUserAbortError,
+	} = await loadAnthropic();
 	const client = new Anthropic({
 		apiKey: request.apiKey,
 		authToken: null,
@@ -114,12 +142,35 @@ async function exchange(
 		}),
 	);
 	const messages = [...request.messages];
+	const correlation_id = crypto.randomUUID();
 	const toolCalls: ToolCall[] = [];
 	let remainingTokens = maxOutputTokens;
 
 	for (let round = 0; round <= maxToolRounds; round++) {
 		signal.throwIfAborted();
 		let raw: unknown;
+		const start = performance.now();
+		function observe(outcome: RoundOutcome, response = raw) {
+			if (signal.aborted && outcome !== "timeout") return;
+			console.info(
+				JSON.stringify({
+					event: "doc_usage",
+					correlation_id,
+					job: tools.length ? "chat" : "judgment",
+					provider: "claude",
+					model: /^claude-[a-z0-9.-]{1,80}$/.test(request.model)
+						? request.model
+						: null,
+					mode: "backup",
+					round: round + 1,
+					outcome,
+					elapsed_ms: Math.round(performance.now() - start),
+					...(responseUsage.safeParse(response).data?.usage ?? unknownUsage),
+				}),
+			);
+		}
+		const timedOut = () => observe("timeout");
+		signal.addEventListener("abort", timedOut);
 		try {
 			raw = await client.messages.create(
 				{
@@ -145,41 +196,67 @@ async function exchange(
 					error.status === 400 &&
 					creditErrorSchema.safeParse(error.error).success
 				) {
+					observe("credit_exhausted", error.error);
 					return {
 						kind: "credits_exhausted",
 						beforeTools: toolCalls.length === 0,
 					};
 				}
+				observe(
+					error.status === 429
+						? "rate_limited"
+						: error.status === 408
+							? "timeout"
+							: "http_error",
+					error.error,
+				);
 				return failed(`Claude returned HTTP ${error.status}`);
 			}
-			if (error instanceof SyntaxError)
+			if (error instanceof SyntaxError) {
+				observe("invalid_response");
 				return failed("Malformed Claude response");
+			}
+			if (error instanceof APIConnectionTimeoutError) observe("timeout");
+			else if (error instanceof APIUserAbortError) observe("aborted");
+			else observe("request_failed");
 			return failed("Claude request failed");
+		} finally {
+			signal.removeEventListener("abort", timedOut);
+		}
+		function rejected(
+			reason: string,
+			outcome: RoundOutcome = "invalid_response",
+		) {
+			observe(outcome);
+			return failed(reason);
 		}
 		const parsed = responseSchema.safeParse(raw);
-		if (!parsed.success) return failed("Malformed Claude response");
+		if (!parsed.success) return rejected("Malformed Claude response");
 		const { content, stop_reason, usage } = parsed.data;
 		remainingTokens -= usage.output_tokens;
 		if (remainingTokens < 0 || stop_reason === "max_tokens") {
-			return failed("Output token limit reached");
+			return rejected("Output token limit reached", "output_limit");
 		}
 		const calls = content.filter((block) => block.type === "tool_use");
 		if (stop_reason === "end_turn" && calls.length === 0) {
 			const text = content
 				.map((block) => (block.type === "text" ? block.text : ""))
 				.join("");
-			return text.trim()
-				? { kind: "answer", text, toolCalls }
-				: failed("Claude returned no answer");
+			if (!text.trim()) return rejected("Claude returned no answer");
+			observe("ok");
+			return { kind: "answer", text, toolCalls };
 		}
 		if (stop_reason !== "tool_use" || calls.length === 0) {
-			return failed("Claude did not complete the answer");
+			return rejected("Claude did not complete the answer");
 		}
-		if (round === maxToolRounds) return failed("Tool round limit reached");
-		if (remainingTokens === 0) return failed("Output token limit reached");
+		if (round === maxToolRounds)
+			return rejected("Tool round limit reached", "tool_limit");
+		if (remainingTokens === 0)
+			return rejected("Output token limit reached", "output_limit");
 		if (calls.some(({ name }) => !tools.some((tool) => tool.name === name))) {
-			return failed("Claude requested an unlisted tool");
+			return rejected("Claude requested an unlisted tool");
 		}
+		observe("ok");
 
 		const results: Anthropic.ToolResultBlockParam[] = [];
 		for (const { id, name, input } of calls) {

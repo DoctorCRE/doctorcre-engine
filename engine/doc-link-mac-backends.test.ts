@@ -14,10 +14,14 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, mock, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import { docCatalogReport } from "./doc-models.ts";
+import { registerDocTools } from "./doc-tools.ts";
 import {
 	answered,
 	claimed,
@@ -48,6 +52,120 @@ const formatAnswer = {
 const rawAnswer = JSON.stringify(formatAnswer);
 const fencedAnswer = `  \`\`\`json\n${rawAnswer}\n\`\`\`\n`;
 const plainAnswer = "Private fixture reply.";
+
+async function registeredTools(context: object) {
+	const server = new McpServer({ name: "doc", version: "1" });
+	const client = new Client({ name: "fixture", version: "1" });
+	const [link, engine] = InMemoryTransport.createLinkedPair();
+	const unused = () =>
+		assert.fail("Listing tools must not read records or files");
+	try {
+		registerDocTools(server, {
+			context,
+			deal: firstClaim,
+			turnId: firstClaim,
+			partner: "joe",
+			partnerId: firstClaim,
+			draft: undefined,
+			state: { reads: 0, sources: {} },
+			timeout: null,
+			readConnection: "",
+			ownerDb: {} as NonNullable<
+				Parameters<typeof registerDocTools>[1]["ownerDb"]
+			>,
+			templateBindings: {
+				DEAL_DOCUMENTS: {
+					head: unused,
+					get: unused,
+					put: unused,
+					delete: unused,
+				},
+			},
+		});
+		await server.connect(engine);
+		await client.connect(link);
+		return (await client.listTools()).tools.map(({ name }) => name);
+	} finally {
+		await client.close();
+		await server.close();
+	}
+}
+
+test("Codex enables exactly the registered Doc reads and actions for each chat", async () => {
+	await using directory = await mkdtempDisposable(
+		join(tmpdir(), "doc-config-"),
+	);
+	const binary = join(directory.path, "codex");
+	await writeFile(
+		binary,
+		`#!/usr/bin/env node
+const text = JSON.stringify({ args: process.argv.slice(2) });
+console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }));
+console.log(JSON.stringify({ type: "turn.completed" }));
+`,
+		{ mode: 0o700 },
+	);
+	async function config(localFiling?: boolean) {
+		const outcome = await backends.codex.run(binary, 10_000, {
+			allowTools: localFiling !== undefined,
+			prompt: "Fixture",
+			input: "{}",
+			...(localFiling !== undefined && {
+				chat: { url: engine, claimId: firstClaim, credential, localFiling },
+			}),
+		});
+		assert.equal(outcome.kind, "answered");
+		return z.array(z.string()).parse(outcome.answer.args);
+	}
+	async function enabled(localFiling: boolean) {
+		const server = (await config(localFiling)).find((arg) =>
+			arg.startsWith("mcp_servers.doc="),
+		);
+		const names = server?.match(/enabled_tools=(\[.*\])/u)?.[1];
+		assert.ok(names);
+		return z.array(z.string()).parse(JSON.parse(names));
+	}
+	const allowed = await enabled(false);
+	const ordinary = await registeredTools({});
+	const debrief = await registeredTools({
+		kind: "deal",
+		id: firstClaim,
+		debrief: true,
+	});
+	const opinion = await registeredTools({ second_opinion_of: firstClaim });
+	assert.deepEqual(
+		[ordinary.length, debrief.length, opinion.length],
+		[20, 21, 17],
+	);
+	assert.deepEqual(
+		opinion,
+		ordinary.filter(
+			(name) =>
+				![
+					"draft_from_template",
+					"draft_from_file_template",
+					"propose_save",
+				].includes(name),
+		),
+	);
+	const registered = [ordinary, debrief, opinion];
+	assert.deepEqual(
+		registered.map((tools) => tools.filter((name) => allowed.includes(name))),
+		registered,
+	);
+	assert.ok(!ordinary.includes("read_attachment"));
+	assert.ok(!allowed.includes("propose_local_file"));
+	assert.deepEqual(await enabled(true), [...allowed, "propose_local_file"]);
+	const isolated = await config();
+	assert.deepEqual(
+		isolated.filter((arg) => arg.startsWith("mcp_servers")),
+		["mcp_servers={}"],
+	);
+	assert.deepEqual(
+		ordinary.filter((name) => isolated.includes(name)),
+		[],
+	);
+});
 
 for (const scenario of [
 	{

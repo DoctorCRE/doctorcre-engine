@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { createTestHarness } from "wrangler";
 import { askDocBackup } from "./doc-backup-client.ts";
@@ -70,13 +70,18 @@ const expectedPayload = {
 	],
 };
 
-function message(content: unknown[], stop_reason = "end_turn", tokens = 20) {
+function message(
+	content: unknown[],
+	stop_reason = "end_turn",
+	tokens = 20,
+	usage = {},
+) {
 	return Response.json({
 		type: "message",
 		role: "assistant",
 		stop_reason,
 		content,
-		usage: { output_tokens: tokens },
+		usage: { output_tokens: tokens, ...usage },
 	});
 }
 
@@ -103,6 +108,172 @@ function endpoint(...responses: Response[]) {
 		) => askDocBackup({ ...request, fetch, runTool }),
 	};
 }
+
+function observations(t: TestContext) {
+	const log = t.mock.method(console, "info", () => {});
+	return () =>
+		log.mock.calls.map(({ arguments: args }) => {
+			assert.equal(args.length, 1);
+			const { correlation_id, elapsed_ms, ...data } = JSON.parse(args[0]);
+			assert.match(correlation_id, /^[a-f0-9-]{36}$/);
+			assert.ok(Number.isSafeInteger(elapsed_ms) && elapsed_ms >= 0);
+			return { correlation_id, data };
+		});
+}
+
+const observation = {
+	event: "doc_usage",
+	mode: "backup",
+	provider: "claude",
+	model: request.model,
+	job: "chat",
+	round: 1,
+	outcome: "ok",
+	input_tokens: null,
+	cache_read_input_tokens: null,
+	cache_creation_input_tokens: null,
+	output_tokens: null,
+};
+
+test("backup reports only disjoint usage per HTTP round and starts a new exchange for a correction", async (t) => {
+	const logs = observations(t);
+	const usage = {
+		input_tokens: 13,
+		cache_read_input_tokens: 29,
+		cache_creation_input_tokens: 7,
+	};
+	const second = { ...use, id: "toolu_second" };
+	const { ask, fetch, requests } = endpoint(
+		message([thinking, use], "tool_use", 100, {
+			...usage,
+			reasoning_tokens: 25,
+			extra: "private",
+		}),
+		message([second], "tool_use", 61, {
+			input_tokens: 5,
+			cache_read_input_tokens: 0,
+		}),
+		message([answer], "end_turn", 42),
+		message([answer], "end_turn", 17, usage),
+	);
+	assert.deepEqual(await ask(() => ({ content: [] })), {
+		...answered,
+		toolCalls: [use, second].map(({ id, name, input }) => ({
+			id,
+			name,
+			arguments: input,
+		})),
+	});
+	assert.deepEqual(
+		await askDocBackup({
+			...request,
+			fetch,
+			messages: [
+				{ role: "user", content: JSON.stringify({ correction: { answer } }) },
+			],
+		}),
+		answered,
+	);
+	assert.deepEqual(
+		requests.map((body) => {
+			assert.ok(body && typeof body === "object" && "max_tokens" in body);
+			return body.max_tokens;
+		}),
+		[4096, 3996, 3935, 4096],
+	);
+	assert.ok(
+		JSON.stringify(requests[2]).includes(JSON.stringify([thinking, use])),
+	);
+	const rows = logs();
+	const total = (key: keyof typeof usage | "output_tokens") =>
+		rows.reduce((sum, { data }) => sum + (data[key] ?? 0), 0);
+	assert.deepEqual(
+		[
+			total("input_tokens"),
+			total("cache_read_input_tokens"),
+			total("cache_creation_input_tokens"),
+			total("output_tokens"),
+		],
+		[31, 58, 14, 220],
+	);
+	assert.deepEqual(
+		rows.map((row) => row.data),
+		[
+			{ ...observation, ...usage, output_tokens: 100 },
+			{
+				...observation,
+				round: 2,
+				input_tokens: 5,
+				cache_read_input_tokens: 0,
+				output_tokens: 61,
+			},
+			{ ...observation, round: 3, output_tokens: 42 },
+			{ ...observation, ...usage, output_tokens: 17 },
+		],
+	);
+	assert.equal(
+		new Set(rows.slice(0, 3).map((row) => row.correlation_id)).size,
+		1,
+	);
+	assert.notEqual(rows[0]?.correlation_id, rows[3]?.correlation_id);
+});
+
+test("backup reports bounded failures even without usage or a valid response", async (t) => {
+	const logs = observations(t);
+	const { fetch } = endpoint(
+		Response.json(
+			{
+				error: {
+					type: "invalid_request_error",
+					message:
+						"Your credit balance is too low to access the Anthropic API. private",
+				},
+			},
+			{ status: 400 },
+		),
+		Response.json(
+			{ error: { message: "private" }, usage: { input_tokens: 3 } },
+			{ status: 429 },
+		),
+		new Response("private", { status: 408 }),
+		new Response("private", { status: 503 }),
+		Response.json({
+			role: "assistant",
+			content: [answer],
+			usage: { input_tokens: 5 },
+		}),
+	);
+	for (const kind of [
+		"credits_exhausted",
+		"failed",
+		"failed",
+		"failed",
+		"failed",
+	]) {
+		assert.equal(
+			(
+				await askDocBackup({
+					...request,
+					fetch,
+					tools: [],
+					model: "/private/model",
+				})
+			).kind,
+			kind,
+		);
+	}
+	const failed = { ...observation, job: "judgment", model: null };
+	assert.deepEqual(
+		logs().map((row) => row.data),
+		[
+			{ ...failed, outcome: "credit_exhausted" },
+			{ ...failed, outcome: "rate_limited", input_tokens: 3 },
+			{ ...failed, outcome: "timeout" },
+			{ ...failed, outcome: "http_error" },
+			{ ...failed, outcome: "invalid_response", input_tokens: 5 },
+		],
+	);
+});
 
 test("caches the stable system block and only the final tool in request order", async () => {
 	const { requests, ask } = endpoint(message([answer]));
@@ -194,13 +365,19 @@ test("stops at the round cap before running another tool", async () => {
 	assert.equal(calls, 4);
 });
 
-test("stops before running tools when the output budget is spent", async () => {
+test("stops before running tools when the output budget is spent", async (t) => {
+	const logs = observations(t);
 	const { requests, ask } = endpoint(message([use], "tool_use", 4096));
 	assert.deepEqual(await ask(), failure("Output token limit reached"));
 	assert.equal(requests.length, 1);
+	assert.deepEqual(
+		logs().map((row) => row.data),
+		[{ ...observation, outcome: "output_limit", output_tokens: 4096 }],
+	);
 });
 
 test("aborts a stalled response body at the deadline", async (t) => {
+	const logs = observations(t);
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const started = Promise.withResolvers<AbortSignal>();
 	const result = askDocBackup({
@@ -223,6 +400,10 @@ test("aborts a stalled response body at the deadline", async (t) => {
 	t.mock.timers.tick(30_000);
 	assert.deepEqual(await result, failure("Claude request timed out"));
 	assert.equal(signal.aborted, true);
+	assert.deepEqual(
+		logs().map((row) => row.data),
+		[{ ...observation, outcome: "timeout" }],
+	);
 });
 
 test("accepts a 35-second answer within the caller's model window", async (t) => {
