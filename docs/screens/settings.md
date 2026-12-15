@@ -26,6 +26,10 @@ General has a Single-key shortcuts switch. It is on by default. Off, single lett
 
 On a phone the column fills the width inside the side gutters, the section links take a full scrolling line under the title, every control is at least 44px tall and nothing scrolls sideways.
 
+## Doc preferences
+
+When Doc suggests shorter drafts, the card appears below Draft length with three dated examples visible only to the signed-in partner. **Use** sets Draft length to **Short**. **Undo** restores the previous choice and stays available across reloads until the partner undoes or changes the setting. **Dismiss** closes the suggestion and leaves Draft length as it was.
+
 ## Source activity
 
 Under App status, an Engine partner can choose Check sources to read a private snapshot. Check again requests a fresh snapshot. Neither action runs a job or changes Settings. Each row shows the latest successful observation when recorded, its age when checked and a recovery step when attention is needed. The public Status page has no source readings.
