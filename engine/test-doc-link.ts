@@ -272,9 +272,13 @@ export const judgment = (outcome: object) =>
 export function continuityPoll(
 	readiness: string | null,
 	mailReadiness = readiness,
+	isolated = true,
 ) {
 	const response = poll(readiness, mailReadiness);
 	return readiness === "ready"
-		? { ...response, work: `${response.work}, continuity` }
+		? {
+				...response,
+				work: `${response.work}, continuity${isolated ? ", draft_rewrite" : ""}`,
+			}
 		: response;
 }

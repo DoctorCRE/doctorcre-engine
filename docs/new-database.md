@@ -247,6 +247,8 @@ A saved link points to the exact review or record and still requires current aut
 
 Drafting text and sending mail are separate decisions. The mailbox partner reviews the exact body and recipients and has authority to approve delivery. A sent result requires actual delivery evidence. If delivery is ambiguous, keep it pending until that evidence resolves it. Drafts keep their source or explicit compose intent, including the exact document reviewed for an attachment.
 
+A [reply rewrite](../schema/add-doc-draft-rewrite.sql) is a private preview on the mailbox owner's linked Mac. It stays out of chat history and prepaid backup. The standing sweep removes previews after one day. The receipt keeps the request ID so a retry cannot recreate deleted wording.
+
 ### 22. Reply drafts and their delivery
 
 Outbox work follows the partner's approval, including any explicit scheduled time. Maintain the distinction between the partner's approval, the job's delivery attempt and the resulting receipt.

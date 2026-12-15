@@ -90,6 +90,12 @@ Doc researches a lead job from the practice and territory facts the lead permits
 
 A button starts the relevant workflow with the exact deal, lead, vendor or selected evidence. The partner sends from the composer. Show whether the context-specific work needs input or has finished and reopen that exact chat. A different partner works in their own session. Returning to the business record preserves the evidence needed for the next decision. [Doc skill sessions](../new-database.md#doc-skill-sessions)
 
+## Rewrite a reply on Home
+
+Open a pending reply and choose **Edit**. Type or dictate a change in **Ask Doc to rewrite**, then press Enter or choose **Rewrite**. The linked Mac works from the words in the editor, including unsaved edits. You can keep typing. A late suggestion cannot replace newer edits.
+
+**Undo rewrite** restores the previous subject and message. After **Save draft**, Undo starts a new edit. Only **Send reply** authorizes delivery.
+
 ## Approve and send
 
 The mailbox owner reviews and authorizes the exact draft, recipients and attachments. Sending can leave an uncertain result that needs delivery evidence. An introduction email's approval does not also change the vendor relationship. A chosen send time is part of the approval. [Reply drafts](../new-database.md#reply-drafts)

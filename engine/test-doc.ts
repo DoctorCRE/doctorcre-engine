@@ -9,6 +9,7 @@ import { openClientWebsite } from "./deals/client-website-access.ts";
 import { dealParticipants } from "./deals/participants.ts";
 import { docRoutes } from "./doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
+import { draftRewriteRoutes } from "./doc-draft-rewrites.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import {
 	approveDocLinkFileWrite,
@@ -222,6 +223,7 @@ docApp.use("*", async (c, next) => {
 });
 
 docApp.route("/", docApi);
+docApp.route("/", draftRewriteRoutes);
 
 docApp.route("/", homeInbox);
 
@@ -390,7 +392,7 @@ const complete = (credential: string, body: object, promptBoundary = true) =>
 			},
 			body: JSON.stringify(body),
 		},
-		{ DATABASE_WRITER: { connectionString } },
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
 	);
 
 async function sharedDeal(name?: string) {

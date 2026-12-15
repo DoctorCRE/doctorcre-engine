@@ -47,7 +47,11 @@ export async function answerNextSave<Request extends JsonObject>(
 	verb: string,
 	parse: (body: JsonObject) => Refusal | Request,
 	change: (tx: Transaction<DB>, request: Request) => Promise<JsonObject>,
-	status: 200 | 201 | ((result: JsonObject) => 200 | 201 | 422 | Refusal) = 200,
+	status:
+		| 200
+		| 201
+		| 202
+		| ((result: JsonObject) => 200 | 201 | 422 | Refusal) = 200,
 	receiptArgs: (request: Request) => JsonObject = (request) => request,
 	receiptScope?: Pick<NextSave, "knowledgeItemId" | "partnerReceipt">,
 	project?: (

@@ -711,3 +711,13 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   border-radius: var(--radius-2);
   background-color: var(--fill);
 }
+
+.draft-steering {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.home-inline-review .draft-steering label { flex: 1 1 12rem; min-width: 0; margin: 0; }
+.draft-steering input { width: 100%; }
+.draft-steering [role="status"] { flex-basis: 100%; }

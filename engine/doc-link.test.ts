@@ -60,7 +60,14 @@ async function runSubtest(
 
 async function exerciseDocLink(
 	t: TestContext,
-	scenario: "journey" | "polling" | "judgment" | "stop" | "live" | "health",
+	scenario:
+		| "journey"
+		| "polling"
+		| "judgment"
+		| "stop"
+		| "live"
+		| "health"
+		| "rewrite",
 ) {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	const reader = `doc_read_${randomUUID().replaceAll("-", "")}`;
@@ -240,7 +247,11 @@ async function exerciseDocLink(
 		const restoreProviderLink = () =>
 			db.query(`alter table next.doc_link_provider
 			add foreign key (owner_user_id) references next.doc_link on delete cascade`);
-		if (scenario === "live" || scenario === "health") {
+		if (
+			scenario === "live" ||
+			scenario === "health" ||
+			scenario === "rewrite"
+		) {
 			await db.query(await readSchema("add-doc-link.sql"));
 			await db.query(await readSchema("add-doc-link-readiness.sql"));
 			await db.query(await readSchema("add-doc-link-backend.sql"));
@@ -248,6 +259,88 @@ async function exerciseDocLink(
 			await db.query(protocolMigration);
 			await db.query(folderMigration);
 			await restoreProviderLink();
+
+			if (scenario === "rewrite") {
+				const credential = await issue(first);
+				const draft = randomUUID();
+				await db.query(
+					`with stamp as (select set_config('engine.job','old_system',true)),
+					a as (insert into activity (kind, happened_at) select 'email', clock_timestamp() from stamp returning id),
+					e as (insert into email (activity_id, message_id, sender, subject, body, conversation_id)
+						select id, id || '@example.test', 'sample@example.test', 'Plan', 'What time?', id from a returning activity_id),
+					m as (insert into email_mailbox select activity_id, $1 from e),
+					about as (insert into activity_about (activity_id, party_id) select activity_id, $1 from e)
+					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, evidence, subject, body)
+					select $2, activity_id, $1, 'old_system', 'What time?', 'Plan', 'Thursday' from e`,
+					[appUserId, draft],
+				);
+				const path = `${appOrigin}/api/engine/doc/draft-rewrites`;
+				const id = randomUUID();
+				const response = await request(path, {
+					method: "POST",
+					headers: { ...proof, ...first, "Content-Type": "application/json" },
+					body: JSON.stringify({
+						idempotency_key: id,
+						target: { kind: "reply", draft_id: draft, version: 1 },
+						subject: "Plan",
+						body: "Thursday",
+						instruction: "Shorten",
+					}),
+				});
+				assert.equal(response.status, 202, await response.text());
+				const read = (headers: typeof first) =>
+					request(`${path}/${id}`, { headers });
+				assert.equal((await read(second)).status, 404);
+				const getClaim = (work: string) =>
+					request(`${engineOrigin + linkPath}/claim`, {
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${credential}`,
+							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+							"Doc-Link-Work": work,
+						},
+						body: JSON.stringify({
+							providers: [
+								{
+									provider: "claude",
+									readiness: "ready",
+									resets_at: null,
+									models: [],
+								},
+							],
+						}),
+					});
+				assert.equal((await getClaim("continuity")).status, 204);
+				const claimed = await getClaim("draft_rewrite");
+				assert.equal(claimed.status, 200);
+				const work = await claimed.json<{
+					claim_id: string;
+					claim_until: string;
+				}>();
+				assert.equal(
+					Date.parse(work.claim_until) - Date.parse(databaseTime),
+					60000,
+				);
+				assert.equal((await revoke(first)).status, 204);
+				const result = await request(`${engineOrigin + linkPath}/result`, {
+					method: "POST",
+					headers: { Authorization: `Bearer ${credential}` },
+					body: JSON.stringify({
+						kind: "draft_rewrite",
+						claim_id: work.claim_id,
+						outcome: {
+							kind: "answered",
+							result: { subject: "Plan", body: "Late" },
+						},
+					}),
+				});
+				assert.equal(result.status, 401);
+				await db.query(
+					"update doc_draft_rewrite set claim_until=clock_timestamp()",
+				);
+				assert.deepEqual(await (await read(first)).json(), { state: "failed" });
+				return;
+			}
 
 			if (scenario === "health") {
 				await db.query(protocolMigration);
@@ -2481,6 +2574,7 @@ for (const scenario of [
 	"stop",
 	"live",
 	"health",
+	"rewrite",
 ] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }

@@ -36,6 +36,11 @@ import {
 	macDocPrompt,
 	withDocPublication,
 } from "../engine/doc-prompt.ts";
+import {
+	rewriteClaim,
+	rewriteTask,
+	rewriteText,
+} from "../engine/doc-rewrite-prompt.ts";
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
 import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
@@ -182,7 +187,13 @@ const turnClaim = z
 		}),
 	})
 	.and(turnDispatch);
-const claimSchema = z.union([turnClaim, judgmentClaimSchema, childClaim]);
+
+const claimSchema = z.union([
+	turnClaim,
+	judgmentClaimSchema,
+	childClaim,
+	rewriteClaim,
+]);
 
 function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 	const current = {
@@ -608,8 +619,7 @@ function linkBackend(
 		checks[kind] = next;
 		readinessChanged();
 	}
-	async function verifyPlan(kind: DocWorkKind) {
-		const tools = usesTools(kind);
+	async function verifyPlan(kind: DocWorkKind, tools = usesTools(kind)) {
 		const status = await backend.signIn(
 			binary,
 			tools,
@@ -1193,9 +1203,19 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			mail.mail_readiness === "ready"
 				? ["judgment", "email_split", "introduction"]
 				: [];
-		if (drivers.some((driver) => driver.checks.chat.status === "ready")) {
+		const ready = drivers.filter(
+			(driver) => driver.checks.chat.status === "ready",
+		);
+		if (ready.length) {
 			if (runningChildren.size < 2) work.push("lead_children");
 			work.push("question_files", "continuity");
+			// The Engine chooses among ready providers after receiving this poll.
+			if (
+				(await Promise.all(ready.map((driver) => driver.canIsolate()))).every(
+					Boolean,
+				)
+			)
+				work.push("draft_rewrite");
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const folder = config.local_folder;
@@ -1255,22 +1275,21 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			return "more";
 		}
 		const chat = claim.kind === "turn";
-		const kind = chat ? "chat" : "mail";
+		const rewrite = claim.kind === "draft_rewrite";
+		const kind = chat || rewrite ? "chat" : "mail";
+		const isolated = rewrite || (!chat && !allowMailTools);
 		const runWith = claim.run_with;
 		const driver = runWith
 			? drivers.find(({ name }) => name === runWith.provider)
 			: mailDriver;
 		if (
 			driver?.checks[kind].status !== "ready" ||
-			(!chat && !allowMailTools && !(await driver.canIsolate()))
+			(isolated && !(await driver.canIsolate()))
 		)
 			return "more";
 		if (signal?.aborted) return "empty";
-		const verified = await driver.verifyPlan(kind);
-		if (
-			(!runWith && !verified) ||
-			(!chat && !allowMailTools && !(await driver.canIsolate()))
-		)
+		const verified = await driver.verifyPlan(kind, !isolated);
+		if ((!runWith && !verified) || (isolated && !(await driver.canIsolate())))
 			return "more";
 		if (signal?.aborted) return "empty";
 		const local = chat && !claim.read_only;
@@ -1285,7 +1304,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const remainingTime = () => startedAt + timeout - now();
 
 		const heartbeat = setInterval(async () => {
-			if (chat || allowMailTools || (await driver.canIsolate()))
+			if (!isolated || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
 			if (local) void fileLocal(claim.claim_id);
 		}, 10_000);
@@ -1312,7 +1331,9 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						onProgress: progress.onProgress,
 					}),
 				}
-			: { ...judgmentTask(claim), allowTools: allowMailTools };
+			: rewrite
+				? rewriteTask(claim)
+				: { ...judgmentTask(claim), allowTools: allowMailTools };
 		if (chat && claim.mode === "fresh")
 			task.nativeSession = { mode: claim.ephemeral ? "ephemeral" : "fresh" };
 		if (chat && (claim.mode === "resume" || claim.mode === "fork"))
@@ -1448,8 +1469,19 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				const cancelled = progress?.signal.aborted;
 				const { kind } = outcome;
 				const attribution = runWith ? { provider: runWith.provider } : {};
-				const completion =
-					claim.kind !== "turn"
+				const text =
+					rewrite && kind === "answered"
+						? rewriteText.safeParse(outcome.answer).data
+						: undefined;
+				const completion = rewrite
+					? {
+							claim_id,
+							kind: claim.kind,
+							outcome: text
+								? { kind: "answered", result: text }
+								: { kind: "failed" },
+						}
+					: claim.kind !== "turn"
 						? {
 								claim_id,
 								kind: "judgment",

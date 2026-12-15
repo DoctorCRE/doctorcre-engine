@@ -296,3 +296,20 @@ type WhyDocActed = {
 	confirmed_at: string | null;
 	outcome: DocReplyOutcome;
 };
+
+export type DraftRewriteTarget = {
+	kind: "reply";
+	draft_id: string;
+	version: number;
+};
+export type DraftText = { subject: string; body: string };
+export type DraftRewriteRequest = DraftText & {
+	idempotency_key: string;
+	target: DraftRewriteTarget;
+	instruction: string;
+};
+export type DraftRewriteReceipt = { id: string };
+export type DraftRewriteStatus =
+	| { state: "queued" | "working" }
+	| ({ state: "answered" } & DraftText)
+	| { state: "failed" };
