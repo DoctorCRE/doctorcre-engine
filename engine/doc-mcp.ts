@@ -11,7 +11,11 @@ import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
 import { docLocalToolReady, startDocInlineFiling } from "./doc-local-filing.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
-import { withDocTools } from "./doc-tool-session.ts";
+import {
+	docToolObserver,
+	markDocToolOutcome,
+	withDocTools,
+} from "./doc-tool-session.ts";
 import type { WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
@@ -67,6 +71,7 @@ export async function docMcp(
 					}
 				}
 				if (!isUuid(claim)) return c.body(null, 404);
+				const started = performance.now();
 				return (
 					(await withDocTools(
 						tx,
@@ -91,6 +96,7 @@ export async function docMcp(
 											...bytes,
 											...docFileBytes(docInlineBytes(bytes)),
 										});
+										if (!result) markDocToolOutcome("expected_absence");
 										return {
 											isError: !result,
 											content: [
@@ -125,13 +131,15 @@ export async function docMcp(
 											found && bucket
 												? await readQuestionFile(bucket, found)
 												: null;
-										if (!file)
+										if (!file) {
+											markDocToolOutcome("expected_absence");
 											return {
 												isError: true,
 												content: [
 													{ type: "text", text: "Attachment unavailable." },
 												],
 											};
+										}
 										const blob = Buffer.from(file.data).toString("base64");
 										const mimeType = file.content_type;
 										return {
@@ -169,6 +177,24 @@ export async function docMcp(
 							return response;
 						},
 						c.env,
+						undefined,
+						async (outcome) => {
+							if (request.method !== "POST") return;
+							const body: unknown = await request
+								.clone()
+								.json()
+								.catch(() => null);
+							const observe = docToolObserver("local");
+							for (const entry of Array.isArray(body) ? body : [body]) {
+								if (
+									isArguments(entry) &&
+									entry.jsonrpc === "2.0" &&
+									entry.method === "tools/call" &&
+									(typeof entry.id === "string" || typeof entry.id === "number")
+								)
+									observe(null, outcome, started);
+							}
+						},
 					)) ?? c.body(null, 404)
 				);
 			},

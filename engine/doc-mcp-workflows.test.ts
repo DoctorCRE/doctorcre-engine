@@ -5,6 +5,7 @@ import { test as nodeTest, type TestContext } from "node:test";
 import { URL } from "node:url";
 import { z } from "zod";
 import { readNextDealDetail } from "./deals/next-detail.ts";
+import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readDocFiling } from "./doc-mail.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
@@ -18,6 +19,7 @@ import {
 	db,
 	deal,
 	duplicate,
+	env,
 	foreignMail,
 	issue,
 	lead,
@@ -29,8 +31,10 @@ import {
 	saveAnswer,
 	send,
 	setup,
+	type ToolResult,
 	tool,
 } from "./test-doc-mcp.ts";
+import worker from "./worker.ts";
 
 function test(name: string, run: (t: TestContext) => Promise<void>) {
 	nodeTest(name, async (t) => {
@@ -42,6 +46,348 @@ function test(name: string, run: (t: TestContext) => Promise<void>) {
 		}
 	});
 }
+
+function toolObservations(t: TestContext) {
+	const log = t.mock.method(console, "info", () => {});
+	const observation = z.strictObject({
+		event: z.literal("doc_tool_call"),
+		correlation_id: z.uuid(),
+		mode: z.enum(["local", "backup"]),
+		tool: z.string().nullable(),
+		outcome: z.string(),
+		elapsed_ms: z.int().nonnegative(),
+		output_bytes: z.int().nonnegative(),
+	});
+	return () =>
+		log.mock.calls.flatMap(({ arguments: [line] }) => {
+			if (typeof line !== "string" || !line.includes('"event":"doc_tool_call"'))
+				return [];
+			const { elapsed_ms: _elapsed, ...entry } = observation.parse(
+				JSON.parse(line),
+			);
+			return [entry];
+		});
+}
+
+function rpcTool(id: number, name: string, args: object) {
+	return {
+		jsonrpc: "2.0",
+		id,
+		method: "tools/call",
+		params: { name, arguments: args },
+	};
+}
+
+test("Doc tool observations count each mixed HTTP batch member and keep payloads private", async (t) => {
+	const observe = toolObservations(t);
+	const { credential } = await issue(owner);
+	const id = await claim(owner);
+	const batch = await worker.request(
+		"/api/engine/doc/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify([
+				rpcTool(1, "find", { kind: "deal", query: deal }),
+				rpcTool(2, "find", { kind: "deal", query: "Synthetic absent name" }),
+				rpcTool(3, "find", { kind: "bad/private/input", query: deal }),
+				rpcTool(4, "unregistered/private/tool", {}),
+				{
+					...rpcTool(5, "find", {}),
+					params: { name: "find", arguments: "Private invalid shape" },
+				},
+				{ jsonrpc: "2.0", id: 6, method: "ping" },
+			]),
+		},
+		env(),
+	);
+	assert.equal(batch.status, 200);
+	const replies = (
+		await batch.json<
+			{ id: number; result?: ToolResult; error?: { message: string } }[]
+		>()
+	).sort((a, b) => a.id - b.id);
+	assert.equal(
+		JSON.parse(replies[0]?.result?.content[0]?.text ?? "null")[0].source,
+		`deal:${deal}`,
+	);
+	assert.equal(replies[1]?.result?.content[0]?.text, "[]");
+	assert.match(
+		replies[2]?.result?.content[0]?.text ?? "",
+		/Input validation error/,
+	);
+	assert.match(replies[3]?.result?.content[0]?.text ?? "", /not found/);
+	assert.ok(replies[4]?.error);
+	assert.deepEqual(replies[5]?.result, {});
+
+	const logged = observe();
+	assert.equal(
+		new Set(logged.map(({ correlation_id }) => correlation_id)).size,
+		1,
+	);
+	assert.notEqual(logged[0]?.correlation_id, id);
+	assert.deepEqual(
+		logged
+			.map(({ correlation_id: _id, ...entry }) => entry)
+			.sort((a, b) => a.output_bytes - b.output_bytes),
+		[
+			{ tool: "find", outcome: "ok" },
+			{ tool: "find", outcome: "empty" },
+			{ tool: "find", outcome: "malformed" },
+			{ tool: null, outcome: "malformed" },
+			{ tool: "find", outcome: "malformed" },
+		]
+			.map((entry, index) => ({
+				event: "doc_tool_call",
+				mode: "local",
+				...entry,
+				output_bytes: Buffer.byteLength(
+					JSON.stringify(replies[index]?.result ?? replies[index]?.error),
+				),
+			}))
+			.sort((a, b) => a.output_bytes - b.output_bytes),
+	);
+
+	const request = send(credential, await claim(owner));
+	const ambiguous = await tool(request, "find", {
+		kind: "deal",
+		query: "Example Cedar Lease",
+	});
+	assert.equal(ambiguous.kind, "clarification");
+	const checked = await tool(
+		send(credential, await claim(owner)),
+		"validate_answer",
+		{
+			kind: "answer",
+			text: "Synthetic private answer",
+			sources: [`deal:${deal}`],
+		},
+		true,
+	);
+	assert.match(checked, /unread_record_citation/);
+	assert.deepEqual(
+		observe()
+			.slice(5)
+			.map(({ outcome }) => outcome),
+		["expected_absence", "refusal"],
+	);
+	assert.doesNotMatch(
+		JSON.stringify(observe()),
+		/Synthetic|Example|private|unread_record_citation|Input validation error/,
+	);
+	for (const secret of [id, deal, owner, credential])
+		assert.ok(!JSON.stringify(observe()).includes(secret));
+});
+
+test("Doc tool observations distinguish expired and cancelled claims from reads and limits", async (t) => {
+	const observe = toolObservations(t);
+	const { credential } = await issue(owner);
+	const expired = await claim(owner);
+	await db.query(
+		"update doc_turn set claim_until = clock_timestamp() - interval '30 days' where claim_id = $1",
+		[expired],
+	);
+	const cancelled = await claim(owner);
+	await db.query(
+		"update doc_turn set claim_state = claim_state || '{\"cancel_requested\": true}' where claim_id = $1",
+		[cancelled],
+	);
+	for (const id of [expired, cancelled])
+		assert.equal(
+			(
+				await send(credential, id)("tools/call", {
+					name: "find",
+					arguments: { kind: "deal", query: deal },
+				})
+			).status,
+			404,
+		);
+
+	const id = await claim(owner);
+	const request = send(credential, id);
+	await tool(request, "find", { kind: "deal", query: deal });
+	await db.query(
+		"alter table next.knowledge_item rename to synthetic_private_missing_knowledge",
+	);
+	assert.deepEqual(
+		await tool(request, "read_guidance", { topic: "deal_follow_up" }),
+		{
+			status: "unavailable",
+		},
+	);
+	assert.deepEqual(
+		await tool(request, "read_guidance", { deal_id: randomUUID() }),
+		{
+			status: "unavailable",
+		},
+	);
+	await db.query(
+		"update doc_turn set claim_state = claim_state || '{\"knowledge_reads\": 4}' where claim_id = $1",
+		[id],
+	);
+	assert.equal(
+		await tool(request, "read_guidance", { topic: "deal_follow_up" }, true),
+		"Doc knowledge read limit exceeded",
+	);
+
+	await db.query(
+		"alter table next.deal rename to synthetic_private_missing_deal",
+	);
+	assert.equal(
+		await tool(request, "read", { source: `deal:${deal}` }, true),
+		"A Doc read failed",
+	);
+	await db.query(
+		"alter table next.synthetic_private_missing_deal rename to deal",
+	);
+	assert.equal(
+		await tool(request, "read", { source: `deal:${deal}` }, true),
+		"A Doc read failed",
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select claim_state->'failed' as failed, (claim_state->'sources') ? $2 as found,
+				coalesce(claim_state->'record_reads', '[]'::jsonb) as record_reads
+			from doc_turn where claim_id = $1`,
+				[id, `deal:${deal}`],
+			)
+		).rows,
+		[{ failed: true, found: true, record_reads: [] }],
+	);
+	assert.deepEqual(
+		observe().map(({ outcome }) => outcome),
+		[
+			"denied_or_expired",
+			"cancelled",
+			"ok",
+			"exception",
+			"expected_absence",
+			"limit_exhausted",
+			"exception",
+			"exception",
+		],
+	);
+	assert.doesNotMatch(
+		JSON.stringify(observe()),
+		/synthetic_private_missing|Doc read failed|knowledge read limit exceeded/,
+	);
+});
+
+test("Doc tool observations count a backup exchange once", async (t) => {
+	const observe = toolObservations(t);
+	const id = await claim(owner);
+	await db.query(
+		`update doc_turn set state = 'queued', claim_id = null, claim_until = null, claim_state = null
+		where claim_id = $1`,
+		[id],
+	);
+	const answer = { kind: "refusal", text: "Synthetic response.", sources: [] };
+	const modelReply = (content: object[], stop_reason: string) =>
+		Response.json({
+			type: "message",
+			role: "assistant",
+			stop_reason,
+			content,
+			usage: { output_tokens: 10 },
+		});
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		modelReply([{ type: "text", text: JSON.stringify(answer) }], "end_turn"),
+	);
+	fetch.mock.mockImplementationOnce(async () =>
+		modelReply(
+			[
+				{
+					type: "tool_use",
+					id: "synthetic-private-tool-id",
+					name: "find",
+					input: { kind: "deal", query: deal },
+				},
+			],
+			"tool_use",
+		),
+	);
+	await dispatchDocBackup({
+		...env(),
+		DOC_BACKUP: "true",
+		DOC_BACKUP_API_KEY: "synthetic-private-key",
+		DOC_BACKUP_MODEL: "claude-sonnet-5-5",
+	});
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.deepEqual(
+		(await db.query("select state, answered_by from doc_turn")).rows,
+		[{ state: "answered", answered_by: "backup" }],
+	);
+	const entries = observe();
+	assert.equal(entries.length, 1);
+	const [observation] = entries;
+	assert.ok(observation);
+	const { correlation_id: _id, output_bytes, ...entry } = observation;
+	assert.ok(output_bytes > 0);
+	assert.deepEqual(entry, {
+		event: "doc_tool_call",
+		mode: "backup",
+		tool: "find",
+		outcome: "ok",
+	});
+	assert.doesNotMatch(JSON.stringify(entries), /synthetic-private/);
+	assert.ok(!JSON.stringify(entries).includes(deal));
+});
+
+test("Doc tool observations distinguish a missing attachment from a storage timeout", async (t) => {
+	const observe = toolObservations(t);
+	const { credential } = await issue(owner);
+	const id = await claim(owner);
+	const attachment = randomUUID();
+	await db.query(
+		`with turn as (
+			update doc_turn set has_question_files = true,
+				claim_state = claim_state || '{"prompt_released": true}'
+			where claim_id = $1 returning id, owner_user_id
+		)
+		insert into doc_turn_attachment
+			(id, turn_id, owner_user_id, position, name, content_type, bytes, sha256, r2_key, expires_at, claim_id, link_hash)
+		select $2, turn.id, turn.owner_user_id, 1, 'Private synthetic file.pdf', 'application/pdf',
+			1, repeat('a', 64), 'synthetic/private/path', now() + interval '1 hour', $1, link.credential_hash
+		from turn join doc_link link using (owner_user_id)`,
+		[id, attachment],
+	);
+	const get = t.mock.fn(async () => {
+		throw new DOMException(
+			"Synthetic storage timeout at private path",
+			"TimeoutError",
+		);
+	});
+	const request = send(credential, id, {}, { DEAL_DOCUMENTS: { get } });
+	assert.equal(
+		await tool(
+			request,
+			"read_attachment",
+			{ attachment_id: randomUUID() },
+			true,
+		),
+		"Attachment unavailable.",
+	);
+	assert.equal(
+		await tool(request, "read_attachment", { attachment_id: attachment }, true),
+		"Synthetic storage timeout at private path",
+	);
+	assert.equal(get.mock.callCount(), 1);
+	assert.deepEqual(
+		observe().map(({ tool, outcome }) => [tool, outcome]),
+		[
+			["read_attachment", "expected_absence"],
+			["read_attachment", "transport_or_timeout"],
+		],
+	);
+	assert.doesNotMatch(JSON.stringify(observe()), /Synthetic|private/);
+	assert.ok(!JSON.stringify(observe()).includes(attachment));
+});
 
 async function knowledgeRevision({
 	item = randomUUID(),
