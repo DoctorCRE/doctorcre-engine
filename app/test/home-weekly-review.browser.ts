@@ -202,6 +202,7 @@ describe("test/home-weekly-review.browser.ts", () => {
         let files = 0;
         let lessons = 0;
         async function signInAs(slug: string) {
+          await open("/public-shell/session-ended.html");
           await page.evaluate(() => localStorage.removeItem("doctorcre-session-binding-v1"));
           actor = slug;
         }

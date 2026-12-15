@@ -459,7 +459,10 @@
 .inquiry-response, .inquiry-response form, .inquiry-response label { display: grid; gap: var(--space-2); min-inline-size: 0; }
 .inquiry-response input, .inquiry-response select { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
 
-.territory-coverage { padding: 12px 0; }
+#territoryMapFrame > div:has(> .territory-coverage) { grid-area: legend; justify-self: start; align-self: center; }
+#territoryMapFrame > div:has(> .territory-coverage[open]) { grid-area: auto; grid-column: 1; justify-self: stretch; align-self: stretch; }
+.territory-coverage { padding: 0; }
+.territory-coverage[open] { padding: var(--space-2) 0; }
 .territory-coverage summary, .territory-coverage a { min-block-size: 44px; align-content: center; }
 .territory-coverage summary { cursor: pointer; }
 .territory-coverage a { display: inline-flex; align-items: center; }

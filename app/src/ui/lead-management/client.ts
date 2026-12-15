@@ -36,11 +36,11 @@ import {
 } from "../../../../shared/lead-management-wire.ts";
 import {
   type DeliverableName,
+  deliverables,
+  type OpportunityOutcomes,
   type OpportunityPractice,
-  opportunityOutcomesSchema,
-  opportunityProfileSchema,
-  opportunityWeekSchema,
-  type reviewActivityInput,
+  type OpportunityWeek,
+  type ReviewActivityInput,
 } from "../../../../shared/opportunities.ts";
 import { setDocFocus } from "../doc-companion.ts";
 import { marketingAttributionSchema } from "../marketing-ads-model.ts";
@@ -769,6 +769,148 @@ export function leadProfileHref(id: string) {
   return `/leads/${encodeURIComponent(id)}`;
 }
 
+const opportunityTimingBand = z.enum(["confirmed", "possible", "unknown"]);
+const opportunityDeliverableName = z.enum(deliverables);
+const opportunityRecordHref = z
+  .string()
+  .refine((url) => /^\/[a-z]/.test(url) || (URL.canParse(url) && /^https?:\/\//.test(url)));
+const opportunitySourceSchema = z.object({
+  label: z.string(),
+  href: opportunityRecordHref,
+  on: z.string(),
+});
+const opportunityEvidenceSchema = opportunitySourceSchema.extend({
+  id: z.string(),
+  text: z.string(),
+  kind: z.enum(["conversation", "estimate", "registry", "practice_change", "nearby", "response", "lease"]),
+});
+const opportunityPracticeSchema: z.ZodType<OpportunityPractice> = z.object({
+  id,
+  name: z.string(),
+  href: opportunityRecordHref,
+  city: z.string().nullable(),
+  county: z.string().nullable(),
+  specialty: z.string().nullable(),
+  timing: z.object({
+    band: opportunityTimingBand,
+    window: z.object({ from: date, through: date, label: z.string() }).nullable(),
+    evidence: z.array(opportunityEvidenceSchema),
+  }),
+  contact: z.enum(["reachable", "research", "do_not_contact"]),
+  changes: z.array(opportunityEvidenceSchema),
+  review: z
+    .object({
+      id: id.nullable(),
+      reviewer: z.string().nullable(),
+      own: z.boolean(),
+      version: z.number(),
+    })
+    .nullable(),
+  suggestion: z.object({ deliverable: opportunityDeliverableName, reason: z.string() }).nullable(),
+  research: z.array(z.string()),
+});
+const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
+  contract: z.literal("opportunity-week.v1"),
+  week_of: date,
+  practices: z.array(opportunityPracticeSchema),
+  follow_ups: z.array(
+    z.object({
+      step_id: id,
+      party_id: id,
+      name: z.string(),
+      due_on: date,
+      early: opportunitySourceSchema.nullable(),
+      research_only: z.boolean(),
+    }),
+  ),
+  replies: z.array(z.object({ id, name: z.string(), on: date, href: opportunityRecordHref })),
+  prepared: z.array(z.object({ id, name: z.string(), href: opportunityRecordHref })),
+  unavailable: z.array(z.enum(["practices", "follow_ups", "replies", "prepared"])),
+});
+const opportunityProfileSchema = z.object({
+  practice: opportunityPracticeSchema,
+  outreach_restriction: z.string().nullable().default(null),
+  warm_paths: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      state: z.enum(["unconfirmed", "offered", "confirmed"]),
+      href: opportunityRecordHref,
+    }),
+  ),
+  referral_gaps: z.array(z.string()),
+  review_sources: z
+    .array(
+      z.discriminatedUnion("kind", [
+        z.object({
+          id,
+          kind: z.literal("qualification"),
+          on: date,
+          label: z.string(),
+          activity_revision: z.string(),
+          detail: z.string().nullable().default(null),
+          href: opportunityRecordHref.optional(),
+        }),
+        z.object({
+          id,
+          kind: z.literal("trial"),
+          on: date,
+          label: z.string(),
+          timing_sources: z.array(
+            opportunityEvidenceSchema
+              .pick({ id: true, label: true, on: true, href: true })
+              .extend({ band: z.enum(["confirmed", "possible"]) }),
+          ),
+        }),
+      ]),
+    )
+    .default([]),
+  brief: z.object({
+    name: z.string(),
+    why_now: z.string(),
+    support: z.array(opportunitySourceSchema.extend({ text: z.string() })),
+    unknowns: z.array(z.string()),
+    next_step: z.string(),
+  }),
+});
+const opportunityOutcomesSchema: z.ZodType<OpportunityOutcomes> = z.object({
+  from: date,
+  through: date,
+  counts: z.object({
+    response: z.number(),
+    qualified: z.number(),
+    signed: z.number(),
+    won: z.number(),
+    lost: z.number(),
+    collected: z.number(),
+  }),
+  received_cents: z.number(),
+  items: z.array(
+    z.object({
+      id,
+      kind: z.enum(["response", "qualified", "signed", "won", "lost", "collected"]),
+      on: date,
+      name: z.string(),
+      href: opportunityRecordHref,
+      cents: z.number(),
+      origins: z.array(
+        opportunitySourceSchema.extend({
+          id: z.string(),
+          channel: z.string().nullable(),
+          introducer: z.string().nullable(),
+          offer: z.union([z.literal("Consultation"), opportunityDeliverableName]).nullable(),
+          timing: opportunityTimingBand.nullable(),
+        }),
+      ),
+    }),
+  ),
+  trial: z.object({
+    deliverable: z.object({ delivered: z.number(), replies: z.number() }),
+    consultation: z.object({ delivered: z.number(), replies: z.number() }),
+    unknown_replies: z.number(),
+  }),
+});
+
 const opportunityMessage = z.object({ subject: z.string(), body: z.string() });
 const comparisonSchema = z.object({
   revision: z.number().nullable(),
@@ -825,8 +967,7 @@ export function createOpportunityClient(request: SessionRequest = sessionRequest
       id: string,
       input: { deliverable: DeliverableName; seen_revision: number | null; subject: string; body: string },
     ) => post(`${profilePath(id)}/comparison`, input),
-    reviewActivity: (id: string, input: z.infer<typeof reviewActivityInput>) =>
-      post(`${profilePath(id)}/reviews`, input),
+    reviewActivity: (id: string, input: ReviewActivityInput) => post(`${profilePath(id)}/reviews`, input),
     outcomes: (from: string, through: string, signal: AbortSignal) =>
       read(periodPath("/opportunities/outcomes", from, through), opportunityOutcomesSchema, signal),
     lesson: (id: string, from: string, through: string, signal: AbortSignal) =>

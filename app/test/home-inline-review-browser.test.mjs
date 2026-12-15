@@ -377,7 +377,7 @@ nodeTest.describe('Thread filing', () => {
     state.filingWrites = [];
     await open('/?mode=live');
     await page.getByText('2 emails to file', { exact: true }).click();
-    assert.equal(await page.locator('.home-move-row').count(), 1);
+    assert.equal(await page.locator('.home-move-row').count(), 2);
     assert.match(await page.title(), mixed ? /^\(3\)/ : /^\(2\)/);
     const older = page.getByRole('region', { name: 'Older plan', exact: true });
     await page.getByRole('region', { name: 'Newer plan', exact: true }).waitFor();
@@ -408,7 +408,7 @@ nodeTest.describe('Thread filing', () => {
     await open('/?mode=live');
     const rows = page.locator('.home-move-row');
     await rows.nth(2).waitFor();
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), 4);
     for (const { subject } of members) {
       await rows.filter({ hasText: subject }).click();
       await page.getByRole('region', {name:subject,exact:true}).waitFor();

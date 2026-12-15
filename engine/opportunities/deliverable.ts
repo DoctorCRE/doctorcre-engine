@@ -1,9 +1,8 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import {
-	type DeliverableName,
-	deliverableName,
-	type OpportunitySource,
+import type {
+	DeliverableName,
+	OpportunitySource,
 } from "../../shared/opportunities.ts";
 import { Refusal } from "../answer.ts";
 import { fileLeadVersion } from "../attachments.ts";
@@ -15,6 +14,7 @@ import {
 	recentPartnerContact,
 } from "../prospect-eligibility.ts";
 import { SaveRefusal } from "../save.ts";
+import { deliverableName } from "./schemas.ts";
 import { centralDay, practiceRadar } from "./timing.ts";
 import { reachablePracticeEmail } from "./week.ts";
 

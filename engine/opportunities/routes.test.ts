@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
-import { opportunityWeekSchema } from "../../shared/opportunities.ts";
 import { leadProfile } from "../lead-management/profile.ts";
 import { mondayReviewMarks } from "../monday-review/marks.ts";
 import { readReview } from "../monday-review/read.ts";
@@ -11,6 +10,7 @@ import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { weeklyFixture as f, opportunityDatabase } from "./fixture.ts";
 import { opportunityRoutes } from "./routes.ts";
+import { opportunityWeekSchema } from "./schemas.ts";
 
 async function opportunityApi(t: import("node:test").TestContext) {
 	t.mock.timers.enable({ apis: ["Date"], now: new Date(f.at) });

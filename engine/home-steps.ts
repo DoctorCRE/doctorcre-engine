@@ -12,6 +12,7 @@ import {
 } from "./old-record-names.ts";
 import {
 	confirmedLeadStep,
+	earlyConfirmedLeadChange,
 	earlyLeadChange,
 	earlyOpportunity,
 } from "./opportunities/timing.ts";
@@ -426,7 +427,7 @@ export function opportunityStepFields(
 	return sql`${stepTargetFields(db, homeDayAt(now))},
 		case when ${confirmedLeadStep} then jsonb_build_object(
 			'research_only', ${practiceContactHeld(sql.ref("s.party_id"))},
-			'early', case when s.due_on > ${homeDayAt(now)} then ${earlyLeadChange(now)} end
+			'early', case when s.due_on > ${homeDayAt(now)} then ${earlyConfirmedLeadChange(now)} end
 		) end as lead_reminder`;
 }
 

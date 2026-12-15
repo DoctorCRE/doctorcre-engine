@@ -112,7 +112,7 @@ for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a gro
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
   await moveButton(reminders, meeting).waitFor();
-  assert.equal(await reminders.locator('[data-inbox-row]').count(), 11, 'a grouped reminder is one row');
+  assert.equal(await reminders.locator('[data-inbox-row]').count(), 12, 'a grouped reminder is one row');
   // The opened move names the people its covered steps belong to.
   const covers = async (title, text) => {
     await moveButton(reminders, title).click();
@@ -996,7 +996,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   await leaveMove(page);
   assert.equal(await removedTask.count(), 0);
   assert.deepEqual((await reminders.locator('[data-inbox-row] .v2-row-title').allTextContents()).sort(),
-    [...tasks.slice(1), added].map(item => item.title).sort());
+    [...tasks.slice(1).map(item => item.title), added.title, 'Weekly opportunities'].sort());
   const readCount = state.dashboardReads;
   for (const property of ['hidden', 'offline']) {
     await page.evaluate(property => {

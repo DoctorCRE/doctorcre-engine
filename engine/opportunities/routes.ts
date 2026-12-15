@@ -1,7 +1,6 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import { z } from "zod";
-import { reviewActivityInput } from "../../shared/opportunities.ts";
 import { Refusal, refuse } from "../answer.ts";
 import {
 	opportunityLessonDraft,
@@ -31,6 +30,7 @@ import {
 	readOpportunityReviewSources,
 	recordOpportunityReview,
 } from "./reviewed-activity.ts";
+import { reviewActivityInput } from "./schemas.ts";
 import { centralWeek } from "./timing.ts";
 import {
 	readOpportunityCoverage,

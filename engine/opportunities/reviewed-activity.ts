@@ -1,13 +1,12 @@
 import { sql, type Transaction } from "kysely";
-import type { z } from "zod";
-import type { reviewActivityInput } from "../../shared/opportunities.ts";
+import type { ReviewActivityInput } from "../../shared/opportunities.ts";
 import { Refusal } from "../answer.ts";
 import { practiceContactHeld } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 import { timingSourcesAtTouch } from "./week.ts";
 
-type Review = z.infer<typeof reviewActivityInput>;
+type Review = ReviewActivityInput;
 
 export const sharedConversation = sql<boolean>`
 	a.kind = 'meeting' or (a.kind = 'call' and a.reached)

@@ -6,7 +6,7 @@ import {
 	type QuietFollowUps,
 } from "../../shared/leads.ts";
 import { homeContact } from "../home-contact.ts";
-import { datedPartnerSteps, visibleLeadReminder } from "../home-steps.ts";
+import { homeDay, visibleLeadReminder } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
@@ -83,9 +83,19 @@ export const dueQuietSubjects = (
 					and i.received_at between now() - interval '15 days' and now())
 				${
 					homeOwner
-						? sql`and not exists (select 1 ${datedPartnerSteps()}
-						and s.party_id = r.party_id and s.owner_party_id = r.owner_user_id
-						and ${visibleLeadReminder()})`
+						? sql`and (p.id, r.owner_user_id) not in (
+						select s.party_id, s.owner_party_id
+						from next_step s
+						join app_user u on u.id = s.owner_party_id and u.is_account_partner
+						left join home_mark m on m.user_id = s.owner_party_id and m.item_id = s.id
+							and m.item_kind = 'next_step'
+						where s.status = 'open' and isfinite(s.due_on)
+							and s.party_id is not null and s.owner_party_id is not null
+							and (s.hold_until is null or s.hold_until <= ${homeDay})
+							and m.disposition is distinct from 'dropped'
+							and (m.snoozed_until is null or m.snoozed_until <= now())
+							and ${visibleLeadReminder()}
+					)`
 						: sql`and steps.has_regular_step is not true`
 				})
 			${
