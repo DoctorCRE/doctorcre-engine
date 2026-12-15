@@ -21,6 +21,29 @@ const run = async (): Promise<pg.QueryResultRow[]> => {
 };
 const reasons = (report: pg.QueryResultRow[], n: number) =>
 	report.filter((r) => r.old_id === id(n)).map((r) => r.reason);
+const insertDoneActions = (
+	fixtures: [
+		stepId: string,
+		deal: number,
+		description: string,
+		author?: number,
+	][],
+) =>
+	db.query(
+		`insert into public.next_action (id, subject_type, subject_id, owner_id, description, status, created_at, updated_at, created_by)
+		select id, 'deal', deal_id, '${id(1)}', description, 'done', '2025-02-01', '2025-02-02', created_by
+		from jsonb_to_recordset($1) as fixture(id uuid, deal_id uuid, description text, created_by uuid)`,
+		[
+			JSON.stringify(
+				fixtures.map(([stepId, deal, description, author = 1]) => ({
+					id: stepId,
+					deal_id: id(deal),
+					description,
+					created_by: id(author),
+				})),
+			),
+		],
+	);
 let report: pg.QueryResultRow[];
 const copyOnce = async () => {
 	await db.query("begin");
@@ -153,12 +176,25 @@ before(async () => {
 after(cleanup);
 
 test("actions keep their own due dates and done time, never the deal date", async () => {
-	// biome-ignore format: one row per source action
-	assert.deepEqual((await rows(`select id, status, due_on::text, done_at::text, owner_party_id, created_at::text from next_step where id in ('${id(100)}','${id(101)}','${id(106)}') order by id`)).map(Object.values), [
- [id(100), "open", "2026-02-01", null, id(1), "2025-01-01 00:00:00+00"],
- [id(101), "done", null, "2025-01-15 00:00:00+00", id(1), "2025-01-01 00:00:00+00"],
- [id(106), "cancelled", null, null, id(1), "2024-12-31 00:00:00+00"],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id, status, due_on::text, done_at::text, owner_party_id, created_at::text from next_step where id in ('${id(100)}','${id(101)}','${id(106)}') order by id`,
+			)
+		).map(Object.values),
+		[
+			[id(100), "open", "2026-02-01", null, id(1), "2025-01-01 00:00:00+00"],
+			[
+				id(101),
+				"done",
+				null,
+				"2025-01-15 00:00:00+00",
+				id(1),
+				"2025-01-01 00:00:00+00",
+			],
+			[id(106), "cancelled", null, null, id(1), "2024-12-31 00:00:00+00"],
+		],
+	);
 	assert.deepEqual(
 		await rows(
 			`select resolution_reason, resolved_at, resolution_event_id from next_step where id = '${id(106)}'`,
@@ -179,12 +215,18 @@ test("actions keep their own due dates and done time, never the deal date", asyn
 	);
 });
 test("the board fallback keeps only the newest unsuperseded note and its date", async () => {
-	// biome-ignore format: one row per fallback note
-	assert.deepEqual((await rows(`select id,what,due_on::text,done_at,changed_by_job,changed_for_user_id from next_step where id between '${id(200)}' and '${id(207)}' order by id`)).map(Object.values), [
- [id(201), "Example current note", "2026-03-01", null, "agent", id(1)],
- [id(204), "Example undated note", null, null, null, null],
- [id(207), "Example alongside checklist", "2026-03-01", null, null, null],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id,what,due_on::text,done_at,changed_by_job,changed_for_user_id from next_step where id between '${id(200)}' and '${id(207)}' order by id`,
+			)
+		).map(Object.values),
+		[
+			[id(201), "Example current note", "2026-03-01", null, "agent", id(1)],
+			[id(204), "Example undated note", null, null, null, null],
+			[id(207), "Example alongside checklist", "2026-03-01", null, null, null],
+		],
+	);
 	const fallback = await rows(
 		"select id from next_step where what='Imported deal follow-up'",
 	);
@@ -194,10 +236,17 @@ test("the board fallback keeps only the newest unsuperseded note and its date", 
 	assert.deepEqual(reasons(report, 203), ["note_hidden_by_action"]);
 });
 test("fallbacks agree with today's board for completed plans and checklist items", async () => {
-	// biome-ignore format: one row per board case
-	assert.deepEqual((await rows(`select id,next_step,next_date::text from public.v_deal_room_board where id in ('${id(13)}','${id(16)}') order by id`)).map(Object.values), [
- [id(13),null,null], [id(16),'Example alongside checklist','2026-03-01'],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id,next_step,next_date::text from public.v_deal_room_board where id in ('${id(13)}','${id(16)}') order by id`,
+			)
+		).map(Object.values),
+		[
+			[id(13), null, null],
+			[id(16), "Example alongside checklist", "2026-03-01"],
+		],
+	);
 	assert.deepEqual(
 		await rows(
 			`select id from next_step where deal_id='${id(13)}' and status = 'open'`,
@@ -249,11 +298,23 @@ test("post-call checklist titles, ordered bullets and sources match the old deal
 });
 
 test("post-call actions keep explicit completion times and copy cancellations without a reason", async () => {
-	// biome-ignore format: one row per post-call action
-	assert.deepEqual((await rows(`select id,due_on::text,done_at::text,created_at::text,changed_at::text from next_step where id in ('${id(501)}','${id(502)}') order by id`)).map(Object.values), [
- [id(501),null,null,'2025-01-01 00:00:00+00','2025-02-01 00:00:00+00'],
- [id(502),'2025-02-01','2025-02-02 00:00:00+00','2025-01-01 00:00:00+00','2025-02-03 00:00:00+00'],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id,due_on::text,done_at::text,created_at::text,changed_at::text from next_step where id in ('${id(501)}','${id(502)}') order by id`,
+			)
+		).map(Object.values),
+		[
+			[id(501), null, null, "2025-01-01 00:00:00+00", "2025-02-01 00:00:00+00"],
+			[
+				id(502),
+				"2025-02-01",
+				"2025-02-02 00:00:00+00",
+				"2025-01-01 00:00:00+00",
+				"2025-02-03 00:00:00+00",
+			],
+		],
+	);
 	assert.deepEqual(reasons(report, 503), []);
 	assert.deepEqual(reasons(report, 504), [
 		"deal_not_copied",
@@ -303,24 +364,51 @@ test("unmappable values are listed and refused rows never appear", async () => {
 	);
 });
 test("ended actions keep proven closing details and move cancellations leave the old event empty", async () => {
-	// biome-ignore format: one row per ended action
-	assert.deepEqual((await rows(`select id,status,done_at::text,resolved_at::text,resolution_reason,resolution_event_id from next_step where status <> 'open' and id between '${id(100)}' and '${id(599)}' order by id`)).map(Object.values), [
- [id(101),'done','2025-01-15 00:00:00+00',null,null,null],
- [id(102),'cancelled',null,'2025-01-20 00:00:00+00','Example no longer needed',id(601)],
- [id(103),'expired',null,'2025-01-25 00:00:00+00',null,id(602)],
- [id(106),'cancelled',null,null,'replaced at the move',null],
- [id(107),'expired',null,'2025-01-25 00:00:00+00',null,id(602)],
- [id(108),'done','2025-01-18 00:00:00+00',null,null,null],
- [id(110),'done',null,null,null,null],
- [id(121),'done',null,null,null,null],
- [id(122),'cancelled',null,null,'not recorded before this system',null],
- [id(123),'expired',null,null,null,null],
- [id(124),'cancelled',null,null,'replaced at the move',null],
- [id(204),'cancelled',null,null,'replaced at the move',null],
- [id(207),'cancelled',null,null,'replaced at the move',null],
- [id(502),'done','2025-02-02 00:00:00+00',null,null,null],
- [id(503),'cancelled',null,null,'not recorded before this system',null],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id,status,done_at::text,resolved_at::text,resolution_reason,resolution_event_id from next_step where status <> 'open' and id between '${id(100)}' and '${id(599)}' order by id`,
+			)
+		).map(Object.values),
+		[
+			[id(101), "done", "2025-01-15 00:00:00+00", null, null, null],
+			[
+				id(102),
+				"cancelled",
+				null,
+				"2025-01-20 00:00:00+00",
+				"Example no longer needed",
+				id(601),
+			],
+			[id(103), "expired", null, "2025-01-25 00:00:00+00", null, id(602)],
+			[id(106), "cancelled", null, null, "replaced at the move", null],
+			[id(107), "expired", null, "2025-01-25 00:00:00+00", null, id(602)],
+			[id(108), "done", "2025-01-18 00:00:00+00", null, null, null],
+			[id(110), "done", null, null, null, null],
+			[id(121), "done", null, null, null, null],
+			[
+				id(122),
+				"cancelled",
+				null,
+				null,
+				"not recorded before this system",
+				null,
+			],
+			[id(123), "expired", null, null, null, null],
+			[id(124), "cancelled", null, null, "replaced at the move", null],
+			[id(204), "cancelled", null, null, "replaced at the move", null],
+			[id(207), "cancelled", null, null, "replaced at the move", null],
+			[id(502), "done", "2025-02-02 00:00:00+00", null, null, null],
+			[
+				id(503),
+				"cancelled",
+				null,
+				null,
+				"not recorded before this system",
+				null,
+			],
+		],
+	);
 	assert.deepEqual(reasons(report, 102), []);
 	for (const n of [103, 107]) assert.deepEqual(reasons(report, n), []);
 	assert.deepEqual(
@@ -340,8 +428,14 @@ test("ended actions keep proven closing details and move cancellations leave the
 			},
 		],
 	);
-	// biome-ignore format: ended and open actions on Home
-	assert.deepEqual((await rows(`select id from home_next_step where id in (${[100, 101, 102, 103, 106, 107, 121, 123, 124, 204, 207, 502].map((n) => `'${id(n)}'`).join(",")})`)).map((r) => r.id), [id(100)]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id from home_next_step where id in (${[100, 101, 102, 103, 106, 107, 121, 123, 124, 204, 207, 502].map((n) => `'${id(n)}'`).join(",")})`,
+			)
+		).map((r) => r.id),
+		[id(100)],
+	);
 });
 test("unattached dates and unknown agent sponsors are reported with their values", () => {
 	const listed = report.filter(
@@ -350,18 +444,24 @@ test("unattached dates and unknown agent sponsors are reported with their values
 			r.old_id === id(202) ||
 			(r.old_id === id(106) && r.reason === "agent_user_unknown"),
 	);
-	// biome-ignore format: one row per correction
 	assert.deepEqual(listed.map(Object.values), [
- [id(15),'next_date','2026-03-01','date_without_fallback'],
- [id(106),'changed_for_user_id',null,'agent_user_unknown'],
- [id(202),'text','Example superseded','superseded_note'],
- ]);
+		[id(15), "next_date", "2026-03-01", "date_without_fallback"],
+		[id(106), "changed_for_user_id", null, "agent_user_unknown"],
+		[id(202), "text", "Example superseded", "superseded_note"],
+	]);
 });
 test("post-call acceptance and outreach-completion events name their own author and sponsor", async () => {
-	// biome-ignore format: one row per event form
-	assert.deepEqual((await rows(`select id,changed_by_user_id,changed_by_job,changed_for_user_id from next_step where id in ('${id(501)}','${id(502)}') order by id`)).map(Object.values), [
- [id(501),null,'agent',id(1)], [id(502),null,'agent',id(1)],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id,changed_by_user_id,changed_by_job,changed_for_user_id from next_step where id in ('${id(501)}','${id(502)}') order by id`,
+			)
+		).map(Object.values),
+		[
+			[id(501), null, "agent", id(1)],
+			[id(502), null, "agent", id(1)],
+		],
+	);
 });
 test("a recorded next-step activity names its sponsoring user", async () => {
 	assert.deepEqual(
@@ -478,18 +578,22 @@ for (const scenario of [
 
 test("the activity copy keeps every next-step note as a recorded note beside the step it backs, and copies no task", async () => {
 	const recorded = (text: string) => `Recorded next step\n\n${text}`;
-	// biome-ignore format: one row per deal note
-	assert.deepEqual((await rows(`select a.id, a.summary, s.id is not null as backs_step
- from activity a left join next_step s using (id) where a.kind = 'note' order by a.id`)).map(Object.values), [
- [id(200), recorded("Example old note"), false],
- [id(201), recorded("Example current note"), true],
- [id(202), recorded("Example superseded"), false],
- [id(203), recorded("Example hidden note"), false],
- [id(204), recorded("Example undated note"), true],
- [id(205), "Example ordinary note", false],
- [id(206), recorded("Example finished plan note"), false],
- [id(207), recorded("Example alongside checklist"), true],
- ]);
+	assert.deepEqual(
+		(
+			await rows(`select a.id, a.summary, s.id is not null as backs_step
+ from activity a left join next_step s using (id) where a.kind = 'note' order by a.id`)
+		).map(Object.values),
+		[
+			[id(200), recorded("Example old note"), false],
+			[id(201), recorded("Example current note"), true],
+			[id(202), recorded("Example superseded"), false],
+			[id(203), recorded("Example hidden note"), false],
+			[id(204), recorded("Example undated note"), true],
+			[id(205), "Example ordinary note", false],
+			[id(206), recorded("Example finished plan note"), false],
+			[id(207), recorded("Example alongside checklist"), true],
+		],
+	);
 });
 
 test("deal and vendor holds copy as the step's hold date", async () => {
@@ -507,14 +611,20 @@ test("deal and vendor holds copy as the step's hold date", async () => {
 });
 
 test("vendor actions become next steps about the vendor's record, never about a deal", async () => {
-	// biome-ignore format: one row per vendor action
-	assert.deepEqual((await rows(`select id, deal_id, party_id, due_on::text, done_at::text, owner_party_id, changed_by_user_id from next_step where id between '${id(120)}' and '${id(125)}' order by id`)).map(Object.values), [
- [id(120), null, id(61), "2026-05-01", null, id(1), id(1)],
- [id(121), null, id(61), null, null, id(1), id(1)],
- [id(122), null, id(61), null, null, id(1), id(1)],
- [id(123), null, id(61), null, null, id(1), id(1)],
- [id(124), null, id(61), null, null, id(1), id(1)],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id, deal_id, party_id, due_on::text, done_at::text, owner_party_id, changed_by_user_id from next_step where id between '${id(120)}' and '${id(125)}' order by id`,
+			)
+		).map(Object.values),
+		[
+			[id(120), null, id(61), "2026-05-01", null, id(1), id(1)],
+			[id(121), null, id(61), null, null, id(1), id(1)],
+			[id(122), null, id(61), null, null, id(1), id(1)],
+			[id(123), null, id(61), null, null, id(1), id(1)],
+			[id(124), null, id(61), null, null, id(1), id(1)],
+		],
+	);
 	for (const n of [120, 121]) assert.deepEqual(reasons(report, n), []);
 	assert.deepEqual(reasons(report, 122), []);
 	assert.deepEqual(reasons(report, 123), ["expiry_unproven"]);
@@ -732,31 +842,24 @@ test("copies a recorded step's words and due date and only removes a proven step
 		"{'text': 'Keep this as written', 'due': '2026-02-29', 'waiting_on': None}";
 	const conflicting =
 		"{'text': 'Keep this as written', 'due': '2026-02-28', 'waiting_on': None}";
-	const steps = [
-		[`${code}-0000-4000-8000-000000000001`, 15, "Example earlier action"],
-		[
-			id(801),
-			15,
-			`Nothing outstanding on the agent side. Keep (${code}, waiting for a reply).`,
-		],
-		[id(802), 15, retained],
-		[
-			id(803),
-			15,
-			`{'text': "Check the landlord's response", 'due': '2026-07-31', 'waiting_on': 'Broker to reply'}`,
-		],
-		[id(804), 15, unknown],
-		[id(805), 15, conflicting],
-	] as const;
 	await db.query("begin");
 	try {
-		for (const [stepId, deal, text] of steps) {
-			await db.query(
-				`insert into public.next_action (id, subject_type, subject_id, owner_id, description, status, created_at, updated_at, created_by)
-     values ($1, 'deal', $2, $3, $4, 'done', '2025-02-01', '2025-02-02', $3)`,
-				[stepId, id(deal), id(1), text],
-			);
-		}
+		await insertDoneActions([
+			[`${code}-0000-4000-8000-000000000001`, 15, "Example earlier action"],
+			[
+				id(801),
+				15,
+				`Nothing outstanding on the agent side. Keep (${code}, waiting for a reply).`,
+			],
+			[id(802), 15, retained],
+			[
+				id(803),
+				15,
+				`{'text': "Check the landlord's response", 'due': '2026-07-31', 'waiting_on': 'Broker to reply'}`,
+			],
+			[id(804), 15, unknown],
+			[id(805), 15, conflicting],
+		]);
 		await db.query(
 			"update public.next_action set due_on = '2026-03-01' where id = $1",
 			[id(805)],
@@ -801,17 +904,11 @@ test("leaves an automation-only step and its event behind while keeping partner 
 	const history = await readSchema("copy-change-history.sql");
 	await db.query("begin");
 	try {
-		for (const [n, author, text] of [
-			[811, 2, housekeeping],
-			[812, 1, housekeeping],
-			[813, 2, business],
-		] as const) {
-			await db.query(
-				`insert into public.next_action (id, subject_type, subject_id, owner_id, description, status, created_at, updated_at, created_by)
- values ($1, 'deal', $2, $3, $4, 'done', '2025-02-01', '2025-02-02', $5)`,
-				[id(n), id(author === 1 ? 16 : 15), id(1), text, id(author)],
-			);
-		}
+		await insertDoneActions([
+			[id(811), 15, housekeeping, 2],
+			[id(812), 16, housekeeping],
+			[id(813), 15, business, 2],
+		]);
 		await db.query(
 			`insert into public.event (id, subject_type, subject_id, new_value, actor_id, verb, cause, occurred_at, recorded_at)
  values ($1, 'deal', $2, $3, $4, 'set-next-action', 'automation_job', '2025-02-01', '2025-02-01')`,
