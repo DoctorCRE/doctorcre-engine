@@ -76,7 +76,7 @@ export async function exercise(page: Page, asset: string) {
         if (fn) add(type, fn, options);
       };
       const client = {
-        getBoard: async () => board,
+        getFilingDeals: async () => board,
         previewEmailFiling: async (args: { deal: string }) => {
           counts.preview++;
           return exact(args);
@@ -149,7 +149,7 @@ export async function exercise(page: Page, asset: string) {
     }
     for (const error of [{ status: 401 }, { status: 403 }, { code: "session_changed" }]) {
       const m = mount({
-        getBoard: async () => {
+        getFilingDeals: async () => {
           throw error;
         },
       });
@@ -166,7 +166,7 @@ export async function exercise(page: Page, asset: string) {
           throw Error("Read not started");
         };
         const m = mount({
-          getBoard: () =>
+          getFilingDeals: () =>
             new Promise((_resolve, reject) => {
               rejectBoard = reject;
             }),
@@ -195,7 +195,7 @@ export async function exercise(page: Page, asset: string) {
     }
     {
       const m = mount({
-        getBoard: async () => {
+        getFilingDeals: async () => {
           throw Error("network");
         },
       });
@@ -230,7 +230,7 @@ export async function exercise(page: Page, asset: string) {
         throw Error("Read not started");
       };
       const m = mount({
-        getBoard: () =>
+        getFilingDeals: () =>
           new Promise((done) => {
             resolve = done;
           }),

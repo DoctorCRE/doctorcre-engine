@@ -115,12 +115,14 @@ export const boardPendingSuggestionDays = sql<{ deal_id: string }>`(
 )`;
 
 export const attentionFrom = ({
+	active = activeOpenDeal,
 	lastActivity = sql`(select max(a.happened_at) from activity_about ab
 		join activity a on a.id = ab.activity_id where ab.deal_id = d.id)`,
 	lastPhase = sql`(state.phase_events[1]).happened_at`,
 	unansweredDue = sql`(select min(waiting.due) from (${unansweredDealMail}) waiting)`,
 	oldestPendingDay,
 }: {
+	active?: Expression<boolean>;
 	lastActivity?: Expression<unknown>;
 	lastPhase?: Expression<unknown>;
 	unansweredDue?: Expression<unknown>;
@@ -140,7 +142,7 @@ export const attentionFrom = ({
 				and ${central(sql`pr.created_at`)} + 2 <= days.today
 			having min(${central(sql`pr.created_at`)}) is not null`;
 	return sql<{ reason: string; since: string } | null>`
-	case when ${activeOpenDeal} then (
+	case when ${active} then (
 		select jsonb_build_object('reason', hit.reason, 'since', hit.since)
 		from (select ${today} as today) days
 		cross join lateral (

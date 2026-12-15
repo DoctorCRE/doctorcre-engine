@@ -13,10 +13,10 @@ type RecordOption = { id: string; name: string };
 type Targets = { rows: RecordOption[]; pages: number };
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
-async function readDealBoard(signal: AbortSignal): Promise<unknown> {
+async function readFilingDeals(signal: AbortSignal): Promise<unknown> {
   const { createClient } = await sibling("./client.js");
   const client = await createClient("live", { docContext: false });
-  return client.getBoard({ workspace: "all", signal });
+  return client.getFilingDeals(signal);
 }
 
 async function readVendors(query: string, page: number, signal: AbortSignal): Promise<Targets> {
@@ -86,7 +86,7 @@ function DealFilingPicker({
   return (
     <div>
       <DealPicker
-        readBoard={readDealBoard}
+        readDeals={readFilingDeals}
         onSelect={(deal) => {
           setSelection(deal);
           setReason(deal ? (reasonDraft(deal.id)?.read() ?? "") : "");
