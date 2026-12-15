@@ -6,6 +6,7 @@ import type {
 } from "../shared/practice-diagnostics.ts";
 import type { UpdateChanges } from "../shared/updates.ts";
 import { answerNextRead, checkFields, isoMillis, Refusal } from "./answer.ts";
+import { currentMailFiles } from "./deals/mail-comparison.ts";
 import { sourceInMailbox } from "./home-email-thread.ts";
 import { visibleProposalDetail } from "./home-inbox-review.ts";
 import { dealStepUrl } from "./home-steps.ts";
@@ -418,8 +419,9 @@ export async function readReviewDiagnostics(
 			select item_id || ':' || version, changed_at, title, '/knowledge?item=' || item_id || '&version=' || version
 			from knowledge_revision where status = 'proposed'
 			union all
-			select m.id::text, m.created_at, d.name, '/deals?deal=' || d.id
-			from deal_mail_change m join deal d on d.id = m.deal_id where m.decision = 'pending'
+			select c.id::text, c.created_at, d.name, '/deals?deal=' || d.id
+			from deal_mail_change c join deal d on d.id = c.deal_id
+			where c.decision = 'pending' and ${currentMailFiles}
 		)
 		select (select count(*)::int from review_items) as pending_reviews,
 			(select jsonb_build_object('created_at', ${isoMillis(sql.ref("created_at"))},

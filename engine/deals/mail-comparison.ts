@@ -136,6 +136,11 @@ export function comparison(
 
 export const inboundRollout = "2026-12-15T13:36:46Z";
 
+export const currentMailFiles = sql<boolean>`not exists (
+	select from jsonb_array_elements(c.report->'attachment_terms') term
+	join document successor on successor.supersedes_id = (term->>'document_id')::uuid
+)`;
+
 // Shared by queue selection, capture under the email lock and owner reconciliation.
 // A human link settles the ranking. Only a live correction can contest it.
 export const inboundMail = sql`

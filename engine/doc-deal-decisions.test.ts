@@ -1061,6 +1061,15 @@ for (const [latest, use, dismissPrevious] of [
 		);
 		const pending = conflict.effects.find((e) => e.kind === "mail_change");
 		assert.ok(pending);
+		const diagnostics = await f.request(
+			partner,
+			"job-runs/practice-diagnostics",
+			{},
+		);
+		assert.partialDeepStrictEqual(await diagnostics.json(), {
+			counts: { pending_reviews: 1 },
+			oldest_pending: { href: `/deals?deal=${deal}` },
+		});
 		const input = {
 			deal_id: deal,
 			previous_hash: card.digest,
@@ -1089,14 +1098,6 @@ for (const [latest, use, dismissPrevious] of [
 		assert.deepEqual(resolved.questions, []);
 		assert.deepEqual(await (await f.request(partner, mail, {})).json(), {
 			changes: [],
-		});
-		const diagnostics = await f.request(
-			partner,
-			"job-runs/practice-diagnostics",
-			{},
-		);
-		assert.partialDeepStrictEqual(await diagnostics.json(), {
-			counts: { pending_reviews: 0 },
 		});
 		assert.deepEqual(
 			resolved.comparisons.map((c) => c.proposed),

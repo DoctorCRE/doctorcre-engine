@@ -27,6 +27,7 @@ import { SaveRefusal, sortedHash } from "../save.ts";
 import type { LeaseCandidate } from "./lease-candidate.ts";
 import {
 	comparison,
+	currentMailFiles,
 	inboundMail,
 	offerRounds,
 	reviewedMail,
@@ -766,6 +767,7 @@ export async function inboundOffers(tx: Db, deal: string, activity: string) {
 		.where("c.activity_id", "=", activity)
 		.where("c.kind", "=", "offer")
 		.where("c.decision", "!=", "dismiss")
+		.where((eb) => eb.or([eb("c.decision", "!=", "pending"), currentMailFiles]))
 		.orderBy("c.created_at")
 		.orderBy("c.id")
 		.execute();
@@ -826,6 +828,7 @@ function reviewOf(
 export async function reviewMailChanges(tx: Db, deal: string) {
 	const entries = await records(tx, deal)
 		.where("c.decision", "=", "pending")
+		.where(currentMailFiles)
 		.orderBy("c.created_at")
 		.orderBy("c.id")
 		.execute();
