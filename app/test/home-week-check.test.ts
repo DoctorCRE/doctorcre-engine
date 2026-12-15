@@ -85,6 +85,28 @@ test("a clock time names its zone only when it is not Central", () => {
   assert.equal(meetingTime("2026-07-15T14:00:00Z", "America/Los_Angeles"), "7:00 AM PDT");
 });
 
+test("repeated Central clock labels reuse their formatter", () => {
+  const original = Intl.DateTimeFormat;
+  let constructions = 0;
+  Intl.DateTimeFormat = new Proxy(original, {
+    construct(target, args) {
+      constructions += 1;
+      return Reflect.construct(target, args);
+    },
+  });
+  try {
+    assert.deepEqual(
+      ["2026-03-08T07:30:00Z", "2026-03-08T08:05:00Z", "2026-11-01T07:30:00Z"].map((instant) =>
+        meetingTime(instant, "America/Chicago"),
+      ),
+      ["1:30 AM", "3:05 AM", "1:30 AM"],
+    );
+    assert.equal(constructions, 0);
+  } finally {
+    Intl.DateTimeFormat = original;
+  }
+});
+
 test("Home week retains partial meeting rows but never presents unavailable rows as current work", () => {
   const partial = homeWeek({ agenda, calendar: { ...calendar, state: "partial" }, today: "2026-11-01" });
   assert.equal(required(partial[0]).timed.length, 2);
