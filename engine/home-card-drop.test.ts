@@ -13,6 +13,7 @@ const [partner, other, deal, contact] = Array.from({ length: 4 }, () =>
 );
 const caller = { user: "partner_a" };
 const endpoint = "home/cards/drop";
+type DashboardCard = HomeDashboardCard & { base_version?: string };
 
 before(async () => {
 	await setup();
@@ -131,13 +132,27 @@ async function dashboardCards() {
 		{ HOME_INBOX_READ_SCHEMA: "next" },
 	);
 	assert.equal(response.status, 200);
-	const dashboard = (await response.json()) as HomeDashboard<HomeDashboardCard>;
+	const dashboard = (await response.json()) as HomeDashboard<DashboardCard>;
 	assert.equal(dashboard.schema_version, "home-inbox.v6");
 	return [
 		...dashboard.reminders.items,
 		...dashboard.inbox.items,
 		...dashboard.waiting.items,
 	];
+}
+
+function snooze({
+	item_id,
+	base_version,
+}: Pick<DashboardCard, "item_id" | "base_version">) {
+	assert.ok(base_version);
+	return save(caller, "home/marks", {
+		idempotency_key: randomUUID(),
+		item_id,
+		base_version,
+		action: "snooze",
+		until: "2999-01-01T00:00:00Z",
+	});
 }
 
 test("drops a reply and both exact filing members atomically, replays, and preserves source links", async () => {
@@ -271,6 +286,69 @@ test("dropping the conversation's draft does not revive an older draft or its di
 		200,
 	);
 	assert.deepEqual(await statuses([first.draft]), hidden);
+});
+
+for (const timing of ["delayed", "new"]) {
+	test(`opens and snoozes a ${timing} filing after dropping the conversation's draft`, async () => {
+		const older = await mail();
+		const newer = await mail(older.thread, randomUUID(), "11:00");
+		const held =
+			timing === "delayed" ? await proposal(newer.id, "file_to_deal") : null;
+		if (held) {
+			await db.query(
+				`insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+				values ($1, 'proposal', $2, 2, '2999-01-01')`,
+				[partner, held],
+			);
+		}
+		assert.equal(
+			(await save(caller, endpoint, await intent(newer.draft)))[0],
+			200,
+		);
+		if (held) {
+			await db.query(
+				`update attention_release_assignment set release_at = '2026-01-01'
+				where recipient_id = $1 and source_kind = 'proposal' and source_id = $2`,
+				[partner, held],
+			);
+		}
+		const filing = held ?? (await proposal(newer.id, "file_to_deal"));
+		const itemId = `suggestion:${filing}`;
+		const card = (await dashboardCards()).find(
+			({ item_id }) => item_id === itemId,
+		);
+		assert.ok(card);
+		const response = await request(
+			caller,
+			`home/cards/${encodeURIComponent(itemId)}`,
+			{ method: "GET" },
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const linked = (await response.json()) as HomeDashboardCard;
+		const [status, result] = await snooze(card);
+		assert.deepEqual(
+			{ item_id: linked.item_id, status },
+			{ item_id: itemId, status: 200 },
+			JSON.stringify(result),
+		);
+	});
+}
+
+test("snoozes a fresh draft created on earlier mail after dropping the conversation's draft", async () => {
+	const older = await mail();
+	const newer = await mail(older.thread, randomUUID(), "11:00");
+	assert.equal(
+		(await save(caller, endpoint, await intent(newer.draft)))[0],
+		200,
+	);
+	const fresh = await mail(older.thread, randomUUID(), "09:00");
+	const card = (await dashboardCards()).find(
+		({ item_id }) => item_id === `reply_draft:${fresh.draft}`,
+	);
+	assert.ok(card);
+	const [status, result] = await snooze(card);
+	assert.equal(status, 200, JSON.stringify(result));
 });
 
 test("drops one call decision and all its eligible same-person step copies", async () => {
