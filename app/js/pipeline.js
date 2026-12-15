@@ -76,14 +76,14 @@ let repeatDateMessage, repeatOptionNodes, writeStep, createSharedNote, sharedNot
   mountCommissionInstallment, invoiceInstallmentVersion, projectInvoices, SPLIT_PENDING,
   emailConversation, redactEmailAddresses, suggestionEmail,
   clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy,
-  mountDealItemSheet, foldEmailBody, filedSendOutcome, mountDealCommandCenter, mountDealPaneAsk,
+  mountDealItemSheet, foldEmailBody, filedSendOutcome, mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering,
   mountActivityEmailQuote, openActivityFind, renderDealActivity, renderOverviewNoteForm, showActivityFilter,
   dealInvoiceSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices;
 let dealAskLoad = null, dealPaneLoad = null;
 // The Reading pane needs only Ask Doc, so it loads Command Center alone.
 function loadDealAsk() {
   dealAskLoad ??= import('./ui-deal-command-center.generated.js').then(commandCenter => {
-    ({ mountDealCommandCenter, mountDealPaneAsk } = commandCenter);
+    ({ mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering } = commandCenter);
   }, error => {
     dealAskLoad = null;
     throw error;
@@ -3536,10 +3536,12 @@ async function openUnansweredEmail(activityId, draftId) {
     return;
   }
   status.textContent = '';
-  stageOverviewReply(body, status, path, draft);
+  await loadDealAsk();
+  if (dialog.open && dialog.isConnected && state.panelDeal === deal)
+    stageOverviewReply(dialog, body, status, path, draft);
 }
 
-function stageOverviewReply(body, status, path, draft) {
+function stageOverviewReply(dialog, body, status, path, draft) {
   const subject = el('input', { name: 'subject', value: draft.subject, required: '', maxlength: 998 });
   const reply = el('textarea', { name: 'body', required: '', rows: 6, maxlength: 20000 });
   reply.value = draft.body;
@@ -3549,25 +3551,66 @@ function stageOverviewReply(body, status, path, draft) {
   const save = el('button', { class: 'btn btn-quiet', type: 'submit', value: 'edit', hidden: '', disabled: '' }, 'Save draft');
   const canSend = !!(draft.to && draft.cc && draft.managed_sender?.state === 'ready');
   const send = el('button', { class: 'btn', type: 'submit', value: 'submission', disabled: canSend ? null : '' }, 'Send');
+  const steeringHost = el('div');
   const form = el('form', { class: 'deal-overview-reply' },
     el('h3', null, 'Reply draft'),
     draft.to ? el('p', null, `To ${draft.to}${draft.cc ? ` · Cc ${draft.cc}` : ''}`) : '',
     draft.attachments.length ? el('p', null, `Attachments · ${draft.attachments.map(file => file.name).join(', ')}`) : '',
-    summary, fields, el('div', { class: 'dialog-actions' }, edit, save, send),
+    summary, fields, steeringHost, el('div', { class: 'dialog-actions' }, edit, save, send),
   );
-  edit.addEventListener('click', () => {
+  function enterEdit() {
     fields.hidden = false;
     summary.hidden = true;
     edit.hidden = true;
     save.hidden = save.disabled = false;
+  }
+  edit.addEventListener('click', () => {
+    enterEdit();
     reply.focus();
   });
   if (send.disabled) status.textContent = 'This reply cannot be sent until its recipients and Outlook sender are available.';
-  let version = draft.version, attempt;
-  const disable = busy => {
+  let version = draft.version, attempt, previous, busy = false;
+  const deal = state.panelDeal;
+  const steering = mountDealReplySteering(steeringHost);
+  dialog.addEventListener('close', steering.dispose, { once: true });
+  const textInEditor = () => ({ subject: subject.value, body: reply.value });
+  function showRewrite(next) {
+    if (!dialog.open || !form.isConnected || state.panelDeal !== deal) return;
+    enterEdit();
+    subject.value = next.subject;
+    reply.value = next.body;
+    attempt = undefined;
+    updateSteering();
+  }
+  function updateSteering() {
+    if (!dialog.open || !form.isConnected) return;
+    steering.update({
+      target: { kind: 'reply', draft_id: draft.draft_id, version },
+      liveVersion: String(version),
+      owner: form,
+      text: textInEditor(),
+      disabled: busy,
+      apply: next => {
+        previous = textInEditor();
+        showRewrite(next);
+      },
+      undo: previous && (() => {
+        const restore = previous;
+        previous = undefined;
+        showRewrite(restore);
+      }),
+    });
+  }
+  for (const field of [subject, reply]) field.addEventListener('input', () => {
+    previous = undefined;
+    updateSteering();
+  });
+  const disable = disabled => {
+    busy = disabled;
     edit.disabled = subject.disabled = reply.disabled = busy;
     save.disabled = busy || save.hidden;
     send.disabled = busy || !canSend;
+    updateSteering();
   };
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -3617,6 +3660,7 @@ function stageOverviewReply(body, status, path, draft) {
     }
   });
   body.insertBefore(form, status);
+  updateSteering();
 }
 
 function displayedDealStep(id) {
@@ -4622,6 +4666,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   activityFullEmails = false;
   activityChipScroll = 0;
   ++panelReadSequence;
+  $('dealUnansweredDialog')?.close();
   state.panelDeal = dealId; state.panelDetail = null; updateDraft = null;
   const url = new URL(location.href);
   if (!fromHistory && url.searchParams.get('deal') !== dealId) {
@@ -4724,6 +4769,7 @@ async function closeWorkspace({ fromHistory = false } = {}) {
     writeWorkspaceHistory({},url,true);
   }
   closeFiledDocumentText();
+  $('dealUnansweredDialog')?.close();
   $('recordPanel').hidden = true; $('main').hidden = false;
   document.body.classList.remove('workspace-open');
   document.title = 'Deals · DoctorCRE';

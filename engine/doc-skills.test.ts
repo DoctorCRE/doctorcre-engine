@@ -23,6 +23,7 @@ import {
 	docEmailCard,
 	docEmailJob,
 	docEmailValues,
+	docPartnerCc,
 	exampleClient,
 	exampleLead,
 	issue,
@@ -1490,6 +1491,7 @@ for (const captureFirst of [true, false]) {
 		);
 
 		const approval = {
+			cc: docPartnerCc,
 			idempotency_key: randomUUID(),
 			version: revised.version,
 			...docEmailValues,
@@ -1575,7 +1577,10 @@ for (const captureFirst of [true, false]) {
 						sender: "sender@example.test",
 						subject: revisedSubject,
 						body: docEmailValues.body,
-						recipients: [{ address: confirmed.recipient, kind: "to" }],
+						recipients: [
+							{ address: confirmed.recipient, kind: "to" },
+							{ kind: "cc", address: docPartnerCc },
+						],
 						sent_capture: {
 							sent_item_id: randomUUID(),
 							binding_id: binding,
@@ -1768,6 +1773,7 @@ test("vendor outreach gives one result on Sent and keeps dated Done through a se
 	const draft = await read();
 	const approved = docEmailCard.parse(
 		await send(`${path}/approval`, 200, {
+			cc: docPartnerCc,
 			idempotency_key: randomUUID(),
 			version: draft.version,
 			subject: draft.subject,
@@ -1808,7 +1814,10 @@ test("vendor outreach gives one result on Sent and keeps dated Done through a se
 				sender: "sender@example.test",
 				subject: draft.subject,
 				body: draft.body,
-				recipients: [{ address, kind: "to" }],
+				recipients: [
+					{ address, kind: "to" },
+					{ kind: "cc", address: docPartnerCc },
+				],
 				sent_capture: {
 					sent_item_id: randomUUID(),
 					binding_id,
@@ -1918,6 +1927,7 @@ test("the Doc email fence refuses a changed destination or a new contact hold", 
 		const draft = await read();
 		const approved = docEmailCard.parse(
 			await send(`${path}/approval`, 200, {
+				cc: docPartnerCc,
 				idempotency_key: randomUUID(),
 				version: draft.version,
 				subject: draft.subject,
@@ -1997,6 +2007,7 @@ for (const step of ["approval", "dispatch"]) {
 		const draft = await read();
 		const approve = (status: number) =>
 			send(`${path}/approval`, status, {
+				cc: docPartnerCc,
 				idempotency_key: randomUUID(),
 				version: draft.version,
 				subject: draft.subject,
@@ -2438,7 +2449,12 @@ test("both record skills file the edited D-D3 email only on the exact named reco
 			subject: `Edited ${skill}`,
 			body: "Edited synthetic content.",
 		};
-		const approval = { idempotency_key: randomUUID(), version, ...values };
+		const approval = {
+			idempotency_key: randomUUID(),
+			version,
+			cc: docPartnerCc,
+			...values,
+		};
 		const approved = docEmailCard.parse(
 			await send(`${path}/approval`, 200, approval),
 		);
@@ -2480,7 +2496,10 @@ test("both record skills file the edited D-D3 email only on the exact named reco
 				sender: "sender@example.test",
 				subject: values.subject,
 				body: values.body,
-				recipients: [{ kind: "to", address: values.recipients[0] }],
+				recipients: [
+					{ kind: "to", address: values.recipients[0] },
+					{ kind: "cc", address: docPartnerCc },
+				],
 				sent_capture: {
 					sent_item_id: randomUUID(),
 					binding_id,

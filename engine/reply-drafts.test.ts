@@ -568,8 +568,9 @@ test("reply approval freezes the other partner's work address and attached docum
 	const d = await draft(21);
 	assert.equal(
 		(await submit(d, { cc: "frozen@example.test", document_ids: [id(50)] }))[0],
-		200,
+		409,
 	);
+	assert.equal((await submit(d, { document_ids: [id(50)] }))[0], 200);
 	const [status, detail] = await save(
 		{ user: "alex" },
 		`reply-drafts/${d}`,
@@ -617,7 +618,7 @@ test("an approved draft refuses edits and repeat approval and still records its 
 
 test("an invalid-recipient failure can be approved with corrected recipients and sent", async () => {
 	const d = await draft(20);
-	const [status, a] = await submit(d, { cc: "wrong@example.com" });
+	const [status, a] = await submit(d);
 	assert.equal(status, 200);
 	const path = `reply-drafts/${d}/delivery`;
 	assert.equal(
@@ -1976,7 +1977,11 @@ commit;`);
 
 	test("managed approval freezes the exact manifest and both legacy doors exclude it", async () => {
 		const d = await managedDraft(200);
-		const approved = await managedRelease(d, { cc: "wrong@example.test" });
+		assert.equal(
+			(await submit(d, { ...managed, cc: "wrong@example.test" }))[0],
+			409,
+		);
+		const approved = await managedRelease(d);
 		const [ready, queue] = await save(
 			managedJob,
 			"reply-draft-releases",

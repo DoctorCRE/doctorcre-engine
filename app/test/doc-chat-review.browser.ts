@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import { zipSync } from "fflate";
@@ -1301,4 +1301,167 @@ test("Ask Doc hides an offline folder and records a template's local decline", a
   await page.reload();
   await expect(page.getByText("Local save declined.")).toBeVisible();
   assert.equal(denied, 1);
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+  [390, 844],
+] as const) {
+  test(`Doc review keeps the displayed Cc across a lost approval at ${width}×${height}`, async (t) => {
+    const cc = "reviewed-copy@example.test";
+    const changed = "new-copy@example.test";
+    const rewritePath = "/api/engine/doc/draft-rewrites";
+    const emailPath = `/api/engine/doc/email-drafts/${answeredTurn.id}`;
+    const card = {
+      id: answeredTurn.id,
+      conversation_id: id,
+      target_kind: "deal",
+      target_id: deal.ref.id,
+      approved: false,
+      version: 7,
+      cc,
+      recipients: ["original@example.test"],
+      subject: "Initial subject",
+      body: "Initial body",
+      copies: [],
+    };
+    const approvals: unknown[] = [];
+    const rewrites: unknown[] = [];
+    let displayedCc = cc;
+    const { page, origin } = await docChatFixture(
+      t,
+      async (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === "/api/engine/doc/conversations")
+          return Response.json({ conversations: [conversation], next_before: null });
+        if (path === detailPath)
+          return Response.json({
+            conversation,
+            turns: [{ ...answeredTurn, idempotency_key: id, email_draft: { ...card, cc: displayedCc } }],
+          });
+        if (path === rewritePath) {
+          const intent = await request.json();
+          rewrites.push(intent);
+          return Response.json({ id: intent.idempotency_key }, { status: 202 });
+        }
+        if (path.startsWith(`${rewritePath}/`))
+          return Response.json({ state: "answered", subject: "Short subject", body: "Short body." });
+        if (path === `${emailPath}/approval`) {
+          approvals.push(await request.json());
+          if (approvals.length === 1) {
+            displayedCc = changed;
+            return Response.json({ error: "example_response_lost" }, { status: 503 });
+          }
+        }
+        if (path === emailPath || path === `${emailPath}/approval`)
+          return Response.json({
+            ...card,
+            cc: null,
+            approved: true,
+            version: 8,
+            copies: [
+              {
+                recipient: "edited@example.test",
+                draft_id: savedId,
+                version: 8,
+                attempt_id: null,
+                outcome: "pending",
+                retry_eligible: false,
+                review_required_at: created_at,
+              },
+            ],
+          });
+        return new Response(null, { status: 404 });
+      },
+      undefined,
+      { viewport: { width, height } },
+    );
+    await page.goto(`${origin}/doc-chats?id=${id}&mode=live`);
+    const draft = page.getByRole("region", { name: "Email draft" });
+    const copy = draft.getByRole("textbox", { name: "Cc", exact: true });
+    await expect(copy).toHaveValue(cc);
+    await expect(copy).toHaveAttribute("readonly", "");
+    await draft.getByLabel("To", { exact: true }).fill("edited@example.test");
+    await draft.getByLabel("Body", { exact: true }).fill("Unsaved body text");
+    const instruction = draft.getByLabel("Ask Doc to rewrite");
+    await instruction.fill("Shorten this");
+    await instruction.press("Enter");
+    await expect(draft.getByLabel("Subject", { exact: true })).toHaveValue("Short subject");
+    assert.partialDeepStrictEqual(rewrites[0], {
+      target: { kind: "doc_email", draft_id: answeredTurn.id, version: 7 },
+      subject: "Initial subject",
+      body: "Unsaved body text",
+    });
+    assert.equal(approvals.length, 0);
+    await mkdir("out/test-artifacts/doc-email", { recursive: true });
+    await draft.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `out/test-artifacts/doc-email/review-${width}x${height}.png` });
+    await draft.getByRole("button", { name: "Approve and send" }).click();
+    await expect(draft.getByRole("button", { name: "Check approval" })).toBeVisible();
+    await page.reload();
+    await expect(copy).toHaveValue(cc);
+    await draft.getByRole("button", { name: "Check approval" }).click();
+    await expect(draft.getByText("Needs review")).toBeVisible();
+    await expect(draft.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    assert.deepEqual(approvals[1], approvals[0]);
+    assert.partialDeepStrictEqual(approvals[1], {
+      cc,
+      recipients: ["edited@example.test"],
+      version: 7,
+      subject: "Short subject",
+      body: "Short body.",
+    });
+  });
+}
+
+test("Doc rewrites an unsaved reply proposal and confirms only the reviewed local wording", async (t) => {
+  const proposal = {
+    kind: "reply_draft",
+    target: { ref: { kind: "email", id: savedId }, label: "Example mailbox message", href: "/" },
+    subject: "Original proposal",
+    body: "Original reply.",
+  };
+  const turn = {
+    ...answeredTurn,
+    idempotency_key: id,
+    answer: { ...answeredTurn.answer, proposal },
+  };
+  const rewritePath = "/api/engine/doc/draft-rewrites";
+  const rewrites: unknown[] = [],
+    confirmations: unknown[] = [];
+  const { page, origin } = await docChatFixture(t, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/engine/doc/conversations")
+      return Response.json({ conversations: [conversation], next_before: null });
+    if (path === detailPath) return Response.json({ conversation, turns: [turn] });
+    if (path === rewritePath) {
+      const intent = await request.json();
+      rewrites.push(intent);
+      return Response.json({ id: intent.idempotency_key }, { status: 202 });
+    }
+    if (path.startsWith(`${rewritePath}/`))
+      return Response.json({ state: "answered", subject: "Reviewed subject", body: "Reviewed reply." });
+    if (path === confirmationPath) {
+      confirmations.push(await request.json());
+      return Response.json({ result: { kind: "reply_draft", id: savedId, existing: true, href: "/" } });
+    }
+    return new Response(null, { status: 404 });
+  });
+  await page.goto(`${origin}/doc-chats?id=${id}&mode=live`);
+  const instruction = page.getByLabel("Ask Doc to rewrite");
+  const reply = page.getByLabel("Reply", { exact: true });
+  await reply.fill("My edit before asking");
+  await instruction.fill("Make it shorter");
+  await instruction.press("Enter");
+  await expect(reply).toHaveValue("Reviewed reply.");
+  assert.partialDeepStrictEqual(rewrites[0], {
+    target: { kind: "local" },
+    subject: proposal.subject,
+    body: "My edit before asking",
+  });
+  assert.equal(confirmations.length, 0);
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect.poll(() => confirmations.length).toBe(1);
+  assert.partialDeepStrictEqual(confirmations[0], { edits: { subject: "Reviewed subject", body: "Reviewed reply." } });
 });

@@ -38,6 +38,7 @@ import {
 	continuityClaim,
 	db,
 	docEmailValues,
+	docPartnerCc,
 	exampleClient,
 	exampleLead,
 	expire,
@@ -4187,6 +4188,7 @@ test("a saved draft stays in the checkpoint until approval and a superseded revi
 	});
 	assert.deepEqual(await nativeRows(conversation_id), []);
 	const approval = await send(`/email-drafts/${first.turn.id}/approval`, 200, {
+		cc: docPartnerCc,
 		idempotency_key: randomUUID(),
 		version: 2,
 		...docEmailValues,

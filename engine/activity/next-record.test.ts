@@ -24,6 +24,7 @@ const ORIGIN = "https://engine.example.test";
 const TEAM = "https://example.cloudflareaccess.com";
 const invoiceSender = "invoice-mailbox@example.test";
 const receiptSender = "payment-receipt-mailbox@example.test";
+const replyCc = "dell@partner-copy.example.test";
 const access = await generateKeyPair("RS256", { extractable: true });
 const jobToken = await new SignJWT({})
 	.setProtectedHeader({ alg: "RS256", kid: "made-up-kid" })
@@ -47,6 +48,7 @@ before(async () => {
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
 		insert into party_email (party_id, address, label) values
 			('${JOE}', 'joe@example.com', 'work'), ('${CASEY}', 'casey@example.com', 'work');
+		insert into party_email (party_id, address, label, is_primary) values ('${DELL}', '${replyCc}', 'work', true);
 		insert into invoice_mailbox (address) values ('${invoiceSender}');
 		insert into payment_receipt_mailbox (address) values ('${receiptSender}');
 		insert into deal (id, name, owner_user_id) values ('${DEAL}', 'Example Deal', '${JOE}'); commit;`);
@@ -1566,8 +1568,10 @@ test("the automatic mail migration is repeatable and preserves trigger privilege
 	const definition = `select prosecdef, proconfig, pg_get_functiondef(oid) as definition,
 		has_function_privilege('public', oid, 'execute') as pub_exec
 		from pg_proc where oid = 'next.email_about_a_record()'::regprocedure`;
-	const [fresh] = (await db.query(definition)).rows;
-	assert.partialDeepStrictEqual(fresh, {
+	await db.query("drop function next.router_deal_workflow_todos(uuid)");
+	await withTestClient(connectionString, (client) => client.query(migration));
+	const [installed] = (await db.query(definition)).rows;
+	assert.partialDeepStrictEqual(installed, {
 		prosecdef: true,
 		proconfig: ["search_path=pg_catalog, next, pg_temp"],
 		pub_exec: false,
@@ -1578,9 +1582,10 @@ test("the automatic mail migration is repeatable and preserves trigger privilege
 	);
 	for (let run = 0; run < 2; run++) {
 		await withTestClient(connectionString, (client) => client.query(migration));
-		assert.deepEqual((await db.query(definition)).rows, [fresh]);
+		assert.deepEqual((await db.query(definition)).rows, [installed]);
 	}
 	await db.query(await readSchema("add-deal-todo-mail-proof.sql"));
+	await db.query(await readSchema("add-doc-email-partner-cc.sql"));
 });
 
 test("an omitted conversation id and null replay the same email save", async () => {
@@ -1803,7 +1808,6 @@ const { sent_item_id, binding_id, sent_at } = sendOutcomes.capture;
 const exactSent = { sent_item_id, binding_id, sent_at };
 const replyText = { subject: "Re: Example", body: "Example reply" };
 const replyTo = "casey@example.com";
-const replyCc = "dell@example.test";
 
 function sentMail(messageId: string, capture: object = {}) {
 	return mail(messageId, {

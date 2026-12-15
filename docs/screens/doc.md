@@ -96,9 +96,13 @@ Open a pending reply and choose **Edit**. Type or dictate a change in **Ask Doc 
 
 **Undo rewrite** restores the previous subject and message. After **Save draft**, Undo starts a new edit. Only **Send reply** authorizes delivery.
 
+## Rewrite an email in chat
+
+Use **Ask Doc to rewrite** on a reply proposal or a saved email draft. Review and edit the wording in place before confirming the proposal or saving the draft.
+
 ## Approve and send
 
-The mailbox owner reviews and authorizes the exact draft, recipients and attachments. Sending can leave an uncertain result that needs delivery evidence. An introduction email's approval does not also change the vendor relationship. A chosen send time is part of the approval. [Reply drafts](../new-database.md#reply-drafts)
+The mailbox owner reviews and authorizes the exact draft, To and partner Cc addresses, and attachments. If the partner’s work address is unavailable or changes after approval, the copy needs review before any new send. Sending can leave an uncertain result that needs delivery evidence. An introduction email's approval does not also change the vendor relationship. A chosen send time is part of the approval. [Reply drafts](../new-database.md#reply-drafts)
 
 ## Kept from our rules
 

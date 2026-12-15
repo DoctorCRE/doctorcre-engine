@@ -8,6 +8,7 @@ import type {
 	DraftRewriteTarget,
 } from "../shared/doc.ts";
 import { Refusal, refuse } from "./answer.ts";
+import { docEmailRewriteRestriction } from "./doc-email.ts";
 import type { DocChoice } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import {
@@ -31,7 +32,7 @@ type Tx = Transaction<DB>;
 const uuid = z.string().refine(isUuid).toLowerCase();
 const targetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
-		kind: z.literal("reply"),
+		kind: z.enum(["reply", "doc_email"]),
 		draft_id: uuid,
 		version: z.int32().positive(),
 	}),
@@ -60,6 +61,8 @@ async function restriction(
 	reader: string | undefined,
 ) {
 	if (target.kind === "local") return null;
+	if (target.kind === "doc_email")
+		return docEmailRewriteRestriction(tx, target.draft_id, target.version);
 	if (target.kind === "daily") {
 		const { owner } = await tx
 			.selectNoFrom(ACTING_USER.as("owner"))

@@ -1381,6 +1381,7 @@ test("covered Home names the other partner and exposes only exact ordinary share
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Example Partner A'), ('${partnerB}', 'person', 'Example Partner B');
 		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
+		insert into party_email (party_id, address, label, is_primary) values ('${partnerA}', 'copy@example.test', 'work', true);
 		insert into deal (id, name, owner_user_id) values
 			('${firstDeal}', 'Example First Deal', '${partnerB}'),
 			('${secondDeal}', 'Example Second Deal', '${partnerB}'),

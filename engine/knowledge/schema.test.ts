@@ -854,6 +854,7 @@ test("the workflow proof migration upgrades the mail functions and safely reappl
 	await db.query(migration);
 	for (let run = 0; run < 2; run++) {
 		await db.query(proof);
+		await db.query(await readSchema("add-doc-email-partner-cc.sql"));
 		assert.deepEqual((await db.query(definitions)).rows, fresh);
 	}
 });

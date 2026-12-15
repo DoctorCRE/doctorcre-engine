@@ -63,6 +63,7 @@ function newEmailCard() {
     target_kind: "deal",
     target_id: otherId,
     recipients: ["initial@example.test"],
+    cc: "partner-copy@example.test",
     subject: "Initial subject",
     body: "Initial body",
     version: 1,

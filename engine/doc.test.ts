@@ -36,6 +36,7 @@ import {
 	docEmailCard,
 	docEmailJob,
 	docEmailValues,
+	docPartnerCc,
 	exampleClient,
 	exampleLead,
 	expire,
@@ -1751,6 +1752,7 @@ test("Doc opens and revises an approved plan's requirement draft in a reply-link
 		[],
 	);
 	const sendApproval = {
+		cc: docPartnerCc,
 		...docEmailValues,
 		subject: revisedSubject,
 		idempotency_key: randomUUID(),

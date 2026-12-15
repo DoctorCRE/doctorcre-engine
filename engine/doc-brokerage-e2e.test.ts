@@ -204,7 +204,8 @@ async function seed() {
 		insert into vendor_loan_program (party_id, loan_program) values ('${bank}', 'Example Dental 100%');
 		insert into party_company (person_id, company_id) values ('${contact}', '${planner}');
 		insert into party_email (party_id, address, label, is_primary)
-		values ('${contact}', 'taylor@example-planners.test', 'work', true);
+		values ('${contact}', 'taylor@example-planners.test', 'work', true),
+			('${other}', 'copy@example.test', 'work', true);
 		insert into client_brand (location_id, brand_id, started_on) values ('${client}', '${brand}', '2026-01-01');
 		update party set name = 'Example Dental' where id = '${client}';
 		insert into practice_stage (slug, label) values ('established', 'Established') on conflict do nothing;
@@ -2276,6 +2277,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	const docApproval = (body = email.body) =>
 		save({
 			version: email.version,
+			cc: replyFields.cc,
 			recipients: email.recipients,
 			subject: email.subject,
 			body,
@@ -2463,7 +2465,11 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				await json<object>(
 					browser(
 						`/doc/email-drafts/${clauseDraft}/${action}`,
-						save({ version: 1, ...approvalFields }),
+						save({
+							version: 1,
+							...approvalFields,
+							...(action === "approval" && { cc: replyFields.cc }),
+						}),
 					),
 					409,
 				),

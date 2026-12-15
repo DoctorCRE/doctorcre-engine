@@ -263,11 +263,11 @@ Use the exact mailbox draft in the signed-in review. A different partner, includ
 
 ### Send a new email from Doc
 
-A new message requires the partner to review its exact recipients, text and attachments. Doc may prepare the draft. Sending is an independent action taken under mailbox authority. [Doc send review](screens/doc.md#approve-and-send)
+A new message requires the partner to review its exact To and partner Cc addresses, text and attachments. Doc may prepare the draft. Sending is an independent action taken under mailbox authority. [Doc send review](screens/doc.md#approve-and-send)
 
 Outside an email skill, Doc may draft a one-off email for a deal, lead or vendor it read in the turn. Its recipients must be that record's own contacts, and its attachments are files Doc found in the same turn. Approval checks each file's stored bytes and freezes them into every copy, so a file cannot change after approval.
 
-[Doc new email](../schema/add-doc-new-email.sql) and [Doc email attachments](../schema/add-doc-email-attachments.sql).
+[Doc new email](../schema/add-doc-new-email.sql), [Doc email attachments](../schema/add-doc-email-attachments.sql) and [required partner Cc](../schema/add-doc-email-partner-cc.sql).
 
 ### Draft from a company email template
 

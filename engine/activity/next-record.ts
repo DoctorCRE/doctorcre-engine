@@ -672,15 +672,17 @@ async function keepUnfiledDocSentCopy(
 	email: CapturedEmail,
 ) {
 	const binding = email.sent_capture?.binding_id;
-	const [recipient] = email.recipients;
-	if (!binding || email.recipients.length !== 1 || recipient?.kind !== "to")
-		return false;
+	const to = email.recipients.find(({ kind }) => kind === "to");
+	const cc = email.recipients.find(({ kind }) => kind === "cc");
+	if (!binding || !to || email.recipients.length !== (cc ? 2 : 1)) return false;
 	await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
 	const candidate = await sentCaptureCandidates(tx, email, binding)
 		.where("doc_email_draft_id", "is not", null)
 		.where("outcome", "=", "pending")
+		.where("dispatched_at", "is not", null)
 		.where(sql<boolean>`manifest ->> 'subject' = ${email.subject}
-			and manifest ->> 'to' = ${recipient.address}`)
+			and manifest ->> 'to' = ${to.address}
+			and manifest ->> 'cc' = ${cc?.address ?? ""}`)
 		.select("draft_id")
 		.limit(1)
 		.executeTakeFirst();

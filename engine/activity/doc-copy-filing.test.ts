@@ -6,6 +6,7 @@ import pg from "pg";
 import { z } from "zod";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { proposalJobs } from "../proposals.ts";
+import { readSchema } from "../test-copy.ts";
 import {
 	claim,
 	client,
@@ -14,9 +15,12 @@ import {
 	db,
 	docEmailCard,
 	docEmailJob,
+	docPartnerCc,
 	issue,
 	mac,
 	owner,
+	setDocPartnerCc,
+	setHistoricalDocCopy,
 	sharedDeal,
 } from "../test-doc.ts";
 
@@ -24,9 +28,9 @@ const proposals = new Hono<NextSaveEnv>()
 	.use("*", jobStamp)
 	.route("/", proposalJobs);
 
-// A Doc requirement email for the deal, approved, claimed and dispatched, with its Sent copy captured before
-// the mailbox job binds the release.
-async function capturedDocCopy() {
+type Recipient = { kind: "to" | "cc"; address: string };
+
+async function dispatchedDocCopy(historical = false) {
 	const send = client();
 	const deal = await sharedDeal();
 	const source = `deal:${deal.ref.id}`;
@@ -80,6 +84,7 @@ async function capturedDocCopy() {
 			idempotency_key: randomUUID(),
 			version,
 			...values,
+			cc: docPartnerCc,
 		}),
 	);
 	const copy = approved.copies[0];
@@ -89,34 +94,57 @@ async function capturedDocCopy() {
 		version: copy.version,
 	});
 	const attempt_id = randomUUID();
-	await docEmailJob(`${release}/dispatch`, 200, {
+	const dispatch = {
 		version: copy.version,
 		attempt_id,
 		claim_token: lease.claim_token,
 		manifest_sha256: lease.manifest_sha256,
-	});
+	};
+	assert.equal(
+		(await docEmailJob(`${release}/dispatch`, 200, dispatch)).granted,
+		true,
+	);
+	assert.equal(
+		(await docEmailJob(`${release}/dispatch`, 200, dispatch)).granted,
+		false,
+	);
+	if (historical) {
+		await setHistoricalDocCopy(copy.draft_id);
+		await db.query(await readSchema("add-doc-email-partner-cc.sql"));
+	}
+
 	const binding_id = randomUUID();
 	const message_id = `<${randomUUID()}@example.test>`;
-	const captured = await docEmailJob("/activities", 201, {
-		kind: "email",
-		happened_at: "2026-01-01T12:00:00Z",
-		about: [],
-		email: {
-			message_id,
-			sender: "sender@example.test",
-			subject: values.subject,
-			body: values.body,
-			recipients: [{ kind: "to", address: values.recipients[0] }],
-			sent_capture: {
-				sent_item_id: randomUUID(),
-				binding_id,
-				sent_at: "2026-01-01T12:00:00Z",
+	const to: Recipient = { kind: "to", address: "clinic@example.test" };
+	const cc: Recipient = { kind: "cc", address: docPartnerCc };
+	const capture = (
+		recipients: Recipient[] = historical ? [to] : [cc, to],
+		linkedDeal?: string,
+	) =>
+		docEmailJob("/activities", 201, {
+			kind: "email",
+			happened_at: "2026-01-01T12:00:00Z",
+			about: linkedDeal ? [{ deal_id: linkedDeal }] : [],
+			email: {
+				message_id,
+				sender: "sender@example.test",
+				subject: values.subject,
+				body: values.body,
+				recipients,
+				sent_capture: {
+					sent_item_id: randomUUID(),
+					binding_id,
+					sent_at: "2026-01-01T12:00:00Z",
+				},
 			},
-		},
-	});
+		});
 	return {
 		deal: deal.ref.id,
-		email: z.uuid().parse(captured.activity_id),
+		path,
+		copy,
+		capture,
+		to,
+		cc,
 		message_id,
 		bind: () =>
 			docEmailJob(`${release}/binding`, 200, {
@@ -126,6 +154,86 @@ async function capturedDocCopy() {
 			}),
 	};
 }
+
+async function capturedDocCopy() {
+	const copy = await dispatchedDocCopy();
+	return { ...copy, email: z.uuid().parse((await copy.capture()).activity_id) };
+}
+
+test("Sent evidence checks the dispatched recipients before or after binding", async () => {
+	const send = client();
+	for (const historical of [true, false]) {
+		const sent = await dispatchedDocCopy(historical);
+		if (!historical) await sent.bind();
+		if (!historical) await setDocPartnerCc("changed-copy@example.test");
+		try {
+			const email = z.uuid().parse((await sent.capture()).activity_id);
+			if (historical) {
+				assert.equal(
+					docEmailCard.parse(await send(sent.path, 200)).copies[0]?.outcome,
+					"pending",
+				);
+				await sent.bind();
+			}
+			await sent.bind();
+			assert.partialDeepStrictEqual(
+				docEmailCard.parse(await send(sent.path, 200)).copies[0],
+				{
+					outcome: "confirmed_sent",
+					email_activity_id: email,
+				},
+			);
+			assert.deepEqual(
+				(
+					await db.query(
+						"select deal_id from activity_about where activity_id = $1",
+						[email],
+					)
+				).rows,
+				[{ deal_id: sent.deal }],
+			);
+		} finally {
+			if (!historical) await setDocPartnerCc(docPartnerCc);
+		}
+	}
+});
+
+test("wrong or duplicate recipient roles cannot confirm delivery or file a Doc copy", async () => {
+	const send = client();
+	const otherDeal = (await sharedDeal()).ref.id;
+	const cases: ((to: Recipient, cc: Recipient) => Recipient[])[] = [
+		(to) => [to],
+		(to, cc) => [
+			{ ...to, kind: "cc" },
+			{ ...cc, kind: "to" },
+		],
+		(to, cc) => [to, { ...cc, address: "wrong-copy@example.test" }],
+		(to, cc) => [to, cc, { kind: "to", address: "extra@example.test" }],
+		(to, cc) => [to, cc, cc],
+	];
+	for (const [index, recipients] of cases.entries()) {
+		const sent = await dispatchedDocCopy();
+		if (index % 2 === 0) await sent.bind();
+		await sent.capture(recipients(sent.to, sent.cc), otherDeal);
+		if (index % 2 !== 0) await sent.bind();
+		assert.partialDeepStrictEqual(
+			docEmailCard.parse(await send(sent.path, 200)).copies[0],
+			{
+				outcome: "pending",
+				email_activity_id: null,
+			},
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select doc_filing_added from reply_draft_release where draft_id = $1",
+					[sent.copy.draft_id],
+				)
+			).rows,
+			[{ doc_filing_added: false }],
+		);
+	}
+});
 
 async function propose(activity_id: string, deal_id: string) {
 	const response = await proposals.request(

@@ -2609,6 +2609,7 @@ test("Home shows the fixed time for a waiting reply and returns it to review aft
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Scheduler');
 		insert into app_user (id, slug) values ('${owner}', '${user.user}');
+		insert into party_email (party_id, address, label, is_primary) values ('${other}', 'copy@example.test', 'work', true);
 		insert into activity (id, kind, happened_at) values ('${activity}', 'email', now());
 		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
 			values ('${activity}', '<schedule@example.test>', 'Schedule fixture', 'sender@example.test', 'Plan', 'Please send the plan.');

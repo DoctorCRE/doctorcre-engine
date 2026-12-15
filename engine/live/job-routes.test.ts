@@ -13,6 +13,7 @@ const mailCapture = { job: "mail_capture", for_user: "example-partner" };
 const partner = { user: mailCapture.for_user };
 const userId = "00000000-0000-4000-8000-000000000001";
 const emailId = "00000000-0000-4000-8000-000000000002";
+const ccPartner = randomUUID();
 const upgrade = { Upgrade: "websocket" };
 
 before(async () => {
@@ -22,6 +23,9 @@ before(async () => {
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${userId}', 'person', 'Example Partner');
 		insert into app_user (id, slug, is_account_partner) values ('${userId}', '${partner.user}', true);
+		insert into party (id, kind, name) values ('${ccPartner}', 'person', 'Example Copy Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${ccPartner}', 'sample-copy-partner', true);
+		insert into party_email (party_id, address, label, is_primary) values ('${ccPartner}', 'copy@example.test', 'work', true);
 		insert into activity (id, kind, happened_at) values ('${emailId}', 'email', '2026-01-01T12:00:00Z');
 		insert into activity_about (activity_id, party_id) values ('${emailId}', '${userId}');
 		insert into email (activity_id, message_id, sender, subject, body)

@@ -462,6 +462,11 @@ export const replyDrafts = new Hono<ReplyEnv>().post(
 				)
 					fail(draftChanged(draft.revision, "review_in_doc"));
 				requireFilledEmail(request, draft.revision);
+				if (
+					!request.cc ||
+					request.cc !== (await readOtherPartnerEmail(tx, draft.owner_user_id))
+				)
+					fail(draftChanged(draft.revision, "partner_cc_changed"));
 				if (managed) return approveRelease(tx, draft, request, c.env);
 				// Attachments must change while the database still sees the editable draft.
 				await tx
@@ -483,9 +488,7 @@ export const replyDrafts = new Hono<ReplyEnv>().post(
 					subject: request.subject,
 					body: request.body,
 					to_address: request.to,
-					cc_address:
-						(await readOtherPartnerEmail(tx, draft.owner_user_id)) ??
-						request.cc,
+					cc_address: request.cc,
 					failure_reason: null,
 				})
 					.returning("revision")
@@ -1129,7 +1132,7 @@ async function freezeRelease(
 		subject,
 		body,
 		to_address: to,
-		cc_address: (await readOtherPartnerEmail(tx, draft.owner_user_id)) ?? cc,
+		cc_address: cc,
 		failure_reason: null,
 	})
 		.returning(["revision", "to_address", "cc_address"])
@@ -1265,6 +1268,8 @@ function saveRetry(c: Context<ReplyEnv>) {
 				release.attempt_id !== request.previous_attempt_id
 			)
 				return fail(draftChanged(draft.revision));
+			const cc = await currentFrozenCc(tx, release);
+			if (!cc) return fail(draftChanged(draft.revision, "partner_cc_changed"));
 			if ("doc" in draft) {
 				const refusal = await checkDocEmailDestination(tx, draft.doc, [
 					draft.recipient,
@@ -1276,6 +1281,7 @@ function saveRetry(c: Context<ReplyEnv>) {
 							...refusal,
 						}),
 					);
+				await requireSender(c.env, draft.owner_user_id);
 				const copy = await freezeDocEmailCopy(
 					tx,
 					draft.doc,
@@ -1283,6 +1289,7 @@ function saveRetry(c: Context<ReplyEnv>) {
 						id: draft.id,
 						version: draft.revision + 1,
 						recipient: draft.recipient,
+						cc,
 						attachments: await checkFrozenAttachments(tx, c.env, release),
 					},
 					{
@@ -1292,8 +1299,7 @@ function saveRetry(c: Context<ReplyEnv>) {
 				);
 				return { ...copy, status: "approved", sha256: digest(draft.doc) };
 			}
-			if (draft.to_address === null || draft.cc_address === null)
-				return fail(draftChanged(draft.revision));
+			if (draft.to_address === null) return fail(draftChanged(draft.revision));
 			const review = await checkReview(tx, draft, request.review_activity_id);
 			if (review instanceof Refusal) return fail(review);
 			const attachments = await checkFrozenAttachments(tx, c.env, release);
@@ -1305,7 +1311,7 @@ function saveRetry(c: Context<ReplyEnv>) {
 					subject: draft.subject,
 					body: draft.body,
 					to: draft.to_address,
-					cc: draft.cc_address,
+					cc,
 				},
 				review,
 				{
@@ -1331,6 +1337,18 @@ function waitingRelease(release: Awaited<ReturnType<typeof requireRelease>>) {
 }
 
 type Release = Awaited<ReturnType<typeof requireRelease>>;
+
+const currentReleaseCc = sql<boolean>`manifest ->> 'cc' = ${otherPartnerEmail(sql.ref("mailbox_user_id"))}`;
+
+async function currentFrozenCc(tx: Transaction<DB>, release: Release) {
+	const cc = isArguments(release.manifest) ? release.manifest.cc : undefined;
+	return typeof cc === "string" &&
+		cc &&
+		cc === (await readOtherPartnerEmail(tx, release.mailbox_user_id))
+		? cc
+		: null;
+}
+
 const sameAttachments = (a: ReplyAttachment[], b: ReplyAttachment[]) =>
 	sortedHash({ attachments: a }) === sortedHash({ attachments: b });
 
@@ -1362,7 +1380,7 @@ async function checkFrozenAttachments(
 	return expected;
 }
 
-function closeForReview(tx: Transaction<DB>, draft: LockedDraft) {
+function closeForReview(tx: Transaction<DB>, draft: ReleaseDraft) {
 	return changeRelease(tx, draft)
 		.set({
 			review_required_at: sql<string>`clock_timestamp()`,
@@ -1563,8 +1581,12 @@ function claimRelease(c: Context<ReplyEnv>) {
 		async (tx, request) => {
 			const draft = await lockManagedDraft(tx, c, request.draft_id);
 			const release = await requireRelease(tx, draft, request.version);
-			if (!waitingRelease(release) || release.lease_live)
-				return fail(draftChanged(draft.revision));
+			if (!waitingRelease(release)) return fail(draftChanged(draft.revision));
+			if (!(await currentFrozenCc(tx, release))) {
+				await closeForReview(tx, draft);
+				return { outcome: "review", version: draft.revision } as const;
+			}
+			if (release.lease_live) return fail(draftChanged(draft.revision));
 			try {
 				await checkFrozenAttachments(tx, c.env, release);
 			} catch (error) {
@@ -1585,14 +1607,19 @@ function claimRelease(c: Context<ReplyEnv>) {
 					.execute();
 				return { outcome: "failed" };
 			}
-			if (!("doc" in draft)) await requireSender(c.env, draft.owner_user_id);
+			await requireSender(c.env, draft.owner_user_id);
 			const lease = await changeRelease(tx, draft)
 				.set({
 					claim_token: crypto.randomUUID(),
 					claim_expires_at: sql<string>`clock_timestamp() + interval '5 minutes'`,
 				})
+				.where(currentReleaseCc)
 				.returning(["claim_token", "claim_expires_at"])
-				.executeTakeFirstOrThrow();
+				.executeTakeFirst();
+			if (!lease) {
+				await closeForReview(tx, draft);
+				return { outcome: "review", version: draft.revision } as const;
+			}
 			return {
 				...lease,
 				manifest: release.manifest,
@@ -1600,10 +1627,16 @@ function claimRelease(c: Context<ReplyEnv>) {
 				attempt_id: release.attempt_id,
 			};
 		},
-		(result) =>
-			result.outcome === "failed"
+		(result) => {
+			if (result.outcome === "review")
+				return new Refusal(409, "draft_changed", {
+					version: result.version,
+					reason: "partner_cc_changed",
+				});
+			return result.outcome === "failed"
 				? new Refusal(422, "reply_attachment_unavailable")
-				: 200,
+				: 200;
+		},
 	);
 }
 
@@ -1646,6 +1679,10 @@ async function dispatchRelease(c: Context<ReplyEnv>) {
 				if (release.dispatched_at) return { ...receipt, granted: false };
 				if (!waitingRelease(release) || !release.lease_live)
 					return draftChanged(draft.revision);
+				if (!(await currentFrozenCc(tx, release))) {
+					await closeForReview(tx, draft);
+					return draftChanged(draft.revision, "partner_cc_changed");
+				}
 				const attachments = frozenAttachments(release);
 				if (!sameAttachments(attachments, request.staged_attachments ?? []))
 					return draftChanged(draft.revision, "attachments_not_staged");
@@ -1675,16 +1712,21 @@ async function dispatchRelease(c: Context<ReplyEnv>) {
 						await closeForReview(tx, draft);
 						return review;
 					}
-					await requireSender(c.env, draft.owner_user_id);
 				}
+				await requireSender(c.env, draft.owner_user_id);
 				const fenced = await changeRelease(tx, draft)
 					.set({
 						attempt_id: request.attempt_id,
 						dispatched_at: sql<string>`clock_timestamp()`,
 					})
 					.where("claim_expires_at", ">", sql<string>`clock_timestamp()`)
+					.where(currentReleaseCc)
 					.returning("attempt_id")
 					.executeTakeFirst();
+				if (!fenced && !(await currentFrozenCc(tx, release))) {
+					await closeForReview(tx, draft);
+					return draftChanged(draft.revision, "partner_cc_changed");
+				}
 				return fenced
 					? { ...receipt, granted: true }
 					: draftChanged(draft.revision);
