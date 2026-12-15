@@ -631,7 +631,9 @@ export async function handledCalls(
 		select jsonb_build_object('kind', 'call_effect', 'source_session_id', s.source_session_id,
 			'effect_key', e.effect_key) as effect,
 			${isoMillis(sql.ref("r.changed_at"))} as time,
-			case e.kind when 'log_call' then 'Call note' when 'next_step' then 'Call follow-up'
+			case e.kind
+				when 'log_call' then coalesce(nullif(btrim(n.new_value->>'summary'), ''), 'Call note')
+				when 'next_step' then 'Call follow-up'
 				else 'Deal phase updated' end as subject,
 			jsonb_build_object('deal_id', d.id, 'name', d.name) as destination,
 			jsonb_build_object('activity_id', s.activity_id,

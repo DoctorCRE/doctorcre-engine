@@ -819,6 +819,7 @@ test("handled calls keep the report and refuse Undo after a concurrent step repl
 						source_session_id: z.string().optional(),
 						effect_key: z.string().optional(),
 					}),
+					subject: z.string(),
 					state: z.string(),
 				}),
 			)
@@ -834,7 +835,17 @@ test("handled calls keep the report and refuse Undo after a concurrent step repl
 			idempotency_key,
 			effect: { kind: "call_effect", source_session_id: source, effect_key },
 		});
-	assert.equal((await getItems()).length, 3);
+	assert.deepEqual(
+		(await getItems()).map(({ effect, subject }) => [
+			effect.effect_key,
+			subject,
+		]),
+		[
+			["edited", "Example call note edited"],
+			["note", "Example call note note"],
+			["step", "Call follow-up"],
+		],
+	);
 	assert.deepEqual(await getItems(other), []);
 	assert.deepEqual(await getItems(user, "&day=2026-01-07"), []);
 	assert.equal((await undo("note", other))[0], 404);
@@ -888,12 +899,12 @@ test("handled calls keep the report and refuse Undo after a concurrent step repl
 	);
 	assert.deepEqual(
 		(await getItems())
-			.map(({ effect, state }) => [effect.effect_key, state])
+			.map(({ effect, subject, state }) => [effect.effect_key, subject, state])
 			.sort(),
 		[
-			["edited", "changed"],
-			["note", "undone"],
-			["step", "changed"],
+			["edited", "Example call note edited", "changed"],
+			["note", "Example call note note", "undone"],
+			["step", "Call follow-up", "changed"],
 		],
 	);
 	assert.deepEqual(

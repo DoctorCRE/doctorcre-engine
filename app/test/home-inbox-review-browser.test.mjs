@@ -115,39 +115,92 @@ for (const width of [1440, 390]) {
       destinations: [{ vendor_id: id(97), name: 'Example Vendor' }],
       reason: 'vendor_facts',
     });
-    const call = filing(71, {
+    const first = filing(71, {
       effect: { kind: 'call_effect', source_session_id: id(96), effect_key: 'log:1' },
-      subject: 'Call note',
-      source: { activity_id: id(71), href: `/deals?deal=${id(99)}&tab=activity` },
+      subject: 'The surveyor confirmed the site visit',
+      source: { activity_id: id(71), href: `/deals?deal=${id(99)}&tab=activity&activity=${id(71)}` },
       reason: 'log_call',
     });
-    const { page, open, reads } = await handledHome(t, { width, items: [vendor, call] });
+    const second = {
+      ...first,
+      effect: { ...first.effect, effect_key: 'log:2' },
+      subject: 'The landlord will send the floor plan',
+    };
+    const items = [vendor, first, second];
+    const { page, open, reads } = await handledHome(t, { width, items });
     const writes = [];
     await page.route(`**${handledPath}/undo`, route => {
       const request = route.request().postDataJSON();
       writes.push(request);
-      const item = [vendor, call].find(({ effect }) => effect.kind === request.effect.kind);
+      const item = items.find(({ effect }) =>
+        effect.kind === request.effect.kind && effect.effect_key === request.effect.effect_key);
       assert.deepEqual(request.effect, item.effect);
       item.state = 'undone';
       return route.fulfill({ json: { effect: item.effect, state: 'undone' } });
     });
     await open();
-    await page.getByRole('button', { name: 'Doc handled 2 updates today' }).click();
+    await page.getByRole('button', { name: 'Doc handled 3 updates today' }).click();
     const list = page.getByRole('list', { name: 'Handled updates' });
-    await expect(list.getByRole('link', { name: 'Example Vendor' })).toHaveAttribute('href', `/vendors?record=${id(97)}`);
-    await expect(list.getByRole('link', { name: 'Open call' })).toHaveAttribute('href', call.source.href);
-    await expect(list.getByText('Verified vendor facts', { exact: false })).toBeVisible();
-    await list.getByRole('button', { name: 'Undo' }).first().click();
-    await expect(list.getByText('Undone', { exact: true })).toHaveCount(1);
-    await list.getByRole('button', { name: 'Undo' }).click();
-    await expect(list.getByText('Undone', { exact: true })).toHaveCount(2);
-    assert.deepEqual(writes.map(({ effect }) => effect), [vendor.effect, call.effect]);
-    for (const { idempotency_key } of writes)
-      assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
-    assert.notEqual(writes[0].idempotency_key, writes[1].idempotency_key);
-    assert.ok(reads.length >= 3);
+    const vendorRow = list.getByRole('listitem').filter({ hasText: 'Verified vendor facts' });
+    await expect(vendorRow.getByRole('link', { name: 'Example Vendor' })).toHaveAttribute('href', `/vendors?record=${id(97)}`);
+    await expect(list.getByText(second.subject, { exact: true })).toBeVisible();
+    if (process.env.HOME_CARD_SCREENSHOTS) {
+      await animationsSettled(page);
+      await page.screenshot({ path: join(process.env.HOME_CARD_SCREENSHOTS, `handled-call-notes-${width}.png`) });
+    }
+    for (const note of [second, first]) {
+      const row = list.getByRole('listitem').filter({ hasText: note.subject });
+      await expect(row.getByText(note.subject, { exact: true })).toBeVisible();
+      await expect(row.getByRole('link', { name: 'Open call' })).toHaveAttribute('href', note.source.href);
+      const button = row.getByRole('button', { name: 'Undo' });
+      await expect(button).toHaveAccessibleDescription(note.subject);
+      await button.click();
+      await expect(row.getByText('Undone', { exact: true })).toBeVisible();
+    }
+    await vendorRow.getByRole('button', { name: 'Undo' }).click();
+    await expect(vendorRow.getByText('Undone', { exact: true })).toBeVisible();
+    assert.deepEqual(writes.map(({ effect }) => effect), [second.effect, first.effect, vendor.effect]);
+    const keys = writes.map(({ idempotency_key }) => idempotency_key);
+    for (const key of keys) assert.match(key, /^[a-f0-9-]{36}$/);
+    assert.equal(new Set(keys).size, 3);
+    assert.ok(reads.length >= 4);
   });
 }
+
+test('Home opens a handled call report without a summary', async t => {
+  const call = filing(71, {
+    effect: { kind: 'call_effect', source_session_id: id(96), effect_key: 'step:1' },
+    subject: 'Call follow-up',
+    source: { activity_id: id(71), href: `/deals?deal=${id(99)}&tab=activity&activity=${id(71)}` },
+    reason: 'next_step',
+  });
+  const { page, open } = await handledHome(t, { items: [call] });
+  const deal = { id: id(99), deal_id: id(99), name: 'Example Dental', phase: 'research', owner: 'joe' };
+  await page.route(url => url.pathname === '/deals' && !url.searchParams.has('mode'), route => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('mode', 'live');
+    return route.fulfill({ status: 302, headers: { location: url.href } });
+  });
+  await page.route('**/mcp', route => {
+    const request = route.request().postDataJSON();
+    if (request.params?.name !== 'get-deal-room') return route.fallback();
+    assert.equal(request.params.arguments.deal, deal.id);
+    const detail = {
+      ...deal, correspondence: [], email_follow_ups: [], thread: [],
+      activities: [{ id: id(71), kind: 'call', summary: null, actor: 'joe', occurred_at: call.time }],
+    };
+    return route.fulfill({ json: {
+      jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: JSON.stringify(detail) }] },
+    } });
+  });
+  await open();
+  await page.getByRole('button', { name: 'Doc handled 1 update today' }).click();
+  await page.getByRole('link', { name: 'Open call' }).click();
+  const report = page.getByRole('region', { name: 'Call', exact: true });
+  await expect(report).toBeVisible();
+  await expect(report.locator('time')).toHaveAttribute('datetime', call.time);
+  await expect(page.getByText('No emails.', { exact: true })).toBeHidden();
+});
 
 test('Home handled Undo retries the same intent and reports a changed filing', async t => {
   const first = filing(70);

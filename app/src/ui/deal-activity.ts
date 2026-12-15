@@ -438,7 +438,7 @@ export function activityItems(
         title: email
           ? emailActivity({ summary: cleaned, contacts, properties })
           : call
-            ? cleaned.split("\n")[0] || (linked ? (kind === "call" ? "Call" : "Meeting") : "")
+            ? cleaned.split("\n")[0] || (kind === "call" ? "Call" : linked ? "Meeting" : "")
             : cleaned,
         ...activityOf(id),
         ...(email && { text: cleaned, displayWho: activitySender(mailSender, contacts) }),
@@ -583,8 +583,11 @@ function callNotes(items: ActivityItem[]) {
       targets.set(callNoteOpener(item.key), linked.key);
       return [item];
     }
-    if (!item.callText) return [item];
     const key = `notes:${item.key.slice("calls:".length)}`;
+    if (!item.callText) {
+      targets.set(key, item.key);
+      return [item];
+    }
     targets.set(callNoteOpener(item.key), key);
     return [item, { ...item, key, filter: "notes", text: item.callText }];
   });

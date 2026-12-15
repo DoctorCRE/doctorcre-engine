@@ -125,13 +125,14 @@ function HandledRow({
   readOnly: boolean;
   undo: (control: HTMLButtonElement) => void;
 }) {
+  const subjectId = useId();
   const phase = attempt?.state;
   const call = item.effect.kind === "call_effect";
   const badge = item.state === "undone" ? "Undone" : item.state === "changed" || phase === "changed" ? "Changed" : null;
   const error = undoError(phase, item.effect.kind);
   return (
     <li className="home-handled-row">
-      <strong>{item.subject}</strong>
+      <strong id={subjectId}>{item.subject}</strong>
       <div>
         {"destinations" in item ? (
           item.destinations.map((vendor) => (
@@ -155,6 +156,7 @@ function HandledRow({
             className="v2-btn v2-btn--quiet"
             disabled={readOnly}
             aria-disabled={phase === "saving" || undefined}
+            aria-describedby={item.reason === "log_call" ? subjectId : undefined}
             onClick={(event) => undo(event.currentTarget)}
           >
             {phase === "saving" ? "Undoing…" : phase === "uncertain" ? "Retry Undo" : "Undo"}
