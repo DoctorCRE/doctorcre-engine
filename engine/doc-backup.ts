@@ -8,7 +8,8 @@ import {
 	correctableDocAnswerErrors,
 	docLinkPromptBoundary,
 	docPrompt,
-	withDocPublication,
+	docPublicationInput,
+	withDocPublicationInstructions,
 } from "./doc-prompt.ts";
 import {
 	claimDocWork,
@@ -148,16 +149,16 @@ async function answerTurn(
 		return askDocBackup({
 			apiKey,
 			model,
-			system: withDocPublication(
+			system: withDocPublicationInstructions(
 				templateBindings
 					? backupPrompt
 					: `${backupPrompt}\n${noTemplateStorage}`,
-				ontology_publication,
 			),
 			messages: [
 				{
 					role: "user",
 					content: JSON.stringify({
+						ontology_publication: docPublicationInput(ontology_publication),
 						turn,
 						calendar,
 						history,

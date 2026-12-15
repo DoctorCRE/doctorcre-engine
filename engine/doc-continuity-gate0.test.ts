@@ -572,7 +572,7 @@ test("an older Link gets fresh authorized history and the current boundary can r
 
 	const currentWork = `${legacyWork}, continuity`;
 	let position = 3;
-	for (const boundary of ["6", "7"]) {
+	for (const boundary of ["6", "7", "8"]) {
 		await queue(position++);
 		const previous = await poll(boundary, currentWork);
 		assert.equal(previous.mode, "fresh");
@@ -592,30 +592,43 @@ test("an older Link gets fresh authorized history and the current boundary can r
 	await queue(position++);
 	const current = await poll(docLinkPromptBoundary, currentWork);
 	assert.equal(current.mode, "fresh");
-	assert.deepEqual(current.history, [
+	const latest = { question: "Synthetic question", answer: earlier };
+	const history = [
 		{ question: "Earlier question", answer: earlier },
-		{ question: "Synthetic question", answer: earlier },
-		{ question: "Synthetic question", answer: earlier },
-		{ question: "Synthetic question", answer: earlier },
-	]);
+		latest,
+		latest,
+		latest,
+		latest,
+	];
+	assert.deepEqual(current.history, history);
 	const native_session_id = randomUUID();
-	assert.equal(
-		(await result(credential, current.claim_id, { kind: "started" })).status,
-		204,
-	);
-	assert.equal(
-		(
-			await result(credential, current.claim_id, {
-				...settle,
-				native_session_id,
-			})
-		).status,
-		204,
-	);
-	await queue(position);
+	async function answerNatively(claim_id: string) {
+		assert.equal(
+			(await result(credential, claim_id, { kind: "started" })).status,
+			204,
+		);
+		assert.equal(
+			(await result(credential, claim_id, { ...settle, native_session_id }))
+				.status,
+			204,
+		);
+	}
+	await answerNatively(current.claim_id);
+	await queue(position++);
 	const resumed = await poll(docLinkPromptBoundary, currentWork);
 	assert.equal(resumed.mode, "resume");
 	assert.equal(resumed.native_session_id, native_session_id);
+	await answerNatively(resumed.claim_id);
+	const stale = await db.query(
+		"update doc_provider_thread set prompt_boundary = '8' where conversation_id = $1",
+		[chat],
+	);
+	assert.equal(stale.rowCount, 1);
+	await queue(position);
+	const refreshed = await poll(docLinkPromptBoundary, currentWork);
+	assert.equal(refreshed.mode, "fresh");
+	assert.equal(refreshed.native_session_id, undefined);
+	assert.deepEqual(refreshed.history, [...history, latest, latest]);
 });
 
 test("a deal tour captures its offer and disables reuse when auxiliary activity is unaccounted for", async () => {
