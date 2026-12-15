@@ -1,4 +1,5 @@
 import type { CallSuggestionStep } from "../../../../shared/deals.ts";
+import type { DealDraft } from "../../../../shared/doc-deal-decisions.ts";
 import { parseCallSuggestionStep } from "../call-suggestion-step.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { sendOutcome } from "../send-outcome.ts";
@@ -9,6 +10,45 @@ import { deriveScheduleState, parseReplyRelease, replySender } from "./reply-sch
 
 type Rpc = (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>;
 const string = (value: unknown) => (typeof value === "string" ? value : null);
+export function decisionDraftVersion(draft: DealDraft) {
+  return draft.kind === "reply" ? draft.revision : draft.version;
+}
+
+export function decisionDraftId(draft: DealDraft) {
+  return draft.kind === "reply" ? draft.id : draft.turn_id;
+}
+
+export function decisionReply(draft: Extract<DealDraft, { kind: "reply" }>): InboxItem {
+  const item_id = `reply_draft:${draft.id}`;
+  const source_version = String(draft.revision);
+  return {
+    item_id,
+    title: "Broker reply",
+    engine_marks: true,
+    source_type: "email_proposal",
+    source_id: draft.id,
+    source_version,
+    source_state: "needs_attention",
+    kind_label: "Reply draft",
+    section: "inbox",
+    disposition: "inbox",
+    base_version: source_version,
+    activity_at: "",
+    hold_until: null,
+    unseen: false,
+    snoozed_until: null,
+    completed_at: null,
+    context_label: null,
+    due_on: null,
+    open_url: null,
+    merged_source_ids: [draft.id],
+    action_id: null,
+    action_version: null,
+    deal_id: null,
+    ...{ reply_draft_id: draft.id, reply_draft_status: "pending" },
+  };
+}
+
 const unreadable = () => Error("Could not verify this review. Close and reopen the card.");
 const kinds = new Map([
   ["next_step", "Next step"],

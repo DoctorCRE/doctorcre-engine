@@ -1,5 +1,5 @@
 import { reportAppFailure } from "../failure-report.ts";
-import { object } from "./inbox";
+import { object } from "./inbox.tsx";
 
 export type DraftEdit = { subject: string; body: string; baseVersion: string; rewrite_id?: string | null };
 export type TextDraft = {
@@ -15,6 +15,7 @@ const filingReasonKind = "home-filing-reason";
 function draftEdits(privateDraft?: (id: string) => TextDraft) {
   const edits = new Map<string, DraftEdit>();
   return {
+    entries: () => edits.entries(),
     read(id: string): DraftEdit | undefined {
       const current = edits.get(id);
       if (current) return current;
@@ -45,8 +46,10 @@ function draftEdits(privateDraft?: (id: string) => TextDraft) {
 
 export function createDraftEdits(store?: ReviewDraftStore) {
   return {
+    decisionReplies: new Set<string>(),
     engine: draftEdits(store && ((id) => store.deviceTextDraft("home-reply", id))),
     legacy: draftEdits(),
+    decisionEmails: draftEdits(),
     dropReason: (id: string) => store?.deviceTextDraft("home-drop-reason", id),
     filingReason: (proposalId: string, dealId: string) => store?.deviceTextDraft(filingReasonKind, proposalId, dealId),
     clearFilingReasons: (proposalId: string) => store?.clearDeviceTextDrafts(filingReasonKind, proposalId),

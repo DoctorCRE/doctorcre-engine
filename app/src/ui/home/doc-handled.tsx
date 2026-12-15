@@ -1,5 +1,6 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import type { DealDecisions } from "../../../../shared/doc-deal-decisions.ts";
 import type {
   HandledEffect,
   DocHandled as HandledFeed,
@@ -8,6 +9,7 @@ import type {
   UndoHandled,
 } from "../../../../shared/doc-handled.ts";
 import { formatClock } from "../primitives/formatters.ts";
+import { DecisionNoteUndo } from "./deal-update-reviews.tsx";
 import { DisclosureChevron } from "./queue-icons.tsx";
 
 const path = "/api/engine/doc/handled";
@@ -202,6 +204,36 @@ function HandledList({
 }
 
 export function DocHandled({
+  notes,
+  ...props
+}: Parameters<typeof HandledFeedPanel>[0] & {
+  notes: DealDecisions["handled"] | undefined;
+}) {
+  return (
+    <>
+      <HandledFeedPanel {...props} />
+      {props.show && !!notes?.length && (
+        <details className="home-handled">
+          <summary className="v2-btn v2-btn--quiet home-handled-trigger">
+            Reversible timeline notes ({notes.length})
+          </summary>
+          <ul className="home-handled-panel">
+            {notes.map((note) => (
+              <li key={note.effect.change_id}>
+                <a href={`/deals?deal=${note.deal_id}&tab=activity&activity=${note.effect.activity_id}`}>
+                  Open timeline note
+                </a>{" "}
+                {!props.readOnly && <DecisionNoteUndo note={note} refresh={props.refreshHome} disabled={false} />}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+function HandledFeedPanel({
   day,
   show,
   phone,

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { DealDecisions } from "../../../../shared/doc-deal-decisions.ts";
 import {
   type HomeCardGroup,
   type HomeContact,
@@ -289,10 +291,14 @@ function reconcilePrep(card: InboxItem, preps: readonly MeetingPrepBrief[]): Inb
 }
 
 export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
-  const [groups, automatic] = await Promise.all([
+  const [groups, automatic, deal_decisions] = await Promise.all([
     readDashboardGroups(signal),
     readAutomaticCompletions(signal).catch((error: unknown) => {
       if (!signal.aborted) reportAppFailure("Could not read Home automatic completions.", error);
+      return null;
+    }),
+    readDealDecisions(signal).catch((error: unknown) => {
+      if (!signal.aborted) reportAppFailure("Could not read Home deal decisions.", error);
       return null;
     }),
   ]);
@@ -329,6 +335,7 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       Number.isSafeInteger(groups.inquiry_count) &&
       groups.inquiry_count > 0 && { inquiry_count: groups.inquiry_count }),
     grouped: true,
+    deal_decisions,
     engine_marks: true,
     items: [...items, ...(automatic?.items ?? [])],
     quiet_follow_ups: optionalRows(groups.quiet_follow_ups, quietFollowUps(groups.quiet_follow_ups), "Follow-ups"),
@@ -519,4 +526,139 @@ export async function savePartnerAsk(ask: PartnerAsk, action: AskAction, key: st
   }
   if (response.status === 404) throw Error("This ask is no longer available.");
   throw Error("The change couldn’t be confirmed. Retry to check the save.");
+}
+
+const decisionPath = "/api/engine/doc/deal-decisions";
+const id = z.guid();
+const version = z.int().positive();
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const changeId = z.string().regex(/^[1-9]\d*$/);
+const href = z.string().regex(/^\/[a-z]/i);
+const audience = z.enum(["broker", "client"]);
+const textValue = z.string();
+const nullableText = textValue.nullable();
+
+const replyRef = z.object({ kind: z.literal("reply"), id, revision: version });
+const emailRef = z.object({ kind: z.literal("doc_email"), turn_id: id, version });
+const draftRef = z.discriminatedUnion("kind", [replyRef, emailRef]);
+const noteEffect = z.object({ kind: z.literal("note"), activity_id: id, change_id: changeId });
+const effects = z.discriminatedUnion("kind", [
+  noteEffect,
+  z.object({ kind: z.literal("filing"), change_id: changeId }),
+  z.object({ kind: z.literal("mail_change"), id, version: textValue }),
+  z.object({ kind: z.literal("offer"), id, round: z.int(), change_id: changeId }),
+  z.object({
+    kind: z.literal("lease"),
+    extraction_id: id,
+    base_version_id: id.nullable(),
+    base_version: version.nullable(),
+  }),
+  z.object({ kind: z.literal("call_effect"), source_session_id: id, effect_key: textValue }),
+  z.object({ kind: z.literal("watch"), id, version }),
+  z.object({
+    kind: z.literal("draft"),
+    audience,
+    draft: draftRef,
+    state: z.enum(["review", "changed", "approved", "failed", "uncertain", "sent"]),
+  }),
+]);
+const decision = z.object({
+  key: textValue,
+  deal_id: id,
+  digest,
+  reason: textValue,
+  evidence: z.array(z.object({ label: textValue, href })),
+  questions: z.array(
+    z
+      .object({ text: textValue, href, audience: audience.optional() })
+      .transform(({ audience, ...question }) => ({ ...question, ...(audience && { audience }) })),
+  ),
+  effects: z.array(effects),
+  covered: z.array(
+    z.object({
+      kind: z.enum(["proposal", "reply", "doc_email", "mail_change", "watch", "date", "quiet", "call_effect"]),
+      id: textValue,
+      version: z.union([textValue, version]),
+    }),
+  ),
+});
+const comparisons = z.object({
+  field: textValue,
+  property_id: id.nullable(),
+  previous: nullableText,
+  proposed: nullableText,
+  unit: nullableText,
+  page: z.int().nullable(),
+  quote: nullableText,
+  document_id: id.nullable(),
+});
+const target = z.union([
+  z.templateLiteral([z.enum(["thread:", "stalled:"]), id]),
+  z.templateLiteral(["deadline:", id, ":", id]),
+]);
+const dealDecisions = z.object({
+  decisions: z.array(
+    z.discriminatedUnion("kind", [
+      decision.extend({
+        kind: z.literal("inbound"),
+        basis_hash: digest.nullable(),
+        comparisons: z.array(comparisons),
+        source: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("email"), activity_id: id }),
+          z.object({ kind: z.literal("call"), activity_id: id, source_session_id: id }),
+        ]),
+      }),
+      decision.extend({
+        kind: z.literal("nudge"),
+        due_on: z.string().regex(dayPattern),
+        target,
+        source: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("thread"), activity_id: id, request: textValue }),
+          z.object({ kind: z.literal("stalled"), last_day: textValue, event: textValue }),
+          z.object({ kind: z.literal("deadline"), date_id: id, status: z.enum(["open", "proposed"]) }),
+        ]),
+      }),
+    ]),
+  ),
+  handled: z.array(z.object({ deal_id: id, activity_id: id, effect: noteEffect })),
+  withdrawn: z.array(draftRef),
+}) satisfies z.ZodType<DealDecisions>;
+
+async function readDealDecisions(signal: AbortSignal): Promise<DealDecisions> {
+  const response = await request(decisionPath, { signal });
+  if (!response.ok) throw Error("Deal decisions unavailable.");
+  return dealDecisions.parse(await response.json());
+}
+
+const docEmail = z.object({
+  id,
+  version,
+  conversation_id: id,
+  target_kind: z.literal("deal"),
+  target_id: id,
+  subject: textValue,
+  body: textValue,
+});
+
+export async function readDecisionEmail(turnId: string, signal: AbortSignal) {
+  const response = await request(`/api/engine/doc/email-drafts/${encodeURIComponent(turnId.toLowerCase())}`, {
+    signal,
+  });
+  if (!response.ok) throw Error("Email draft unavailable.");
+  const email = docEmail.parse(await response.json());
+  if (email.id !== turnId) throw Error("Email draft changed.");
+  return email;
+}
+
+export async function postDealDecision(path: string, body: string, status: "reviewed" | "undone" | "watch") {
+  const response = await request(`${decisionPath}/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  if (response.status >= 400 && response.status < 500) return "refused";
+  const result: unknown = await response.json().catch(() => null);
+  return response.ok && object(result) && (status === "watch" ? result.ok === true : result.status === status)
+    ? "saved"
+    : "unknown";
 }
