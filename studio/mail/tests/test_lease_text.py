@@ -89,7 +89,7 @@ class LeaseTextTests(unittest.TestCase):
         self.assertEqual(posted["coverage"], "complete")
         self.assertIsNone(posted["model"])
 
-    def test_no_text_is_posted_for_other_files_wrong_bytes_or_a_denied_download(self):
+    def test_no_text_is_posted_for_wrong_bytes_or_a_denied_download(self):
         data = pdf("LEASE AGREEMENT")
         for name, download in [("wrong-bytes.pdf", Reply(200, data=pdf("Other"))),
                                ("denied.pdf", Reply(404, {"error": "not_found"}, data=data))]:
@@ -102,14 +102,21 @@ class LeaseTextTests(unittest.TestCase):
                 copy.attachments = []
                 capture(CONFIG, state, lambda: None, door, copy, NOW + timedelta(days=1), self.fail)
                 self.assertEqual(text_posts(door), [])
+
+    def test_filed_non_pdf_skips_text_and_model_extraction(self):
         buffer = BytesIO()
         with ZipFile(buffer, "w") as archive:
             archive.writestr("[Content_Types].xml", "<Types/>")
             archive.writestr("word/document.xml", "<document/>")
         word = buffer.getvalue()
-        door = door_for(word, {})
-        capture(CONFIG, {}, lambda: None, door, filed_mail(word, "notes.docx"), NOW, lambda _: word)
+        door = door_for(word, {"existing": False, "structured_allowed": True, "extraction_id": SOURCE})
+        config = SimpleNamespace(**(vars(CONFIG) | {"claude": "/fixture/claude"}))
+        with patch("subprocess.run") as model:
+            self.assertTrue(capture(config, {}, lambda: None, door, filed_mail(word, "notes.docx"), NOW,
+                                    lambda _: word))
+        self.assertIn("/jobs/attachments", [path for _, path, _ in door.calls])
         self.assertEqual(text_posts(door), [])
+        model.assert_not_called()
 
     def test_page_text_maps_to_exact_coverage_without_moving_pages(self):
         from pypdf import PageObject
@@ -247,24 +254,40 @@ class LeaseTextTests(unittest.TestCase):
                 self.assertEqual(bodies[2]["readings"], [])
                 self.assertEqual(bodies[2]["sha256"], sha256(files["lease-b.pdf"]).hexdigest())
 
-    def test_a_generic_pdf_posts_its_text_but_never_reaches_the_model(self):
+    def test_a_complete_generic_pdf_posts_structured_extraction(self):
         allowed = {"existing": False, "structured_allowed": True, "extraction_id": SOURCE}
+        pages = ["Closing summary", "Commencement Date: January 1, 2027"]
+        data = pdf(*pages)
+        door = door_for(data, lambda body: Reply(201, allowed if body["method"] == "pdf_text" else {}))
+        reply = SimpleNamespace(stdout=json.dumps({"structured_output": {"readings": [READING]}}))
+        config = SimpleNamespace(**(vars(CONFIG) | {"claude": "/fixture/claude"}))
+        with patch("subprocess.run", return_value=reply) as model:
+            self.assertTrue(capture(config, {}, lambda: None, door, filed_mail(data, "closing-summary.pdf"), NOW,
+                                    lambda _: data))
+        model.assert_called_once()
+        self.assertEqual(json.loads(model.call_args.kwargs["input"]), {"pages": pages})
+        text, structured = text_posts(door)
+        self.assertEqual((text["method"], text["coverage"]), ("pdf_text", "complete"))
+        self.assertEqual(structured["method"], "structured_extraction")
+        self.assertEqual(structured["source_id"], SOURCE)
+        self.assertEqual(structured["sha256"], sha256(data).hexdigest())
+        self.assertEqual(structured["readings"], [READING])
+
+    def test_incomplete_pdfs_post_coverage_without_invoking_the_model(self):
+        refused = {"existing": False, "structured_allowed": False, "extraction_id": SOURCE}
         reply = SimpleNamespace(stdout=json.dumps({"structured_output": {"readings": []}}))
         config = SimpleNamespace(**(vars(CONFIG) | {"claude": "/fixture/claude"}))
         cases = [
-            ("equipment-inventory.pdf", pdf("Equipment inventory", "Dental chair, 3 units"), 0),
-            ("scan0042.pdf", pdf("AMENDMENT", "Extension terms"), 1),
-            ("Example LOI.pdf", pdf("Proposal", "Terms"), 1),
-            ("signed-lease.pdf", pdf("Signed copy", "Terms"), 1),
+            ("partial", pdf("LEASE AGREEMENT", "")),
+            ("no_text", pdf("", "")),
+            ("unavailable", b"%PDF-1.7\nnot a document\n%%EOF"),
         ]
-        for name, data, calls in cases:
-            with self.subTest(name=name):
-                door = door_for(data, lambda body: Reply(201, allowed if body["method"] == "pdf_text" else {}))
+        for coverage, data in cases:
+            with self.subTest(coverage=coverage):
+                door = door_for(data, refused)
                 with patch("subprocess.run", return_value=reply) as model:
-                    self.assertTrue(capture(config, {}, lambda: None, door, filed_mail(data, name), NOW,
+                    self.assertTrue(capture(config, {}, lambda: None, door, filed_mail(data, "lease.pdf"), NOW,
                                             lambda _: data))
-                self.assertEqual(model.call_count, calls)
-                text = text_posts(door)[0]
-                self.assertEqual((text["method"], text["sha256"]), ("pdf_text", sha256(data).hexdigest()))
-                self.assertEqual(text["coverage"], "complete")
-                self.assertEqual(len(text_posts(door)), 1 + calls)
+                model.assert_not_called()
+                [text] = text_posts(door)
+                self.assertEqual((text["method"], text["coverage"]), ("pdf_text", coverage))
