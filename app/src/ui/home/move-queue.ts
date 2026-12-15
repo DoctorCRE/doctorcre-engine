@@ -299,13 +299,18 @@ function decisionMove(work: DecisionWork, today: string): DecisionMove {
   const { decision, record } = work;
   const nudge = decision.kind === "nudge";
   const due = nudge ? decision.due_on : null;
+  const stalled = decision.source.kind === "stalled" ? decision.source : null;
+  const context =
+    decision.deal_name?.trim() ||
+    record ||
+    (stalled && (decision.evidence[0]?.label.trim() || `${stalled.event} on ${stalled.last_day}`));
   const group = itemGroup(0, due, today);
   return {
     kind: "decision",
     work,
     id: decision.key,
-    record,
-    title: decision.reason,
+    record: nudge ? null : context,
+    title: nudge && context ? `${decision.reason} · ${context}` : decision.reason,
     category: nudge ? "Deal · Follow-up" : "Deal · Review",
     filter: nudge ? "tasks" : "email",
     status: "info",

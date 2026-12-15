@@ -47,7 +47,12 @@ import {
   undoAutomaticCompletion,
 } from "./dashboard-read";
 import { useHomeDealContext } from "./deal-context-read.ts";
-import { DealDecisionWorkbench, RecoveredDecisionDrafts } from "./deal-decision-workbench.tsx";
+import {
+  DealDecisionWorkbench,
+  DecisionSave,
+  RecoveredDecisionDrafts,
+  WatchActions,
+} from "./deal-decision-workbench.tsx";
 import type { DealGlance } from "./deal-tiles.ts";
 import { DocHandled } from "./doc-handled.tsx";
 import { DocSpark } from "./doc-spark.tsx";
@@ -88,7 +93,7 @@ import {
   taskCommand,
 } from "./inbox";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
-import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
+import { dismissMeetingReview, MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { MoveFocus, watchScope } from "./move-focus.tsx";
 import {
   decisionQueue,
@@ -175,6 +180,10 @@ const snoozeDate = new Intl.DateTimeFormat("en-US", {
 const isWaitingCard = (item: InboxItem) =>
   item.engine_marks === true &&
   (item.section === "held" || item.section === "snoozed" || (item.section === "working" && !draftRequiresReview(item)));
+
+function quickOpener(button: HTMLButtonElement) {
+  return button.closest(".home-quick-actions")?.parentElement?.querySelector<HTMLButtonElement>(".home-move-row");
+}
 
 // A click that did not come from focusing the button itself, such as the E/S
 // shortcut, returns focus to what the partner had focused in the row.
@@ -703,10 +712,18 @@ function ReviewMovePane({
   useLayoutEffect(() => {
     if (phone) dialog.current?.showModal();
   }, [phone]);
+  const stalled = move.kind === "decision" && move.work.decision.source.kind === "stalled";
+  const header = paneHeader(move);
   const content = (
     <>
       <header className="v2-pane-band v2-pane-band--controls">
-        <span className="home-focus-context">{paneHeader(move)}</span>
+        <div className="v2-pane-eyebrow">
+          <span className="v2-tag" data-status={move.status}>
+            {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
+            {move.category}
+          </span>
+        </div>
+        {header && <span className="home-focus-context">{header}</span>}
         {phone && (
           <button className="v2-btn v2-btn--quiet" type="button" onClick={close} aria-label="Close">
             Close
@@ -714,20 +731,16 @@ function ReviewMovePane({
         )}
       </header>
       <div className="v2-pane-body">
-        <div className="v2-pane-eyebrow">
-          <span className="v2-tag" data-status={move.status}>
-            {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
-            {move.category}
-          </span>
-        </div>
-        <h2 className="v2-pane-title">{move.title}</h2>
+        <h2 className="v2-pane-title">{stalled ? move.work.decision.reason : move.title}</h2>
         {children}
       </div>
-      <footer className="v2-pane-actions">
-        <a className="v2-btn v2-btn--primary" href={openHref}>
-          {openLabel}
-        </a>
-      </footer>
+      {!stalled && (
+        <footer className="v2-pane-actions">
+          <a className="v2-btn v2-btn--primary" href={openHref}>
+            {openLabel}
+          </a>
+        </footer>
+      )}
     </>
   );
   return (
@@ -1704,6 +1717,45 @@ function Inbox({
     openedLink.current = route.key;
     openCard(item, opener ?? root.current);
   }, [home, openCard, openingLocked, placed.current, redesigned, route.key]);
+  function reviewClientFor(item: InboxItem | null) {
+    return item && (hasEngineReview(item) || (item.review_reference && item.source_state === "needs_attention"))
+      ? client.review
+      : undefined;
+  }
+  function taskButtons(item: InboxItem) {
+    const target = dropTarget(item);
+    const dockProposalDrop = target?.kind === "suggestions" && target.ids.length === 1 ? target.ids[0] : undefined;
+    const snoozeButton = canSnooze(item) && (
+      <button
+        type="button"
+        className={redesigned ? "v2-btn v2-btn--secondary" : undefined}
+        data-home-snooze={redesigned ? "" : undefined}
+        disabled={redesigned ? openingLocked || !online : busy}
+        onClick={(event) => {
+          event.stopPropagation();
+          snoozeOpener.current =
+            quickOpener(event.currentTarget) ?? focusedInRow(event.currentTarget) ?? event.currentTarget;
+          openSnooze([item]);
+        }}
+      >
+        Snooze
+      </button>
+    );
+    const dropButton = target && (
+      <button
+        type="button"
+        className={redesigned ? "v2-btn v2-btn--secondary" : undefined}
+        disabled={busy || !!pending || !online}
+        onClick={(event) => {
+          event.stopPropagation();
+          setDropping({ item, opener: quickOpener(event.currentTarget) ?? event.currentTarget });
+        }}
+      >
+        Drop
+      </button>
+    );
+    return { snoozeButton, dropButton, dockProposalDrop };
+  }
   function renderRow(item: InboxItem, options: InboxRowOptions = {}) {
     const { renderReviewOnly = false, actionsOnly = false } = options;
     if (home && reviewing && cardKey(reviewing) === cardKey(item))
@@ -1727,9 +1779,7 @@ function Inbox({
       item.action_id !== null &&
       item.source_state === "needs_attention" &&
       (!item.engine_marks || item.section === "inbox");
-    const target = dropTarget(item);
-    const droppable = target !== null;
-    const dockProposalDrop = target?.kind === "suggestions" && target.ids.length === 1 ? target.ids[0] : undefined;
+    const { snoozeButton, dropButton, dockProposalDrop } = taskButtons(item);
     const reopenable = item.engine_marks && item.section === "done" && item.undo_completion && item.action_id;
     const reviewLabel =
       item.engine_marks && item.section === "inbox" && hasEngineReview(item)
@@ -1751,11 +1801,7 @@ function Inbox({
         change={(id, completed) => void changeStepItem(item, id, completed)}
       />
     );
-    const reviewClient =
-      reviewing &&
-      (hasEngineReview(reviewing) || (reviewing.review_reference && reviewing.source_state === "needs_attention"))
-        ? client.review
-        : undefined;
+    const reviewClient = reviewClientFor(reviewing);
     const activity =
       item.engine_marks && "source_activity" in item && object(item.source_activity) ? item.source_activity : null;
     const activityAt =
@@ -1885,30 +1931,6 @@ function Inbox({
       keepWordsWhole(item.title)
     ) : (
       item.title
-    );
-    const snoozeButton = snoozable && (
-      <button
-        type="button"
-        className={redesigned ? "v2-btn v2-btn--secondary" : undefined}
-        data-home-snooze={redesigned ? "" : undefined}
-        disabled={redesigned ? openingLocked : busy}
-        onClick={(event) => {
-          snoozeOpener.current = focusedInRow(event.currentTarget) ?? event.currentTarget;
-          openSnooze([item]);
-        }}
-      >
-        Snooze
-      </button>
-    );
-    const dropButton = droppable && (
-      <button
-        type="button"
-        className={redesigned ? "v2-btn v2-btn--secondary" : undefined}
-        disabled={busy || !!pending || !online}
-        onClick={(event) => setDropping({ item, opener: event.currentTarget })}
-      >
-        Drop
-      </button>
     );
     const tile = home ? tileOf(item) : null;
     const openEvidence = (opener: HTMLButtonElement) =>
@@ -2469,10 +2491,60 @@ function Inbox({
       }
     }
   }
+  function savingCard(value: boolean) {
+    if (value) void beginSave("card");
+    else endSave("card");
+  }
+  async function dropMeeting(key: string) {
+    const viewer = meetings.data?.actor;
+    if (!viewer || inFlight.current.size) return;
+    await beginSave("card");
+    try {
+      finishMeeting(key, await dismissMeetingReview(viewer, key));
+    } catch {
+      showNotice("Dismissal not confirmed. Check the meeting review.", true);
+    } finally {
+      endSave("card");
+    }
+  }
+  const quickDisabled = openingLocked || saving.size > 0 || outreach.busy || !online;
+  const decisionSave = { disabled: quickDisabled, saving: savingCard };
+  function quickActions(move: QueueMove) {
+    if (readOnly || move.filter !== "tasks") return null;
+    if (move.kind === "meeting")
+      return (
+        <button
+          type="button"
+          className="v2-btn v2-btn--secondary"
+          onClick={(event) => {
+            event.stopPropagation();
+            void dropMeeting(move.meeting.key);
+          }}
+        >
+          Drop
+        </button>
+      );
+    if (move.kind === "decision" && move.work.decision.kind === "nudge")
+      return (
+        <DecisionSave value={decisionSave}>
+          <WatchActions decision={move.work.decision} refresh={refreshDecisions} quick />
+        </DecisionSave>
+      );
+    if (move.kind !== "item" || tileOf(move.item) === "waiting" || isWaitingCard(move.item)) return null;
+    const { snoozeButton, dropButton, dockProposalDrop } = taskButtons(move.item);
+    const review = reviewClientFor(move.item);
+    return (
+      <>
+        {snoozeButton}
+        {(!review || dockProposalDrop) && dropButton}
+      </>
+    );
+  }
   function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     const open = paneShown && !outreach.picked && chosenId === move.id;
     const fee = moveDealFee(move);
+    const quick = quickActions(move);
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
         <button
@@ -2503,6 +2575,11 @@ function Inbox({
           {fee && <span className="home-move-fee">{wholeDollars.format(fee.estimatedFee)}</span>}
           <DisclosureChevron className="home-move-chevron" />
         </button>
+        {quick && (
+          <fieldset className="home-quick-actions" aria-label={move.title} disabled={quickDisabled}>
+            {quick}
+          </fieldset>
+        )}
       </div>
     );
   }
@@ -2528,14 +2605,16 @@ function Inbox({
           openHref={`/deals?deal=${move.work.decision.deal_id}`}
           openLabel="Open deal"
         >
-          <DealDecisionWorkbench
-            work={move.work}
-            drafts={drafts}
-            client={client.linkedReview.client}
-            docLinkRequest={docLinkRequest}
-            readOnly={readOnly}
-            refresh={refreshDecisions}
-          />
+          <DecisionSave value={decisionSave}>
+            <DealDecisionWorkbench
+              work={move.work}
+              drafts={drafts}
+              client={client.linkedReview.client}
+              docLinkRequest={docLinkRequest}
+              readOnly={readOnly}
+              refresh={refreshDecisions}
+            />
+          </DecisionSave>
         </ReviewMovePane>
       );
     const item = move.kind === "item" ? move.item : null;
@@ -2577,7 +2656,15 @@ function Inbox({
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true, detailFacts: record.facts })}
         <OutreachDraft move={move} actor={actor} />
-        {move.kind === "meeting" && <MeetingReview data={meetings.data} review={move.meeting} finish={finishMeeting} />}
+        {move.kind === "meeting" && (
+          <MeetingReview
+            data={meetings.data}
+            review={move.meeting}
+            finish={finishMeeting}
+            saving={savingCard}
+            disabled={quickDisabled || readOnly}
+          />
+        )}
         {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
         {move.kind === "date" && (
           <p>

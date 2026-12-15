@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import type { DealChangeRequest } from "../../../../shared/deals.ts";
 import type {
   DealDecisions,
@@ -24,6 +24,8 @@ type Command =
   | { path: "watch"; status: "watch"; input: Omit<DecisionWatchCommand, "idempotency_key"> };
 
 type Refresh = () => Promise<unknown>;
+
+export const DecisionSave = createContext<{ disabled: boolean; saving: (busy: boolean) => void } | null>(null);
 
 async function dealRequest(path: string, init: RequestInit): Promise<Response> {
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
@@ -59,6 +61,7 @@ function DecisionCommand({
   refresh: Refresh;
   saved?: () => void;
 }) {
+  const queue = useContext(DecisionSave);
   const intent = JSON.stringify([command.path, command.input]);
   const request = useRef<{ intent: string; body: string }>(null);
   const lock = useRef(false);
@@ -66,8 +69,18 @@ function DecisionCommand({
   const state = result?.intent === intent ? result.state : undefined;
 
   async function submit() {
-    if (lock.current) return;
+    if (lock.current || queue?.disabled) return;
     lock.current = true;
+    queue?.saving(true);
+    try {
+      await saveCommand();
+    } finally {
+      lock.current = false;
+      queue?.saving(false);
+    }
+  }
+
+  async function saveCommand() {
     const frozen =
       request.current?.intent === intent
         ? request.current
@@ -85,7 +98,6 @@ function DecisionCommand({
       onPendingChange?.(false);
     }
     setResult({ intent, state: outcome });
-    lock.current = false;
     if (outcome !== "saved") return;
     saved?.();
     await refresh();
@@ -107,8 +119,11 @@ function DecisionCommand({
       <button
         className="v2-btn v2-btn--secondary"
         type="button"
-        disabled={disabled || result?.state === "saving"}
-        onClick={() => void submit()}
+        disabled={disabled || queue?.disabled || result?.state === "saving"}
+        onClick={(event) => {
+          event.stopPropagation();
+          void submit();
+        }}
       >
         {state === "unknown" ? `Retry ${label}` : state === "saving" ? "Saving…" : label}
       </button>
@@ -212,6 +227,45 @@ function ParkDeal({ id, seen, refresh }: { id: string; seen: number | undefined;
   );
 }
 
+export function WatchActions({
+  decision,
+  refresh,
+  quick = false,
+}: {
+  decision: NudgeDecision;
+  refresh: Refresh;
+  quick?: boolean;
+}) {
+  const active = decision.effects.find((effect) => effect.kind === "watch");
+  const watch = active ? { id: active.id, version: active.version } : null;
+  const controls: readonly [DecisionWatchCommand["action"], string][] =
+    quick || decision.source.kind === "stalled"
+      ? [
+          ["snooze", quick ? "Snooze" : "Snooze 1 hour"],
+          ["end", "Drop"],
+        ]
+      : watch
+        ? [
+            ["pause", "Pause watch"],
+            ["snooze", "Snooze 1 hour"],
+            ["delivery", "Keep watch in Doc"],
+            ["end", "End watch"],
+          ]
+        : [["create", "Watch this"]];
+  return controls.map(([action, label]) => (
+    <DecisionCommand
+      key={`${action}:${watch?.version ?? ""}:${decision.digest}`}
+      command={{
+        path: "watch",
+        status: "watch",
+        input: { target: decision.target, basis: decision.digest, watch, action },
+      }}
+      label={label}
+      refresh={refresh}
+    />
+  ));
+}
+
 function NudgeDetails({
   decision,
   readOnly,
@@ -221,27 +275,12 @@ function NudgeDetails({
   readOnly: boolean;
   refresh: Refresh;
 }) {
-  const active = decision.effects.find((effect) => effect.kind === "watch");
-  const watch = active ? { id: active.id, version: active.version } : null;
   const stalled = decision.source.kind === "stalled" ? decision.source : null;
-  const controls: readonly [DecisionWatchCommand["action"], string][] = stalled
-    ? [
-        ["snooze", "Snooze 1 hour"],
-        ["end", "Drop"],
-      ]
-    : watch
-      ? [
-          ["pause", "Pause watch"],
-          ["snooze", "Snooze 1 hour"],
-          ["delivery", "Keep watch in Doc"],
-          ["end", "End watch"],
-        ]
-      : [["create", "Watch this"]];
   return (
     <>
       {stalled ? (
         <>
-          <h3>{decision.deal_name ?? decision.evidence[0]?.label}</h3>
+          <h3>{decision.deal_name?.trim() || decision.evidence[0]?.label || "Deal follow-up"}</h3>
           <p>{decision.summary ?? decision.evidence[1]?.label ?? `${stalled.event} on ${stalled.last_day}`}</p>
         </>
       ) : (
@@ -266,19 +305,7 @@ function NudgeDetails({
             </a>
           )}
           {stalled && !readOnly && <ParkDeal id={decision.deal_id} seen={stalled.seen_change_id} refresh={refresh} />}
-          {!readOnly &&
-            controls.map(([action, label]) => (
-              <DecisionCommand
-                key={`${action}:${watch?.version ?? ""}:${decision.digest}`}
-                command={{
-                  path: "watch",
-                  status: "watch",
-                  input: { target: decision.target, basis: decision.digest, watch, action },
-                }}
-                label={label}
-                refresh={refresh}
-              />
-            ))}
+          {!readOnly && <WatchActions decision={decision} refresh={refresh} />}
         </div>
       )}
     </>

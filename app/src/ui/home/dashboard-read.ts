@@ -581,6 +581,7 @@ const effects = z.discriminatedUnion("kind", [
 const decision = z.object({
   key: textValue,
   deal_id: id,
+  deal_name: textValue.exactOptional(),
   digest,
   reason: textValue,
   evidence: z.array(z.object({ label: textValue, href })),
@@ -626,11 +627,17 @@ const dealDecisions = z.object({
       }),
       decision.extend({
         kind: z.literal("nudge"),
+        summary: textValue.exactOptional(),
         due_on: z.string().regex(dayPattern),
         target,
         source: z.discriminatedUnion("kind", [
           z.object({ kind: z.literal("thread"), activity_id: id, request: textValue }),
-          z.object({ kind: z.literal("stalled"), last_day: textValue, event: textValue }),
+          z.object({
+            kind: z.literal("stalled"),
+            last_day: textValue,
+            event: textValue,
+            seen_change_id: z.int().nonnegative().exactOptional(),
+          }),
           z.object({ kind: z.literal("deadline"), date_id: id, status: z.enum(["open", "proposed"]) }),
         ]),
       }),

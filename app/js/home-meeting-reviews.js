@@ -23,13 +23,13 @@ const when = review => {
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 
 // Both answers share the engine receipt key so the first one wins across tabs.
-async function engineReviewKey(actor, key) {
+async function engineReviewArgs(actor, key) {
   const identity = new TextEncoder().encode(JSON.stringify(['home-meeting-review', actor, key]));
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', identity), 0, 16);
   bytes[6] = (bytes[6] & 15) | 128;
   bytes[8] = (bytes[8] & 63) | 128;
   const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+  return { idempotency_key: hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-') };
 }
 
 const receiptConflict = Symbol('receipt conflict');
@@ -65,7 +65,12 @@ async function saveEngineReview({ args, key, action, deal }) {
   return { ok: true, notice };
 }
 
-export function mountHomeMeetingReviews({ document, client, host, engine = false, onAnswer }) {
+export async function dismissMeetingReview(actor, key) {
+  const args = await engineReviewArgs(actor, key);
+  return saveEngineReview({ args, key, action: "dismiss" });
+}
+
+export function mountHomeMeetingReviews({ document, client, host, engine = false, onAnswer, onSaving }) {
   const { el } = domElements(document);
   let view = {}, actor = null, handled = new Set(), generation = 0, disposed = false, notice = '', commands, openKey = null;
   const decisions = new Map(), choices = new Map();
@@ -214,6 +219,7 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
     if (prior?.state === 'submitting' || (uncertain && (!retained || prior.action !== action)) || (action === 'log' && !deal)) return;
     const ticket = generation, binding = actor;
     decisions.set(review.key, { state: 'submitting', deal, action }); notice = ''; render();
+    onSaving?.(true);
     try {
       if (!commands) {
         const { createRetainedCommands } = await import('./retained-commands.mjs');
@@ -224,7 +230,7 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
         const happenedAt = new Date(review.start).toISOString();
         const summary = `Meeting: ${review.title}`;
         request = engine
-          ? { idempotency_key: await engineReviewKey(binding, review.key), ...(action === 'log' && {
+          ? { ...await engineReviewArgs(binding, review.key), ...(action === 'log' && {
             kind: 'meeting', calendar_review_key: review.key, happened_at: happenedAt, about: [{ deal_id: deal.id }], summary,
           }) }
           : action === 'dismiss'
@@ -250,6 +256,8 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
       if (disposed || ticket !== generation || actor !== binding) return;
       if (error.pendingRequest) decisions.set(review.key, { state: 'uncertain', deal, action, error: action === 'dismiss' ? 'Dismissal not confirmed yet. Check dismissal before choosing again.' : 'Not confirmed yet. Check the meeting log before choosing again.' });
       else decisions.set(review.key, { state: 'failed', action, error: action === 'dismiss' ? 'The meeting was not dismissed. Try again.' : 'The meeting was not logged. Try again or choose another deal.' });
+    } finally {
+      onSaving?.(false);
     }
     render();
   };
