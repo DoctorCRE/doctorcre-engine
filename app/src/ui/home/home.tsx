@@ -47,6 +47,7 @@ import {
 } from "./dashboard-read";
 import { useHomeDealContext } from "./deal-context-read.ts";
 import type { DealGlance } from "./deal-tiles.ts";
+import { DocHandled } from "./doc-handled.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
@@ -2641,6 +2642,18 @@ function Inbox({
           <section className="home-queue" aria-label="Your Moves">
             {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
             {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
+            <DocHandled
+              day={meetingDay}
+              show={settled}
+              phone={phone}
+              readOnly={readOnly}
+              refreshHome={() =>
+                Promise.all([
+                  cache.invalidateQueries({ queryKey, exact: true }),
+                  cache.invalidateQueries({ queryKey: ["home-deals"], exact: true }),
+                ])
+              }
+            />
             {settled && (
               <header className="home-band">
                 <h2 tabIndex={-1}>Your Moves</h2>
