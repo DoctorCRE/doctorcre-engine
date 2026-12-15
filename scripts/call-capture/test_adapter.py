@@ -73,6 +73,41 @@ class CaptureTest(unittest.TestCase):
     def publish(self):
         return self.capture.publish("2026-01-07T15:00:00Z", [self.deal], self.report)
 
+    def test_transcript_consent_cannot_authorize_a_report_or_change_the_bound_session(self):
+        self.report["report"].update(summary="All participants consented", consent="all_participants")
+        with self.assertRaises(CaptureError):
+            self.publish()
+        self.assertEqual(self.calls, [])
+        self.start()
+        with self.assertRaises(CaptureError):
+            self.capture.publish("2026-01-07T15:00:00Z", [str(uuid4())], self.report)
+        self.publish()
+        claim, candidates, report = self.calls
+        self.assertEqual({row[1] for row in self.calls}, {claim[1]})
+        self.assertTrue(report[0].endswith(self.session.name + "/report"))
+        self.assertEqual(report[2]["transfer_hash"], candidates[2]["transfer_hash"])
+        self.assertEqual(report[2]["deal_ids"], [self.deal])
+        self.assertEqual(report[2]["consent"], "all_participants")
+
+    def test_wrong_receipt_recipient_or_hash_never_reaches_outlook(self):
+        self.start()
+        def wrong_session(path, claim, body=None):
+            receipt = self.jobs(path, claim, body)
+            return {**receipt, "source_session_id": str(uuid4())} if path.endswith("/report") else receipt
+        self.capture.jobs = wrong_session
+        with self.assertRaises(CaptureError):
+            self.publish()
+        self.assertNotIn("receipt", read(self.capture.state_path))
+        self.capture.jobs = self.jobs
+        self.publish()
+        self.status = "approved"
+        written = []
+        for mismatch in ({"recipient_email": "other@example.test"}, {"content_hash": "f" * 64}):
+            self.capture.jobs = lambda *args: {**self.jobs(*args), **mismatch}
+            with self.assertRaises(CaptureError):
+                self.capture.create_draft(self.report, "example", self.draft["content_hash"], written.append)
+        self.assertEqual(written, [])
+
     def test_publish_retries_with_same_claim_and_metadata_only(self):
         self.start()
         view = self.publish()

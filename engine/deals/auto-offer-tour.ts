@@ -13,16 +13,24 @@ import {
 	settleTerms,
 	type TermChoices,
 } from "../../shared/offer-reconciliation.ts";
+import { lockEmail } from "../activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
+import { beforeEmailHistory } from "../leads/email-history.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
-import { comparison, offerRounds, tourPlans } from "./mail-comparison.ts";
+import {
+	comparison,
+	offerRounds,
+	reviewedMail,
+	seedInboundMail,
+	tourPlans,
+} from "./mail-comparison.ts";
 import { savePlan } from "./tours.ts";
 
 const uuid = z.string().refine(isUuid).toLowerCase();
@@ -130,16 +138,24 @@ const withFileTerms = <Term extends { field: string }>(term: z.ZodType<Term>) =>
 		);
 const storedOffer = withFileTerms(storedFileTerm);
 // A status read beside file terms is stated in the mail, never assumed open.
-const offer = z.preprocess((body, ctx) => {
-	if (
-		body &&
-		typeof body === "object" &&
-		"attachment_terms" in body &&
-		!("status" in body)
-	)
-		ctx.addIssue({ code: "custom", path: ["status"], message: "stated" });
-	return body;
-}, withFileTerms(fileTerm));
+const offer = z.preprocess(
+	(body, ctx) => {
+		if (
+			body &&
+			typeof body === "object" &&
+			"attachment_terms" in body &&
+			!("status" in body)
+		)
+			ctx.addIssue({ code: "custom", path: ["status"], message: "stated" });
+		return body;
+	},
+	withFileTerms(fileTerm).safeExtend({
+		link_change_id: z
+			.string()
+			.regex(/^[1-9]\d{0,18}$/)
+			.optional(),
+	}),
+);
 
 const tour = z.strictObject({
 	...source,
@@ -164,7 +180,8 @@ const tour = z.strictObject({
 type Db = Transaction<DB>;
 type OnDeal = { deal_id: string };
 type Source = OnDeal & { activity_id: string; evidence: string };
-type OfferRequest = z.output<typeof offer> & OnDeal;
+type OfferInput = z.output<typeof offer> & OnDeal;
+type OfferRequest = Omit<OfferInput, "link_change_id">;
 type Offer = z.output<typeof storedOffer> & OnDeal;
 type Tour = z.output<typeof tour> & OnDeal;
 type Report = Offer | Tour;
@@ -449,7 +466,7 @@ async function validateLinks(tx: Db, report: Report) {
 
 async function replayReport(
 	tx: Db,
-	{ deal_id, activity_id }: Report,
+	{ deal_id, activity_id }: OnDeal & { activity_id: string },
 	kind: string,
 	report_hash: string,
 ): Promise<JsonObject | undefined> {
@@ -560,10 +577,55 @@ async function capture(
 	return saved ?? { status: "pending", deal_id, change_id: id };
 }
 
+async function captureOffer(
+	tx: Db,
+	{ link_change_id, ...request }: OfferInput,
+	mailbox: string,
+) {
+	const { activity_id, deal_id, evidence } = request;
+	const email = await tx
+		.selectFrom("email")
+		.select("message_id")
+		.where("activity_id", "=", activity_id)
+		.executeTakeFirst();
+	await lockEmail(tx, email?.message_id ?? activity_id);
+	if (link_change_id) {
+		await sql`select from deal where id=${deal_id} for update`.execute(tx);
+		const {
+			rows: [source],
+		} = await sql<{
+			body: string;
+			authored: string | null;
+			known: string | null;
+		}>`
+ select f.body,f.authored,(select report_hash from deal_mail_change r
+ where r.deal_id=f.deal_id and r.activity_id=f.activity_id and r.kind='offer' order by created_at,id limit 1) known
+ from (${reviewedMail(mailbox)}) f where f.activity_id=${activity_id} and f.deal_id=${deal_id}
+ and f.link_change_id=${link_change_id}`.execute(tx);
+		if (
+			!source ||
+			!(source.authored ?? beforeEmailHistory(source.body)).includes(evidence)
+		)
+			reject("filing_changed", 409);
+		if (source.known) {
+			const prior = await replayReport(tx, request, "offer", source.known);
+			if (prior) return prior;
+		}
+	}
+	const result = await capture(tx, request);
+	if (result.status !== "dismissed")
+		await seedInboundMail(tx, deal_id, request);
+	return result;
+}
+
 function mailSave<Fields extends JsonObject>(
 	verb: string,
 	schema: z.ZodType<Fields>,
-	change: (tx: Db, request: Fields & OnDeal) => Promise<JsonObject>,
+	change: (
+		tx: Db,
+		request: Fields & OnDeal,
+		mailbox: string,
+	) => Promise<JsonObject>,
 ) {
 	return (c: Context<NextSaveEnv>): Promise<Response> | Response => {
 		const stamp = c.get("stamp");
@@ -571,6 +633,7 @@ function mailSave<Fields extends JsonObject>(
 			return refuse(c, new Refusal(403, "unknown_job"));
 		const deal = c.req.param("deal");
 		if (!isUuid(deal)) return refuse(c, new Refusal(404, "not_found"));
+		const mailbox = stamp.for_user;
 		// A captured email may be routed independently from two mailboxes.
 		c.set("stamp", { job: "mail_capture" });
 		return answerNextSave(
@@ -586,13 +649,16 @@ function mailSave<Fields extends JsonObject>(
 					});
 				return { ...parsed.data, deal_id: deal.toLowerCase() };
 			},
-			change,
+			(tx, request) => change(tx, request, mailbox),
+			200,
+			(request) =>
+				"link_change_id" in request ? { ...request, mailbox } : request,
 		);
 	};
 }
 
 export const autoOfferTour = new Hono<NextSaveEnv>()
-	.post("/deals/:deal/auto-offers", mailSave("auto-offer", offer, capture))
+	.post("/deals/:deal/auto-offers", mailSave("auto-offer", offer, captureOffer))
 	.post(
 		"/deals/:deal/auto-tour-plans",
 		mailSave("auto-tour-plan", tour, capture),
@@ -634,6 +700,30 @@ function parseReport(row: Entry) {
 		...(row.kind === "offer" ? storedOffer : tour).parse(report),
 		deal_id: row.deal_id,
 	};
+}
+
+export async function inboundOffers(tx: Db, deal: string, activity: string) {
+	const rows = await records(tx, deal)
+		.leftJoin("offer as filed", "filed.id", "c.offer_id")
+		.select([
+			"c.offer_id",
+			"filed.round",
+			sql<
+				string | null
+			>`(select max(id)::text from change where table_name='offer' and record=jsonb_build_object('id',filed.id))`.as(
+				"change_id",
+			),
+		])
+		.where("c.activity_id", "=", activity)
+		.where("c.kind", "=", "offer")
+		.where("c.decision", "!=", "dismiss")
+		.orderBy("c.created_at")
+		.orderBy("c.id")
+		.execute();
+	return rows.flatMap((row) => {
+		const report = parseReport(row);
+		return "property_id" in report ? [{ report, row }] : [];
+	});
 }
 
 /** What the partner sees and may do with one report, the same in review and decision. */
@@ -684,7 +774,7 @@ function reviewOf(
 	};
 }
 
-async function review(tx: Db, deal: string) {
+export async function reviewMailChanges(tx: Db, deal: string) {
 	const entries = await records(tx, deal)
 		.where("c.decision", "=", "pending")
 		.orderBy("c.created_at")
@@ -791,7 +881,9 @@ export const mailChanges = new Hono<DatabaseEnv & NextSaveEnv>()
 	.get(path, async (c) => {
 		const deal = c.req.param("deal");
 		if (!isUuid(deal)) return refuse(c, new Refusal(404, "not_found"));
-		return answerNextRead(c, "read-proposal", (tx) => review(tx, deal));
+		return answerNextRead(c, "read-proposal", (tx) =>
+			reviewMailChanges(tx, deal),
+		);
 	})
 	.post(`${path}/:id/decision`, async (c) => {
 		const { deal, id } = c.req.param();

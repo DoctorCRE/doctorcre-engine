@@ -561,3 +561,56 @@ test("the mail page gives each provisioned mailbox its own revision of the exact
 		revisions.add(changed.revision);
 	}
 });
+
+test("reviewed mail pages by filing time for the owner only and rechecks competing choices", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID(),
+		other = randomUUID(),
+		deal = randomUUID(),
+		alternative = randomUUID();
+	await db.query(`set engine.job='old_system';
+ insert into party(id,kind,name) values ('${owner}','person','Example Partner'),('${other}','person','Example Other');
+ insert into app_user(id,slug,is_account_partner) values ('${owner}','example',true),('${other}','other',true);
+ insert into deal(id,name,owner_user_id) values ('${deal}','Example A','${owner}'),('${alternative}','Example B','${owner}')`);
+	const queue = async (for_user = "example", after = "") => {
+		const [code, body] = await save(
+			{ job: "mail_capture", for_user },
+			`router-queue?limit=1${after ? `&after=${after}` : ""}`,
+			{},
+			"GET",
+		);
+		assert.equal(code, 200, JSON.stringify(body));
+		assert.deepEqual(body.emails, []);
+		return body;
+	};
+	const ids = [randomUUID(), randomUUID()].sort();
+	for (const id of ids) {
+		await db.query(`begin;
+ insert into activity(id,kind,happened_at) values ('${id}','email',now()-interval '50 days');
+ insert into email(activity_id,sender,subject,body,message_id) values ('${id}','broker@example.test','Offer','Proposed rent is 32','${id}');
+ insert into email_mailbox(activity_id,user_id) values ('${id}','${owner}'),('${id}','${other}');
+ set local engine.job='';set local engine.user_id='${owner}';
+ insert into activity_about(activity_id,deal_id) values ('${id}','${deal}');commit;`);
+	}
+	const first = await queue();
+	assert.deepEqual((await queue("other")).reviewed, []);
+	assert.ok(typeof first.next_cursor === "string");
+	const second = await queue("example", first.next_cursor);
+	assert.equal(second.next_cursor, null);
+	for (const page of [first, second]) {
+		assert.ok(Array.isArray(page.reviewed));
+		assert.equal(page.reviewed.length, 1);
+		assert.equal(page.reviewed[0].deal_id, deal);
+		assert.match(page.reviewed[0].link_change_id, /^\d+$/);
+	}
+	assert.ok(Array.isArray(second.reviewed));
+	const id = first.next_cursor;
+	await db.query(
+		`insert into activity_about(activity_id,deal_id) values ('${id}','${alternative}')`,
+	);
+	assert.partialDeepStrictEqual((await queue()).reviewed, [
+		{ activity_id: second.reviewed[0].activity_id },
+	]);
+});
