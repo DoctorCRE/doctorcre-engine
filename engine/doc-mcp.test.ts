@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { URL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { withDocTools } from "./doc-tool-session.ts";
 import {
 	DocAnswerRefusal,
 	type DocClaimState,
@@ -41,6 +45,31 @@ import worker from "./worker.ts";
 
 before(setup);
 after(cleanup);
+
+const knowledgeToolNames = ["search_knowledge", "read_knowledge_items"];
+const ordinaryReadToolNames = [
+	"find",
+	"find_vendors",
+	"read_metric",
+	"read",
+	"attention_summary",
+	"mail_priorities",
+	"search_mail",
+	"read_document_text",
+	"find_documents",
+	"read_mail",
+	"read_playbook",
+	"read_guidance",
+	"search_territory_radar",
+	"search_lead_reservoir",
+];
+const draftToolNames = [...knowledgeToolNames, "draft_from_template"];
+const saveToolNames = ["propose_save", "validate_answer"];
+const bareToolNames = [
+	...draftToolNames,
+	...ordinaryReadToolNames,
+	...saveToolNames,
+];
 
 test("the engine speaks MCP only to the link credential and its current private claim", async () => {
 	const { credential } = await issue(owner);
@@ -87,27 +116,7 @@ test("the engine speaks MCP only to the link credential and its current private 
 	} = await listed.json<{ result: { tools: { name: string }[] } }>();
 	assert.deepEqual(
 		tools.map(({ name }) => name),
-		[
-			"search_knowledge",
-			"read_knowledge_items",
-			"draft_from_template",
-			"find",
-			"find_vendors",
-			"read_metric",
-			"read",
-			"attention_summary",
-			"mail_priorities",
-			"search_mail",
-			"read_document_text",
-			"find_documents",
-			"read_mail",
-			"read_playbook",
-			"read_guidance",
-			"search_territory_radar",
-			"search_lead_reservoir",
-			"propose_save",
-			"validate_answer",
-		],
+		bareToolNames,
 	);
 	await tool(request, "confirm", {}, true);
 	await db.query(
@@ -118,6 +127,193 @@ test("the engine speaks MCP only to the link credential and its current private 
 	const current = await claim(owner);
 	await issue(owner);
 	assert.equal((await send(credential, current)("tools/list")).status, 401);
+});
+
+test("Doc tool lists keep their order, claim-independent JSON and byte limits", async (t) => {
+	const withTemplates = [...draftToolNames, "draft_from_file_template"];
+	const ordinary = [
+		...withTemplates,
+		...ordinaryReadToolNames,
+		...saveToolNames,
+	];
+	const debrief = [
+		...withTemplates,
+		...ordinaryReadToolNames,
+		"read_debrief",
+		...saveToolNames,
+	];
+	const skillReads = [...withTemplates, "read"];
+	const skillEnd = ["read_document_text", "validate_answer"];
+	const stagingSkill = [...skillReads, "stage_skill_result", ...skillEnd];
+	const emailSkill = [...skillReads, "propose_save", ...skillEnd];
+	const cases: {
+		name: string;
+		context?: object;
+		kind?: "lead";
+		secondOpinion?: true;
+		storage?: "skill" | "template" | "none";
+		names: string[];
+		proposalKinds?: string[];
+		listLimit?: number;
+		schemaLimit?: number;
+	}[] = [
+		{
+			name: "ordinary",
+			names: ordinary,
+			listLimit: 25_928,
+			schemaLimit: 19_229,
+		},
+		{ name: "bare", storage: "none", names: bareToolNames, listLimit: 22_353 },
+		{
+			name: "second opinion",
+			secondOpinion: true,
+			names: [
+				...knowledgeToolNames,
+				...ordinaryReadToolNames,
+				"validate_answer",
+			],
+		},
+		{
+			name: "debrief",
+			context: { debrief: true },
+			names: debrief,
+			proposalKinds: ["debrief"],
+		},
+		{
+			name: "knowledge draft",
+			context: { knowledge_draft: true },
+			names: ordinary,
+			proposalKinds: ["knowledge_draft"],
+		},
+		{
+			name: "combined",
+			context: { debrief: true, knowledge_draft: true },
+			names: debrief,
+			proposalKinds: ["knowledge_draft", "debrief"],
+		},
+		{
+			name: "client website",
+			context: { skill: "client_website" },
+			names: stagingSkill,
+		},
+		{
+			name: "LOI comparison",
+			context: { skill: "compare_lois" },
+			names: stagingSkill,
+		},
+		{
+			name: "backup LOI comparison",
+			context: { skill: "compare_lois" },
+			storage: "template",
+			names: [...skillReads, ...skillEnd],
+		},
+		{
+			name: "requirement email",
+			context: { skill: "requirement_email" },
+			names: emailSkill,
+		},
+		{
+			name: "lead outreach",
+			context: { skill: "lead_outreach" },
+			kind: "lead",
+			names: emailSkill,
+		},
+	];
+	const unused = () =>
+		assert.fail("Listing tools must not use template storage");
+	const bindings = {
+		DEAL_DOCUMENTS: { head: unused, get: unused, put: unused, delete: unused },
+	};
+	const { connectionString } = env().DATABASE;
+
+	for (const variant of cases) {
+		await t.test(variant.name, async (t) => {
+			const {
+				kind = "deal",
+				storage = "skill",
+				context,
+				secondOpinion,
+			} = variant;
+			async function listTools(user: string, record: string) {
+				const id = await claim(user, {
+					kind,
+					id: record,
+					...context,
+					...(secondOpinion && { second_opinion_of: randomUUID() }),
+				});
+				const tools = await docLinkOwnerTransaction(
+					connectionString,
+					user,
+					(tx) =>
+						withDocTools(
+							tx,
+							user,
+							id,
+							connectionString,
+							"backup",
+							async (server) => {
+								const client = new Client({ name: "fixture", version: "1" });
+								const [link, engine] = InMemoryTransport.createLinkedPair();
+								try {
+									await server.connect(engine);
+									await client.connect(link);
+									return (await client.listTools()).tools;
+								} finally {
+									await client.close();
+								}
+							},
+							storage === "skill" ? bindings : undefined,
+							storage === "none" ? undefined : bindings,
+						),
+				);
+				assert.ok(tools, "Expected a current Doc claim");
+				return tools;
+			}
+
+			t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
+			const tools = await listTools(owner, kind === "lead" ? lead : deal);
+			t.mock.timers.setTime(Date.UTC(2026, 1, 1));
+			const otherTools = await listTools(
+				other,
+				kind === "lead" ? duplicate : sameNameDeal,
+			);
+			assert.deepEqual(
+				tools.map(({ name }) => name),
+				variant.names,
+			);
+			const serialized = JSON.stringify(tools);
+			assert.equal(JSON.stringify(otherTools), serialized);
+
+			const proposal = tools.find(({ name }) => name === "propose_save");
+			if (proposal) {
+				const kinds = z
+					.object({ enum: z.array(z.string()) })
+					.parse(proposal.inputSchema.properties?.kind).enum;
+				assert.deepEqual(
+					kinds.filter(
+						(kind) => kind === "debrief" || kind === "knowledge_draft",
+					),
+					variant.proposalKinds ?? [],
+				);
+			}
+			if (variant.listLimit !== undefined) {
+				const bytes = Buffer.byteLength(serialized);
+				assert.ok(
+					bytes <= variant.listLimit,
+					`Tool list is ${bytes} bytes, limit ${variant.listLimit}`,
+				);
+			}
+			if (variant.schemaLimit !== undefined) {
+				const bytes = Buffer.byteLength(
+					JSON.stringify(tools.map(({ inputSchema }) => inputSchema)),
+				);
+				assert.ok(
+					bytes <= variant.schemaLimit,
+					`Input schemas are ${bytes} bytes, limit ${variant.schemaLimit}`,
+				);
+			}
+		});
+	}
 });
 
 test("Doc reads keep the claim's remaining time limit", async (t) => {
