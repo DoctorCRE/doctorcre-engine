@@ -114,9 +114,16 @@ async function dispatchedDocCopy(historical = false) {
 	}
 
 	const binding_id = randomUUID();
+	const sent_item_id = randomUUID();
 	const message_id = `<${randomUUID()}@example.test>`;
 	const to: Recipient = { kind: "to", address: "clinic@example.test" };
 	const cc: Recipient = { kind: "cc", address: docPartnerCc };
+	const email = {
+		message_id,
+		sender: "sender@example.test",
+		subject: values.subject,
+		body: values.body,
+	};
 	const capture = (
 		recipients: Recipient[] = historical ? [to] : [cc, to],
 		linkedDeal?: string,
@@ -126,13 +133,10 @@ async function dispatchedDocCopy(historical = false) {
 			happened_at: "2026-01-01T12:00:00Z",
 			about: linkedDeal ? [{ deal_id: linkedDeal }] : [],
 			email: {
-				message_id,
-				sender: "sender@example.test",
-				subject: values.subject,
-				body: values.body,
+				...email,
 				recipients,
 				sent_capture: {
-					sent_item_id: randomUUID(),
+					sent_item_id,
 					binding_id,
 					sent_at: "2026-01-01T12:00:00Z",
 				},
@@ -143,6 +147,18 @@ async function dispatchedDocCopy(historical = false) {
 		path,
 		copy,
 		capture,
+		capturePartnerCopy: (linkedDeal: string) =>
+			docEmailJob(
+				"/activities",
+				201,
+				{
+					kind: "email",
+					happened_at: "2026-01-01T12:00:00Z",
+					about: [{ deal_id: linkedDeal }],
+					email: { ...email, recipients: [to, cc] },
+				},
+				"dell",
+			),
 		to,
 		cc,
 		message_id,
@@ -234,6 +250,51 @@ test("wrong or duplicate recipient roles cannot confirm delivery or file a Doc c
 		);
 	}
 });
+
+for (const bindingFirst of [false, true]) {
+	test(`a matching partner mailbox copy cannot stand in for mismatched Sent evidence (binding ${bindingFirst ? "first" : "last"})`, async () => {
+		const send = client();
+		const sent = await dispatchedDocCopy();
+		const otherDeal = (await sharedDeal()).ref.id;
+		const stored = await sent.capturePartnerCopy(otherDeal);
+		if (bindingFirst) await sent.bind();
+		const recipients = bindingFirst
+			? [sent.to, { ...sent.cc, address: "wrong-copy@example.test" }]
+			: [sent.to];
+		const observed = await sent.capture(recipients);
+		assert.equal(observed.activity_id, stored.activity_id);
+		assert.equal(observed.existing, true);
+		if (!bindingFirst) await sent.bind();
+
+		assert.partialDeepStrictEqual(
+			docEmailCard.parse(await send(sent.path, 200)).copies[0],
+			{ outcome: "pending", email_activity_id: null },
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select doc_filing_added from reply_draft_release where draft_id = $1",
+					[sent.copy.draft_id],
+				)
+			).rows,
+			[{ doc_filing_added: false }],
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select deal_id from activity_about where activity_id = $1",
+					[stored.activity_id],
+				)
+			).rows,
+			[{ deal_id: otherDeal }],
+		);
+		await sent.capture();
+		assert.partialDeepStrictEqual(
+			docEmailCard.parse(await send(sent.path, 200)).copies[0],
+			{ outcome: "confirmed_sent", email_activity_id: stored.activity_id },
+		);
+	});
+}
 
 async function propose(activity_id: string, deal_id: string) {
 	const response = await proposals.request(

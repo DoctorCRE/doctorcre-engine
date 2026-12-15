@@ -245,7 +245,7 @@ for (const width of [1440, 1280, 390]) {
             const { idempotency_key, version, ...values } = await request.json();
             assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
             assert.equal(version, draft.version);
-            assert.deepEqual(values, edited);
+            assert.deepEqual(values, { ...edited, cc: draft.cc });
             filing = { leadId: draft.target_id, subject: edited.subject, body: edited.body };
             draft = { ...draft, ...edited, approved: true, version: 2, copies: emailCopies(2) };
             return Response.json(draft);

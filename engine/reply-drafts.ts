@@ -612,7 +612,7 @@ replyDrafts
 					), e.sender) else r.to_address end)`.as("to"),
 					sql<
 						string | null
-					>`coalesce(cancelled.manifest ->> 'cc', case when r.status = 'pending' then
+					>`coalesce(cancelled.manifest ->> 'cc', case when r.status = 'pending' or release.review_required_at is not null then
 						${otherPartnerEmail(sql.ref("r.owner_user_id"))} else r.cc_address end)`.as(
 						"cc",
 					),
