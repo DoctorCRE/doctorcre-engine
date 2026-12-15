@@ -48,12 +48,14 @@ function DecisionCommand({
   command,
   label,
   disabled,
+  onPendingChange,
   refresh,
   saved,
 }: {
   command: Command;
   label: string;
   disabled?: boolean;
+  onPendingChange?: (pending: boolean) => void;
   refresh: Refresh;
   saved?: () => void;
 }) {
@@ -72,12 +74,16 @@ function DecisionCommand({
         : { intent, body: JSON.stringify({ ...command.input, idempotency_key: crypto.randomUUID() }) };
     request.current = frozen;
     setResult({ intent, state: "saving" });
+    onPendingChange?.(true);
     const save =
       command.status === "park"
         ? parkDeal(command.path, frozen.body)
         : postDealDecision(command.path, frozen.body, command.status);
     const outcome = await save.catch(() => "unknown" as const);
-    if (outcome !== "unknown") request.current = null;
+    if (outcome !== "unknown") {
+      request.current = null;
+      onPendingChange?.(false);
+    }
     setResult({ intent, state: outcome });
     lock.current = false;
     if (outcome !== "saved") return;
@@ -138,6 +144,7 @@ export function DecisionNoteUndo({
 
 function ParkDeal({ id, seen, refresh }: { id: string; seen: number | undefined; refresh: Refresh }) {
   const [reason, setReason] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
   const version = useQuery({
     queryKey: ["home-park-deal", id],
     enabled: reason !== null && seen === undefined,
@@ -167,7 +174,12 @@ function ParkDeal({ id, seen, refresh }: { id: string; seen: number | undefined;
     <>
       <label>
         Parking reason{" "}
-        <select className="v2-field" value={reason} onChange={(event) => setReason(event.target.value)}>
+        <select
+          className="v2-field"
+          value={reason}
+          disabled={pending}
+          onChange={(event) => setReason(event.target.value)}
+        >
           <option value="">Choose a reason</option>
           <option value="client_paused">Client paused</option>
           <option value="prospect_never_active">Prospect never active</option>
@@ -186,13 +198,14 @@ function ParkDeal({ id, seen, refresh }: { id: string; seen: number | undefined;
             input: { seen_change_id, fields: { parking_reason: reason, parking_note: null } },
           }}
           disabled={!reason}
+          onPendingChange={setPending}
           label="Confirm parking"
           refresh={refresh}
         />
       ) : (
         <span role="status">Checking deal…</span>
       )}
-      <button type="button" className="v2-btn v2-btn--quiet" onClick={() => setReason(null)}>
+      <button type="button" className="v2-btn v2-btn--quiet" disabled={pending} onClick={() => setReason(null)}>
         Cancel
       </button>
     </>

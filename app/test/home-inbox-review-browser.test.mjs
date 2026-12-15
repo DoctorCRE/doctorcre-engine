@@ -2405,8 +2405,14 @@ test('Home dismisses a collapsed meeting review and checks a lost answer without
   assert.deepEqual(writes, [writes[0], writes[0]]);
 });
 
-for (const action of ['park', 'snooze', 'end']) {
-  test(`Home stalled deal shows the last event and clears after ${action}`, async t => {
+for (const { action, refused } of [
+  { action: 'park' },
+  { action: 'park', refused: true },
+  { action: 'snooze' },
+  { action: 'end' },
+]) {
+  const title = refused ? 'unlocks the parking form only after a refused retry' : `shows the last event and clears after ${action}`;
+  test(`Home stalled deal ${title}`, async t => {
     const { page, open, state } = await dashboard(t, action === 'snooze' ? 390 : 1440, 'dark', 'America/Chicago');
     state.items = [];
     const target = `stalled:${id(81)}`;
@@ -2430,6 +2436,7 @@ for (const action of ['park', 'snooze', 'end']) {
     await page.route(action === 'park' ? `**/api/engine/deals/${stalled.deal_id}/changes` : `**${path}/watch`, route => {
       bodies.push(route.request().postData());
       if (action === 'park' && bodies.length === 1) return route.abort();
+      if (refused) return route.fulfill({ status: 409, json: {} });
       reads.decisions = [];
       return route.fulfill({ json: action === 'park' ? { deal_id: stalled.deal_id, change_id: 38 } : { ok: true } });
     });
@@ -2468,8 +2475,14 @@ for (const action of ['park', 'snooze', 'end']) {
       await expect(reason).toBeDisabled();
       await expect(button('Cancel')).toBeDisabled();
       await button('Retry Confirm parking').click();
+      if (refused) {
+        await expect(card.getByText(/The decision could not be saved/)).toBeVisible();
+        await expect(reason).toBeEnabled();
+        await button('Cancel').click();
+        await expect(button('Park deal')).toBeVisible();
+      }
     } else await button(action === 'end' ? 'Drop' : 'Snooze 1 hour').click();
-    await expect(row).toHaveCount(0);
+    if (!refused) await expect(row).toHaveCount(0);
     const writes = bodies.map(body => JSON.parse(body));
     const { idempotency_key } = writes[0];
     assert.match(idempotency_key, /^[\da-f-]{36}$/);
