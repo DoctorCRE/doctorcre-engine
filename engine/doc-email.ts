@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { DealDraft } from "../shared/doc-deal-decisions.ts";
 import { Refusal } from "./answer.ts";
 import {
 	type AttachmentEnv,
@@ -13,6 +14,11 @@ import {
 	isClauseCommentsUnavailable,
 	projectClauseEmailDraftComments,
 } from "./deals/document-comments.ts";
+import {
+	checkDecisionDraft,
+	decisionDraftRefusal,
+	reviewDecisionCopies,
+} from "./doc-deal-mail.ts";
 import {
 	createDocEmailDraft,
 	docEmailValues,
@@ -28,6 +34,7 @@ import type { DB } from "./next-database.d.ts";
 import { answerNextSave } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { otherPartnerEmail, readOtherPartnerEmail } from "./partner-email.ts";
+import { type ReplySenderBindings, senderHold } from "./reply-sender.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
@@ -164,7 +171,7 @@ export function requireFilledEmail(
 		});
 }
 
-async function draftRow(tx: Transaction<DB>, id: string) {
+export async function draftRow(tx: Transaction<DB>, id: string) {
 	return tx
 		.selectFrom("doc_email_draft")
 		.selectAll()
@@ -196,6 +203,7 @@ export async function requireDocEmailRevision(
 	tx: Transaction<DB>,
 	context: z.infer<typeof docEmailContext>,
 	conversation: string,
+	result?: { recipients: string[] | undefined },
 ) {
 	const revision = context.email_revision;
 	const draft = await lockDraft(tx, revision.draft_id);
@@ -206,6 +214,20 @@ export async function requireDocEmailRevision(
 	)
 		fail(404, "not_found");
 	exactVersion(draft, revision.version);
+	const ref = {
+		kind: "doc_email",
+		turn_id: draft.id,
+		version: draft.version,
+	} as const;
+	const checked = await checkDecisionDraft(
+		tx,
+		ref,
+		draft.owner_user_id,
+		result ? "result" : "claim",
+		result?.recipients ?? draft.recipients,
+	);
+	const refusal = decisionDraftRefusal(checked, ref);
+	if (refusal) throw new SaveRefusal(refusal);
 	return draft;
 }
 
@@ -244,16 +266,19 @@ export async function applyDocEmailRevision(
 	if (!proposal) return true;
 	const context = docEmailContext.safeParse(turn.context).data;
 	if (!context) return false;
+	const { kind: _kind, ...changes } = proposal;
 	const draft = await requireDocEmailRevision(
 		tx,
 		context,
 		turn.conversation_id,
+		{
+			recipients: changes.recipients,
+		},
 	).catch((error: unknown) => {
 		if (error instanceof SaveRefusal) return null;
 		throw error;
 	});
 	if (!draft) return false;
-	const { kind: _kind, ...changes } = proposal;
 	await tx
 		.updateTable("doc_email_draft")
 		.set({ ...changes, version: draft.version + 1 })
@@ -356,7 +381,14 @@ export async function checkDocEmailDestination(
 	}
 	const {
 		rows: [held],
-	} = await sql<{ reason: string | null }>`
+	} = await recipientHolds(draft, recipients).execute(tx);
+	return held
+		? { reason: "recipient_blocked", hold_reason: held.reason }
+		: null;
+}
+
+function recipientHolds(draft: DocEmailDraft, recipients: string[]) {
+	return sql<{ reason: string | null }>`
 		with parties as (
 			select party_id from party_email where address = any(${recipients}::text[])
 			union select ${draft.target_id}::uuid where ${draft.target_kind} <> 'deal'
@@ -372,10 +404,40 @@ export async function checkDocEmailDestination(
 		)
 		select (select reason from direct_hold) as reason
 		where exists (select from direct_hold) or exists (${heldEmails(recipients)})
-	`.execute(tx);
-	return held
-		? { reason: "recipient_blocked", hold_reason: held.reason }
-		: null;
+	`;
+}
+
+export function liveDocEmailDestination(
+	draft: DocEmailDraft,
+	recipient: string,
+) {
+	const recipients = [recipient];
+	return sql<boolean>`exists (
+		select from doc_email_draft d where id = ${draft.id} and owner_user_id = ${draft.owner_user_id}
+			and doc_email_destination(d) and doc_email_known_recipients(d, ${recipients}::text[])
+	) and not exists (${recipientHolds(draft, recipients)})`;
+}
+
+export async function editDecisionDocEmail(
+	tx: Transaction<DB>,
+	ref: Extract<DealDraft, { kind: "doc_email" }>,
+	content: { subject: string; body: string },
+) {
+	const draft = await lockDraft(tx, ref.turn_id);
+	if (draft.version !== ref.version)
+		fail(409, "version_conflict", { version: draft.version });
+	if (draft.approval_id) {
+		await reviewDecisionCopies(
+			tx,
+			sql<boolean>`doc_email_draft_id = ${draft.id}::uuid`,
+		);
+		return;
+	}
+	await tx
+		.updateTable("doc_email_draft")
+		.set({ ...content, version: draft.version + 1 })
+		.where("id", "=", draft.id)
+		.execute();
 }
 
 export async function freezeDocEmailCopy(
@@ -459,7 +521,7 @@ const change = z.strictObject({
 	rewrite_id: uuid.nullish(),
 });
 
-async function currentDocEmailGuidance(
+export async function currentDocEmailGuidance(
 	tx: Transaction<DB>,
 	draft: DocEmailDraft,
 ) {
@@ -504,11 +566,22 @@ export async function docEmailRewriteRestriction(
 	tx: Transaction<DB>,
 	id: string,
 	version: number,
+	phase: "claim" | "result",
 ) {
 	const draft = await draftRow(tx, id);
 	if (!draft) return new Refusal(404, "not_found");
 	if (draft.approval_id || draft.version !== version)
 		return new Refusal(409, "draft_changed", { version: draft.version });
+	const ref = { kind: "doc_email", turn_id: id, version } as const;
+	const checked = await checkDecisionDraft(
+		tx,
+		ref,
+		draft.owner_user_id,
+		phase,
+		draft.recipients,
+	);
+	const refusal = decisionDraftRefusal(checked, ref);
+	if (refusal) return refusal;
 	const { live } = await tx
 		.selectFrom("doc_email_draft")
 		.select(sql<boolean>`doc_email_destination(doc_email_draft)`.as("live"))
@@ -523,8 +596,34 @@ export async function docEmailRewriteRestriction(
 		: new Refusal(409, "guidance_changed");
 }
 
+async function requireDocApproval(
+	tx: Transaction<DB>,
+	draft: DocEmailDraft,
+	approval: {
+		cc: string | undefined;
+		recipients: string[];
+		content: Parameters<typeof requireFilledEmail>[0];
+	},
+	env: ReplySenderBindings,
+	bound: boolean,
+) {
+	const { cc, recipients, content } = approval;
+	const version = draft.version;
+	if (!cc || cc !== (await readOtherPartnerEmail(tx, draft.owner_user_id)))
+		fail(409, "draft_changed", { reason: "partner_cc_changed", version });
+	const refusal = await checkDocEmailDestination(tx, draft, recipients);
+	if (refusal) fail(409, "draft_changed", { ...refusal, version });
+	if (!(await currentDocEmailGuidance(tx, draft)))
+		fail(409, "guidance_changed");
+	requireFilledEmail(content, version);
+	if (bound) {
+		const hold = await senderHold(env, draft.owner_user_id);
+		if (hold) throw new SaveRefusal(hold);
+	}
+}
+
 export function changeDocEmail(action: "edit" | "approve") {
-	return (c: Context<AttachmentEnv>) =>
+	return (c: Context<AttachmentEnv & { Bindings: ReplySenderBindings }>) =>
 		answerNextSave(
 			c,
 			`doc-email-${action}`,
@@ -556,24 +655,25 @@ export function changeDocEmail(action: "edit" | "approve") {
 			) => {
 				const draft = await lockDraft(tx, id);
 				exactVersion(draft, version);
+				const ref = { kind: "doc_email", turn_id: id, version } as const;
+				const recipients = content.recipients ?? draft.recipients;
+				const checked = await checkDecisionDraft(
+					tx,
+					ref,
+					draft.owner_user_id,
+					action === "approve" ? "approval" : "edit",
+					recipients,
+				);
+				const decisionRefusal = decisionDraftRefusal(checked, ref);
+				if (decisionRefusal) throw new SaveRefusal(decisionRefusal);
 				if (action === "approve") {
-					if (
-						!cc ||
-						cc !== (await readOtherPartnerEmail(tx, draft.owner_user_id))
-					)
-						fail(409, "draft_changed", {
-							reason: "partner_cc_changed",
-							version,
-						});
-					const refusal = await checkDocEmailDestination(
+					await requireDocApproval(
 						tx,
 						draft,
-						content.recipients ?? draft.recipients,
+						{ cc, recipients, content },
+						c.env,
+						checked.kind === "current",
 					);
-					if (refusal) fail(409, "draft_changed", { ...refusal, version });
-					if (!(await currentDocEmailGuidance(tx, draft)))
-						fail(409, "guidance_changed");
-					requireFilledEmail(content, version);
 				} else if (draft.target_kind === "deal") {
 					const comments = await projectClauseEmailDraftComments(tx, draft.id);
 					if (comments && isClauseCommentsUnavailable(comments))
