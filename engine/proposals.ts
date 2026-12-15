@@ -912,10 +912,12 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					accepts && p.kind === "next_step"
 						? members.filter((id) => id !== p.id)
 						: [];
-				if (filing)
-					await sql`select set_config('engine.attention_holder_settlement', 'on', true)`.execute(
+				if (filing) {
+					const settlement = r.activity_id && !accepts ? "selected_only" : "on";
+					await sql`select set_config('engine.attention_holder_settlement', ${settlement}, true)`.execute(
 						tx,
 					);
+				}
 				const updateDecision = () =>
 					sql<{
 						id: string;

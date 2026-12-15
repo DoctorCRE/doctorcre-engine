@@ -12827,6 +12827,7 @@ revoke execute on function reconcile_proposal_release(), reconcile_mailbox_propo
 create or replace function settle_filing_proposals() returns trigger
 language plpgsql as $$
 begin
+	if current_setting('engine.attention_holder_settlement', true) = 'selected_only' then return null; end if;
 	update proposal p set status = 'superseded'
 	where activity_id = new.activity_id and status = 'pending' and kind in ('file_to_deal', 'possible_new_deal')
 		and (current_setting('engine.attention_holder_settlement', true) is distinct from 'on' or p.ball_user_id = knowledge_partner()

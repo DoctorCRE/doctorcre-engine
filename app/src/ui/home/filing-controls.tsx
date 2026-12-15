@@ -306,7 +306,7 @@ export function renderFilingGroups(proposals: Suggestion[], render: (proposal: S
     if (group) group.push(proposal);
     else rows.set(key, [proposal]);
   }
-  return [...rows].map(([key, group]) =>
+  return [...rows].flatMap(([key, group]) =>
     group.length === 1 ? (
       group.map(render)
     ) : (

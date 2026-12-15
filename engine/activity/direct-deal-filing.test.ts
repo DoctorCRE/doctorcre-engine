@@ -200,6 +200,27 @@ for (const matching of [false, true]) {
 	});
 }
 
+test("accepting a single deal suggestion settles the same email's new-deal question", async () => {
+	const activity_id = await email("accept-one");
+	const suggestion = await proposed(activity_id, deal);
+	const question = await proposed(activity_id);
+	const [status, result] = await save(
+		partner,
+		`proposals/${suggestion}/decision`,
+		{
+			idempotency_key: randomUUID(),
+			activity_id,
+			decision: "accept",
+			reason: "Confirmed the deal.",
+		},
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	const { rows } = await db.query("select status from proposal where id = $1", [
+		question,
+	]);
+	assert.deepEqual(rows, [{ status: "superseded" }]);
+});
+
 test("a request for the deal an email is on is saved settled and a later question stays a correction", async () => {
 	const mail = await email("already-filed");
 	assert.equal((await link(partner, mail, deal))[0], 200);

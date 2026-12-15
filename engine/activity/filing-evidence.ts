@@ -132,7 +132,7 @@ export async function eligibleMailLinks(
 				select from proposal p where p.activity_id = ${activityId}
 					and (p.kind = 'file_to_deal' or p.kind = 'possible_new_deal' and coalesce(${filingScope("p")}, 'deal') <> 'vendor')
 					and (p.status in ('accepted', 'dismissed') or p.status = 'pending' and (
-						p.deal_id <> candidate.deal_id or p.changed_for_user_id is distinct from ${ACTING_USER}
+						p.deal_id is distinct from candidate.deal_id or p.changed_for_user_id is distinct from ${ACTING_USER}
 						or p.ball_user_id is distinct from ${ACTING_USER}
 					))
 			))
