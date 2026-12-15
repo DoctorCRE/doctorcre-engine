@@ -194,6 +194,16 @@ test("a dismissed reply draft teaches the reply draft choices", async () => {
 	]);
 });
 
+test("the reasonless dismissal text never becomes a learned choice", async () => {
+	const neutral = "Dropped without a reason";
+	await dismissDraft(neutral);
+	await dismissDraft(neutral);
+	await dismissSuggestion(alex, neutral);
+	await dropFollowUp(alex, neutral);
+	assert.ok(!(await choices("reply_draft")).includes(neutral));
+	assert.ok(!(await choices("next_step")).includes(neutral));
+});
+
 test("refuses a missing or unknown category", async () => {
 	const cases = [
 		["", "missing_required"],

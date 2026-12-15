@@ -7,6 +7,8 @@ import { checkFields, Refusal, refuse } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import { recordSignal } from "./doc-preference-learning.ts";
+import { homeCardDrop } from "./home-card-drop.ts";
+import { homeFilingOptions } from "./home-filing-options.ts";
 import { lockHomeReview } from "./home-inbox-review.ts";
 import {
 	type AskResolution,
@@ -479,6 +481,8 @@ async function saveAskAction(tx: Transaction<DB>, request: AskRequest) {
 }
 
 export const homeMarks = new Hono<NextSaveEnv>()
+	.post("/home/cards/drop", homeCardDrop)
+	.get("/home/filing-options", homeFilingOptions)
 	.post("/home/marks", async (c) => {
 		const params = new URL(c.req.url).searchParams;
 		if (params.has("cover"))
