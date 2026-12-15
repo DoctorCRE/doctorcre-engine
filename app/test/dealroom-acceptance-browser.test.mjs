@@ -359,11 +359,11 @@ for (const width of [1440, 390]) {
 
     for (const view of ['closed', 'lost']) {
       openMetric = { status: 'unavailable' };
-    await page.goto(url);
-    await card(late).waitFor();
-    assert.equal(await page.locator('#boardLive').innerText(), 'Open count unavailable');
+      await page.goto(url);
+      await card(late).waitFor();
+      await page.locator('#boardLive').filter({ hasText: /^Open count unavailable$/ }).waitFor({ state: 'attached' });
 
-    failHistoryRead = true;
+      failHistoryRead = true;
       await page.goto(`${url}&view=${view}`);
       await page.getByText(`Could not load ${view} deals.`, { exact: true }).waitFor({ timeout: 3000 });
       assert.equal(await page.getByText(`No ${view} deals.`, { exact: true }).count(), 0);
