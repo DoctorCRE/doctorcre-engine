@@ -570,24 +570,45 @@ class Intake:
                 else:
                     self.answer(row, reply)
                 self.save()
-            if "filed" in row and self.read_lease(row, pdfs.get(ident)):
+            if "filed" in row and (row["content_type"] != "application/pdf" or
+                                   self.read_lease(row["filed"], row["request"]["sha256"], pdfs.get(ident))):
                 row["outcome"] = "filed"
                 del row["filed"]
                 self.save()
 
-    def read_lease(self, row, data):
-        deal, document = (row["filed"][name] for name in ("deal_id", "document_id"))
-        if row["content_type"] != "application/pdf" or document in self.extractions:
+    def pending_pdfs(self):
+        reply = self.door("GET", "/jobs/document-extractions/pending", None)
+        if reply.retry:
+            self.failed = True
+            return
+        documents = reply.body.get("documents", [])
+        if not reply.ok or not isinstance(documents, list):
+            return
+        for filed in documents:
+            if not isinstance(filed, dict):
+                continue
+            ids = (filed.get("deal_id"), filed.get("document_id"))
+            digest = filed.get("sha256")
+            if not all(isinstance(value, str) and UUID.fullmatch(value) for value in ids):
+                continue
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                continue
+            try:
+                self.read_lease(filed, digest)
+            except (JobError, OSError, ValueError, subprocess.SubprocessError):
+                self.failed = True
+
+    def read_lease(self, filed, digest, data=None):
+        deal, document = filed["deal_id"], filed["document_id"]
+        if document in self.extractions:
             return True
         if data is None:
-            # A waiting attachment can outlive the disposable Outlook snapshot that supplied its bytes.
             downloaded = self.door("GET", f"/jobs/documents/{document}", None)
             if downloaded.retry:
                 self.failed = True
                 return False
             data = downloaded.data if downloaded.ok else None
-        request = row["request"]
-        if data is None or sha256(data).hexdigest() != request["sha256"]:
+        if data is None or sha256(data).hexdigest() != digest:
             return True
         text = pdf_text(data)
         path = f"/jobs/deals/{deal}/documents/{document}/extractions"
@@ -628,6 +649,7 @@ def capture(config, state, save, door, snapshot, now, attachment, bindings=None,
         worker.attachments(snapshot, attachment)
     except (OSError, JobError):
         worker.failed = True
+    worker.pending_pdfs()
     worker.links()
     if not snapshot.events and snapshot.meta.get("event_identities", 0) > 0:
         print("outlook-intake calendar decode produced no events", flush=True)

@@ -6,13 +6,14 @@ from tempfile import TemporaryDirectory
 from threading import Barrier, Lock, get_ident
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from studio.mail import intake
 from studio.mail.engine import JobError, Reply, decode
 from studio.mail.intake import Intake, LEAD_LABELS, capture
 from studio.mail.state import key, read, save
 
-from test_lease_text import pdf
+from test_lease_text import SOURCE, pdf
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, SENDER
 
 
@@ -351,14 +352,54 @@ class MailBatchTests(unittest.TestCase):
         self.assertTrue(capture(CONFIG, state, lambda: save(self.path, state), door, copied, NOW, lambda _: data))
         self.assertEqual([path for _, path, _ in door.calls],
                          ["/jobs/leads/sources", "/jobs/activities", "/jobs/activities", "/jobs/invoice-emails/senders",
-                          "/jobs/invoice-emails", file_path, "/jobs/attachments", extraction_path, links_path,
-                          "/jobs/activities", "/jobs/calendar/agenda"])
+                          "/jobs/invoice-emails", file_path, "/jobs/attachments", extraction_path,
+                          "/jobs/document-extractions/pending", links_path, "/jobs/activities", "/jobs/calendar/agenda"])
         saved = read(self.path)
         self.assertEqual(saved["engine_mail"]["emails"][lease["message_id"]]["invoice"], "stored")
         self.assertEqual(saved["engine_links_cursor"], "next")
         note = saved["engine_mail"]["notes"][f"{DRAFT}|{DEAL}"]
         self.assertEqual(note["outcome"], "stored")
         self.assertEqual(note["request"]["idempotency_key"], key("engine", CONFIG.owner, CONFIG.account, "links", DRAFT, DEAL))
+
+    def test_capture_extracts_an_uploaded_pdf_once_and_continues_after_a_bad_download(self):
+        data = pdf("LEASE AGREEMENT")
+        digest = sha256(data).hexdigest()
+        upload = {"deal_id": DEAL, "document_id": DRAFT, "sha256": digest}
+        path = f"/jobs/deals/{DEAL}/documents/{DRAFT}/extractions"
+        config = SimpleNamespace(**{**vars(CONFIG), "claude": "example"})
+        structured = {"method": "structured_extraction", "model": config.model, "extractor_version": "v1",
+                      "text_format_version": "pypdf-pages-v1", "readings": []}
+        for failure in (Reply(503), Reply(200, data=b"wrong bytes"), OSError()):
+            with self.subTest(failure=failure):
+                def download(_):
+                    if isinstance(failure, OSError):
+                        raise failure
+                    return failure
+
+                door = Engine(**{
+                    "/jobs/leads/sources": {"senders": []}, "/jobs/invoice-emails/senders": {"senders": []},
+                    "/jobs/document-extractions/pending": {"documents": [
+                        None, dict(upload, deal_id="invalid"), dict(upload, document_id=SOURCE), upload, upload,
+                    ]},
+                    f"/jobs/documents/{SOURCE}": download,
+                    f"/jobs/documents/{DRAFT}": lambda _: Reply(200, data=data),
+                    path: lambda _: Reply(201, {"extraction_id": SOURCE, "existing": False, "structured_allowed": True}),
+                    "/jobs/filed-emails?limit=200": {"emails": [], "next_cursor": "next"}, "/jobs/calendar/agenda": {},
+                })
+                state = {}
+                with patch.object(intake, "structured_text", return_value=structured) as model:
+                    ok = capture(config, state, lambda: save(self.path, state), door, snapshot(), NOW, self.fail)
+                self.assertEqual(ok, isinstance(failure, Reply) and failure.ok)
+                self.assertIn(("GET", "/jobs/document-extractions/pending", None), door.calls)
+                self.assertEqual(door.calls.count(("GET", f"/jobs/documents/{DRAFT}", None)), 1)
+                text, terms = [body for method, route, body in door.calls if method == "POST" and route == path]
+                self.assertEqual((text["method"], text["pages"], text["sha256"]), ("pdf_text", ["LEASE AGREEMENT"], digest))
+                model.assert_called_once_with(config.claude, config.model, text["pages"])
+                self.assertEqual((terms["method"], terms["source_id"], terms["sha256"]),
+                                 ("structured_extraction", SOURCE, digest))
+                self.assertEqual(read(self.path)["engine_mail"]["extractions"], {DRAFT: int(NOW.timestamp())})
+                self.assertEqual(state["engine_links_cursor"], "next")
+                self.assertEqual(door.calls[-1][:2], ("PUT", "/jobs/calendar/agenda"))
 
     def test_invoice_capture_after_activity_about_nothing(self):
         mail = message("invoice", subject="Invoice 201 - Sample Plaza (Example Tenant)")

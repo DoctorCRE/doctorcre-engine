@@ -10,9 +10,10 @@ import { versionsExistingLease } from "../../shared/lease-review.ts";
 import { answerNextRead, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
+import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { ACTING_USER } from "../next-save.ts";
+import { ACTING_USER, stampNextSave } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
@@ -128,16 +129,14 @@ function documentIds(deal: string, document: string): Refusal | DealDocument {
 	return { deal_id: deal.toLowerCase(), document_id: document.toLowerCase() };
 }
 
-function readDocument(
-	tx: Tx,
-	{ deal_id, document_id }: DealDocument,
-	mailbox = false,
-) {
-	const document = tx
+function currentPdfs(tx: Tx, mailCapture: boolean) {
+	return tx
 		.selectFrom("document")
 		.select(["id as document_id", "deal_id", "sha256"])
-		.where("id", "=", document_id)
-		.where("deal_id", "=", deal_id)
+		.where("deal_id", "is not", null)
+		.where("content_type", "=", "application/pdf")
+		.where("r2_key", "is not", null)
+		.where("sha256", "is not", null)
 		.where(({ not, exists, selectFrom }) =>
 			not(
 				exists(
@@ -147,24 +146,37 @@ function readDocument(
 				),
 			),
 		)
-		.$narrowType<{ deal_id: string; sha256: string }>();
-	return (
-		mailbox
-			? document.where(({ exists, selectFrom }) =>
+		.$if(mailCapture, (query) =>
+			query.where(({ or, not, exists, selectFrom }) => {
+				const links = selectFrom("email_document as ed")
+					.select("ed.document_id")
+					.whereRef("ed.document_id", "=", "document.id");
+				return or([
+					not(exists(links)),
 					exists(
-						selectFrom("email_document as ed")
+						links
 							.innerJoin(
 								"email_mailbox as m",
 								"m.activity_id",
 								"ed.email_activity_id",
 							)
-							.select("ed.document_id")
-							.whereRef("ed.document_id", "=", "document.id")
 							.where("m.user_id", "=", ACTING_USER),
 					),
-				)
-			: document
-	).executeTakeFirst();
+				]);
+			}),
+		)
+		.$narrowType<{ deal_id: string; sha256: string }>();
+}
+
+function readDocument(
+	tx: Tx,
+	{ deal_id, document_id }: DealDocument,
+	mailCapture = false,
+) {
+	return currentPdfs(tx, mailCapture)
+		.where("id", "=", document_id)
+		.where("deal_id", "=", deal_id)
+		.executeTakeFirst();
 }
 
 type CandidateDocument = NonNullable<Awaited<ReturnType<typeof readDocument>>>;
@@ -173,7 +185,7 @@ type CandidateDocument = NonNullable<Awaited<ReturnType<typeof readDocument>>>;
 async function lockDocument(
 	tx: Tx,
 	request: DealDocument,
-	mailbox: boolean,
+	mailCapture: boolean,
 	missingDeal: "not_found" | "deal_not_found",
 ) {
 	if (!(await lockDeal(tx, request.deal_id))) fail(404, missingDeal);
@@ -184,7 +196,7 @@ async function lockDocument(
 		.where("deal_id", "=", request.deal_id)
 		.forUpdate()
 		.execute();
-	const document = await readDocument(tx, request, mailbox);
+	const document = await readDocument(tx, request, mailCapture);
 	if (!document) fail(404, "not_found");
 	return document;
 }
@@ -474,7 +486,18 @@ async function saveStructured(
 	return receipt(tx, document, extraction_id, false, source.coverage);
 }
 
+async function requireCapturePartner(tx: Tx) {
+	const partner = await tx
+		.selectFrom("app_user")
+		.select("id")
+		.where("id", "=", ACTING_USER)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	if (!partner) fail(404, "not_found");
+}
+
 async function saveExtraction(tx: Tx, request: Extraction) {
+	await requireCapturePartner(tx);
 	const document = await lockDocument(tx, request, true, "not_found");
 	const result = await (request.method === "pdf_text"
 		? savePdfText(tx, document, request)
@@ -512,6 +535,7 @@ async function replayExtraction(
 	{ replayed, ...result }: JsonObject,
 ) {
 	if (!replayed) return result;
+	await requireCapturePartner(tx);
 	const document = await readDocument(tx, request, true);
 	if (!document) fail(404, "not_found");
 	const extraction_id = z.string().parse(result.extraction_id);
@@ -557,6 +581,42 @@ export const leaseExtractions = new Hono<NextSaveEnv>().post(
 		);
 	},
 );
+
+leaseExtractions.get("/document-extractions/pending", async (c) => {
+	const stamp = c.get("stamp");
+	if (stamp.job !== "mail_capture")
+		return refuse(c, new Refusal(403, "unknown_job"));
+	const writer = c.env.DATABASE_WRITER;
+	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		const documents = await nextTransaction(
+			writer.connectionString,
+			"job",
+			async (tx) => {
+				await stampNextSave(tx, stamp);
+				await requireCapturePartner(tx);
+				return currentPdfs(tx, true)
+					.where(({ not, exists, selectFrom }) =>
+						not(
+							exists(
+								selectFrom("document_extraction as e")
+									.select("e.id")
+									.whereRef("e.document_id", "=", "document.id"),
+							),
+						),
+					)
+					.orderBy("created_at")
+					.orderBy("id")
+					.limit(25)
+					.execute();
+			},
+		);
+		return c.json({ documents });
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	}
+});
 
 export const leaseCandidates = new Hono<DatabaseEnv>().get(
 	"/deals/:deal/documents/:document/lease-candidate",
