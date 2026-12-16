@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import type { DealRequirements } from "../../../shared/deals.ts";
 import { ClosingRoomSection } from "./closing-room.tsx";
 import { ContractReview } from "./contract-review.tsx";
 import { IntakePrepSection } from "./deal-intake-prep.tsx";
@@ -30,6 +31,7 @@ import {
   type SourceStep,
   workSpan,
 } from "./deal-plan-model.ts";
+import { DealRequirementsSection } from "./deal-requirements.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import {
@@ -74,7 +76,7 @@ type Inputs = { today: string; viewer: string; request: typeof fetch; reload: ()
       deal: string;
       phase: keyof typeof PHASES;
       active: boolean;
-      plan: Plan;
+      plan: Plan & { requirements?: DealRequirements };
       steps: SourceStep[];
       canSave: boolean;
       kind: string | null;
@@ -1166,8 +1168,21 @@ function PlanScreen(props: Inputs) {
     <BuildoutSection deal={props.deal} request={props.request} />
   );
   const review = props.mode === "plan" &&
-    (props.plan.contract_review || props.plan.closing_room || props.plan.intake_prep) && (
+    (props.canSave || props.plan.contract_review || props.plan.closing_room || props.plan.intake_prep) && (
       <>
+        {props.canSave && (
+          <DealRequirementsSection
+            deal={props.deal}
+            requirements={props.plan.requirements}
+            targetMoveIn={
+              props.openWorkflow && !props.openWorkflow.items.has("move_in")
+                ? undefined
+                : (props.plan.own_dates?.move_in ?? null)
+            }
+            request={props.request}
+            reload={props.reload}
+          />
+        )}
         <IntakePrepSection prep={props.plan.intake_prep} />
         {props.plan.contract_review && <ContractReview review={props.plan.contract_review} />}
         <ClosingRoomSection room={props.plan.closing_room} />

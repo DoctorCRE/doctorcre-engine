@@ -7,6 +7,7 @@ import type {
 } from "../shared/home.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
+import { spaceNeedSizeOrder } from "./deals/space-needs.ts";
 import {
 	datedPartnerSteps,
 	homeDisplayText,
@@ -62,8 +63,8 @@ function dealStakeJoins(dealId: RawBuilder<unknown>) {
 		left join commission fee on fee.deal_id = ${dealId}
 		left join lateral (
 			select n.min_sf, n.max_sf from space_need n
-			where n.deal_id = ${dealId} and num_nonnulls(n.min_sf, n.max_sf) > 0
-			order by n.created_at desc, n.id desc limit 1
+			where n.deal_id = ${dealId}
+			order by ${spaceNeedSizeOrder} limit 1
 		) need on true
 	`;
 }

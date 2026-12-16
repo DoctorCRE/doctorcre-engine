@@ -42,10 +42,12 @@ import {
 import { readFilingDeals } from "./next-read.ts";
 import { lookupRefusal } from "./resolve.ts";
 import { rfpLoi } from "./rfp-loi.ts";
+import { dealRequirements } from "./space-needs.ts";
 
 export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 	.route("/", dealDocumentComments)
 	.route("/", rfpLoi)
+	.route("/", dealRequirements)
 	.get("/calendar/list", async (c): Promise<Response> => {
 		const input = parseCalendarList(new URL(c.req.url).searchParams);
 		if (input instanceof Refusal) return refuse(c, input);

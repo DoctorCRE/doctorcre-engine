@@ -148,6 +148,7 @@
 		"engine/deals/rfp-loi.test.ts": 18221,
 		"engine/deals/routes.test.ts": 8741,
 		"engine/deals/side-panel-comm.test.ts": 865,
+		"engine/deals/space-needs.test.ts": 7630,
 		"engine/deals/step-evidence.test.ts": 928,
 		"engine/deals/tour-plan.test.ts": 38,
 		"engine/deals/tours.test.ts": 2448,

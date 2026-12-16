@@ -4,6 +4,7 @@ import type {
 	RepresentationFile,
 } from "../../shared/deal-playbook.ts";
 import type {
+	DealRequirements,
 	IntakeCheck,
 	IntakeContact,
 	IntakeDraft,
@@ -12,6 +13,7 @@ import type {
 } from "../../shared/deals.ts";
 import type { SourcedRevision } from "../knowledge/market.ts";
 import { agreementOf, representationOf } from "./representation.ts";
+import { spaceNeedOrder } from "./space-needs.ts";
 
 type Party = IntakeContact & { role: string };
 
@@ -48,14 +50,8 @@ export type IntakeSubject = {
 	};
 };
 
-type SpaceNeed = {
-	name: string;
-	min_sf: number | null;
-	max_sf: number | null;
-	space_type: string | null;
-	max_rate_sf_yr: number | null;
+type SpaceNeed = Omit<DealRequirements, "market_id" | "target_move_in_on"> & {
 	market: string | null;
-	must_haves: string | null;
 };
 
 export type IntakeFacts = {
@@ -482,7 +478,7 @@ function surveyCheck(
 	const gaps = [
 		!(need?.min_sf ?? need?.max_sf) && "size",
 		!market && "target market",
-		rentBudget && !need?.max_rate_sf_yr && "rent budget",
+		rentBudget && need?.max_rate_sf_yr == null && "rent budget",
 		!subject.properties.length && "property being priced",
 	].filter((gap): gap is string => Boolean(gap));
 	return gaps.length
@@ -604,7 +600,7 @@ const applies = ({ cohort, parked, phase }: Scope) =>
 export type IntakeRecords = {
 	agreements: (RepresentationFile & { kind: string })[];
 	skip_reason: string | null;
-	need: SpaceNeed | null;
+	need: (SpaceNeed & { market_id: string | null; from_vendor: boolean }) | null;
 };
 
 // Newest filing first, as agreementOf expects.
@@ -621,10 +617,11 @@ export const intakeRecordsOf = (
 		where p.deal_id = ${deal} and p.todo_key = 'representation'),
 	'need', (select json_build_object('name', n.name, 'min_sf', n.min_sf::float8, 'max_sf', n.max_sf::float8,
 			'space_type', n.space_type, 'max_rate_sf_yr', n.max_rate_sf_yr::float8, 'market', m.name,
+			'market_id', n.market_id, 'from_vendor', n.vendor_id is not null,
 			'must_haves', n.must_haves)
 		from space_need n left join market m on m.id = n.market_id
 		where n.deal_id = ${deal}
-		order by n.created_at desc, n.id desc
+		order by ${spaceNeedOrder}
 		limit 1)
 )`;
 
