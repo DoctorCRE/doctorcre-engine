@@ -659,6 +659,17 @@ test("an older Engine leaves ordinary moves available", async (t) => {
     .first()
     .waitFor();
 });
+test("Start Two for Tuesdays shares the briefing row on desktop and phone", async (t) => {
+  for (const width of [1440, 390]) {
+    const { p } = await open(t, { width, now: "2026-12-16T15:00:00Z" });
+    const launch = await button(p, start).boundingBox();
+    const label = await p.getByText("Doc's read", { exact: true }).boundingBox();
+    assert.ok(launch && label);
+    assert.ok(launch.y <= label.y && launch.y + launch.height >= label.y + label.height);
+    await p.close();
+  }
+});
+
 test("manual entry retains the ordinary filter, selection and pending text", async (t) => {
   const { p } = await open(t, { now: "2026-12-16T15:00:00Z" });
   await button(p, /^Tasks/).click();
