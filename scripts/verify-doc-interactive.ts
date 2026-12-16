@@ -373,7 +373,7 @@ async function runTurn(
 	const { claude, codex, managedSettingsIn, signedInFixture } = await import(
 		"../engine/test-doc-link.ts"
 	);
-	const { runDocLink } = await import("./doc-link.ts");
+	const { connectDocSocket, runDocLink } = await import("./doc-link.ts");
 	const cli = join(work, "fake-doc-claude.ts");
 	await copyFile(claude, cli);
 	await copyFile(codex, join(work, "fake-doc-codex.ts"));
@@ -403,8 +403,7 @@ async function runTurn(
 			live: {
 				signal: stop.signal,
 				connect(url, headers) {
-					// @ts-expect-error Cloudflare's WebSocket types omit Node's headers option.
-					const socket = new WebSocket(url, { headers });
+					const socket = connectDocSocket(url, headers);
 					socket.addEventListener("message", (event) => {
 						if (typeof event.data === "string" && event.data !== "pong")
 							trace.notice(JSON.parse(event.data));
