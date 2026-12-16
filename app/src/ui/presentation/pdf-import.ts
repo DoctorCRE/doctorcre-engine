@@ -95,29 +95,27 @@ export function workerListingReader(url: URL | string): ListingReader {
 const money = (amount: number, digits = 0) =>
   `$${amount.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 
+type FactValue = Extract<NonNullable<ListingFacts[keyof ListingFacts]>, { state: "sourced" }>["value"];
+
+function rateText({ amount, unit, period, basis }: Rate) {
+  const amounts = [amount].flat().map((value) => money(value, 2));
+  return `${amounts.join("–")}${unit === "USD_per_sq_ft" ? "/SF" : ""}/${period === "year" ? "yr" : "mo"} ${basisNames[basis]}`;
+}
+
+function valueText(value: FactValue) {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.join(", ");
+  if ("period" in value) return rateText(value);
+  if (value.unit === "USD") return money(value.amount);
+  if (value.unit === "USD_per_sq_ft") return `${money(value.amount, 2)}/SF`;
+  return `${value.amount.toLocaleString("en-US")} ${value.unit === "acre" ? "acres" : "sq ft"}`;
+}
+
 function factText(facts: ListingFacts, field: keyof ListingFacts) {
   const fact = facts[field];
   if (fact?.state !== "sourced") return;
-  const { value } = fact;
-  const text =
-    typeof value === "string" || typeof value === "number"
-      ? String(value)
-      : Array.isArray(value)
-        ? value.join(", ")
-        : "period" in value
-          ? `${[value.amount]
-              .flat()
-              .map((amount) => money(amount, 2))
-              .join(
-                "–",
-              )}${value.unit === "USD_per_sq_ft" ? "/SF" : ""}/${value.period === "year" ? "yr" : "mo"} ${basisNames[value.basis]}`
-          : value.unit === "USD"
-            ? money(value.amount)
-            : value.unit === "USD_per_sq_ft"
-              ? `${money(value.amount, 2)}/SF`
-              : `${value.amount.toLocaleString("en-US")} ${value.unit === "acre" ? "acres" : "sq ft"}`;
   const pages = [...new Set(fact.evidence.flatMap((source) => (source.kind === "listing" ? [source.page] : [])))];
-  return `${text}${pages.length ? ` · page ${pages.join(", ")}` : ""}`;
+  return `${valueText(fact.value)}${pages.length ? ` · page ${pages.join(", ")}` : ""}`;
 }
 
 function title({ identity }: Pick<ListingRow, "identity">) {
@@ -392,22 +390,25 @@ export function mountListingImport(
   function sourcePages(card: HTMLElement, reader: ListingReader, name: string, pages: number) {
     const gallery = el("div", { class: "presentation-import-pages" });
     const show = el("button", { type: "button", class: "btn btn-quiet" }, "Show source pages");
+    async function pageImage(page: number) {
+      try {
+        const image = await reader.render(page, null);
+        return el("img", {
+          alt: `Page ${page} of ${name}`,
+          src: URL.createObjectURL(new Blob([image.bytes.slice()], { type: image.contentType })),
+          width: image.pixelWidth,
+          height: image.pixelHeight,
+        });
+      } catch {
+        return el("p", null, `Page ${page} could not be shown.`);
+      }
+    }
     show.addEventListener("click", () => {
       show.disabled = true;
       void busy(card, async () => {
         // eslint-disable-next-line no-restricted-syntax -- Renders each page once, only after the partner asks.
         for (let page = 1; page <= pages; page++) {
-          const image = await reader.render(page, null).catch(() => undefined);
-          gallery.append(
-            image
-              ? el("img", {
-                  alt: `Page ${page} of ${name}`,
-                  src: URL.createObjectURL(new Blob([image.bytes.slice()], { type: image.contentType })),
-                  width: image.pixelWidth,
-                  height: image.pixelHeight,
-                })
-              : el("p", null, `Page ${page} could not be shown.`),
-          );
+          gallery.append(await pageImage(page));
         }
       });
     });
@@ -487,7 +488,12 @@ export function mountListingImport(
       }
       status.textContent = "Filing on this deal…";
       const digest = await digestOf(bytes);
-      const documentId = await fileOnDeal(file.name, bytes, digest).catch(() => undefined);
+      let documentId: string | undefined;
+      try {
+        documentId = await fileOnDeal(file.name, bytes, digest);
+      } catch {
+        documentId = undefined;
+      }
       if (!documentId) {
         status.textContent = "Could not file this PDF on the deal. Try again.";
         return;

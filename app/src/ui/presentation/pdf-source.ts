@@ -6,14 +6,19 @@ type PdfModule = Pick<typeof PdfJs, "getDocument" | "OPS">;
 export type ReadFailure = "corrupt" | "encrypted" | "too_large";
 export const listingLimits = { bytes: 25 * 1024 * 1024, pages: 200, spans: 40_000 };
 
-const multiply = (a: Matrix, b: Matrix): Matrix => [
-  (a[0] ?? 0) * (b[0] ?? 0) + (a[2] ?? 0) * (b[1] ?? 0),
-  (a[1] ?? 0) * (b[0] ?? 0) + (a[3] ?? 0) * (b[1] ?? 0),
-  (a[0] ?? 0) * (b[2] ?? 0) + (a[2] ?? 0) * (b[3] ?? 0),
-  (a[1] ?? 0) * (b[2] ?? 0) + (a[3] ?? 0) * (b[3] ?? 0),
-  (a[0] ?? 0) * (b[4] ?? 0) + (a[2] ?? 0) * (b[5] ?? 0) + (a[4] ?? 0),
-  (a[1] ?? 0) * (b[4] ?? 0) + (a[3] ?? 0) * (b[5] ?? 0) + (a[5] ?? 0),
-];
+function multiply(
+  [a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0]: Matrix,
+  [b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0]: Matrix,
+) {
+  return [
+    a0 * b0 + a2 * b1,
+    a1 * b0 + a3 * b1,
+    a0 * b2 + a2 * b3,
+    a1 * b2 + a3 * b3,
+    a0 * b4 + a2 * b5 + a4,
+    a1 * b4 + a3 * b5 + a5,
+  ];
+}
 
 function boxOf([x0, y0, x1, y1]: number[], m: Matrix): Box {
   const corners = [

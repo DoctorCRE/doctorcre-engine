@@ -215,59 +215,63 @@ function append(row: RawRow, column: Column, cell: Cell) {
   } else row.values.set(column.field, { text: cell.text, label: column.label, cells: [cell], page: row.page });
 }
 
+type Table = { rows: RawRow[]; consumed: Set<Line>; columns: Column[] | undefined; previous: Line | undefined };
+
+function appendCell(row: RawRow, columns: Column[], cell: Cell) {
+  const column = columnFor(columns, cell);
+  if (column) append(row, column, cell);
+}
+
+/** A row naming an address or suite starts a candidate; other rows continue the one above. */
+function addDataLine(table: Table, line: Line, columns: Column[]) {
+  const last = table.rows.at(-1);
+  const row: RawRow = {
+    anchor: `Page ${line.page} row ${table.rows.filter(({ page }) => page === line.page).length + 1}`,
+    page: line.page,
+    values: new Map(),
+    addressFrom: null,
+    columns,
+  };
+  for (const cell of line.cells) appendCell(row, columns, cell);
+  if (!row.values.has("address") && !row.values.has("suite") && last) {
+    for (const value of row.values.values()) for (const cell of value.cells) appendCell(last, columns, cell);
+    return;
+  }
+  if (!row.values.has("address")) row.addressFrom = last?.addressFrom ?? last ?? null;
+  table.rows.push(row);
+}
+
+function readTableLine(table: Table, line: Line) {
+  const header = columnsOf(line);
+  if (header) {
+    table.columns = header;
+    return true;
+  }
+  const { columns, previous } = table;
+  const last = table.rows.at(-1);
+  const [cell] = line.cells;
+  if (!columns) return false;
+  if (line.cells.length === 1 && cell && last && previous && line.y - previous.y <= previous.height * 1.6) {
+    appendCell(last, columns, cell);
+    return true;
+  }
+  if (line.cells.length < 2) return false;
+  addDataLine(table, line, columns);
+  return true;
+}
+
 function tableRows(pages: Line[][]) {
-  const rows: RawRow[] = [];
-  const consumed = new Set<Line>();
-  let columns: Column[] | undefined;
+  const table: Table = { rows: [], consumed: new Set(), columns: undefined, previous: undefined };
   for (const page of pages) {
-    const continued = page.some(({ cells }) => cells.some(({ text }) => /\(continued\)/i.test(text)));
-    if (!continued) columns = undefined;
-    let previous: Line | undefined;
+    if (!page.some(({ cells }) => cells.some(({ text }) => /\(continued\)/i.test(text)))) table.columns = undefined;
+    table.previous = undefined;
     for (const line of page) {
-      const header = columnsOf(line);
-      if (header) {
-        columns = header;
-        previous = line;
-        consumed.add(line);
-        continue;
-      }
-      if (!columns) continue;
-      const adjacent = previous && line.y - previous.y <= previous.height * 1.6;
-      const last = rows.at(-1);
-      if (line.cells.length === 1 && adjacent && last) {
-        const [cell] = line.cells;
-        const column = cell && columnFor(columns, cell);
-        if (column) append(last, column, cell);
-      } else if (line.cells.length > 1) {
-        const row: RawRow = {
-          anchor: `Page ${line.page} row ${rows.filter(({ page }) => page === line.page).length + 1}`,
-          page: line.page,
-          values: new Map(),
-          addressFrom: null,
-          columns,
-        };
-        for (const cell of line.cells) {
-          const column = columnFor(columns, cell);
-          if (column) append(row, column, cell);
-        }
-        if (!row.values.has("address") && !row.values.has("suite") && last) {
-          for (const [field, value] of row.values) {
-            const column = columns.find((candidate) => candidate.field === field);
-            if (column) for (const cell of value.cells) append(last, column, cell);
-          }
-        } else {
-          if (!row.values.has("address")) row.addressFrom = last?.addressFrom ?? last ?? null;
-          rows.push(row);
-        }
-      } else {
-        previous = undefined;
-        continue;
-      }
-      previous = line;
-      consumed.add(line);
+      const inTable = readTableLine(table, line);
+      table.previous = inTable ? line : undefined;
+      if (inTable) table.consumed.add(line);
     }
   }
-  return { rows, consumed };
+  return table;
 }
 
 function keyValues(pages: Line[][], consumed: Set<Line>) {
@@ -335,6 +339,37 @@ function cropsOf(pages: SourcePage[], rows: ListingRow[]): ListingCrop[] {
   });
 }
 
+function factsOf(
+  anchor: string,
+  value: (field: Field) => Value | undefined,
+  evidence: (page: number, anchor: string, cells: Cell[]) => EvidenceRef,
+) {
+  const facts: ListingFacts = {};
+  const unresolved: Unresolved[] = [];
+  const basis = value("basis")?.text ?? "";
+  for (const field of factKeys) {
+    const found = value(field);
+    if (!found) continue;
+    const parsed = parsers[field](found.text.replace(/\n/g, " "), found.label, basis);
+    if (parsed === undefined) {
+      unresolved.push({ page: found.page, label: found.label, text: found.text, box: boundsOf(found.cells) });
+      continue;
+    }
+    const source = evidence(found.page, `${anchor} · ${found.label}`, found.cells);
+    Object.assign(facts, { [field]: { state: "sourced", value: parsed, evidence: [source] } });
+  }
+  return { facts, unresolved };
+}
+
+function offeringOf(facts: ListingFacts, columns: Column[], hint: Offering | undefined): Offering | null {
+  if (facts.salePrice && facts.leaseRate) return "sale_and_lease";
+  if (facts.salePrice) return "sale";
+  if (facts.leaseRate) return "lease";
+  const fields = new Set(columns.map(({ field }) => field));
+  if (fields.has("leaseRate") !== fields.has("salePrice")) return fields.has("leaseRate") ? "lease" : "sale";
+  return hint ?? null;
+}
+
 /** Turns the text, image and drawing positions of one listing PDF into review rows with evidence. */
 export function extractListings(pages: SourcePage[], file: ListingFile): ListingExtraction {
   const text = pages.flatMap(({ spans }) => spans.map(({ text }) => text)).join("\n");
@@ -378,41 +413,8 @@ export function extractListings(pages: SourcePage[], file: ListingFile): Listing
       (field === "address" ? row.addressFrom?.values.get("address") : undefined) ??
       (field === "address" ? documentAddress : documentValues.get(field));
     const identity = identityOf(value("address")?.text ?? "", row.values.get("suite")?.text ?? "");
-    const facts: ListingFacts = {};
-    const unresolved: Unresolved[] = [];
-    const basis = value("basis")?.text ?? "";
-    for (const field of factKeys) {
-      const found = value(field);
-      if (!found) continue;
-      const { page } = found;
-      const parsed = parsers[field](found.text.replace(/\n/g, " "), found.label, basis);
-      if (parsed === undefined) {
-        unresolved.push({ page, label: found.label, text: found.text, box: boundsOf(found.cells) });
-        continue;
-      }
-      Object.assign(facts, {
-        [field]: {
-          state: "sourced",
-          value: parsed,
-          evidence: [evidence(page, `${row.anchor} · ${found.label}`, found.cells)],
-        },
-      });
-    }
-    const fields = new Set(row.columns.map(({ field }) => field));
-    const sale = Boolean(facts.salePrice);
-    const lease = Boolean(facts.leaseRate);
-    const offering: Offering | null =
-      sale && lease
-        ? "sale_and_lease"
-        : sale
-          ? "sale"
-          : lease
-            ? "lease"
-            : fields.has("leaseRate") && !fields.has("salePrice")
-              ? "lease"
-              : fields.has("salePrice") && !fields.has("leaseRate")
-                ? "sale"
-                : (hint ?? null);
+    const { facts, unresolved } = factsOf(row.anchor, value, evidence);
+    const offering = offeringOf(facts, row.columns, hint);
     return { anchor: row.anchor, page: row.page, identity, offering, facts, unresolved };
   });
   const textless = pages.every(({ spans }) => spans.every(({ text }) => !text.trim()));
