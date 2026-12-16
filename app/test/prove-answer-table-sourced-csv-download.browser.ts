@@ -8,7 +8,7 @@ import { z } from "zod";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { prove } from "../scripts/prove-answer-table-sourced-csv-download.mjs";
+import { prove } from "../scripts/prove-answer-table-sourced-csv-download.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
 import { required } from "./test-values.ts";
@@ -24,7 +24,7 @@ const receiptSchema = z.looseObject({
 const run = (origin: string, fixture = true) =>
   new Promise<{ code: number | null; receipt: z.infer<typeof receiptSchema> }>((resolve, reject) => {
     const child = spawn(process.execPath, [
-      "scripts/prove-answer-table-sourced-csv-download.mjs",
+      "scripts/prove-answer-table-sourced-csv-download.ts",
       "--origin",
       origin,
       ...(fixture ? ["--fixture"] : []),
@@ -252,7 +252,7 @@ test("natural CLI release ancestry and deadline exit matrix", async (t) => {
       const child = spawn(
         process.execPath,
         [
-          "scripts/prove-answer-table-sourced-csv-download.mjs",
+          "scripts/prove-answer-table-sourced-csv-download.ts",
           "--origin",
           origin,
           ...(options.defaultCommit ? [] : ["--commit", equal]),

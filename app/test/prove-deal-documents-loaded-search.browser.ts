@@ -9,7 +9,7 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { proveLoadedSearch } from "../scripts/prove-deal-documents-loaded-search.mjs";
+import { proveLoadedSearch } from "../scripts/prove-deal-documents-loaded-search.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { required } from "./test-values.ts";
 
@@ -52,7 +52,7 @@ test("loaded search proof executes admitted assets, fails assertions and refuses
         const child = spawn(
           process.execPath,
           [
-            "scripts/prove-deal-documents-loaded-search.mjs",
+            "scripts/prove-deal-documents-loaded-search.ts",
             "--origin",
             origin,
             ...(synthetic ? ["--synthetic-only"] : []),

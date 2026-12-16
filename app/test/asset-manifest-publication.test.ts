@@ -131,7 +131,7 @@ test("declared production proof follows built and renamed assets and refuses con
   const requirement = proofRequirement.parse(
     JSON.parse(await readFile(join(root, "proofs/requirements/asset-manifest-publication.json"), "utf8")),
   );
-  assert.ok(requirement.assertions[0].predicate.includes("scripts/prove-asset-manifest-publication.mjs"));
+  assert.ok(requirement.assertions[0].predicate.includes("scripts/prove-asset-manifest-publication.ts"));
   const payload = new Map(
     await Promise.all(
       built.manifest.files.map(
@@ -264,7 +264,7 @@ exec sleep 10
       const child = spawn(
         process.execPath,
         [
-          join(root, "scripts/prove-asset-manifest-publication.mjs"),
+          join(root, "scripts/prove-asset-manifest-publication.ts"),
           "--origin",
           server.origin,
           "--commit",

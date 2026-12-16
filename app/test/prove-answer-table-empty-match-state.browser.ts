@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { z } from "zod";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { prove } from "../scripts/prove-answer-table-empty-match-state.mjs";
+import { prove } from "../scripts/prove-answer-table-empty-match-state.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
 import { required } from "./test-values.ts";
 
@@ -18,7 +18,7 @@ const snapshot = await proofAssetSnapshot();
 const run = (origin: string, fixture = true) =>
   new Promise<{ code: number | null; receipt: z.infer<typeof receiptSchema> }>((resolve, reject) => {
     const child = spawn(process.execPath, [
-      "scripts/prove-answer-table-empty-match-state.mjs",
+      "scripts/prove-answer-table-empty-match-state.ts",
       "--origin",
       origin,
       ...(fixture ? ["--fixture"] : []),

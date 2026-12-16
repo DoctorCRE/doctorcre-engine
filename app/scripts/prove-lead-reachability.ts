@@ -7,7 +7,7 @@ import { leadTitle, visibleLeads } from "../js/leads-model.js";
 import { parseReachability, reachabilityText } from "../src/ui/lead-reachability.ts";
 import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
-import { prove as runProof } from "./prove-activity-attribution-panel.mjs";
+import { prove as runProof } from "./prove-activity-attribution-panel.ts";
 import { warnScriptError } from "./script-errors.ts";
 
 // Market and contact evidence wait in the Leads Filter panel.

@@ -26,7 +26,7 @@ type DeadlineOptions = { options(args: string[]): unknown };
 function isDeadlineOptions(value: unknown): value is DeadlineOptions {
   return typeof value === "object" && value !== null && "options" in value && typeof value.options === "function";
 }
-const proof: unknown = await import(new URL("../scripts/prove-deal-deadline-central-day.mjs", import.meta.url).href);
+const proof: unknown = await import(new URL("../scripts/prove-deal-deadline-central-day.ts", import.meta.url).href);
 if (!isDeadlineOptions(proof)) throw new Error("Missing deadline proof options");
 const { options } = proof;
 
@@ -34,7 +34,7 @@ const assertions = z.array(z.object({ passed: z.unknown() }));
 const successReceipt = z.object({ assertions, assets: z.array(z.object({ sha256: z.string() })) });
 const logReceipt = z.object({ assertions: assertions.optional(), error: z.string().optional() });
 const root = fileURLToPath(new URL("../", import.meta.url));
-const runner = "scripts/prove-deal-deadline-central-day.mjs";
+const runner = "scripts/prove-deal-deadline-central-day.ts";
 function cli(origin: string, timeout = "30000") {
   return new Promise<{ code: number | null; output: string; errors: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [runner, "--origin", origin, "--timeout-ms", timeout]);

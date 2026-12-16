@@ -66,7 +66,7 @@ const receiptSchema = z.looseObject({
 async function cli(origin: string, timeout = "30000") {
   const child = spawn(
     process.execPath,
-    ["scripts/prove-action-link-schedule-strict-instant.mjs", "--origin", origin, "--timeout-ms", timeout],
+    ["scripts/prove-action-link-schedule-strict-instant.ts", "--origin", origin, "--timeout-ms", timeout],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   let stdout = "",

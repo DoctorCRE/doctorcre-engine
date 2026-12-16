@@ -11,7 +11,7 @@ const {
   assertSourcedCsv,
 }: {
   assertSourcedCsv(input: typeof recordings): Promise<readonly { passed: boolean }[]>;
-} = await import(new URL("../scripts/prove-answer-table-sourced-csv-download.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-answer-table-sourced-csv-download.ts", import.meta.url).href);
 test("sourced CSV selection, lifecycle, escaping and zero business calls", async (t) => {
   const server = await fixtureServer();
   t.after(() => server.close());

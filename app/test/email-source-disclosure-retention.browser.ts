@@ -41,7 +41,7 @@ const {
       payload: { responses: Record<string, unknown>; producerHash: string },
     ): Promise<unknown>;
   }): Promise<{ responses: Record<string, unknown>; producerHash: string }>;
-} = await import(new URL("../scripts/prove-email-source-disclosure-retention.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-email-source-disclosure-retention.ts", import.meta.url).href);
 
 test("every successful recording equals the pinned registered producer", async () => {
   assert.equal(producerIdentity.revision, "f08895ac514770f8ce6eb00a29159a6072da9c46");

@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import type { Page } from "playwright";
 import { inspectPhoneAccessibility } from "./phone-accessibility.ts";
 import { assertPhoneTargets } from "./phone-target-contract.ts";
-import { prove } from "./prove-activity-attribution-panel.mjs";
+import { prove } from "./prove-activity-attribution-panel.ts";
 import { walkV2Accessibility } from "./v2-accessibility-walk.ts";
 
 export async function observeV2Accessibility(page: Page, origin: string, shots: string) {

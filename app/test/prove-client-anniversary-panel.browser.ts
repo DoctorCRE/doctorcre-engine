@@ -8,7 +8,7 @@ import type { ConnectOverCDPOptions, ConnectOverCDPTransport } from "playwright"
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { prove } from "../scripts/prove-client-anniversary-panel.mjs";
+import { prove } from "../scripts/prove-client-anniversary-panel.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { assertProofDeadlineCleanup } from "./proof-browser-harness.mjs";
@@ -56,7 +56,7 @@ async function server(
 test("proof CLI passes equal containing release and fails mismatched visible labels", async (t) => {
   const origin = await server(t);
   const result = await exec(process.execPath, [
-    "scripts/prove-client-anniversary-panel.mjs",
+    "scripts/prove-client-anniversary-panel.ts",
     "--origin",
     origin,
     "--expected-commit",
@@ -68,7 +68,7 @@ test("proof CLI passes equal containing release and fails mismatched visible lab
   for (const state of ["empty", "more"]) {
     const origin = await server(t, { state });
     const result = await exec(process.execPath, [
-      "scripts/prove-client-anniversary-panel.mjs",
+      "scripts/prove-client-anniversary-panel.ts",
       "--origin",
       origin,
       "--expected-commit",
@@ -81,7 +81,7 @@ test("proof CLI passes equal containing release and fails mismatched visible lab
   const wrong = await server(t, { wrong: true });
   await assert.rejects(
     exec(process.execPath, [
-      "scripts/prove-client-anniversary-panel.mjs",
+      "scripts/prove-client-anniversary-panel.ts",
       "--origin",
       wrong,
       "--expected-commit",
@@ -127,7 +127,7 @@ test("CLI release ancestry uses only freshly constructed synthetic git objects",
     await t.test(name, async (t) => {
       const origin = await server(t, { commit: observed });
       const args = [
-        resolve(root, "scripts/prove-client-anniversary-panel.mjs"),
+        resolve(root, "scripts/prove-client-anniversary-panel.ts"),
         "--origin",
         origin,
         "--expected-commit",
@@ -149,7 +149,7 @@ for (const mode of ["late launch", "stalled evaluation"])
   test(`total deadline cleans ${mode}`, async (t) => {
     const origin = await server(t);
     await assertProofDeadlineCleanup(t, {
-      entry: "scripts/prove-client-anniversary-panel.mjs",
+      entry: "scripts/prove-client-anniversary-panel.ts",
       args: ["--origin", origin, "--expected-commit", expected],
       mode,
       timeoutMs: 3000,
@@ -183,7 +183,7 @@ for (const [field, mutate] of [
     const origin = await server(t, { mutate });
     await assert.rejects(
       exec(process.execPath, [
-        "scripts/prove-client-anniversary-panel.mjs",
+        "scripts/prove-client-anniversary-panel.ts",
         "--origin",
         origin,
         "--expected-commit",
@@ -259,7 +259,7 @@ test("CLI refuses an unreachable borrowed CDP endpoint on a containing release",
   await endpoint.close();
   await assert.rejects(
     exec(process.execPath, [
-      "scripts/prove-client-anniversary-panel.mjs",
+      "scripts/prove-client-anniversary-panel.ts",
       "--origin",
       origin,
       "--expected-commit",

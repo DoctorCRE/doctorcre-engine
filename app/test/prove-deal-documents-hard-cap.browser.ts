@@ -117,7 +117,7 @@ test("hard-cap proof CLI executes served bytes and refuses failures and protecte
         const child = spawn(
           process.execPath,
           [
-            "scripts/prove-deal-documents-hard-cap.mjs",
+            "scripts/prove-deal-documents-hard-cap.ts",
             "--origin",
             origin,
             "--timeout-ms",

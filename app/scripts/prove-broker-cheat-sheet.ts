@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { generatedSheet, sheetHistory } from "../src/ui/broker-cheat-sheet.ts";
-import { prove as runProof } from "./prove-activity-attribution-panel.mjs";
+import { prove as runProof } from "./prove-activity-attribution-panel.ts";
 
 export async function proveSheet(options: {
   origin: string;

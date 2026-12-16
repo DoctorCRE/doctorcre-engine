@@ -14,7 +14,7 @@ const {
   assertChartGaps,
 }: {
   assertChartGaps(page: Page): Promise<readonly { passed: boolean }[]>;
-} = await import(new URL("../scripts/prove-answer-chart-missing-value-gaps.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-answer-chart-missing-value-gaps.ts", import.meta.url).href);
 
 test("answer gaps and inspection transitions at phone and desktop widths in both themes", async (t) => {
   const server = await fixtureServer();
