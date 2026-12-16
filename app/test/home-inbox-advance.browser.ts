@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
+import type { HomeDocNotes } from "../../shared/home.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium, returnToTab } from "./browser-harness.mjs";
@@ -117,6 +118,9 @@ type HomeFixture = {
   draft?: { version: number; subject: string; body: string } & Record<string, unknown>;
   submit?: (args: Record<string, unknown>) => unknown;
   retry?: (args: Record<string, unknown>) => unknown;
+  docNotes?: HomeDocNotes;
+  leaveNote?: (body: string) => Promise<{ status: number; json: unknown } | null>;
+  beforeDashboard?: () => Promise<void>;
 };
 
 async function openHome(
@@ -137,7 +141,10 @@ async function openHome(
     theme,
   );
   await page.route("**/auth/session", (route) =>
-    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+    route.fulfill({
+      ...(remote.docNotes && { headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
   );
   await page.route("**/api/engine/deals/step-owners", (route) =>
     route.fulfill({
@@ -159,8 +166,9 @@ async function openHome(
     const items = remote.cards.filter((card) => card.tile === tile && card.section !== "done");
     return { count: items.length, items };
   };
-  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
-    route.fulfill({
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", async (route) => {
+    await remote.beforeDashboard?.();
+    return route.fulfill({
       json: {
         ok: true,
         schema_version: "home-inbox.v6",
@@ -169,9 +177,15 @@ async function openHome(
         reminders: group("reminders"),
         inbox: group("inbox"),
         waiting: group("waiting"),
+        doc_notes: remote.docNotes,
       },
-    }),
-  );
+    });
+  });
+  await page.route("**/api/engine/doc/home-notes", async (route) => {
+    const answer = await remote.leaveNote?.(route.request().postData() ?? "");
+    if (answer) await route.fulfill(answer);
+    else await route.abort("timedout");
+  });
   await page.route("**/api/engine/home/cards/partner_ask*", (route) => {
     const item = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
     return route.fulfill({ json: remote.cards.find((card) => card.item_id === item) ?? null });
@@ -294,6 +308,151 @@ const pane = (page: Page, title: string) =>
         .and(page.getByRole("region", { name: `Details for ${title}`, exact: true })),
     );
 const rowTitles = (page: Page) => queue(page).locator(".home-move-row .v2-row-title").allTextContents();
+
+for (const width of [1280, 390]) {
+  test(`Home notes advance the active filter after a receipt and survive reload at ${width}px`, async (t) => {
+    const first = step(301, "Confirm the test fit");
+    const next = step(302, "Check the survey");
+    const remote: HomeFixture = { cards: [first, next], dates: [], docNotes: { cleared: [], directions: [] } };
+    const sends: string[] = [];
+    const received = Promise.withResolvers<void>();
+    const accept = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<void>();
+    t.after(() => {
+      accept.resolve();
+      refresh.resolve();
+    });
+    remote.leaveNote = async (body) => {
+      sends.push(body);
+      received.resolve();
+      await accept.promise;
+      remote.beforeDashboard = () => refresh.promise;
+      remote.docNotes?.cleared.push({
+        kind: "step",
+        item_id: first.item_id,
+        base_version: "1:0:inbox",
+      });
+      return { status: 202, json: { conversation_id: id(303), turn_id: id(304) } };
+    };
+    const page = await openHome(t, remote.cards, remote, { width, height: width === 390 ? 844 : 640 });
+    await page.getByRole("button", { name: /^Tasks/ }).click();
+    if (width === 390) await move(page, "Confirm the test fit").click();
+    const field = pane(page, "Confirm the test fit").getByRole("textbox", { name: "Ask Doc" });
+    await field.fill("Hold this step until Friday.");
+    await page.getByRole("button", { name: "Leave note & clear" }).click();
+    await received.promise;
+    try {
+      assert.equal(await move(page, "Confirm the test fit").count(), 1);
+      assert.equal(await move(page, "Check the survey").getAttribute("aria-disabled"), "true");
+    } finally {
+      accept.resolve();
+    }
+    await pane(page, "Check the survey").waitFor();
+    await page.getByText("Note left for Doc", { exact: true }).waitFor();
+    assert.equal(await page.locator("#docCompanion[open]").count(), 0);
+    assert.equal(sends.length, 1);
+    const [sent] = sends;
+    assert.ok(sent);
+    assert.deepEqual(JSON.parse(sent).target, {
+      kind: "step",
+      item_id: first.item_id,
+      base_version: "1:0:inbox",
+    });
+    refresh.resolve();
+    await page.reload();
+    await move(page, "Check the survey").waitFor();
+    assert.equal(await move(page, "Confirm the test fit").count(), 0);
+  });
+}
+
+test("Home checks an unknown note outcome by replaying the original request and keeps a refused note", async (t) => {
+  const card = step(305, "Check the test fit");
+  const sends: string[] = [];
+  const remote: HomeFixture = {
+    cards: [card],
+    dates: [],
+    docNotes: { cleared: [], directions: [] },
+    leaveNote: async (body) => {
+      sends.push(body);
+      return sends.length === 1 ? null : { status: 409, json: { error: "version_conflict" } };
+    },
+  };
+  const page = await openHome(t, remote.cards, remote);
+  const field = page.getByRole("textbox", { name: "Ask Doc" });
+  await field.fill("Hold for the architect.");
+  await page.getByRole("button", { name: "Leave note & clear" }).click();
+  await page.getByRole("button", { name: "Check outcome" }).click();
+  await page.getByText("This card changed. Your note was kept.", { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), "Hold for the architect.");
+  assert.equal(sends.length, 2);
+  assert.equal(sends[0], sends[1]);
+});
+
+test("Leaving the last phone card closes the sheet and focuses Your Moves", async (t) => {
+  const row = step(311, "Confirm the final drawing");
+  const docNotes: HomeDocNotes = { cleared: [], directions: [] };
+  const page = await openHome(
+    t,
+    [row],
+    {
+      cards: [row],
+      dates: [],
+      docNotes,
+      leaveNote: async () => {
+        docNotes.cleared.push({ kind: "step", item_id: row.item_id, base_version: "1:0:inbox" });
+        return { status: 202, json: { conversation_id: id(312), turn_id: id(313) } };
+      },
+    },
+    { width: 390, height: 844 },
+  );
+  await move(page, "Confirm the final drawing").click();
+  await page.getByRole("textbox", { name: "Ask Doc" }).fill("Wait for Friday.");
+  await page.getByRole("button", { name: "Leave note & clear" }).click();
+  await page.getByText("Note left for Doc", { exact: true }).waitFor();
+  assert.equal(await page.locator(".home-focus-host dialog[open]").count(), 0);
+  assert.equal(
+    await queue(page)
+      .getByRole("heading", { name: "Your Moves" })
+      .evaluate((heading) => heading === document.activeElement),
+    true,
+  );
+});
+
+test("Checking a late receipt leaves the newer selection open even if Ask Doc cannot dock", async (t) => {
+  const first = step(321, "Confirm the earlier plan");
+  const second = step(322, "Review the later plan");
+  const docNotes: HomeDocNotes = { cleared: [], directions: [] };
+  const sends: string[] = [];
+  const page = await openHome(t, [first, second], {
+    cards: [first, second],
+    dates: [],
+    docNotes,
+    leaveNote: async (body) => {
+      sends.push(body);
+      if (sends.length === 1) return null;
+      docNotes.cleared.push({ kind: "step", item_id: first.item_id, base_version: "1:0:inbox" });
+      return { status: 202, json: { conversation_id: id(323), turn_id: id(324) } };
+    },
+  });
+  await page.route("**/css/doc-chats.css", (route) => route.abort());
+  await page.getByRole("textbox", { name: "Ask Doc" }).fill("Wait for revised plans.");
+  await page.getByRole("button", { name: "Leave note & clear" }).click();
+  const check = page.getByRole("button", { name: "Check outcome" });
+  await check.waitFor();
+  await move(page, "Review the later plan").click();
+  const newer = pane(page, "Review the later plan").getByRole("textbox", { name: "Ask Doc" });
+  await newer.fill("Should we ask for dimensions?");
+  await check.click();
+  await page.getByText("Note left for Doc", { exact: true }).waitFor();
+  const origin = page.url();
+  await page.getByRole("button", { name: "Open in Ask Doc" }).click();
+  await page.getByText("Doc couldn’t open here. Try again.", { exact: true }).waitFor();
+  assert.equal(page.url(), origin);
+  assert.equal(await newer.inputValue(), "Should we ask for dimensions?");
+  assert.equal(await move(page, "Confirm the earlier plan").count(), 0);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[0], sends[1]);
+});
 
 test("Accepting an Inbox item keeps it open while decisions are left, then removes its row and opens the next one, and the last one closes the pane", async (t) => {
   const page = await openHome(t, [

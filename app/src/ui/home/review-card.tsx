@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import type { HomeDocNotice } from "../../../../shared/home.ts";
 import { CurrentCallStep, callStepConflict, seenCallStep } from "../call-suggestion-step.tsx";
 import { cardDueLabel } from "../card-due.ts";
 import { centralToday } from "../central-time.ts";
@@ -581,6 +582,7 @@ type Props<Item extends ReviewItem> = {
   liveVersion?: string | undefined;
   decisionBasis?: string | undefined;
   readOnly?: boolean;
+  saveLock?: { disabled: boolean; canSave?: () => boolean } | null;
   allowScheduleActions?: boolean;
   docLinkRequest: DocLinkRequest | undefined;
   client: ReviewClient<Item> | undefined;
@@ -594,6 +596,7 @@ type Props<Item extends ReviewItem> = {
     today: string;
     disabled: boolean;
     canSave(): boolean;
+    direction?(objective: CardObjective): string | undefined;
     filingDismiss: Ref<() => void>;
     filingReady(ready: boolean): void;
     filed(label: string): void;
@@ -614,6 +617,49 @@ type Props<Item extends ReviewItem> = {
   busy?(value: boolean): void;
   confirmed?(item: Item | null, receipt?: TaskReceipt, snapshot?: Snapshot, keepOpen?: boolean): void | Promise<void>;
 };
+
+export function HomeDocNoticeBody({ notice }: { notice: HomeDocNotice }) {
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const quote = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const text = quote.current;
+    if (!text || expanded) return;
+    const measure = () => setClipped(text.scrollHeight > text.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [expanded]);
+  return (
+    <div className="home-note-notice">
+      {notice.note && (
+        <section aria-label="Your note">
+          <strong>Your note</strong>
+          <p ref={quote} className="home-note-quote" data-expanded={expanded || undefined}>
+            {notice.note}
+          </p>
+          {(clipped || expanded) && (
+            <button
+              className="v2-btn v2-btn--quiet"
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? "Show less" : "Show more"}
+            </button>
+          )}
+        </section>
+      )}
+      <p>{notice.text}</p>
+      {notice.state === "changed" && notice.source_href && (
+        <a className="v2-btn v2-btn--secondary" href={notice.source_href}>
+          Review current card
+        </a>
+      )}
+    </div>
+  );
+}
 export function reviewDispositionLabel(
   state: Extract<LinkedReview, { reason: string | null }>["state"],
   draft: boolean,
@@ -635,6 +681,7 @@ export function ReviewCard<Item extends ReviewItem>({
   embedded = false,
   triage,
   readOnly = false,
+  saveLock,
   allowScheduleActions = true,
   docLinkRequest,
   client,
@@ -893,6 +940,7 @@ export function ReviewCard<Item extends ReviewItem>({
   const canDeclineDraft = operations?.some((op) => op.verb === "dismiss-email-proposal");
   const editable =
     !readOnly &&
+    !saveLock?.disabled &&
     !triage?.disabled &&
     (state.phase === "ready" ||
       state.phase === "editing" ||
@@ -943,7 +991,7 @@ export function ReviewCard<Item extends ReviewItem>({
     }
   }
   async function run(request: ReviewRequest, detail: Review, filingLabel?: string) {
-    if (!client || lock.current || (triage && !triage.canSave())) return;
+    if (!client || lock.current || (triage && !triage.canSave()) || saveLock?.canSave?.() === false) return;
     lock.current = true;
     busy?.(true);
     setState({ phase: "submitting", review: detail, request });
@@ -1219,6 +1267,7 @@ export function ReviewCard<Item extends ReviewItem>({
       savedDraft.draftVersion === undefined ||
       lock.current ||
       (triage && !triage.canSave()) ||
+      saveLock?.canSave?.() === false ||
       !allowScheduleActions
     )
       return;
@@ -1467,7 +1516,7 @@ export function ReviewCard<Item extends ReviewItem>({
       confirm: (reason) => decideSuggestion(proposal, decision, reason),
     });
   }
-  function renderSuggestionEditor(proposal: Suggestion, saved: SuggestionEdit | undefined) {
+  function renderSuggestionEditor(proposal: Suggestion, saved: SuggestionEdit | undefined, direction?: string) {
     return (
       <>
         <label>
@@ -1475,7 +1524,7 @@ export function ReviewCard<Item extends ReviewItem>({
           <textarea
             className="home-suggestion-instruction"
             name={`${proposal.id}-what`}
-            defaultValue={saved?.what ?? proposal.what ?? ""}
+            defaultValue={saved?.what ?? direction ?? proposal.what ?? ""}
             onKeyDown={(event) => {
               if (editable && !proposal.filingChoices && canAcceptSuggestion(proposal))
                 submitOnEnter(event.nativeEvent, () => decideSuggestion(proposal, "accept"));
@@ -1562,6 +1611,8 @@ export function ReviewCard<Item extends ReviewItem>({
         const collapsed = Boolean(triage && proposal.editable && suggestionEdit !== proposal.id);
         const compact = collapsed && showReply && !!savedDraft;
         const savedEdit = suggestionEdits.current.get(proposal.id);
+        const objective = triage?.objectives.find(({ id }) => id === proposal.id);
+        const direction = objective && triage?.direction?.(objective);
         const due = savedEdit?.dueOn ?? proposal.dueOn;
         const overdue = Boolean(triage && due && due < triage.today);
         return (
@@ -1584,8 +1635,13 @@ export function ReviewCard<Item extends ReviewItem>({
               <SuggestionDates instant={proposal.sourceDate} due={proposal.dueOn ?? due} today={triage.today} />
             )}
             {renderStepComparison(proposal)}
+            {direction && (
+              <p>
+                <strong>Your direction</strong> · {direction}
+              </p>
+            )}
             {proposal.editable && !collapsed
-              ? renderSuggestionEditor(proposal, savedEdit)
+              ? renderSuggestionEditor(proposal, savedEdit, direction)
               : !compact && (savedEdit?.what ?? proposal.what) && <p>{savedEdit?.what ?? proposal.what}</p>}
             {!readOnly && !proposal.canAccept && (
               <p>

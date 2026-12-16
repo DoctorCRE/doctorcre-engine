@@ -1,5 +1,5 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
   type DecisionWatchCommand,
@@ -8,6 +8,7 @@ import {
   type WatchComparison,
   watchStates,
 } from "../../../shared/doc-watches.ts";
+import type { HomeDocTarget } from "../../../shared/home-doc-note.ts";
 import { openDoc } from "./doc-companion.ts";
 import type { DocLinkRequest } from "./doc-link.ts";
 
@@ -61,6 +62,7 @@ const watchItem = z.object({
   history: z.array(z.object({ at: z.string(), state: watchState })),
 }) satisfies z.ZodType<Omit<LegacyWatchItem, "choice"> & { choice: WatchChoice | null }>;
 type WatchItem = z.infer<typeof watchItem>;
+export type WatchForNote = Pick<WatchItem, "id" | "version" | "summary"> & { title: string; href: string };
 
 const path = "/api/engine/doc/watches";
 const decisionPath = "/api/engine/doc/deal-decisions/watch";
@@ -280,12 +282,14 @@ function Review({
   submit,
   submitDecision,
   close,
+  noteAction,
 }: {
   item: WatchItem;
   busy: boolean;
   submit: Submit;
   submitDecision: SubmitDecision;
   close: () => boolean;
+  noteAction?: ReactNode;
 }) {
   const [edit, setEdit] = useState<{ version: number; text: string }>();
 
@@ -306,6 +310,7 @@ function Review({
       </small>
       {item.snoozed && <small>Snoozed until {when(item.snoozed)}</small>}
       <p>{item.summary}</p>
+      {noteAction}
       {choice && (
         <a
           href={choice.href}
@@ -525,28 +530,31 @@ function watchList(
   home: boolean,
   isError: boolean,
   coveredWatchIds: ReadonlySet<string>,
+  clearedNotes: readonly HomeDocTarget[] | undefined,
 ) {
   const matches = (c: WatchChoice | null) => !!scope && !!c?.scope.includes(scope);
   const ordered = (data?.items ?? [])
     .filter((i) => !home || !i.docOnly)
     .sort((a, b) => Number(matches(b.choice)) - Number(matches(a.choice)));
-  const highlight = isError
-    ? undefined
-    : ordered.find(
-        (i) =>
-          !i.snoozed &&
-          !!i.choice &&
-          ["outcome", "ready", "verify", "withdrawn"].includes(i.state) &&
-          (!home || !coveredWatchIds.has(i.id)) &&
-          (home || !scope || matches(i.choice)),
-      );
+  const eligible = (watch: WatchItem) =>
+    !isError &&
+    !watch.snoozed &&
+    !!watch.choice &&
+    ["outcome", "ready", "verify", "withdrawn"].includes(watch.state) &&
+    (!home ||
+      (!coveredWatchIds.has(watch.id) &&
+        !clearedNotes?.some(
+          (target) => target.kind === "watch" && target.id === watch.id && target.version === watch.version,
+        ))) &&
+    (home || !scope || matches(watch.choice));
+  const highlight = ordered.find(eligible);
   const choices = (data?.choices ?? [])
     .filter((c) => !data?.items.some((i) => i.state !== "ended" && i.choice?.key === c.key))
     .sort((a, b) => Number(matches(b)) - Number(matches(a)));
   const endedTargets = new Set(
     (data?.items ?? []).flatMap((item) => (item.state === "ended" && item.choice ? [item.choice.key] : [])),
   );
-  return { ordered, highlight, choices, endedTargets };
+  return { ordered, highlight, choices, endedTargets, eligible };
 }
 
 function preview(item: WatchItem | undefined, count: number) {
@@ -562,6 +570,8 @@ export function DocWatches({
   move = false,
   visible = true,
   coveredWatchIds,
+  clearedNotes,
+  leaveNote,
 }: {
   request: DocLinkRequest;
   scope?: string | undefined;
@@ -569,8 +579,11 @@ export function DocWatches({
   move?: boolean;
   visible?: boolean;
   coveredWatchIds?: ReadonlySet<string> | readonly string[] | undefined;
+  clearedNotes?: readonly HomeDocTarget[] | undefined;
+  leaveNote?: ((watch: WatchForNote, opener: HTMLElement) => void) | undefined;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { data, error, setError, busy, submit, submitDecision, resendDecision, refetch, isError, latest } = useWatches(
     request,
@@ -578,7 +591,14 @@ export function DocWatches({
     visible && (!move || open),
     ref,
   );
-  const { ordered, highlight, choices, endedTargets } = watchList(data, scope, home, isError, new Set(coveredWatchIds));
+  const { ordered, highlight, choices, endedTargets, eligible } = watchList(
+    data,
+    scope,
+    home,
+    isError,
+    new Set(coveredWatchIds),
+    clearedNotes,
+  );
   const close = () => {
     if (!ref.current?.querySelector("textarea") || window.confirm("Close and discard your unsaved watch edits?")) {
       ref.current?.close();
@@ -586,10 +606,28 @@ export function DocWatches({
     }
     return false;
   };
+  function noteAction(item: WatchItem) {
+    if (!leaveNote || !eligible(item)) return;
+    return (
+      <button
+        className="v2-btn v2-btn--quiet"
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          if (!item.choice || !launcher.current || !close()) return;
+          const { id, version, summary, choice } = item;
+          leaveNote({ id, version, summary, title: choice.title, href: choice.href }, launcher.current);
+        }}
+      >
+        Leave note
+      </button>
+    );
+  }
   if (!visible || (home && !move && !open && !highlight)) return null;
   return (
     <>
       <button
+        ref={launcher}
         type="button"
         className="watch-launch"
         aria-haspopup="dialog"
@@ -660,6 +698,7 @@ export function DocWatches({
                     submit={submit}
                     submitDecision={submitDecision}
                     close={close}
+                    noteAction={noteAction(item)}
                   />
                 ))}
               </>

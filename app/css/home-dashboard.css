@@ -607,6 +607,11 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .v2-sheet .home-ask-doc-host { padding: var(--space-4) var(--space-4) var(--space-3); }
 .home-ask-doc { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1); }
 .home-ask-doc > :is(.home-ask-doc-box, p) { grid-column: 1 / -1; }
+:root:has(#docCompanion[open]) [data-home-doc-notes] .home-ask-doc { display: none; }
+.home-note-authority { grid-column: 1 / -1; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.home-note-notice { overflow-wrap: anywhere; white-space: pre-wrap; }
+.home-note-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.home-note-quote[data-expanded] { display: block; }
 .home-ask-doc > .v2-btn { justify-self: end; }
 .home-ask-doc-suggestion { justify-content: flex-start; min-block-size: var(--touch); max-inline-size: 100%; border: 1px solid color-mix(in srgb, var(--ring) 86%, var(--line-2)); border-radius: var(--radius-2); background-color: var(--fill); box-shadow: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); padding-inline: var(--space-2); margin-inline-start: 0; text-align: start; }
 :root[data-theme="light"] .home-ask-doc-suggestion { border-color: var(--line-2); }
@@ -625,6 +630,16 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-focus-host > .v2-pane .home-ask-doc-box { min-block-size: 32px; padding: 3px var(--space-1) 3px 10px; }
 .home-focus-host > .v2-pane .home-ask-doc-box input { min-block-size: 24px; padding: 0; }
 .home-focus-host > .v2-pane .home-ask-doc-box > .v2-btn { min-block-size: 24px; padding-inline: var(--space-2); }
+.home-focus-host > .v2-pane .home-ask-doc[data-home-note] .home-ask-doc-box > .v2-btn { min-block-size: 28px; }
+@media (max-width: 680px), (max-width: 1450px) and (pointer: coarse) {
+  .home-ask-doc[data-home-note] .home-ask-doc-box { flex-wrap: wrap; }
+  .home-ask-doc[data-home-note] .home-ask-doc-box > input { flex: 1 0 100%; }
+  .home-ask-doc[data-home-note] .home-ask-doc-box > .v2-btn { flex: 1 1 auto; justify-content: center; }
+}
+@media (pointer: coarse), (max-width: 680px) {
+  .home-focus-host .home-ask-doc[data-home-note] .home-ask-doc-box > :is(input, .v2-btn),
+  .home-note-notice .v2-btn { min-block-size: 44px; min-inline-size: 44px; }
+}
 /* An empty question's Send uses a quiet borderless inset fill and subordinate ink until text is entered, identically on desktop and mobile. */
 .home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { background-color: var(--fill); box-shadow: none; color: var(--fg-2); font-weight: var(--font-weight-regular); opacity: .72; }
 .home-ask-doc p { margin: 0; color: var(--danger-ink); }
@@ -916,17 +931,30 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-filing-rows button > :last-child { flex-shrink: 0; max-inline-size: 44%; }
 }
 
-.home-focus:has(.home-focus-host[data-filing]) { overflow: hidden; }
-.home-focus:has(.home-focus-host[data-filing]) > div,
-.home-focus .home-move-detail:has(.home-focus-host[data-filing]),
-.home-focus-host[data-filing],
-.home-focus-host[data-filing] > .v2-pane,
-.home-focus-host[data-filing] > .v2-pane > .v2-pane-body {
+.home-focus:has(.home-focus-host[data-filing], .v2-pane .home-ask-doc[data-home-note]) { overflow: hidden; }
+.home-focus:has(.home-focus-host[data-filing], .v2-pane .home-ask-doc[data-home-note]) > div,
+.home-focus .home-move-detail:has(.home-focus-host[data-filing], .v2-pane .home-ask-doc[data-home-note]),
+.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])),
+.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])) > .v2-pane,
+.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])) > .v2-pane > .v2-pane-body {
   flex: 1 1 0;
   min-block-size: 0;
 }
-.home-focus-host[data-filing] > .v2-pane > .v2-pane-body { overflow: auto; }
+.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])) > .v2-pane > .v2-pane-body { overflow: auto; }
 .home-focus-host[data-filing] .home-ask-doc-host { flex: none; }
+.home-focus-host > dialog.v2-sheet[open]:has(.home-ask-doc[data-home-note]) {
+  display: flex;
+  flex-direction: column;
+  inset-block-end: var(--home-note-keyboard-inset, 0px);
+  max-block-size: calc(100dvh - var(--home-note-keyboard-inset, 0px) - 48px);
+  overflow: hidden;
+}
+.home-focus-host > dialog.v2-sheet:has(.home-ask-doc[data-home-note]) > .v2-pane-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+}
+.home-focus-host > dialog.v2-sheet:has(.home-ask-doc[data-home-note]) > :not(.v2-pane-body) { flex: none; }
 
 .home-focus-host[data-filing] .home-embedded-review { margin-block-start: var(--space-2); }
 .home-focus-host[data-filing] .home-objective-picker { display: flex; flex-wrap: nowrap; }

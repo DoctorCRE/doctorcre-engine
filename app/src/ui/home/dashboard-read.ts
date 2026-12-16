@@ -12,6 +12,7 @@ import {
 } from "../../../../shared/home.ts";
 import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
+import { parseHomeDocNotes, parseHomeDocNotice } from "./home-doc-note.ts";
 import {
   type AutomaticResolution,
   askConflictStep,
@@ -87,6 +88,7 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
   return {
     ...answer,
     cover: answer.cover,
+    doc_notes: cover ? undefined : answer.doc_notes,
     attention_sweep: cover ? undefined : answer.attention_sweep,
     quiet_follow_ups: answer.quiet_follow_ups,
     inquiry_count: cover ? undefined : answer.inquiry_count,
@@ -303,7 +305,7 @@ function reconcilePrep(card: InboxItem, preps: readonly MeetingPrepBrief[]): Inb
   return steps.has(card.action_id) && card.merged_source_ids.every((step) => steps.has(step)) ? card : uncovered;
 }
 
-export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
+export async function readDashboard(signal: AbortSignal, readOnly = false): Promise<DashboardSnapshot> {
   const [groups, automatic, deal_decisions] = await Promise.all([
     readDashboardGroups(signal),
     readAutomaticCompletions(signal).catch((error: unknown) => {
@@ -322,8 +324,9 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
     return rows;
   }
   const preps = optionalRows(groups.meeting_preps, meetingPreps(groups.meeting_preps), "Meeting prep");
+  const doc_notes = readOnly ? undefined : parseHomeDocNotes(groups.doc_notes);
   const items = dashboardTiles.flatMap((tile) =>
-    groups[tile].map((item): InboxItem => {
+    groups[tile].flatMap((item): InboxItem[] => {
       const parsed = parseEngineDashboardCard(item, groups);
       const category = categories.find((known) => known === item.task_category);
       const taskCategory = parsed.action_id && category;
@@ -331,19 +334,24 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       const reviewCategory = !parsed.action_id && parsed.source_type === "email_proposal" && category;
       const stepDirection = parsed.action_id && readHomeStepDirection(item);
       const early = parsed.action_id && surfacedEarly(item.surfaced_early);
-      return {
-        ...reconcilePrep(parsed, preps),
-        dashboard_tile: tile,
-        ...(early && { surfaced_early: early }),
-        ...(parsed.action_id && item.research_only === true && { research_only: true }),
-        ...(stepDirection && { stepDirection }),
-        ...(reviewCategory && { taskCategory: reviewCategory }),
-        ...(taskCategory && {
-          taskCategory,
-          contact: homeContact(item.contact),
-          ...(text(item.why) && { taskWhy: item.why }),
-        }),
-      };
+      const doc_note = doc_notes && item.kind === "doc_note" ? parseHomeDocNotice(item.doc_note) : undefined;
+      if (item.kind === "doc_note" && !doc_note) return [];
+      return [
+        {
+          ...reconcilePrep(parsed, preps),
+          dashboard_tile: tile,
+          ...(doc_note && { doc_note }),
+          ...(early && { surfaced_early: early }),
+          ...(parsed.action_id && item.research_only === true && { research_only: true }),
+          ...(stepDirection && { stepDirection }),
+          ...(reviewCategory && { taskCategory: reviewCategory }),
+          ...(taskCategory && {
+            taskCategory,
+            contact: homeContact(item.contact),
+            ...(text(item.why) && { taskWhy: item.why }),
+          }),
+        },
+      ];
     }),
   );
   return {
@@ -352,6 +360,7 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       groups.inquiry_count > 0 && { inquiry_count: groups.inquiry_count }),
     grouped: true,
     deal_decisions,
+    ...(doc_notes && { doc_notes }),
     engine_marks: true,
     items: [...items, ...(automatic?.items ?? [])],
     quiet_follow_ups: optionalRows(groups.quiet_follow_ups, quietFollowUps(groups.quiet_follow_ups), "Follow-ups"),

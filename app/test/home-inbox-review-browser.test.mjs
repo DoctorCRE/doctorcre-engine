@@ -8,6 +8,7 @@ import { animationsSettled } from './browser-harness.mjs';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
 import { answerMoveQuestion } from "./home-columns-fixture.ts";
+import { docSocket } from "./doc-chat-fixture.ts";
 import { controlFloor } from "./control-floor.ts";
 import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, dashboard as fixtureDashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, mailSuggestions, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
@@ -23,6 +24,450 @@ describe('test/home-inbox-review-browser.test.mjs', () => {
 useHomeSectionsArtifact();
 
 const handledPath = '/api/engine/doc/handled';
+const emptyNotes = { cleared: [], directions: [] };
+const partnerSession = { headers: { 'x-doctorcre-partner-sign-in': 'engine' },
+  json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } };
+const homeNotice = (turn, text, state = 'question') => {
+  const itemId = `doc_note:${turn}`;
+  return step(901, 'Doc needs your attention', {
+    card_id: itemId, item_id: itemId, source_id: turn, source_type: 'notification', kind: 'doc_note',
+    action_id: null, action_version: null, deal_id: null, kind_label: 'Update', primary_action: 'Open',
+    open_url: `/doc-chats?chat=${id(900)}&turn=${turn}`,
+    doc_note: {
+      conversation_id: id(900), turn_id: turn, state, text,
+      note: 'Wait for the revised test fit before sending the note. '.repeat(10),
+      source_href: `/deals?deal=${id(99)}`,
+    },
+  });
+};
+
+test('Home replies to two successive questions and opens the same chat with unsent text', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const ordinary = [];
+  await answerMoveQuestion(page, id(900), ordinary);
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const first = id(901);
+  const second = id(902);
+  const third = id(903);
+  state.items = [homeNotice(first, 'When should I remind you?'), step(904, 'Check the outside survey')];
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes: emptyNotes } }));
+  await page.route(`**/api/engine/doc/conversations/${id(900)}*`, route => route.fulfill({ json: {
+    conversation: { id: id(900), title: 'Sample Home note', created_at: now.toISOString() },
+    turns: [{
+      id: third, position: 3, created_at: now.toISOString(), idempotency_key: id(909), home_note: true,
+      question: 'After the survey.', context: null, draft_review: null, confirmation: null, waiting_reason: null,
+      state: 'answered', answer: { kind: 'clarification', text: 'Should I hold it too?', sources: [], proposal: null },
+    }],
+  } }));
+  const replies = [];
+  await page.route('**/api/engine/doc/home-notes', route => {
+    const body = route.request().postDataJSON();
+    replies.push(body);
+    const next = body.turn_id === first ? second : third;
+    state.items[0] = homeNotice(next, next === second ? 'In Central time?' : 'Should I hold it too?');
+    return route.fulfill({ status: 202, json: { conversation_id: id(900), turn_id: next } });
+  });
+  await open('/?mode=live');
+  const selected = page.getByRole('region', { name: 'Selected move' });
+  const questionRow = page.locator('.home-move-row').filter({ hasText: 'Doc has a question' });
+  const reply = selected.getByRole('textbox', { name: 'Reply to Doc' });
+  await questionRow.click();
+  await expect(selected.getByRole('button', { name: 'Reply & clear' })).toBeDisabled();
+  await expect(selected.getByRole('button', { name: /Snooze|Drop|Skip/ })).toHaveCount(0);
+  await selected.getByRole('button', { name: 'Show more' }).click();
+  await expect(selected.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  await reply.fill('Friday at ten.');
+  await reply.press('Enter');
+  await expect(selected.getByText('Check the outside survey', { exact: true })).toBeVisible();
+  await questionRow.click();
+  await expect(selected.getByText('In Central time?')).toBeVisible();
+  await reply.fill('Yes, Central time.');
+  await selected.getByRole('button', { name: 'Reply & clear' }).click();
+  await expect(selected.getByText('Check the outside survey', { exact: true })).toBeVisible();
+  await questionRow.click();
+  await reply.fill('Leave this as an unsent draft.');
+  const homeUrl = page.url();
+  await selected.getByRole('button', { name: 'Open in Ask Doc' }).click();
+  const dock = page.locator('#docCompanion');
+  await expect(dock.getByText('Sample Home note', { exact: true }).first()).toBeVisible();
+  const dockQuestion = dock.locator('textarea');
+  await expect(dockQuestion).toHaveValue('Leave this as an unsent draft.');
+  await expect(reply).toBeHidden();
+  await dockQuestion.fill('Earlier unsent chat wording.');
+  await page.keyboard.press('Escape');
+  await expect(reply).toBeFocused();
+  await reply.fill('New unsent Home wording.');
+  await selected.getByRole('button', { name: 'Open in Ask Doc' }).click();
+  await expect(dockQuestion).toHaveValue('New unsent Home wording.');
+  await dock.getByRole('button', { name: 'Restore previous chat draft' }).click();
+  await expect(dockQuestion).toHaveValue('Earlier unsent chat wording.');
+  await page.keyboard.press('Escape');
+  await expect(reply).toBeFocused();
+  assert.equal(page.url(), homeUrl);
+  assert.deepEqual(ordinary, []);
+  assert.deepEqual(replies.map(({ action, conversation_id, turn_id, question }) =>
+    [action, conversation_id, turn_id, question]), [
+    ['reply', id(900), first, 'Friday at ten.'],
+    ['reply', id(900), second, 'Yes, Central time.'],
+  ]);
+});
+
+test('The Home and dock retries target the same failed note and let the Engine settle the race', async t => {
+  const left = await dashboard(t, 1440, 'light');
+  const right = await dashboard(t, 1440, 'light');
+  const first = id(940);
+  const latest = id(941);
+  const report = [];
+  const both = Promise.withResolvers();
+  t.after(() => both.resolve());
+  let accepted = false;
+  for (const { page, open } of [left, right]) {
+    await page.route('**/auth/session', route => route.fulfill(partnerSession));
+    const ordinary = [];
+    await answerMoveQuestion(page, id(900), ordinary);
+    await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+      route.fulfill({ json: { ...dashboardOf([
+        step(942, 'Check the other card'),
+        ...(!accepted ? [homeNotice(first, 'The Mac disconnected.', 'failed')] : []),
+      ]), doc_notes: emptyNotes } }));
+    await page.route(`**/api/engine/doc/conversations/${id(900)}*`, route => {
+      const prior = { id: first, position: 1, created_at: now.toISOString(), idempotency_key: id(943),
+        home_note: true, question: 'Hold the plan.', state: 'failed', answer: null,
+        context: null, draft_review: null, confirmation: null, waiting_reason: null };
+      return route.fulfill({ json: {
+        conversation: { id: id(900), title: 'Sample failed Home note', created_at: now.toISOString() },
+        turns: accepted ? [prior, { ...prior, id: latest, position: 2, state: 'queued' }] : [prior],
+      } });
+    });
+    await page.route('**/api/engine/doc/home-notes', async route => {
+      const order = report.push(route.request().postDataJSON());
+      if (order === 2) both.resolve();
+      await both.promise;
+      if (order === 1) {
+        accepted = true;
+        return route.fulfill({ status: 202, json: { conversation_id: id(900), turn_id: latest } });
+      }
+      return route.fulfill({ status: 409, json: { error: 'turn_superseded' } });
+    });
+    await open('/?mode=live');
+    await page.locator('.home-move-row').filter({ hasText: "Doc couldn't act on your note" }).click();
+    t.after(() => assert.deepEqual(ordinary, []));
+  }
+  await right.page.locator('.home-focus-host').getByRole('button', { name: 'Open in Ask Doc' }).click();
+  const dock = right.page.locator('#docCompanion');
+  await expect(dock.getByText('Hold the plan.')).toBeVisible();
+  await Promise.all([
+    left.page.locator('.home-focus-host').getByRole('button', { name: 'Retry', exact: true }).click(),
+    dock.getByRole('button', { name: 'Retry', exact: true }).click(),
+  ]);
+  await expect.poll(() => report.length).toBe(2);
+  assert.ok(report.every(({ action, conversation_id, turn_id }) =>
+    action === 'retry' && conversation_id === id(900) && turn_id === first));
+  assert.notEqual(report[0].idempotency_key, report[1].idempotency_key);
+  await expect.poll(async () => {
+    const statuses = await Promise.all([left.page.locator('.home-status').ariaSnapshot(), dock.ariaSnapshot()]);
+    return statuses.filter(text => text.includes('Note left for Doc')).length;
+  }).toBe(1);
+  await expect(left.page.locator('.home-focus-host').getByRole('heading', { name: 'Check the other card' })).toBeVisible();
+});
+
+test('Home handled counts an additive note once, sorts it by time, and offers its exact links', async t => {
+  const { page, open } = await handledHome(t);
+  const commercial = filing(70);
+  const note = { conversation_id: id(900), turn_id: id(901), time: '2026-11-03T16:35:00Z',
+    text: 'Moved the sample follow-up to Friday.', source_href: `/deals?deal=${id(99)}` };
+  await page.route(url => url.pathname === handledPath, route =>
+    route.fulfill({ json: { day: '2026-11-03', count: 1, items: [commercial], home_notes: [note, note] } }));
+  await open();
+  await page.getByRole('button', { name: 'Doc handled 2 updates today' }).click();
+  const list = page.getByRole('list', { name: 'Handled updates' });
+  const row = list.getByRole('listitem').first();
+  await expect(row).toContainText(note.text);
+  await expect(row.getByRole('link', { name: 'Open in Ask Doc' })).toHaveAttribute('href', `/doc-chats?chat=${id(900)}&turn=${id(901)}`);
+  await expect(row.getByRole('link', { name: 'Open record' })).toHaveAttribute('href', note.source_href);
+  await expect(row.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+});
+
+test('A late Doc notice leaves the selected card and its draft alone', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const live = await docSocket(page);
+  state.items = [step(945, 'Review the open estimate')];
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes: emptyNotes } }));
+  await open('/?mode=live');
+  const host = page.locator('.home-focus-host');
+  const draft = host.getByRole('textbox', { name: 'Ask Doc', exact: true });
+  await draft.fill('What changed in the estimate?');
+  state.items.push(homeNotice(id(946), 'The plan was replaced.', 'changed'),
+    homeNotice(id(947), 'Waiting for a linked Mac.', 'waiting'),
+    homeNotice(id(948), 'This instruction needs approval.', 'refused'));
+  await live.notice(id(946));
+  const changed = page.locator('.home-move-row').filter({ hasText: 'This changed before Doc could act' });
+  await expect(changed).toBeVisible();
+  await expect(draft).toHaveValue('What changed in the estimate?');
+  await expect(draft).toBeFocused();
+  await expect(page.locator('#docCompanion[open]')).toHaveCount(0);
+  await changed.click();
+  await expect(host.getByRole('link', { name: 'Review current card' })).toHaveAttribute('href', `/deals?deal=${id(99)}`);
+  for (const title of ['Doc is still waiting', "Doc couldn't act on your note"]) {
+    await page.locator('.home-move-row').filter({ hasText: title }).click();
+    await expect(host.getByRole('button', { name: 'Open in Ask Doc' })).toBeVisible();
+    await expect(host.getByRole('button', { name: /Retry|Snooze|Drop/ })).toHaveCount(0);
+  }
+});
+
+test('A standalone watch closes its protected editor before Home takes the note', async t => {
+  const { page, open, state } = await dashboard(t, 390, 'light');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const idOfWatch = id(915);
+  const doc_notes = { cleared: [], directions: [] };
+  const choice = {
+    kind: 'thread', key: `thread:${id(916)}`, title: 'Sample test fit watch',
+    source: 'Example Studio', scope: [id(916)], href: `/doc-chats?email=${id(916)}`,
+  };
+  const item = {
+    choice, id: idOfWatch, version: 2, state: 'ready', summary: 'The drawing arrived.',
+    draft: 'Thanks for the drawing.', note: null, stale: false, checked: null,
+    snoozed: null, docOnly: false, history: [],
+  };
+  await page.route('**/api/engine/doc/watches*', route => route.fulfill({ json: { choices: [choice], items: [item] } }));
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+  const sent = [];
+  await page.route('**/api/engine/doc/home-notes', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    doc_notes.cleared.push(body.target);
+    return route.fulfill({ status: 202, json: { conversation_id: id(917), turn_id: id(918) } });
+  });
+  await open('/?mode=live');
+  const highlight = page.locator('.home-ribbon-watch .watch-launch');
+  await highlight.click();
+  const dialog = page.getByRole('dialog', { name: 'Doc watches' });
+  await dialog.getByRole('button', { name: 'Review draft' }).click();
+  await dialog.getByLabel('Private draft').fill('Keep this draft.');
+  page.once('dialog', confirm => confirm.dismiss());
+  await dialog.getByRole('button', { name: 'Leave note', exact: true }).click();
+  await expect(dialog.getByLabel('Private draft')).toHaveValue('Keep this draft.');
+  page.once('dialog', confirm => confirm.accept());
+  await dialog.getByRole('button', { name: 'Leave note', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const input = page.getByRole('textbox', { name: 'Ask Doc' });
+  await expect(input).toBeFocused();
+  await input.fill('Pause this watch.');
+  await page.getByRole('button', { name: 'Leave note & clear' }).click();
+  await expect(page.getByText('Note left for Doc', { exact: true })).toBeVisible();
+  await expect(highlight).toHaveCount(0);
+  assert.deepEqual(sent.map(({ target }) => target), [{ kind: 'watch', id: idOfWatch, version: 2 }]);
+});
+
+test('Leaving a note on the second filing preserves its sibling and saved reply', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const first = { proposal_id: id(921), activity_id: id(923), subject: 'First test-fit message',
+    activity_kind: 'email', kind: 'file_to_deal', display_group: 'both', routing_revision: 'first-r1', filing_choices: [dealChoice] };
+  const second = { ...first, proposal_id: id(922), activity_id: id(924), subject: 'Second test-fit message', routing_revision: 'second-r1' };
+  const item = { ...draftCard(), filing_members: [first, second] };
+  state.items = [item];
+  state.proposals = Object.fromEntries([first, second].map(row => [row.proposal_id, {
+    kind: row.kind, filing_choices: row.filing_choices, routing_revision: row.routing_revision,
+    source_activity: { kind: 'email', id: row.activity_id, subject: row.subject, happened_at: now.toISOString() },
+  }]));
+  const doc_notes = { cleared: [], directions: [] };
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+  const sent = [];
+  await page.route('**/api/engine/doc/home-notes', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    doc_notes.cleared.push(body.target);
+    return route.fulfill({ status: 202, json: { conversation_id: id(925), turn_id: id(926) } });
+  });
+  await open('/?mode=live');
+  const host = page.locator('.home-focus-host');
+  const picker = host.getByRole('combobox', { name: 'Decision', exact: true });
+  await picker.selectOption(second.proposal_id);
+  await host.getByRole('textbox', { name: 'Ask Doc' }).fill('Hold this second email for the revised floor plan.');
+  await host.getByRole('button', { name: 'Leave note & clear' }).click();
+  await expect(page.getByText('Note left for Doc', { exact: true })).toBeVisible();
+  await expect(picker.locator('option', { hasText: second.subject })).toHaveCount(0);
+  await expect(picker.locator('option', { hasText: first.subject })).toHaveCount(1);
+  await picker.selectOption(state.draft.draft_id);
+  await expect(host.getByText(state.draft.body, { exact: true })).toBeVisible();
+  assert.deepEqual(sent.map(({ target }) => target), [{
+    kind: 'proposal', item_id: item.item_id, base_version: item.base_version,
+    proposal_id: second.proposal_id, activity_id: second.activity_id, routing_revision: second.routing_revision,
+  }]);
+});
+
+test('A note on a dirty reply binds the saved revision and keeps the draft when the card returns', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'dark');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const item = draftCard();
+  state.items = [item];
+  const doc_notes = { cleared: [], directions: [] };
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+  const sent = [];
+  await page.route('**/api/engine/doc/home-notes', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    doc_notes.cleared.push(body.target);
+    return route.fulfill({ status: 202, json: { conversation_id: id(927), turn_id: id(928) } });
+  });
+  await open('/?mode=live');
+  const host = page.locator('.home-focus-host');
+  await host.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await host.getByRole('textbox', { name: 'Subject', exact: true }).fill('Unsaved wording stays here');
+  await host.getByRole('textbox', { name: 'Ask Doc', exact: true }).fill('Hold this reply for the signed plan.');
+  await host.getByRole('button', { name: 'Leave note & clear' }).click();
+  await expect(page.getByText('Note left for Doc', { exact: true })).toBeVisible();
+  doc_notes.cleared.length = 0;
+  await page.reload();
+  await expect(host.getByRole('textbox', { name: 'Subject', exact: true })).toHaveValue('Unsaved wording stays here');
+  assert.deepEqual(sent.map(({ target }) => target), [{
+    kind: 'reply_draft', item_id: item.item_id, base_version: item.base_version,
+    id: state.draft.draft_id, version: state.draft.version,
+  }]);
+  assert.deepEqual(state.draftWrites, []);
+});
+
+test('A private deal decision and a quiet vendor clear independently', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'dark');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const decision = {
+    kind: 'inbound', key: 'sample-deal-decision', digest: 'a'.repeat(64), deal_id: id(99), deal_name: 'Example Dental',
+    reason: 'Review the revised size', source: { kind: 'email', activity_id: id(932) },
+    basis_hash: null, comparisons: [], covered: [], effects: [], evidence: [], questions: [],
+  };
+  const quiet = { subject_type: 'vendor', subject_id: id(933), party_id: id(934), name: 'Example Surveyors',
+    owner: 'joe', last_contact_on: null, last_contact_kind: null, last_contact_summary: null, days_overdue: 3,
+    due_on: '2026-11-02', open_url: `/vendors?record=${id(933)}` };
+  const doc_notes = { cleared: [], directions: [] };
+  state.items = [];
+  await page.route('**/api/engine/doc/deal-decisions', route =>
+    route.fulfill({ json: { decisions: [decision], handled: [], withdrawn: [] } }));
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), quiet_follow_ups: [quiet], doc_notes } }));
+  const sent = [];
+  await page.route('**/api/engine/doc/home-notes', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    doc_notes.cleared.push(body.target);
+    return route.fulfill({ status: 202, json: { conversation_id: id(935), turn_id: id(936) } });
+  });
+  await open('/?mode=live');
+  const queue = page.getByRole('region', { name: 'Your Moves' });
+  const host = page.locator('.home-focus-host');
+  await queue.getByRole('button', { name: /Review the revised size/ }).click();
+  await expect(host.getByText(/Doc can save an explicit note to Example Dental/)).toBeVisible();
+  await host.getByRole('textbox', { name: 'Ask Doc', exact: true }).fill('Wait for the final area measurement.');
+  await host.getByRole('button', { name: 'Leave note & clear' }).click();
+  await expect(queue.getByRole('button', { name: /Review the revised size/ })).toHaveCount(0);
+  await expect(host.getByRole('heading', { name: 'Example Surveyors', exact: true })).toBeVisible();
+  const leave = host.getByRole('button', { name: 'Leave note & clear' });
+  await expect(leave).toBeDisabled();
+  await host.getByRole('textbox', { name: 'Ask Doc', exact: true }).fill('Check back next month.');
+  await leave.click();
+  await expect(queue.getByRole('button', { name: /Example Surveyors/ })).toHaveCount(0);
+  assert.deepEqual(sent.map(({ target }) => target), [
+    { kind: 'decision', key: decision.key, digest: decision.digest },
+    { kind: 'quiet', subject_type: 'vendor', subject_id: quiet.subject_id, party_id: quiet.party_id, due_on: quiet.due_on, last_contact_on: null },
+  ]);
+});
+
+test('Home shows the partner’s direction and prefills Edit without saving the suggestion', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const proposal = { ...mailSuggestions[1], routing_revision: 'current-r2' };
+  const item = {
+    ...mailCard, suggestions: [proposal], merged_source_ids: [proposal.id],
+    item_id: `suggestion:${proposal.id}`, source_id: proposal.id,
+  };
+  state.items = [item];
+  const text = 'Request a revised drawing with doors marked.';
+  const doc_notes = { cleared: [], directions: [{
+    target: { kind: 'proposal', item_id: item.item_id, base_version: item.base_version,
+      proposal_id: proposal.id, activity_id: proposal.activity_id ?? null, routing_revision: proposal.routing_revision },
+    conversation_id: id(937), text,
+  }] };
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && (request.url().endsWith('/decision') ||
+      request.url().endsWith('/mcp') && request.postDataJSON()?.params?.name === 'decide-engine-home-proposal'))
+      writes.push(request.url());
+  });
+  await open('/?mode=live');
+  const host = page.locator('.home-focus-host');
+  await expect(host.getByText('Your direction', { exact: true })).toBeVisible();
+  await host.getByRole('button', { name: 'Edit suggestion' }).click();
+  await expect(host.getByRole('textbox', { name: 'Next step' })).toHaveValue(text);
+  assert.deepEqual(writes, []);
+});
+
+for (const [width, height] of [[1280, 640], [1440, 900], [390, 844]]) {
+  for (const theme of ['light', 'dark', 'assist']) {
+    test(`Home note footer stays reachable at ${width}×${height} in ${theme}`, async t => {
+      const { page, open, state } = await dashboard(t, width, theme === 'dark' ? 'dark' : 'light');
+      await page.setViewportSize({ width, height });
+      await page.route('**/auth/session', route => route.fulfill(partnerSession));
+      if (theme === 'assist') await page.addInitScript(() => localStorage.setItem('dealroom-color-assist', 'on'));
+      state.items = [step(920, 'Confirm the test fit', {
+        why: 'Check the doors and access before reviewing the plan. '.repeat(30),
+      })];
+      let doc_notes;
+      await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+        route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+      const showMove = async () => {
+        await open('/?mode=live');
+        if (width === 390) await page.locator('.home-move-row').filter({ hasText: 'Confirm the test fit' }).click();
+      };
+      const host = page.locator('.home-focus-host');
+      const screenshots = process.env.HOME_NOTE_SCREENSHOTS;
+      if (screenshots) {
+        await showMove();
+        await expect(host.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
+        await page.screenshot({ path: join(screenshots, `before-${width}-${theme}.png`), animations: 'disabled' });
+      }
+      doc_notes = emptyNotes;
+      await showMove();
+      const field = host.getByRole('textbox', { name: 'Ask Doc' });
+      const leave = host.getByRole('button', { name: 'Leave note & clear' });
+      const primary = host.getByRole('button', { name: 'Mark done', exact: true });
+      await expect(leave).toBeDisabled();
+      await field.fill('Hold until the revised plans arrive.');
+      await expect(leave).toBeEnabled();
+      await page.evaluate(() => document.fonts.ready.then(() => null));
+      await animationsSettled(page);
+      if (width === 390) {
+        await page.evaluate(() => {
+          const viewport = window.visualViewport;
+          Object.defineProperty(viewport, 'height', { configurable: true, value: innerHeight - 290 });
+          viewport.dispatchEvent(new Event('resize'));
+        });
+        assert.ok((await leave.boundingBox()).height >= 44);
+        assert.ok((await field.boundingBox()).height >= 44);
+        await expect.poll(async () => {
+          const rect = await leave.boundingBox();
+          return Math.round(rect.y + rect.height);
+        }).toBeLessThanOrEqual(height - 290);
+      }
+      await expect(primary).toBeInViewport();
+      const viewport = host.locator('.v2-pane-body');
+      const before = await leave.boundingBox();
+      await viewport.evaluate(node => node.scrollTo(0, node.scrollHeight));
+      assert.deepEqual(await leave.boundingBox(), before);
+      assert.equal(await host.evaluate(node => [...node.querySelectorAll('.v2-pane, .v2-sheet, .v2-pane-body')]
+        .filter(child => /auto|scroll/.test(getComputedStyle(child).overflowY) && child.scrollHeight > child.clientHeight).length), 1);
+      if (screenshots) await page.screenshot({ path: join(screenshots, `after-${width}-${theme}.png`), animations: 'disabled' });
+    });
+  }
+}
 const filing = (number, fields = {}) => ({
   effect: { kind: 'mail_link', change_id: String(number) },
   time: '2026-11-03T15:35:00Z',

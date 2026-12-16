@@ -105,6 +105,7 @@ import {
   serializeDraftProvenance,
 } from "./home/draft-edits.ts";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
+import { homeNoteBody, submitHomeNote } from "./home/home-doc-note.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
 import { sourceExcerptText } from "./home/source-excerpt.ts";
 import { isTextEntry, submitOnEnter } from "./keyboard-input";
@@ -656,6 +657,7 @@ const chatTurn = z
     created_at: z.iso.datetime({ offset: true }),
     question: z.string(),
     idempotency_key: z.guid(),
+    home_note: z.literal(true).optional(),
     context: z
       .union([
         emailRevisionContext,
@@ -693,8 +695,9 @@ const chatTurn = z
     waiting_provider: docProvider.nullish(),
     waiting_resets_at: z.string().nullish(),
   })
-  .transform((turn) => ({
+  .transform(({ home_note, ...turn }) => ({
     ...turn,
+    ...(home_note && { home_note }),
     waiting_reason: waitingMessage(
       turn.waiting_reason,
       turn.waiting_reason_code,
@@ -1048,6 +1051,11 @@ function startingQuestion(
   const fallback = initialDealFollowUp ? "What needs attention on this deal?" : tourQuestion || home;
   const question = (initialEmail && saved) || offered ? saved : (prefill ?? (saved || (chatId ? "" : fallback)));
   return { question, offered, consume: !launch && Boolean(prefill || home) };
+}
+
+function homeReplyDraft(chatId: string | null, saved: string, launch?: DocPanel["launch"]) {
+  if (!chatId || launch?.send !== false || !launch.question) return;
+  return { question: launch.question, offered: saved === launch.question ? "" : saved, consume: false };
 }
 
 const draftChangeText = {
@@ -1925,12 +1933,14 @@ function TurnStatus({
   withQuestionFiles,
   onResend,
   busy,
+  resendLabel = "Retry",
 }: {
   turn: Turn;
   now: number;
   withQuestionFiles: boolean;
   onResend?: (() => void) | undefined;
   busy: boolean;
+  resendLabel?: string;
 }) {
   if (turn.state === "cancelled") return <p className="doc-chat__status">Stopped</p>;
   if (turn.state === "failed")
@@ -1941,7 +1951,7 @@ function TurnStatus({
           : turn.failure_reason?.trim() || "Doc couldn’t answer."}
         {onResend && (
           <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={onResend}>
-            Retry
+            {resendLabel}
           </button>
         )}
       </p>
@@ -5801,6 +5811,8 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelPickerButton = useRef<HTMLButtonElement>(null);
   const [pendingAsk, setPendingAsk] = useState<AskAttempt | null>(null);
+  const [noteResubmission, setNoteResubmission] = useState<{ turn: string; body: string | null }>();
+  const [noteResubmitMessage, setNoteResubmitMessage] = useState("");
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<keyof typeof statusText | null>(null);
@@ -5968,7 +5980,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const macCheck = ready && `${latest?.id}:${latest?.state}:${latest?.waiting_reason}`;
   const retry =
     pendingAsk ??
-    (latest?.state === "failed" && !latest.second_opinion_of && !hasQuestionFiles(latest)
+    (latest?.state === "failed" && !latest.home_note && !latest.second_opinion_of && !hasQuestionFiles(latest)
       ? {
           ask: {
             question: latest.question,
@@ -5997,7 +6009,15 @@ function DocChat({ panel }: { panel?: DocPanel }) {
         }
       : null);
   const canRetry = retry && !uploading && !reviewReason && status !== "loadFailed";
-  const inlineResend = canRetry && !pendingAsk ? () => send(retry) : undefined;
+  const failedNote = latest?.state === "failed" && latest.home_note ? latest : undefined;
+  const inlineResend =
+    failedNote && id && !pendingAsk && !uploading && !reviewReason
+      ? noteResubmission?.turn === failedNote.id && noteResubmission.body === null
+        ? undefined
+        : () => resubmitHomeNote(id, failedNote.id)
+      : canRetry && !pendingAsk
+        ? () => send(retry)
+        : undefined;
   const questionLength = [...question].length;
   const showCount = questionLength >= questionCountFrom;
   const hasBlankQuoteAsk = !id && Boolean(emailQuote) && question.trim().length === 0 && !question.includes("\0");
@@ -6014,6 +6034,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     (!emailRevision || (!emailRevision.stale && emailRevision.context.email_revision.fields.length > 0)) &&
     status !== "loadFailed" &&
     !pendingAsk &&
+    !noteResubmission?.body &&
     (validQuestion(question, questionLength) || hasBlankQuoteAsk);
 
   const clearAttachments = useCallback(() => {
@@ -6090,7 +6111,9 @@ function DocChat({ panel }: { panel?: DocPanel }) {
         setTitle(detail?.conversation.title ?? "");
         const draft = storage("doc-question", chatId ?? composerId);
         const savedQuestion = draft.read();
-        const { question, offered, consume } = startingQuestion(start, url.hash, chatId, savedQuestion, launch);
+        const { question, offered, consume } =
+          homeReplyDraft(chatId, savedQuestion, launch) ??
+          startingQuestion(start, url.hash, chatId, savedQuestion, launch);
         setOfferedQuestion(offered);
         if (consume) {
           if (question !== savedQuestion) draft.write(question);
@@ -6506,6 +6529,32 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   async function refreshTurns(chatId: string) {
     const { turns: saved } = await docFetch(conversationDetailPath(chatId), conversationDetail, { boundRead: true });
     if (!retired.current) setTurns(saved);
+  }
+
+  function resubmitHomeNote(chatId: string, turnId: string) {
+    void run("sendFailed", async () => {
+      setNoteResubmitMessage("");
+      const body =
+        noteResubmission?.turn === turnId && noteResubmission.body
+          ? noteResubmission.body
+          : homeNoteBody({ action: "retry", conversation_id: chatId, turn_id: turnId });
+      const { sessionFetch } = await sessionModule();
+      const result = await submitHomeNote(sessionFetch, body);
+      if (retired.current) return;
+      if (result.state === "unknown") {
+        setNoteResubmission({ turn: turnId, body });
+        setNoteResubmitMessage("Could not confirm the note. Check outcome before sending again.");
+        return;
+      }
+      setNoteResubmission(result.state === "accepted" ? { turn: turnId, body: null } : undefined);
+      setNoteResubmitMessage(result.state === "accepted" ? "Note left for Doc" : "This note couldn’t be retried.");
+      try {
+        await refreshTurns(chatId);
+      } catch (error) {
+        reportRevisionRefreshFailure(error);
+        if (result.state === "accepted" && !retired.current) setNoteResubmitMessage("Saved. Refresh unavailable.");
+      }
+    });
   }
 
   function reportRevisionRefreshFailure(error: unknown) {
@@ -7385,6 +7434,9 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                             now={now}
                             withQuestionFiles={hasQuestionFiles(turn)}
                             onResend={turn === latest ? inlineResend : undefined}
+                            resendLabel={
+                              noteResubmission?.turn === turn.id && noteResubmission.body ? "Check outcome" : "Retry"
+                            }
                             busy={busy}
                           />
                         )
@@ -7519,7 +7571,23 @@ function DocChat({ panel }: { panel?: DocPanel }) {
             </ol>
           </div>
           {ready && <SelectionQuote pane={conversationPane} onQuote={quoteSelection} />}
-          <p role="status">{busy && pendingAsk ? "Sending question…" : busy && !ready ? "Loading chats…" : notice}</p>
+          <p role="status">
+            {busy && pendingAsk
+              ? "Sending question…"
+              : busy && !ready
+                ? "Loading chats…"
+                : noteResubmitMessage || notice}
+          </p>
+          {noteResubmission?.body && id && failedNote?.id !== noteResubmission.turn && (
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => resubmitHomeNote(id, noteResubmission.turn)}
+            >
+              Check outcome
+            </button>
+          )}
           <div className="doc-chat__actions">
             {!pendingAsk && status === "loadFailed" && (
               <button
@@ -7586,7 +7654,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
         )}
         <div className="doc-chat__dock">
           {newEmptyChat && !panel && <p className="doc-chat__empty">What do you need?</p>}
-          {newEmptyChat && offeredQuestion && (
+          {(newEmptyChat || launch?.send === false) && offeredQuestion && (
             <button
               type="button"
               className="v2-btn v2-btn--quiet"
@@ -7595,7 +7663,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                 setOfferedQuestion("");
               }}
             >
-              Replace draft with suggested question
+              {launch?.send === false ? "Restore previous chat draft" : "Replace draft with suggested question"}
             </button>
           )}
           <form

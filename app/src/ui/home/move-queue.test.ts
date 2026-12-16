@@ -24,7 +24,9 @@ const { askResultUrl, parseEngineDashboardCard } = await import("./inbox.tsx");
 const { cardObjectives, cardDropTarget, decisionCount, retireCardDrop, selectObjective } = await import(
   "./card-triage.ts"
 );
-const { decisionQueue, leadMove, moveGroups, paneHeader, queueMoves } = await import("./move-queue.ts");
+const { decisionQueue, leadMove, moveGroups, paneHeader, queueMoves, subtractHomeNotes } = await import(
+  "./move-queue.ts"
+);
 const { dashboardCards } = await import("./sections.tsx");
 const { OutreachDraft } = await import("./outreach-draft.tsx");
 test.after(() => hook.deregister());
@@ -74,6 +76,82 @@ const quiet = (fields: Partial<HomeQuietFollowUp>): HomeQuietFollowUp => ({
   due_on: "2026-12-09",
   open_url: "/relationships?node=party:sample",
   ...fields,
+});
+
+test("Home clearance preserves the saved draft beside another email and exact revisions of copies", () => {
+  const proposal = uuid(93);
+  const activity = uuid(94);
+  const draft = review(91, {
+    item_id: `reply_draft:${uuid(91)}`,
+    source_version: "3",
+    base_version: "3:0:inbox",
+    reply_draft_id: uuid(91),
+    reply_draft_status: "pending",
+    suggestions: [
+      { id: uuid(92), kind: "next_step", routing_revision: "first" },
+      { id: proposal, kind: "next_step", activity_id: activity, activity_kind: "email", routing_revision: "second" },
+    ],
+  });
+  const first = step(1);
+  const sibling = step(2);
+  const copies = [first, sibling].map((row) => ({
+    item_id: row.item_id,
+    action_id: row.source_id,
+    action_version: 1,
+    base_version: row.base_version,
+    record_name: row.context_label,
+  }));
+  const projected = subtractHomeNotes(
+    {
+      reminders: [step(1, { covers: copies, merged_source_ids: copies.map((copy) => copy.action_id) })],
+      inbox: [draft],
+      waiting: [],
+    },
+    [
+      { kind: "step", item_id: first.item_id, base_version: first.base_version },
+      { kind: "step", item_id: sibling.item_id, base_version: "older" },
+      {
+        kind: "proposal",
+        item_id: draft.item_id,
+        base_version: draft.base_version,
+        proposal_id: proposal,
+        activity_id: activity,
+        routing_revision: "second",
+      },
+    ],
+  );
+  assert.deepEqual(
+    projected.reminders.map((row) => row.item_id),
+    [sibling.item_id],
+  );
+  assert.deepEqual(
+    projected.inbox.flatMap(cardObjectives).map(({ id }) => id),
+    [uuid(91), uuid(92)],
+  );
+});
+
+test("Home clearance of a date and a quiet contact expires when either source changes", () => {
+  const date = { id: uuid(81), dealId: deal.id, dealName: deal.name, kind: "Notice deadline", day: today };
+  const vendor = quiet({ subject_id: uuid(82) });
+  const cleared = [
+    { kind: "date", id: date.id, deal_id: date.dealId, due_on: date.day },
+    {
+      kind: "quiet",
+      subject_type: "vendor",
+      subject_id: vendor.subject_id,
+      party_id: vendor.party_id,
+      due_on: vendor.due_on,
+      last_contact_on: vendor.last_contact_on,
+    },
+  ] as const;
+  const tiles = { reminders: [], inbox: [], waiting: [] };
+  const projected = (dates: [typeof date], quiets: [typeof vendor]) =>
+    queueMoves(tiles, dates, [], quiets, today, "Joe", [], [], [], undefined, cleared);
+  assert.deepEqual(projected([date], [vendor]), []);
+  assert.deepEqual(
+    projected([{ ...date, day: "2026-12-15" }], [{ ...vendor, last_contact_on: today }]).map(({ kind }) => kind),
+    ["quiet", "date"],
+  );
 });
 const moves = (
   tiles: Partial<Record<"reminders" | "inbox" | "waiting", ReturnType<typeof card>[]>>,
@@ -456,6 +534,13 @@ test("exact deal coverage removes only matching members and gives a shared reply
   assert.equal(outstandingDecisions(grouped.tiles.inbox), 2);
   assert.equal(grouped.tiles.inbox[0]?.title, "Another email");
   assert.equal(grouped.stale, false);
+  const visible = queueMoves(grouped.tiles, [], [], [], today, "Joe", [], [], grouped.decisions, undefined, [
+    { kind: "decision", key: inbound.key, digest: inbound.digest },
+  ]);
+  assert.deepEqual(
+    visible.filter((move) => move.kind === "decision").map((move) => move.id),
+    [nudge.key],
+  );
 
   const stale = decisionQueue(tiles, {
     ...read,

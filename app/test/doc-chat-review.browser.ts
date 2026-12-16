@@ -13,9 +13,62 @@ import {
   detailPath,
   docChatFixture,
   docSocket,
+  editedTurnId,
   id,
   savedId,
 } from "./doc-chat-fixture.ts";
+
+test("Ask Doc retries a failed Home note with the original command when the receipt is lost", async (t) => {
+  const note = {
+    ...answeredTurn,
+    idempotency_key: savedId,
+    home_note: true,
+    state: "failed",
+    answer: null,
+    question: "Hold the sample step.",
+    failure_reason: "Doc could not reach the linked Mac.",
+  };
+  const paths: string[] = [];
+  const bodies: string[] = [];
+  let released = false;
+  const { page, origin } = await docChatFixture(t, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/engine/doc/conversations")
+      return Response.json({ conversations: [conversation], next_before: null });
+    if (path === detailPath)
+      return Response.json({
+        conversation,
+        turns: released ? [note, { ...note, id: editedTurnId, position: 2, state: "queued" }] : [note],
+      });
+    if (path === "/api/engine/doc/home-notes" || path === "/api/engine/doc/turns") {
+      paths.push(path);
+      bodies.push(await request.text());
+      if (bodies.length === 1) return new Response(null, { status: 503 });
+      released = true;
+      return Response.json({ conversation_id: id, turn_id: editedTurnId }, { status: 202 });
+    }
+    return new Response(null, { status: 404 });
+  });
+  await page.goto(`${origin}/doc-chats?chat=${id}&mode=live`);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Check outcome", exact: true })).toBeVisible();
+  const reply = page.waitForResponse((response) => response.url().endsWith("/api/engine/doc/home-notes"));
+  await page.getByRole("button", { name: "Check outcome", exact: true }).click();
+  const accepted = await reply;
+  assert.equal(accepted.status(), 202, await accepted.text());
+  await expect.poll(() => paths).toEqual(["/api/engine/doc/home-notes", "/api/engine/doc/home-notes"]);
+  await expect(page.getByText("Note left for Doc")).toBeVisible();
+  assert.deepEqual(paths, ["/api/engine/doc/home-notes", "/api/engine/doc/home-notes"]);
+  const [body, replayed] = bodies;
+  assert.ok(body);
+  assert.equal(body, replayed);
+  assert.deepEqual(JSON.parse(body), {
+    action: "retry",
+    conversation_id: id,
+    turn_id: note.id,
+    idempotency_key: JSON.parse(body).idempotency_key,
+  });
+});
 
 async function filingReviewFixture(t: TestContext, grouped = false, legacy = false) {
   const proposalId = "00000000-0000-4000-8000-000000000011";
