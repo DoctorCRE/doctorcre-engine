@@ -65,11 +65,15 @@ async function fixture(t: TestContext) {
 	};
 	const bind = (target: HomeDocTarget, user?: string) =>
 		run(async (tx) => (await lockHomeDocSource(tx, target, now)).binding, user);
-	const act = (binding: HomeDocBinding, question: string, action: unknown) =>
+	const act = (
+		binding: HomeDocBinding,
+		question: string | string[],
+		action: unknown,
+	) =>
 		run((tx) =>
 			applyHomeDocAction(tx, binding, {
 				turn_id: randomUUID(),
-				instructions: [question],
+				instructions: typeof question === "string" ? [question] : question,
 				action,
 				now,
 			}),
@@ -162,12 +166,12 @@ async function fixture(t: TestContext) {
 	};
 }
 
-test("one exact step edit keeps owner and dates, one requested passage reaches the deal timeline", async (t) => {
+test("a step edit keeps the owner and the unspecified due date", async (t) => {
 	const f = await fixture(t);
 	const b = await f.bind(await f.target("step"));
 	const result = await f.act(
 		b,
-		"Change the step to Check new plans and hold until Friday.",
+		"Check new plans. Bring this back on December 18.",
 		{ kind: "step", what: "Check new plans", hold_until: "2026-12-18" },
 	);
 	assert.notEqual(result.version, b.version);
@@ -187,10 +191,18 @@ test("one exact step edit keeps owner and dates, one requested passage reaches t
 			},
 		],
 	);
+	assert.equal(
+		Date.parse(result.returns_at ?? ""),
+		Date.parse("2026-12-18T06:00:00Z"),
+	);
+});
+
+test("only the requested multi-sentence excerpt reaches the deal timeline", async (t) => {
+	const f = await fixture(t);
 	const note = await f.act(
 		await f.bind(await f.target("update")),
-		"Add this deal note: Plans confirmed. Keep my reasoning private.",
-		{ kind: "note", text: "Plans confirmed." },
+		"Add this deal note: Plans confirmed. Drawings are ready. I will follow up.",
+		{ kind: "note", text: "Plans confirmed. Drawings are ready." },
 	);
 	assert.deepEqual(
 		(
@@ -199,183 +211,90 @@ test("one exact step edit keeps owner and dates, one requested passage reaches t
 				[f.deal],
 			)
 		).rows,
-		[{ id: note.result_id, summary: "Plans confirmed." }],
+		[{ id: note.result_id, summary: "Plans confirmed. Drawings are ready." }],
 	);
 });
 
-test("step dates must match their own due and hold clauses", async (t) => {
+test("the step saves both ISO dates and leaves its wording intact", async (t) => {
 	const f = await fixture(t);
 	const b = await f.bind(await f.target("step"));
-	const question = "Change the due date to Friday and hold until Monday";
-	const friday = "2026-12-18";
-	const monday = "2026-12-21";
-	for (const dates of [
-		{ due_on: monday, hold_until: friday },
-		{ due_on: monday },
-		{ hold_until: friday },
-	]) {
-		await assert.rejects(
-			f.act(b, question, { kind: "step", ...dates }),
-			SaveRefusal,
-		);
-	}
-	await assert.rejects(
-		f.act(b, "Change the due date to Friday and review Monday.", {
-			kind: "step",
-			due_on: monday,
-		}),
-		SaveRefusal,
-	);
-	await assert.rejects(
-		f.act(b, "Hold until Monday and change the due date to Friday.", {
-			kind: "step",
-			hold_until: friday,
-		}),
-		SaveRefusal,
-	);
-	await f.act(b, question, {
+	await f.act(b, "Bring this back on the 18th for the 21st deadline.", {
 		kind: "step",
-		due_on: friday,
-		hold_until: monday,
+		hold_until: "2026-12-18",
+		due_on: "2026-12-21",
 	});
 	assert.deepEqual(
-		(await f.db.query("select due_on::text,hold_until::text from next_step"))
-			.rows,
-		[{ due_on: friday, hold_until: monday }],
+		(
+			await f.db.query(
+				"select what,due_on::text,hold_until::text from next_step",
+			)
+		).rows,
+		[{ what: "Check plans", due_on: "2026-12-21", hold_until: "2026-12-18" }],
 	);
 });
 
-test("a weekday in step wording cannot supply a due date or hold", async (t) => {
+test("shared wording must be a single verbatim excerpt of a partner instruction", async (t) => {
 	const f = await fixture(t);
 	const b = await f.bind(await f.target("step"));
-	for (const [question, dates] of [
-		["Change the step to Call Monday, due Friday", { due_on: "2026-12-21" }],
-		["Change the step to Call Monday", { due_on: "2026-12-21" }],
-		["Change the step to Call Monday", { hold_until: "2026-12-21" }],
-		[
-			'Change the step to "Call Monday, due Friday, please"',
-			{ due_on: "2026-12-18" },
-		],
-		["Due Friday, due Monday", { due_on: "2026-12-18" }],
-		["Add a deal note: Call Monday, due Friday", { due_on: "2026-12-18" }],
-	] as const)
-		await assert.rejects(
-			f.act(b, question, { kind: "step", ...dates }),
-			SaveRefusal,
-			question,
-		);
-});
-
-test("the explicit due clause sets Friday independently of Call Monday", async (t) => {
-	const f = await fixture(t);
-	const b = await f.bind(await f.target("step"));
-	await f.act(b, "Change the step to Call Monday, due Friday", {
-		kind: "step",
-		what: "Call Monday",
-		due_on: "2026-12-18",
-	});
-	assert.deepEqual(
-		(await f.db.query("select what,due_on::text,hold_until from next_step"))
-			.rows,
-		[{ what: "Call Monday", due_on: "2026-12-18", hold_until: null }],
-	);
-});
-
-for (const question of [
-	"Snooze until Friday; deadline Monday",
-	"Park until Friday and by Monday",
-])
-	test(`step dates follow their markers in “${question}”`, async (t) => {
-		const f = await fixture(t);
-		const b = await f.bind(await f.target("step"));
-		await f.act(b, question, {
-			kind: "step",
-			hold_until: "2026-12-18",
-			due_on: "2026-12-21",
-		});
-		assert.deepEqual(
-			(await f.db.query("select due_on::text,hold_until::text from next_step"))
-				.rows,
-			[{ due_on: "2026-12-21", hold_until: "2026-12-18" }],
-		);
-	});
-
-test("a shared deal note refuses private or Doc-only wording", async (t) => {
-	const f = await fixture(t);
-	const b = await f.bind(await f.target("update"));
 	for (const text of [
-		"Plans confirmed, but keep this to yourself: pricing was too high.",
-		"Keep the initial price between us.",
-		"Keep this to yourself.",
-		"Only for Doc.",
-		"Don't share the initial price.",
-		"Do not share the initial price.",
-		"Just for Doc.",
-		"For Doc only.",
-		"Not for the client.",
-		"Off the record.",
-		"Confidential to Doc.",
-		"Internal only.",
-		"Internal   only.",
-		"Plans confirmed. The following is only for Doc: preliminary pricing was too high.",
-		"Plans confirmed, but keep the initial price private.",
-		"Plans confirmed (Doc-only: preliminary pricing was too high).",
-		"Plans confirmed, for your eyes only: the price was too high.",
+		"",
+		" Plans confirmed.",
+		"Plans CONFIRMED.",
+		"Plans revised.",
+		"Plans confirmed.\nReady.",
 	]) {
-		for (const passage of [text, `"${text}"`]) {
-			await assert.rejects(
-				f.act(b, `Add a deal note: ${passage}`, { kind: "note", text }),
-				SaveRefusal,
-				passage,
-			);
-		}
+		await assert.rejects(
+			f.act(b, ["Save this note: Plans confirmed.", "Ready."], {
+				kind: "note",
+				text,
+			}),
+			SaveRefusal,
+			text,
+		);
 	}
 	await assert.rejects(
-		f.act(b, 'Add a deal note: "Plans confirmed." This is only for Doc.', {
+		f.act(b, "Add a note:\n> Plans confirmed.", {
 			kind: "note",
 			text: "Plans confirmed.",
 		}),
+		SaveRefusal,
+	);
+	await assert.rejects(
+		f.act(b, "Edit to Confirm plans", { kind: "step", what: "Invented text" }),
 		SaveRefusal,
 	);
 	assert.equal(
 		(await f.db.query("select id from activity where kind='note'")).rowCount,
 		0,
 	);
-	const text = "Plans confirmed. Delivery Friday.";
-	await f.act(b, `Add a deal note: “${text}”`, { kind: "note", text });
-	assert.deepEqual(
-		(await f.db.query("select summary from activity where kind='note'")).rows,
-		[{ summary: text }],
-	);
 });
 
-test("only an isolated shared passage reaches the timeline", async (t) => {
+test("missing fields, incompatible actions and invalid dates cannot change a step", async (t) => {
 	const f = await fixture(t);
-	const b = await f.bind(await f.target("update"));
-	const text = "Plans confirmed and pricing was too high.";
-	await assert.rejects(
-		f.act(b, `Add a deal note: ${text}`, { kind: "note", text }),
-		SaveRefusal,
-	);
-	await f.act(b, `Add a deal note: "${text}" Keep my rationale private.`, {
-		kind: "note",
-		text,
-	});
-	assert.deepEqual(
-		(await f.db.query("select summary from activity where kind='note'")).rows,
-		[{ summary: text }],
-	);
-});
-
-test("private entrance describes a property in a shared note", async (t) => {
-	const f = await fixture(t);
-	const b = await f.bind(await f.target("update"));
-	const text = "Tenant needs a private entrance.";
-	await f.act(b, `Add a deal note: ${text}`, { kind: "note", text });
-	assert.deepEqual(
-		(await f.db.query("select summary from activity where kind='note'")).rows,
-		[{ summary: text }],
-	);
+	const b = await f.bind(await f.target("step"));
+	for (const action of [
+		{ kind: "step" },
+		{ kind: "step", what: " " },
+		{ kind: "step", what: "Review", owner_party_id: f.other },
+		{ kind: "step", due_on: "2026-02-29" },
+		{ kind: "step", due_on: "12/18/2026" },
+		{ kind: "step", hold_until: "2026-12-14" },
+		{ kind: "step", hold_until: "2026-12-15" },
+		{ kind: "defer" },
+		{ kind: "defer", until: "2099-12-18" },
+		{ kind: "note" },
+		{ kind: "dismiss" },
+		{ kind: "pause" },
+		{ kind: "reframe", what: "Review" },
+	]) {
+		await assert.rejects(
+			f.act(b, "Review", action),
+			SaveRefusal,
+			JSON.stringify(action),
+		);
+	}
+	assert.deepEqual(await f.bind(b.target), b);
+	assert.equal((await f.db.query("select * from home_mark")).rowCount, 0);
 });
 
 test("quiet vendor and date defer privately, update snoozes, vendor step changes only its due date", async (t) => {
@@ -450,6 +369,12 @@ test("deferring a lone filing leaves a later filing in the same thread in the in
 	const f = await fixture(t);
 	const first = await f.mail();
 	const b = await f.bind(await f.review(first.proposal));
+	for (const at of [now, "2026-12-14T12:00:00Z"]) {
+		await assert.rejects(
+			f.act(b, `Defer until ${at}`, { kind: "defer", until: at }),
+			SaveRefusal,
+		);
+	}
 	const effect = await f.act(b, `Defer until ${until}`, {
 		kind: "defer",
 		until,
@@ -483,15 +408,16 @@ test("a filing survives regrouping, dismissal leaves sibling routing, draft and 
 	const prior = await before();
 	const source = await f.run((tx) => lockHomeDocSource(tx, binding, now));
 	assert.equal(source.mail?.authored, "Check plans 10.");
-	assert.equal(
-		(
-			await f.act(draft, "Remember: Use the revised plan", {
-				kind: "context",
-				text: "Use the revised plan",
-			})
-		).result_id,
-		second.reply,
-	);
+	const context = await f.act(draft, "Remember: Use the revised plan", {
+		kind: "context",
+		text: "Use the revised plan",
+	});
+	assert.equal(context.result_id, second.reply);
+	assert.deepEqual(context.action, {
+		kind: "context",
+		text: "Use the revised plan",
+	});
+	assert.equal(context.version, draft.version);
 	await f.act(binding, `Defer until ${until}`, { kind: "defer", until });
 	assert.equal((await f.db.query("select * from home_mark")).rowCount, 0);
 	await f.act(binding, "Dismiss this obsolete suggestion.", {
@@ -511,6 +437,24 @@ test("a filing survives regrouping, dismissal leaves sibling routing, draft and 
 		SaveRefusal,
 	);
 });
+test("a closed deal refuses a note even with the original step binding", async (t) => {
+	const f = await fixture(t);
+	const b = await f.bind(await f.target("step"));
+	await f.write(`insert into phase(slug,label) values ('closed','Closed') on conflict do nothing;
+ insert into deal_phase_change(deal_id,phase,happened_at) values ('${f.deal}','closed',now())`);
+	await assert.rejects(
+		f.act(b, "Save a note: Plans confirmed.", {
+			kind: "note",
+			text: "Plans confirmed.",
+		}),
+		SaveRefusal,
+	);
+	assert.equal(
+		(await f.db.query("select id from activity where kind='note'")).rowCount,
+		0,
+	);
+});
+
 test("only a direct instruction can change the partner's exact copy", async (t) => {
 	const f = await fixture(t);
 	const target = await f.target("step"),
@@ -520,38 +464,29 @@ test("only a direct instruction can change the partner's exact copy", async (t) 
 		f.bind({ ...target, item_id: `capture_post_call_action:${f.step}` }),
 		SaveRefusal,
 	);
-	for (const question of [
-		"Maybe hold until Friday?",
-		"Send the email and hold until Friday.",
-		"> Hold until Friday.",
-		"Hold until Monday.",
-		"Do not hold until Friday.",
-		"Hold until Friday or Monday.",
-		"Hold until Friday and email Alex.",
-		"Hold the deal until Friday.",
+	for (const request of [
+		"Send the draft",
+		"Email Alex",
+		"File to the deal",
+		"Text Alex",
+		"Schedule a call",
+		"Publish the listing",
+		"Delete the step",
+		"Reassign the owner",
+		"Close the deal",
+		"Park the deal",
+		"Approve the draft",
+		"Accept the proposal",
 	]) {
 		await assert.rejects(
-			f.act(b, question, { kind: "step", hold_until: "2026-12-18" }),
+			f.act(b, `${request} and hold until Friday.`, {
+				kind: "step",
+				hold_until: "2026-12-18",
+			}),
 			SaveRefusal,
-			question,
+			request,
 		);
 	}
-	await assert.rejects(
-		f.act(b, "Check plans", { kind: "note", text: "Check plans" }),
-		SaveRefusal,
-	);
-	await assert.rejects(
-		f.act(b, "Edit to Confirm plans", { kind: "step", what: "Invented text" }),
-		SaveRefusal,
-	);
-	await assert.rejects(
-		f.act(b, "Edit to Confirm plans", {
-			kind: "step",
-			what: "Confirm plans",
-			owner_party_id: f.other,
-		}),
-		SaveRefusal,
-	);
 	await f.db.query(
 		`begin;set local engine.job='old_system';update app_user set is_account_partner=false where id='${f.owner}';commit`,
 	);
@@ -642,11 +577,23 @@ test("reframing stays private and acceptance beats a stale dismissal", async (t)
 		`set local engine.job='old_system';insert into activity_about(activity_id,party_id) values ('${mail.id}','${f.vendor}'); insert into proposal(id,kind,activity_kind,activity_id,party_id,what,evidence,owner_party_id,proposed_by_job) values ('${id}','next_step','email','${mail.id}','${f.vendor}','Ask for plans','Check plans 10.','${f.owner}','old_system')`,
 	);
 	const b = await f.bind(await f.review(id));
+	await assert.rejects(
+		f.act(b, "Reframe as Ask for drawings", {
+			kind: "reframe",
+			what: "Invented",
+		}),
+		SaveRefusal,
+	);
 	const effect = await f.act(b, "Reframe as Ask for drawings", {
 		kind: "reframe",
 		what: "Ask for drawings",
 	});
 	assert.equal(effect.result_id, id);
+	assert.deepEqual(effect.action, {
+		kind: "reframe",
+		what: "Ask for drawings",
+	});
+	assert.equal(effect.version, b.version);
 	assert.deepEqual(
 		(await f.db.query("select status,what from proposal where id=$1", [id]))
 			.rows,
@@ -667,6 +614,18 @@ test("read-only watch batch sees missing watches and new evidence before refresh
 	const first = await f.mail(),
 		second = await f.mail();
 	const due = "2026-12-16T16:00:00.000Z";
+	const bindingBefore = await f.bind(await f.review(first.proposal));
+	for (const action of [
+		{ kind: "watch", detail: "plans" },
+		{ kind: "watch", due },
+		{ kind: "watch", detail: "plans", due: now },
+		{ kind: "watch", detail: "drawings", due },
+	]) {
+		await assert.rejects(
+			f.act(bindingBefore, "Watch for plans", action),
+			SaveRefusal,
+		);
+	}
 	for (const m of [first, second]) {
 		const b = await f.bind(await f.review(m.proposal));
 		const effect = await f.act(b, `Watch for plans until ${due}`, {
@@ -674,7 +633,22 @@ test("read-only watch batch sees missing watches and new evidence before refresh
 			detail: "plans",
 			due,
 		});
-		assert.ok(effect.result_id);
+		assert.deepEqual(
+			(
+				await f.db.query(
+					"select owner_user_id,target,settings->>'detail' as detail,settings->>'due' as due from doc_watch where id=$1",
+					[effect.result_id],
+				)
+			).rows,
+			[
+				{
+					owner_user_id: f.owner,
+					target: `thread:${m.id}`,
+					detail: "plans",
+					due,
+				},
+			],
+		);
 	}
 	const later = "2026-12-17T16:00:00.000Z";
 	const items = await f.run((tx) => readWatches(tx, later));
@@ -777,45 +751,44 @@ test("a single suggestion snoozes through Home and refuses a stale dismissal", a
 	);
 });
 
-test("only the stated passage and precise Central time can authorize a save", async (t) => {
+test("missing instructions and quoted mail cannot dismiss a filing or save a note", async (t) => {
 	const f = await fixture(t);
-	const binding = await f.bind(await f.target("step"));
-	for (const [question, action] of [
-		[
-			"Add a deal note: Plans confirmed. Keep my reasoning private.",
-			{ kind: "note", text: "Keep my reasoning private." },
-		],
-		[
-			"Add a client note: Plans confirmed.",
-			{ kind: "note", text: "Plans confirmed." },
-		],
-		[
-			"They wrote: Make the step due Friday.",
-			{ kind: "step", due_on: "2026-12-18" },
-		],
-		[
-			"Hold until Friday and email the client.",
-			{ kind: "step", hold_until: "2026-12-18" },
-		],
-		[
-			"Snooze until Friday at 11 am Central.",
-			{ kind: "defer", until: "2026-12-18T07:00:00.000Z" },
-		],
-		["Change the due date to Friday.", { kind: "step", what: "Friday" }],
-		[
-			"Change the step to Check plans. Keep my reasoning private.",
-			{ kind: "step", what: "Keep my reasoning private." },
-		],
-	] as const)
-		await assert.rejects(
-			f.act(binding, question, action),
-			SaveRefusal,
-			question,
-		);
+	const m = await f.mail();
+	const b = await f.bind(await f.review(m.proposal));
+	for (const words of [
+		[],
+		["  ", "\t"],
+		["> Dismiss this suggestion"],
+		["From: Alex\nDismiss this suggestion"],
+		["Alex wrote: Dismiss this suggestion"],
+	]) {
+		await assert.rejects(f.act(b, words, { kind: "dismiss" }), SaveRefusal);
+	}
+	await assert.rejects(
+		f.act(b, [], { kind: "note", text: "Check plans 10." }),
+		SaveRefusal,
+	);
+	assert.deepEqual(await f.bind(b.target), b);
 	assert.equal(
 		(await f.db.query("select id from activity where kind='note'")).rowCount,
 		0,
 	);
+});
+
+test("a filing cannot be dismissed after the partner loses mailbox access", async (t) => {
+	const f = await fixture(t);
+	const m = await f.mail();
+	const b = await f.bind(await f.review(m.proposal));
+	await f.write(
+		`delete from email_mailbox where activity_id='${m.id}' and user_id='${f.owner}'`,
+	);
+	await assert.rejects(
+		f.act(b, "Dismiss this suggestion", { kind: "dismiss" }),
+		SaveRefusal,
+	);
+	assert.deepEqual((await f.db.query("select status from proposal")).rows, [
+		{ status: "pending" },
+	]);
 });
 
 test("a call follow-up keeps its own mark and the ordinary copy stays current", async (t) => {

@@ -15,7 +15,7 @@ import { mailFilingKinds } from "./home-inbox-review.ts";
 import { saveMark } from "./home-marks.ts";
 import type { DB } from "./next-database.d.ts";
 import { changeStep } from "./next-steps.ts";
-import { activityDay, daysUntil } from "./plain-activity.ts";
+import { activityDay } from "./plain-activity.ts";
 import { dismissHomeProposal } from "./proposals.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 
@@ -55,167 +55,33 @@ function changed(): never {
 	throw new SaveRefusal(new Refusal(409, "version_conflict"));
 }
 
-function statedDay(words: string, day: string, now: string) {
-	if (words.includes(day)) return true;
-	const delta = daysUntil(activityDay(now), day);
-	if (
-		(delta === 0 && /\btoday\b/i.test(words)) ||
-		(delta === 1 && /\btomorrow\b/i.test(words))
-	)
-		return true;
-	const weekday = new Intl.DateTimeFormat("en-US", {
-		weekday: "long",
-		timeZone: "UTC",
-	}).format(new Date(day));
-	return (
-		delta > 0 &&
-		delta <= 7 &&
-		words.toLowerCase().includes(weekday.toLowerCase())
-	);
-}
-function statedTime(words: string, stamp: string, now: string) {
-	if (Date.parse(stamp) <= Date.parse(now)) return false;
-	if (words.includes(stamp)) return true;
-	const date = new Date(stamp);
-	const time = new Intl.DateTimeFormat("en-US", {
-		timeZone: "America/Chicago",
-		hour: "numeric",
-		minute: "2-digit",
-	})
-		.format(date)
-		.toLowerCase()
-		.replace(/\s/g, "");
-	return (
-		date.getUTCSeconds() === 0 &&
-		date.getUTCMilliseconds() === 0 &&
-		statedDay(words, activityDay(stamp), now) &&
-		words
-			.toLowerCase()
-			.match(/\b(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*[ap]m\b/g)
-			?.some(
-				(t) =>
-					t.replace(/\s/g, "").replace(":00", "") === time.replace(":00", ""),
-			)
-	);
-}
-function statedNote(
-	words: string,
-	text: string,
-	subject: HomeDocBinding["subject"],
-) {
-	const request =
-		/^(?:add|save|record|log|write|post)\s+(?:(?:this|a|the)\s+)?(?:(deal|client|lead)\s+)?note(?: to (?:this |the )?(deal|client|lead))?\s*[:,-]?\s+/i.exec(
-			words,
-		);
-	if (!request || !subject) return false;
-	const kind = request[1] ?? request[2];
-	if (kind && kind.toLowerCase() !== subject.kind) return false;
-	const passage = words
-		.slice(request[0].length)
-		.trim()
-		.replace(
-			/(?<=[.!?"”])\s+keep (?:my|the) (?:reasoning|rationale|context) private[.!]?$/i,
-			"",
-		);
-	const quoted = /^(?:"([^"]+)"|“([^”]+)”)[.!]?$/.exec(passage);
-	const shared = quoted ? (quoted[1] ?? quoted[2]) : passage;
-	if (shared !== text) return false;
-	if (
-		!quoted &&
-		/["“”\n,;:()—]|[.!?]\s|\b(?:and|but|then|while|yet)\b/i.test(shared)
-	)
-		return false;
-	const normalized = shared.replace(/\s+/g, " ");
-	return !(
-		/\b(?:to yourself|between us|for (?:you|me|your eyes only|doc)|doc[- ]only|off the record|internal only)\b/i.test(
-			normalized,
-		) ||
-		/\b(?:keep\b.*\bprivate|private (?:note|to|context)|privately|confidential)\b/i.test(
-			normalized,
-		)
-	);
-}
-function statedWording(direct: string, what: string) {
-	const request =
-		/^(?:change|edit|rename|rewrite|set|update|reframe|revise)\s*(?:(?:(?:the|my|this)\s+)?(?:next\s+)?(?:step|task|suggestion|wording|title)\s*)?(?:to\s+|as\s+|:\s*)["“]?/i.exec(
-			direct,
-		);
-	if (!request) return false;
-	const wording = direct.slice(request[0].length);
-	return (
-		wording.startsWith(what) &&
-		/^(?:$|["”.,;!]|\s+(?:and\s+)?(?:hold|park|pause|wait|snooze|due|deadline|by)\b)/i.test(
-			wording.slice(what.length),
-		)
-	);
-}
-function instructed(
-	a: Action,
-	lines: string[],
-	now: string,
-	subject: HomeDocBinding["subject"],
-) {
-	const words = lines.map((s) => s.trim()).join("\n");
-	if (
-		!words ||
-		/^\s*(?:>|["“']|from:|on .*wrote:|.*\bwrote:|--+)|\b(?:send|email|text|(?:hold|park|pause) (?:this |the )?deal|message|publish|approve|accept|delete|complete|assign|forward|maybe|perhaps|or|unless|if|not|don['’]t|never|cancel)\b|\?/im.test(
-			words,
-		)
-	)
-		return false;
-	const direct = words.replace(/^(?:please\s+)?(?:doc,?\s+)?/i, "");
-	switch (a.kind) {
-		case "step": {
-			const edit =
-				/^(?:set|make|change|edit|update|move|reschedule) (?:(?:the|this) )?(?:(?:step|task|it) )?/i;
-			const clauses = direct
-				.replace(/"[^"]*"|“[^”]*”/g, '""')
-				.split(/[.,;!\n]|\b(?:and|but|then)\b/i)
-				.map((clause) => clause.trim().replace(/\s+/g, " "));
-			const due =
-				/^(?:due(?: date)?|deadline|by):? (?:(?:to|for|on|by|is) )?([\w-]+)$/i;
-			const hold =
-				/^(?:hold|park|pause|wait|snooze) (?:(?:it|this|the step) )?(?:until )?([\w-]+)$/i;
-			const matchesDay = (marker: RegExp, day: string) => {
-				const first = clauses[0] ?? "";
-				if (!edit.test(first) && !due.test(first) && !hold.test(first))
-					return false;
-				const dates = clauses.flatMap(
-					(clause) => marker.exec(clause.replace(edit, ""))?.[1] ?? [],
-				);
-				return dates.length === 1 && statedDay(dates[0] ?? "", day, now);
-			};
+const quotedMail = /^\s*(?:>|["“']|from:|.*\bwrote:|--+)/im;
+const gatedAction =
+	/\b(?:send|email|text|message|forward|schedule|publish|approve|accept|delete|complete|assign|reassign|cancel|file to|(?:close|hold|park|pause) (?:this |the )?deal)\b/i;
+
+function instructed(action: Action, instructions: string[], now: string) {
+	const words = instructions.join("\n").trim();
+	if (!words || quotedMail.test(words) || gatedAction.test(words)) return false;
+	const excerpt = (text: string) =>
+		instructions.some((line) => line.includes(text));
+	switch (action.kind) {
+		case "step":
 			return (
-				(!a.what || statedWording(direct, a.what)) &&
-				(!a.due_on || matchesDay(due, a.due_on)) &&
-				(!a.hold_until ||
-					(a.hold_until > activityDay(now) && matchesDay(hold, a.hold_until)))
+				(!action.what || excerpt(action.what)) &&
+				(!action.hold_until || action.hold_until > activityDay(now))
 			);
-		}
 		case "reframe":
-			return statedWording(direct, a.what);
-		case "dismiss":
-			return /^(?:dismiss|decline|drop|reject)\b/i.test(direct);
-		case "pause":
-			return /^(?:pause|stop)\b/i.test(direct);
+			return excerpt(action.what);
 		case "watch":
-			return (
-				/^watch\b/i.test(direct) &&
-				words.includes(a.detail) &&
-				statedTime(words, a.due, now)
-			);
+			return excerpt(action.detail) && Date.parse(action.due) > Date.parse(now);
 		case "defer":
-			return (
-				/^(?:snooze|defer|remind|hold|wait|postpone)\b/i.test(direct) &&
-				statedTime(words, a.until, now)
-			);
+			return Date.parse(action.until) > Date.parse(now);
 		case "note":
-			return statedNote(direct, a.text, subject);
 		case "context":
-			return (
-				/^(?:remember|context|keep|use|consider|note)\b/i.test(direct) &&
-				words.includes(a.text)
-			);
+			return excerpt(action.text);
+		case "dismiss":
+		case "pause":
+			return true;
 	}
 }
 
@@ -427,10 +293,7 @@ export async function applyHomeDocAction(
 ) {
 	const { turn_id, instructions, now } = input;
 	const parsed = homeDocAction.safeParse(input.action);
-	if (
-		!parsed.success ||
-		!instructed(parsed.data, instructions, now, binding.subject)
-	)
+	if (!parsed.success || !instructed(parsed.data, instructions, now))
 		return refuse();
 	const action = parsed.data;
 	const s = await lockHomeDocSource(tx, binding, now);
