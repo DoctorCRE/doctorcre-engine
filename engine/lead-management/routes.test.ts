@@ -260,6 +260,63 @@ test("local checks cover eligible worked recipients at their actual enrollment a
 	);
 });
 
+test("promotion carries recognized research and skips unknown or inapplicable facts", async (t) => {
+	const { db, partner } = await setup(t);
+	await db.query(`
+		insert into census_county values ('99001', 'Example County', 'XX'), ('99002', 'Example County', 'YY');
+		insert into specialty (slug, label) values ('example-care', 'Example Care'), ('dental', 'Example Dentistry');
+	`);
+	const { rows } = await db.query<{ id: string }>(`
+		insert into candidate (source, source_key, source_row, name, qualification, estimated_lease_on, lease_estimate_source)
+		values ('example', 'person', '{"pool":{"county_fips":"99001","specialty":"example-care",
+			"segment":" Tenant ","lease_estimate_confidence":"high"}}', 'Example Person', 'Example', '2030-01-01', 'Example estimate'),
+			('example', 'unknown', '{"county_fips":"99999","specialty":"unknown","segment":"  ",
+				"lease_estimate_confidence":"guess"}', 'Example Unknown', 'Example', '2030-02-01', 'Example estimate'),
+			('example', 'company', '{"kind":"company","county":"Example County","state":"YY","specialty":"example-care",
+				"segment":"Owner","lease_estimate_confidence":"low"}', 'Example Company', 'Example', null, null),
+			('example', 'invalid', '{"county_fips":"invalid","vertical":"dental"}', 'Example Invalid', 'Example', null, null)
+		returning id
+	`);
+	for (const { id } of rows)
+		await expectJson(await partner(`/candidates/${id}/promote`, {}));
+	const promoted = await db.query(`
+		select c.source_key, p.kind, p.county_fips, s.specialty, r.segment, r.lease_estimate_confidence,
+			p.how_found, p.how_found_detail
+		from candidate c join party p on p.id = c.promoted_party_id
+		join party_role r on r.party_id = p.id and r.role = 'lead'
+		left join party_specialty s on s.person_id = p.id
+		order by c.source_key
+	`);
+	const manual = {
+		kind: "person",
+		county_fips: null,
+		specialty: null,
+		segment: null,
+		lease_estimate_confidence: null,
+		how_found: "public_records",
+		how_found_detail: null,
+	};
+	assert.deepEqual(promoted.rows, [
+		{
+			...manual,
+			source_key: "company",
+			kind: "company",
+			county_fips: "99002",
+			segment: "Owner",
+		},
+		{ ...manual, source_key: "invalid", specialty: "dental" },
+		{
+			...manual,
+			source_key: "person",
+			county_fips: "99001",
+			specialty: "example-care",
+			segment: "Tenant",
+			lease_estimate_confidence: "high",
+		},
+		{ ...manual, source_key: "unknown" },
+	]);
+});
+
 test("partner hub imports CoStar, filters candidates, logs visits, and follows the promoted lead", async (t) => {
 	const { partner, db } = await setup(t);
 	assert.equal(
@@ -381,7 +438,7 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 			`
 		insert into candidate (source, source_key, source_row, name, qualification)
 		select 'nppes-weekly', entry,
-			jsonb_build_object('email', entry || '@example.test', 'play_category', 'associate', 'vertical', 'dental'),
+			jsonb_build_object('email', entry || '@example.test', 'play_category', 'associate', 'vertical', 'dental', 'segment', 'Associate'),
 			'Example ' || entry, 'Example provider' from unnest($1::text[]) entry
 		returning id, source_key
 	`,
@@ -562,11 +619,18 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 	assert.deepEqual(
 		(
 			await db.query(
-				"select how_found, how_found_detail from party where id = $1",
+				`select p.how_found, p.how_found_detail, r.segment from party p
+				join party_role r on r.party_id = p.id and r.role = 'lead' where p.id = $1`,
 				[received.party_id],
 			)
 		).rows,
-		[{ how_found: "cold_outreach", how_found_detail: "Example Sequence" }],
+		[
+			{
+				how_found: "cold_outreach",
+				how_found_detail: "Example Sequence",
+				segment: "Associate",
+			},
+		],
 	);
 
 	const optout = mail(

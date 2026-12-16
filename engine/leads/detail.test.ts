@@ -241,6 +241,73 @@ test("an opened lead orders a non-ASCII field by its bytes", () =>
 		assert.deepEqual(merged, await keysAsJsonbPrints(tx, merged));
 	}));
 
+test("opening a promoted lead shows sourced practice details without verifying contact", async (t) => {
+	const { db, setup, cleanup, request, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`
+		set engine.job = 'lead_radar';
+		insert into party (id, kind, name) values ('${uuid(1)}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${uuid(1)}', 'joe', true);
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into how_found (slug, label) values ('public_records', 'Public records');
+		insert into census_county values ('99001', 'Example County', 'XX');
+		insert into specialty (slug, label) values ('example-care', 'Example Care');
+		insert into candidate (id, source, source_key, source_row, name, qualification, estimated_lease_on, lease_estimate_source)
+		values ('${uuid(2)}', 'example', 'practice', '{"county_fips":"99001","specialty":"Example Care",
+			"segment":"Tenant","lease_estimate_confidence":"medium","row":{"practice_address":"1 Example Way",
+			"website_url":"https://practice.example.test","unrelated":"ignored"}}',
+			'Example Practice', 'Example', '2030-01-01', 'Example estimate'),
+			('${uuid(3)}', 'example', 'email', '{"address":"office@example.test"}', 'Example Office', 'Example', null, null)
+	`);
+	const open = async (id: string) => {
+		const caller = { user: "joe" };
+		const [status, result] = await save(
+			caller,
+			`lead-management/candidates/${id}/promote`,
+			{},
+		);
+		assert.equal(status, 200);
+		const response = await request(
+			caller,
+			`leads?workspace=leads&lead_id=${result.party_id}`,
+			{ method: "GET" },
+			{ LEADS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const page: unknown = await response.json();
+		assert.ok(isArguments(page) && isArguments(page.detail));
+		return page.detail;
+	};
+	const detail = await open(uuid(2));
+	assert.partialDeepStrictEqual(detail, {
+		county: "Example County",
+		specialty: "Example Care",
+		segment: "Tenant",
+		event_confidence: "medium",
+		est_lease_event: "2030-01-01",
+		reachability: { evidence: [], research_state: "needs_research" },
+	});
+	assert.ok(
+		isArguments(detail.research) && Array.isArray(detail.research.evidence),
+	);
+	const [finding] = detail.research.evidence;
+	assert.ok(isArguments(finding));
+	assert.partialDeepStrictEqual(finding, {
+		flag_id: uuid(2),
+		source: "example",
+		kind: "practice",
+	});
+	assert.deepEqual(finding.value, {
+		address: "1 Example Way",
+		website: "https://practice.example.test",
+	});
+	const emailOnly = await open(uuid(3));
+	assert.ok(isArguments(emailOnly.research));
+	assert.deepEqual(emailOnly.research.evidence, []);
+});
+
 test("Lead detail returns the older shared note by ID alongside the latest note", async (t) => {
 	const { db, setup, cleanup, request } = doorTest();
 	await setup();
