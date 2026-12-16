@@ -470,12 +470,20 @@ for (const filter of ["All", "Tasks"]) {
         if (replay) await page.getByRole("button", { name: "Check outcome" }).click();
 
         await task.waitFor({ state: "detached" });
-        const refusedNote = page.locator(".home-refused-note:not(dialog *)");
+        const sheet = page.locator(".home-focus-host dialog[open]");
+        const nextInSheet = withMail && filter === "All";
+        const refusedNote = nextInSheet
+          ? sheet.locator(".home-refused-note")
+          : page.locator(".home-refused-note:not(dialog *)");
         await refusedNote.getByText(`Unsent note for ${title}`, { exact: true }).click();
         await refusedNote.getByText(text, { exact: true }).waitFor({ state: "visible" });
+        if (nextInSheet) {
+          await sheet.getByRole("heading", { name: replyTitle, exact: true }).waitFor({ state: "visible" });
+          await sheet.getByRole("button", { name: "Close", exact: true }).click();
+          await move(page, replyTitle).waitFor({ state: "visible" });
+        }
         assert.equal(await activeFilter.getAttribute("aria-pressed"), "true");
-        assert.equal(await page.locator(".home-focus-host dialog[open]").count(), 0);
-        if (withMail && filter === "All") await move(page, replyTitle).waitFor({ state: "visible" });
+        await sheet.waitFor({ state: "detached" });
       });
     }
   }

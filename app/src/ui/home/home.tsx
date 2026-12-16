@@ -2086,7 +2086,7 @@ function Inbox({
   }, []);
   if (redesigned && moveId && !selectedMove && !saving.size) {
     setMoveId(null);
-    if (sheetOpen && !watchNote) closeSheet();
+    if (sheetOpen && !chosenMove && !watchNote && !(showOutreach && pickedOutreach)) closeSheet();
   }
   useLayoutEffect(() => {
     if (sheetOpen || !sheetOpener.current) return;
