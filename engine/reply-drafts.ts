@@ -54,6 +54,7 @@ import {
 	senderLabel,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
+import { approvedReplyWork } from "./home-inbox-review.ts";
 import { livePublishContext } from "./live/publish.ts";
 import { reconcileReplyDeadline } from "./live/reply-delivery.ts";
 import {
@@ -90,6 +91,7 @@ import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 
 type ReplyEnv = AttachmentEnv & { Bindings: ReplySenderBindings };
+
 async function requireSender(env: ReplySenderBindings, mailboxUserId: string) {
 	const hold = await senderHold(env, mailboxUserId);
 	if (hold) fail(hold);
@@ -671,12 +673,23 @@ replyDrafts
 		return answerNextRead(c, "read-reply-draft", async (db, userId) => {
 			const draft = await db
 				.selectFrom("reply_draft")
-				.select("owner_user_id")
+				.select(["owner_user_id", "doc_work_id"])
 				.where("id", "=", id)
 				.executeTakeFirst();
 			if (!draft) return new Refusal(404, "not_found");
 			if (draft.owner_user_id !== userId)
 				return new Refusal(403, "not_mailbox_owner");
+			if (
+				draft.doc_work_id &&
+				!(
+					await approvedReplyWork(
+						c.env.DATABASE_WRITER?.connectionString,
+						userId,
+						id,
+					)
+				).includes(draft.doc_work_id)
+			)
+				return new Refusal(404, "not_found");
 			const hold = await senderHold(c.env, userId);
 			if (hold) return hold;
 			const preference = await db
@@ -724,6 +737,7 @@ replyDrafts
 					),
 					draftSendOutcome.as("send_outcome"),
 					"r.id as draft_id",
+					"r.doc_work_id",
 					"r.owner_user_id",
 					"r.email_activity_id",
 					"r.status",
@@ -801,6 +815,7 @@ replyDrafts
 			if (!draft) return new Refusal(404, "not_found");
 			const {
 				owner_user_id,
+				doc_work_id,
 				email_activity_id,
 				source_visible,
 				release,
@@ -811,6 +826,17 @@ replyDrafts
 			if (owner_user_id !== userId)
 				return new Refusal(403, "not_mailbox_owner");
 			if (!source_visible) return new Refusal(404, "not_found");
+			if (
+				doc_work_id &&
+				!(
+					await approvedReplyWork(
+						c.env.DATABASE_WRITER?.connectionString,
+						userId,
+						id,
+					)
+				).includes(doc_work_id)
+			)
+				return new Refusal(404, "not_found");
 			const { thread, sourceActivity } = await readHomeEmailThread(
 				db,
 				userId,

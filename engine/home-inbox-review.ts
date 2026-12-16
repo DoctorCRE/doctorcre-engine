@@ -50,12 +50,50 @@ import {
 	homeWhy,
 } from "./home-steps.ts";
 import { homeTitle } from "./home-title.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { callSuggestionCurrentStep } from "./open-step.ts";
 import { activityDay, activityWhen, emailTopic } from "./plain-activity.ts";
 import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
 import { affiliationOn } from "./vendors/meetings-calendar.ts";
+
+function standaloneReplyDraft(
+	approvedWork: readonly string[] | "owner-session" = [],
+) {
+	const approved =
+		approvedWork === "owner-session"
+			? sql`exists (select from doc_work w where w.id = r.doc_work_id and w.owner_user_id = r.owner_user_id and w.state = 'approved')`
+			: sql`r.doc_work_id = any(${approvedWork}::uuid[])`;
+	return sql<boolean>`(r.doc_work_id is null or ${approved})`;
+}
+
+export async function readApprovedReplyWork(
+	tx: Transaction<DB>,
+	owner: string,
+	draftId?: string,
+) {
+	const { rows } = await sql<{ id: string }>`
+		select distinct w.id from doc_work w join reply_draft r on r.doc_work_id = w.id
+		where w.owner_user_id = ${owner} and w.state = 'approved' and r.owner_user_id = ${owner}
+		${draftId ? sql`and r.id = ${draftId}` : sql``}
+	`.execute(tx);
+	return rows.map(({ id }) => id);
+}
+
+// The protected reader cannot see Doc work. Fetch only approvals under the mailbox owner's RLS session.
+export function approvedReplyWork(
+	writer: string | undefined,
+	owner: string,
+	draftId?: string,
+) {
+	return writer
+		? nextTransaction(writer, "job", async (tx) => {
+				await setNextReadViewer(tx, owner);
+				return readApprovedReplyWork(tx, owner, draftId);
+			})
+		: Promise.resolve([]);
+}
 
 type FilingReference = SuggestionReference & {
 	activity_id: string;
@@ -244,6 +282,7 @@ function draftRows(
 	at: string | undefined,
 	releasedIds?: string[],
 	requireMailbox = false,
+	approvedWork?: readonly string[] | "owner-session",
 ) {
 	return sql`
 		with drafts as (
@@ -278,6 +317,7 @@ function draftRows(
 				having count(*) = 1
 			)
 			where r.owner_user_id = ${userId}::uuid
+				and ${standaloneReplyDraft(approvedWork)}
 				${at ? sql`and (r.status <> 'pending' or ${attentionReleaseAllows(userId, "reply_draft", sql.ref("r.id"), at)})` : sql``}
 				${draftId ? sql`and r.id = ${draftId}` : sql``}
 				${releasedIds ? sql`and r.id = any(${releasedIds}::uuid[])` : sql``}
@@ -694,6 +734,7 @@ function homeReviewGroups(
 		released,
 		requireMailbox,
 		urgentDealContext,
+		approvedWork,
 	}: {
 		dashboard?: boolean;
 		emailActivityIds?: string[] | undefined;
@@ -702,6 +743,7 @@ function homeReviewGroups(
 		released?: readonly ReleasedAttentionItem[] | undefined;
 		requireMailbox?: boolean | undefined;
 		urgentDealContext?: boolean | undefined;
+		approvedWork?: readonly string[] | "owner-session" | undefined;
 	} = {},
 ) {
 	const mailGroups =
@@ -717,6 +759,7 @@ function homeReviewGroups(
 				?.filter((item) => item.source_kind === "reply_draft")
 				.map((item) => item.source_id),
 			requireMailbox,
+			approvedWork,
 		)}),
 		visible_suggestions as (${visibleSuggestions(
 			userId,
@@ -1031,6 +1074,7 @@ export async function lockHomeDocReview(
 		dashboard: true,
 		at: now,
 		requireMailbox: true,
+		approvedWork: "owner-session",
 	});
 	const member =
 		kind === "proposal"
@@ -1099,6 +1143,7 @@ export async function lockHomeReview(
 ) {
 	const groups = homeReviewGroups(userId, {
 		dashboard: kind === "reply_draft",
+		approvedWork: "owner-session",
 	});
 	const query =
 		kind === "reply_draft"
@@ -1421,6 +1466,15 @@ function draftReviewText(
 
 export type HomeReviewLink = { kind: "reply_draft" | "suggestion"; id: string };
 
+async function reviewApprovalScope(db: Transaction<DB>) {
+	const {
+		rows: [access],
+	} = await sql<{ can_read_work: boolean }>`
+		select has_table_privilege('next.doc_work', 'select') as can_read_work
+	`.execute(db);
+	return access?.can_read_work ? ("owner-session" as const) : undefined;
+}
+
 export async function readHomeReviewCards(
 	db: Transaction<DB>,
 	userId: string,
@@ -1434,6 +1488,7 @@ export async function readHomeReviewCards(
 		today: activityDay(at ?? new Date().toISOString()),
 		contacts: [],
 	},
+	approvedWork?: readonly string[],
 ) {
 	const emailActivityIds =
 		scope?.kind === "email_sources" ? scope.activityIds : undefined;
@@ -1447,6 +1502,9 @@ export async function readHomeReviewCards(
 		released,
 		requireMailbox,
 		urgentDealContext: urgencyAt !== undefined,
+		approvedWork:
+			approvedWork ??
+			(requireMailbox ? await reviewApprovalScope(db) : undefined),
 	});
 	const bySuggestion =
 		scope?.kind === "suggestion"
@@ -1620,6 +1678,7 @@ export async function readHomeReviewDisposition(
 	db: Transaction<DB>,
 	userId: string,
 	{ kind, id }: HomeReviewLink,
+	approvedWork?: readonly string[],
 ) {
 	const item_id = `${kind}:${id}`;
 	if (kind === "reply_draft") {
@@ -1645,6 +1704,7 @@ export async function readHomeReviewDisposition(
 			])
 			.where("r.id", "=", id)
 			.where("r.owner_user_id", "=", userId)
+			.where(standaloneReplyDraft(approvedWork))
 			.where(
 				sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
 					requireMailbox: replyDraftNeedsMailbox,
@@ -1773,6 +1833,7 @@ export async function readDocPriorityReviews(
 			from reply_draft r
 			join email e on e.activity_id = r.email_activity_id
 			where r.owner_user_id = ${userId}::uuid and r.status = 'pending'
+				and ${standaloneReplyDraft()}
 		), ranked as (
 			select review.mail_group, review.item_id, review.suggestion, e.activity_id as review_activity_id,
 				a.happened_at as review_happened_at, ${senderLabel("e")} as sender,
@@ -1810,9 +1871,10 @@ async function homeMailPriorityRows(
 	db: Transaction<DB>,
 	userId: string,
 	limit: number,
+	approvedWork?: readonly string[],
 ) {
 	const { rows } = await sql<MailPriority>`
-		${homeReviewGroups(userId)}, pending_drafts as (
+		${homeReviewGroups(userId, { approvedWork })}, pending_drafts as (
 			select id, mail_group, source_change_id, email_activity_id
 			from draft_cards where status = 'pending'
 		), cards as (
@@ -1893,9 +1955,10 @@ async function homeMailPriorityRows(
 export async function readHomeMailPriorities(
 	db: Transaction<DB>,
 	userId: string,
+	approvedWork?: readonly string[],
 ) {
 	const limit = 25;
-	const rows = await homeMailPriorityRows(db, userId, limit + 1);
+	const rows = await homeMailPriorityRows(db, userId, limit + 1, approvedWork);
 	return {
 		ok: true,
 		schema_version: "home-mail-priorities.v1",

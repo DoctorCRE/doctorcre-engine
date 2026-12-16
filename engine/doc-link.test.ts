@@ -16,6 +16,7 @@ import {
 	docLinkProtocolVersion,
 	docLinkUpdateRequiredReason,
 } from "../shared/doc.ts";
+import { docWorkClaimMediaType } from "../shared/doc-work.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import {
 	knowledgeDraftProposal,
@@ -3028,6 +3029,12 @@ async function backgroundLink(
 			detected_at: new Date(0).toISOString(),
 			expires_at: null,
 		},
+		context: {
+			party_id: randomUUID(),
+			party_name: "Example Practice",
+			latest_activity_id: randomUUID(),
+			latest_email_activity_id: randomUUID(),
+		},
 		brief: null,
 		signals: [],
 		preferences: [],
@@ -3095,6 +3102,7 @@ async function backgroundLink(
 					`Bearer ${testCredential}`,
 				);
 				if (path === `${linkPath}/work/claim`) {
+					assert.equal(req.headers.get("Accept"), docWorkClaimMediaType);
 					polls++;
 					const claim_id = jobs.shift();
 					return Response.json(

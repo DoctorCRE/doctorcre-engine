@@ -31,6 +31,7 @@ import { failureKind } from "./failure.ts";
 import { homeDisplayDeal } from "./home-deal-context.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
+	approvedReplyWork,
 	type HomeReviewLink,
 	homeVendorParty,
 	readHomeDealDecisions,
@@ -623,14 +624,27 @@ export async function readCoveredHome(
 async function readHomeMailCards(
 	db: Transaction<DB>,
 	userId: string,
-	limit: number | null,
-	dashboard: boolean,
-	link?: HomeReviewLink,
-	preloadedDeliveries?: ReadonlyMap<string, DraftDelivery>,
-	at?: string,
-	requireMailbox = false,
-	activity?: HomeActivity,
+	options: {
+		limit: number | null;
+		dashboard: boolean;
+		approvedWork: readonly string[];
+		link?: HomeReviewLink;
+		preloadedDeliveries?: ReadonlyMap<string, DraftDelivery>;
+		at?: string | undefined;
+		requireMailbox?: boolean;
+		activity?: HomeActivity;
+	},
 ) {
+	const {
+		limit,
+		dashboard,
+		approvedWork,
+		link,
+		preloadedDeliveries,
+		at,
+		requireMailbox,
+		activity,
+	} = options;
 	const cards = await readHomeReviewCards(
 		db,
 		userId,
@@ -641,6 +655,7 @@ async function readHomeMailCards(
 		undefined,
 		requireMailbox,
 		activity,
+		approvedWork,
 	);
 	const draftIds = cards.flatMap((card) => {
 		if ("reply_draft_id" in card) return [card.reply_draft_id];
@@ -784,6 +799,25 @@ const warmRepliesColumn = (view: HomeView, userId: string, now: string) =>
 		? partnerWarmRepliesSql(userId, QUIET_LIMIT, now)
 		: sql`'[]'::jsonb`;
 
+async function inboxDraftApprovals(
+	userId: string,
+	deliveries: (DraftDelivery & { doc_work_id: string | null })[],
+	writer: string | undefined,
+	approvedWork: readonly string[] | undefined,
+) {
+	const approvals =
+		approvedWork ??
+		(deliveries.some((draft) => draft.doc_work_id)
+			? await approvedReplyWork(writer, userId)
+			: []);
+	const held = new Set(
+		deliveries.flatMap(({ id, doc_work_id }) =>
+			doc_work_id && !approvals.includes(doc_work_id) ? [id] : [],
+		),
+	);
+	return { approvals, held };
+}
+
 async function readInboxSnapshot(
 	db: Transaction<DB>,
 	userId: string,
@@ -792,6 +826,7 @@ async function readInboxSnapshot(
 	writer?: string,
 	requireMailbox = false,
 	hidden?: ReadonlySet<string>,
+	approvedWork?: readonly string[],
 ) {
 	const dashboard = view !== "list";
 	const at = sql`${now}::timestamptz`;
@@ -803,7 +838,7 @@ async function readInboxSnapshot(
 		steps: Step[];
 		deal_stakes: Record<string, HomeDealStakes>;
 		completion_reviews: CompletionReview[];
-		draft_deliveries: DraftDelivery[];
+		draft_deliveries: (DraftDelivery & { doc_work_id: string | null })[];
 		attention: ReleasedAttentionItem[];
 		agenda: unknown;
 		quiet_follow_ups: Omit<HomeQuietFollowUp, "open_url">[];
@@ -872,7 +907,7 @@ async function readInboxSnapshot(
 			coalesce((
 				select jsonb_agg(to_jsonb(delivery))
 				from (
-					select r.id, r.email_activity_id as source_activity_id,
+					select r.id, r.doc_work_id, r.email_activity_id as source_activity_id,
 						release.confirmed_at, release.review_required_at,
 						coalesce(release.ready_at = release.scheduled_for, false) as schedule_waiting,
 						case when release.dispatched_at is null and release.review_required_at is null
@@ -913,6 +948,12 @@ async function readInboxSnapshot(
 		quiet_follow_ups = [],
 		warm_replies = [],
 	} = bundle ?? {};
+	const { approvals, held } = await inboxDraftApprovals(
+		userId,
+		draft_deliveries,
+		writer,
+		approvedWork,
+	);
 	const preps =
 		view === "home-inbox.v6" && agenda
 			? await readAgendaPreps(db, userId, agenda, now)
@@ -922,7 +963,12 @@ async function readInboxSnapshot(
 			? await readActionableDocAttention(writer, userId, now)
 			: undefined;
 	const cleared = doc?.cleared ?? hidden ?? new Set<string>();
-	const attention = visibleAttention(released, cleared);
+	const attention = visibleAttention(
+		released.filter(
+			(item) => item.source_kind !== "reply_draft" || !held.has(item.source_id),
+		),
+		cleared,
+	);
 	const eligibleSteps = dashboard
 		? rows
 				.filter((step) => !cleared.has(stepItemId(step)))
@@ -949,7 +995,9 @@ async function readInboxSnapshot(
 			]),
 	);
 	const preloadedDeliveries = new Map(
-		draft_deliveries.map((delivery) => [delivery.id, delivery]),
+		draft_deliveries
+			.filter(({ id }) => !held.has(id))
+			.map((delivery) => [delivery.id, delivery]),
 	);
 	const names = await readOldRecordNames(
 		db,
@@ -993,17 +1041,15 @@ async function readInboxSnapshot(
 		dashboard ? "dashboard" : "inbox",
 		day,
 	);
-	const mail = await readHomeMailCards(
-		db,
-		userId,
+	const mail = await readHomeMailCards(db, userId, {
 		limit,
 		dashboard,
-		undefined,
 		preloadedDeliveries,
-		view === "home-inbox.v6" ? now : undefined,
+		at: view === "home-inbox.v6" ? now : undefined,
 		requireMailbox,
 		activity,
-	);
+		approvedWork: approvals,
+	});
 	const docAttention = doc?.rows ?? [];
 	const attentionByItem = new Map(
 		attention.map((item) => [
@@ -1222,6 +1268,7 @@ export async function readHomeAttentionInbox(
 	userId: string,
 	at: string,
 	cleared?: ReadonlySet<string>,
+	approvedWork?: readonly string[],
 ) {
 	const { items, attention, today, stepRows } = await readInboxSnapshot(
 		db,
@@ -1231,6 +1278,7 @@ export async function readHomeAttentionInbox(
 		undefined,
 		true,
 		cleared,
+		approvedWork,
 	);
 	const buildingSteps = new Set(
 		stepRows.filter((step) => step.property_id !== null).map((step) => step.id),
@@ -1285,17 +1333,20 @@ homeInbox.get("/home/inbox", (c) => {
 			readCoveredHome(db, userId, now),
 		);
 	}
-	return answerNextRead(c, view.verb, (db, userId) =>
-		readHomeInbox(
+	return answerNextRead(c, view.verb, async (db, userId) => {
+		const writer = c.env.DATABASE_WRITER?.connectionString;
+		const readOnly = c.get("partnerSession")?.readOnly;
+		return readHomeInbox(
 			db,
 			userId,
 			view.view,
 			now,
-			c.get("partnerSession")?.readOnly
-				? undefined
-				: c.env.DATABASE_WRITER?.connectionString,
-		),
-	);
+			readOnly ? undefined : writer,
+			false,
+			undefined,
+			readOnly ? await approvedReplyWork(writer, userId) : undefined,
+		);
+	});
 });
 
 homeInbox.get("/home/cards/:item_id", (c) => {
@@ -1341,8 +1392,18 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 				: new Refusal(404, "not_found");
 		}
 		const link: HomeReviewLink = { kind, id };
-		const [card] = await readHomeMailCards(db, userId, null, true, link);
-		if (!card) return readHomeReviewDisposition(db, userId, link);
+		const approvals = await approvedReplyWork(
+			c.env.DATABASE_WRITER?.connectionString,
+			userId,
+			kind === "reply_draft" ? id : undefined,
+		);
+		const [card] = await readHomeMailCards(db, userId, {
+			limit: null,
+			dashboard: true,
+			link,
+			approvedWork: approvals,
+		});
+		if (!card) return readHomeReviewDisposition(db, userId, link, approvals);
 		const requested_item_id = `${kind}:${id}`;
 		return {
 			...dashboardCard(card, await readHomeDay(db)),
@@ -1356,10 +1417,12 @@ homeInbox.get("/home/mail-priorities", (c) => {
 	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
 	const refused = checkFields(new URL(c.req.url).searchParams, []);
 	if (refused) return refuse(c, refused);
-	return answerNextRead(
-		c,
-		"read-home-mail-priorities-v1",
-		readHomeMailPriorities,
+	return answerNextRead(c, "read-home-mail-priorities-v1", async (db, userId) =>
+		readHomeMailPriorities(
+			db,
+			userId,
+			await approvedReplyWork(c.env.DATABASE_WRITER?.connectionString, userId),
+		),
 	);
 });
 

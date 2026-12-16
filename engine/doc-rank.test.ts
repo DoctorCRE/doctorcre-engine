@@ -6,6 +6,7 @@ import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readRankedHome } from "./doc-rank.ts";
 import { readCoveredHome } from "./home-inbox.ts";
 import { nextPartnerRead } from "./next-connection.ts";
+import { readSchema } from "./test-copy.ts";
 import {
 	cleanup,
 	client,
@@ -19,6 +20,7 @@ import {
 	owner,
 	setup,
 } from "./test-doc-mcp.ts";
+import { doorTest } from "./test-door.ts";
 
 // Still Jan 3 in Chicago.
 const at = "2026-01-04T01:00:00Z";
@@ -43,6 +45,109 @@ async function work(record: string, created: string, state = "ready") {
 	);
 	return id;
 }
+
+test("a Doc draft joins Home and reply review only after Approve", async (t) => {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const partner = { user: "partner_a" };
+	const person = randomUUID(),
+		workId = randomUUID(),
+		mail = randomUUID(),
+		draft = randomUUID();
+	await door.db.query(await readSchema("add-doc-preferences.sql"));
+	await door.db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${person}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${person}', '${partner.user}', true);
+		insert into activity (id, kind, happened_at) values ('${mail}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${mail}', 'doc-draft@example.test', 'sender@example.test', 'Review plans', 'Example email');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${person}');
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${person}');
+		with event as (
+			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			values (
+				'example-email', 'email_unanswered', '${person}', 'activity', '${mail}',
+				(select id::text from change where table_name = 'email' and record = jsonb_build_object('activity_id', '${mail}'::uuid) order by id desc limit 1)
+			) returning id
+		)
+		insert into doc_work (id, event_id, owner_user_id, state, title, why_now, finished_at, run_ceiling_seconds, spend_ceiling_cents)
+			select '${workId}', id, '${person}', 'ready', 'Review plans', 'Plan received', now(), 1200, 25 from event;
+		set local engine.job = 'doc_work';
+		insert into reply_draft (id, doc_work_id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${workId}', '${mail}', '${person}', 'doc_work', 'Re: Review plans', 'Draft only', 'Example email');
+	`);
+	const read = (path: string) =>
+		door.request(
+			partner,
+			path,
+			{ method: "GET" },
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+	const body = async (path: string) => {
+		const response = await read(path);
+		assert.equal(response.status, 200, await response.clone().text());
+		return response.text();
+	};
+	const ranked = async () =>
+		JSON.parse(await body("doc/work/ranked")) as Awaited<
+			ReturnType<typeof readRankedHome>
+		>;
+	const home = () => body("home/inbox?view=dashboard&contract=home-inbox.v6");
+	const reply = `reply-drafts/${draft}`;
+	const card = `home/cards/reply_draft:${draft}`;
+	const before = await ranked();
+	assert.deepEqual(before.unavailable_sources, []);
+	assert.ok(
+		before.items.some(
+			(item) => item.kind === "doc_work" && item.record.ref.id === workId,
+		),
+	);
+	assert.ok(!JSON.stringify(before).includes(draft));
+	assert.ok(!(await home()).includes(draft));
+	assert.equal((await read(card)).status, 404);
+	assert.equal((await read(reply)).status, 404);
+
+	const ready = await read("doc/work/ready");
+	assert.equal(ready.status, 200);
+	const {
+		items: [item],
+	} = await ready.json<{
+		items: { version: string; drafts: { id: string }[] }[];
+	}>();
+	assert.equal(item?.drafts[0]?.id, draft);
+	assert.ok(item);
+	const [status, result] = await door.save(
+		partner,
+		`doc/work/${workId}/approve`,
+		{ idempotency_key: randomUUID(), version: item.version },
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	assert.equal(result.state, "approved");
+	const after = await ranked();
+	assert.deepEqual(after.unavailable_sources, []);
+	assert.ok(
+		after.items.some(
+			(entry) => entry.kind === "email" && entry.record.href.includes(draft),
+		),
+	);
+	assert.ok(
+		!after.items.some(
+			(entry) => entry.kind === "doc_work" && entry.record.ref.id === workId,
+		),
+	);
+	assert.ok((await home()).includes(draft));
+	assert.ok((await body(card)).includes(draft));
+	assert.partialDeepStrictEqual(JSON.parse(await body(reply)), {
+		draft_id: draft,
+		status: "pending",
+	});
+	assert.equal(
+		(await door.db.query("select from reply_draft_release")).rowCount,
+		0,
+	);
+});
 
 test("Central dates, timed preps, fees and waiting time rank together", async (t) => {
 	await setup();

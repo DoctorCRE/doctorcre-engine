@@ -230,6 +230,71 @@ test("a linked draft is the same grouped card as Home", async () => {
 	}
 });
 
+test("Home Drop dismisses a prepared reply only after Doc work is approved", async () => {
+	const work = randomUUID();
+	const mail = randomUUID();
+	const draft = randomUUID();
+	const caller = { user: "partner_a" };
+	const itemId = `reply_draft:${draft}`;
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${mail}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${mail}', 'prepared-reply@example.test', 'sender@example.test', 'Example request', 'Please review.');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${partner}');
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${knownContact}');
+		with event as (
+			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			values (
+				'example-review', 'email_unanswered', '${partner}', 'activity', '${mail}',
+				(select id::text from change where table_name = 'email' and record = jsonb_build_object('activity_id', '${mail}'::uuid) order by id desc limit 1)
+			) returning id
+		)
+		insert into doc_work (id, event_id, owner_user_id, state, title, why_now, finished_at, run_ceiling_seconds, spend_ceiling_cents)
+			select '${work}', id, '${partner}', 'ready', 'Review the reply', 'Request received', now(), 1200, 25 from event;
+		set local engine.job = 'doc_work';
+		insert into reply_draft (id, doc_work_id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${work}', '${mail}', '${partner}', 'doc_work', 'Re: Example request', 'Example reply', 'Please review.');
+	`);
+	const drop = (cardId: unknown, baseVersion: unknown, revision: number) =>
+		save(caller, "home/cards/drop", {
+			idempotency_key: randomUUID(),
+			item_id: itemId,
+			card_id: cardId,
+			base_version: baseVersion,
+			draft: { id: draft, version: revision },
+			proposals: [],
+		});
+	assert.equal((await linkedCard(itemId)).status, 404);
+	assert.equal((await drop(itemId, "0:0:inbox", 1))[0], 409);
+	const [readyStatus, ready] = await save(caller, "doc/work/ready", {}, "GET");
+	assert.equal(readyStatus, 200);
+	assert.ok(Array.isArray(ready.items));
+	const item = ready.items.filter(isArguments).find(({ id }) => id === work);
+	assert.ok(item);
+	const [approved, receipt] = await save(caller, `doc/work/${work}/approve`, {
+		idempotency_key: randomUUID(),
+		version: item.version,
+	});
+	assert.equal(approved, 200, JSON.stringify(receipt));
+
+	const home = await dashboard(caller.user, "home-inbox.v6");
+	const card = home.inbox?.find(({ item_id }) => item_id === itemId);
+	assert.ok(card);
+	const [status, result] = await drop(
+		card.card_id,
+		card.base_version,
+		Number(card.source_version),
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	assert.partialDeepStrictEqual(result, { dropped: { draft_id: draft } });
+	assert.deepEqual(
+		(await db.query("select status from reply_draft where id = $1", [draft]))
+			.rows,
+		[{ status: "dismissed" }],
+	);
+});
+
 test("the v6 dashboard answers every reply draft, suggestion and call review in the Inbox", async () => {
 	const [v5, { reminders, inbox = [], waiting }] = await Promise.all([
 		dashboard(),

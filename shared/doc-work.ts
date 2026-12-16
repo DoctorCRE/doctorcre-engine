@@ -78,6 +78,37 @@ export const docWorkList = z.strictObject({
 	strip: docWorkStripStatus,
 });
 
+const docWorkContext = z.strictObject({
+	deal_id: z.uuid().optional(),
+	deal_name: z.string().optional(),
+	deal_phase: text.optional(),
+	party_id: z.uuid().optional(),
+	party_name: z.string().optional(),
+	property_id: z.uuid().optional(),
+	property_name: z.string().optional(),
+	critical_date_id: z.uuid().optional(),
+	critical_date_kind: text.optional(),
+	critical_date_due_on: z.iso.date().optional(),
+	latest_activity_id: z.uuid().optional(),
+	latest_activity_target: z
+		.union([
+			z.strictObject({ deal_id: z.uuid() }),
+			z.strictObject({ party_id: z.uuid() }),
+			z.strictObject({ property_id: z.uuid() }),
+		])
+		.optional(),
+	latest_email_activity_id: z.uuid().optional(),
+	latest_email_subject: z.string().optional(),
+	latest_email_from: text.optional(),
+	latest_email_at: time.optional(),
+	collector_name: z.string().optional(),
+	collector_last_ok_at: time.optional(),
+	practice_name: z.string().optional(),
+	inquiry_name: z.string().optional(),
+});
+
+export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
+
 export const docWorkClaimPayload = z.strictObject({
 	work_id: z.uuid(),
 	claim_id: z.uuid(),
@@ -87,6 +118,7 @@ export const docWorkClaimPayload = z.strictObject({
 	title: text.nullable(),
 	why_now: text.nullable(),
 	event: eventFacts,
+	context: docWorkContext,
 	brief: z
 		.strictObject({
 			id: z.uuid(),

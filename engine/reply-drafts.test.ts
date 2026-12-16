@@ -3092,3 +3092,41 @@ test("managed submission skips a private self note and still reviews ordinary pa
 		}
 	}
 });
+
+test("standalone reply review opens a prepared draft only after Doc work is approved", async () => {
+	const work = randomUUID();
+	const draftId = randomUUID();
+	const source = randomUUID();
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${source}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${source}', 'doc-review@example.test', 'doctor@example.com', 'Example', 'Please reply');
+		insert into activity_about (activity_id, party_id) values ('${source}', '${id(1)}');
+		insert into email_mailbox (activity_id, user_id) values ('${source}', '${id(1)}');
+		with event as (
+			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			values ('example-doc-review', 'email_unanswered', '${id(1)}', 'activity', '${source}', '1') returning id
+		)
+		insert into doc_work (id, event_id, owner_user_id, state, title, why_now, finished_at, run_ceiling_seconds, spend_ceiling_cents)
+			select '${work}', id, '${id(1)}', 'ready', 'Review reply', 'Email received', now(), 1200, 25 from event;
+		set local engine.job = 'doc_work';
+		insert into reply_draft (id, doc_work_id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draftId}', '${work}', '${source}', '${id(1)}', 'doc_work', 'Re: Example', 'Prepared reply', 'Please reply');
+	`);
+	const read = () =>
+		save({ user: "alex" }, `reply-drafts/${draftId}`, {}, "GET");
+	const [held] = await read();
+	assert.equal(held, 404);
+	await db.query(
+		"update doc_work set state = 'approved', decided_at = now(), decided_by_user_id = owner_user_id where id = $1",
+		[work],
+	);
+	const [status, visible] = await read();
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(visible, {
+		draft_id: draftId,
+		status: "pending",
+		body: "Prepared reply",
+	});
+});
