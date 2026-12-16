@@ -19,6 +19,7 @@ import type { DB } from "./next-database.d.ts";
 import { SaveRefusal } from "./save.ts";
 import { copyTest } from "./test-copy.ts";
 import { blockedBy } from "./test-lock.ts";
+import { readFocusIntroductions } from "./vendors/focus-introductions.ts";
 
 const now = "2026-12-15T16:00:00.000Z";
 const until = "2099-12-18T16:00:00.000Z";
@@ -298,6 +299,87 @@ test("missing fields, incompatible actions and invalid dates cannot change a ste
 	}
 	assert.deepEqual(await f.bind(b.target), b);
 	assert.equal((await f.db.query("select * from home_mark")).rowCount, 0);
+});
+
+test("a vendor introduction accepts only private context and a future defer", async (t) => {
+	const f = await fixture(t);
+	const contractor = randomUUID();
+	const territory = randomUUID();
+	await f.write(`insert into role(slug,label,category_of) values
+ ('architect','Architect','vendor'),('contractor','Contractor','vendor') on conflict do nothing;
+ insert into party(id,kind,name) values ('${contractor}','person','Example Contractor');
+ insert into party_email(party_id,address,label,is_primary) values
+ ('${f.vendor}','architect@example.test','work',true),('${contractor}','contractor@example.test','work',true);
+ update party_role set relationship_level=2 where party_id='${f.vendor}' and role='vendor';
+ insert into party_role(party_id,role,owner_user_id,created_at,relationship_level) values
+ ('${contractor}','vendor','${f.owner}','2020-01-01 12:00Z',2);
+ insert into party_role(party_id,role) values ('${f.vendor}','architect'),('${contractor}','contractor');
+ insert into territory(id,name) values ('${territory}','Example Territory');
+ insert into party_territory(party_id,territory_id) values ('${f.vendor}','${territory}'),('${contractor}','${territory}')`);
+	const read = () =>
+		f.run((tx) => readFocusIntroductions(tx, f.owner, new Date(now)));
+	const page = await read();
+	assert("items" in page && page.items[0]);
+	const binding = await f.bind(page.items[0].target);
+	const instruction = "Prefer a short introduction.";
+	const direction = { kind: "context", text: instruction };
+	assert.deepEqual(
+		(await f.act(binding, instruction, direction)).action,
+		direction,
+	);
+	const deferQuestion = "Hold this introduction until next Tuesday.";
+	const returnsAt = "2026-12-22T16:00:00.000Z";
+	assert.equal(
+		(await f.act(binding, deferQuestion, { kind: "defer", until: returnsAt }))
+			.returns_at,
+		returnsAt,
+	);
+
+	for (const [question, action] of [
+		[
+			instruction,
+			{ kind: "context", text: "Prefer an informal introduction." },
+		],
+		[instruction, { kind: "step", what: instruction }],
+		[instruction, { kind: "reframe", what: instruction }],
+		[instruction, { kind: "dismiss" }],
+		[instruction, { kind: "watch", detail: instruction, due: until }],
+		[instruction, { kind: "pause" }],
+		[instruction, { kind: "note", text: instruction }],
+		[deferQuestion, { kind: "defer", until: now }],
+		[deferQuestion, { kind: "defer", until: "2026-12-22T16:00:00" }],
+		...[
+			"Send an email introducing them.",
+			"Approve the draft.",
+			"Mark it Not a fit.",
+			"Permanently hide this pair.",
+			"Dismiss this introduction.",
+		].map((text) => [text, { kind: "context", text }] as const),
+	] as const) {
+		await assert.rejects(
+			f.act(binding, question, action),
+			(error: unknown) =>
+				error instanceof SaveRefusal &&
+				error.refusal.error === "invalid_field_value",
+			JSON.stringify({ question, action }),
+		);
+	}
+	assert.deepEqual(await f.bind(binding.target), binding);
+
+	await f.write(
+		`update party_role set relationship_level=3 where party_id='${f.vendor}' and role='vendor'`,
+	);
+	const conflict = (error: unknown) =>
+		error instanceof SaveRefusal && error.refusal.error === "version_conflict";
+	await assert.rejects(f.act(binding, instruction, direction), conflict);
+
+	const revised = await read();
+	assert("items" in revised && revised.items[0]);
+	const current = await f.bind(revised.items[0].target);
+	await f.write(
+		`insert into do_not_contact(party_id,reason) values ('${f.vendor}','Example hold')`,
+	);
+	await assert.rejects(f.act(current, instruction, direction), conflict);
 });
 
 test("quiet vendor and date defer privately, update snoozes, vendor step changes only its due date", async (t) => {

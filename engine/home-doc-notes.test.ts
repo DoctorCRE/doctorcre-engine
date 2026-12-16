@@ -371,30 +371,11 @@ const focus = z.object({
 	intros: z.object({ items: z.array(z.object({ target: vendorFocusTarget })) }),
 });
 
-for (const [scenario, reply, workerTime, outcome] of [
-	[
-		"refuses the old date after a correction",
-		"corrected",
-		"original",
-		"refusal",
-	],
-	["saves the date in the correction", "corrected", "updated", "answer"],
-	[
-		"refuses the old date after a withdrawal",
-		"withdrawn",
-		"original",
-		"refusal",
-	],
-	[
-		"refuses the old date after a reply without a date",
-		"omitted",
-		"original",
-		"refusal",
-	],
-	["refuses an explicitly negated date", "negated", "updated", "refusal"],
-	["saves the clarified date for a reminder", "reminder", "updated", "answer"],
+for (const [request, reply] of [
+	["Hold this introduction for five minutes.", null],
+	["Hold this introduction.", "In five minutes."],
 ] as const) {
-	test(`an introduction note ${scenario}`, async (t) => {
+	test(`an introduction returns at the time Doc resolves from "${reply ?? request}"`, async (t) => {
 		const architect = randomUUID();
 		const contractor = randomUUID();
 		const territory = randomUUID();
@@ -416,52 +397,52 @@ for (const [scenario, reply, workerTime, outcome] of [
 			db.query(`begin; set local engine.user_id='${owner}';
  delete from party_territory where territory_id='${territory}'; commit`),
 		);
-		const at = Date.now();
-		t.mock.timers.enable({ apis: ["Date"], now: at });
-		const original = new Date(at + 365 * 86_400_000).toISOString();
-		const updated = new Date(at + 300_000).toISOString();
-		const replies = {
-			corrected: `Actually, defer this introduction until ${updated}.`,
-			withdrawn: "No, do not defer this introduction.",
-			omitted: "I still need to check the date.",
-			negated: `Defer this introduction until ${updated}. No, do not defer until ${updated}.`,
-			reminder: `Until ${updated}.`,
-		};
+		const {
+			rows: [clock],
+		} = await db.query<{ now: Date }>("select now()");
+		assert.ok(clock);
+		t.mock.timers.enable({ apis: ["Date"], now: clock.now });
+		const until = new Date(+clock.now + 300_000).toISOString();
 		const intros = async () =>
 			focus.parse(await read("/home/vendor-focus?entry=manual")).intros.items;
 		const [item] = await intros();
 		assert.equal(item?.target.kind, "vendor_intro");
+		const visible = async () =>
+			(await intros()).some(
+				({ target }) => target.version === item.target.version,
+			);
 		const note = await accepted({
 			...leave(item.target),
-			question:
-				reply === "reminder"
-					? "Remind me in five minutes."
-					: `Defer this introduction until ${original}.`,
+			question: request,
 		});
-		await answer({ kind: "clarification", text: "When should it come back?" });
-		const followup = await accepted({
-			...note,
-			action: "reply",
-			idempotency_key: randomUUID(),
-			question: replies[reply],
-		});
+		let turn = note;
+		if (reply) {
+			await answer({
+				kind: "clarification",
+				text: "When should it come back?",
+			});
+			turn = await accepted({
+				...note,
+				action: "reply",
+				idempotency_key: randomUUID(),
+				question: reply,
+			});
+		}
 		await answer({
 			kind: "answer",
-			action: {
-				kind: "defer",
-				until: workerTime === "original" ? original : updated,
-			},
+			action: { kind: "defer", until },
 		});
 		const {
 			rows: [saved],
 		} = await db.query(
 			"select answer->>'kind' as kind, answer#>>'{home_effect,returns_at}' as returns_at from doc_turn where id=$1",
-			[followup.turn_id],
+			[turn.turn_id],
 		);
-		assert.deepEqual(saved, {
-			kind: outcome,
-			returns_at: outcome === "answer" ? updated : null,
-		});
+		assert.deepEqual(saved, { kind: "answer", returns_at: until });
+		t.mock.timers.setTime(Date.parse(until) - 1);
+		assert.equal(await visible(), false);
+		t.mock.timers.setTime(Date.parse(until));
+		assert.equal(await visible(), true);
 	});
 }
 

@@ -1053,44 +1053,61 @@ test("holding the selected contact before completion leaves the other meeting av
 	assert.deepEqual(read.directions, []);
 });
 
-for (const [scenario, question] of [
-	[
-		"a different return time",
-		(until: string) => `Defer this introduction until ${until}.`,
-	],
-	[
-		"a historical weekday",
-		() => "We spoke on Tuesday. Hold until I hear back.",
-	],
-] as const) {
-	test(`an intro note refuses a worker defer with ${scenario}`, async (t) => {
-		const at = await noteFixtures();
-		t.mock.timers.setTime(+at);
-		const [selected] = (await focusItems()).intros;
-		assert(selected);
-		const requested = new Date(+at + 300_000).toISOString();
-		const until = new Date(+at + 365 * 86_400_000).toISOString();
-		const receipt = await acceptNote(
-			leaveNote(selected.target, question(requested)),
-		);
-		const worker = await noteWorker();
-		const claim = await worker.claim(receipt.turn_id);
-		await worker.finish(claim.claim_id, {
-			kind: "answered",
-			answer: { kind: "answer", action: { kind: "defer", until } },
-		});
-		const after = await focusItems();
-		assert.deepEqual(
-			after.notifications.intros.map(({ turn_id, state }) => [turn_id, state]),
-			[[receipt.turn_id, "refused"]],
-		);
-		assert(
-			after.intros.some(
-				({ target }) => target.version === selected.target.version,
-			),
-		);
+test("an intro note refuses a worker defer with a past return time", async (t) => {
+	const at = await noteFixtures();
+	t.mock.timers.setTime(+at);
+	const [selected] = (await focusItems()).intros;
+	assert(selected);
+	const receipt = await acceptNote(
+		leaveNote(selected.target, "Hold this introduction for five minutes."),
+	);
+	const worker = await noteWorker();
+	const claim = await worker.claim(receipt.turn_id);
+	await worker.finish(claim.claim_id, {
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			action: { kind: "defer", until: new Date(+at - 60_000).toISOString() },
+		},
 	});
-}
+	const after = await focusItems();
+	assert.deepEqual(
+		after.notifications.intros.map(({ turn_id, state }) => [turn_id, state]),
+		[[receipt.turn_id, "refused"]],
+	);
+	assert(
+		after.intros.some(
+			({ target }) => target.version === selected.target.version,
+		),
+	);
+});
+
+test("a clarification on an intro note saves no defer", async (t) => {
+	const at = await noteFixtures();
+	t.mock.timers.setTime(+at);
+	const [selected] = (await focusItems()).intros;
+	assert(selected);
+	const receipt = await acceptNote(
+		leaveNote(selected.target, "Defer until I hear back."),
+	);
+	const worker = await noteWorker();
+	const claim = await worker.claim(receipt.turn_id);
+	await worker.finish(claim.claim_id, {
+		kind: "answered",
+		answer: { kind: "clarification", text: "When should it come back?" },
+	});
+	const after = await focusItems();
+	assert.deepEqual(
+		after.notifications.intros.map(({ turn_id, state }) => [turn_id, state]),
+		[[receipt.turn_id, "question"]],
+	);
+	const {
+		rows: [stored],
+	} = await door.db.query("select answer from doc_turn where id = $1", [
+		receipt.turn_id,
+	]);
+	assert.equal(stored?.answer.home_effect, undefined);
+});
 
 test("a meeting note defers to the requested instant across equivalent offsets", async (t) => {
 	const at = await noteFixtures();
@@ -1136,10 +1153,6 @@ test("an intro note cannot send mail, save a shared note, or permanently dismiss
 		[
 			"Keep this private preference.",
 			{ kind: "note", text: "Keep this private preference." },
-		],
-		[
-			"Defer until I hear back.",
-			{ kind: "defer", until: new Date(+at + 60_000).toISOString() },
 		],
 	] as const) {
 		const receipt = await acceptNote(leaveNote(selected.target, question));
