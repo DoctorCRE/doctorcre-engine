@@ -27,6 +27,7 @@ export type RadarSignal = {
 	city?: string;
 	county?: string;
 	zip?: string;
+	parcel_id?: string;
 	category?: RadarCategory;
 	stage?: RadarStage;
 	pdf?: true;

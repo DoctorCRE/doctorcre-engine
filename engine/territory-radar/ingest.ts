@@ -235,6 +235,9 @@ async function saveItems(
 					source_id,
 					external_id,
 					...signal,
+					county_fips: signal.county_fips ?? null,
+					zip: signal.zip ?? null,
+					parcel_id: signal.parcel_id ?? null,
 					first_run_id: runId,
 					last_run_id: runId,
 					updated_at: finishedAt,
@@ -247,34 +250,50 @@ async function saveItems(
 			}),
 		)
 		.onConflict((key) =>
-			key.column("fingerprint").doUpdateSet(({ ref }) => ({
-				story_key: ref("excluded.story_key"),
-				last_run_id: ref("excluded.last_run_id"),
-				corridor: ref("excluded.corridor"),
-				market_id: ref("excluded.market_id"),
-				jurisdiction: ref("excluded.jurisdiction"),
-				category: ref("excluded.category"),
-				stage: ref("excluded.stage"),
-				previous_stage: ref("excluded.previous_stage"),
-				stage_changed_at: ref("excluded.stage_changed_at"),
-				signal_tier: ref("excluded.signal_tier"),
-				confidence: ref("excluded.confidence"),
-				relevance: ref("excluded.relevance"),
-				title: ref("excluded.title"),
-				summary: ref("excluded.summary"),
-				location_text: ref("excluded.location_text"),
-				source_url: ref("excluded.source_url"),
-				source_name: ref("excluded.source_name"),
-				published_at: ref("excluded.published_at"),
-				updated_at: sql<string>`case when (
+			key.column("fingerprint").doUpdateSet(({ ref, fn }) => {
+				const county_fips = fn.coalesce(
+					"excluded.county_fips",
+					"territory_radar_item.county_fips",
+				);
+				const zip = fn.coalesce("excluded.zip", "territory_radar_item.zip");
+				const parcel_id = fn.coalesce(
+					"excluded.parcel_id",
+					"territory_radar_item.parcel_id",
+				);
+				return {
+					story_key: ref("excluded.story_key"),
+					last_run_id: ref("excluded.last_run_id"),
+					corridor: ref("excluded.corridor"),
+					market_id: ref("excluded.market_id"),
+					jurisdiction: ref("excluded.jurisdiction"),
+					category: ref("excluded.category"),
+					stage: ref("excluded.stage"),
+					previous_stage: ref("excluded.previous_stage"),
+					stage_changed_at: ref("excluded.stage_changed_at"),
+					signal_tier: ref("excluded.signal_tier"),
+					confidence: ref("excluded.confidence"),
+					relevance: ref("excluded.relevance"),
+					title: ref("excluded.title"),
+					summary: ref("excluded.summary"),
+					location_text: ref("excluded.location_text"),
+					county_fips,
+					zip,
+					parcel_id,
+					source_url: ref("excluded.source_url"),
+					source_name: ref("excluded.source_name"),
+					published_at: ref("excluded.published_at"),
+					updated_at: sql<string>`case when (
 					territory_radar_item.title, territory_radar_item.summary, territory_radar_item.location_text,
 					territory_radar_item.stage, territory_radar_item.confidence, territory_radar_item.source_url,
-					territory_radar_item.source_name, territory_radar_item.published_at
+					territory_radar_item.source_name, territory_radar_item.published_at,
+					territory_radar_item.county_fips, territory_radar_item.zip, territory_radar_item.parcel_id
 				) is distinct from (
 					excluded.title, excluded.summary, excluded.location_text, excluded.stage, excluded.confidence,
-					excluded.source_url, excluded.source_name, excluded.published_at
+					excluded.source_url, excluded.source_name, excluded.published_at,
+					${county_fips}, ${zip}, ${parcel_id}
 				) then excluded.updated_at else territory_radar_item.updated_at end`,
-			})),
+				};
+			}),
 		)
 		.execute();
 	await linkPracticeRadarSignals(tx, known);

@@ -280,7 +280,7 @@ test("RSS normalizes offset dates to UTC seconds", () => {
 	);
 });
 
-test("ArcGIS cadastral sales use the source county and omit owner data", async () => {
+test("ArcGIS cadastral sales keep the source county and parcel and omit owner data", async () => {
 	const source = {
 		...sourceDefaults,
 		id: "floridagio-cadastral",
@@ -315,7 +315,7 @@ test("ArcGIS cadastral sales use the source county and omit owner data", async (
 						OBJECTID: 1001,
 						DOR_UC: "010",
 						CO_NO: 13,
-						PARCEL_ID: "1234-5678",
+						PARCEL_ID: " EXAMPLE-PARCEL-A ",
 						OWNER_NAME: "Example Owner",
 					},
 				},
@@ -327,12 +327,13 @@ test("ArcGIS cadastral sales use the source county and omit owner data", async (
 	assert.deepEqual(outcome.signals, [
 		{
 			external_id: "1001",
-			title: "Land sale, parcel 1234-5678",
+			title: "Land sale, parcel EXAMPLE-PARCEL-A",
 			source_url:
 				"https://gis.example.test/0/query?f=pjson&objectIds=1001&outFields=OBJECTID%2CCO_NO%2CPARCEL_ID&returnGeometry=false",
 			category: "land_sale",
 			stage: "land_sold",
 			county: "12005",
+			parcel_id: "EXAMPLE-PARCEL-A",
 		},
 	]);
 });

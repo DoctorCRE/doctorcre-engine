@@ -408,6 +408,7 @@ Search opens the exact authorized identity. Display names are discovery aids and
 Use the public source registry to trace a development back to its source. The Monday snapshot is shared. Each partner's watch state applies when the Engine reads that snapshot for them.
 
 [Territory Radar database drawing](database/tables/viewpoint-territory-radar.md)
+and [item location migration](../schema/add-territory-radar-location.sql).
 
 ## Change history
 

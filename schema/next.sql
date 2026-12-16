@@ -13782,6 +13782,9 @@ create table territory_radar_item (
 	published_at timestamptz,
 	detected_at timestamptz not null,
 	updated_at timestamptz not null,
+	county_fips text constraint territory_radar_item_county_fips check (county_fips ~ '^[0-9]{5}$'),
+	zip text constraint territory_radar_item_zip check (zip ~ '^[0-9]{5}$'),
+	parcel_id text constraint territory_radar_item_parcel_id check (char_length(parcel_id) between 1 and 80 and parcel_id = btrim(parcel_id)),
 	constraint territory_radar_item_stage_change_whole check ((previous_stage is null) = (stage_changed_at is null))
 );
 
@@ -13838,7 +13841,8 @@ grant update (last_run_id, last_status, last_ok_at, last_error_kind, items_last_
 	on territory_radar_source to engine;
 grant update (story_key, last_run_id, corridor, market_id, jurisdiction, category, stage,
 	previous_stage, stage_changed_at, signal_tier, confidence, relevance, title, summary,
-	location_text, source_url, source_name, published_at, updated_at) on territory_radar_item to engine;
+	location_text, source_url, source_name, published_at, updated_at, county_fips, zip, parcel_id)
+on territory_radar_item to engine;
 grant update (status, attempts, claimed_at, sent_at, failure_kind) on territory_radar_delivery to engine;
 grant update (payload) on territory_radar_snapshot to engine;
 grant update (state, updated_at) on territory_radar_partner_state to engine;

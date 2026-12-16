@@ -162,7 +162,7 @@ test("validates the replay ingest batch, size boundary and required item formats
 		published_at: "2027-01-03T19:00:00Z",
 		detected_at: "2027-01-04T02:10:00Z",
 	};
-	const batchWith = (items: (typeof item)[]) => ({
+	const batchWith = <Item extends typeof item>(items: Item[]) => ({
 		...validBatch,
 		sources: [
 			{
@@ -200,7 +200,21 @@ test("validates the replay ingest batch, size boundary and required item formats
 		},
 	]);
 	assert.deepEqual(radarIngestBatchSchema.parse(validBoundary), validBoundary);
+	for (const location of [
+		{ county_fips: "01003", zip: "01234", parcel_id: "EXAMPLE-PARCEL-A" },
+		{ county_fips: null, zip: null, parcel_id: null },
+	]) {
+		const withLocation = batchWith([{ ...item, ...location }]);
+		assert.deepEqual(radarIngestBatchSchema.parse(withLocation), withLocation);
+	}
 	for (const [label, patch] of Object.entries({
+		"short county FIPS": { county_fips: "1003" },
+		"non-numeric county FIPS": { county_fips: "01X03" },
+		"short ZIP": { zip: "1234" },
+		"ZIP+4": { zip: "01234-5678" },
+		"untrimmed parcel": { parcel_id: " EXAMPLE-PARCEL-A " },
+		"empty parcel": { parcel_id: "" },
+		"81-character parcel": { parcel_id: "P".repeat(81) },
 		"unknown corridor": { corridor: "example-corridor" },
 		"uppercase fingerprint": { fingerprint: "AB".repeat(32) },
 		"short fingerprint": { fingerprint: "a".repeat(63) },

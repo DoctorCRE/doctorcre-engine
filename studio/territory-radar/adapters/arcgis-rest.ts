@@ -126,6 +126,7 @@ function signalFor(feature: Feature, source: ArcgisSource): RadarSignal {
 			category: "land_sale",
 			stage: "land_sold",
 			...(county ? { county } : {}),
+			...(parcel ? { parcel_id: parcel } : {}),
 			...(address ? { location_text: address } : {}),
 			...(feature.PHY_CITY ? { city: feature.PHY_CITY } : {}),
 			...(feature.PHY_ZIPCD != null ? { zip: String(feature.PHY_ZIPCD) } : {}),

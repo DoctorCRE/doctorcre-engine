@@ -88,6 +88,8 @@ test("places signals by source, registry city, or registry county", async () => 
 		{
 			corridor: "bay",
 			market_id: null,
+			county_fips: "12005",
+			zip: null,
 		},
 	);
 	assert.deepEqual(
@@ -95,6 +97,8 @@ test("places signals by source, registry city, or registry county", async () => 
 		{
 			corridor: "eastern-shore",
 			market_id: market.id,
+			county_fips: "01003",
+			zip: null,
 		},
 	);
 	assert.deepEqual(
@@ -103,7 +107,12 @@ test("places signals by source, registry city, or registry county", async () => 
 			signal: { county: "01003" },
 			markets,
 		}),
-		{ corridor: "eastern-shore", market_id: market.id },
+		{
+			corridor: "eastern-shore",
+			market_id: market.id,
+			county_fips: "01003",
+			zip: null,
+		},
 	);
 	assert.deepEqual(
 		placeSignal({
@@ -114,6 +123,8 @@ test("places signals by source, registry city, or registry county", async () => 
 		{
 			corridor: "south-baldwin",
 			market_id: market.id,
+			county_fips: "01003",
+			zip: null,
 		},
 	);
 	assert.equal(
@@ -138,13 +149,32 @@ test("uses ArcGIS ZIP5 for county placement when a city is unavailable", async (
 		RadarSource,
 		"corridors"
 	>;
-	assert.deepEqual(
-		placeSignal({ source, signal: { zip: "32401" }, markets: [bayMarket] }),
-		{ corridor: "bay", market_id: bayMarket.id },
-	);
+	for (const zip of ["32401", " 32401-4321 "]) {
+		assert.deepEqual(
+			placeSignal({ source, signal: { zip }, markets: [bayMarket] }),
+			{
+				corridor: "bay",
+				market_id: bayMarket.id,
+				county_fips: "12005",
+				zip: "32401",
+			},
+		);
+	}
 	assert.equal(
 		placeSignal({ source, signal: { zip: "12345" }, markets: [bayMarket] }),
 		null,
+	);
+	assert.deepEqual(
+		placeSignal({
+			source: { corridors: ["bay"] },
+			signal: {
+				jurisdiction: "Example Region",
+				zip: "32401-432",
+				title: "Example lot 32401",
+			},
+			markets: [bayMarket],
+		}),
+		{ corridor: "bay", market_id: null, county_fips: "12005", zip: null },
 	);
 });
 
@@ -164,6 +194,81 @@ const emptyReceipt = {
 	stage_changes: 0,
 	replayed: false,
 };
+
+test("the weekly collector posts a cadastral sale with county FIPS, ZIP and parcel", async () => {
+	const { runWeekly } = await import("./runtime.ts");
+	const url = "https://gis.example.test/0";
+	const parcels = [" EXAMPLE-PARCEL-A ", "P".repeat(81), "   "];
+	const registry = {
+		schema_version: "territory-radar-sources.v1",
+		sources: [
+			{
+				...source,
+				id: "floridagio-cadastral",
+				adapter: "arcgis-rest",
+				corridors: ["bay", "okaloosa"],
+				url,
+				params: {
+					layer_url: url,
+					where: "CO_NO = 13 AND DOR_UC = 10",
+					out_fields: ["OBJECTID", "CO_NO", "DOR_UC", "PHY_ZIPCD", "PARCEL_ID"],
+					page_size: 100,
+					cap_records: 100,
+				},
+			},
+		],
+		markets: [],
+	} satisfies RadarSources;
+	const bodies: string[] = [];
+	const fetcher: typeof fetch = async (input, init) => {
+		const request = new Request(input, init);
+		switch (new URL(request.url).pathname) {
+			case "/0":
+				return Response.json({ maxRecordCount: 100 });
+			case "/0/query":
+				return Response.json({
+					features: parcels.map((PARCEL_ID, index) => ({
+						attributes: {
+							OBJECTID: index + 1,
+							CO_NO: 13,
+							DOR_UC: 10,
+							PHY_ZIPCD: "32401-4321",
+							PARCEL_ID,
+						},
+					})),
+				});
+			case "/jobs/territory-radar/sources":
+				return Response.json(registry);
+			case "/jobs/territory-radar/recent":
+				return Response.json({
+					schema_version: "territory-radar-recent.v1",
+					items: [],
+				});
+			case "/jobs/territory-radar/ingest":
+				bodies.push(await request.text());
+				return Response.json(emptyReceipt);
+			default:
+				assert.fail(request.url);
+		}
+	};
+	await runWeekly({
+		env: config,
+		fetcher,
+		lookup: publicLookup,
+		now: () => instant,
+	});
+	assert.equal(bodies.length, 1);
+	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+	assert.partialDeepStrictEqual(
+		batch.items,
+		["EXAMPLE-PARCEL-A", "P".repeat(80), null].map((parcel_id, index) => ({
+			external_id: String(index + 1),
+			county_fips: "12005",
+			zip: "32401",
+			parcel_id,
+		})),
+	);
+});
 
 test("runs the weekly collector and groups a moved item with two other signals", async () => {
 	const { runWeekly } = await import("./runtime.ts");
