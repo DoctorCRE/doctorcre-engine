@@ -11,10 +11,10 @@ const snapshot = await proofAssetSnapshot();
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
-import { options } from "../scripts/prove-home-next-step-touch-date-integrity.mjs";
+import { options } from "../scripts/prove-home-next-step-touch-date-integrity.ts";
 import worker from "../src/worker.js";
 
-const runner = "scripts/prove-home-next-step-touch-date-integrity.mjs";
+const runner = "scripts/prove-home-next-step-touch-date-integrity.ts";
 const cli = (args: string[]) =>
   new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [runner, ...args]);

@@ -16,7 +16,7 @@ const receiptSchema = z.object({
   module_urls: z.array(z.string()),
   requests: z.number(),
 });
-const runner = "scripts/prove-quick-switcher-partial-read.mjs";
+const runner = "scripts/prove-quick-switcher-partial-read.ts";
 function cli(args: string[]) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [runner, ...args]);

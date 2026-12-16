@@ -11,7 +11,7 @@ import { launchProofBrowser, readAppRelease, proofFetch } from '../scripts/app-r
 import { guardProofReads } from '../scripts/proof-read-guard.ts';
 
 const exec = promisify(execFile);
-const runners = (await proofRunners()).filter(name => name !== 'prove-loop-lint-coverage.mjs');
+const runners = (await proofRunners()).filter(name => name !== 'prove-loop-lint-coverage.ts');
 
 test('every production proof obeys the transport allowlist', async () => {
   assert.deepEqual(await checkProofTransports(), []);
@@ -168,7 +168,8 @@ test('pure modules and ordinary globals are outside transport enforcement', () =
 for (const indirect of [false, true]) test(`local helper transport is refused, transitive=${indirect}`, async t => {
   const root = temporaryDirectory('proof-import-', t);
   await mkdir(root + '/scripts');
-  await writeFile(root + '/scripts/prove-regression.mjs', "import {read} from './helper.mjs'; await read('http://example.com/app-release');");
+  await writeFile(root + '/scripts/prove-regression.ts',
+    "import {read} from './helper.mjs'; await read('http://example.com/app-release');");
   await writeFile(root + '/scripts/helper.mjs', indirect ? "export { read } from './network-helper.mjs';" : "export async function read(url) { return (await fetch(url)).json(); }");
   if (indirect) await writeFile(root + '/scripts/network-helper.mjs', "export async function read(url) { return (await fetch(url)).json(); }");
   const errors = await checkProofTransports(pathToFileURL(root + '/'));
@@ -180,7 +181,7 @@ for (const indirect of [false, true]) test(`local helper transport is refused, t
 test('proof graph accepts JSON data and refuses malformed JSON', async t => {
   const root = temporaryDirectory('proof-json-', t);
   await mkdir(root + '/scripts');
-  await writeFile(root + '/scripts/prove-json.mjs', "import schema from './schema.json' with { type: 'json' }; export default schema;");
+  await writeFile(root + '/scripts/prove-json.ts', "import schema from './schema.json' with { type: 'json' }; export default schema;");
   await writeFile(root + '/scripts/schema.json', '{"type":"object"}');
   assert.deepEqual(await checkProofTransports(pathToFileURL(root + '/')), []);
   await writeFile(root + '/scripts/schema.json', 'fetch("https://example.invalid")');
@@ -227,7 +228,8 @@ test('reader marks requests and preserves caller User-Agent and headers', async 
 test('a local helper named proof-browser cannot bypass transport policy', async t => {
   const root = temporaryDirectory('proof-fake-browser-', t);
   await mkdir(root + '/scripts');
-  await writeFile(root + '/scripts/prove-fake.mjs', "import { read } from './proof-browser.mjs'; await read();");
+  await writeFile(root + '/scripts/prove-fake.ts',
+    "import { read } from './proof-browser.mjs'; await read();");
   await writeFile(root + '/scripts/proof-browser.mjs', "export const read = () => fetch('https://example.com');");
   const errors = await checkProofTransports(pathToFileURL(root + '/'));
   assert.ok(errors.some(error => error.includes('fetch')), errors.join('\n'));

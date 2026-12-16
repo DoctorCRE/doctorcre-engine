@@ -11,7 +11,7 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { prove } from "../scripts/prove-inbox-snooze-exact-preview.mjs";
+import { prove } from "../scripts/prove-inbox-snooze-exact-preview.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { required } from "./test-values.ts";
 
@@ -59,7 +59,7 @@ function cli(origin: string, timeout = 15000) {
     (resolve, reject) => {
       const child = spawn(
         process.execPath,
-        ["scripts/prove-inbox-snooze-exact-preview.mjs", "--origin", origin, "--timeout-ms", String(timeout)],
+        ["scripts/prove-inbox-snooze-exact-preview.ts", "--origin", origin, "--timeout-ms", String(timeout)],
         { stdio: ["ignore", "pipe", "pipe"] },
       );
       let stdout = "",

@@ -7,7 +7,7 @@ import { moduleExports, required } from "./home-check-support.ts";
 type HomeModule = Pick<typeof import("../src/ui/home/missing-next-step.tsx"), "mountMissingNextStep">;
 type Board = Parameters<ReturnType<HomeModule["mountMissingNextStep"]>["update"]>[0];
 const { syntheticBoard } = moduleExports<{ syntheticBoard(overrides: { last_touch: unknown }): Promise<Board> }>(
-  await import(import.meta.resolve("../scripts/prove-home-next-step-touch-date-integrity.mjs")),
+  await import(import.meta.resolve("../scripts/prove-home-next-step-touch-date-integrity.ts")),
   { syntheticBoard: "function" },
 );
 const { outputFiles } = await build({

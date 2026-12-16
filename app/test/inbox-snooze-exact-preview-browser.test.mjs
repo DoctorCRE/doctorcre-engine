@@ -6,7 +6,7 @@ import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { chromium } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { installFixture, observe, opening } from '../scripts/prove-inbox-snooze-exact-preview.mjs';
+import { installFixture, observe, opening } from '../scripts/prove-inbox-snooze-exact-preview.ts';
 let out;
 before(async () => { out = await temporaryDirectory('snooze-preview-'); await buildArtifact({ root: process.cwd(), outDir: out }); });
 after(async () => { if (out) await rm(out, { recursive: true, force: true }); });

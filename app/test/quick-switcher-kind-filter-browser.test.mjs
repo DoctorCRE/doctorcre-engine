@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from './browser-harness.mjs';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { contractFixture, observeKindFilter } from '../scripts/prove-quick-switcher-kind-filter.mjs';
+import { contractFixture, observeKindFilter } from '../scripts/prove-quick-switcher-kind-filter.ts';
 const server = await startFixtureServer();
 test.after(server.stop);
 for (const theme of ['light', 'dark']) for (const width of [390, 1440]) test(`kind filtering, query and keyboard at ${width} ${theme}`, async () => {

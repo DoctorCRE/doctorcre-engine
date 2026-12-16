@@ -7,12 +7,12 @@ import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
 
 const snapshot = await proofAssetSnapshot();
 
-import { prove } from "../scripts/prove-quick-switcher-kind-filter.mjs";
+import { prove } from "../scripts/prove-quick-switcher-kind-filter.ts";
 
 function cli(origin: string) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [
-      "scripts/prove-quick-switcher-kind-filter.mjs",
+      "scripts/prove-quick-switcher-kind-filter.ts",
       "--origin",
       origin,
       "--timeout-ms",

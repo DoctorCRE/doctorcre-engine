@@ -68,7 +68,7 @@ async function fixture(t: TestContext, mode?: string) {
 async function cli(origin: string, timeout = "30000") {
   const child = spawn(
     process.execPath,
-    ["scripts/prove-task-completion-event-required.mjs", "--origin", origin, "--timeout-ms", timeout],
+    ["scripts/prove-task-completion-event-required.ts", "--origin", origin, "--timeout-ms", timeout],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   let stdout = "",

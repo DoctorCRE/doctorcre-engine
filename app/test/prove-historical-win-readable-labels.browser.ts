@@ -9,7 +9,7 @@ import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 
-const runner = "scripts/prove-historical-win-readable-labels.mjs";
+const runner = "scripts/prove-historical-win-readable-labels.ts";
 function cli(args: string[], imports: string[] = []) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [...imports, runner, ...args], { stdio: ["ignore", "pipe", "pipe"] });

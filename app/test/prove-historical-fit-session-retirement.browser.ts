@@ -23,7 +23,7 @@ function isHistoricalFitProof(value: unknown): value is HistoricalFitProof {
   );
 }
 const proof: unknown = await import(
-  new URL("../scripts/prove-historical-fit-session-retirement.mjs", import.meta.url).href
+  new URL("../scripts/prove-historical-fit-session-retirement.ts", import.meta.url).href
 );
 if (!isHistoricalFitProof(proof)) throw new Error("Missing historical fit proof exports");
 const { options, responseFixture } = proof;
@@ -37,7 +37,7 @@ const receiptSchema = z.object({
   assets: z.array(z.object({ path: z.string(), sha256: z.string() })),
   bytes: z.number(),
 });
-const runner = "scripts/prove-historical-fit-session-retirement.mjs";
+const runner = "scripts/prove-historical-fit-session-retirement.ts";
 const declaration = declarationSchema.parse(
   JSON.parse(await readFile("proofs/requirements/historical-fit-session-retirement.json", "utf8")),
 );
