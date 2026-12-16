@@ -738,11 +738,13 @@ function WarmReplyFocus({
   actor,
   phone,
   close,
+  notice,
 }: {
   move: WarmReplyMove;
   actor: InboxProps["actor"];
   phone: boolean;
   close: () => void;
+  notice: ReactNode;
 }) {
   return (
     <ReviewMovePane
@@ -753,6 +755,7 @@ function WarmReplyFocus({
       openHref={move.openHref}
       openLabel="Open"
     >
+      {notice}
       <dl className="v2-pane-facts">
         {move.facts.map(({ label, value }) => (
           <div className="home-warm-reply-fact" key={label}>
@@ -3293,7 +3296,16 @@ function Inbox({
 
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
-      return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
+      return (
+        <WarmReplyFocus
+          key={move.id}
+          actor={actor}
+          move={move}
+          phone={phone}
+          close={closeSheet}
+          notice={phone ? noticeBanner : null}
+        />
+      );
     if (move.kind === "decision") return renderDecisionFocus(move);
     if (move.kind === "item" && move.item.doc_note) {
       const notice = move.item.doc_note;
