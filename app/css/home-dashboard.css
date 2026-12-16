@@ -1041,7 +1041,12 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .vendor-score, .vendor-mail { gap: var(--space-1); }
 .vendor-clock { margin-inline-start: auto; }
 .vendor-error { padding-inline: var(--space-3); }
-.home-docs-read .vendor-error { flex-wrap: nowrap; padding: 0; font-size: var(--font-size-small); }
+.home-docs-read .vendor-error {
+  flex-wrap: nowrap;
+  padding: 0;
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
 .vendor-list .vendor-row, .vendor-link {
   display: flex;
   align-items: center;
