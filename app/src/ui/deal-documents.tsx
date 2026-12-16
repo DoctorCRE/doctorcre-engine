@@ -1,4 +1,4 @@
-import { createRef, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { ModeledTerms } from "../../../shared/negotiation.ts";
@@ -14,8 +14,14 @@ import {
   parseEngineDocumentExtraction,
 } from "./deal-document-text";
 import { DocumentTextViewer } from "./deal-document-text-viewer";
-import { DealDocumentUpload, type DealDocumentUploadProps } from "./deal-document-upload";
+import {
+  DealDocumentUpload,
+  type DealDocumentUploadProps,
+  fileDealDocument,
+  fileRefusal,
+} from "./deal-document-upload";
 import { DealLeaseReview } from "./deal-lease-review";
+import { createUploadQueue } from "./deal-upload-queue.ts";
 import {
   buildCounterofferEmail,
   buildCounterofferNote,
@@ -41,26 +47,33 @@ export { mountDealRfpLoi } from "./deal-rfp-loi";
 export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumentUploadProps) {
   const root = createRoot(element);
   const controller = new AbortController();
-  const fileInput = createRef<HTMLInputElement>();
-  const hasUnsavedChanges = () => Boolean(fileInput.current?.files?.length);
+  const queue = createUploadQueue({
+    documents: props.documents,
+    signal: controller.signal,
+    refusal: fileRefusal,
+    send: (item, signal, onStep) => fileDealDocument(props, item, signal, onStep),
+    refreshDocuments: props.refreshDocuments,
+  });
+  // Files dropped anywhere on the Documents pane land in the queue, not only on the slim drop zone.
+  const dropTarget = element.closest<HTMLElement>('[role="tabpanel"]') ?? element.parentElement ?? element;
   function update(documents: DealDocumentUploadProps["documents"]) {
+    queue.setDocuments(documents);
     root.render(
       <>
         <DealLeaseReview {...props} documents={documents} />
-        <DealDocumentUpload {...props} documents={documents} signal={controller.signal} fileInput={fileInput} />
+        <DealDocumentUpload queue={queue} dropTarget={dropTarget} />
       </>,
     );
   }
   update(props.documents);
   return {
     update,
-    hasUnsavedChanges,
+    hasUnsavedChanges: queue.pending,
     confirmLeave() {
-      const input = fileInput.current;
-      if (!input || !hasUnsavedChanges()) return true;
-      if (!element.ownerDocument.defaultView?.confirm("Leave this deal and discard the selected file?")) return false;
-      // Browser Back retries the navigation after the partner confirms.
-      input.value = "";
+      if (!queue.pending()) return true;
+      if (!element.ownerDocument.defaultView?.confirm("Leave this deal and cancel the uploads that have not finished?"))
+        return false;
+      queue.cancelAll();
       return true;
     },
     dispose() {

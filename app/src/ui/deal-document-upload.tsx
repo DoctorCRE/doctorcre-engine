@@ -1,24 +1,21 @@
-import { type FormEvent, type RefObject, useId, useRef, useState } from "react";
-import {
-  currentVersions,
-  type DocumentKind,
-  documentKindFromName,
-  documentKinds,
-  localFileBytes,
-  revisionCandidate,
-} from "../../../shared/document-intake.ts";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { type DocumentKind, documentKinds, localFileBytes } from "../../../shared/document-intake.ts";
 import type { FiledDocumentReceipt } from "../../../shared/documents.ts";
+import {
+  candidateFor,
+  type DealDocument,
+  isPending,
+  type SendOutcome,
+  type UploadItem,
+  type UploadQueue,
+  type UploadState,
+  type UploadStep,
+  unknownOutcome,
+} from "./deal-upload-queue.ts";
+import { droppedFiles, pickedFiles } from "./dropped-files.ts";
 
-type DealDocument = {
-  id: string;
-  name: string;
-  kind: string | null;
-  version: number;
-  supersedes_id?: string | null;
-  content_type?: string;
-};
-type Selection = { file: File; kind: DocumentKind; replaces: string };
-type Attempt = Selection & { key: string };
+type Attempt = Pick<UploadItem, "file" | "kind" | "replaces" | "key">;
 export type DealDocumentUploadProps = {
   dealId: string;
   documents: DealDocument[];
@@ -28,7 +25,6 @@ export type DealDocumentUploadProps = {
 
 const sizeLimit = 25 * 1024 * 1024;
 export const fileExtensions = [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"];
-const unknownOutcome = "Could not confirm the upload. Try again.";
 export const documentRefusalMessages = new Map([
   ["key_reuse", "The upload changed before it could be confirmed. Try again."],
   [
@@ -49,6 +45,18 @@ export const documentRefusalMessages = new Map([
     "This file is not on this computer yet. If it is in OneDrive or iCloud, open it once so it downloads, then choose it again.",
   ],
 ]);
+// Trying these again sends the same refusal back; the partner has to choose a different file or document.
+const finalRefusals = new Set([
+  "not_found",
+  "predecessor_not_found",
+  "predecessor_kind_differs",
+  "predecessor_replaced",
+  "invalid_field_value",
+  "unsupported_file",
+  "too_large",
+  "length_required",
+  "cloud_only",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object";
@@ -67,6 +75,7 @@ export async function sendDocument(
   request: DealDocumentUploadProps["request"],
   attempt: Attempt,
   signal: AbortSignal,
+  onStep?: (step: UploadStep) => void,
 ) {
   const { file, kind, replaces, key } = attempt;
   const bytes = await localFileBytes(file);
@@ -74,6 +83,7 @@ export async function sendDocument(
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const sha256 = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
   signal.throwIfAborted();
+  onStep?.("uploading");
   const upload = await request(`/api/engine/files/${sha256}${record.kind === "lead" ? "?record=lead" : ""}`, {
     method: "PUT",
     body: bytes,
@@ -82,6 +92,7 @@ export async function sendDocument(
   });
   if (!upload.ok) return { response: upload, filing: false };
   signal.throwIfAborted();
+  onStep?.("filing");
   const response = await request(`/api/engine/${record.kind}s/${encodeURIComponent(record.id)}/documents`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -98,6 +109,40 @@ export async function sendDocument(
   return { response, filing: true };
 }
 
+/** One file to this deal, read as the queue needs it: filed, already here, refused, or worth another try. */
+export async function fileDealDocument(
+  { dealId, request }: Pick<DealDocumentUploadProps, "dealId" | "request">,
+  attempt: Attempt,
+  signal: AbortSignal,
+  onStep: (step: UploadStep) => void,
+): Promise<SendOutcome> {
+  let sent: Awaited<ReturnType<typeof sendDocument>>;
+  try {
+    sent = await sendDocument({ kind: "deal", id: dealId }, request, attempt, signal, onStep);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { kind: "transient", message: unknownOutcome };
+  }
+  const { response, filing } = sent;
+  const body: unknown = await response.json().catch(() => null);
+  signal.throwIfAborted();
+  if (filing && response.ok && isFiledDocument(body, dealId)) return { kind: "added", documentId: body.document_id };
+  if (response.status >= 500) return { kind: "transient", message: unknownOutcome };
+  const error = isRecord(body) && typeof body.error === "string" ? body.error : "";
+  if (error === "already_filed")
+    return {
+      kind: "already",
+      documentId: isRecord(body) && typeof body.document_id === "string" ? body.document_id : undefined,
+    };
+  const known = filing || error !== "not_found";
+  return {
+    kind: "refused",
+    message: (known && documentRefusalMessages.get(error)) || unknownOutcome,
+    final: known && finalRefusals.has(error),
+    renewKey: error === "key_reuse",
+  };
+}
+
 export function fileRefusal(file: File) {
   if (!file.size) return documentRefusalMessages.get("length_required");
   if (file.size > sizeLimit) return documentRefusalMessages.get("too_large");
@@ -107,171 +152,309 @@ export function fileRefusal(file: File) {
     return documentRefusalMessages.get("unsupported_file");
 }
 
-export function DealDocumentUpload(
-  props: DealDocumentUploadProps & { signal: AbortSignal; fileInput: RefObject<HTMLInputElement | null> },
-) {
-  const [kind, setKind] = useState<DocumentKind | "">("");
-  const [replaces, setReplaces] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [dragging, setDragging] = useState(false);
-  const attempt = useRef<Attempt | null>(null);
-  const { fileInput } = props;
-  const fileHint = useId();
-  const chosen = useId();
-  const candidates = currentVersions(props.documents).filter((document) => document.kind === kind);
-  function choose() {
-    const name = fileInput.current?.files?.[0]?.name ?? "";
-    setFileName(name);
-    setMessage("");
-    if (!name || busy) return;
-    const suggested = kind || documentKindFromName(name);
-    setKind(suggested);
-    setReplaces(revisionCandidate({ name, kind: suggested }, props.documents)?.id ?? "");
-  }
+const kindLabels = new Map<string, string>(documentKinds);
+const steps: Record<UploadStep, string> = { checking: "Checking", uploading: "Uploading", filing: "Filing" };
+const stepOrder: UploadStep[] = ["checking", "uploading", "filing"];
+// The fields where a paste means text, not a file for this deal.
+const typingFields =
+  "textarea, select, [contenteditable], input:not([type='file'], [type='checkbox'], [type='button'])";
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const file = fileInput.current?.files?.[0];
-    if (busy || !file || !kind) return;
-    const refusal = fileRefusal(file);
-    if (refusal) {
-      setMessage(refusal);
-      return;
-    }
-    const previous = attempt.current;
-    attempt.current =
-      previous?.file === file && previous.kind === kind && previous.replaces === replaces
-        ? previous
-        : { file, kind, replaces, key: crypto.randomUUID() };
-    setBusy(true);
-    setMessage("Uploading…");
-    try {
-      const { response, filing } = await sendDocument(
-        { kind: "deal", id: props.dealId },
-        props.request,
-        attempt.current,
-        props.signal,
-      );
-      const body: unknown = await response.json().catch(() => null);
-      if (props.signal.aborted) return;
-      if (filing && response.ok && isFiledDocument(body, props.dealId)) {
-        attempt.current = null;
-        if (fileInput.current) fileInput.current.value = "";
-        setFileName("");
-        setKind("");
-        setReplaces("");
-        const documents = await props.refreshDocuments();
-        if (!props.signal.aborted)
-          setMessage(
-            documents.some((document) => document.id === body.document_id)
-              ? "Document added."
-              : "Document added. Refresh the deal to see it.",
-          );
-      } else {
-        const error = isRecord(body) && typeof body.error === "string" ? body.error : "";
-        if (error === "key_reuse") attempt.current = null;
-        if (error === "already_filed" && isRecord(body)) {
-          const match = (documents: DealDocument[]) => documents.find((document) => document.id === body.document_id);
-          const existing = match(props.documents) ?? match(await props.refreshDocuments());
-          if (!props.signal.aborted)
-            setMessage(
-              existing
-                ? `This file is already on this deal as ${existing.name}.`
-                : "This file is already on this deal.",
-            );
-        } else {
-          setMessage(
-            !filing && error === "not_found" ? unknownOutcome : (documentRefusalMessages.get(error) ?? unknownOutcome),
-          );
-        }
-      }
-    } catch {
-      if (!props.signal.aborted) setMessage(unknownOutcome);
-    } finally {
-      if (!props.signal.aborted) setBusy(false);
-    }
-  }
+function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 
+function status(state: UploadState, documents: DealDocument[]) {
+  switch (state.phase) {
+    case "queued":
+      return "Queued";
+    case "choice":
+      return "Needs choice";
+    case "sending":
+      return steps[state.step];
+    case "added":
+      return "Added";
+    case "already": {
+      const name = documents.find((document) => document.id === state.documentId)?.name;
+      return name ? `Already on this deal as ${name}` : "Already on this deal";
+    }
+    case "repeated":
+      return "Already in this upload";
+    case "failed":
+      return state.message;
+    case "cancelled":
+      return "Cancelled";
+  }
+}
+
+function summary(items: UploadItem[]) {
+  const count = (phase: UploadState["phase"]) => items.filter((item) => item.state.phase === phase).length;
+  const active = count("queued") + count("sending");
+  const choices = count("choice");
+  const finished = items.length - active - choices;
+  const parts = [
+    choices && `${choices} ${choices === 1 ? "needs" : "need"} a choice`,
+    count("added") && `${count("added")} added`,
+    count("already") && `${count("already")} already on this deal`,
+    count("repeated") && `${count("repeated")} skipped`,
+    count("failed") && `${count("failed")} failed`,
+    count("cancelled") && `${count("cancelled")} cancelled`,
+  ].filter((part) => typeof part === "string");
+  if (!active) return parts.join(" · ");
+  return [`Uploading… ${finished} of ${items.length} done`, ...parts.slice(0, choices ? 1 : 0)].join(" · ");
+}
+
+const kindFromValue = (value: string) => documentKinds.find(([slug]) => slug === value)?.[0];
+const kindOptions = documentKinds.map(([slug, label]) => (
+  <option key={slug} value={slug}>
+    {label}
+  </option>
+));
+
+function UploadRow({
+  item,
+  queue,
+  documents,
+  everyConflict,
+}: {
+  item: UploadItem;
+  queue: UploadQueue;
+  documents: DealDocument[];
+  everyConflict: boolean;
+}) {
+  const { state, file } = item;
+  const name = file.name;
+  const candidate = state.phase === "choice" ? candidateFor(item, documents) : undefined;
   return (
-    <form className="deal-update-form deal-document-upload" onSubmit={(event) => void submit(event)}>
-      <label
-        className="deal-file-drop"
-        data-dragging={dragging || undefined}
-        onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes("Files")) return;
-          event.preventDefault();
-          if (!busy) setDragging(true);
-        }}
-        onDragLeave={(event) => {
-          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
-            setDragging(false);
-        }}
-        onDrop={(event) => {
-          event.preventDefault();
-          setDragging(false);
-          const input = fileInput.current;
-          const { files } = event.dataTransfer;
-          if (busy || !input || !files.length) return;
-          if (files.length > 1) {
-            setMessage("Drop one file at a time.");
-            return;
-          }
-          input.files = files;
-          choose();
-        }}
-      >
-        <input
-          ref={fileInput}
-          className="sr-only"
-          type="file"
-          accept={fileExtensions.join(",")}
-          aria-label="File"
-          aria-describedby={`${chosen} ${fileHint}`}
-          onChange={choose}
-          required
-          disabled={busy}
-        />
-        <strong id={chosen}>{fileName || "Drop a file here or choose one"}</strong>
-        <small id={fileHint}>PDF, Word, Excel or PowerPoint · Up to 25 MB</small>
-      </label>
-      <label>
-        Document type
+    <li data-phase={state.phase}>
+      <div className="deal-upload-file">
+        <strong title={item.folder ? `${item.folder}/${name}` : name}>{name}</strong>
+        <small>{[item.folder && `In ${item.folder}`, fileSize(file.size)].filter(Boolean).join(" · ")}</small>
+      </div>
+      {state.phase === "queued" || state.phase === "choice" ? (
         <select
-          required
-          value={kind}
-          disabled={busy}
+          aria-label={`Type for ${name}`}
+          value={item.kind}
           onChange={(event) => {
-            setKind(documentKinds.find(([slug]) => slug === event.target.value)?.[0] ?? "");
-            setReplaces("");
+            const kind = kindFromValue(event.target.value);
+            if (kind) queue.setKind(item.id, kind);
           }}
         >
-          <option value="">Choose a type</option>
-          {documentKinds.map(([slug, label]) => (
-            <option key={slug} value={slug}>
-              {label}
-            </option>
-          ))}
+          {kindOptions}
         </select>
-      </label>
-      {candidates.length > 0 && (
+      ) : (
+        <span className="deal-upload-kind">{kindLabels.get(item.kind)}</span>
+      )}
+      <span className="deal-upload-status">
+        {status(state, documents)}
+        {state.phase === "sending" && (
+          <progress
+            max={stepOrder.length}
+            value={stepOrder.indexOf(state.step) + 1}
+            aria-label={`${steps[state.step]} ${name}`}
+          />
+        )}
+      </span>
+      <span className="deal-upload-actions">
+        {state.phase === "queued" && (
+          <button
+            type="button"
+            className="btn btn-quiet"
+            aria-label={`Change ${name}`}
+            onClick={() => queue.edit(item.id)}
+          >
+            Change
+          </button>
+        )}
+        {state.phase === "failed" && !state.final && (
+          <button
+            type="button"
+            className="btn btn-quiet"
+            aria-label={`Retry ${name}`}
+            onClick={() => queue.resend(new Set([item.id]))}
+          >
+            Retry
+          </button>
+        )}
+        {isPending(item) && (
+          <button
+            type="button"
+            className="btn btn-quiet"
+            aria-label={`Cancel ${name}`}
+            onClick={() => queue.cancel(item.id)}
+          >
+            Cancel
+          </button>
+        )}
+      </span>
+      {state.phase === "choice" && (
+        <span className="deal-upload-choice">
+          {candidate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => queue.choose(item.id, "replace", everyConflict)}
+            >
+              <span>
+                Replace {candidate.name} v{candidate.version}
+              </span>
+            </button>
+          )}
+          <button type="button" className="btn" onClick={() => queue.choose(item.id, "new", everyConflict)}>
+            Add as new file
+          </button>
+        </span>
+      )}
+    </li>
+  );
+}
+
+function UploadTray({
+  queue,
+  items,
+  documents,
+}: {
+  queue: UploadQueue;
+  items: UploadItem[];
+  documents: DealDocument[];
+}) {
+  const [everyConflict, setEveryConflict] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const list = useId();
+  const choices = items.filter((item) => item.state.phase === "choice").length;
+  const failed = items.filter((item) => item.state.phase === "failed" && !item.state.final);
+  const finished = items.some((item) => !isPending(item));
+  return (
+    <section className="deal-upload-queue" aria-label="Upload queue">
+      <header>
+        <p role="status">{summary(items)}</p>
+        {choices > 1 && (
+          <label>
+            <input
+              type="checkbox"
+              checked={everyConflict}
+              onChange={(event) => setEveryConflict(event.target.checked)}
+            />
+            Apply to all conflicts
+          </label>
+        )}
+        {failed.length > 0 && (
+          <button type="button" className="btn" onClick={() => queue.resend(new Set(failed.map(({ id }) => id)))}>
+            Retry all failed
+          </button>
+        )}
+        {finished && (
+          <button type="button" className="btn btn-quiet" onClick={queue.clearFinished}>
+            Clear finished
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-quiet"
+          aria-expanded={!hidden}
+          aria-controls={list}
+          onClick={() => setHidden(!hidden)}
+        >
+          {hidden ? "Show files" : "Hide files"}
+        </button>
+      </header>
+      <ul id={list} hidden={hidden}>
+        {items.map((item) => (
+          <UploadRow key={item.id} item={item} queue={queue} documents={documents} everyConflict={everyConflict} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function DealDocumentUpload({ queue, dropTarget }: { queue: UploadQueue; dropTarget: HTMLElement }) {
+  const { items, documents } = useSyncExternalStore(queue.subscribe, queue.snapshot);
+  const [kind, setKind] = useState<DocumentKind | "">("");
+  const [dragging, setDragging] = useState(false);
+  const hint = useId();
+
+  useEffect(() => {
+    let depth = 0;
+    const carriesFiles = (event: DragEvent) => Boolean(event.dataTransfer?.types.includes("Files"));
+    function enter(event: DragEvent) {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      depth++;
+      setDragging(true);
+    }
+    function over(event: DragEvent) {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    }
+    function leave(event: DragEvent) {
+      if (!carriesFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setDragging(false);
+    }
+    function drop(event: DragEvent) {
+      depth = 0;
+      setDragging(false);
+      if (!event.dataTransfer || !carriesFiles(event)) return;
+      event.preventDefault();
+      void droppedFiles(event.dataTransfer).then((files) => queue.add(files, kind));
+    }
+    function paste(event: ClipboardEvent) {
+      const files = event.clipboardData?.files;
+      if (!files?.length || (event.target instanceof Element && event.target.matches(typingFields))) return;
+      event.preventDefault();
+      queue.add(pickedFiles(files), kind);
+    }
+    dropTarget.addEventListener("dragenter", enter);
+    dropTarget.addEventListener("dragover", over);
+    dropTarget.addEventListener("dragleave", leave);
+    dropTarget.addEventListener("drop", drop);
+    dropTarget.addEventListener("paste", paste);
+    return () => {
+      dropTarget.removeEventListener("dragenter", enter);
+      dropTarget.removeEventListener("dragover", over);
+      dropTarget.removeEventListener("dragleave", leave);
+      dropTarget.removeEventListener("drop", drop);
+      dropTarget.removeEventListener("paste", paste);
+    };
+  }, [dropTarget, queue, kind]);
+
+  return (
+    <>
+      {items.length > 0 && <UploadTray queue={queue} items={items} documents={documents} />}
+      <div className="deal-update-form deal-document-upload">
+        <label className="deal-file-drop" data-dragging={dragging || undefined}>
+          <input
+            className="sr-only"
+            type="file"
+            multiple
+            accept={fileExtensions.join(",")}
+            aria-label="Files"
+            aria-describedby={hint}
+            onChange={(event) => {
+              queue.add(pickedFiles(event.target.files ?? []), kind);
+              event.target.value = "";
+            }}
+          />
+          <strong>Drop files or folders here, or choose files</strong>
+          <small id={hint}>PDF, Word, Excel or PowerPoint · Up to 25 MB each</small>
+        </label>
         <label>
-          Replaces
-          <select value={replaces} disabled={busy} onChange={(event) => setReplaces(event.target.value)}>
-            <option value="">None</option>
-            {candidates.map((document) => (
-              <option key={document.id} value={document.id}>
-                {document.name} · Version {document.version}
-              </option>
-            ))}
+          Document type
+          <select value={kind} onChange={(event) => setKind(kindFromValue(event.target.value) ?? "")}>
+            <option value="">Auto-detect</option>
+            {kindOptions}
           </select>
         </label>
-      )}
-      <button className={fileName && kind ? "btn btn-primary" : "btn"} type="submit" disabled={busy}>
-        Upload to this deal
-      </button>
-      <p role="status">{message}</p>
-    </form>
+      </div>
+      {dragging &&
+        createPortal(
+          <div className="deal-drop-overlay" aria-hidden="true">
+            <p>Drop files or folders to upload to this deal</p>
+          </div>,
+          dropTarget,
+        )}
+    </>
   );
 }
