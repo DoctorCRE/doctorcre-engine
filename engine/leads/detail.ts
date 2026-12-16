@@ -9,15 +9,17 @@ import type {
 	DocumentText,
 	DocumentTextRequest,
 } from "../../shared/documents.ts";
-import type {
-	LeadBoardEntry,
-	LeadCorrespondenceCursor,
-	LeadDetail,
-	LeadDetailFields,
-	LeadWorkspace,
-	NextLeadCorrespondence,
-	NextLeadDetail,
-	NextLeadWorkspace,
+import {
+	EVIDENCE_LIMIT,
+	type LeadBoardEntry,
+	type LeadCorrespondenceCursor,
+	type LeadDetail,
+	type LeadDetailFields,
+	type LeadFinding,
+	type LeadWorkspace,
+	type NextLeadCorrespondence,
+	type NextLeadDetail,
+	type NextLeadWorkspace,
 } from "../../shared/leads.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { readFiledSendOutcomes } from "../home-email-thread.ts";
@@ -345,6 +347,62 @@ type LeadInquiry = Pick<
 	party: { party_id: string; name: string };
 };
 
+type PracticeResearch = Pick<
+	LeadFinding,
+	"flag_id" | "source" | "observed_at"
+> & {
+	addresses: unknown[];
+	websites: unknown[];
+};
+
+function practiceValues(keys: string[]) {
+	const records = [
+		sql`source_row`,
+		sql`source_row->'pool'`,
+		sql`source_row->'row'`,
+	];
+	const values = records.flatMap((record) =>
+		keys.map((key) => sql`(${record})->${sql.lit(key)}`),
+	);
+	return sql`jsonb_build_array(${sql.join(values)})`;
+}
+
+const practiceResearch = sql`select coalesce(jsonb_agg(c order by observed_at desc, flag_id), '[]')
+from (
+	select id as flag_id, source, created_at as observed_at,
+		${practiceValues(["street_address", "practice_address", "property_address", "address"])} as addresses,
+		${practiceValues(["website_url", "website"])} as websites
+	from candidate where status = 'promoted' and promoted_party_id = opened.id
+	order by created_at desc, id limit ${EVIDENCE_LIMIT}
+) c`;
+
+function practiceFinding({
+	addresses,
+	websites,
+	...source
+}: PracticeResearch): LeadFinding[] {
+	const text = (value: unknown) =>
+		typeof value === "string" ? value.trim() : "";
+	const address = addresses
+		.map(text)
+		.find((value) => value && !/^[^\s@]+@[^\s@]+$/.test(value));
+	const website = websites
+		.map(text)
+		.find((value) => /^https?:\/\//i.test(value) && URL.parse(value)?.hostname);
+	if (!address && !website) return [];
+	return [
+		{
+			...source,
+			kind: "practice",
+			found: true,
+			expired: false,
+			expires_on: null,
+			proposes_correction: false,
+			value: { ...(address && { address }), ...(website && { website }) },
+		},
+	];
+}
+
 const leadInquiries = sql`select coalesce(jsonb_agg(jsonb_build_object(
 	'id', i.id, 'received_at', i.received_at, 'outcome', i.outcome,
 	'seen', exists (select 1 from marketing_inquiry_seen s where s.inquiry_id = i.id),
@@ -451,11 +509,19 @@ export async function readNextLeadDetail(
 			(select party_id from outside_id where source = 'old_system_lead' and value = ${normalized}),
 			${normalized}::uuid)`;
 	const { rows } = await sql<
-		NextLeadBoardRow & OpenedLead & { inquiries: LeadInquiry[] }
+		NextLeadBoardRow &
+			OpenedLead & {
+				inquiries: LeadInquiry[];
+				county: string | null;
+				practice: PracticeResearch[];
+			}
 	>`
 		with lead_board as materialized (${nextLeadBoardRows(partyId)})
-		select b.*, opened.*, (${leadInquiries}) as inquiries from lead_board b
+		select b.*, opened.*, (${leadInquiries}) as inquiries, county.name as county,
+			(${practiceResearch}) as practice from lead_board b
 		cross join lateral (${detailFields(nextDetail, cursors, "occurred_at")}) opened
+		join party p on p.id = opened.id
+		left join census_county county on county.county_fips = p.county_fips
 		limit 1`.execute(db);
 	const [opened] = rows;
 	const board = await nextLeadWorkspace(db, rows);
@@ -494,6 +560,7 @@ export async function readNextLeadDetail(
 		...board,
 		detail: {
 			...detail,
+			county: opened.county,
 			inquiries: opened.inquiries,
 			...files,
 			note_entries,
@@ -507,6 +574,10 @@ export async function readNextLeadDetail(
 			handling_advice: null,
 			research: {
 				...detail.research,
+				evidence: [
+					...detail.research.evidence,
+					...opened.practice.flatMap(practiceFinding),
+				],
 				next_step:
 					detail.research.state === "needs_research"
 						? "Save findings from practice website, registry and filings."
