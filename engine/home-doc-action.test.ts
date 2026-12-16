@@ -250,12 +250,14 @@ test("a weekday in step wording cannot supply a due date or hold", async (t) => 
 	const b = await f.bind(await f.target("step"));
 	for (const [question, dates] of [
 		["Change the step to Call Monday, due Friday", { due_on: "2026-12-21" }],
+		["Change the step to Call Monday", { due_on: "2026-12-21" }],
 		["Change the step to Call Monday", { hold_until: "2026-12-21" }],
 		[
 			'Change the step to "Call Monday, due Friday, please"',
 			{ due_on: "2026-12-18" },
 		],
 		["Due Friday, due Monday", { due_on: "2026-12-18" }],
+		["Add a deal note: Call Monday, due Friday", { due_on: "2026-12-18" }],
 	] as const)
 		await assert.rejects(
 			f.act(b, question, { kind: "step", ...dates }),
@@ -314,6 +316,7 @@ test("a shared deal note refuses private or Doc-only wording", async (t) => {
 		"Off the record.",
 		"Confidential to Doc.",
 		"Internal only.",
+		"Internal   only.",
 		"Plans confirmed. The following is only for Doc: preliminary pricing was too high.",
 		"Plans confirmed, but keep the initial price private.",
 		"Plans confirmed (Doc-only: preliminary pricing was too high).",

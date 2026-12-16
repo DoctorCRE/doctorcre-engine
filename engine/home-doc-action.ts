@@ -117,15 +117,23 @@ function statedNote(
 			/(?<=[.!?"”])\s+keep (?:my|the) (?:reasoning|rationale|context) private[.!]?$/i,
 			"",
 		);
+	const quoted = /^(?:"([^"]+)"|“([^”]+)”)[.!]?$/.exec(passage);
+	const shared = quoted ? (quoted[1] ?? quoted[2]) : passage;
+	if (shared !== text) return false;
 	if (
-		/\b(?:private(?:ly)?|confidential|doc|for\s+(?:you|me|your\s+eyes\s+only)|between\s+us|off\s+the\s+record)\b/i.test(
-			passage,
-		)
+		!quoted &&
+		/["“”\n,;:()—]|[.!?]\s|\b(?:and|but|then|while|yet)\b/i.test(shared)
 	)
 		return false;
-	const quoted = /^(?:"([^"]+)"|“([^”]+)”)[.!]?$/.exec(passage);
-	if (quoted) return (quoted[1] ?? quoted[2]) === text;
-	return !/["“”\n]|[.!?]\s/.test(passage) && passage === text;
+	const normalized = shared.replace(/\s+/g, " ");
+	return !(
+		/\b(?:to yourself|between us|for (?:you|me|your eyes only|doc)|doc[- ]only|off the record|internal only)\b/i.test(
+			normalized,
+		) ||
+		/\b(?:keep\b.*\bprivate|private (?:note|to|context)|privately|confidential)\b/i.test(
+			normalized,
+		)
+	);
 }
 function statedWording(direct: string, what: string) {
 	const request =
@@ -136,7 +144,7 @@ function statedWording(direct: string, what: string) {
 	const wording = direct.slice(request[0].length);
 	return (
 		wording.startsWith(what) &&
-		/^(?:$|["”.,!]|\s+(?:and\s+)?(?:hold|park|pause|wait|due)\b)/i.test(
+		/^(?:$|["”.,;!]|\s+(?:and\s+)?(?:hold|park|pause|wait|snooze|due|deadline|by)\b)/i.test(
 			wording.slice(what.length),
 		)
 	);
@@ -158,22 +166,30 @@ function instructed(
 	const direct = words.replace(/^(?:please\s+)?(?:doc,?\s+)?/i, "");
 	switch (a.kind) {
 		case "step": {
-			const [beforeHold = "", afterHold = ""] = direct.split(
-				/\b(?:hold|park|pause|wait)\b/i,
-			);
-			const [due = ""] = beforeHold.split(/\band\b|[.,;!\n]/i, 1);
-			const [hold = ""] = afterHold.split(/\b(?:and|due)\b|[.,;!\n]/i, 1);
+			const edit =
+				/^(?:set|make|change|edit|update|move|reschedule) (?:(?:the|this) )?(?:(?:step|task|it) )?/i;
+			const clauses = direct
+				.replace(/"[^"]*"|“[^”]*”/g, '""')
+				.split(/[.,;!\n]|\b(?:and|but|then)\b/i)
+				.map((clause) => clause.trim().replace(/\s+/g, " "));
+			const due =
+				/^(?:due(?: date)?|deadline|by):? (?:(?:to|for|on|by|is) )?([\w-]+)$/i;
+			const hold =
+				/^(?:hold|park|pause|wait|snooze) (?:(?:it|this|the step) )?(?:until )?([\w-]+)$/i;
+			const matchesDay = (marker: RegExp, day: string) => {
+				const first = clauses[0] ?? "";
+				if (!edit.test(first) && !due.test(first) && !hold.test(first))
+					return false;
+				const dates = clauses.flatMap(
+					(clause) => marker.exec(clause.replace(edit, ""))?.[1] ?? [],
+				);
+				return dates.length === 1 && statedDay(dates[0] ?? "", day, now);
+			};
 			return (
 				(!a.what || statedWording(direct, a.what)) &&
-				(!a.due_on ||
-					(/^(?:set|make|change|edit|update|move|reschedule|due)\b.*\b(?:due|to|for)\b/i.test(
-						due,
-					) &&
-						statedDay(due, a.due_on, now))) &&
+				(!a.due_on || matchesDay(due, a.due_on)) &&
 				(!a.hold_until ||
-					(/^(?:hold|park|pause|wait|change|edit)\b/i.test(direct) &&
-						a.hold_until > activityDay(now) &&
-						statedDay(hold, a.hold_until, now)))
+					(a.hold_until > activityDay(now) && matchesDay(hold, a.hold_until)))
 			);
 		}
 		case "reframe":
