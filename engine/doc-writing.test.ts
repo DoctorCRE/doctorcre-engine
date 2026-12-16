@@ -58,14 +58,18 @@ async function mail(
 	);
 	return id;
 }
-async function enqueue(source: string, instruction = "Shorter") {
+async function enqueue(
+	source: string,
+	instruction = "Shorter",
+	draft = preview,
+) {
 	const draft_id = await storeJobDraft(source);
 	const id = randomUUID();
 	const body = {
 		idempotency_key: id,
 		target: { kind: "reply", draft_id, version: 1 },
 		instruction,
-		...preview,
+		...draft,
 	};
 	const response = await post(route, body);
 	assert.equal(response.status, 202, await response.clone().text());
@@ -265,9 +269,29 @@ test("only the exact request and audience-covered authored turns reach a rewrite
 	);
 	assert.equal((await job.read()).status, 409);
 });
+test("later excluded turns neither replace the external ask nor invalidate its preview", async () => {
+	const c = randomUUID();
+	const source = await mail(c, 1, "When can you meet?");
+	await mail(c, 2, "SECRET-INTERNAL", sender, [docPartnerCc]);
+	const job = await enqueue(source);
+	const { writing, finish } = await job.work();
+	assert.deepEqual(
+		writing.facts.thread.map((turn) => turn.text),
+		["When can you meet?"],
+	);
+	assert.doesNotMatch(JSON.stringify(writing), /SECRET/);
+	await mail(c, 3, "Quoted\n> SECRET-HISTORY");
+	assert.equal((await finish(preview)).status, 204);
+	assert.deepEqual(await (await job.read()).json(), {
+		state: "answered",
+		...preview,
+	});
+});
 test("an uncovered, unsplit or oversized exact source asks for context without a Mac claim", async () => {
+	const c = randomUUID();
+	await mail(c, 0, "Previous question");
 	for (const source of [
-		await mail(null, 0, "When can you meet?", reader, [sender]),
+		await mail(c, 1, "When can you meet?", reader, [sender]),
 		await mail(null, 1, "When can you meet?", reader, undefined, owner, false),
 		await mail(null, 2, "When can you meet?" + "😀".repeat(24000)),
 	]) {
@@ -382,6 +406,41 @@ test("withdrawal before claim prevents pickup and replay", async () => {
 	assert.equal((await job.claim()).status, 204);
 	assert.equal((await job.read()).status, 409);
 	assert.equal((await post(route, job.body)).status, 409);
+});
+test("an opening thank-you leaves the body editable and only the trailing closing fixed", async () => {
+	const signoff = "Best,\nSample Sender";
+	const draft = {
+		...preview,
+		body: `Thank you.\n\nCan we visit?\n\n${signoff}`,
+	};
+	for (const closing of [signoff, "Regards,\nSample Sender"]) {
+		const job = await enqueue(
+			await mail(null, 1, "When can you meet?"),
+			"Shorter",
+			draft,
+		);
+		const { writing, finish } = await job.work();
+		assert.equal(writing.facts.signoff, signoff);
+		const result = { ...preview, body: `Visit tomorrow?\n\n${closing}` };
+		await finish(result);
+		assert.deepEqual(
+			await (await job.read()).json(),
+			closing === signoff
+				? { state: "answered", ...result }
+				: { state: "failed" },
+		);
+	}
+});
+test("a mid-body thank-you followed by a question is not a closing", async () => {
+	const job = await enqueue(
+		await mail(null, 1, "When can you meet?"),
+		"Warmer",
+		{
+			...preview,
+			body: "I got the plan.\nThank you.\nCan we visit?",
+		},
+	);
+	assert.equal((await job.work()).writing.facts.signoff, null);
 });
 test("Engine rejects changed closings, missing wording, address fields and malformed questions", async () => {
 	for (const result of [

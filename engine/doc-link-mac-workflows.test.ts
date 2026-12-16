@@ -755,18 +755,48 @@ for (const [instruction, answer] of [
 		});
 	});
 }
-test("ambiguous correction asks for context before either model runs", async (t) => {
-	const { tasks, completion } = await writeEmail(
-		t,
-		"Ask about access, sorry, maybe.",
-	);
-	assert.equal(tasks.length, 0);
-	assert.deepEqual(completion, {
-		kind: "draft_rewrite",
-		claim_id: firstClaim,
-		outcome: { kind: "answered", result: { need: "context" } },
+for (const instruction of [
+	"Ask about Tuesday. Actually, ask about Thursday.",
+	"Ask about Tuesday. Sorry, Thursday. Between us, the limit is 713.",
+	"Ask about Tuesday; I mean, ask about Thursday. Don't mention 713.",
+]) {
+	test(`email writing resolves the adjacent correction in ${instruction}`, async (t) => {
+		const { tasks, completion } = await writeEmail(
+			t,
+			instruction,
+			{ ask: [1], keep: [] },
+			copy,
+		);
+		assert.equal(tasks.length, 2);
+		assert.deepEqual(JSON.parse(tasks[0]?.input ?? ""), [
+			{ id: 1, text: "Ask about Thursday." },
+		]);
+		assert.equal(
+			JSON.parse(tasks[1]?.input ?? "").instruction,
+			"Ask about Thursday.",
+		);
+		assert.deepEqual(completion, {
+			kind: "draft_rewrite",
+			claim_id: firstClaim,
+			outcome: { kind: "answered", result: copy },
+		});
 	});
-});
+}
+for (const instruction of [
+	"Ask about access, sorry, maybe.",
+	"Ask about Tuesday. Actually, maybe Thursday.",
+	"Actually, ask about Thursday.",
+]) {
+	test(`unclear correction asks for context before either model runs: ${instruction}`, async (t) => {
+		const { tasks, completion } = await writeEmail(t, instruction);
+		assert.equal(tasks.length, 0);
+		assert.deepEqual(completion, {
+			kind: "draft_rewrite",
+			claim_id: firstClaim,
+			outcome: { kind: "answered", result: { need: "context" } },
+		});
+	});
+}
 test("intent can ask for missing units without drafting", async (t) => {
 	const { tasks, completion } = await writeEmail(t, "Ask if 20 is enough.", {
 		need: "amount",
