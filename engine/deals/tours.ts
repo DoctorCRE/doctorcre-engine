@@ -295,11 +295,24 @@ export async function savePlan(
 
 async function savePartnerPlan(db: Db, request: PlanSave) {
 	const plan = await savePlan(db, request);
+	await linkTourProperties(
+		db,
+		request.deal_id,
+		plan.stops.map(({ property_id }) => property_id),
+	);
+	return plan;
+}
+
+async function linkTourProperties(
+	db: Db,
+	deal_id: string,
+	propertyIds: Iterable<string>,
+) {
 	await db
 		.insertInto("deal_property")
 		.values(
-			plan.stops.map(({ property_id }) => ({
-				deal_id: request.deal_id,
+			Array.from(propertyIds, (property_id) => ({
+				deal_id,
 				property_id,
 				changed_at,
 			})),
@@ -308,7 +321,6 @@ async function savePartnerPlan(db: Db, request: PlanSave) {
 			conflict.columns(["deal_id", "property_id"]).doNothing(),
 		)
 		.execute();
-	return plan;
 }
 
 const newPropertyDetails = ({
@@ -383,6 +395,7 @@ async function completePlan(
 			...[...parties].map((party_id) => ({ party_id })),
 		],
 	});
+	await linkTourProperties(db, deal_id, visited);
 	await db
 		.updateTable("tour_plan")
 		.set({ completed_activity_id: activity_id })

@@ -86,19 +86,10 @@ async function fileDealEmail(deal: string, evidence: string) {
 	return activity_id;
 }
 
-test("record an offer against a new building toured on an App-created deal", async () => {
-	const deal = await openAppDeal("Example Offer Deal");
-	const [status, plan] = await save(partner, `deals/${deal}/tours`, {
-		...key(),
-		planned_on: fields.planned_on,
-		stops: [{ address: "90 Example Way" }],
-	});
-	assert.equal(status, 201, JSON.stringify(plan));
-	assert.ok(Array.isArray(plan.stops));
-	const property_id = plan.stops[0].property_id;
+async function recordTourOffer(deal: string, property_id: string) {
 	const evidence = "The client has sent an offer.";
 	const activity_id = await fileDealEmail(deal, evidence);
-	const [offered, offer] = await save(
+	return save(
 		{ job: "mail_capture", for_user: owner.user },
 		`/jobs/deals/${deal}/auto-offers`,
 		{
@@ -110,20 +101,10 @@ test("record an offer against a new building toured on an App-created deal", asy
 			from_role: "client",
 		},
 	);
-	assert.equal(offered, 200, JSON.stringify(offer));
-	assert.equal(offer.status, "saved");
-});
+}
 
-test("record a lease for an existing building added twice and keep its link when the stops are removed", async () => {
-	const deal = await openAppDeal("Example Lease Deal");
+async function recordTourLease(deal: string, property_id: string) {
 	const dealPath = `deals/${deal}`;
-	const tours = `${dealPath}/tours`;
-	const [created, plan] = await save(partner, tours, {
-		...key(),
-		...fields,
-		stops: [...fields.stops, { property_id: property.toUpperCase() }],
-	});
-	assert.equal(created, 201, JSON.stringify(plan));
 	const document = randomUUID();
 	const activity = await fileDealEmail(deal, "Attached is the signed lease.");
 	await db.query(`begin; set local engine.job = 'old_system';
@@ -156,11 +137,11 @@ test("record a lease for an existing building added twice and keep its link when
 	);
 	assert.equal(extracted, 201, JSON.stringify(extraction));
 	assert.partialDeepStrictEqual(extraction, { candidate: { executed: true } });
-	const [leased, lease] = await save(owner, `${dealPath}/leases`, {
+	return save(owner, `${dealPath}/leases`, {
 		...key(),
 		base_version: null,
 		document_id: document,
-		property_id: property,
+		property_id,
 		suite_ids: [],
 		terms: {
 			executed_on: "2026-12-02",
@@ -169,6 +150,36 @@ test("record a lease for an existing building added twice and keep its link when
 		},
 		options: [],
 	});
+}
+
+test("record an offer against a new building toured on an App-created deal", async () => {
+	const deal = await openAppDeal("Example Offer Deal");
+	const [status, plan] = await save(partner, `deals/${deal}/tours`, {
+		...key(),
+		planned_on: fields.planned_on,
+		stops: [{ address: "90 Example Way" }],
+	});
+	assert.equal(status, 201, JSON.stringify(plan));
+	assert.ok(Array.isArray(plan.stops));
+	const [offered, offer] = await recordTourOffer(
+		deal,
+		plan.stops[0].property_id,
+	);
+	assert.equal(offered, 200, JSON.stringify(offer));
+	assert.equal(offer.status, "saved");
+});
+
+test("record a lease for an existing building added twice and keep its link when the stops are removed", async () => {
+	const deal = await openAppDeal("Example Lease Deal");
+	const dealPath = `deals/${deal}`;
+	const tours = `${dealPath}/tours`;
+	const [created, plan] = await save(partner, tours, {
+		...key(),
+		...fields,
+		stops: [...fields.stops, { property_id: property.toUpperCase() }],
+	});
+	assert.equal(created, 201, JSON.stringify(plan));
+	const [leased, lease] = await recordTourLease(deal, property);
 	assert.equal(leased, 201, JSON.stringify(lease));
 
 	const [edited, revised] = await save(owner, `${tours}/${plan.id}`, {
@@ -204,6 +215,55 @@ test("record a lease for an existing building added twice and keep its link when
 	assert.deepEqual(rows, [
 		{ action: "insert", changed_by_user_id: dell, saved_with_stop: true },
 	]);
+});
+
+test("record an offer and a lease for a building first added when marking the tour done", async () => {
+	const deal = await openAppDeal("Example Completed Tour Deal");
+	const tours = `deals/${deal}/tours`;
+	const [created, plan] = await save(owner, tours, { ...key(), ...fields });
+	assert.equal(created, 201, JSON.stringify(plan));
+	const address = "92 Example Way";
+	const [completed, visit] = await save(
+		partner,
+		`${tours}/${plan.id}/complete`,
+		{
+			...key(),
+			revision: plan.revision,
+			happened_at: "2026-12-02T17:00:00Z",
+			visited_stops: [...fields.stops, { address }],
+		},
+	);
+	assert.equal(completed, 200, JSON.stringify(visit));
+	const [listed, tourList] = await save(owner, tours, {}, "GET");
+	assert.equal(listed, 200, JSON.stringify(tourList));
+	assert.ok(Array.isArray(tourList.past_tours));
+	const completedTour = tourList.past_tours.find(
+		(tour) => tour.activity_id === visit.activity_id,
+	);
+	const building = completedTour?.properties.find(
+		(property: { address: string }) => property.address === address,
+	);
+	assert.ok(typeof building?.property_id === "string");
+	const property_id = building.property_id;
+	const [offered, offer] = await recordTourOffer(deal, property_id);
+	const [leased, lease] = await recordTourLease(deal, property_id);
+	assert.deepEqual(
+		[offered, leased],
+		[200, 201],
+		JSON.stringify({ offer, lease }),
+	);
+	assert.equal(offer.status, "saved");
+
+	const { rows } = await db.query(
+		`select link.action, link.changed_by_user_id
+		from change link join change visit using (saved_in)
+		where link.table_name = 'deal_property'
+			and link.record = jsonb_build_object('deal_id', $1::uuid, 'property_id', $2::uuid)
+			and visit.table_name = 'activity' and visit.action = 'insert'
+			and visit.record = jsonb_build_object('id', $3::uuid)`,
+		[deal, property_id, visit.activity_id],
+	);
+	assert.deepEqual(rows, [{ action: "insert", changed_by_user_id: dell }]);
 });
 
 test("both partners see the deal's planned tours and its past tours newest first, and jobs cannot list them", async () => {
