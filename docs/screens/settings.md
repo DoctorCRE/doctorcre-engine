@@ -32,7 +32,7 @@ When Doc suggests shorter drafts, the card appears below Draft length with three
 
 ### Writing voice
 
-Search your sent email and open a candidate in private review. If its wording is unavailable, verify it in Sent. Start with 12 client and 12 vendor examples across the four purposes when available. Skip generated, bulk, automatic, forwarded and uncertain messages. When possible, write an unrelated example that keeps the rhythm and the ask. Remove identifying details before saving any excerpt.
+Search your sent email and open a candidate in private review. If its wording is unavailable, verify it in Sent. Start with 12 client and 12 vendor examples across the four purposes when available. Skip generated, bulk, automatic, forwarded and uncertain messages. Write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words.
 
 Choose the audience and purpose, confirm that you sent and wrote the email, then review the exact sample under **Only me**. Check which model will process a draft before using a personal example. A Mac can call a remote model.
 

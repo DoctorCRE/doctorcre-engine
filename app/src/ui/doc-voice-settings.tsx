@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FocusEvent, type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
 import {
   type House,
@@ -47,6 +47,13 @@ const voicePreview = z.object({ authored: z.string().nullable() });
 const voiceReceipt = z.object({ id });
 const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "America/Chicago" });
 const preservedText = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
+const textareaRow = { display: "grid", gridTemplateColumns: "minmax(0, 1fr)" } as const;
+const textareaLayout = {
+  display: "block",
+  inlineSize: "100%",
+  minInlineSize: 0,
+  scrollMarginBlock: "var(--space-2)",
+} as const;
 type Candidate = z.infer<typeof voiceCandidates>["items"][number];
 type Source = Candidate & z.infer<typeof voicePreview>;
 type VoiceRequest = (
@@ -54,6 +61,10 @@ type VoiceRequest = (
 ) => ReturnType<DocLinkRequest>;
 type Access = { request: VoiceRequest; signal: AbortSignal };
 type Save = (edit: VoiceEdit, success: string) => Promise<boolean>;
+
+function revealTextarea({ currentTarget }: FocusEvent<HTMLTextAreaElement>) {
+  currentTarget.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
+}
 
 async function readJson<T>(access: Access, url: string, schema: z.ZodType<T>, body?: object): Promise<T> {
   const response = await access.request(
@@ -121,6 +132,7 @@ function SampleEditor({
   const [review, setReview] = useState<Extract<VoiceEdit, { action: "select" | "approve" }> | null>(null);
   const privateExample = kind === "personal";
   const destination = privateExample ? "Only me" : "House";
+  const hasEdits = Boolean(item || audience || purpose || sample.trim() || attested);
   const example = personalExample.safeParse({ audience, purpose, sample });
   function reviewed() {
     if (privateExample)
@@ -191,18 +203,20 @@ function SampleEditor({
             <Options label="Purpose" value={purpose} choices={purposeLabels} onChange={setPurpose} />
           </>
         )}
-        <label className="setting-row">
+        <label className="setting-row" style={textareaRow}>
           <span className="setting-text">
             <span className="setting-name">{privateExample ? "Reviewed personal sample" : "Reviewed House text"}</span>
             <span className="setting-hint">
               {privateExample
-                ? "Write an unrelated example with the same rhythm and ask, or use a de-identified excerpt."
+                ? "Write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words."
                 : "Write a new, de-identified example or describe the email style in your own words."}{" "}
               Up to {voiceSampleLimit.toLocaleString("en-US")} characters.
             </span>
           </span>
           <textarea
+            style={textareaLayout}
             value={sample}
+            onFocus={revealTextarea}
             onChange={(event) => setSample(event.currentTarget.value)}
             rows={4}
             disabled={!privateExample && item === ""}
@@ -215,7 +229,7 @@ function SampleEditor({
           </label>
         )}
         <div className="pref-act">
-          <button className={primary} type="submit" disabled={!reviewed()}>
+          <button className={hasEdits ? primary : secondary} type="submit" disabled={!reviewed()}>
             {privateExample ? "Preview personal example" : "Preview House text"}
           </button>
         </div>
@@ -471,6 +485,7 @@ function GuidanceSettings({ access }: { access: Access }) {
       if (!access.signal.aborted) setSaving(false);
     }
   }
+  const fields = [title, notes, locator].map((field) => field.trim());
   const known = Array.isArray(rows) ? rows : [];
   const newest = new Map<string, Guidance>();
   for (const row of known) {
@@ -494,9 +509,16 @@ function GuidanceSettings({ access }: { access: Access }) {
             <span className="setting-name">Guidance title</span>
             <input required value={title} onChange={(event) => setTitle(event.currentTarget.value)} />
           </label>
-          <label className="setting-row">
+          <label className="setting-row" style={textareaRow}>
             <span className="setting-name">Guidance</span>
-            <textarea required value={notes} rows={3} onChange={(event) => setNotes(event.currentTarget.value)} />
+            <textarea
+              style={textareaLayout}
+              required
+              value={notes}
+              rows={3}
+              onFocus={revealTextarea}
+              onChange={(event) => setNotes(event.currentTarget.value)}
+            />
           </label>
           <label className="setting-row">
             <span className="setting-name">Shared source</span>
@@ -505,8 +527,8 @@ function GuidanceSettings({ access }: { access: Access }) {
           <div className="pref-act">
             <button
               type="submit"
-              className={primary}
-              disabled={![title, notes, locator].every((field) => field.trim())}
+              className={fields.some(Boolean) ? primary : secondary}
+              disabled={!fields.every(Boolean)}
             >
               Save guidance draft
             </button>

@@ -176,6 +176,7 @@ function supportsContinuity(boundary: string | undefined) {
 		boundary === "6" ||
 		boundary === "7" ||
 		boundary === "8" ||
+		boundary === "9" ||
 		boundary === docLinkPromptBoundary
 	);
 }

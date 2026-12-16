@@ -905,6 +905,11 @@ test("Writing voice keeps private review and House approval separate across part
   const panel = page.getByRole("region", { name: "Writing voice", exact: true });
   const own = panel.getByRole("region", { name: "Only me", exact: true });
   const shared = panel.getByRole("region", { name: "House", exact: true });
+  const houseSubmit = shared.getByRole("button", { name: "Preview House text" });
+  await t.test("curator has no primary buttons in untouched Writing voice forms", async () => {
+    await expect(houseSubmit).toBeVisible();
+    assert.equal(await panel.locator(".v2-btn--primary").count(), 0);
+  });
   async function pickSource(subject: string) {
     await own.getByLabel("Search your sent email").fill("Fixture");
     await own.getByRole("button", { name: "Search", exact: true }).click();
@@ -930,6 +935,29 @@ test("Writing voice keeps private review and House approval separate across part
 
   await pickSource(mail.joe.subject);
   await expect(own.getByText(rawSource)).toBeVisible();
+  assert.doesNotMatch((await own.textContent()) ?? "", /\bexcerpt\b/i);
+  await expect(own).toContainText("Write a new, de-identified example on an unrelated topic.");
+  await t.test("all Writing voice textareas fill their own row at desktop and phone sizes", async () => {
+    const fields = panel.locator("textarea");
+    await expect(fields).toHaveCount(3);
+    for (const [width, height] of [
+      [1024, 768],
+      [1280, 640],
+      [1440, 900],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const fits = await fields.evaluateAll((rows) =>
+        rows.every((field) => {
+          const box = field.getBoundingClientRect();
+          const row = field.parentElement?.getBoundingClientRect();
+          return row && box.width > 0 && Math.abs(box.left - row.left) <= 1 && Math.abs(box.right - row.right) <= 1;
+        }),
+      );
+      assert.ok(fits, `Textareas fill their rows at ${width}×${height}`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
   await expect(shared.getByText(rawSource)).toHaveCount(0);
   await reviewSample(ownSample, "client", "reply");
   assert.equal(writes.length, 0);
@@ -949,15 +977,17 @@ test("Writing voice keeps private review and House approval separate across part
   const derivative = shared.getByLabel("Reviewed House text");
   await expect(derivative).toHaveValue("");
   await shared.getByLabel("House item").selectOption("example");
+  await expect(houseSubmit).toHaveClass(/v2-btn--primary/);
   await shared.getByLabel("Audience", { exact: true }).selectOption("client");
   await shared.getByLabel("Purpose", { exact: true }).selectOption("reply");
   await derivative.fill(houseSample);
-  await shared.getByRole("button", { name: "Preview House text" }).click();
+  await houseSubmit.click();
   const housePreview = shared.getByRole("region", { name: "Preview · House" });
   await expect(housePreview.locator("p").last()).toHaveJSProperty("textContent", houseSample);
   assert.equal(writes.length, 1);
   await housePreview.getByRole("button", { name: "Approve House example" }).click();
   await expect(shared.getByText("House example approved.")).toBeVisible();
+  await expect(houseSubmit).toHaveClass(/v2-btn--secondary/);
   assert.deepEqual(writes[1], {
     action: "approve",
     idempotency_key: writes[1]?.idempotency_key,
@@ -1059,15 +1089,21 @@ test("Settings opens the exact sourced conversational guidance drafts in Knowled
     assert.deepEqual(body, { version: 1, ...fields });
     return Response.json({ item_id: jobId, version: 2 }, { status: 201 });
   });
+  const panel = page.getByRole("region", { name: "Writing voice", exact: true });
   const guidance = page.getByRole("region", { name: "Conversational voice" });
+  const submit = guidance.getByRole("button", { name: "Save guidance draft" });
+  await expect(panel.getByText("No House examples or profile.")).toBeVisible();
+  assert.equal(await panel.locator(".v2-btn--primary").count(), 0);
   await guidance.getByLabel("Guidance title").fill(revision.title);
+  await expect(submit).toHaveClass(/v2-btn--primary/);
   await guidance.getByLabel("Guidance", { exact: true }).fill(revision.notes);
   await guidance.getByLabel("Shared source").fill(source.locator);
-  await guidance.getByRole("button", { name: "Save guidance draft" }).click();
+  await submit.click();
   await expect(guidance.getByRole("link", { name: "Review guidance draft" })).toHaveAttribute(
     "href",
     `/knowledge?item=${runId}&version=1`,
   );
+  await expect(submit).toHaveClass(/v2-btn--secondary/);
   await guidance.getByRole("button", { name: "Prepare withdrawal" }).click();
   await expect(guidance.getByRole("link", { name: "Review withdrawal draft" })).toHaveAttribute(
     "href",

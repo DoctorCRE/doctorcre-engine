@@ -534,7 +534,13 @@ test("an older Link gets fresh authorized history and the current boundary can r
 			},
 			env(),
 		);
-		assert.equal(response.status, 200);
+		assert.equal(
+			response.status,
+			200,
+			response.ok
+				? undefined
+				: `Boundary ${boundary}: ${await response.text()}`,
+		);
 		return response.json<{
 			claim_id: string;
 			mode?: string;
@@ -572,7 +578,7 @@ test("an older Link gets fresh authorized history and the current boundary can r
 
 	const currentWork = `${legacyWork}, continuity`;
 	let position = 3;
-	for (const boundary of ["6", "7", "8"]) {
+	for (const boundary of ["6", "7", "8", "9"]) {
 		await queue(position++);
 		const previous = await poll(boundary, currentWork);
 		assert.equal(previous.mode, "fresh");
@@ -595,6 +601,7 @@ test("an older Link gets fresh authorized history and the current boundary can r
 	const latest = { question: "Synthetic question", answer: earlier };
 	const history = [
 		{ question: "Earlier question", answer: earlier },
+		latest,
 		latest,
 		latest,
 		latest,
