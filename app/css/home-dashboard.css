@@ -221,7 +221,7 @@
 h3.home-group-heading { display: flex; align-items: baseline; gap: var(--space-2); }
 summary.home-group-heading { cursor: pointer; }
 summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
-/* A group after the first opens with 20px above and 4px below, so Overdue, Today and Waiting bind clearly to their own items. */
+/* A group after the first opens with 16px above and 4px below, so Overdue, Today and Waiting bind clearly to their own items. */
 .home-move-list > * + * > .home-group-heading { padding-block-start: var(--space-4); }
 /* Selection paints on the press; rows keep 56px single-line cadence and grow cleanly with 8px bottom breathing room when titles wrap. */
 .home-move-row {

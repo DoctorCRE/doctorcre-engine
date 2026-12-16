@@ -642,7 +642,7 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-nav-group-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
   .app-shell-brand-row { display: contents; }
   .app-shell-brand { order: 0; block-size: var(--touch); min-block-size: var(--touch); margin-block: calc((var(--topbar-height) - var(--touch)) / 2); }
-  #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: -calc(var(--space-1) / 2) auto -3px; }
+  #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: calc(-1 * var(--space-1) / 2) auto -3px; }
   .app-shell-tools { position: relative; order: 2; flex-direction: column; gap: 1px; margin-block-end: 0; padding-block-end: var(--space-1); }
   .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-navigation { order: 3; }
@@ -892,7 +892,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     cursor: pointer;
   }
   .app-phone-tab:is(:hover, :active) { background: none; }
-  /* A 44px touch box whose icon sits at its trailing edge, 6px before the Updated text. */
+  /* A 44px touch box whose icon sits at its trailing edge, 4px before the Updated text. */
   #appLayout #appStatusLine { padding-inline: var(--space-4); }
   #appStatusLine .app-status-refresh:not([hidden], #appSyncRefresh) {
     inline-size: 44px;
