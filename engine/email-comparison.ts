@@ -273,7 +273,7 @@ function editPair(variants: Result[]) {
 	const B = b.B.grade?.edit_ms;
 	return {
 		first: a.edit.order === 1 ? "A" : "B",
-		times: A !== undefined && B !== undefined ? { A, B } : null,
+		times: A && B !== undefined ? { A, B } : null,
 	};
 }
 
@@ -331,7 +331,7 @@ function report(
 	const a_wins = rows.filter((r) => r.winner === "A").length;
 	const b_wins = rows.filter((r) => r.winner === "B").length;
 	const edit_reduction_pct = median(
-		edits.flatMap(({ A, B }) => (A ? (100 * (A - B)) / A : [])),
+		edits.map(({ A, B }) => (100 * (A - B)) / A),
 	);
 	const meets_criterion =
 		grader === sender &&
