@@ -232,7 +232,6 @@ export async function readVendorFocus(
 	owner: string,
 	now: Date,
 	input: FocusEntry,
-	project = docProjection,
 ): Promise<VendorFocusRead> {
 	const day = focusDay(now);
 	const clock = now.toISOString();
@@ -243,7 +242,7 @@ export async function readVendorFocus(
 	if (input.entry === "auto" && (common.disposition || !automaticWindow(now)))
 		return { ...common, active: false };
 	const excluded = await vendorFocusExclusions(tx, day);
-	const notes = await project(tx, clock);
+	const notes = await docProjection(tx, clock);
 	const meetings =
 		input.intros_after && !input.meetings_after
 			? { items: [], next: null }

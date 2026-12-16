@@ -310,40 +310,23 @@ test("a changed hold blocks draft and skip, and a newly recorded meeting blocks 
 	);
 });
 
-test("projection precedes cursor cuts for both sources and query count stays fixed across fixture sizes", async () => {
-	await seed(vendors(5));
-	await agenda();
-	const original = await get();
-	assert(
-		original.active &&
-			"items" in original.meetings &&
-			"items" in original.intros,
-	);
-	const [meeting] = original.meetings.items;
-	const [intro] = original.intros.items;
-	assert(meeting && intro);
-	const cleared: (Meeting | Intro)[] = [meeting.target, intro.target];
-	const notice = {
-		conversation_id: id(500),
-		turn_id: id(501),
-		state: "waiting",
-		text: "Example waiting",
-		note: null,
-		source_href: null,
-	} as const;
-	const statements: string[] = [];
-	const db = new Kysely<DB>({
-		dialect: new PostgresDialect({
-			pool: new pg.Pool({ connectionString: door.writerUrl }),
-		}),
-		log: (entry) => {
-			if (entry.level === "query") statements.push(entry.query.sql);
-		},
-	});
-	try {
+for (const bucket of ["meetings", "intros"] as const) {
+	test(`real ${bucket} notes clear before pagination in a fixed number of statements`, async (t) => {
+		const at = await noteFixtures(20);
+		t.mock.timers.setTime(+at);
+		const statements: string[] = [];
+		const db = new Kysely<DB>({
+			dialect: new PostgresDialect({
+				pool: new pg.Pool({ connectionString: door.writerUrl }),
+			}),
+			log: (entry) => {
+				if (entry.level === "query") statements.push(entry.query.sql);
+			},
+		});
+		t.after(() => db.destroy());
 		const read = (
 			entry: "auto" | "manual",
-			clock = now,
+			clock = at,
 			meetings_after?: string,
 		) =>
 			db
@@ -356,18 +339,7 @@ test("projection precedes cursor cuts for both sources and query count stays fix
 					await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
 						tx,
 					);
-					return readVendorFocus(
-						tx,
-						owner,
-						clock,
-						{ entry, meetings_after },
-						async () => ({
-							cleared,
-							directions: [],
-							deferredIntros: new Set(),
-							notices: [{ kind: "vendor_intro", notice }],
-						}),
-					);
+					return readVendorFocus(tx, owner, clock, { entry, meetings_after });
 				});
 		const inactive = await read("auto", new Date("2026-12-15T13:59:00Z"));
 		assert.equal(inactive.active, false);
@@ -376,45 +348,49 @@ test("projection precedes cursor cuts for both sources and query count stays fix
 				(statement) => !/party_role|calendar_agenda|doc_turn/.test(statement),
 			),
 		);
-		statements.length = 0;
-		const first = await read("manual");
-		const small = statements.length;
-		assert(
-			first.active && "items" in first.meetings && "items" in first.intros,
+
+		const cleared = new Set<string>();
+		const counts: number[] = [];
+		let page = await read("manual");
+		for (let i = 0; i < 10; i++) {
+			assert(page.active && "items" in page[bucket]);
+			const [first] = page[bucket].items;
+			assert(first);
+			assert(!cleared.has(first.target.version));
+			await acceptNote(
+				leaveNote(first.target, "Keep this private preference."),
+			);
+			cleared.add(first.target.version);
+
+			statements.length = 0;
+			page = await read("manual");
+			if (i === 0 || i === 9) counts.push(statements.length);
+			assert(page.active && "items" in page.meetings && "items" in page.intros);
+			assert.equal(page.meetings.items.length, 3);
+			assert.equal(page.intros.items.length, 3);
+			const visible =
+				bucket === "meetings" ? page.meetings.items : page.intros.items;
+			assert.ok(visible.every(({ target }) => !cleared.has(target.version)));
+			assert.deepEqual(page.notifications, { meetings: [], intros: [] });
+		}
+		t.diagnostic(
+			`${bucket}, 1 vs 10 real notes: ${counts.join(" vs ")} statements`,
 		);
-		assert.equal(first.meetings.items.length, 3);
-		assert.equal(first.intros.items.length, 3);
-		assert(
-			first.meetings.items.every(
-				({ target }) => target.vendor_id !== meeting.target.vendor_id,
-			),
-		);
-		assert(
-			first.intros.items.every(
-				({ target }) => target.version !== intro.target.version,
-			),
-		);
-		assert.deepEqual(first.notifications, { meetings: [], intros: [notice] });
-		assert(first.meetings.next);
-		const firstItems = first.meetings.items;
-		const more = await read("manual", now, first.meetings.next);
+		assert.equal(counts[1], counts[0]);
+
+		assert(page.active && "items" in page.meetings && page.meetings.next);
+		const firstPage = page.meetings.items.map(({ target }) => target.version);
+		const more = await read("manual", at, page.meetings.next);
 		assert(more.active && "items" in more.meetings);
+		assert.equal(more.meetings.items.length, 3);
 		assert.ok(
 			more.meetings.items.every(
 				({ target }) =>
-					!firstItems.some(
-						(prior) => prior.target.vendor_id === target.vendor_id,
-					),
+					!cleared.has(target.version) && !firstPage.includes(target.version),
 			),
 		);
-		await seed(vendors(45, 5));
-		statements.length = 0;
-		assert.equal((await read("manual")).active, true);
-		assert.equal(statements.length, small);
-	} finally {
-		await db.destroy();
-	}
-});
+	});
+}
 
 test("missing agenda leaves intro and progress available, and a reopen removes step credit", async () => {
 	await seed(
@@ -836,7 +812,7 @@ async function noteWorker() {
 	};
 }
 
-async function noteFixtures() {
+async function noteFixtures(count = 3) {
 	const {
 		rows: [clock],
 	} = await door.db.query<{ now: string }>(
@@ -853,7 +829,7 @@ async function noteFixtures() {
 		warnings: [],
 	});
 	await seed(
-		vendors(3).replaceAll(
+		vendors(count).replaceAll(
 			"'2026-06-01T12:00Z'",
 			"(now() - interval '180 days')",
 		),
@@ -1075,6 +1051,73 @@ test("holding the selected contact before completion leaves the other meeting av
 		[[receipt.turn_id, "changed"]],
 	);
 	assert.deepEqual(read.directions, []);
+});
+
+for (const [scenario, question] of [
+	[
+		"a different return time",
+		(until: string) => `Defer this introduction until ${until}.`,
+	],
+	[
+		"a historical weekday",
+		() => "We spoke on Tuesday. Hold until I hear back.",
+	],
+] as const) {
+	test(`an intro note refuses a worker defer with ${scenario}`, async (t) => {
+		const at = await noteFixtures();
+		t.mock.timers.setTime(+at);
+		const [selected] = (await focusItems()).intros;
+		assert(selected);
+		const requested = new Date(+at + 300_000).toISOString();
+		const until = new Date(+at + 365 * 86_400_000).toISOString();
+		const receipt = await acceptNote(
+			leaveNote(selected.target, question(requested)),
+		);
+		const worker = await noteWorker();
+		const claim = await worker.claim(receipt.turn_id);
+		await worker.finish(claim.claim_id, {
+			kind: "answered",
+			answer: { kind: "answer", action: { kind: "defer", until } },
+		});
+		const after = await focusItems();
+		assert.deepEqual(
+			after.notifications.intros.map(({ turn_id, state }) => [turn_id, state]),
+			[[receipt.turn_id, "refused"]],
+		);
+		assert(
+			after.intros.some(
+				({ target }) => target.version === selected.target.version,
+			),
+		);
+	});
+}
+
+test("a meeting note defers to the requested instant across equivalent offsets", async (t) => {
+	const at = await noteFixtures();
+	t.mock.timers.setTime(+at);
+	const [selected] = (await focusItems()).meetings;
+	assert(selected);
+	const until = new Date(+at + 300_000).toISOString();
+	const offsetTime = new Date(+at + 300_000 - 6 * 3_600_000)
+		.toISOString()
+		.replace(/Z$/, "-06:00");
+	const receipt = await acceptNote(
+		leaveNote(selected.target, `Please hold this meeting until ${offsetTime}.`),
+	);
+	const worker = await noteWorker();
+	const claim = await worker.claim(receipt.turn_id);
+	await worker.finish(claim.claim_id, {
+		kind: "answered",
+		answer: { kind: "answer", action: { kind: "defer", until } },
+	});
+	const visible = async () =>
+		(await focusItems()).meetings.some(
+			({ target }) => target.vendor_id === selected.target.vendor_id,
+		);
+	t.mock.timers.setTime(Date.parse(until) - 1);
+	assert.equal(await visible(), false);
+	t.mock.timers.setTime(Date.parse(until));
+	assert.equal(await visible(), true);
 });
 
 test("an intro note cannot send mail, save a shared note, or permanently dismiss the pair", async (t) => {

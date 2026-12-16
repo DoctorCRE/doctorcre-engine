@@ -299,7 +299,7 @@ function meetingCandidates(
 	db: Transaction<DB>,
 	{ owner, peer, now, day, excludedVendorIds }: MeetingQuery,
 	after: Rank,
-	target?: Meeting,
+	targets?: readonly Meeting[],
 	extraRows = 0,
 ) {
 	const users = peer === null ? [owner] : [owner, peer];
@@ -307,10 +307,18 @@ function meetingCandidates(
 		.where("d.owner_user_id", "=", owner)
 		.select("d.id");
 	const metOn = chicagoDay(sql.ref("a.happened_at"));
-	const onlyTarget = target
-		? sql`where vendor_id = coalesce((select survivor_id from merged_party where id = ${target.vendor_id}::uuid), ${target.vendor_id}::uuid)
-			and contact_id = coalesce((select survivor_id from merged_party where id = ${target.contact_id}::uuid), ${target.contact_id}::uuid)`
-		: sql``;
+	const selection = targets
+		? sql`where exists (
+			select from unnest(${targets.map((t) => t.vendor_id)}::uuid[],
+				${targets.map((t) => t.contact_id)}::uuid[]) as target(vendor_id, contact_id)
+			left join merged_party v on v.id = target.vendor_id
+			left join merged_party c on c.id = target.contact_id
+			where ranked.vendor_id = coalesce(v.survivor_id, target.vendor_id)
+				and ranked.contact_id = coalesce(c.survivor_id, target.contact_id)
+		)`
+		: sql`where (${rank}) > (${after[0]}::int, ${after[1]}::int, ${after[2]}::int,
+			${after[3]}::int, ${after[4]}::date, ${after[5]}::uuid, ${after[6]}::uuid)
+			order by ${rank} limit ${PAGE_SIZE + 1 + extraRows}`;
 	return sql<RankedVendor>`
 		with ${focusContactSets(day)}, contacts as (
 			select * from (${vendorContacts(day, now)}) contacts where contacts.owner_user_id = ${owner}::uuid
@@ -373,14 +381,7 @@ function meetingCandidates(
 				order by a.happened_at desc, a.id desc limit 1
 			) recent on true
 		), vendor_contacts as (
-			select * from ranked ${onlyTarget}
-			${
-				target
-					? sql``
-					: sql`where (${rank}) > (${after[0]}::int, ${after[1]}::int, ${after[2]}::int,
-				${after[3]}::int, ${after[4]}::date, ${after[5]}::uuid, ${after[6]}::uuid)`
-			}
-			order by ${rank} limit ${PAGE_SIZE + 1 + extraRows}
+			select * from ranked ${selection}
 		)
 		select details.*, jsonb_build_array(${rank}) as rank from (${vendorDetails(day)}) details
 		order by ${rank}`.execute(db);
@@ -558,6 +559,39 @@ type MeetingResolution =
 	| { state: "changed" | "unavailable" }
 	| { state: "ready"; item: FocusMeeting; draft: FocusDraft };
 
+async function targetedMeetings(
+	db: Transaction<DB>,
+	owner: string,
+	now: Date,
+	targets: readonly Meeting[],
+	excludedVendorIds: readonly string[],
+) {
+	const context = await meetingContext(db, owner, now, excludedVendorIds);
+	if (!context) return null;
+	const result = await attempt(db, () =>
+		meetingCandidates(db, context.query, FIRST, targets),
+	);
+	return result && { rows: result.rows, slot: context.slot };
+}
+
+export async function readFocusMeetingTargets(
+	db: Transaction<DB>,
+	owner: string,
+	now: Date,
+	targets: readonly Meeting[],
+	excludedVendorIds: readonly string[],
+) {
+	if (!targets.length) return [];
+	const result = await targetedMeetings(
+		db,
+		owner,
+		now,
+		targets,
+		excludedVendorIds,
+	);
+	return result?.rows.map((row) => meetingItem(row, owner, result.slot)) ?? [];
+}
+
 export async function resolveFocusMeeting(
 	db: Transaction<DB>,
 	owner: string,
@@ -565,15 +599,17 @@ export async function resolveFocusMeeting(
 	target: Meeting,
 	excludedVendorIds: readonly string[] = [],
 ): Promise<MeetingResolution> {
-	const context = await meetingContext(db, owner, now, excludedVendorIds);
-	if (!context) return { state: "unavailable" };
-	const result = await attempt(db, () =>
-		meetingCandidates(db, context.query, FIRST, target),
+	const result = await targetedMeetings(
+		db,
+		owner,
+		now,
+		[target],
+		excludedVendorIds,
 	);
 	if (!result) return { state: "unavailable" };
 	const [row] = result.rows;
 	if (!row) return { state: "changed" };
-	const item = meetingItem(row, owner, context.slot);
+	const item = meetingItem(row, owner, result.slot);
 	if (item.target.version !== target.version) return { state: "changed" };
 	const contact = {
 		contact_id: row.contact_id,

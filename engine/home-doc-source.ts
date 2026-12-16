@@ -46,8 +46,8 @@ import { lockStepForLifecycle, lockSubject } from "./next-steps.ts";
 import { activityDay } from "./plain-activity.ts";
 import { isUuid } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
-import { resolveFocusIntroduction } from "./vendors/focus-introductions.ts";
-import { resolveFocusMeeting } from "./vendors/focus-meetings.ts";
+import { readFocusIntroductionTargets } from "./vendors/focus-introductions.ts";
+import { readFocusMeetingTargets } from "./vendors/focus-meetings.ts";
 
 type Tx = Transaction<DB>;
 type Watch = Awaited<ReturnType<typeof homeWatchEvidence>>[number];
@@ -487,29 +487,26 @@ async function focusMembers(
 	now: Date,
 ): Promise<Member[]> {
 	const excluded = await vendorFocusExclusions(tx, focusDay(now));
-	const members: Member[] = [];
-	for (const target of new Map(
-		targets.map((t) => [sortedHash(t), t]),
-	).values()) {
-		const resolved =
-			target.kind === "vendor_meeting"
-				? await resolveFocusMeeting(tx, owner, now, target, excluded.meetings)
-				: await resolveFocusIntroduction(
-						tx,
-						owner,
-						now,
-						target,
-						excluded.intros,
-					);
-		if (resolved.state !== "ready") continue;
-		members.push({
-			target: resolved.item.target,
-			id: target.vendor_id,
-			text: vendorFocusEvidence(resolved.item),
-			revision: {},
-		});
-	}
-	return members;
+	const meetings = await readFocusMeetingTargets(
+		tx,
+		owner,
+		now,
+		targets.filter((t) => t.kind === "vendor_meeting"),
+		excluded.meetings,
+	);
+	const intros = await readFocusIntroductionTargets(
+		tx,
+		owner,
+		now,
+		targets.filter((t) => t.kind === "vendor_intro"),
+		excluded.intros,
+	);
+	return [...meetings, ...intros].map((item) => ({
+		target: item.target,
+		id: item.target.vendor_id,
+		text: vendorFocusEvidence(item),
+		revision: {},
+	}));
 }
 
 type Subject = NonNullable<HomeDocBinding["subject"]>;

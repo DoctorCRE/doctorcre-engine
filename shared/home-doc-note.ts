@@ -1,6 +1,18 @@
 import type { HomeQuietFollowUp } from "./home.ts";
 import type { HomeCardDropRequest } from "./home-triage.ts";
-import type { Intro, Meeting } from "./vendor-focus.ts";
+
+type VendorEndpoint = {
+	vendor_id: string;
+	contact_id: string;
+	version: string;
+};
+type Peer = { id: string; contact_id: string };
+export type Meeting = VendorEndpoint & { kind: "vendor_meeting" };
+export type Intro = VendorEndpoint & {
+	kind: "vendor_intro";
+	peer: Peer &
+		({ kind: "vendor" } | { kind: "client"; deal_id: string; todo: string });
+};
 
 type Item = Pick<HomeCardDropRequest, "item_id" | "base_version">;
 type Member = HomeCardDropRequest["proposals"][number];

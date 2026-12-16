@@ -242,7 +242,7 @@ async function eligible(
 	owner: string,
 	now: Date,
 	excluded: ReadonlySet<string>,
-	target?: Intro,
+	targets?: readonly Intro[],
 ) {
 	const day = focusDay(now);
 	const needs = await openNeeds(db, owner, day);
@@ -250,11 +250,21 @@ async function eligible(
 		const [first, second] = key.split(":");
 		return { first, second };
 	});
-	const reviewedPair = target
-		? sql`and ((${target.vendor_id}::uuid = any(endpoint.a) and ${target.peer.id}::uuid = any(endpoint.b))
-			or (${target.vendor_id}::uuid = any(endpoint.b) and ${target.peer.id}::uuid = any(endpoint.a)))`
+	const requested = targets?.map(({ vendor_id, peer }) => ({
+		key: introPairKey(vendor_id, peer.id),
+		first: vendor_id,
+		second: peer.id,
+	}));
+	const reviewedPairs = requested
+		? sql`join (
+			select distinct * from jsonb_to_recordset(${JSON.stringify(requested)}::jsonb)
+				as r(key text, first uuid, second uuid)
+		) requested on (
+			(requested.first = any(endpoint.a) and requested.second = any(endpoint.b)) or
+			(requested.second = any(endpoint.a) and requested.first = any(endpoint.b))
+		)`
 		: sql``;
-	const { rows } = await sql<Match>`
+	const { rows } = await sql<Match & { requested_pair: string | null }>`
 		with needs as materialized (
 			select * from jsonb_to_recordset(${JSON.stringify(needs)}::jsonb)
 				n(deal_id uuid, todo text, need text, phase text, service text, due date, evidence text)
@@ -284,13 +294,15 @@ async function eligible(
 			group by deal_id having count(distinct party_id) > 1
 		)
 		select m.*, d.name as deal_name, to_jsonb(v) as vendor, coalesce(to_jsonb(c), to_jsonb(p)) as peer,
+			${requested ? sql`requested.key` : sql`null::text`} as requested_pair,
 			p.level as peer_level, p.recent as peer_recent
 		from matches m join vendors v on v.id = m.vendor_id
 		left join clients c on c.id = m.peer_id and c.deal_id = m.deal_id
 		left join vendors p on p.id = m.peer_id and m.deal_id is null
 		left join deal d on d.id = m.deal_id
 		cross join lateral (select v.ids as a, coalesce(c.ids, p.ids) as b) endpoint
-		where not (endpoint.a && endpoint.b) ${reviewedPair}
+		${reviewedPairs}
+		where not (endpoint.a && endpoint.b)
 			and not exists (select from excluded x where
 				(x.first = any(endpoint.a) and x.second = any(endpoint.b)) or
 				(x.second = any(endpoint.a) and x.first = any(endpoint.b)))
@@ -303,9 +315,11 @@ async function eligible(
 			and not exists (select from teams where members && endpoint.a and members && endpoint.b)`.execute(
 		db,
 	);
-	const grouped = Map.groupBy(rows, (m) =>
-		introPairKey(recipientId(m.vendor), recipientId(m.peer)),
-	);
+	const grouped = Map.groupBy(rows, ({ vendor, peer, requested_pair }) => {
+		const pair = introPairKey(recipientId(vendor), recipientId(peer));
+		// A requested pair may match aliases in several canonical pairs.
+		return requested_pair ? `${requested_pair}/${pair}` : pair;
+	});
 	const pending = await pendingIntroductionPairs(
 		db,
 		Array.from(grouped, ([key, matches]) => {
@@ -424,7 +438,10 @@ function person({ id, name, contact_id, contact_name }: Endpoint) {
 function vendorLink({ id, name }: Endpoint) {
 	return { href: `/vendors?record=${id}`, label: name };
 }
-function itemFor(row: Match, owner: string): FocusIntro {
+function itemFor(
+	{ requested_pair: _, ...row }: Match & { requested_pair: string | null },
+	owner: string,
+): FocusIntro {
 	const { vendor, peer, why } = row;
 	const contact = { id: peer.id, contact_id: peer.contact_id };
 	const reference: Intro["peer"] =
@@ -450,8 +467,8 @@ function itemFor(row: Match, owner: string): FocusIntro {
 	};
 }
 
-function best(rows: Match[], day: string) {
-	let winner: { row: Match; rank: Rank } | undefined;
+function best<Row extends Match>(rows: Row[], day: string) {
+	let winner: { row: Row; rank: Rank } | undefined;
 	for (const row of rows) {
 		const order = rank(row, day);
 		if (!winner || compare(order, winner.rank) < 0)
@@ -527,6 +544,27 @@ function warmIntro({ vendor, peer, why }: Match): FocusDraft {
 type Resolution =
 	| { state: "changed" | "unavailable" }
 	| { state: "ready"; item: FocusIntro; draft: FocusDraft };
+
+export async function readFocusIntroductionTargets(
+	db: Transaction<DB>,
+	owner: string,
+	now: Date,
+	targets: readonly Intro[],
+	excludedPairs: ReadonlySet<string>,
+) {
+	if (!targets.length) return [];
+	const winners = await attempt(db, () =>
+		eligible(db, owner, now, excludedPairs, targets),
+	);
+	return (
+		winners?.flatMap(({ row }) =>
+			row.requested_pair === introPairKey(row.vendor.id, row.peer.id)
+				? [itemFor(row, owner)]
+				: [],
+		) ?? []
+	);
+}
+
 export async function resolveFocusIntroduction(
 	db: Transaction<DB>,
 	owner: string,
@@ -535,7 +573,7 @@ export async function resolveFocusIntroduction(
 	excludedPairs: ReadonlySet<string> = new Set(),
 ): Promise<Resolution> {
 	const winners = await attempt(db, () =>
-		eligible(db, owner, now, excludedPairs, target),
+		eligible(db, owner, now, excludedPairs, [target]),
 	);
 	if (!winners) return { state: "unavailable" };
 	const winner = winners.find(

@@ -63,10 +63,27 @@ const gatedAction =
 	/\b(?:send|email|text|message|forward|schedule\s+(?:(?:the|this|that|a|an|my|our)\s+)?(?:reply|outreach|draft|call)|publish|approve|accept|delete|complete|assign|reassign|cancel|file\s+to|(?:close|hold|park|pause)\s+(?:(?:this|the)\s+)?deal)\b/i;
 const dismissSuggestion =
 	/\b(?:not a fit|dismiss|never show|permanently (?:remove|hide)|(?:remove|hide).*permanently)\b/i;
-const deferSuggestion =
-	/\b(?:defer|snooze|postpone|hold|wait|delay|put .+ off|remind me|bring (?:it|this) back|come back)\b/i;
-const returnTime =
-	/\b(?:today|tomorrow|tonight|next (?:week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|noon|midnight|\d{1,4}[-/:](?=\d)|\d{1,2}\s*(?:am|pm)\b|(?:\d+|one|two|three|four|five|six|seven|an?)\s+(?:minutes?|hours?|days?|weeks?|months?)\b)/i;
+const delayRequest =
+	/^(?:please\s+)?(?:defer|snooze|postpone|hold|wait|delay|put (?:it|this) off|remind me|bring (?:it|this) back|come back)(?:\s+(?:it|this|the)(?:\s+(?:suggestion|meeting|introduction|intro|pair|card))?)?(?:\s+(?:until|at|to)\s+(.+))?$/i;
+const returnReply = /^(?:until|at)\s+/i;
+
+function requestedReturn(instructions: string[]) {
+	let requested: string | null = null;
+	for (const instruction of instructions) {
+		const clauses = instruction
+			.split(/(?<=[.!?])\s+|\n+/)
+			.map((s) => s.trim().replace(/[.!?]$/, ""));
+		const delay = clauses.map((s) => delayRequest.exec(s)).findLast(Boolean);
+		if (delay) requested = delay[1] ?? "";
+		else if (requested !== null && clauses.length === 1 && clauses[0]) {
+			const reply = clauses[0].replace(returnReply, "");
+			if (reply !== clauses[0] || instant.safeParse(reply).success)
+				requested = reply;
+		}
+	}
+	const parsed = instant.safeParse(requested);
+	return parsed.success ? Date.parse(parsed.data) : null;
+}
 
 function instructed(action: Action, instructions: string[], now: string) {
 	const words = instructions.join("\n").trim();
@@ -311,7 +328,7 @@ export async function applyHomeDocAction(
 			dismissSuggestion.test(words) ||
 			(action.kind !== "context" && action.kind !== "defer") ||
 			(action.kind === "defer" &&
-				(!deferSuggestion.test(words) || !returnTime.test(words)))
+				requestedReturn(instructions) !== Date.parse(action.until))
 		)
 			return refuse();
 	}
