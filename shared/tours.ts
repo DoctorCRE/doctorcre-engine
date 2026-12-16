@@ -71,6 +71,7 @@ export type TourPlanning = {
 	stops: (TourStopPlanning & {
 		position: number;
 		fingerprint: string;
+		stop_id?: string | undefined;
 	})[];
 	broker_drafts: {
 		party_id: string;
@@ -147,4 +148,142 @@ export type TourDebrief = {
 		broker_question: string;
 		next_round: "shortlist" | "rfp" | "drop";
 	})[];
+};
+
+export type TourCoordinate = readonly [number, number];
+
+type TourRouteLegSource =
+	| "manual"
+	| "road"
+	| "straight_line_fallback"
+	| "unavailable";
+
+type TourRouteLegStatus =
+	| "manual"
+	| "road"
+	| "provider_unavailable"
+	| "missing_coordinates"
+	| "reordered";
+
+export type TourRouteLeg = {
+	from_stop_id: string;
+	to_stop_id: string;
+	from_point: TourCoordinate;
+	to_point: TourCoordinate;
+	duration_seconds: number;
+	distance_meters: number;
+	drive_minutes: number;
+	geometry: readonly TourCoordinate[];
+};
+
+export type TourRouteResult = {
+	binding_key: string;
+	provider: string;
+	profile: "driving";
+	retrieved_at: string;
+	map_data_version?: string | undefined;
+	geometry: readonly TourCoordinate[];
+	legs: readonly TourRouteLeg[];
+};
+
+export type TourRouteFetchOutcome =
+	| { status: "ok"; route: TourRouteResult }
+	| { status: "provider_unavailable"; reason: string; retrieved_at: string }
+	| { status: "missing_coordinates"; missing_stop_ids: readonly string[] }
+	| { status: "insufficient_stops" };
+
+export type TourMapPin = {
+	stop_id: string;
+	candidate_id: string;
+	position: number;
+	label: string;
+	address: string;
+	destination_state: "reviewed" | "pending";
+	point: TourCoordinate | null;
+	reason?: string | undefined;
+};
+
+export type TourMapBounds = {
+	west: number;
+	south: number;
+	east: number;
+	north: number;
+};
+
+export type TourMapManifest = {
+	mode: "mapped" | "no_pin_fallback";
+	bounds: TourMapBounds | null;
+	pins: readonly TourMapPin[];
+	route_geometry: readonly TourCoordinate[] | null;
+	route_status:
+		| "road"
+		| "manual"
+		| "provider_unavailable"
+		| "missing_coordinates"
+		| "reordered"
+		| "none";
+	provider?: string | undefined;
+	map_data_version?: string | undefined;
+	retrieved_at?: string | undefined;
+	basemap: {
+		kind: "tigerweb_transportation";
+		attribution: string;
+		export_url: string | null;
+	};
+};
+
+export type TourItineraryLegProjection = {
+	from_stop_id: string;
+	to_stop_id: string;
+	from_position: number;
+	to_position: number;
+	status: TourRouteLegStatus;
+	source: TourRouteLegSource;
+	minutes: number | null;
+	buffer_minutes: number;
+	distance_meters: number | null;
+	duration_seconds: number | null;
+	label: string;
+};
+
+export type TourItineraryStopProjection = {
+	stop_id: string;
+	candidate_id: string;
+	property_id: string | null;
+	position: number;
+	label: string;
+	address: string;
+	suite: string | null;
+	appointment_local: string | null;
+	scheduled_start_local: string | null;
+	scheduled_end_local: string | null;
+	visit_minutes: number;
+	opens_at: string | null;
+	closes_at: string | null;
+	access_note: string | null;
+	destination_state: "reviewed" | "pending";
+	destination_point: TourCoordinate | null;
+	directions_url: string | null;
+	fingerprint: string;
+};
+
+export type TourItineraryProjection = {
+	schema_version: 1;
+	date: string;
+	time_zone: string;
+	source_plan: { plan_id: string; base_revision: number } | null;
+	buffer_minutes: number;
+	can_finalize: boolean;
+	issues: readonly TourPlanningIssue[];
+	suggested_order: readonly number[];
+	route_binding_key: string;
+	route_status: TourMapManifest["route_status"];
+	route_provider: string | null;
+	route_retrieved_at: string | null;
+	route_map_data_version: string | null;
+	stops: readonly TourItineraryStopProjection[];
+	legs: readonly TourItineraryLegProjection[];
+	map: TourMapManifest;
+	map_sheet: string;
+	client_itinerary: string;
 };

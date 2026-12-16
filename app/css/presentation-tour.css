@@ -1,0 +1,333 @@
+/* Presentation tour editor, live route preview, and SVG route map. */
+.ptour-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-4);
+  background: var(--bg-sheet);
+  color: var(--fg-1);
+}
+
+@media (min-width: 960px) {
+  .ptour-workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-5);
+    padding: var(--space-5);
+  }
+}
+
+.ptour-editor-pane,
+.ptour-preview {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.ptour-setup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-3);
+}
+
+.ptour-setup-grid label,
+.ptour-stop-editor-fields label {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+
+.ptour-setup-grid :is(input, select),
+.ptour-stop-editor-fields input {
+  min-height: var(--touch);
+  padding-inline: var(--space-2);
+  border: var(--hairline-width) solid var(--line-2);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+  color: var(--fg-1);
+  font-size: var(--font-size-body);
+}
+
+.ptour-section {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ptour-section > h4,
+.ptour-preview-heading > h3 {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-strong);
+  line-height: var(--line-height-title);
+}
+
+.ptour-candidate-list,
+.ptour-stop-editor-list,
+.ptour-itinerary,
+.ptour-map-fallback-list,
+.ptour-issue-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ptour-candidate-item,
+.ptour-stop-editor-row,
+.ptour-stop-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--hairline-width) solid var(--line-1);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+}
+
+.ptour-candidate-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.ptour-stop-editor-head,
+.ptour-stop-top,
+.ptour-preview-heading,
+.ptour-map-fallback-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ptour-stop-editor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-2);
+}
+
+.ptour-row-actions,
+.ptour-actions,
+.ptour-stop-meta,
+.ptour-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ptour-row-actions {
+  margin-inline-start: auto;
+}
+
+.ptour-stop-badge {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: var(--space-5);
+  min-block-size: var(--space-5);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-round);
+  background: var(--fill);
+  color: var(--fg-1);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+}
+
+.ptour-status-chip,
+.ptour-dest-badge {
+  display: inline-flex;
+  align-items: center;
+  padding-block: var(--space-1);
+  padding-inline: var(--space-2);
+  border: var(--hairline-width) solid var(--line-2);
+  border-radius: var(--radius-round);
+  background: var(--fill);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+
+.ptour-status-chip[data-route-status="road"],
+.ptour-dest-badge[data-destination-state="reviewed"] {
+  border-color: var(--ok);
+  color: var(--ok-ink);
+}
+
+.ptour-status-chip[data-route-status="provider_unavailable"],
+.ptour-status-chip[data-route-status="reordered"],
+.ptour-status-chip[data-route-status="missing_coordinates"],
+.ptour-dest-badge[data-destination-state="pending"] {
+  border-color: var(--warn);
+  color: var(--warn-ink);
+}
+
+.ptour-alert {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--hairline-width) solid var(--danger);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+  color: var(--danger-ink);
+}
+
+.ptour-suggestion {
+  padding: var(--space-3);
+  border: var(--hairline-width) solid var(--line-2);
+  border-radius: var(--radius-2);
+  background: var(--bg-well);
+}
+
+.ptour-preview-header,
+.ptour-stop-title-group,
+.ptour-map-fallback-body {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.ptour-stop-time {
+  margin-inline-start: auto;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  color: var(--fg-1);
+}
+
+.ptour-leg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-1);
+  background: var(--bg-well);
+  font-size: var(--font-size-small);
+}
+
+.ptour-leg-row[data-leg-status="road"] .ptour-leg-label {
+  color: var(--ok-ink);
+}
+
+.ptour-leg-row[data-leg-status="manual"] .ptour-leg-label {
+  color: var(--info-ink);
+}
+
+.ptour-leg-row[data-leg-status="provider_unavailable"] .ptour-leg-label,
+.ptour-leg-row[data-leg-status="missing_coordinates"] .ptour-leg-label,
+.ptour-leg-row[data-leg-status="reordered"] .ptour-leg-label {
+  color: var(--warn-ink);
+}
+
+.ptour-leg-buffer,
+.ptour-muted,
+.ptour-map-caption,
+.ptour-status-line {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+}
+
+.ptour-access-note,
+.ptour-pin-note {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+}
+
+.ptour-directions-link {
+  color: var(--accent-ink);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+
+.ptour-map {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--hairline-width) solid var(--line-1);
+  border-radius: var(--radius-2);
+  background: var(--bg-well);
+}
+
+.ptour-map-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--radius-1);
+}
+
+.ptour-map-bg {
+  fill: var(--bg-raised);
+  stroke: var(--line-1);
+  stroke-width: 1;
+}
+
+.ptour-map-route {
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ptour-map-stem {
+  stroke: var(--fg-3);
+  stroke-width: 1.5;
+}
+
+.ptour-map-anchor {
+  fill: var(--fg-2);
+}
+
+.ptour-map-pin-circle {
+  fill: var(--accent);
+  stroke: var(--bg-sheet);
+  stroke-width: 2;
+}
+
+.ptour-map-pin-label {
+  fill: var(--on-accent);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+}
+
+.ptour-map-fallback-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-1);
+  background: var(--bg-raised);
+}
+
+.ptour-map-unpinned {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--font-size-small);
+}
+
+.ptour-map-unpinned > ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
+
+@media print {
+  .ptour-workspace {
+    display: block;
+    padding: 0;
+  }
+
+  .ptour-editor-pane {
+    display: none;
+  }
+
+  .ptour-stop-card,
+  .ptour-map {
+    break-inside: avoid;
+  }
+}

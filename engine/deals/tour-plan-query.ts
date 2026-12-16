@@ -55,3 +55,28 @@ export const planningStops = (db: Transaction<DB>) =>
 			),
 		)
 		.orderBy("s.position");
+
+export async function editableTourPlan(
+	db: Transaction<DB>,
+	deal: string,
+	planId: string,
+) {
+	const plan = await db
+		.selectFrom("tour_plan")
+		.select(["id", "revision", "planned_on", "planned_start_time", "notes"])
+		.where("deal_id", "=", deal)
+		.where("id", "=", planId)
+		.where("completed_activity_id", "is", null)
+		.where("cancelled_at", "is", null)
+		.select((eb) =>
+			jsonArrayFrom(
+				planningStops(db).where("s.tour_plan_id", "=", eb.ref("tour_plan.id")),
+			).as("stops"),
+		)
+		.executeTakeFirst();
+	return plan ?? null;
+}
+
+export type EditableTourPlan = NonNullable<
+	Awaited<ReturnType<typeof editableTourPlan>>
+>;

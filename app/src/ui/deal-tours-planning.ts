@@ -13,7 +13,7 @@ export const tourPlanning = z.object({
       message: z.string(),
     }),
   ),
-  stops: z.array(z.object({ position: z.number(), fingerprint: z.string() })),
+  stops: z.array(z.object({ position: z.number(), fingerprint: z.string(), stop_id: z.string().optional() })),
   broker_drafts: z.array(
     z.object({
       party_id: z.uuid(),
