@@ -184,6 +184,24 @@ type OlderSuggestion = {
 	routing_revision: string;
 };
 
+async function versionedSuggestions(
+	db: Tx,
+	older: Map<string, OlderSuggestion>,
+) {
+	if (!older.size) return [];
+	const rows = await db
+		.selectFrom("proposal")
+		.select(["id", "changed_at"])
+		.where("id", "in", [...older.keys()])
+		.limit(older.size)
+		.execute();
+	const versions = new Map(rows.map(({ id, changed_at }) => [id, changed_at]));
+	return [...older.values()].flatMap((item) => {
+		const version = versions.get(item.id);
+		return version ? [{ ...item, version }] : [];
+	});
+}
+
 async function homeMoves(
 	db: Tx,
 	partnerId: string,
@@ -324,7 +342,7 @@ async function homeMoves(
 				} satisfies Candidate;
 			}),
 	];
-	return { moves, older_suggestions: [...older.values()] };
+	return { moves, older_suggestions: await versionedSuggestions(db, older) };
 }
 
 async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {

@@ -143,13 +143,6 @@ export function mountPrefs({ storageKey = PREFERENCES_KEY, legacyKeys = LEGACY_P
   mountedPrefs.set(document, mounted);
   if (document.getElementById("homeRoot")) {
     document.addEventListener("doctorcre:home-count", event => syncNotificationBadge(event.detail));
-  } else if (document.documentElement.hasAttribute?.("data-home-today-from-engine")) {
-    void mountNotificationBadge({
-      async rankedHomeCount() {
-        const { createLiveClient } = await import("./live-client.js");
-        return createLiveClient({ docContext: false }).rankedHomeCount();
-      },
-    });
   }
   return mounted;
 }
@@ -186,18 +179,15 @@ function syncNotificationBadge(count) {
 export async function mountNotificationBadge(client, { elementId = "navUnreadBadge" } = {}) {
   const badge = document.getElementById(elementId);
   const ranked = typeof client?.rankedHomeCount === "function";
-  if (ranked && document.querySelector?.('[data-app-nav-item][href="/"]')) {
-    if (badge?.dataset.homeCount !== undefined) return;
-  } else if (!badge || !ranked && typeof client?.updatesCount !== "function") return;
+  if (!badge || (!ranked && typeof client?.updatesCount !== "function")) return;
   let readSequence = 0;
   const read = async () => {
     const sequence = ++readSequence;
-    const render = count => badge ? renderNotificationBadge(count, badge) : syncNotificationBadge(count);
-    render(null);
+    renderNotificationBadge(null, badge);
     try {
       const count = ranked ? await client.rankedHomeCount() : (await client.updatesCount())?.unread_count;
       if (sequence !== readSequence) return;
-      render(count);
+      renderNotificationBadge(count, badge);
     } catch (error) {
       if (error?.name !== "AbortError") console.warn("Could not read the unread notification count.");
       return false;

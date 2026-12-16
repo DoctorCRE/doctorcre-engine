@@ -79,6 +79,7 @@ const rankedRow = z.object({
   rank_reason: z.string(),
 });
 const olderSuggestion = z.object({
+  version: z.string().min(1),
   id: uuid,
   title: z.string(),
   activity_id: uuid.nullable(),

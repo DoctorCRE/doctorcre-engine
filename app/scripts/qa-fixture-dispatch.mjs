@@ -187,6 +187,7 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
         items: [],
         strip: { working_count: 0, waiting_count: 0, waiting_since: null, failed_count: 0, failed_items: [] },
       },
+      '/api/engine/doc/work/ranked': { items: [], older_suggestions: [], unavailable_sources: [] },
       '/api/engine/doc/work/ready': { items: [] },
       '/api/engine/doc/work/pause-offers': { offers: [] },
       '/api/engine/calendar/critical-dates': { schema_version: 'calendar-critical-dates.v1', critical_dates: [] },
@@ -201,17 +202,10 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       return identify(request)
         ? new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
         : json({ error: 'not_authenticated' }, 401);
-    if (['/api/engine/home/inbox', '/api/engine/doc/work/ranked'].includes(url.pathname) && request.method === 'GET') {
+    if (url.pathname === '/api/engine/home/inbox' && request.method === 'GET') {
       const identity = identify(request);
       if (!identity) return json({ error: 'not_authenticated' }, 401);
       const items = stateFor(identity.namespace).variant === 'empty' ? [] : [{ ...homeReminder, due_on: null }];
-      if (url.pathname === '/api/engine/doc/work/ranked') return json({
-        items: items.map(item => ({
-          kind: 'follow_up', record: { ref: { kind: 'attention_item', id: item.source_id }, label: item.title, href: item.open_url },
-          rank_reason: 'Waiting for review',
-        })),
-        older_suggestions: [], unavailable_sources: [],
-      });
       return json({ ...homeReminderDashboard, reminders: { count: items.length, items } });
     }
     if (url.pathname === '/api/engine/home/today' && request.method === 'GET') {

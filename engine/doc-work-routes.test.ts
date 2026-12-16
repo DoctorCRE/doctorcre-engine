@@ -551,8 +551,11 @@ test("the ranked read separates the owner's older suggestion from a current one 
 			.rowCount,
 		2,
 	);
+	const displayed = own.older_suggestions[0];
+	assert.ok(displayed?.version);
 	const dismiss = () =>
 		f.save(partner, `proposals/${older}/decision`, {
+			expected_version: displayed.version,
 			decision: "dismiss",
 			idempotency_key: randomUUID(),
 		});

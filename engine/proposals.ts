@@ -143,6 +143,7 @@ const edits = {
 	due_on: clearable(isCalendarDate),
 };
 const decision = {
+	expected_version: optional(isText),
 	activity_id: optional(isUuid),
 	idempotency_key: isUuid,
 	decision: (v: unknown): v is "accept" | "dismiss" =>
@@ -795,6 +796,7 @@ async function pendingDecision(
 		exact: !!r.activity_id,
 		grouped:
 			group &&
+			!(r.decision === "dismiss" && r.expected_version !== undefined) &&
 			!r.activity_id &&
 			!!clicked &&
 			groupedDecisionKinds.includes(clicked.kind),
@@ -839,6 +841,8 @@ async function pendingDecision(
 		)
 		.executeTakeFirst();
 	if (!p) return fail(404, "not_found");
+	if (r.expected_version !== undefined && p.changed_at !== r.expected_version)
+		return fail(409, "version_conflict");
 	if (
 		r.activity_id &&
 		(p.activity_kind !== "email" ||

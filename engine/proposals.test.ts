@@ -3208,3 +3208,48 @@ test("a Doc work approval applies its proposal without settling the same thread'
 	assert.equal(undone, 200, JSON.stringify(ended));
 	assert.equal(ended.status, "cancelled");
 });
+
+for (const change of ["new sibling", "edited wording"]) {
+	test(`Clear all leaves a pending suggestion untouched after ${change}`, async () => {
+		const email = randomUUID();
+		const old = randomUUID();
+		const fresh = randomUUID();
+		await db.query(`begin; set local engine.job = 'old_system';
+			insert into activity (id, kind, happened_at) values ('${email}', 'email', now() - interval '22 days');
+			insert into email (activity_id, message_id, sender, subject, body)
+				values ('${email}', '${email}@example.test', 'clinic@example.test', 'Sample plans', 'Review plans.');
+			insert into email_mailbox (activity_id, user_id) values ('${email}', '${USER}');
+			insert into activity_about (activity_id, party_id) values ('${email}', '${CLIENT}');
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, party_id, what, owner_party_id, created_at)
+				values ('${old}', 'next_step', '${email}', 'email', 'Review plans.', 'old_system', '${CLIENT}', 'Original plan', '${USER}', now() - interval '22 days');
+			commit;`);
+		const displayed = await db.query(
+			"select changed_at::text as version from proposal where id = $1",
+			[old],
+		);
+		const edited = change === "edited wording";
+		await db.query(`begin; set local engine.job = 'old_system';
+			${
+				edited
+					? `update proposal set what = 'Edited plan' where id = '${old}'`
+					: `insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, party_id, what, owner_party_id)
+				values ('${fresh}', 'next_step', '${email}', 'email', 'Review plans.', 'old_system', '${CLIENT}', 'Fresh plan', '${USER}')`
+			};
+			commit;`);
+		const [status, receipt] = await decide(old, {
+			decision: "dismiss",
+			expected_version: displayed.rows[0].version,
+		});
+		assert.equal(status, edited ? 409 : 200, JSON.stringify(receipt));
+		if (edited) assert.equal(receipt.error, "version_conflict");
+		const pending = await db.query(
+			"select id, what from proposal where activity_id = $1 and status = 'pending'",
+			[email],
+		);
+		assert.deepEqual(pending.rows, [
+			edited
+				? { id: old, what: "Edited plan" }
+				: { id: fresh, what: "Fresh plan" },
+		]);
+	});
+}

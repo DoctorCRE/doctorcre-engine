@@ -1352,8 +1352,9 @@ export function createInboxClient(
     readDealFilingReason(rpc, id, dealId, signal);
   return {
     read,
-    async dismissSuggestion({ id, activity_id }) {
+    async dismissSuggestion({ id, activity_id, version }) {
       const result = await rpc("decide-engine-home-proposal", {
+        expected_version: version,
         id,
         decision: "dismiss",
         idempotency_key: crypto.randomUUID(),

@@ -342,7 +342,13 @@ test("Inbox lets the partner review or clear only older suggestions and refreshe
         ],
         older_suggestions: [old, changed]
           .filter((item) => state.items.includes(item))
-          .map((item) => ({ id: item.source_id, title: item.title, activity_id: null, routing_revision: "1" })),
+          .map((item) => ({
+            id: item.source_id,
+            title: item.title,
+            activity_id: null,
+            routing_revision: "1",
+            version: "shown",
+          })),
         unavailable_sources: [],
       },
     }),
@@ -351,6 +357,7 @@ test("Inbox lets the partner review or clear only older suggestions and refreshe
     const { name, arguments: args } = route.request().postDataJSON().params;
     if (name !== "decide-engine-home-proposal") return route.fallback();
     assert.equal(args.decision, "dismiss");
+    assert.equal(args.expected_version, "shown");
     writes.push(args.id);
     if (conflict && args.id === changed.source_id)
       return route.fulfill({ status: 409, json: { error: "already_decided" } });
@@ -387,7 +394,7 @@ test("Inbox lets the partner review or clear only older suggestions and refreshe
   await expect(page.getByText(current.title, { exact: true })).toBeVisible();
 });
 
-test("QA navigation shows the ranked count on Home and on another screen", async (t) => {
+test("QA Home hides an empty ranking and Settings never requests it", async (t) => {
   const server = await (await createQaServer()).start();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -398,9 +405,15 @@ test("QA navigation shows the ranked count on Home and on another screen", async
   await page.request.post(`${server.origin}/api/test/seed`, {
     data: { namespace: "ranked-home", viewer: "joe", reset: true },
   });
-  for (const path of ["/", "/settings"]) {
-    await page.goto(server.origin + path);
-    await expect(page.locator("#navUnreadBadge")).toHaveText("1");
-  }
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/engine/doc/work/ranked")) reads.push(request.url());
+  });
+  await page.goto(server.origin + "/");
+  await expect(page.locator("#navUnreadBadge")).toHaveCount(1);
+  await expect(page.locator("#navUnreadBadge")).toBeHidden();
+  await page.goto(server.origin + "/settings");
+  await expect(page.locator('[data-app-nav-item][href="/"]').first()).toBeAttached();
+  assert.equal(reads.length, 1);
   assert.deepEqual(errors, []);
 });
