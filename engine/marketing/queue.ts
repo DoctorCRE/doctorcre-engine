@@ -5,26 +5,39 @@ import {
 	jsonBuildObject,
 	jsonObjectFrom,
 } from "kysely/helpers/postgres";
+import pg from "pg";
 import { z } from "zod";
+import { marketingPlan } from "../../shared/marketing-plan.ts";
+import { refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
+import { failureKind } from "../failure.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
+import type { NextSaveEnv } from "../next-door.ts";
+import { runNextSave } from "../next-save.ts";
+import { saveIntakePost } from "../post-intake.ts";
 import { asText, DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
+import { SaveRefusal, sortedHash } from "../save.ts";
 import { isUuid } from "../uuid.ts";
-import { readWeeklyContentPlan } from "./brain-plan.ts";
+import { readWeeklyContentPlan, resolvePlanSources } from "./brain-plan.ts";
+import { brandFirewall, readBrandTerms } from "./brand-firewall.ts";
+import { accountGuidance } from "./guidance.ts";
+import { scanPostIdentifiers } from "./identifier-scan.ts";
+import { platformRefusals } from "./platforms/rules.ts";
 
 type ByteRange = { offset: number; length: number };
-type QueueEnv = DatabaseEnv & {
-	Bindings: {
-		POST_MEDIA?: {
-			head(key: string): Promise<Pick<R2Object, "size"> | null>;
-			get(
-				key: string,
-				options?: { range: ByteRange },
-			): Promise<Pick<R2ObjectBody, "body" | "size"> | null>;
+type QueueEnv = DatabaseEnv &
+	NextSaveEnv & {
+		Bindings: {
+			POST_MEDIA?: {
+				head(key: string): Promise<Pick<R2Object, "size"> | null>;
+				get(
+					key: string,
+					options?: { range: ByteRange },
+				): Promise<Pick<R2ObjectBody, "body" | "size"> | null>;
+			};
 		};
 	};
-};
 
 /**
  * One RFC 9110 byte range. Null serves the whole file, as the RFC allows for a
@@ -489,6 +502,207 @@ partnerMarketingQueue.get("/marketing/queue/plan", async (c) => {
 	return result.plan
 		? c.json(result.plan)
 		: c.json({ error: "voice_not_approved" }, 422);
+});
+
+const planText = z.string().refine((value) => /\S/.test(value));
+const queuePlanRequest = z.strictObject({
+	idempotency_key: z.uuid(),
+	week: z.string().refine(isMonday),
+	draft: z.strictObject({
+		format: z.literal("post"),
+		social_account_id: z.uuid().transform((value) => value.toLowerCase()),
+		audience: planText,
+		angle: planText,
+		body: planText,
+		sources: marketingPlan.shape.drafts.element.shape.sources.min(1),
+	}),
+});
+
+const planRefusalStatus = {
+	not_your_account: 403,
+	post_exists: 409,
+	format_not_offered: 422,
+	identifier_found: 422,
+	brand_firewall: 422,
+	platform_rules: 422,
+	no_plan_slot: 422,
+	plan_source_changed: 422,
+	guidance_changed: 422,
+} as const;
+
+class PlanRefusal extends Error {
+	readonly error: keyof typeof planRefusalStatus;
+	constructor(error: keyof typeof planRefusalStatus) {
+		super(error);
+		this.error = error;
+	}
+}
+
+function planPostId(
+	week: string,
+	draft: z.infer<typeof queuePlanRequest>["draft"],
+) {
+	const sources = [
+		...new Set(
+			draft.sources.map(({ title, url }) => JSON.stringify([title, url])),
+		),
+	].sort();
+	const hash = sortedHash({
+		kind: "weekly-content-plan",
+		week,
+		...draft,
+		sources,
+	});
+	return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+async function queuePlanDraft(
+	db: Transaction<DB>,
+	{ week, draft }: z.infer<typeof queuePlanRequest>,
+	host: string,
+) {
+	const { social_account_id, body, angle, audience } = draft;
+	const account = await db
+		.selectFrom("social_account as a")
+		.innerJoin("party as owner", "owner.id", "a.owner_party_id")
+		.select([
+			"a.platform",
+			asText(sql<string | null>`a.engine_publishes_from`).as(
+				"engine_publishes_from",
+			),
+			sql<boolean>`exists (select from platform_format f where f.platform = a.platform and f.format = 'text')`.as(
+				"text_offered",
+			),
+		])
+		.where("a.id", "=", social_account_id)
+		.where(
+			sql<boolean>`knowledge_partner() is not null and (owner.id = knowledge_partner() or owner.kind = 'company')`,
+		)
+		.forShare("a")
+		.executeTakeFirst();
+	if (!account) throw new PlanRefusal("not_your_account");
+	const id = planPostId(week, draft);
+	if (
+		await db
+			.selectFrom("post")
+			.select("id")
+			.where("id", "=", id)
+			.executeTakeFirst()
+	)
+		throw new PlanRefusal("post_exists");
+	if (!account.text_offered) throw new PlanRefusal("format_not_offered");
+	const matches = await scanPostIdentifiers(db, [
+		body,
+		angle,
+		audience,
+		...draft.sources.flatMap(({ title, url }) => [title, url]),
+	]);
+	if (matches.length) throw new PlanRefusal("identifier_found");
+	const { platform } = account;
+	if (
+		brandFirewall({ platform, text: body, brand: await readBrandTerms(db) })
+			.length
+	)
+		throw new PlanRefusal("brand_firewall");
+	if (
+		platformRefusals({
+			platform,
+			format: "text",
+			text: body,
+			media_count: 0,
+			long_posts: true,
+		}).length
+	)
+		throw new PlanRefusal("platform_rules");
+
+	const weekEnd = sql`(${week}::date + 7)::timestamp at time zone 'America/Chicago'`;
+	const latest = sql`(${weekEnd}) - interval '1 microsecond'`;
+	const slot = await db
+		.selectNoFrom(
+			asText(sql<string>`greatest(
+				(${week}::date + time '08:30') at time zone 'America/Chicago',
+				least(now() + interval '24 hours', ${latest})
+			)`)
+				.$notNull()
+				.as("scheduled_at"),
+		)
+		.where(sql<boolean>`${latest} > now() + interval '1 hour'`)
+		.executeTakeFirst();
+	if (!slot) throw new PlanRefusal("no_plan_slot");
+	const sources = await resolvePlanSources(db, week, draft.sources);
+	if (!sources) throw new PlanRefusal("plan_source_changed");
+	const guidance = await accountGuidance(db, {
+		account: social_account_id,
+		format: "text",
+	});
+	if (!guidance) throw new PlanRefusal("guidance_changed");
+
+	return saveIntakePost(
+		db,
+		{
+			id,
+			social_account_id,
+			guidance_hash: guidance.hash,
+			format: "text",
+			scheduled_at: slot.scheduled_at,
+			text: body,
+			media: [],
+			// Plan drafts have no writing quality scores and require a partner's review.
+			approval_reasons: ["quality_warning"],
+			quality_checks: [],
+			links: [],
+			idea: {
+				id,
+				angle,
+				hook: angle,
+				pillar: audience,
+				is_exploration: true,
+				scope: [],
+				sources,
+			},
+		},
+		{ ...account, ...slot },
+		host,
+		undefined,
+	);
+}
+
+partnerMarketingQueue.post("/marketing/queue/plan", async (c) => {
+	const parsed = queuePlanRequest.safeParse(
+		await c.req.json().catch(() => undefined),
+	);
+	if (!parsed.success) return c.json({ error: "invalid_plan_draft" }, 400);
+	const database = c.env.DATABASE_WRITER;
+	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
+	try {
+		const result = await runNextSave(
+			database.connectionString,
+			{
+				stamp: c.get("stamp"),
+				verb: "marketing-queue-plan",
+				args: parsed.data,
+				partnerReceipt: true,
+			},
+			(db) => queuePlanDraft(db, parsed.data, new URL(c.req.url).host),
+		);
+		return c.json(result, result.replayed === true ? 200 : 201);
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		if (error instanceof PlanRefusal)
+			return c.json({ error: error.error }, planRefusalStatus[error.error]);
+		if (error instanceof pg.DatabaseError) {
+			switch (error.constraint) {
+				case "post_pkey":
+					return c.json({ error: "post_exists" }, 409);
+				case "post_rotation":
+					return c.json({ error: "rotation_conflict" }, 422);
+				case "idea_source_approved":
+					return c.json({ error: "plan_source_changed" }, 422);
+			}
+		}
+		console.warn("Marketing plan save failed", failureKind(error));
+		return c.json(DATABASE_UNAVAILABLE, 503);
+	}
 });
 
 partnerMarketingQueue.get("/marketing/media/:documentId", async (c) => {

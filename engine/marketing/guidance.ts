@@ -7,6 +7,7 @@ import {
 	scopeKnowledgeForSlot,
 } from "../../shared/marketing-guidance.ts";
 import type { DB } from "../next-database.d.ts";
+import { readBrainEvidence } from "./brain-plan.ts";
 
 export const guidanceQuery = z.union([
 	z.strictObject({ post_id: z.uuid() }),
@@ -88,6 +89,9 @@ export async function postGuidance(db: Transaction<DB>, id: string) {
 			"format",
 			"guidance_hash",
 			"idea_id",
+			sql<string>`date_trunc('week', scheduled_at at time zone 'America/Chicago')::date::text`.as(
+				"week",
+			),
 		])
 		.where("id", "=", id)
 		.executeTakeFirst();
@@ -103,8 +107,13 @@ export async function postGuidance(db: Transaction<DB>, id: string) {
 			.where("item_id", "is not", null)
 			.execute();
 		const approved = new Set(current.entries.map(({ item_id }) => item_id));
-		if (sources.some(({ item_id }) => item_id && !approved.has(item_id)))
-			return null;
+		const citations = sources.flatMap(({ item_id }) =>
+			item_id && !approved.has(item_id) ? [item_id] : [],
+		);
+		if (citations.length) {
+			const { evidence } = await readBrainEvidence(db, post.week, citations);
+			if (evidence.length !== citations.length) return null;
+		}
 	}
 	return current;
 }

@@ -60,7 +60,11 @@ function normalized(value: string) {
 		.trim();
 }
 
-async function readBrainEvidence(db: Transaction<DB>, week: string) {
+export async function readBrainEvidence(
+	db: Transaction<DB>,
+	week: string,
+	items?: string[],
+) {
 	const { rows } = await sql<
 		Evidence & { kind: "evidence" | "story" | "voice" }
 	>`
@@ -71,6 +75,7 @@ async function readBrainEvidence(db: Transaction<DB>, week: string) {
 			from knowledge_item i
 			cross join lateral live_knowledge_revision(i.id) r
 			where i.private_to_user_id is null
+				and ${items ? sql`i.id = any(${items}::uuid[])` : sql`true`}
 				and exists (select from knowledge_revision_topic t where t.item_id = i.id
 					and t.topic in ('case_study', 'marketing_voice', 'marketing_claims',
 						'client_education', 'lease_terms', 'site_selection', 'purchase_and_ground_up'))
@@ -106,6 +111,29 @@ async function readBrainEvidence(db: Transaction<DB>, week: string) {
 		companyVoice: rows.some(({ kind }) => kind === "voice"),
 		deferred: rows.filter(({ kind }) => kind === "story").length,
 	};
+}
+
+export async function resolvePlanSources(
+	db: Transaction<DB>,
+	week: string,
+	sources: Draft["sources"],
+) {
+	const { evidence } = await readBrainEvidence(db, week);
+	const keys = new Map(
+		evidence
+			.toReversed()
+			.map(({ key, title, url }) => [
+				JSON.stringify([title, sourceUrl(url)]),
+				key,
+			]),
+	);
+	const items = new Set<string>();
+	for (const { title, url } of sources) {
+		const item = keys.get(JSON.stringify([title, url]));
+		if (!item) return;
+		items.add(item);
+	}
+	return [...items].map((item_id) => ({ item_id }));
 }
 
 async function readRadarEvidence(
