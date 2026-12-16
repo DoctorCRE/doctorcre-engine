@@ -31,9 +31,13 @@ function migration(source: string) {
 }
 
 function manifestGrowth(current: ReturnType<typeof migration>): string[] {
-  const base = spawnSync("git", ["merge-base", "origin/main", "HEAD"], { encoding: "utf8" });
-  if (base.status !== 0) return [];
-  const ref = `${base.stdout.trim()}:./scripts/typescript-migration.json`;
+  let base = process.env.BASE_SHA;
+  if (!base) {
+    const result = spawnSync("git", ["merge-base", "origin/main", "HEAD"], { encoding: "utf8" });
+    if (result.status !== 0) return [];
+    base = result.stdout.trim();
+  }
+  const ref = `${base}:./scripts/typescript-migration.json`;
   const previous = migration(execFileSync("git", ["show", ref], { encoding: "utf8" }));
   const allowed = new Set(previous.legacyJavaScript);
   const added = current.legacyJavaScript.filter((path) => !allowed.has(path));
@@ -49,6 +53,7 @@ export function unexpectedJavaScript(paths: string[], allowed: Scope): string[] 
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.chdir(resolve(import.meta.dirname, ".."));
   const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
     encoding: "utf8",
   })
