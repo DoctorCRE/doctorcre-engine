@@ -232,6 +232,8 @@ flowchart LR
   a-deals ---|3| a-home-calendar
   a-doc["Doc"]
   a-deals ---|5| a-doc
+  a-weekly-call["Weekly call"]
+  a-deals ---|2| a-weekly-call
   a-invoices["Invoices"]
   a-deals ---|5| a-invoices
   a-tours["Tours"]
@@ -257,6 +259,7 @@ flowchart LR
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
+  click a-weekly-call href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-weekly-call.md"
   click a-invoices href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-invoices.md"
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
   click a-website href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-website.md"
@@ -573,6 +576,8 @@ flowchart LR
   a-activity ---|12| a-home-calendar
   a-doc["Doc"]
   a-activity ---|1| a-doc
+  a-weekly-call["Weekly call"]
+  a-activity ---|1| a-weekly-call
   a-tours["Tours"]
   a-activity ---|2| a-tours
   a-client-portal["Client portal"]
@@ -582,6 +587,7 @@ flowchart LR
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
+  click a-weekly-call href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-weekly-call.md"
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
   click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
@@ -621,6 +627,8 @@ config:
 ---
 flowchart LR
   a-doc["Doc"]
+  a-weekly-call["Weekly call"]
+  a-doc ---|3| a-weekly-call
   a-users-jobs["Users and jobs"]
   a-doc ---|20| a-users-jobs
   a-changes-preferences["Changes and preferences"]
@@ -628,9 +636,27 @@ flowchart LR
   a-ontology["Ontology"]
   a-doc ---|1| a-ontology
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
+  click a-weekly-call href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-weekly-call.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
   click a-ontology href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-ontology.md"
+```
+
+### Weekly call
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  a-weekly-call["Weekly call"]
+  a-users-jobs["Users and jobs"]
+  a-weekly-call ---|4| a-users-jobs
+  click a-weekly-call href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-weekly-call.md"
+  click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
 ### Invoices

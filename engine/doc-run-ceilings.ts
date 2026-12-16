@@ -19,6 +19,8 @@ export const docRunCeilings = {
 	portal_upload: ceilings(1200),
 	website_inquiry: ceilings(1200),
 	collector_failed: ceilings(1200),
+	weekly_call: ceilings(1200),
+	weekly_update: ceilings(1200),
 	chat: ceilings(600),
 	mail: ceilings(180),
 };
