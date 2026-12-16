@@ -13,6 +13,7 @@ import {
 	db,
 	deal,
 	dealWithoutRoles,
+	lead,
 	listingAgent,
 	other,
 	owner,
@@ -229,5 +230,29 @@ test("an unavailable agenda leaves overdue Home moves ranked", async (t) => {
 		items.find((item) => item.record.ref.id === overdue)?.rank_reason,
 		"5 days overdue",
 	);
+	assert.deepEqual(items, before.items);
+});
+
+test("an agenda outage keeps confirmed lead follow-ups ahead of less overdue moves", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const overdue = await overdueStep();
+	const followUp = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.user_id = '${owner}';
+		insert into next_step (id, party_id, owner_party_id, what, due_on)
+		values ('${followUp}', '${lead}', '${owner}', 'Review space plans', '2025-12-28');
+		commit;
+	`);
+	const before = await rank();
+	assert.deepEqual(before.unavailable_sources, []);
+	assert.equal(before.items[0]?.record.ref.id, followUp);
+	assert.equal(before.items[1]?.record.ref.id, overdue);
+	await db.query("revoke select on calendar_agenda from engine_reader");
+	const { items, unavailable_sources } = await rank();
+	assert.deepEqual(unavailable_sources, ["meeting_preps"]);
+	assert.equal(items[0]?.record.ref.id, followUp);
+	assert.equal(items[0]?.rank_reason, "6 days overdue");
 	assert.deepEqual(items, before.items);
 });

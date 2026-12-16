@@ -11,7 +11,12 @@ import { criticalDateLabel } from "./deals/checklist.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
 import { readHomeAttentionInbox, readHomeInbox } from "./home-inbox.ts";
 import { authorizedProposalRoutes } from "./home-inbox-review.ts";
-import { dealStepUrl } from "./home-steps.ts";
+import {
+	datedPartnerSteps,
+	dealStepUrl,
+	stepItemId,
+	visibleLeadReminder,
+} from "./home-steps.ts";
 import { readAgendaPreps } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { activityDay, daysUntil } from "./plain-activity.ts";
@@ -54,8 +59,48 @@ function attentionSource(
 	return { ref: { kind: "attention_item", id }, label, href };
 }
 
-// The v6 snapshot reads the calendar too. The earlier dashboard can still supply
-// open cards during an outage, with mailbox, release and clear rules applied.
+async function leadReminders(
+	db: Tx,
+	partnerId: string,
+	at: string,
+	cleared: ReadonlySet<string>,
+) {
+	const now = sql`${at}::timestamptz`;
+	const { rows } = await sql<{
+		id: string;
+		party_id: string;
+		name: string;
+		due_on: string;
+		created_at: string;
+	}>`
+		select s.id, s.party_id, p.name, s.due_on, s.created_at
+		${datedPartnerSteps(now)}
+			and s.owner_party_id = ${partnerId}::uuid and ${visibleLeadReminder(now)}
+	`.execute(db);
+	return rows.flatMap(({ id, party_id, name, due_on, created_at }) => {
+		const item_id = stepItemId({ id, call_follow_up: false });
+		if (cleared.has(item_id)) return [];
+		return [
+			{
+				item_id,
+				source_id: id,
+				action_id: id,
+				section: "inbox",
+				title: "Follow up",
+				context_label: name,
+				open_url: `/leads/${party_id}?step=${id}`,
+				activity_at: created_at,
+				due_on,
+				deal_id: null,
+				estimated_fee: null,
+				merged_source_ids: [id],
+			},
+		];
+	});
+}
+
+// The calendar-free dashboard predates lead reminders. A lead with another
+// role can already have a card, so keep one move per Home item.
 async function homeWithoutCalendar(
 	db: Tx,
 	partnerId: string,
@@ -72,8 +117,11 @@ async function homeWithoutCalendar(
 		cleared,
 	);
 	const attention = await readReleasedAttention(db, partnerId, at);
+	const leads = await leadReminders(db, partnerId, at, cleared);
+	const leadIds = new Set(leads.map((card) => card.item_id));
+	const cards = "reminders" in home ? home.reminders.items : [];
 	return {
-		cards: "reminders" in home ? home.reminders.items : [],
+		cards: [...cards.filter((card) => !leadIds.has(card.item_id)), ...leads],
 		attention: visibleAttention(attention, cleared),
 	};
 }
