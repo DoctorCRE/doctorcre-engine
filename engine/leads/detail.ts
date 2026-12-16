@@ -30,7 +30,6 @@ import {
 	readOldRecordNames,
 	recordLinks,
 } from "../old-record-names.ts";
-import { candidateField } from "../prospect-eligibility.ts";
 import { asText, inJsonbOrder, type Reader } from "../reader.ts";
 import { searchableLead } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
@@ -348,20 +347,61 @@ type LeadInquiry = Pick<
 	party: { party_id: string; name: string };
 };
 
-const practiceResearch = sql`select coalesce(jsonb_agg(jsonb_build_object(
-	'flag_id', c.id, 'kind', 'practice', 'source', c.source, 'observed_at', c.created_at,
-	'found', true, 'expired', false, 'expires_on', null, 'proposes_correction', false,
-	'value', jsonb_strip_nulls(jsonb_build_object('address', address, 'website', website))
-) order by c.created_at desc, c.id), '[]')
+type PracticeResearch = Pick<
+	LeadFinding,
+	"flag_id" | "source" | "observed_at"
+> & {
+	addresses: unknown[];
+	websites: unknown[];
+};
+
+function practiceValues(keys: string[]) {
+	const records = [
+		sql`source_row`,
+		sql`source_row->'pool'`,
+		sql`source_row->'row'`,
+	];
+	const values = records.flatMap((record) =>
+		keys.map((key) => sql`(${record})->${sql.lit(key)}`),
+	);
+	return sql`jsonb_build_array(${sql.join(values)})`;
+}
+
+const practiceResearch = sql`select coalesce(jsonb_agg(c order by observed_at desc, flag_id), '[]')
 from (
-	select id, source, created_at,
-		${candidateField(sql.ref("source_row"), ["street_address", "practice_address", "property_address", "address"])} as street,
-		${candidateField(sql.ref("source_row"), ["website_url", "website"])} as website
+	select id as flag_id, source, created_at as observed_at,
+		${practiceValues(["street_address", "practice_address", "property_address", "address"])} as addresses,
+		${practiceValues(["website_url", "website"])} as websites
 	from candidate where status = 'promoted' and promoted_party_id = opened.id
 	order by created_at desc, id limit ${EVIDENCE_LIMIT}
-) c
-cross join lateral (select case when street !~ '^[^[:space:]@]+@[^[:space:]@]+$' then street end as address) office
-where address is not null or website is not null`;
+) c`;
+
+function practiceFinding({
+	addresses,
+	websites,
+	...source
+}: PracticeResearch): LeadFinding[] {
+	const text = (value: unknown) =>
+		typeof value === "string" ? value.trim() : "";
+	const address = addresses
+		.map(text)
+		.find((value) => value && !/^[^\s@]+@[^\s@]+$/.test(value));
+	const website = websites
+		.map(text)
+		.find((value) => /^https?:\/\//i.test(value) && URL.parse(value)?.hostname);
+	if (!address && !website) return [];
+	return [
+		{
+			...source,
+			kind: "practice",
+			found: true,
+			expired: false,
+			expires_on: null,
+			proposes_correction: false,
+			value: { ...(address && { address }), ...(website && { website }) },
+		},
+	];
+}
 
 const leadInquiries = sql`select coalesce(jsonb_agg(jsonb_build_object(
 	'id', i.id, 'received_at', i.received_at, 'outcome', i.outcome,
@@ -473,7 +513,7 @@ export async function readNextLeadDetail(
 			OpenedLead & {
 				inquiries: LeadInquiry[];
 				county: string | null;
-				practice: LeadFinding[];
+				practice: PracticeResearch[];
 			}
 	>`
 		with lead_board as materialized (${nextLeadBoardRows(partyId)})
@@ -534,7 +574,10 @@ export async function readNextLeadDetail(
 			handling_advice: null,
 			research: {
 				...detail.research,
-				evidence: [...detail.research.evidence, ...opened.practice],
+				evidence: [
+					...detail.research.evidence,
+					...opened.practice.flatMap(practiceFinding),
+				],
 				next_step:
 					detail.research.state === "needs_research"
 						? "Save findings from practice website, registry and filings."
