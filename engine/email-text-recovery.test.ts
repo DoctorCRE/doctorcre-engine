@@ -36,7 +36,6 @@ type Email = {
 	messageId: boolean;
 	mailboxes: string[];
 };
-// biome-ignore format: one email per line
 const emails: Email[] = [
 	{ n: 10, split: false, messageId: false, mailboxes: [ONE] }, // one hxstore key
 	{ n: 11, split: false, messageId: true, mailboxes: [ONE] }, // filed to two records, one key
@@ -63,21 +62,86 @@ type Old = {
 	item?: string;
 };
 // 111 and 112 are one email filed to two records; 122 is the same item under another account.
-// biome-ignore format: one old row per line
 const old: Old[] = [
 	{ n: 110, email: 10, owner: "partner_one", account: JOE, item: key("ten") },
-	{ n: 111, email: 11, owner: "partner_one", account: JOE, item: key("eleven") },
-	{ n: 112, email: 11, owner: "partner_one", account: JOE, item: key("eleven") },
-	{ n: 113, email: 12, owner: "partner_one", account: JOE, item: key("twelve-one") },
-	{ n: 114, email: 12, owner: "partner_two", account: DELL, item: key("twelve-two") },
-	{ n: 122, email: 12, owner: "partner_two", account: ALIAS, item: key("twelve-two") },
-	{ n: 115, email: 13, owner: "partner_one", account: JOE, item: key("thirteen-a") },
-	{ n: 116, email: 13, owner: "partner_one", account: JOE, item: key("thirteen-b") },
-	{ n: 117, email: 14, owner: "partner_one", account: JOE, item: "intake:fingerprint-14" },
+	{
+		n: 111,
+		email: 11,
+		owner: "partner_one",
+		account: JOE,
+		item: key("eleven"),
+	},
+	{
+		n: 112,
+		email: 11,
+		owner: "partner_one",
+		account: JOE,
+		item: key("eleven"),
+	},
+	{
+		n: 113,
+		email: 12,
+		owner: "partner_one",
+		account: JOE,
+		item: key("twelve-one"),
+	},
+	{
+		n: 114,
+		email: 12,
+		owner: "partner_two",
+		account: DELL,
+		item: key("twelve-two"),
+	},
+	{
+		n: 122,
+		email: 12,
+		owner: "partner_two",
+		account: ALIAS,
+		item: key("twelve-two"),
+	},
+	{
+		n: 115,
+		email: 13,
+		owner: "partner_one",
+		account: JOE,
+		item: key("thirteen-a"),
+	},
+	{
+		n: 116,
+		email: 13,
+		owner: "partner_one",
+		account: JOE,
+		item: key("thirteen-b"),
+	},
+	{
+		n: 117,
+		email: 14,
+		owner: "partner_one",
+		account: JOE,
+		item: "intake:fingerprint-14",
+	},
 	{ n: 118, email: 15 },
-	{ n: 119, email: 16, owner: "partner_two", account: DELL, item: key("sixteen") },
-	{ n: 120, email: 18, owner: "partner_one", account: JOE, item: key("eighteen") },
-	{ n: 121, email: 19, owner: "partner_one", account: JOE, item: key("nineteen") },
+	{
+		n: 119,
+		email: 16,
+		owner: "partner_two",
+		account: DELL,
+		item: key("sixteen"),
+	},
+	{
+		n: 120,
+		email: 18,
+		owner: "partner_one",
+		account: JOE,
+		item: key("eighteen"),
+	},
+	{
+		n: 121,
+		email: 19,
+		owner: "partner_one",
+		account: JOE,
+		item: key("nineteen"),
+	},
 ];
 const identity = (o: Old) => {
 	if (!o.owner) return "null";

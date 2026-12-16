@@ -1594,18 +1594,65 @@ test("imported history excludes events backed by copied deal records", async (t)
 			values ('${id(823)}', '${deal}', 'other', 'Example terms.pdf', 'deal_documents', 'example.pdf',
 			 'application/pdf', repeat('a', 64), 10, '${later}');
 		`);
-		// biome-ignore format: keep each event and its missing-record counterpart on one row
 		const cases = [
 			["phase move", "update-deal", "phase", { phase: "closed" }, at],
 			["won outcome", "update-deal", "outcome", { outcome: "won" }, at],
 			["lost outcome", "update-deal", "outcome", { outcome: "lost" }, later],
-			["critical date", "add-critical-date", null, { kind: "lease_expiration", due_on: "2030-02-01" }, at],
-			["activity", "log-activity", null, { activity: id(70), kind: "note" }, at, { activity: id(899), kind: "note" }],
-			["next action", "set-next-action", null, { next_action: "Send example terms" }, at],
-			["post-call action", "resolve-post-call-candidate", "next_action", { next_action_id: id(822) }, at, { next_action_id: id(899) }],
-			["completed action", "complete-action", "status", { next_action_id: id(821), status: "done" }, later],
-			["completed single action", "complete-one-action", "status", { next_action_id: id(822), status: "done" }, later],
-			["document attachments", "backfill-document-attachments", "document.attachments", { document_id: id(824), attachments: { pdf: id(823), working: null } }, at, { document_id: id(824), attachments: { pdf: id(823), working: id(899) } }],
+			[
+				"critical date",
+				"add-critical-date",
+				null,
+				{ kind: "lease_expiration", due_on: "2030-02-01" },
+				at,
+			],
+			[
+				"activity",
+				"log-activity",
+				null,
+				{ activity: id(70), kind: "note" },
+				at,
+				{ activity: id(899), kind: "note" },
+			],
+			[
+				"next action",
+				"set-next-action",
+				null,
+				{ next_action: "Send example terms" },
+				at,
+			],
+			[
+				"post-call action",
+				"resolve-post-call-candidate",
+				"next_action",
+				{ next_action_id: id(822) },
+				at,
+				{ next_action_id: id(899) },
+			],
+			[
+				"completed action",
+				"complete-action",
+				"status",
+				{ next_action_id: id(821), status: "done" },
+				later,
+			],
+			[
+				"completed single action",
+				"complete-one-action",
+				"status",
+				{ next_action_id: id(822), status: "done" },
+				later,
+			],
+			[
+				"document attachments",
+				"backfill-document-attachments",
+				"document.attachments",
+				{ document_id: id(824), attachments: { pdf: id(823), working: null } },
+				at,
+				{
+					document_id: id(824),
+					attachments: { pdf: id(823), working: id(899) },
+				},
+			],
 		] as const;
 		for (const [
 			index,

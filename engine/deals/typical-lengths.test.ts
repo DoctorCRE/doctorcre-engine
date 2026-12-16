@@ -5,15 +5,26 @@ import pg from "pg";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 
-// biome-ignore format: one row per lease to-do reads as a table.
 const EXPECTED_LEASE = [
-	["before_research", "pending", 7], ["representation", "research", 7], ["requirements", "research", 7],
-	["market_survey", "site_selection", 7], ["tour_notes", "site_selection", 12],
-	["loi_submission", "negotiation", 14], ["loi_grid", "negotiation", 21], ["business_terms", "negotiation", 20],
-	["contract_draft", "legal", 10], ["attorney_comments", "legal", 21], ["legal_review", "legal", 10], ["ti_scope", "legal", 14],
-	["executed_lease", "closing", 14], ["commencement_letter", "closing", 10], ["executed_comp", "closing", 7],
-	["expiration_recorded", "closing", 6], ["check_in_90_day", "closing", 90],
-	["invoice_recorded", "closed", 3], ["commission_received", "closed", 30],
+	["before_research", "pending", 7],
+	["representation", "research", 7],
+	["requirements", "research", 7],
+	["market_survey", "site_selection", 7],
+	["tour_notes", "site_selection", 12],
+	["loi_submission", "negotiation", 14],
+	["loi_grid", "negotiation", 21],
+	["business_terms", "negotiation", 20],
+	["contract_draft", "legal", 10],
+	["attorney_comments", "legal", 21],
+	["legal_review", "legal", 10],
+	["ti_scope", "legal", 14],
+	["executed_lease", "closing", 14],
+	["commencement_letter", "closing", 10],
+	["executed_comp", "closing", 7],
+	["expiration_recorded", "closing", 6],
+	["check_in_90_day", "closing", 90],
+	["invoice_recorded", "closed", 3],
+	["commission_received", "closed", 30],
 ] as const;
 
 const alex = randomUUID();

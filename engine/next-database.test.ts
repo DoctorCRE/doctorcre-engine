@@ -130,11 +130,49 @@ const phases = [
 ];
 
 // Our LOI, the landlord's counter, our response, and their acceptance of it.
-// biome-ignore format: one row per round
 const ROUNDS = [
-	["client", CLIENT, "2026-03-02", "countered", 32, 9, 60, 40, 3, "2026-07-01", null, null],
-	["listing_agent", AGENT, "2026-03-09", "countered", 34.5, 9.5, 84, 25, 2, null, 90, null],
-	["client", CLIENT, "2026-03-12", "accepted", 33.5, 9.5, 84, 30, 2, null, 90, "Example exclusive use"],
+	[
+		"client",
+		CLIENT,
+		"2026-03-02",
+		"countered",
+		32,
+		9,
+		60,
+		40,
+		3,
+		"2026-07-01",
+		null,
+		null,
+	],
+	[
+		"listing_agent",
+		AGENT,
+		"2026-03-09",
+		"countered",
+		34.5,
+		9.5,
+		84,
+		25,
+		2,
+		null,
+		90,
+		null,
+	],
+	[
+		"client",
+		CLIENT,
+		"2026-03-12",
+		"accepted",
+		33.5,
+		9.5,
+		84,
+		30,
+		2,
+		null,
+		90,
+		"Example exclusive use",
+	],
 ] as const;
 const rounds = ROUNDS.map(
 	(
@@ -7674,42 +7712,116 @@ const newResearch = (fields: Record<string, string | number | null> = {}) =>
 		...fields,
 	});
 
-// biome-ignore format: one row per refusal
 const CLIENT_REFUSALS: Case[] = [
 	[`update client set status = 'active_deal'`, "client_status_check"],
 	[`update client set status = 'past_client'`, "client_status_check"],
 	[`update client set client_type = 'unknown'`, "client_client_type_fkey"],
-	[`insert into client (party_id) values ('${AGENT}')`, "client_party_id_role_fkey"],
-	[`insert into client (party_id, role) values ('${AGENT}', 'listing_agent')`, "client_role_check"],
-	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', ' ')`, "client_vertical_vertical_check"],
-	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', ' Example')`, "client_vertical_vertical_check"],
-	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', 'Example unlisted type')`, "client_vertical_listed_type"],
-	[`insert into client_vertical (party_id, vertical, subtype) values ('${CLIENT}', 'Dental', ' ')`, "client_vertical_subtype_check"],
-	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', 'Dental'), ('${CLIENT}', 'Optometry')`, "client_vertical_pkey"],
-	[`insert into client_vertical (party_id, vertical) values ('${AGENT}', 'Dental')`, "client_vertical_party_id_role_fkey"],
-	[`insert into client_vertical (party_id, role, vertical) values ('${AGENT}', 'listing_agent', 'Dental')`, "client_vertical_role_check"],
+	[
+		`insert into client (party_id) values ('${AGENT}')`,
+		"client_party_id_role_fkey",
+	],
+	[
+		`insert into client (party_id, role) values ('${AGENT}', 'listing_agent')`,
+		"client_role_check",
+	],
+	[
+		`insert into client_vertical (party_id, vertical) values ('${CLIENT}', ' ')`,
+		"client_vertical_vertical_check",
+	],
+	[
+		`insert into client_vertical (party_id, vertical) values ('${CLIENT}', ' Example')`,
+		"client_vertical_vertical_check",
+	],
+	[
+		`insert into client_vertical (party_id, vertical) values ('${CLIENT}', 'Example unlisted type')`,
+		"client_vertical_listed_type",
+	],
+	[
+		`insert into client_vertical (party_id, vertical, subtype) values ('${CLIENT}', 'Dental', ' ')`,
+		"client_vertical_subtype_check",
+	],
+	[
+		`insert into client_vertical (party_id, vertical) values ('${CLIENT}', 'Dental'), ('${CLIENT}', 'Optometry')`,
+		"client_vertical_pkey",
+	],
+	[
+		`insert into client_vertical (party_id, vertical) values ('${AGENT}', 'Dental')`,
+		"client_vertical_party_id_role_fkey",
+	],
+	[
+		`insert into client_vertical (party_id, role, vertical) values ('${AGENT}', 'listing_agent', 'Dental')`,
+		"client_vertical_role_check",
+	],
 	[newResearch({ party_id: AGENT }), "client_research_party_id_role_fkey"],
-	[newResearch({ party_id: AGENT, role: "listing_agent" }), "client_research_role_check"],
+	[
+		newResearch({ party_id: AGENT, role: "listing_agent" }),
+		"client_research_role_check",
+	],
 	[newResearch({ kind: " " }), "client_research_kind_check"],
 	[newResearch({ source: " " }), "client_research_source_check"],
-	[newResearch({ observed_at: "infinity" }), "client_research_observed_at_check"],
+	[
+		newResearch({ observed_at: "infinity" }),
+		"client_research_observed_at_check",
+	],
 	[newResearch({ expires_on: "infinity" }), "client_research_expires_on_check"],
-	[`insert into client_research_fact values ('${RESEARCH}', 'finding', 'true')`, "client_research_fact_research_id_fkey"],
-	[`${newResearch()}; insert into client_research_fact values ('${RESEARCH}', ' ', 'true')`, "client_research_fact_field_check"],
-	[`${newResearch()}; insert into client_research_fact values ('${RESEARCH}', 'found', 'true')`, "client_research_fact_field_check"],
-	[`${newResearch()}; insert into client_research_fact values ('${RESEARCH}', 'finding', 'true'), ('${RESEARCH}', 'finding', 'false')`, "client_research_fact_pkey"],
-	[`insert into party_role (party_id, role) values ('${USER}', 'national_account');
-	insert into national_account (party_id) values ('${USER}')`, "national_account_party_id_kind_fkey"],
-	[`insert into national_account (party_id) values ('${NEXT_BRAND}')`, "national_account_party_id_role_fkey"],
-	[`insert into national_account (party_id, role) values ('${CLIENT}', 'client')`, "national_account_role_check"],
-	[`insert into client_brand (location_id, brand_id, started_on) values ('${CLIENT}', '${CLIENT}', '2026-01-01')`, "client_brand_different_parties"],
-	[`insert into client_brand (location_id, brand_id, started_on) values ('${CLIENT}', '${AGENT}', '2026-01-01')`, "client_brand_brand_id_brand_kind_fkey"],
-	[`insert into client_brand (location_id, brand_id, started_on) values ('${NEXT_BRAND}', '${BRAND}', '2026-01-01')`, "client_brand_location_id_fkey"],
-	[`insert into client_brand (location_id, brand_id, started_on) values ('${USER}', '${BRAND}', '2026-01-01')`, "client_brand_location_id_fkey"],
+	[
+		`insert into client_research_fact values ('${RESEARCH}', 'finding', 'true')`,
+		"client_research_fact_research_id_fkey",
+	],
+	[
+		`${newResearch()}; insert into client_research_fact values ('${RESEARCH}', ' ', 'true')`,
+		"client_research_fact_field_check",
+	],
+	[
+		`${newResearch()}; insert into client_research_fact values ('${RESEARCH}', 'found', 'true')`,
+		"client_research_fact_field_check",
+	],
+	[
+		`${newResearch()}; insert into client_research_fact values ('${RESEARCH}', 'finding', 'true'), ('${RESEARCH}', 'finding', 'false')`,
+		"client_research_fact_pkey",
+	],
+	[
+		`insert into party_role (party_id, role) values ('${USER}', 'national_account');
+	insert into national_account (party_id) values ('${USER}')`,
+		"national_account_party_id_kind_fkey",
+	],
+	[
+		`insert into national_account (party_id) values ('${NEXT_BRAND}')`,
+		"national_account_party_id_role_fkey",
+	],
+	[
+		`insert into national_account (party_id, role) values ('${CLIENT}', 'client')`,
+		"national_account_role_check",
+	],
+	[
+		`insert into client_brand (location_id, brand_id, started_on) values ('${CLIENT}', '${CLIENT}', '2026-01-01')`,
+		"client_brand_different_parties",
+	],
+	[
+		`insert into client_brand (location_id, brand_id, started_on) values ('${CLIENT}', '${AGENT}', '2026-01-01')`,
+		"client_brand_brand_id_brand_kind_fkey",
+	],
+	[
+		`insert into client_brand (location_id, brand_id, started_on) values ('${NEXT_BRAND}', '${BRAND}', '2026-01-01')`,
+		"client_brand_location_id_fkey",
+	],
+	[
+		`insert into client_brand (location_id, brand_id, started_on) values ('${USER}', '${BRAND}', '2026-01-01')`,
+		"client_brand_location_id_fkey",
+	],
 	[`update client_brand set ended_on = '2020-01-01'`, "client_brand_check"],
-	[`update national_account_owner set ended_on = '2020-01-01'`, "national_account_owner_check"],
-	[`insert into national_account_owner (account_id, owner_id, started_on) values ('${BRAND}', '${CLIENT}', '2026-01-01')`, "national_account_owner_owner_id_owner_is_partner_fkey"],
-	[`insert into national_account_owner (account_id, owner_id, started_on) values ('${NEXT_BRAND}', '${USER}', '2026-01-01')`, "national_account_owner_account_id_fkey"],
+	[
+		`update national_account_owner set ended_on = '2020-01-01'`,
+		"national_account_owner_check",
+	],
+	[
+		`insert into national_account_owner (account_id, owner_id, started_on) values ('${BRAND}', '${CLIENT}', '2026-01-01')`,
+		"national_account_owner_owner_id_owner_is_partner_fkey",
+	],
+	[
+		`insert into national_account_owner (account_id, owner_id, started_on) values ('${NEXT_BRAND}', '${USER}', '2026-01-01')`,
+		"national_account_owner_account_id_fkey",
+	],
 	...(["client_brand", "national_account_owner"] as const).flatMap(
 		(table): Case[] => {
 			const columns =
@@ -8317,57 +8429,152 @@ const brokerage = (...rows: [number | null, number, string?][]) =>
 		.join(", ")}`;
 const COMMISSION = `${LADDER}; insert into commission (deal_id, gross) values ('${DEAL}', 10000)`;
 
-// biome-ignore format: one row per refusal
 const COMMISSION_REFUSALS: Record<string, Case[]> = {
-	"a deal's commission is recorded once, and its expected and gross amounts and any override are in range": [
-		[`${COMMISSION}; insert into commission (deal_id) values ('${DEAL}')`, "commission_pkey"],
-		[`insert into commission (deal_id) values ('${MISSING}')`, "commission_deal_id_fkey"],
-		[`insert into commission (deal_id, expected) values ('${DEAL}', 0)`, "commission_expected_check"],
-		[`insert into commission (deal_id, gross) values ('${DEAL}', -1)`, "commission_gross_check"],
-		[`insert into commission (deal_id, closing_share) values ('${DEAL}', 1.1)`, "commission_closing_share_check"],
-	],
-	"a payment is part of a deal's gross, more than zero, invoiced before it is due or received": [
-		[payment({}), "commission_payment_deal_id_fkey"],
-		[`${COMMISSION}; ${payment({ amount: 0 })}`, "commission_payment_amount_check"],
-		[`${COMMISSION}; ${payment({ received_on: "2026-05-01" })}`, "commission_payment_received_after_invoice"],
-		[`${COMMISSION}; ${payment({ invoiced_on: "2026-05-01", due_on: "2026-04-30" })}`, "commission_payment_dates_in_order"],
-		[`${COMMISSION}; ${payment({ invoiced_on: "2026-05-01", received_on: "2026-04-30" })}`, "commission_payment_dates_in_order"],
-	],
-	"payments never add up to more than the gross, checked when the change is saved": [
-		[`${COMMISSION}; ${payment({ amount: 6000 })}; ${payment({})}; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
-		[`${COMMISSION}; ${payment({})}; update commission set gross = 4000; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
-	],
-	"others' shares go to a person or company, by kind, and never add up to more than the whole": [
-		[`${COMMISSION}; ${share({ kind: "house", share: 0.1 })}`, "commission_share_kind_check"],
-		[`${COMMISSION}; ${share({ share: 0 })}`, "commission_share_share_check"],
-		[`${COMMISSION}; ${share({ party_id: MISSING, share: 0.1 })}`, "commission_share_party_id_fkey"],
-		[`${COMMISSION}; ${share({ share: 0.6 })}; ${share({ party_id: `${BROKERAGES[0]}`, kind: "brokerage", share: 0.5 })}; ${CHECK_AT_COMMIT}`, "commission_shares_within_whole"],
-	],
-	"a ladder is a user's, with another user as partner, and starts at the first closed deal, stepping down toward even": [
-		[tiers([0, 0.9]), "commission_tier_from_deal_check"],
-		[tiers([1, 0.4]), "commission_tier_closing_share_check"],
-		[`${tiers([1, 0.9])}; ${tiers([1, 0.8])}`, "commission_tier_pkey"],
-		[`insert into commission_tier values ('${USER}', 1, '${USER}', 0.9)`, "commission_tier_another_user"],
-		[`insert into commission_tier values ('${USER}', 1, '${AGENT}', 0.9)`, "commission_tier_partner_user_id_fkey"],
-		[`${tiers([2, 0.9])}; ${CHECK_AT_COMMIT}`, "commission_ladder_steps_down"],
-		[`${tiers([1, 0.7], [3, 0.9])}; ${CHECK_AT_COMMIT}`, "commission_ladder_steps_down"],
-		[`${LADDER}; delete from commission_tier where user_id = '${USER}' and from_deal = 1; ${CHECK_AT_COMMIT}`, "commission_ladder_steps_down"],
-	],
-	"brokerage tiers start at zero and never decrease, including the unset rate, at one company": [
-		[`${brokerage([1, 0.55])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
-		[`${brokerage([null, 0.55])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
-		[`${brokerage([0, 0.55], [1, 0.5])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
-		[`${brokerage([0, 0.55], [1, 0.65], [null, 0.55])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
-		[`${brokerage([0, 0.55], [1, 0.65, BROKERAGES[1]])}; ${CHECK_AT_COMMIT}`, "brokerage_split_steps_up"],
-		[brokerage([0, 0.55], [null, 0.65], [null, 0.75]), "brokerage_split_tier_one_unset"],
-		[brokerage([0, 0]), "brokerage_split_tier_agent_share_check"],
-		[`insert into commission (deal_id, agent_share) values ('${DEAL}', 1.1)`, "commission_agent_share_check"],
-	],
+	"a deal's commission is recorded once, and its expected and gross amounts and any override are in range":
+		[
+			[
+				`${COMMISSION}; insert into commission (deal_id) values ('${DEAL}')`,
+				"commission_pkey",
+			],
+			[
+				`insert into commission (deal_id) values ('${MISSING}')`,
+				"commission_deal_id_fkey",
+			],
+			[
+				`insert into commission (deal_id, expected) values ('${DEAL}', 0)`,
+				"commission_expected_check",
+			],
+			[
+				`insert into commission (deal_id, gross) values ('${DEAL}', -1)`,
+				"commission_gross_check",
+			],
+			[
+				`insert into commission (deal_id, closing_share) values ('${DEAL}', 1.1)`,
+				"commission_closing_share_check",
+			],
+		],
+	"a payment is part of a deal's gross, more than zero, invoiced before it is due or received":
+		[
+			[payment({}), "commission_payment_deal_id_fkey"],
+			[
+				`${COMMISSION}; ${payment({ amount: 0 })}`,
+				"commission_payment_amount_check",
+			],
+			[
+				`${COMMISSION}; ${payment({ received_on: "2026-05-01" })}`,
+				"commission_payment_received_after_invoice",
+			],
+			[
+				`${COMMISSION}; ${payment({ invoiced_on: "2026-05-01", due_on: "2026-04-30" })}`,
+				"commission_payment_dates_in_order",
+			],
+			[
+				`${COMMISSION}; ${payment({ invoiced_on: "2026-05-01", received_on: "2026-04-30" })}`,
+				"commission_payment_dates_in_order",
+			],
+		],
+	"payments never add up to more than the gross, checked when the change is saved":
+		[
+			[
+				`${COMMISSION}; ${payment({ amount: 6000 })}; ${payment({})}; ${CHECK_AT_COMMIT}`,
+				"commission_payments_within_gross",
+			],
+			[
+				`${COMMISSION}; ${payment({})}; update commission set gross = 4000; ${CHECK_AT_COMMIT}`,
+				"commission_payments_within_gross",
+			],
+		],
+	"others' shares go to a person or company, by kind, and never add up to more than the whole":
+		[
+			[
+				`${COMMISSION}; ${share({ kind: "house", share: 0.1 })}`,
+				"commission_share_kind_check",
+			],
+			[`${COMMISSION}; ${share({ share: 0 })}`, "commission_share_share_check"],
+			[
+				`${COMMISSION}; ${share({ party_id: MISSING, share: 0.1 })}`,
+				"commission_share_party_id_fkey",
+			],
+			[
+				`${COMMISSION}; ${share({ share: 0.6 })}; ${share({ party_id: `${BROKERAGES[0]}`, kind: "brokerage", share: 0.5 })}; ${CHECK_AT_COMMIT}`,
+				"commission_shares_within_whole",
+			],
+		],
+	"a ladder is a user's, with another user as partner, and starts at the first closed deal, stepping down toward even":
+		[
+			[tiers([0, 0.9]), "commission_tier_from_deal_check"],
+			[tiers([1, 0.4]), "commission_tier_closing_share_check"],
+			[`${tiers([1, 0.9])}; ${tiers([1, 0.8])}`, "commission_tier_pkey"],
+			[
+				`insert into commission_tier values ('${USER}', 1, '${USER}', 0.9)`,
+				"commission_tier_another_user",
+			],
+			[
+				`insert into commission_tier values ('${USER}', 1, '${AGENT}', 0.9)`,
+				"commission_tier_partner_user_id_fkey",
+			],
+			[
+				`${tiers([2, 0.9])}; ${CHECK_AT_COMMIT}`,
+				"commission_ladder_steps_down",
+			],
+			[
+				`${tiers([1, 0.7], [3, 0.9])}; ${CHECK_AT_COMMIT}`,
+				"commission_ladder_steps_down",
+			],
+			[
+				`${LADDER}; delete from commission_tier where user_id = '${USER}' and from_deal = 1; ${CHECK_AT_COMMIT}`,
+				"commission_ladder_steps_down",
+			],
+		],
+	"brokerage tiers start at zero and never decrease, including the unset rate, at one company":
+		[
+			[
+				`${brokerage([1, 0.55])}; ${CHECK_AT_COMMIT}`,
+				"brokerage_split_steps_up",
+			],
+			[
+				`${brokerage([null, 0.55])}; ${CHECK_AT_COMMIT}`,
+				"brokerage_split_steps_up",
+			],
+			[
+				`${brokerage([0, 0.55], [1, 0.5])}; ${CHECK_AT_COMMIT}`,
+				"brokerage_split_steps_up",
+			],
+			[
+				`${brokerage([0, 0.55], [1, 0.65], [null, 0.55])}; ${CHECK_AT_COMMIT}`,
+				"brokerage_split_steps_up",
+			],
+			[
+				`${brokerage([0, 0.55], [1, 0.65, BROKERAGES[1]])}; ${CHECK_AT_COMMIT}`,
+				"brokerage_split_steps_up",
+			],
+			[
+				brokerage([0, 0.55], [null, 0.65], [null, 0.75]),
+				"brokerage_split_tier_one_unset",
+			],
+			[brokerage([0, 0]), "brokerage_split_tier_agent_share_check"],
+			[
+				`insert into commission (deal_id, agent_share) values ('${DEAL}', 1.1)`,
+				"commission_agent_share_check",
+			],
+		],
 	"a gross needs its closing user's ladder, so its split names both users": [
-		[`insert into commission (deal_id, gross) values ('${DEAL}', 10000); ${CHECK_AT_COMMIT}`, "commission_split_names_both_users"],
-		[`insert into commission (deal_id, gross, closing_share) values ('${DEAL}', 10000, 0.6); ${CHECK_AT_COMMIT}`, "commission_split_names_both_users"],
-		[`delete from commission_tier where user_id = '${TEAMMATE}'; ${CHECK_AT_COMMIT}`, "commission_split_names_both_users"],
-		[`update deal set owner_user_id = '${USER}' where id = '${LENDER_DEAL}'; ${CHECK_AT_COMMIT}`, "commission_split_names_both_users"],
+		[
+			`insert into commission (deal_id, gross) values ('${DEAL}', 10000); ${CHECK_AT_COMMIT}`,
+			"commission_split_names_both_users",
+		],
+		[
+			`insert into commission (deal_id, gross, closing_share) values ('${DEAL}', 10000, 0.6); ${CHECK_AT_COMMIT}`,
+			"commission_split_names_both_users",
+		],
+		[
+			`delete from commission_tier where user_id = '${TEAMMATE}'; ${CHECK_AT_COMMIT}`,
+			"commission_split_names_both_users",
+		],
+		[
+			`update deal set owner_user_id = '${USER}' where id = '${LENDER_DEAL}'; ${CHECK_AT_COMMIT}`,
+			"commission_split_names_both_users",
+		],
 	],
 };
 
@@ -8819,26 +9026,87 @@ const newProposal = (row: Record<string, string | null> = {}) =>
 const decide = (status = "accepted") =>
 	`${asUser(TEAMMATE)}; update proposal set status = '${status}' where id = '${PROPOSAL}'`;
 
-// biome-ignore format: one refusal case per row
 const SHARED_PROPOSAL_REFUSALS: [string, string, Refusal][] = [
 	["blank evidence", newProposal({ evidence: " " }), "proposal_evidence_check"],
-	["missing source", newProposal({ activity_id: MISSING }), "proposal_activity_id_activity_kind_fkey"],
-	["note source", newProposal({ activity_id: NOTE, activity_kind: "note" }), "proposal_activity_kind_check"],
-	["wrong source kind", newProposal({ activity_kind: "meeting" }), "proposal_activity_id_activity_kind_fkey"],
-	["missing job", newProposal({ proposed_by_job: "missing" }), "proposal_starts_pending"],
-	["preaccepted", newProposal({ status: "accepted" }), "proposal_starts_pending"],
-	["forged decision", newProposal({ decided_by_user_id: USER }), "proposal_starts_pending"],
+	[
+		"missing source",
+		newProposal({ activity_id: MISSING }),
+		"proposal_activity_id_activity_kind_fkey",
+	],
+	[
+		"note source",
+		newProposal({ activity_id: NOTE, activity_kind: "note" }),
+		"proposal_activity_kind_check",
+	],
+	[
+		"wrong source kind",
+		newProposal({ activity_kind: "meeting" }),
+		"proposal_activity_id_activity_kind_fkey",
+	],
+	[
+		"missing job",
+		newProposal({ proposed_by_job: "missing" }),
+		"proposal_starts_pending",
+	],
+	[
+		"preaccepted",
+		newProposal({ status: "accepted" }),
+		"proposal_starts_pending",
+	],
+	[
+		"forged decision",
+		newProposal({ decided_by_user_id: USER }),
+		"proposal_starts_pending",
+	],
 	["two subjects", newProposal({ party_id: CLIENT }), "proposal_one_record"],
 	["missing payload", newProposal({ what: null }), "proposal_payload"],
 	["mixed payload", newProposal({ to_phase: "dead" }), "proposal_payload"],
-	["missing lead stage", newProposal({ kind: "new_lead", deal_id: null, party_id: DOCTOR, what: null, how_found: "referral", }), "proposal_payload"],
-	["job decision", `${newProposal()}; update proposal set status = 'accepted'`, "proposal_user_decides"],
-	["agent decision", `${newProposal()}; ${asJob("agent", USER)}; update proposal set status = 'dismissed'`, "proposal_user_decides"],
-	["blank dismiss reason", `${newProposal()}; ${asUser(USER)}; update proposal set status = 'dismissed', dismiss_reason = ' '`, "proposal_dismiss_reason_check"],
-	["nonbreaking-space dismiss reason", `${newProposal()}; ${asUser(USER)}; update proposal set status = 'dismissed', dismiss_reason = chr(160)`, "proposal_dismiss_reason_check"],
-	["dismiss reason on acceptance", `${newProposal()}; ${asUser(TEAMMATE)}; update proposal set status = 'accepted', dismiss_reason = 'Not needed'`, "proposal_dismiss_reason"],
-	["repeat decision", `${newProposal()}; ${decide()}; ${decide()}`, "proposal_final"],
-	["rewrite", `${newProposal()}; update proposal set evidence = 'replacement'`, notGranted("proposal")],
+	[
+		"missing lead stage",
+		newProposal({
+			kind: "new_lead",
+			deal_id: null,
+			party_id: DOCTOR,
+			what: null,
+			how_found: "referral",
+		}),
+		"proposal_payload",
+	],
+	[
+		"job decision",
+		`${newProposal()}; update proposal set status = 'accepted'`,
+		"proposal_user_decides",
+	],
+	[
+		"agent decision",
+		`${newProposal()}; ${asJob("agent", USER)}; update proposal set status = 'dismissed'`,
+		"proposal_user_decides",
+	],
+	[
+		"blank dismiss reason",
+		`${newProposal()}; ${asUser(USER)}; update proposal set status = 'dismissed', dismiss_reason = ' '`,
+		"proposal_dismiss_reason_check",
+	],
+	[
+		"nonbreaking-space dismiss reason",
+		`${newProposal()}; ${asUser(USER)}; update proposal set status = 'dismissed', dismiss_reason = chr(160)`,
+		"proposal_dismiss_reason_check",
+	],
+	[
+		"dismiss reason on acceptance",
+		`${newProposal()}; ${asUser(TEAMMATE)}; update proposal set status = 'accepted', dismiss_reason = 'Not needed'`,
+		"proposal_dismiss_reason",
+	],
+	[
+		"repeat decision",
+		`${newProposal()}; ${decide()}; ${decide()}`,
+		"proposal_final",
+	],
+	[
+		"rewrite",
+		`${newProposal()}; update proposal set evidence = 'replacement'`,
+		notGranted("proposal"),
+	],
 	["erase", `${newProposal()}; delete from proposal`, notGranted("proposal")],
 	["truncate", "truncate proposal", notGranted("proposal")],
 ];
@@ -8883,35 +9151,139 @@ const approved = `${newReply()}; ${reply(OWNER, APPROVE)}`;
 const SECOND_REPLY = `${newEmail(id(952))}; insert into activity_about (activity_id, deal_id) values ('${id(952)}', '${DEAL}');
 	${newReply({ id: id(951), email_activity_id: id(952) })}`;
 
-// biome-ignore format: one refusal case per row
 const REPLY_DRAFT_REFUSALS: [string, string, Refusal][] = [
-	["a user drafting", `${OWNER}; ${insert("reply_draft", { email_activity_id: EMAIL, owner_user_id: USER, proposed_by_job: "mail_capture", evidence: "Example", subject: "Re: Example", body: "Example" })}`, "reply_draft_starts_pending"],
-	["a draft that starts approved", newReply({ status: "approved", to_address: "avery@example.com", cc_address: "riley@example.com" }), "reply_draft_starts_pending"],
+	[
+		"a user drafting",
+		`${OWNER}; ${insert("reply_draft", { email_activity_id: EMAIL, owner_user_id: USER, proposed_by_job: "mail_capture", evidence: "Example", subject: "Re: Example", body: "Example" })}`,
+		"reply_draft_starts_pending",
+	],
+	[
+		"a draft that starts approved",
+		newReply({
+			status: "approved",
+			to_address: "avery@example.com",
+			cc_address: "riley@example.com",
+		}),
+		"reply_draft_starts_pending",
+	],
 	["a blank body", newReply({ body: " " }), "reply_draft_body_check"],
-	["a second draft of one reply", `${newReply()}; ${newReply({ id: id(951) })}`, "reply_draft_email_activity_id_owner_user_id_key"],
-	["another user's edit", `${newReply()}; ${reply(asUser(TEAMMATE), "body = 'Example'")}`, "reply_draft_owner_edits"],
-	["an edit after approval", `${approved}; ${reply(OWNER, "body = 'Example'")}`, "reply_draft_owner_edits"],
-	["approving an approved draft again", `${approved}; ${reply(OWNER, APPROVE)}`, "reply_draft_sent_once"],
-	["another user's approval", `${newReply()}; ${reply(asUser(TEAMMATE), APPROVE)}`, "reply_draft_owner_decides"],
-	["an agent's approval", `${newReply()}; ${reply(asJob("agent", USER), APPROVE)}`, "reply_draft_owner_decides"],
-	["an approval without its recipients", `${newReply()}; ${reply(OWNER, "status = 'approved'")}`, "reply_draft_delivery_facts"],
-	["a dismissal without a reason", `${newReply()}; ${reply(OWNER, "status = 'dismissed'")}`, "reply_draft_delivery_facts"],
-	["a send before approval", `${newReply()}; ${reply(OWNERS_MAILBOX, SEND)}`, "reply_draft_sent_once"],
-	["a user recording a send", `${approved}; ${reply(OWNER, SEND)}`, "reply_draft_sent_once"],
-	["another user's mailbox recording a send", `${approved}; ${reply(asJob("mail_capture", TEAMMATE), SEND)}`, "reply_draft_owner_decides"],
-	["a second send", `${approved}; ${reply(OWNERS_MAILBOX, SEND)}; ${reply(OWNERS_MAILBOX, "sent_item_id = 'example-sent-2'")}`, "reply_draft_sent_once"],
-	["approving a sent draft again", `${approved}; ${reply(OWNERS_MAILBOX, SEND)}; ${reply(OWNER, "status = 'approved', sent_at = null, sent_item_id = null")}`, "reply_draft_sent_once"],
-	...[UNCONFIRMED, "invalid_submission", "failed:abort_cleanup_failed"].map((reason): [string, string, Refusal] =>
-		[`approving again after ${reason}`, `${approved}; ${reply(OWNERS_MAILBOX, FAIL(reason))}; ${reply(OWNER, `status = 'approved', ${CLEAR_FAILURE}`)}`, "reply_draft_sent_once"]),
-	...[ABORTED, "submission_recipients_invalid", "invalid_submission", "failed:abort_cleanup_failed"].map((reason): [string, string, Refusal] =>
-		[`a send recorded after ${reason}`, `${approved}; ${reply(OWNERS_MAILBOX, FAIL(reason))}; ${reply(OWNERS_MAILBOX, `${SEND}, ${CLEAR_FAILURE}`)}`, "reply_draft_sent_once"]),
-	["a send that changes the recipient", `${approved}; ${reply(OWNERS_MAILBOX, `${SEND}, to_address = 'other@example.com'`)}`, "reply_draft_sent_once"],
-	["a failure that changes the copy", `${approved}; ${reply(OWNERS_MAILBOX, `${FAIL(ABORTED)}, cc_address = 'other@example.com'`)}`, "reply_draft_sent_once"],
-	["a job's attachment", `${newReply()}; ${attach(OWNERS_MAILBOX)}`, "reply_draft_owner_edits"],
-	["an attachment after approval", `${approved}; ${attach(OWNER)}`, "reply_draft_owner_edits"],
-	["approving a dismissed draft", `${newReply()}; ${reply(OWNER, "status = 'dismissed', dismiss_reason = 'Example'")}; ${reply(OWNER, `${APPROVE}, dismiss_reason = null`)}`, "reply_draft_sent_once"],
-	["one sent message settling two drafts", `${approved}; ${reply(OWNERS_MAILBOX, SEND)}; ${SECOND_REPLY}; ${reply(OWNER, APPROVE, id(951))}; ${reply(OWNERS_MAILBOX, SEND, id(951))}`, "reply_draft_sent_item_id_key"],
-	["erase", `${newReply()}; delete from reply_draft`, notGranted("reply_draft")],
+	[
+		"a second draft of one reply",
+		`${newReply()}; ${newReply({ id: id(951) })}`,
+		"reply_draft_email_activity_id_owner_user_id_key",
+	],
+	[
+		"another user's edit",
+		`${newReply()}; ${reply(asUser(TEAMMATE), "body = 'Example'")}`,
+		"reply_draft_owner_edits",
+	],
+	[
+		"an edit after approval",
+		`${approved}; ${reply(OWNER, "body = 'Example'")}`,
+		"reply_draft_owner_edits",
+	],
+	[
+		"approving an approved draft again",
+		`${approved}; ${reply(OWNER, APPROVE)}`,
+		"reply_draft_sent_once",
+	],
+	[
+		"another user's approval",
+		`${newReply()}; ${reply(asUser(TEAMMATE), APPROVE)}`,
+		"reply_draft_owner_decides",
+	],
+	[
+		"an agent's approval",
+		`${newReply()}; ${reply(asJob("agent", USER), APPROVE)}`,
+		"reply_draft_owner_decides",
+	],
+	[
+		"an approval without its recipients",
+		`${newReply()}; ${reply(OWNER, "status = 'approved'")}`,
+		"reply_draft_delivery_facts",
+	],
+	[
+		"a dismissal without a reason",
+		`${newReply()}; ${reply(OWNER, "status = 'dismissed'")}`,
+		"reply_draft_delivery_facts",
+	],
+	[
+		"a send before approval",
+		`${newReply()}; ${reply(OWNERS_MAILBOX, SEND)}`,
+		"reply_draft_sent_once",
+	],
+	[
+		"a user recording a send",
+		`${approved}; ${reply(OWNER, SEND)}`,
+		"reply_draft_sent_once",
+	],
+	[
+		"another user's mailbox recording a send",
+		`${approved}; ${reply(asJob("mail_capture", TEAMMATE), SEND)}`,
+		"reply_draft_owner_decides",
+	],
+	[
+		"a second send",
+		`${approved}; ${reply(OWNERS_MAILBOX, SEND)}; ${reply(OWNERS_MAILBOX, "sent_item_id = 'example-sent-2'")}`,
+		"reply_draft_sent_once",
+	],
+	[
+		"approving a sent draft again",
+		`${approved}; ${reply(OWNERS_MAILBOX, SEND)}; ${reply(OWNER, "status = 'approved', sent_at = null, sent_item_id = null")}`,
+		"reply_draft_sent_once",
+	],
+	...[UNCONFIRMED, "invalid_submission", "failed:abort_cleanup_failed"].map(
+		(reason): [string, string, Refusal] => [
+			`approving again after ${reason}`,
+			`${approved}; ${reply(OWNERS_MAILBOX, FAIL(reason))}; ${reply(OWNER, `status = 'approved', ${CLEAR_FAILURE}`)}`,
+			"reply_draft_sent_once",
+		],
+	),
+	...[
+		ABORTED,
+		"submission_recipients_invalid",
+		"invalid_submission",
+		"failed:abort_cleanup_failed",
+	].map((reason): [string, string, Refusal] => [
+		`a send recorded after ${reason}`,
+		`${approved}; ${reply(OWNERS_MAILBOX, FAIL(reason))}; ${reply(OWNERS_MAILBOX, `${SEND}, ${CLEAR_FAILURE}`)}`,
+		"reply_draft_sent_once",
+	]),
+	[
+		"a send that changes the recipient",
+		`${approved}; ${reply(OWNERS_MAILBOX, `${SEND}, to_address = 'other@example.com'`)}`,
+		"reply_draft_sent_once",
+	],
+	[
+		"a failure that changes the copy",
+		`${approved}; ${reply(OWNERS_MAILBOX, `${FAIL(ABORTED)}, cc_address = 'other@example.com'`)}`,
+		"reply_draft_sent_once",
+	],
+	[
+		"a job's attachment",
+		`${newReply()}; ${attach(OWNERS_MAILBOX)}`,
+		"reply_draft_owner_edits",
+	],
+	[
+		"an attachment after approval",
+		`${approved}; ${attach(OWNER)}`,
+		"reply_draft_owner_edits",
+	],
+	[
+		"approving a dismissed draft",
+		`${newReply()}; ${reply(OWNER, "status = 'dismissed', dismiss_reason = 'Example'")}; ${reply(OWNER, `${APPROVE}, dismiss_reason = null`)}`,
+		"reply_draft_sent_once",
+	],
+	[
+		"one sent message settling two drafts",
+		`${approved}; ${reply(OWNERS_MAILBOX, SEND)}; ${SECOND_REPLY}; ${reply(OWNER, APPROVE, id(951))}; ${reply(OWNERS_MAILBOX, SEND, id(951))}`,
+		"reply_draft_sent_item_id_key",
+	],
+	[
+		"erase",
+		`${newReply()}; delete from reply_draft`,
+		notGranted("reply_draft"),
+	],
 ];
 for (const [label, sql, refusal] of REPLY_DRAFT_REFUSALS) {
 	test(`reply drafts refuse ${label}`, () =>
@@ -8923,17 +9295,35 @@ for (const [label, sql, refusal] of REPLY_DRAFT_REFUSALS) {
 const dropReply = (mark: Record<string, string | null> = {}) =>
 	`${OWNER}; ${newMark({ next_step_id: null, reply_draft_id: REPLY, disposition: "dropped", snoozed_until: null, drop_reason: "Answered by phone", ...mark })}`;
 const failedForGood = `${approved}; ${reply(OWNERS_MAILBOX, FAIL("invalid_submission"))}`;
-// biome-ignore format: one refusal case per row
 const REPLY_DROP_REFUSALS: [string, string, Refusal][] = [
-	["a pending draft", `${newReply()}; ${dropReply()}`, "home_mark_drops_failed_reply"],
-	["an approved draft", `${approved}; ${dropReply()}`, "home_mark_drops_failed_reply"],
-	...[ABORTED, "submission_recipients_invalid", UNCONFIRMED].map((reason): [string, string, Refusal] =>
-		[`a draft that failed with ${reason}`, `${approved}; ${reply(OWNERS_MAILBOX, FAIL(reason))}; ${dropReply()}`, "home_mark_drops_failed_reply"]),
-	["a snooze turned into a drop on a pending draft",
+	[
+		"a pending draft",
+		`${newReply()}; ${dropReply()}`,
+		"home_mark_drops_failed_reply",
+	],
+	[
+		"an approved draft",
+		`${approved}; ${dropReply()}`,
+		"home_mark_drops_failed_reply",
+	],
+	...[ABORTED, "submission_recipients_invalid", UNCONFIRMED].map(
+		(reason): [string, string, Refusal] => [
+			`a draft that failed with ${reason}`,
+			`${approved}; ${reply(OWNERS_MAILBOX, FAIL(reason))}; ${dropReply()}`,
+			"home_mark_drops_failed_reply",
+		],
+	),
+	[
+		"a snooze turned into a drop on a pending draft",
 		`${newReply()}; ${dropReply({ disposition: "snoozed", snoozed_until: "2099-01-01T00:00:00Z", drop_reason: null })};
 		update home_mark set disposition = 'dropped', snoozed_until = null, drop_reason = 'Example' where reply_draft_id = '${REPLY}'`,
-		"home_mark_drops_failed_reply"],
-	["another user's drop", `${failedForGood}; ${dropReply({ user_id: TEAMMATE })}`, "home_mark_reply_draft_id_user_id_fkey"],
+		"home_mark_drops_failed_reply",
+	],
+	[
+		"another user's drop",
+		`${failedForGood}; ${dropReply({ user_id: TEAMMATE })}`,
+		"home_mark_reply_draft_id_user_id_fkey",
+	],
 ];
 for (const [label, sql, refusal] of REPLY_DROP_REFUSALS) {
 	test(`Home marks refuse dropping ${label}`, () =>
@@ -8971,10 +9361,25 @@ test("a reply draft goes out once: the owner edits and approves it, and the owne
 			text: `select id, body, revision, status, decided_at is not null, to_address, sent_item_id from reply_draft order by id`,
 			rowMode: "array",
 		});
-		// biome-ignore format: one draft per row
 		assert.deepEqual(rows, [
-			[REPLY, "Thanks, Wednesday works.", 4, "sent", true, "avery@example.com", "example-sent-1"],
-			[id(951), "Thanks, we will review the counter.", 2, "sent", true, "avery@example.com", "example-sent-2"],
+			[
+				REPLY,
+				"Thanks, Wednesday works.",
+				4,
+				"sent",
+				true,
+				"avery@example.com",
+				"example-sent-1",
+			],
+			[
+				id(951),
+				"Thanks, we will review the counter.",
+				2,
+				"sent",
+				true,
+				"avery@example.com",
+				"example-sent-2",
+			],
 		]);
 		const { rows: attached } = await db.query(
 			"select reply_draft_id, document_id from reply_draft_document",
@@ -8987,10 +9392,13 @@ test("a reply draft goes out once: the owner edits and approves it, and the owne
 				from change where table_name = 'reply_draft' and record ->> 'id' = '${REPLY}' order by id`,
 			rowMode: "array",
 		});
-		// biome-ignore format: one change per row
 		assert.deepEqual(history, [
-			["pending", null, "mail_capture", null], [null, USER, null, null], ["approved", USER, null, null],
-			["failed", null, "mail_capture", USER], ["approved", USER, null, null], ["sent", null, "mail_capture", USER],
+			["pending", null, "mail_capture", null],
+			[null, USER, null, null],
+			["approved", USER, null, null],
+			["failed", null, "mail_capture", USER],
+			["approved", USER, null, null],
+			["sent", null, "mail_capture", USER],
 		]);
 	}));
 
@@ -9163,16 +9571,55 @@ const stageProposal = (row: Record<string, string | null> = {}) =>
 		...row,
 	});
 
-// biome-ignore format: one refusal case per row
 const PROPOSAL_REFUSALS: [string, string, Refusal][] = [
-	["duplicate source and payload", `${newProposal()}; ${newProposal({id: id(901)})}`, "proposal_source_payload_once"],
-	["duplicate stage suggestion", `${stageProposal()}; ${stageProposal({id: id(901)})}`, "proposal_source_payload_once"],
-	["unrelated party source", `${stageProposal({activity_id: EMAIL, activity_kind: "email"})}; ${CHECK_AT_COMMIT}`, "proposal_activity_id_party_id_fkey"],
-	["unlinked pending source", `${stageProposal()}; delete from activity_about where activity_id = '${CALL}' and party_id = '${LEAD}'; ${CHECK_AT_COMMIT}`, "proposal_activity_id_party_id_fkey"],
-	["discarded next-step reason", newProposal({reason: "Example reason"}), "proposal_payload"],
-	["discarded new-lead reason", newProposal({kind: "new_lead", deal_id: null, party_id: LEAD, what: null, to_stage: "new", how_found: "referral", reason: "Example reason"}), "proposal_payload"],
-	["missing stage strength", stageProposal({strength: null}), "proposal_payload"],
-	["unknown stage strength", stageProposal({strength: "unknown"}), "proposal_strength_check"],
+	[
+		"duplicate source and payload",
+		`${newProposal()}; ${newProposal({ id: id(901) })}`,
+		"proposal_source_payload_once",
+	],
+	[
+		"duplicate stage suggestion",
+		`${stageProposal()}; ${stageProposal({ id: id(901) })}`,
+		"proposal_source_payload_once",
+	],
+	[
+		"unrelated party source",
+		`${stageProposal({ activity_id: EMAIL, activity_kind: "email" })}; ${CHECK_AT_COMMIT}`,
+		"proposal_activity_id_party_id_fkey",
+	],
+	[
+		"unlinked pending source",
+		`${stageProposal()}; delete from activity_about where activity_id = '${CALL}' and party_id = '${LEAD}'; ${CHECK_AT_COMMIT}`,
+		"proposal_activity_id_party_id_fkey",
+	],
+	[
+		"discarded next-step reason",
+		newProposal({ reason: "Example reason" }),
+		"proposal_payload",
+	],
+	[
+		"discarded new-lead reason",
+		newProposal({
+			kind: "new_lead",
+			deal_id: null,
+			party_id: LEAD,
+			what: null,
+			to_stage: "new",
+			how_found: "referral",
+			reason: "Example reason",
+		}),
+		"proposal_payload",
+	],
+	[
+		"missing stage strength",
+		stageProposal({ strength: null }),
+		"proposal_payload",
+	],
+	[
+		"unknown stage strength",
+		stageProposal({ strength: "unknown" }),
+		"proposal_strength_check",
+	],
 ];
 for (const [label, sql, refusal] of PROPOSAL_REFUSALS) {
 	test(`shared proposals refuse ${label}`, () =>
@@ -9366,7 +9813,6 @@ for (const kind of ["loi", "other"]) {
 		}));
 }
 
-// biome-ignore format: one refusal per row
 for (const [field, value, code] of [
 	["name", "'Changed example.pdf'", "23514"],
 	["deal_id", `'${LENDER_DEAL}'`, "23514"],
@@ -9384,8 +9830,13 @@ for (const [field, value, code] of [
 		rolledBack(async () => {
 			await db.query(dealFile({ kind: "other" }));
 			await assert.rejects(
-				db.query(`update document set kind = 'lease', ${field} = ${value} where id = '${DEAL_FILE}'`),
-				{ code, ...(code === "23514" ? { constraint: "document_filed_once" } : {}) },
+				db.query(
+					`update document set kind = 'lease', ${field} = ${value} where id = '${DEAL_FILE}'`,
+				),
+				{
+					code,
+					...(code === "23514" ? { constraint: "document_filed_once" } : {}),
+				},
 			);
 		}));
 }
@@ -9453,12 +9904,23 @@ test("a user classifies every version of an other chain in one update", () =>
 		);
 	}));
 
-// biome-ignore format: one row per refusal
 const FILE_REFUSALS = [
 	["unfiled kind", dealFile({ deal_id: null }), "document_deal_file_whole"],
-	[ "unfiled successor", dealFile({ deal_id: null, kind: null, version: 2, supersedes_id: id(200) }), "document_deal_file_whole", ],
-	[ "receipt-only pages", `${dealFile()}; ${extraction({ status: "receipt_only", pages: '{" "}' })}`, "document_extraction_status_matches_text", ],
-	[ "multidimensional pages", `${dealFile()}; ${extraction({ pages: '{{"Example"}}' })}`, "document_extraction_pages", ],
+	[
+		"unfiled successor",
+		dealFile({ deal_id: null, kind: null, version: 2, supersedes_id: id(200) }),
+		"document_deal_file_whole",
+	],
+	[
+		"receipt-only pages",
+		`${dealFile()}; ${extraction({ status: "receipt_only", pages: '{" "}' })}`,
+		"document_extraction_status_matches_text",
+	],
+	[
+		"multidimensional pages",
+		`${dealFile()}; ${extraction({ pages: '{{"Example"}}' })}`,
+		"document_extraction_pages",
+	],
 	["missing deal", dealFile({ deal_id: MISSING }), "document_deal_id_fkey"],
 	["missing kind", dealFile({ kind: null }), "document_deal_file_whole"],
 	["blank kind", dealFile({ kind: " " }), "document_kind_fkey"],
@@ -9466,29 +9928,105 @@ const FILE_REFUSALS = [
 	["invalid hash", dealFile({ sha256: "invalid" }), "document_sha256_check"],
 	["missing size", dealFile({ bytes: null }), "document_deal_file_whole"],
 	["empty file", dealFile({ bytes: 0 }), "document_bytes_check"],
-	[ "missing type", dealFile({ content_type: null }), "document_deal_file_whole", ],
+	[
+		"missing type",
+		dealFile({ content_type: null }),
+		"document_deal_file_whole",
+	],
 	["blank type", dealFile({ content_type: " " }), "document_deal_file_whole"],
 	["blank key", dealFile({ r2_key: " " }), "document_r2_key_check"],
 	["blank note", dealFile({ note: " " }), "document_note_check"],
 	["zero version", dealFile({ version: 0 }), "document_version_check"],
-	[ "missing predecessor", dealFile({ version: 2 }), "document_version_has_predecessor", ],
-	[ "orphan predecessor", dealFile({ version: 2, supersedes_id: MISSING }), "document_previous_version", ],
-	[ "skipped version", `${dealFile()}; ${dealFile({ id: id(8001), r2_key: "example/v3", version: 3, supersedes_id: DEAL_FILE })}`, "document_previous_version", ],
-	[ "other deal predecessor", `${dealFile()}; ${dealFile({ id: id(8001), r2_key: "example/v2", version: 2, supersedes_id: DEAL_FILE, deal_id: LENDER_DEAL })}`, "document_previous_version", ],
-	[ "other kind predecessor", `${dealFile()}; ${dealFile({ id: id(8001), r2_key: "example/v2", version: 2, supersedes_id: DEAL_FILE, kind: "loi" })}`, "document_previous_version", ],
-	[ "reused key", `${dealFile()}; ${dealFile({ id: id(8001) })}`, "document_r2_bucket_r2_key_key", ],
-	[ "unattached extraction", extraction(), "document_extraction_document_id_deal_id_fkey", ],
-	[ "other deal extraction", `${dealFile()}; ${extraction({ deal_id: LENDER_DEAL })}`, "document_extraction_document_id_deal_id_fkey", ],
-	[ "blank method", `${dealFile()}; ${extraction({ method: " " })}`, "document_extraction_method_check", ],
-	[ "blank extractor", `${dealFile()}; ${extraction({ extractor_version: " " })}`, "document_extraction_extractor_version_check", ],
-	[ "blank model", `${dealFile()}; ${extraction({ model: " " })}`, "document_extraction_model_check", ],
-	[ "blank text format", `${dealFile()}; ${extraction({ text_format_version: " " })}`, "document_extraction_text_format_version_check", ],
-	[ "unknown status", `${dealFile()}; ${extraction({ status: "waiting" })}`, "document_extraction_status_check", ],
-	[ "produced without text", `${dealFile()}; ${extraction({ pages: "{}" })}`, "document_extraction_status_matches_text", ],
-	[ "no text with text", `${dealFile()}; ${extraction({ status: "no_text" })}`, "document_extraction_status_matches_text", ],
-	[ "unavailable with pages", `${dealFile()}; ${extraction({ status: "unavailable", pages: '{" "}' })}`, "document_extraction_status_matches_text", ],
-	[ "null page", `${dealFile()}; ${extraction({ pages: "{NULL}" })}`, "document_extraction_pages", ],
-	[ "invalid receipt", `${dealFile()}; ${extraction({ receipt: "[]" })}`, "document_extraction_receipt_check", ],
+	[
+		"missing predecessor",
+		dealFile({ version: 2 }),
+		"document_version_has_predecessor",
+	],
+	[
+		"orphan predecessor",
+		dealFile({ version: 2, supersedes_id: MISSING }),
+		"document_previous_version",
+	],
+	[
+		"skipped version",
+		`${dealFile()}; ${dealFile({ id: id(8001), r2_key: "example/v3", version: 3, supersedes_id: DEAL_FILE })}`,
+		"document_previous_version",
+	],
+	[
+		"other deal predecessor",
+		`${dealFile()}; ${dealFile({ id: id(8001), r2_key: "example/v2", version: 2, supersedes_id: DEAL_FILE, deal_id: LENDER_DEAL })}`,
+		"document_previous_version",
+	],
+	[
+		"other kind predecessor",
+		`${dealFile()}; ${dealFile({ id: id(8001), r2_key: "example/v2", version: 2, supersedes_id: DEAL_FILE, kind: "loi" })}`,
+		"document_previous_version",
+	],
+	[
+		"reused key",
+		`${dealFile()}; ${dealFile({ id: id(8001) })}`,
+		"document_r2_bucket_r2_key_key",
+	],
+	[
+		"unattached extraction",
+		extraction(),
+		"document_extraction_document_id_deal_id_fkey",
+	],
+	[
+		"other deal extraction",
+		`${dealFile()}; ${extraction({ deal_id: LENDER_DEAL })}`,
+		"document_extraction_document_id_deal_id_fkey",
+	],
+	[
+		"blank method",
+		`${dealFile()}; ${extraction({ method: " " })}`,
+		"document_extraction_method_check",
+	],
+	[
+		"blank extractor",
+		`${dealFile()}; ${extraction({ extractor_version: " " })}`,
+		"document_extraction_extractor_version_check",
+	],
+	[
+		"blank model",
+		`${dealFile()}; ${extraction({ model: " " })}`,
+		"document_extraction_model_check",
+	],
+	[
+		"blank text format",
+		`${dealFile()}; ${extraction({ text_format_version: " " })}`,
+		"document_extraction_text_format_version_check",
+	],
+	[
+		"unknown status",
+		`${dealFile()}; ${extraction({ status: "waiting" })}`,
+		"document_extraction_status_check",
+	],
+	[
+		"produced without text",
+		`${dealFile()}; ${extraction({ pages: "{}" })}`,
+		"document_extraction_status_matches_text",
+	],
+	[
+		"no text with text",
+		`${dealFile()}; ${extraction({ status: "no_text" })}`,
+		"document_extraction_status_matches_text",
+	],
+	[
+		"unavailable with pages",
+		`${dealFile()}; ${extraction({ status: "unavailable", pages: '{" "}' })}`,
+		"document_extraction_status_matches_text",
+	],
+	[
+		"null page",
+		`${dealFile()}; ${extraction({ pages: "{NULL}" })}`,
+		"document_extraction_pages",
+	],
+	[
+		"invalid receipt",
+		`${dealFile()}; ${extraction({ receipt: "[]" })}`,
+		"document_extraction_receipt_check",
+	],
 ] satisfies [string, string, string][];
 for (const [label, sql, refusal] of FILE_REFUSALS) {
 	test(`deal files refuse ${label}`, () =>
@@ -9522,15 +10060,38 @@ const partyFiles = async () =>
 		)
 	).rows.map((r) => [r.party_id, r.document_id]);
 
-// biome-ignore format: one row per refusal
 const PARTY_FILE_REFUSALS = [
-	["a missing party", `${clientFile()}; ${partyFile({ party_id: MISSING })}`, "party_document_party_id_fkey"],
+	[
+		"a missing party",
+		`${clientFile()}; ${partyFile({ party_id: MISSING })}`,
+		"party_document_party_id_fkey",
+	],
 	["a missing file", partyFile(), "party_document_stored"],
-	["a file without its type", `${clientFile({ content_type: null })}; ${partyFile()}`, "party_document_stored"],
-	["a file with a blank type", `${clientFile({ content_type: " " })}; ${partyFile()}`, "party_document_stored"],
-	["a file without its hash", `${clientFile({ sha256: null })}; ${partyFile()}`, "party_document_stored"],
-	["a file without its size", `${clientFile({ bytes: null })}; ${partyFile()}`, "party_document_stored"],
-	["the same link twice", `${clientFile()}; ${partyFile()}; ${partyFile()}`, "party_document_pkey"],
+	[
+		"a file without its type",
+		`${clientFile({ content_type: null })}; ${partyFile()}`,
+		"party_document_stored",
+	],
+	[
+		"a file with a blank type",
+		`${clientFile({ content_type: " " })}; ${partyFile()}`,
+		"party_document_stored",
+	],
+	[
+		"a file without its hash",
+		`${clientFile({ sha256: null })}; ${partyFile()}`,
+		"party_document_stored",
+	],
+	[
+		"a file without its size",
+		`${clientFile({ bytes: null })}; ${partyFile()}`,
+		"party_document_stored",
+	],
+	[
+		"the same link twice",
+		`${clientFile()}; ${partyFile()}; ${partyFile()}`,
+		"party_document_pkey",
+	],
 ] satisfies [string, string, string][];
 for (const [label, sql, refusal] of PARTY_FILE_REFUSALS) {
 	test(`party files refuse ${label}`, () =>
@@ -10427,46 +10988,136 @@ test("invoiced imports keep their original ladder places through installment app
 		]);
 	}));
 
-// biome-ignore format: one row per refusal
 const INVOICE_REFUSALS: Case[] = [
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${asJob("mail_capture", USER)}; ${APPLY_INVOICE}`, "invoice_email_apply_job"],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; update commission_payment set invoiced_on = '2026-04-02' where id = '${INVOICE_PAYMENT}'; ${payment({id: id(983), invoiced_on: '2026-04-01'})}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, 'invoice_email_needs_user'],
-	...['evidence_ref', 'deal_name', 'client_name', 'property_address'].map((field): Case => [`${INVOICE_SETUP}; ${invoiceEmail({[field]: ' '})}`, `invoice_email_${field}_check`]),
-	[`${INVOICE_SETUP}; ${invoiceEmail({email_date: '2026-03-01'})}`, 'invoice_email_date_matches_time'],
-	[`${INVOICE_SETUP}; ${invoiceEmail({occurred_at: '-infinity'})}`, 'invoice_email_date_matches_time'],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${payment({id: id(983)})}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, 'invoice_email_needs_user'],
-	[`${payment({id: INVOICE_PAYMENT, deal_id: LENDER_DEAL, amount: 500})}; ${invoiceEmail({deal_id: LENDER_DEAL})}; ${APPLY_INVOICE}`, 'invoice_email_needs_prior_phase'],
-	[`${INVOICE_SETUP}; insert into invoice_email (status) values ('applied')`, notGranted('invoice_email')],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${invoiceEmail({id: id(982)})}`, "invoice_email_evidence_ref_key"],
-	[`${INVOICE_SETUP}; ${invoiceEmail({deal_id: LENDER_DEAL})}`, "invoice_email_payment_id_deal_id_fkey"],
-	[`${INVOICE_SETUP}; ${invoiceEmail({payment_id: null})}`, "invoice_email_target_whole"],
-	[`${INVOICE_SETUP}; ${invoiceEmail({deal_id: null, payment_id: null})}; ${APPLY_INVOICE}`, "invoice_email_needs_payment"],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${asJob("mail_capture", USER)}; ${APPLY_INVOICE}`,
+		"invoice_email_apply_job",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; update commission_payment set invoiced_on = '2026-04-02' where id = '${INVOICE_PAYMENT}'; ${payment({ id: id(983), invoiced_on: "2026-04-01" })}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`,
+		"invoice_email_needs_user",
+	],
+	...["evidence_ref", "deal_name", "client_name", "property_address"].map(
+		(field): Case => [
+			`${INVOICE_SETUP}; ${invoiceEmail({ [field]: " " })}`,
+			`invoice_email_${field}_check`,
+		],
+	),
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail({ email_date: "2026-03-01" })}`,
+		"invoice_email_date_matches_time",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail({ occurred_at: "-infinity" })}`,
+		"invoice_email_date_matches_time",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${payment({ id: id(983) })}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`,
+		"invoice_email_needs_user",
+	],
+	[
+		`${payment({ id: INVOICE_PAYMENT, deal_id: LENDER_DEAL, amount: 500 })}; ${invoiceEmail({ deal_id: LENDER_DEAL })}; ${APPLY_INVOICE}`,
+		"invoice_email_needs_prior_phase",
+	],
+	[
+		`${INVOICE_SETUP}; insert into invoice_email (status) values ('applied')`,
+		notGranted("invoice_email"),
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${invoiceEmail({ id: id(982) })}`,
+		"invoice_email_evidence_ref_key",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail({ deal_id: LENDER_DEAL })}`,
+		"invoice_email_payment_id_deal_id_fkey",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail({ payment_id: null })}`,
+		"invoice_email_target_whole",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail({ deal_id: null, payment_id: null })}; ${APPLY_INVOICE}`,
+		"invoice_email_needs_payment",
+	],
 	...[
-		{sender: "unknown@example.com"}, {client_name: "Other Example"}, {client_name: null},
-		{property_address: "Wrong example address"}, {deal_name: "Other Example Deal"},
-		{occurred_at: "2999-04-01T00:00:00Z", email_date: "2999-04-01"},
-	].map((row): Case => [`${INVOICE_SETUP}; ${invoiceEmail(row)}; ${asJob("lead_stage", USER)}; ${APPLY_INVOICE}`, "invoice_email_needs_user"]),
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; update commission_payment set invoiced_on = '2026-03-31' where id = '${INVOICE_PAYMENT}'; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, "invoice_email_needs_user"],
-	[`${INVOICE_SETUP}; insert into deal (id, name, owner_user_id) values ('${id(982)}', 'Example Dental Springfield Deal', '${USER}'); insert into deal_party values ('${id(982)}', '${CLIENT}', 'client'); ${invoiceEmail()}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, "invoice_email_needs_user"],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; ${APPLY_INVOICE}`, "invoice_email_status_moves"],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; ${asJob("agent", USER)}; ${UNDO_INVOICE}`, "invoice_email_status_moves"],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; update invoice_email set deal_id = null, payment_id = null`, "invoice_email_keeps_target"],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; insert into deal_phase_change values ('${DEAL}', '2999-01-01', 'legal', 'Example newer move'); ${UNDO_INVOICE}`, "invoice_email_undo_current"],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; update commission_payment set invoiced_on = '2026-04-02'; update commission_payment set invoiced_on = '2026-04-01'; ${UNDO_INVOICE}`, "invoice_email_undo_current"],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; delete from invoice_email`, notGranted("invoice_email")],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; update invoice_email set email_date = '2026-04-02'`, notGranted("invoice_email")],
+		{ sender: "unknown@example.com" },
+		{ client_name: "Other Example" },
+		{ client_name: null },
+		{ property_address: "Wrong example address" },
+		{ deal_name: "Other Example Deal" },
+		{ occurred_at: "2999-04-01T00:00:00Z", email_date: "2999-04-01" },
+	].map(
+		(row): Case => [
+			`${INVOICE_SETUP}; ${invoiceEmail(row)}; ${asJob("lead_stage", USER)}; ${APPLY_INVOICE}`,
+			"invoice_email_needs_user",
+		],
+	),
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; update commission_payment set invoiced_on = '2026-03-31' where id = '${INVOICE_PAYMENT}'; ${asJob("lead_stage")}; ${APPLY_INVOICE}`,
+		"invoice_email_needs_user",
+	],
+	[
+		`${INVOICE_SETUP}; insert into deal (id, name, owner_user_id) values ('${id(982)}', 'Example Dental Springfield Deal', '${USER}'); insert into deal_party values ('${id(982)}', '${CLIENT}', 'client'); ${invoiceEmail()}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`,
+		"invoice_email_needs_user",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; ${APPLY_INVOICE}`,
+		"invoice_email_status_moves",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; ${asJob("agent", USER)}; ${UNDO_INVOICE}`,
+		"invoice_email_status_moves",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; update invoice_email set deal_id = null, payment_id = null`,
+		"invoice_email_keeps_target",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; insert into deal_phase_change values ('${DEAL}', '2999-01-01', 'legal', 'Example newer move'); ${UNDO_INVOICE}`,
+		"invoice_email_undo_current",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; update commission_payment set invoiced_on = '2026-04-02'; update commission_payment set invoiced_on = '2026-04-01'; ${UNDO_INVOICE}`,
+		"invoice_email_undo_current",
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; delete from invoice_email`,
+		notGranted("invoice_email"),
+	],
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; update invoice_email set email_date = '2026-04-02'`,
+		notGranted("invoice_email"),
+	],
 	...[
-		{sender: "stranger@example.net"}, {deal_name: "Example Unrelated Deal"},
-		{client_name: "Example Other Client"},
-	].map((row): Case => [`${INVOICE_SETUP}; ${invoiceEmail()}; ${asJob("lead_stage")}; ${APPLY_INVOICE}; ${resendEmail(row)}; ${APPLY_RESEND}`, "invoice_email_needs_user"]),
+		{ sender: "stranger@example.net" },
+		{ deal_name: "Example Unrelated Deal" },
+		{ client_name: "Example Other Client" },
+	].map(
+		(row): Case => [
+			`${INVOICE_SETUP}; ${invoiceEmail()}; ${asJob("lead_stage")}; ${APPLY_INVOICE}; ${resendEmail(row)}; ${APPLY_RESEND}`,
+			"invoice_email_needs_user",
+		],
+	),
 	...[
 		"update invoice_email set status = 'undone'",
 		"update invoice_email set status = 'applied'",
 		"update invoice_email set deal_id = null, payment_id = null",
-	].map((sql): Case => [`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; ${resendEmail()}; ${APPLY_RESEND}; ${sql} where id = '${RESEND}'`,
-		sql.includes("deal_id") ? "invoice_email_keeps_target" : "invoice_email_status_moves"]),
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; update invoice_email set application_id = '${RESEND}'`, notGranted("invoice_email")],
-	["insert into invoice_mailbox (address) values ('other@example.com')", notGranted("invoice_mailbox")],
+	].map(
+		(sql): Case => [
+			`${INVOICE_SETUP}; ${invoiceEmail()}; ${APPLY_INVOICE}; ${resendEmail()}; ${APPLY_RESEND}; ${sql} where id = '${RESEND}'`,
+			sql.includes("deal_id")
+				? "invoice_email_keeps_target"
+				: "invoice_email_status_moves",
+		],
+	),
+	[
+		`${INVOICE_SETUP}; ${invoiceEmail()}; update invoice_email set application_id = '${RESEND}'`,
+		notGranted("invoice_email"),
+	],
+	[
+		"insert into invoice_mailbox (address) values ('other@example.com')",
+		notGranted("invoice_mailbox"),
+	],
 ];
 
 test("invoice evidence and guarded application obey rules 92 to 95", async () => {
