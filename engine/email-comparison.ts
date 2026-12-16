@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 
-type Sender = "joe" | "dell";
+const partners = ["joe", "dell"] as const;
+type Partner = (typeof partners)[number];
 type EmailTask =
 	| "direct_reply"
 	| "quiet_chase"
@@ -12,10 +13,11 @@ type DocTask = "lookup" | "recommendation" | "uncertainty" | "disagreement";
 type Task = EmailTask | DocTask;
 export type ComparisonCase = Readonly<{
 	id: string;
-	sender: Sender;
+	sender: Partner;
 	split: "practice" | "held_out";
 	task: Task;
 	dictated: boolean;
+	variant: 1 | 2 | null;
 	origin: "fixed_outreach" | "current_rewrite" | "doc_turn";
 	source: Readonly<{ thread: string; subject: string; audience: string }>;
 	intent: string;
@@ -51,6 +53,7 @@ type Side = { arm: Arm; run: Provenance; failed: boolean };
 type Group = ComparisonCase["split"] | "completion" | "doc";
 type KeyEntry = Pick<ComparisonCase, "id" | "sender" | "task"> & {
 	group: Group;
+	edit: { pair: "typed" | "dictated"; order: 1 | 2; arm: Arm } | null;
 	left: Side;
 	right: Side;
 };
@@ -88,7 +91,17 @@ function assignment(cases: readonly ComparisonCase[], seed: string) {
 			nextA = !nextA;
 		}
 	}
-	return leftA;
+	function edit(c: ComparisonCase): KeyEntry["edit"] {
+		if (!c.variant) return null;
+		const typedFirstA = rank(`${c.sender}/${c.task}`) < "8";
+		const firstA = c.dictated ? !typedFirstA : typedFirstA;
+		return {
+			pair: c.dictated ? "dictated" : "typed",
+			order: c.variant,
+			arm: firstA === (c.variant === 1) ? "A" : "B",
+		};
+	}
+	return { leftA, edit };
 }
 
 function side({ arm, run, text }: ArmOutput): Side {
@@ -106,7 +119,7 @@ export function pairs(
 	const runs = unique(outputs, (o) => o.arm + o.id);
 	if (runs.size !== byId.size * 2)
 		throw new Error("Expected two outputs per case");
-	const leftA = assignment(cases, seed);
+	const { leftA, edit } = assignment(cases, seed);
 	const cards: Card[] = [];
 	const key: KeyEntry[] = [];
 	for (const c of cases) {
@@ -121,6 +134,7 @@ export function pairs(
 			sender,
 			task,
 			group: group(c),
+			edit: edit(c),
 			left: side(left),
 			right: side(right),
 		});
@@ -136,26 +150,34 @@ export type Grade = {
 	audience_fit: Rating;
 	unchanged: boolean;
 	errors: readonly { kind: ErrorKind; serious: boolean }[];
-	edit_ms: number;
+	edit_ms?: number;
 };
 export type Ballot = {
+	grader: Partner;
+	edit_order: 1 | 2 | null;
 	id: string;
 	choice: "left" | "right" | "tie" | "neither";
 	left: Grade | null;
 	right: Grade | null;
 };
 
-function checkGrade(grade: Grade | null, side: Side) {
+function checkGrade(grade: Grade | null, side: Side, timed: boolean) {
 	if (side.failed && grade === null) return;
 	if (!grade || side.failed) throw new Error("Grade each available draft");
+	if (
+		timed
+			? grade.edit_ms === undefined ||
+				!Number.isFinite(grade.edit_ms) ||
+				grade.edit_ms < 0
+			: grade.edit_ms !== undefined
+	)
+		throw new Error("Time only the assigned edit");
 	for (const value of [grade.clarity, grade.voice, grade.audience_fit]) {
 		if (!Number.isInteger(value) || value < 1 || value > 5)
 			throw new Error("Invalid rating");
 	}
 	if (
 		typeof grade.unchanged !== "boolean" ||
-		!Number.isFinite(grade.edit_ms) ||
-		grade.edit_ms < 0 ||
 		!Array.isArray(grade.errors) ||
 		grade.errors.some(
 			(e) =>
@@ -169,8 +191,13 @@ function checkGrade(grade: Grade | null, side: Side) {
 function reveal(k: KeyEntry, ballot: Ballot | undefined) {
 	if (!ballot || !["left", "right", "tie", "neither"].includes(ballot.choice))
 		throw new Error("Missing or invalid ballot");
-	checkGrade(ballot.left, k.left);
-	checkGrade(ballot.right, k.right);
+	if (
+		(k.group === "held_out" && !k.edit) ||
+		ballot.edit_order !== (k.edit?.order ?? null)
+	)
+		throw new Error("Incorrect edit order");
+	checkGrade(ballot.left, k.left, k.edit?.arm === k.left.arm);
+	checkGrade(ballot.right, k.right, k.edit?.arm === k.right.arm);
 	const { choice } = ballot;
 	const decisive =
 		ballot.left && ballot.right && (choice === "left" || choice === "right");
@@ -178,6 +205,7 @@ function reveal(k: KeyEntry, ballot: Ballot | undefined) {
 	const right = { run: k.right.run, grade: ballot.right };
 	return {
 		task: k.task,
+		edit: k.edit,
 		winner: decisive ? k[choice].arm : null,
 		A: k.left.arm === "A" ? left : right,
 		B: k.left.arm === "B" ? left : right,
@@ -231,7 +259,38 @@ function taskStats(results: Result[], arm: Arm) {
 	};
 }
 
-function summarize(rows: Result[], arm: Arm) {
+function editPair(variants: Result[]) {
+	const a = variants.find((r) => r.edit?.arm === "A");
+	const b = variants.find((r) => r.edit?.arm === "B");
+	if (
+		variants.length !== 2 ||
+		!a?.edit ||
+		!b?.edit ||
+		a.edit.order === b.edit.order
+	)
+		throw new Error("Expected matched edit variants");
+	const A = a.A.grade?.edit_ms;
+	const B = b.B.grade?.edit_ms;
+	return {
+		first: a.edit.order === 1 ? "A" : "B",
+		times: A !== undefined && B !== undefined ? { A, B } : null,
+	};
+}
+
+function matchedEdits(rows: Result[]) {
+	const edits: { A: number; B: number }[] = [];
+	for (const sample of Map.groupBy(rows, (r) => r.task).values()) {
+		const pairs = Map.groupBy(sample, (r) => r.edit?.pair);
+		const typed = editPair(pairs.get("typed") ?? []);
+		const dictated = editPair(pairs.get("dictated") ?? []);
+		if (typed.first === dictated.first)
+			throw new Error("Unbalanced edit order");
+		if (typed.times && dictated.times) edits.push(typed.times, dictated.times);
+	}
+	return edits;
+}
+
+function summarize(rows: Result[], arm: Arm, edits: number[]) {
 	const by_task: Partial<Record<Task, ReturnType<typeof taskStats>>> = {};
 	let serious = 0;
 	for (const [task, results] of Map.groupBy(rows, (r) => r.task)) {
@@ -240,9 +299,6 @@ function summarize(rows: Result[], arm: Arm) {
 		serious += stats.serious;
 	}
 	const grades = rows.flatMap((row) => row[arm].grade ?? []);
-	const edits = rows.flatMap(({ A, B }) =>
-		A.grade && B.grade ? (arm === "A" ? A.grade : B.grade).edit_ms : [],
-	);
 	return {
 		by_task,
 		serious,
@@ -255,16 +311,30 @@ function summarize(rows: Result[], arm: Arm) {
 	};
 }
 
-function report(sender: Sender, group: Group, rows: Result[]) {
-	const A = summarize(rows, "A");
-	const B = summarize(rows, "B");
+function report(
+	sender: Partner,
+	grader: Partner,
+	group: Group,
+	rows: Result[],
+) {
+	const edits = group === "held_out" ? matchedEdits(rows) : [];
+	const A = summarize(
+		rows,
+		"A",
+		edits.map((e) => e.A),
+	);
+	const B = summarize(
+		rows,
+		"B",
+		edits.map((e) => e.B),
+	);
 	const a_wins = rows.filter((r) => r.winner === "A").length;
 	const b_wins = rows.filter((r) => r.winner === "B").length;
-	const edit_reduction_pct =
-		A.edit_ms && B.edit_ms !== null
-			? (100 * (A.edit_ms - B.edit_ms)) / A.edit_ms
-			: null;
+	const edit_reduction_pct = median(
+		edits.flatMap(({ A, B }) => (A ? (100 * (A - B)) / A : [])),
+	);
 	const meets_criterion =
+		grader === sender &&
 		group === "held_out" &&
 		rows.length === 24 &&
 		b_wins >= 18 &&
@@ -276,6 +346,7 @@ function report(sender: Sender, group: Group, rows: Result[]) {
 		edit_reduction_pct >= 25;
 	return {
 		sender,
+		grader,
 		group,
 		total: rows.length,
 		A,
@@ -290,19 +361,21 @@ function report(sender: Sender, group: Group, rows: Result[]) {
 }
 
 export function score(ballots: readonly Ballot[], key: readonly KeyEntry[]) {
-	const votes = unique(ballots, (b) => b.id);
-	if (votes.size !== unique(key, (k) => k.id).size)
-		throw new Error("Expected one ballot per case");
+	const votes = unique(ballots, (b) => `${b.grader}/${b.id}`);
+	if (votes.size !== partners.length * unique(key, (k) => k.id).size)
+		throw new Error("Expected one ballot per grader and case");
 	const reports: ReturnType<typeof report>[] = [];
 	for (const [sender, entries] of Map.groupBy(key, (k) => k.sender)) {
 		for (const [group, sample] of Map.groupBy(entries, (k) => k.group)) {
-			reports.push(
-				report(
-					sender,
-					group,
-					sample.map((k) => reveal(k, votes.get(k.id))),
-				),
-			);
+			for (const grader of partners)
+				reports.push(
+					report(
+						sender,
+						grader,
+						group,
+						sample.map((k) => reveal(k, votes.get(`${grader}/${k.id}`))),
+					),
+				);
 		}
 	}
 	return reports;
@@ -370,7 +443,7 @@ function workflow(sample: readonly TimingPair[]) {
 	};
 }
 
-export function outlookTiming(samples: Record<Sender, readonly TimingPair[]>) {
+export function outlookTiming(samples: Record<Partner, readonly TimingPair[]>) {
 	const joe = workflow(samples.joe),
 		dell = workflow(samples.dell);
 	return { joe, dell, claim_3x: joe.qualifies && dell.qualifies };

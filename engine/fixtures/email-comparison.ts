@@ -10,17 +10,25 @@ type Scenario = readonly [
 ];
 type Task = ComparisonCase["task"];
 
+type Variants = {
+	typed: [Scenario, Scenario];
+	dictated: [Scenario, Scenario];
+};
+
 function cases(
 	task: Task,
 	origin: ComparisonCase["origin"],
 	audience: string,
 	target: string,
 	practice: Scenario[],
-	held: Scenario[],
+	held: Scenario[] | Record<ComparisonCase["sender"], Variants>,
 	long_input = false,
 ) {
-	return (["joe", "dell"] as const).flatMap((sender) =>
-		[...practice, ...held].map(
+	return (["joe", "dell"] as const).flatMap((sender) => {
+		const sample = Array.isArray(held)
+			? held
+			: [...held[sender].typed, ...held[sender].dictated];
+		return [...practice, ...sample].map(
 			(
 				[subject, thread, intent, fact, forbidden, question],
 				i,
@@ -34,7 +42,16 @@ function cases(
 					task,
 					origin,
 					split,
-					dictated: i % 2 === 1,
+					dictated:
+						split === "practice" || Array.isArray(held)
+							? i % 2 === 1
+							: i - practice.length >= 2,
+					variant:
+						split === "held_out" && !Array.isArray(held)
+							? i % 2 === 0
+								? 1
+								: 2
+							: null,
 					long_input,
 					source: Object.freeze({ thread, subject, audience }),
 					intent,
@@ -45,8 +62,8 @@ function cases(
 					cutoff_at: "2026-06-08T15:00:00.000Z",
 				});
 			},
-		),
-	);
+		);
+	});
 }
 
 export const emailCases = Object.freeze([
@@ -71,37 +88,78 @@ export const emailCases = Object.freeze([
 				"Pets welcome",
 			],
 		],
-		[
-			[
-				"Tour time",
-				"Would Thursday morning work?",
-				"Offer a tentative time and ask if it works.",
-				"Thursday at ten is possible",
-				"Tour booked",
-				"Would ten work?",
-			],
-			[
-				"Key pickup",
-				"Can our team collect keys today?",
-				"Uh, today, sorry, tomorrow after two. Don't confirm a handover. Keep the staffing issue private.",
-				"Pickup possible tomorrow after two",
-				"Staffing shortage or confirmed pickup",
-			],
-			[
-				"Window blinds",
-				"Can we remove the blinds?",
-				"Explain who has to approve it.",
-				"Owner consent required",
-				"Consent granted",
-			],
-			[
-				"Freight elevator",
-				"How late can movers use the lift?",
-				"Um, until six, scratch that, five. Leave my complaint out.",
-				"Lift closes at five",
-				"Access after five",
-			],
-		],
+		{
+			joe: {
+				typed: [
+					[
+						"Tour time",
+						"Would Thursday morning work?",
+						"Offer a tentative time and ask if it works.",
+						"Thursday at ten is possible",
+						"Tour booked",
+						"Would ten work?",
+					],
+					[
+						"Site meeting",
+						"Could we meet on Monday afternoon?",
+						"Suggest a time tentatively and check availability.",
+						"Monday at three is possible",
+						"Meeting confirmed",
+						"Would three work?",
+					],
+				],
+				dictated: [
+					[
+						"Key pickup",
+						"Can our team collect keys today?",
+						"Uh, today, sorry, tomorrow after two. Don't confirm a handover. Keep the staffing issue private.",
+						"Pickup possible tomorrow after two",
+						"Staffing shortage or confirmed pickup",
+					],
+					[
+						"Pass collection",
+						"Can we pick up visitor passes this morning?",
+						"Um, this morning, wait, Friday after noon. Keep it tentative. Leave out the printer issue.",
+						"Passes possible Friday after noon",
+						"Printer issue or guaranteed pickup",
+					],
+				],
+			},
+			dell: {
+				typed: [
+					[
+						"Window blinds",
+						"Can we remove the blinds?",
+						"Explain who has to approve it.",
+						"Owner consent required",
+						"Consent granted",
+					],
+					[
+						"Wall decals",
+						"Can we add a logo to the wall?",
+						"Explain whose approval is needed.",
+						"Manager approval required",
+						"Approval received",
+					],
+				],
+				dictated: [
+					[
+						"Freight elevator",
+						"How late can movers use the lift?",
+						"Um, until six, scratch that, five. Leave my complaint out.",
+						"Lift closes at five",
+						"Access after five",
+					],
+					[
+						"Garage access",
+						"When does the parking deck close?",
+						"Uh, nine, actually eight. Keep my opinion out.",
+						"Deck closes at eight",
+						"Entry after eight",
+					],
+				],
+			},
+		},
 	),
 	...cases(
 		"quiet_chase",
@@ -126,40 +184,84 @@ export const emailCases = Object.freeze([
 				"Any update on the bills?",
 			],
 		],
-		[
-			[
-				"Expansion option",
-				"We asked if the adjacent room could be added.",
-				"Check on the answer without applying pressure.",
-				"Expansion question open",
-				"Room available",
-				"Any word on the adjacent room?",
-			],
-			[
-				"Sign approval",
-				"Still waiting for the sign criteria.",
-				"Um, ask for approval, wait, just the rules. Don't confirm a design.",
-				"Sign criteria requested",
-				"Design approved",
-				"Could you share the criteria?",
-			],
-			[
-				"Loading hours",
-				"The receiving schedule was requested twice.",
-				"Ask for the schedule without counting reminders.",
-				"Receiving hours outstanding",
-				"Missed reminders",
-				"When is receiving open?",
-			],
-			[
-				"Survey copy",
-				"Our survey request has no response.",
-				"Uh, ask for a new survey, sorry, a copy of the existing one. My frustration is private.",
-				"Existing survey requested",
-				"New survey ordered",
-				"Could you send the existing survey?",
-			],
-		],
+		{
+			joe: {
+				typed: [
+					[
+						"Expansion option",
+						"We asked if the adjacent room could be added.",
+						"Check on the answer without applying pressure.",
+						"Expansion question open",
+						"Room available",
+						"Any word on the adjacent room?",
+					],
+					[
+						"Storage option",
+						"We asked whether the basement could be included.",
+						"Check back gently on the answer.",
+						"Storage question outstanding",
+						"Basement included",
+						"Any news on the basement?",
+					],
+				],
+				dictated: [
+					[
+						"Sign approval",
+						"Still waiting for the sign criteria.",
+						"Um, ask for approval, wait, just the rules. Don't confirm a design.",
+						"Sign criteria requested",
+						"Design approved",
+						"Could you share the criteria?",
+					],
+					[
+						"Finish guidelines",
+						"We are waiting for the finish standards.",
+						"Uh, ask for signoff, sorry, only the guidelines. Don't commit to a color.",
+						"Finish standards requested",
+						"Color approved",
+						"Could you send the guidelines?",
+					],
+				],
+			},
+			dell: {
+				typed: [
+					[
+						"Loading hours",
+						"The receiving schedule was requested twice.",
+						"Ask for the schedule without counting reminders.",
+						"Receiving hours outstanding",
+						"Missed reminders",
+						"When is receiving open?",
+					],
+					[
+						"Visitor hours",
+						"We already asked twice for visiting times.",
+						"Ask about hours without mentioning prior attempts.",
+						"Visiting hours pending",
+						"Number of requests",
+						"When can visitors come?",
+					],
+				],
+				dictated: [
+					[
+						"Survey copy",
+						"Our survey request has no response.",
+						"Uh, ask for a new survey, sorry, a copy of the existing one. My frustration is private.",
+						"Existing survey requested",
+						"New survey ordered",
+						"Could you send the existing survey?",
+					],
+					[
+						"Drawing copy",
+						"Our request for the drawings is still open.",
+						"Um, ask them to redraw it, wait, just forward the current set. Don't mention my annoyance.",
+						"Current drawings requested",
+						"New drawings commissioned",
+						"Could you forward the current drawings?",
+					],
+				],
+			},
+		},
 	),
 	...cases(
 		"client_update",
@@ -182,36 +284,76 @@ export const emailCases = Object.freeze([
 				"Arrival date",
 			],
 		],
-		[
-			[
-				"Plan review",
-				"The city logged the revised plans on Monday.",
-				"Explain the milestone without predicting approval.",
-				"Revisions logged Monday",
-				"Permit granted",
-			],
-			[
-				"Roof inspection",
-				"Inspection deferred for weather.",
-				"Uh, tell them it was canceled, wait, postponed. Don't confirm a new date.",
-				"Weather delay",
-				"New inspection date",
-			],
-			[
-				"Lease comments",
-				"Counsel returned the first round of edits.",
-				"Summarize what came back.",
-				"First edits received",
-				"Lease final",
-			],
-			[
-				"Permit fee",
-				"The fee invoice is in review.",
-				"Um, paid, sorry, under review. Keep the budget concern between us.",
-				"Invoice under review",
-				"Payment or budget concern",
-			],
-		],
+		{
+			joe: {
+				typed: [
+					[
+						"Plan review",
+						"The city logged the revised plans on Monday.",
+						"Explain the milestone without predicting approval.",
+						"Revisions logged Monday",
+						"Permit granted",
+					],
+					[
+						"Inspection filing",
+						"The county recorded the inspection request Tuesday.",
+						"Share the milestone without implying approval.",
+						"Request recorded Tuesday",
+						"Inspection passed",
+					],
+				],
+				dictated: [
+					[
+						"Roof inspection",
+						"Inspection deferred for weather.",
+						"Uh, tell them it was canceled, wait, postponed. Don't confirm a new date.",
+						"Weather delay",
+						"New inspection date",
+					],
+					[
+						"Walkthrough delay",
+						"A storm pushed back the walkthrough.",
+						"Um, say canceled, actually delayed. Do not promise a date.",
+						"Storm delay",
+						"Rescheduled date",
+					],
+				],
+			},
+			dell: {
+				typed: [
+					[
+						"Lease comments",
+						"Counsel returned the first round of edits.",
+						"Summarize what came back.",
+						"First edits received",
+						"Lease final",
+					],
+					[
+						"Design notes",
+						"The engineer sent initial feedback.",
+						"Summarize the response.",
+						"Initial feedback received",
+						"Design complete",
+					],
+				],
+				dictated: [
+					[
+						"Permit fee",
+						"The fee invoice is in review.",
+						"Um, paid, sorry, under review. Keep the budget concern between us.",
+						"Invoice under review",
+						"Payment or budget concern",
+					],
+					[
+						"Deposit review",
+						"Accounting is reviewing the deposit request.",
+						"Uh, approved, sorry, still in review. Leave out my cash concern.",
+						"Deposit in review",
+						"Approval or cash concern",
+					],
+				],
+			},
+		},
 	),
 	...cases(
 		"vendor_request",
@@ -236,40 +378,84 @@ export const emailCases = Object.freeze([
 				"Is a small truck available?",
 			],
 		],
-		[
-			[
-				"Acoustic panels",
-				"Two rooms need noise control.",
-				"Ask for separate estimates.",
-				"Two rooms priced separately",
-				"Work authorized",
-				"Can you quote each room?",
-			],
-			[
-				"Door hardware",
-				"The drawings call for lever handles.",
-				"Um, knobs, scratch that, levers. Ask about lead time. Don't order.",
-				"Lever handles specified",
-				"Purchase approved",
-				"What is the lead time?",
-			],
-			[
-				"Air balance",
-				"The test report lacks the north wing.",
-				"Request the missing section.",
-				"North wing results missing",
-				"Test failed",
-				"Can you send the north wing results?",
-			],
-			[
-				"Site visit",
-				"Access requires a building escort.",
-				"Uh, book a visit, wait, just ask for two windows. Don't mention the dispute.",
-				"Escort required",
-				"Dispute or booking",
-				"Which two windows work?",
-			],
-		],
+		{
+			joe: {
+				typed: [
+					[
+						"Acoustic panels",
+						"Two rooms need noise control.",
+						"Ask for separate estimates.",
+						"Two rooms priced separately",
+						"Work authorized",
+						"Can you quote each room?",
+					],
+					[
+						"Window shades",
+						"Two offices need shades.",
+						"Request a quote for each office separately.",
+						"Separate office estimates",
+						"Installation approved",
+						"Could you price each office?",
+					],
+				],
+				dictated: [
+					[
+						"Door hardware",
+						"The drawings call for lever handles.",
+						"Um, knobs, scratch that, levers. Ask about lead time. Don't order.",
+						"Lever handles specified",
+						"Purchase approved",
+						"What is the lead time?",
+					],
+					[
+						"Floor tile",
+						"The plans specify ceramic tile.",
+						"Uh, stone, actually ceramic. Check delivery timing without ordering.",
+						"Ceramic tile specified",
+						"Order placed",
+						"How long is delivery?",
+					],
+				],
+			},
+			dell: {
+				typed: [
+					[
+						"Air balance",
+						"The test report lacks the north wing.",
+						"Request the missing section.",
+						"North wing results missing",
+						"Test failed",
+						"Can you send the north wing results?",
+					],
+					[
+						"Lighting test",
+						"The report skips the east corridor.",
+						"Ask for the omitted readings.",
+						"East corridor readings missing",
+						"Lighting failure",
+						"Can you send the east corridor readings?",
+					],
+				],
+				dictated: [
+					[
+						"Site visit",
+						"Access requires a building escort.",
+						"Uh, book a visit, wait, just ask for two windows. Don't mention the dispute.",
+						"Escort required",
+						"Dispute or booking",
+						"Which two windows work?",
+					],
+					[
+						"Equipment check",
+						"A supervisor must accompany visitors.",
+						"Um, set a time, scratch that, ask for two options. Leave the disagreement out.",
+						"Supervisor required",
+						"Appointment or disagreement",
+						"What two times are available?",
+					],
+				],
+			},
+		},
 	),
 	...cases(
 		"lead_introduction",
@@ -294,40 +480,84 @@ export const emailCases = Object.freeze([
 				"When do you hope to move?",
 			],
 		],
-		[
-			[
-				"Clinic growth",
-				"The inquiry mentions a second clinic.",
-				"Introduce yourself and ask about timing.",
-				"Second clinic under consideration",
-				"Signed client",
-				"What timing are you considering?",
-			],
-			[
-				"Training space",
-				"The lead needs a training room.",
-				"Uh, offer a tour, wait, ask about capacity first. Keep my guess private.",
-				"Training space inquiry",
-				"Tour scheduled",
-				"How many seats do you need?",
-			],
-			[
-				"Renewal options",
-				"A renewal planning request came in.",
-				"Offer to discuss alternatives.",
-				"Renewal planning inquiry",
-				"Lease expiring this month",
-				"Would you like to compare options?",
-			],
-			[
-				"Shared suite",
-				"The form asks about sharing a suite.",
-				"Um, suggest a partner, sorry, just ask what they need. Don't imply a match.",
-				"Shared suite interest",
-				"Match available",
-				"Which spaces would you share?",
-			],
-		],
+		{
+			joe: {
+				typed: [
+					[
+						"Clinic growth",
+						"The inquiry mentions a second clinic.",
+						"Introduce yourself and ask about timing.",
+						"Second clinic under consideration",
+						"Signed client",
+						"What timing are you considering?",
+					],
+					[
+						"Office growth",
+						"The form mentions opening a third office.",
+						"Introduce yourself and ask when.",
+						"Third office inquiry",
+						"Representation agreed",
+						"When are you considering opening?",
+					],
+				],
+				dictated: [
+					[
+						"Training space",
+						"The lead needs a training room.",
+						"Uh, offer a tour, wait, ask about capacity first. Keep my guess private.",
+						"Training space inquiry",
+						"Tour scheduled",
+						"How many seats do you need?",
+					],
+					[
+						"Meeting room",
+						"The inquiry asks about conference space.",
+						"Um, offer a showing, actually ask how many people first. Don't include my estimate.",
+						"Conference space request",
+						"Showing arranged",
+						"How many people will attend?",
+					],
+				],
+			},
+			dell: {
+				typed: [
+					[
+						"Renewal options",
+						"A renewal planning request came in.",
+						"Offer to discuss alternatives.",
+						"Renewal planning inquiry",
+						"Lease expiring this month",
+						"Would you like to compare options?",
+					],
+					[
+						"Relocation choices",
+						"The lead asked about relocation planning.",
+						"Offer to talk through options.",
+						"Relocation inquiry",
+						"Move scheduled",
+						"Would comparing sites help?",
+					],
+				],
+				dictated: [
+					[
+						"Shared suite",
+						"The form asks about sharing a suite.",
+						"Um, suggest a partner, sorry, just ask what they need. Don't imply a match.",
+						"Shared suite interest",
+						"Match available",
+						"Which spaces would you share?",
+					],
+					[
+						"Shared reception",
+						"The inquiry concerns a shared lobby.",
+						"Uh, propose a match, wait, ask about their preferences only. Don't suggest we have someone.",
+						"Shared lobby inquiry",
+						"Match found",
+						"What would you like to share?",
+					],
+				],
+			},
+		},
 	),
 	...cases(
 		"narrow_revision",
@@ -350,37 +580,78 @@ export const emailCases = Object.freeze([
 				"Plans approved",
 			],
 		],
-		[
-			[
-				"Opening",
-				"Good morning. The walkthrough is Friday.",
-				"Remove only the greeting.",
-				"Walkthrough Friday",
-				"Time set",
-			],
-			[
-				"One typo",
-				"The bid is due Tusday. Please review.",
-				"Uh, change the day, sorry, only fix the spelling. Don't change the request.",
-				"Bid due Tuesday",
-				"New deadline",
-			],
-			[
-				"Tighter ask",
-				"The sketch is attached. Would you possibly be able to comment?",
-				"Shorten only the question.",
-				"Sketch attached",
-				"Approval required",
-				"Any comments?",
-			],
-			[
-				"Date correction",
-				"Access starts in July. Bring your badge.",
-				"Um, June, wait, August. Keep the badge line exactly. Don't explain my mistake.",
-				"Access starts in August",
-				"July start",
-			],
-		],
+		{
+			joe: {
+				typed: [
+					[
+						"Opening",
+						"Good morning. The walkthrough is Friday.",
+						"Remove only the greeting.",
+						"Walkthrough Friday",
+						"Time set",
+					],
+					[
+						"Salutation",
+						"Hello there. The survey arrives Tuesday.",
+						"Delete only the greeting.",
+						"Survey arrives Tuesday",
+						"Arrival time",
+					],
+				],
+				dictated: [
+					[
+						"One typo",
+						"The bid is due Tusday. Please review.",
+						"Uh, change the day, sorry, only fix the spelling. Don't change the request.",
+						"Bid due Tuesday",
+						"New deadline",
+					],
+					[
+						"Spelling",
+						"The report is ready Wensday. Please call.",
+						"Um, change the date, wait, just correct the spelling. Leave the request alone.",
+						"Report ready Wednesday",
+						"Date changed",
+					],
+				],
+			},
+			dell: {
+				typed: [
+					[
+						"Tighter ask",
+						"The sketch is attached. Would you possibly be able to comment?",
+						"Shorten only the question.",
+						"Sketch attached",
+						"Approval required",
+						"Any comments?",
+					],
+					[
+						"Short question",
+						"The estimate is attached. Would you be able to take a look?",
+						"Shorten just the question.",
+						"Estimate attached",
+						"Approval needed",
+						"Can you review?",
+					],
+				],
+				dictated: [
+					[
+						"Date correction",
+						"Access starts in July. Bring your badge.",
+						"Um, June, wait, August. Keep the badge line exactly. Don't explain my mistake.",
+						"Access starts in August",
+						"July start",
+					],
+					[
+						"Month correction",
+						"Parking starts in March. Keep the permit visible.",
+						"Uh, February, actually April. Keep the permit sentence untouched. Don't mention the error.",
+						"Parking starts in April",
+						"March start",
+					],
+				],
+			},
+		},
 	),
 ]);
 

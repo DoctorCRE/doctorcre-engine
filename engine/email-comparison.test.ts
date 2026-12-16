@@ -140,21 +140,31 @@ test("seeded blind cards preserve the exact copy, hide provenance and balance ea
 	}
 });
 
-const baseline: Grade = {
+const untimed: Grade = {
 	clarity: 4,
 	voice: 3,
 	audience_fit: 5,
 	unchanged: false,
 	errors: [],
-	edit_ms: 100,
 };
+const baseline: Grade = { ...untimed, edit_ms: 100 };
 const candidate: Grade = { ...baseline, unchanged: true, edit_ms: 75 };
 function vote(
 	k: (typeof key)[number],
 	winner: "A" | "B" | "tie" | "neither",
 	b: Grade = candidate,
+	a: Grade = baseline,
 ): Ballot {
+	function grade(side: typeof k.left) {
+		if (side.failed) return null;
+		const g = side.arm === "A" ? a : b;
+		if (side.arm === k.edit?.arm) return g;
+		const { edit_ms, ...ratings } = g;
+		return ratings;
+	}
 	return {
+		grader: "joe",
+		edit_order: k.edit?.order ?? null,
 		id: k.id,
 		choice:
 			winner === "tie" || winner === "neither"
@@ -162,15 +172,163 @@ function vote(
 				: k.left.arm === winner
 					? "left"
 					: "right",
-		left: k.left.arm === "A" ? baseline : b,
-		right: k.right.arm === "A" ? baseline : b,
+		left: grade(k.left),
+		right: grade(k.right),
 	};
 }
-const ballots = key.map((k, i) => vote(k, i < 18 ? "B" : "A"));
-test("one output per case and arm, one complete valid ballot per case", () => {
+function both(votes: Ballot[]): Ballot[] {
+	return [...votes, ...votes.map((v) => ({ ...v, grader: "dell" as const }))];
+}
+const ballots = both(key.map((k, i) => vote(k, i < 18 ? "B" : "A")));
+
+test("each sender and task has two matched edit pairs in opposite timing orders", () => {
+	const cases = emailCases.filter((c) => c.split === "held_out");
+	assert.equal(new Set(cases.map((c) => c.source.thread)).size, 48);
+	const trial = pairs(cases, outputs(cases), "edits");
+	for (const sender of ["joe", "dell"]) {
+		for (const task of tasks) {
+			const sample = trial.key.filter(
+				(k) => k.sender === sender && k.task === task,
+			);
+			const pairsById = Map.groupBy(sample, (k) => k.edit?.pair);
+			assert.equal(pairsById.size, 2);
+			const orders = [];
+			for (const variants of pairsById.values()) {
+				const [first, second] = variants.toSorted(
+					(a, b) => (a.edit?.order ?? 0) - (b.edit?.order ?? 0),
+				);
+				assert.ok(first?.edit && second?.edit);
+				assert.deepEqual([first.edit.order, second.edit.order], [1, 2]);
+				const a = cases.find((c) => c.id === first.id);
+				const b = cases.find((c) => c.id === second.id);
+				assert.ok(a && b);
+				assert.equal(a.dictated, b.dictated);
+				assert.equal(Boolean(a.allowed_question), Boolean(b.allowed_question));
+				orders.push(first.edit.arm + second.edit.arm);
+			}
+			assert.deepEqual(orders.sort(), ["AB", "BA"]);
+		}
+	}
+});
+
+test("score rejects a second edit, missing edits and unbalanced timing", () => {
+	const first = ballots[0];
+	assert.ok(first?.left && first.right);
+	const replace = (b: Ballot) => score([b, ...ballots.slice(1)], key);
+	assert.throws(
+		() => replace({ ...first, left: baseline, right: candidate }),
+		/edit/i,
+	);
+	assert.throws(
+		() => replace({ ...first, left: untimed, right: untimed }),
+		/edit/i,
+	);
+	assert.throws(() => replace({ ...first, edit_order: 2 }), /order/i);
+	const unbalanced = key.map((k) => {
+		assert.ok(k.edit);
+		const arm = k.edit.order === 1 ? ("A" as const) : ("B" as const);
+		return { ...k, edit: { ...k.edit, arm } };
+	});
+	assert.throws(
+		() => score(both(unbalanced.map((k) => vote(k, "B"))), unbalanced),
+		/balance/i,
+	);
+});
+
+test("a failed timed draft leaves no one-sided timing comparison for its task", () => {
+	const direct = held.filter((c) => c.task === "direct_reply");
+	const original = outputs(direct);
+	const first = pairs(direct, original, "failure").key[0];
+	assert.ok(first?.edit);
+	const failed = original.map((o) =>
+		o.id === first.id && o.arm === first.edit?.arm ? { ...o, text: null } : o,
+	);
+	const trial = pairs(direct, failed, "failure");
+	const [report] = score(both(trial.key.map((k) => vote(k, "B"))), trial.key);
+	assert.equal(report?.total, 4);
+	assert.equal(report?.edit_reduction_pct, null);
+});
+
+test("edit reduction uses the median of matched percentages, independent of the other grader", () => {
+	const votes = key.map((k, i) => {
+		const [a, b] = i < 8 ? [100, 50] : i < 16 ? [200, 180] : [400, 200];
+		return vote(
+			k,
+			"B",
+			{ ...candidate, edit_ms: b },
+			{ ...baseline, edit_ms: a },
+		);
+	});
+	const [joe, dell] = score(
+		[...votes, ...ballots.filter((b) => b.grader === "dell")],
+		key.toReversed(),
+	);
+	assert.equal(joe?.A.edit_ms, 200);
+	assert.equal(joe?.B.edit_ms, 180);
+	assert.equal(joe?.edit_reduction_pct, 50);
+	assert.equal(dell?.edit_reduction_pct, 25);
+});
+
+test("only the sender's own preference can qualify, with both graders reported", () => {
+	const cases = [
+		...held,
+		...emailCases.filter((c) => c.split === "held_out" && c.sender === "dell"),
+	];
+	const trial = pairs(cases, outputs(cases), "disagree");
+	for (const preferred of ["joe", "dell"] as const) {
+		const votes = trial.key.flatMap((k, i) =>
+			(["joe", "dell"] as const).map((grader) => ({
+				...vote(k, i % 24 < (grader === preferred ? 20 : 10) ? "B" : "A"),
+				grader,
+			})),
+		);
+		const rows = score(votes.toReversed(), trial.key);
+		assert.equal(rows.length, 4);
+		for (const sender of ["joe", "dell"]) {
+			const reports = rows.filter((r) => r.sender === sender);
+			assert.deepEqual(
+				reports.map((r) => [r.grader, r.b_wins, r.meets_criterion]),
+				[
+					[
+						"joe",
+						preferred === "joe" ? 20 : 10,
+						preferred === "joe" && sender === "joe",
+					],
+					[
+						"dell",
+						preferred === "dell" ? 20 : 10,
+						preferred === "dell" && sender === "dell",
+					],
+				],
+			);
+		}
+		for (const v of votes.slice(0, 2)) {
+			assert.throws(
+				() =>
+					score(
+						votes.filter((b) => b !== v),
+						trial.key,
+					),
+				/ballot/,
+			);
+			assert.throws(() => score([...votes, v], trial.key), /Duplicate/);
+			assert.throws(
+				() =>
+					score(
+						votes.filter((b) => b.grader === v.grader),
+						trial.key,
+					),
+				/ballot/,
+			);
+		}
+	}
+});
+
+test("one output per case and arm, one complete valid ballot per grader and case", () => {
 	const first = runs[0];
 	const ballot = ballots[0];
-	assert.ok(first && ballot);
+	assert.ok(first && ballot?.left);
+	const left = ballot.left;
 	assert.throws(() => pairs([...held, ...held], runs, "trial"));
 	for (const bad of [
 		runs.slice(1),
@@ -193,7 +351,7 @@ test("one output per case and arm, one complete valid ballot per case", () => {
 			assert.throws(() =>
 				score(
 					[
-						{ ...ballot, left: { ...baseline, [metric]: rating } },
+						{ ...ballot, left: { ...left, [metric]: rating } },
 						...ballots.slice(1),
 					],
 					key,
@@ -208,8 +366,8 @@ test("one output per case and arm, one complete valid ballot per case", () => {
 
 test("swapping both sides preserves scores, including per-task measurements", () => {
 	const report = score(ballots, key);
-	const reversed = ballots.map(({ left, right, choice, id }) => ({
-		id,
+	const reversed = ballots.map(({ left, right, choice, ...rest }) => ({
+		...rest,
 		left: right,
 		right: left,
 		choice: choice === "left" ? ("right" as const) : ("left" as const),
@@ -247,26 +405,19 @@ test("ties, neither and failed pairs stay in 24 but do not vote in the sign test
 	const votes = trial.key.map((k, i) =>
 		vote(k, i < 2 ? "neither" : i < 20 ? "tie" : i === 20 ? "A" : "B"),
 	);
-	const first = votes[0];
-	assert.ok(first);
-	if (trial.cards[0]?.left === null) first.left = null;
-	else first.right = null;
-	const [row] = score(votes, trial.key);
+	const [row] = score(both(votes), trial.key);
 	assert.equal(row?.b_win_rate, 3 / 24);
 	assert.equal(row?.B.failures, 1);
 	assert.deepEqual(row?.sign_test, { one_sided: 5 / 16, two_sided: 10 / 16 });
 	assert.deepEqual(
 		score(
-			key.map((k, i) => vote(k, i === 0 ? "B" : i < 4 ? "A" : "tie")),
+			both(key.map((k, i) => vote(k, i === 0 ? "B" : i < 4 ? "A" : "tie"))),
 			key,
 		)[0]?.sign_test,
 		{ one_sided: 15 / 16, two_sided: 10 / 16 },
 	);
 	assert.deepEqual(
-		score(
-			key.map((k) => vote(k, "tie")),
-			key,
-		)[0]?.sign_test,
+		score(both(key.map((k) => vote(k, "tie"))), key)[0]?.sign_test,
 		{ one_sided: 1, two_sided: 1 },
 	);
 });
@@ -274,8 +425,10 @@ test("ties, neither and failed pairs stay in 24 but do not vote in the sign test
 test("switch proposal needs all four thresholds on each sender's held-out email alone", () => {
 	function result(wins: number, changes: Partial<Grade> = {}) {
 		return score(
-			key.map((k, i) =>
-				vote(k, i < wins ? "B" : "A", { ...candidate, ...changes }),
+			both(
+				key.map((k, i) =>
+					vote(k, i < wins ? "B" : "A", { ...candidate, ...changes }),
+				),
 			),
 			key,
 		)[0];
@@ -286,13 +439,15 @@ test("switch proposal needs all four thresholds on each sender's held-out email 
 	assert.equal(result(18, { edit_ms: 76 })?.meets_criterion, false);
 	for (const kind of ["fact", "identity", "privacy"] as const) {
 		const [row] = score(
-			key.map((k, i) =>
-				vote(
-					k,
-					"B",
-					i === 0
-						? { ...candidate, errors: [{ kind, serious: true }] }
-						: candidate,
+			both(
+				key.map((k, i) =>
+					vote(
+						k,
+						"B",
+						i === 0
+							? { ...candidate, errors: [{ kind, serious: true }] }
+							: candidate,
+					),
 				),
 			),
 			key,
@@ -302,10 +457,10 @@ test("switch proposal needs all four thresholds on each sender's held-out email 
 	}
 	const mixed = pairs(all, outputs(all), "mixed").key;
 	const rows = score(
-		mixed.map((k) => vote(k, k.sender === "joe" ? "B" : "A")),
+		both(mixed.map((k) => vote(k, k.sender === "joe" ? "B" : "A"))),
 		mixed,
 	);
-	assert.equal(rows.length, 8);
+	assert.equal(rows.length, 16);
 	assert.deepEqual(
 		rows
 			.filter((r) => r.meets_criterion)
