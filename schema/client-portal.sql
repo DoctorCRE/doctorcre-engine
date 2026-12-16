@@ -143,6 +143,8 @@ create unique index portal_release_live_subject on portal_release (deal_id, kind
 create unique index portal_release_live_website on portal_release (deal_id)
 	where withdrawn_at is null and kind = 'website_revision';
 
+create unique index portal_release_deal_kind on portal_release (id, deal_id, kind);
+
 create table portal_sign_in_challenge (
 	challenge_digest text primary key check (challenge_digest ~ '^[0-9a-f]{64}$'),
 	address_digest text not null check (address_digest ~ '^[0-9a-f]{64}$'),
@@ -337,6 +339,33 @@ grant select, insert on deal_client_website_revision, deal_client_website_proper
 grant update (published_at) on deal_client_website_revision to engine;
 grant update (disabled_at, password_hash, changed_at) on deal_client_website to engine;
 
+create table portal_presentation_release (
+	release_id uuid primary key,
+	deal_id uuid not null,
+	kind text not null check (kind in ('website_revision', 'tour_revision')),
+	draft_revision integer not null,
+	projection jsonb not null check (jsonb_typeof(projection) = 'object'),
+	pdf_sha256 text check (pdf_sha256 ~ '^[0-9a-f]{64}$'),
+	pdf_object_key text check (pdf_object_key ~ '\S'),
+	foreign key (release_id, deal_id, kind) references portal_release (id, deal_id, kind),
+	foreign key (deal_id, draft_revision) references deal_presentation_revision (deal_id, revision),
+	check (case kind when 'tour_revision' then
+		num_nonnulls(pdf_sha256, pdf_object_key) = 2
+		and projection ->> 'kind' is not distinct from 'tour'
+		and projection ->> 'pdf' is not distinct from pdf_sha256
+	else num_nonnulls(pdf_sha256, pdf_object_key) = 0
+		and projection ->> 'kind' is not distinct from 'website'
+	end)
+);
+alter table portal_presentation_release enable row level security;
+alter table portal_presentation_release force row level security;
+create policy portal_presentation_partner on portal_presentation_release to engine using (
+	exists (select from portal_release r where r.id = portal_presentation_release.release_id)
+);
+revoke all on portal_presentation_release from public;
+grant select, insert on portal_presentation_release to engine;
+grant select (release_id, deal_id, kind, projection) on portal_presentation_release to portal_projection_owner;
+
 -- DB-3 and DB-4
 create function portal_deal_scope(wanted_deal uuid) returns text
 language sql stable set search_path = next, pg_temp as $$
@@ -464,6 +493,8 @@ create policy portal_enrollment_read on portal_enrollment for select to client_p
 	using (revoked_at is null and party_id = portal_session_party() and portal_can_read(deal_id));
 create policy portal_release_read on portal_release for select to client_portal, client_portal_preview, portal_projection_owner
 	using (withdrawn_at is null and portal_can_read(deal_id));
+create policy portal_presentation_release_read on portal_presentation_release for select to portal_projection_owner
+	using (portal_can_read(deal_id));
 create policy portal_request_read on portal_document_request for select to client_portal, client_portal_preview, portal_projection_owner
 	using (party_id = portal_session_party() and portal_can_read(deal_id));
 create policy portal_upload_read on portal_upload for select to client_portal, client_portal_preview, portal_projection_owner
@@ -641,6 +672,13 @@ from portal_release r
 join deal_client_website w on (w.slug, w.deal_id) = (r.website_slug, r.deal_id)
 join deal_client_website_revision v on (v.slug, v.revision) = (w.slug, r.website_revision)
 where r.kind = 'website_revision' and r.withdrawn_at is null and v.published_at is not null;
+
+create view portal_presentation_releases with (security_barrier = true) as
+select p.release_id, p.deal_id, p.kind, p.projection
+from portal_presentation_release p
+join portal_release r on (r.id, r.deal_id, r.kind) = (p.release_id, p.deal_id, p.kind)
+where r.withdrawn_at is null
+	and portal_is_released(r.deal_id, r.kind, r.subject_id, r.website_slug, r.website_revision);
 
 create view portal_website_properties with (security_barrier = true) as
 select r.id as release_id, r.deal_id, p.property_id, p.position, p.name, p.address, p.size_sf, p.rate, photo.photo_url

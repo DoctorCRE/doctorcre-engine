@@ -5256,6 +5256,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"platform_format",
 				"rotation_rule",
 				"practice_type",
+				"presentation_approved_brand",
 				"relationship_level",
 				"reply_draft_sent_capture",
 				"knowledge_import_reconciliation",
