@@ -3064,6 +3064,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"waiting_reason",
 	],
 	home_update: ["read_at"],
+	home_vendor_focus: ["choice"],
 	doc_skill_push_event: [
 		"reserved_at",
 		"sweep_deliver_after",
@@ -11188,3 +11189,145 @@ for (const [snapshot, id] of [
 			});
 		}));
 }
+
+test("Home vendor focus migration times out on a conflicting app_user writer", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	await copy.db.query("drop table next.home_vendor_focus");
+	const migration = await readSchema("add-home-vendor-focus.sql");
+	const migrator = new pg.Client({ connectionString: copy.connectionString });
+	await migrator.connect();
+	try {
+		await copy.db.query(
+			"begin; lock table next.app_user in row exclusive mode",
+		);
+		await migrator.query("set statement_timeout = '3s'");
+		await assert.rejects(migrator.query(migration), { code: "55P03" });
+	} finally {
+		await migrator.end();
+		await copy.db.query("rollback");
+	}
+});
+
+test("Home vendor focus installs the same private choice table on upgrade and replay", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	const metadata = async () => {
+		await copy.db.query("set search_path = pg_catalog");
+		const catalog = (await readOntologyCatalog(copy.db)).filter(({ object }) =>
+			object.startsWith("next.home_vendor_focus"),
+		);
+		const { rows: indexes } = await copy.db.query(
+			"select indexdef from pg_indexes where schemaname = 'next' and tablename = 'home_vendor_focus' order by indexname",
+		);
+		assert.equal(indexes.length, 2);
+		return { catalog, indexes };
+	};
+	const fresh = await metadata();
+	await copy.db.query("drop table next.home_vendor_focus");
+	const migration = await readSchema("add-home-vendor-focus.sql");
+	await copy.db.query(migration);
+	assert.deepEqual(await metadata(), fresh);
+	await copy.db.query(`set search_path = next, pg_catalog; ${asJob("old_system")}; ${USERS};
+		insert into home_vendor_focus values ('${USER}', '2026-12-15', 'day', null, null, 'exit')`);
+	await copy.db.query(migration);
+	assert.deepEqual(await metadata(), fresh);
+	assert.deepEqual(
+		(await copy.db.query("select choice from next.home_vendor_focus")).rows,
+		[{ choice: "exit" }],
+	);
+});
+
+test("Home vendor focus checks choice shape and restricts reads and writes to the direct partner", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	const db = copy.db;
+	await db.query(`${asJob("old_system")}; ${USERS};
+		insert into home_vendor_focus values
+		('${USER}', '2026-12-15', 'day', null, null, 'exit'),
+		('${USER}', '2026-12-15', 'meeting', '${CLIENT}', null, 'skip'),
+		('${TEAMMATE}', '2026-12-15', 'day', null, null, 'wrap');
+		set role engine; set engine.job = ''; set engine.user_id = '${USER}'`);
+	const rows = async () =>
+		(await db.query("select kind, choice from home_vendor_focus order by kind"))
+			.rows;
+	const add = (date: string, shape: string, user = USER) =>
+		`insert into home_vendor_focus values ('${user}', '${date}', ${shape})`;
+	assert.deepEqual(await rows(), [
+		{ kind: "day", choice: "exit" },
+		{ kind: "meeting", choice: "skip" },
+	]);
+	for (const [date, shape] of [
+		["infinity", "'day', null, null, 'exit'"],
+		["2026-12-16", "'day', null, null, 'skip'"],
+		["2026-12-16", "'meeting', null, null, 'invited'"],
+		["2026-12-16", `'intro', '${CLIENT}', null, 'skip'`],
+		["2026-12-16", `'intro', '${AGENT}', '${CLIENT}', 'introduced'`],
+		["2026-12-16", `'quiet', '${CLIENT}', '${AGENT}', 'followed_up'`],
+		["2026-12-16", "'other', null, null, 'exit'"],
+	] as const)
+		await assert.rejects(db.query(add(date, shape)), { code: "23514" });
+	await assert.rejects(
+		db.query(add("2026-12-15", "'day', null, null, 'wrap'")),
+		{ code: "23505" },
+	);
+	await db.query(
+		add("2026-12-15", `'intro', '${CLIENT}', '${AGENT}', 'introduced'`),
+	);
+	await assert.rejects(
+		db.query(add("2026-12-16", `'intro', '${CLIENT}', '${AGENT}', 'not_fit'`)),
+		{ code: "23505" },
+	);
+	await assert.rejects(
+		db.query(add("2026-12-16", "'day', null, null, 'wrap'", TEAMMATE)),
+		{ code: "42501" },
+	);
+	await assert.rejects(db.query("delete from home_vendor_focus"), {
+		code: "42501",
+	});
+	await assert.rejects(
+		db.query("update home_vendor_focus set day = '2026-12-16'"),
+		{ code: "42501" },
+	);
+	await assert.rejects(
+		db.query("update home_vendor_focus set choice = 'exit' where kind = 'day'"),
+		{ code: "42501" },
+	);
+	assert.equal(
+		(
+			await db.query(
+				"update home_vendor_focus set choice = 'invited' where kind = 'meeting'",
+			)
+		).rowCount,
+		0,
+	);
+	assert.equal(
+		(
+			await db.query(
+				"update home_vendor_focus set choice = 'wrap' where kind = 'day'",
+			)
+		).rowCount,
+		1,
+	);
+	assert.equal(
+		(
+			await db.query(
+				"update home_vendor_focus set choice = 'exit' where kind = 'day'",
+			)
+		).rowCount,
+		0,
+	);
+	await db.query("set engine.job = 'old_system'");
+	assert.deepEqual(await rows(), []);
+	await assert.rejects(
+		db.query(add("2026-12-16", "'day', null, null, 'exit'")),
+		{ code: "42501" },
+	);
+	await db.query("reset role; set role engine_reader");
+	await assert.rejects(db.query("select from home_vendor_focus"), {
+		code: "42501",
+	});
+});

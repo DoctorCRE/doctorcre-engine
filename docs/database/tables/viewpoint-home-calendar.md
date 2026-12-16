@@ -167,6 +167,21 @@ flowchart LR
   center --- n5
 ```
 
+### Home vendor focus
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Home vendor focus"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Morning digest delivery
 
 ```mermaid
@@ -287,6 +302,7 @@ flowchart LR
 | [home_update](next.home_update.md) (`lead_id`, `lead_role`)                                                         | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
 | [home_update](next.home_update.md) (`vendor_id`, `vendor_role`)                                                     | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
 | [home_update](next.home_update.md) (`property_id`)                                                                  | [property](next.property.md) (`id`)                                                                            |
+| [home_vendor_focus](next.home_vendor_focus.md) (`user_id`)                                                          | [app_user](next.app_user.md) (`id`)                                                                            |
 | [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`)                                              | [app_user](next.app_user.md) (`id`)                                                                            |
 | [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`, `is_account_partner`)                        | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`, `sweep_window_at`)                           | [attention_sweep_delivery](next.attention_sweep_delivery.md) (`user_id`, `window_at`)                          |
@@ -320,7 +336,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (30) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (31) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
@@ -333,6 +349,7 @@ Numbers count foreign keys between the two areas.
 - [Contract date warning](next.contract_date_warning.md)
 - [Home mark](next.home_mark.md)
 - [Home update](next.home_update.md)
+- [Home vendor focus](next.home_vendor_focus.md)
 - [Morning digest delivery](next.morning_digest_delivery.md)
 - [Partner ask](next.partner_ask.md)
 - [Updates filing check](next.updates_filing_check.md)

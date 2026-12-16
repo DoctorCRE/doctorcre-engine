@@ -230,7 +230,10 @@ const FIRST: Rank = [
 ];
 const PAGE_SIZE = 3;
 
-function parseAfter(cursor: string | undefined, day: string): Rank | null {
+export function parseMeetingCursor(
+	cursor: string | undefined,
+	day: string,
+): Rank | null {
 	if (cursor === undefined) return FIRST;
 	if (cursor.length > 512) return null;
 	try {
@@ -279,7 +282,11 @@ type RankedVendor = VendorDetails & {
 	opportunity_id: string | null;
 	rank: Rank;
 };
-type FocusOptions = { after?: string; excludedVendorIds?: readonly string[] };
+type FocusOptions = {
+	after?: string;
+	excludedVendorIds?: readonly string[];
+	cleared?: readonly Meeting[];
+};
 type MeetingQuery = {
 	owner: string;
 	peer: string | null;
@@ -293,6 +300,7 @@ function meetingCandidates(
 	{ owner, peer, now, day, excludedVendorIds }: MeetingQuery,
 	after: Rank,
 	target?: Meeting,
+	extraRows = 0,
 ) {
 	const users = peer === null ? [owner] : [owner, peer];
 	const openDeals = selectOpenDeals(db, { activeOnly: true })
@@ -372,7 +380,7 @@ function meetingCandidates(
 					: sql`where (${rank}) > (${after[0]}::int, ${after[1]}::int, ${after[2]}::int,
 				${after[3]}::int, ${after[4]}::date, ${after[5]}::uuid, ${after[6]}::uuid)`
 			}
-			order by ${rank} limit ${PAGE_SIZE + 1}
+			order by ${rank} limit ${PAGE_SIZE + 1 + extraRows}
 		)
 		select details.*, jsonb_build_array(${rank}) as rank from (${vendorDetails(day)}) details
 		order by ${rank}`.execute(db);
@@ -503,7 +511,7 @@ export async function readFocusMeetings(
 	now: Date,
 	options: FocusOptions = {},
 ): Promise<FocusPage<FocusMeeting>> {
-	const after = parseAfter(options.after, focusDay(now));
+	const after = parseMeetingCursor(options.after, focusDay(now));
 	if (!after) return { unavailable: true };
 	const context = await meetingContext(
 		db,
@@ -513,15 +521,32 @@ export async function readFocusMeetings(
 	);
 	if (!context) return { unavailable: true };
 	const result = await attempt(db, () =>
-		meetingCandidates(db, context.query, after),
+		meetingCandidates(
+			db,
+			context.query,
+			after,
+			undefined,
+			options.cleared?.length,
+		),
 	);
 	if (!result) return { unavailable: true };
-	const chosen = result.rows.slice(0, PAGE_SIZE);
+	const eligible = result.rows.flatMap((row) => {
+		const item = meetingItem(row, owner, context.slot);
+		return options.cleared?.some(
+			(target) =>
+				target.vendor_id === item.target.vendor_id &&
+				target.contact_id === item.target.contact_id &&
+				target.version === item.target.version,
+		)
+			? []
+			: [{ item, rank: row.rank }];
+	});
+	const chosen = eligible.slice(0, PAGE_SIZE);
 	const last = chosen.at(-1);
 	return {
-		items: chosen.map((row) => meetingItem(row, owner, context.slot)),
+		items: chosen.map(({ item }) => item),
 		next:
-			last && result.rows.length > PAGE_SIZE
+			last && eligible.length > PAGE_SIZE
 				? btoa(
 						JSON.stringify(["vendor_meeting", context.query.day, ...last.rank]),
 					)

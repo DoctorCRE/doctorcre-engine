@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { HomeDocNotice } from "./home.ts";
 import type { HomeDocTarget } from "./home-doc-note.ts";
 
 const endpoint = {
@@ -149,6 +150,12 @@ export type VendorFocusRead = {
 			meetings: FocusPage<FocusMeeting>;
 			intros: FocusPage<FocusIntro>;
 			quiet_excluded: string[];
+			directions: {
+				target: Meeting | Intro;
+				text: string;
+				conversation_id: string;
+			}[];
+			notifications: { meetings: HomeDocNotice[]; intros: HomeDocNotice[] };
 	  }
 );
 

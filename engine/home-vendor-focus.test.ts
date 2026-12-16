@@ -1,0 +1,724 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, beforeEach, test } from "node:test";
+import { Hono } from "hono";
+import { Kysely, PostgresDialect, sql } from "kysely";
+import pg from "pg";
+import type {
+	Choice,
+	Intro,
+	Meeting,
+	VendorFocusRead,
+} from "../shared/vendor-focus.ts";
+import { docRoutes } from "./doc.ts";
+import { homeVendorFocus, readVendorFocus } from "./home-vendor-focus.ts";
+import type { DB } from "./next-database.d.ts";
+import { doorTest } from "./test-door.ts";
+
+const id = (n: number) =>
+	`60000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const owner = id(1);
+const peer = id(2);
+const outsider = id(3);
+const day = "2026-12-15";
+const now = new Date(`${day}T14:00:00Z`);
+const path = "home/vendor-focus";
+const door = doorTest();
+const joe = { user: "joe" };
+const dell = { user: "dell" };
+const pick = (action: "exit" | "wrap", on = day) => ({
+	idempotency_key: randomUUID(),
+	action,
+	day: on,
+});
+const get = async (query = "entry=manual", actor = joe) => {
+	const response = await door.request(actor, `${path}?${query}`, {});
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("cache-control"), "private, no-store");
+	return (await response.json()) as VendorFocusRead;
+};
+const save = (choice: Choice, actor = joe) => door.save(actor, path, choice);
+const draft = (target: unknown) =>
+	door.request(
+		joe,
+		`${path}/draft?${new URLSearchParams({ target: JSON.stringify(target) })}`,
+		{},
+	);
+
+async function seed(query: string) {
+	await door.db
+		.query(
+			`begin; select set_config('engine.user_id', '${owner}', true); ${query}; commit`,
+		)
+		.catch(async (error: unknown) => {
+			await door.db.query("rollback");
+			throw error;
+		});
+}
+
+function vendors(count: number, offset = 0) {
+	return Array.from({ length: count }, (_, i) => {
+		const n = 10 + 3 * (i + offset);
+		return `
+			insert into party (id, kind, name) values
+			('${id(n)}', 'company', 'Example Firm ${n}'), ('${id(n + 1)}', 'person', 'Example Contact ${n}');
+			insert into party_company (person_id, company_id) values ('${id(n + 1)}', '${id(n)}');
+			insert into party_email (party_id, address, label, is_primary)
+				values ('${id(n + 1)}', 'example${n}@example.test', 'work', true);
+			insert into party_role (party_id, role, owner_user_id, created_at, relationship_level)
+				values ('${id(n)}', 'vendor', '${owner}', '2026-06-01T12:00Z', 2),
+				('${id(n)}', '${(i + offset) % 2 === 0 ? "architect" : "contractor"}', null, '2026-06-01T12:00Z', null);
+			insert into party_territory (party_id, territory_id) values ('${id(n)}', '${id(4)}');`;
+	}).join("");
+}
+
+async function agenda() {
+	const snapshot = JSON.stringify({
+		schema: "carr-calendar-agenda.v1",
+		observed_at: "2026-12-15T13:59:00Z",
+		window_start: "2026-12-15T06:00:00Z",
+		window_end: "2026-12-29T06:00:00Z",
+		items: [],
+		warnings: [],
+	});
+	await seed(`insert into calendar_agenda (user_id, observed_at, snapshot)
+		values ('${owner}', '2026-12-15T13:59:00Z', '${snapshot}')`);
+}
+
+before(door.setup);
+after(door.cleanup);
+beforeEach(async (t) => {
+	assert("mock" in t);
+	t.mock.timers.enable({ apis: ["Date"], now });
+	await door.db.query(`
+		begin;
+		truncate party, activity, change, save_receipt, territory restart identity cascade;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example One'), ('${peer}', 'person', 'Example Two'), ('${outsider}', 'person', 'Example Guest');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'joe', true), ('${peer}', 'dell', true), ('${outsider}', 'guest', false);
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into role (slug, label, category_of) values
+			('architect', 'Architect', 'vendor'), ('contractor', 'Contractor', 'vendor') on conflict do nothing;
+		commit;
+	`);
+	await seed(
+		`insert into territory (id, name) values ('${id(4)}', 'Example Territory')`,
+	);
+});
+
+test("automatic entry follows the half-open Central Tuesday window in winter and summer", async (t) => {
+	for (const [date, opening] of [
+		[day, 14],
+		["2026-07-14", 13],
+	] as const) {
+		const start = Date.parse(`${date}T${opening}:00:00Z`);
+		for (const [minutes, active] of [
+			[-1, false],
+			[0, true],
+			[239, true],
+			[240, false],
+		] as const) {
+			const clock = start + minutes * 60000;
+			t.mock.timers.setTime(clock);
+			const response = await get("entry=auto");
+			assert.equal(response.active, active);
+			assert.equal(response.day, date);
+			assert.equal(response.now, new Date(clock).toISOString());
+			if (!active)
+				assert.deepEqual(Object.keys(response).sort(), [
+					"active",
+					"day",
+					"disposition",
+					"now",
+				]);
+		}
+	}
+	assert.equal(
+		(await door.db.query("select from home_vendor_focus")).rowCount,
+		0,
+	);
+});
+
+test("exit and wrap are private and manual entry leaves the next Tuesday independent", async (t) => {
+	assert.deepEqual(await save(pick("exit")), [200, { day, action: "exit" }]);
+	assert.equal((await get("entry=auto")).active, false);
+	assert.equal((await get("entry=auto", dell)).active, true);
+	assert.equal((await get()).disposition, "exit");
+	assert.equal((await get()).active, true);
+	assert.equal((await save(pick("wrap")))[0], 200);
+	assert.equal((await save(pick("exit")))[0], 200);
+	assert.equal((await get()).disposition, "wrap");
+	t.mock.timers.setTime(Date.parse("2026-12-16T15:00:00Z"));
+	assert.equal((await get("entry=auto")).active, false);
+	assert.equal((await get()).day, "2026-12-16");
+	assert.equal((await save(pick("exit", "2026-12-16")))[0], 200);
+	t.mock.timers.setTime(Date.parse("2026-12-22T14:00:00Z"));
+	assert.equal((await get("entry=auto")).active, true);
+	assert.equal((await get()).disposition, null);
+});
+
+test("receipts survive a dropped response and midnight and competing keys preserve wrap", async (t) => {
+	const exit = pick("exit");
+	const wrap = pick("wrap");
+	const send = (choice: Choice) =>
+		door.request(joe, path, {
+			method: "POST",
+			body: JSON.stringify(choice),
+		});
+	const outcomes = await Promise.all([send(exit), send(wrap), send(wrap)]);
+	assert.ok(outcomes.every((r) => r.status === 200));
+	assert.equal((await get()).disposition, "wrap");
+	t.mock.timers.setTime(Date.parse("2026-12-16T06:01:00Z"));
+	const replay = await send(wrap);
+	assert.deepEqual(await replay.json(), {
+		day,
+		action: "wrap",
+		replayed: true,
+	});
+	assert.equal(
+		await (await send(wrap)).text(),
+		JSON.stringify({ replayed: true, day, action: "wrap" }),
+	);
+	const [conflict, error] = await save({ ...wrap, action: "exit" });
+	assert.equal(conflict, 409);
+	assert.equal(error.error, "key_reuse");
+	assert.equal((await save(pick("wrap")))[0], 409);
+	assert.equal((await save(wrap, dell))[0], 409);
+});
+
+test("the focus door rejects Cover, read-only, jobs, nonpartners, missing CSRF and malformed inputs", async () => {
+	for (const query of ["entry=auto&cover=", "entry=manual&cover=dell"])
+		assert.equal((await door.request(joe, `${path}?${query}`, {})).status, 403);
+	assert.equal(
+		(await door.request({ user: "guest" }, `${path}?entry=manual`, {})).status,
+		403,
+	);
+	assert.equal(
+		(
+			await door.request(joe, path, {
+				method: "POST",
+				body: JSON.stringify(pick("exit")),
+				headers: { "x-carr-csrf": "different" },
+			})
+		).status,
+		403,
+	);
+	for (const query of [
+		"entry=bad",
+		"entry=auto&entry=manual",
+		"entry=manual&meetings_after=bad",
+		"entry=manual&clock=now",
+	])
+		assert.equal((await door.request(joe, `${path}?${query}`, {})).status, 400);
+	assert.equal(
+		(await door.save(joe, path, { ...pick("exit"), owner })).at(0),
+		400,
+	);
+	assert.equal((await draft({ kind: "vendor_meeting" })).status, 400);
+	const app = new Hono<{
+		Variables: {
+			stamp: { user: string } | { job: string; for_user: string };
+			partnerSession: { readOnly: boolean };
+		};
+	}>()
+		.use("*", async (c, next) => {
+			c.set(
+				"stamp",
+				c.req.query("read")
+					? { user: "joe" }
+					: { job: "old_system", for_user: "joe" },
+			);
+			c.set("partnerSession", { readOnly: !!c.req.query("read") });
+			await next();
+		})
+		.route("/", homeVendorFocus);
+	for (const query of ["entry=manual", "entry=manual&read=true"])
+		assert.equal((await app.request(`/${path}?${query}`)).status, 403);
+});
+
+async function review() {
+	const response = await get();
+	assert(response.active && "items" in response.meetings);
+	const [meeting] = response.meetings.items;
+	assert(meeting);
+	return meeting.target;
+}
+
+test("Outlook touch invalidates draft and skip while the original invitation can still be reported", async () => {
+	await seed(vendors(2));
+	await agenda();
+	const target = await review();
+	assert.equal((await draft(target)).status, 200);
+	await seed(`
+		insert into activity (id, kind, happened_at) values ('${id(100)}', 'email', '2026-12-15T13:53Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${id(100)}', '<outbound@example.test>', 'one@example.test', 'Example outreach', 'Hello');
+		insert into activity_about (activity_id, party_id) values ('${id(100)}', '${target.vendor_id}');
+		insert into email_mailbox (activity_id, user_id) values ('${id(100)}', '${owner}');
+	`);
+	assert.equal((await draft(target)).status, 409);
+	assert.equal(
+		(await save({ ...pick("exit"), action: "skip", target }))[0],
+		409,
+	);
+	const invited = { ...pick("exit"), action: "invited", target } as const;
+	assert.equal(
+		(await save({ ...invited, target: { ...target, contact_id: id(14) } }))[0],
+		404,
+	);
+	assert.equal((await save(invited, dell))[0], 404);
+	assert.equal((await save(invited))[0], 200);
+	assert.equal((await save(invited))[1].replayed, true);
+	assert.equal(
+		(
+			await save({ ...invited, target: { ...target, version: "a".repeat(64) } })
+		)[0],
+		409,
+	);
+	const response = await get();
+	assert(response.active);
+	assert.equal(response.progress.meetings, 1);
+	assert.deepEqual(response.quiet_excluded, [target.vendor_id]);
+});
+
+test("a changed hold blocks draft and skip, and a newly recorded meeting blocks an invitation report", async () => {
+	await seed(vendors(2));
+	await agenda();
+	const target = await review();
+	await seed(
+		`insert into do_not_contact (party_id, reason) values ('${target.contact_id}', 'Example hold')`,
+	);
+	assert.equal((await draft(target)).status, 409);
+	assert.equal(
+		(await save({ ...pick("exit"), action: "skip", target }))[0],
+		409,
+	);
+	await seed(`
+		delete from do_not_contact where party_id = '${target.contact_id}';
+		insert into activity (id, kind, happened_at) values ('${id(100)}', 'meeting', '2026-12-15T13:53Z');
+		insert into activity_about (activity_id, party_id) values ('${id(100)}', '${target.contact_id}');
+	`);
+	assert.equal(
+		(await save({ ...pick("exit"), action: "invited", target }))[0],
+		409,
+	);
+});
+
+test("projection precedes cursor cuts for both sources and query count stays fixed across fixture sizes", async () => {
+	await seed(vendors(5));
+	await agenda();
+	const original = await get();
+	assert(
+		original.active &&
+			"items" in original.meetings &&
+			"items" in original.intros,
+	);
+	const [meeting] = original.meetings.items;
+	const [intro] = original.intros.items;
+	assert(meeting && intro);
+	const cleared: (Meeting | Intro)[] = [meeting.target, intro.target];
+	const notice = {
+		conversation_id: id(500),
+		turn_id: id(501),
+		state: "waiting",
+		text: "Example waiting",
+		note: null,
+		source_href: null,
+	} as const;
+	const statements: string[] = [];
+	const db = new Kysely<DB>({
+		dialect: new PostgresDialect({
+			pool: new pg.Pool({ connectionString: door.writerUrl }),
+		}),
+		log: (entry) => {
+			if (entry.level === "query") statements.push(entry.query.sql);
+		},
+	});
+	try {
+		const read = (
+			entry: "auto" | "manual",
+			clock = now,
+			meetings_after?: string,
+		) =>
+			db
+				.transaction()
+				.setAccessMode("read only")
+				.execute(async (tx) => {
+					await sql`set local role engine; set local search_path = next, pg_temp`.execute(
+						tx,
+					);
+					await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
+						tx,
+					);
+					return readVendorFocus(
+						tx,
+						owner,
+						clock,
+						{ entry, meetings_after },
+						async () => ({
+							cleared,
+							directions: [],
+							notices: [{ kind: "vendor_intro", notice }],
+						}),
+					);
+				});
+		const inactive = await read("auto", new Date("2026-12-15T13:59:00Z"));
+		assert.equal(inactive.active, false);
+		assert.ok(
+			statements.every(
+				(statement) => !/party_role|calendar_agenda|doc_turn/.test(statement),
+			),
+		);
+		statements.length = 0;
+		const first = await read("manual");
+		const small = statements.length;
+		assert(
+			first.active && "items" in first.meetings && "items" in first.intros,
+		);
+		assert.equal(first.meetings.items.length, 3);
+		assert.equal(first.intros.items.length, 3);
+		assert(
+			first.meetings.items.every(
+				({ target }) => target.vendor_id !== meeting.target.vendor_id,
+			),
+		);
+		assert(
+			first.intros.items.every(
+				({ target }) => target.version !== intro.target.version,
+			),
+		);
+		assert.deepEqual(first.notifications, { meetings: [], intros: [notice] });
+		assert(first.meetings.next);
+		const firstItems = first.meetings.items;
+		const more = await read("manual", now, first.meetings.next);
+		assert(more.active && "items" in more.meetings);
+		assert.ok(
+			more.meetings.items.every(
+				({ target }) =>
+					!firstItems.some(
+						(prior) => prior.target.vendor_id === target.vendor_id,
+					),
+			),
+		);
+		await seed(vendors(45, 5));
+		statements.length = 0;
+		assert.equal((await read("manual")).active, true);
+		assert.equal(statements.length, small);
+	} finally {
+		await db.destroy();
+	}
+});
+
+test("missing agenda leaves intro and progress available, and a reopen removes step credit", async () => {
+	await seed(
+		vendors(3) +
+			`
+		insert into next_step (id, what, owner_party_id, party_id, resolution, done_at)
+			values ('${id(100)}', 'Example check-in', '${owner}', '${id(11)}', 'done', '2026-12-15T06:01Z'),
+			('${id(101)}', 'Same firm', '${owner}', '${id(10)}', 'done', '2026-12-15T06:02Z'),
+			('${id(102)}', 'Previous day', '${owner}', '${id(13)}', 'done', '2026-12-15T05:59Z'),
+			('${id(103)}', 'Other owner', '${peer}', '${id(16)}', 'done', '2026-12-15T12:00Z');
+	`,
+	);
+	const first = await get();
+	assert(first.active);
+	assert.deepEqual(first.meetings, { unavailable: true });
+	assert("items" in first.intros);
+	assert.equal(first.progress.follow_ups, 1);
+	await seed(
+		`update next_step set resolution = null, done_at = null where id in ('${id(100)}', '${id(101)}')`,
+	);
+	const reopened = await get();
+	assert(reopened.active);
+	assert.equal(reopened.progress.follow_ups, 0);
+	await agenda();
+	await door.db.query("revoke select on party_link from engine");
+	try {
+		const isolated = await get();
+		assert(isolated.active && "items" in isolated.meetings);
+		assert.deepEqual(isolated.intros, { unavailable: true });
+		assert.equal(isolated.progress.follow_ups, 0);
+	} finally {
+		await door.db.query("grant select on party_link to engine");
+	}
+});
+
+test("a quiet vendor note clears meeting suggestions and handoffs for the same firm", async () => {
+	await seed(vendors(5));
+	await agenda();
+	await seed(`
+		insert into party_role (party_id, role, owner_user_id, created_at, relationship_level)
+			values ('${id(11)}', 'vendor', '${owner}', '2026-06-01T12:00Z', 2);
+	`);
+	const before = await get();
+	assert(before.active && "items" in before.meetings);
+	const meeting = before.meetings.items.find(
+		({ target }) => target.vendor_id === id(10),
+	);
+	assert(meeting);
+	assert.equal((await draft(meeting.target)).status, 200);
+	const routes = docRoutes();
+	const signedIn = new Hono<
+		typeof routes extends Hono<infer Env> ? Env : never
+	>()
+		.use("*", async (c, next) => {
+			c.set("partner", { slug: "joe", display: "Example Partner" });
+			await next();
+		})
+		.route("/", routes);
+	const note = await signedIn.request(
+		"/home-notes",
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				action: "leave",
+				question: "Please hold outreach to this firm.",
+				target: {
+					kind: "quiet",
+					subject_type: "vendor",
+					party_id: id(11),
+					subject_id: id(11),
+					due_on: "2026-08-30",
+					last_contact_on: null,
+				},
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString: door.writerUrl } },
+	);
+	assert.equal(note.status, 202, await note.text());
+	const after = await get();
+	assert(after.active && "items" in after.meetings);
+	assert.deepEqual(
+		[
+			after.meetings.items.some(({ target }) => target.vendor_id === id(10)),
+			after.meetings.items.length,
+			(await draft(meeting.target)).status,
+			(
+				await save({ ...pick("exit"), action: "skip", target: meeting.target })
+			)[0],
+		],
+		[false, 3, 409, 409],
+	);
+});
+
+test("a represented secondary client on GET supports every intro handoff", async () => {
+	await seed(vendors(3));
+	await seed(`
+		insert into role (slug, label, category_of) values ('lender', 'Lender', 'vendor');
+		delete from party_role where role in ('architect', 'contractor');
+		insert into party_role (party_id, role) values
+			('${id(10)}', 'lender'), ('${id(13)}', 'lender'), ('${id(16)}', 'lender');
+		insert into role (slug, label) values ('client', 'Client'), ('client_contact', 'Client contact');
+		insert into how_found (slug, label) values ('example', 'Example');
+		insert into party (id, kind, name, how_found) values
+			('${id(100)}', 'person', 'Example Secondary Client', 'example'),
+			('${id(103)}', 'company', 'Example Client Practice', 'example');
+		insert into party_email (party_id, address, label) values ('${id(100)}', 'client@example.test', 'work');
+		insert into party_role (party_id, role) values ('${id(100)}', 'client'), ('${id(103)}', 'client');
+		insert into client (party_id, owner_user_id) values ('${id(100)}', '${owner}'), ('${id(103)}', '${owner}');
+		insert into market (id, name) values ('${id(101)}', 'Example Market');
+		insert into market_county (market_id, county_fips) values ('${id(101)}', '01001');
+		insert into territory_piece (territory_id, market_id) values ('${id(4)}', '${id(101)}');
+		insert into deal_kind (slug, label) values ('purchase', 'Purchase');
+		insert into phase (slug, label) values ('Research', 'Research');
+		insert into deal (id, name, kind, owner_user_id, market_id)
+			values ('${id(102)}', 'Example Purchase', 'purchase', '${owner}', '${id(101)}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${id(102)}', '${id(103)}', 'client'), ('${id(102)}', '${id(100)}', 'client_contact');
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(102)}', 'Research', '2026-08-01');
+	`);
+	const listing = await get();
+	assert(listing.active && "items" in listing.intros);
+	const targets = listing.intros.items
+		.map(({ target }) => target)
+		.filter(({ peer }) => peer.kind === "client" && peer.id === id(100));
+	assert.equal(targets.length, 3);
+	const statuses: number[] = [];
+	for (const [i, action] of (
+		["skip", "not_fit", "introduced"] as const
+	).entries()) {
+		const target = targets[i];
+		assert(target);
+		statuses.push((await draft(target)).status);
+		statuses.push((await save({ ...pick("exit"), action, target }))[0]);
+	}
+	assert.deepEqual(statuses, [200, 200, 200, 200, 200, 200]);
+});
+
+test("intro choices serialize for a pair, reject reversed stale drafts, and stay excluded after a merge", async (t) => {
+	await seed(vendors(4));
+	const first = await get();
+	assert(first.active && "items" in first.intros);
+	const item = first.intros.items.find(
+		({ target }) => target.vendor_id === id(10) && target.peer.id === id(13),
+	);
+	assert(item && item.target.peer.kind === "vendor");
+	const { target } = item;
+	const reversal: Intro = {
+		...target,
+		vendor_id: target.peer.id,
+		contact_id: target.peer.contact_id,
+		peer: {
+			kind: "vendor",
+			id: target.vendor_id,
+			contact_id: target.contact_id,
+		},
+	};
+	assert.equal((await draft(target)).status, 200);
+	assert.equal((await draft(reversal)).status, 409);
+	const intent = { ...pick("exit"), action: "introduced", target } as const;
+	const saved = await Promise.all([
+		save(intent),
+		save(intent),
+		save({ ...intent, idempotency_key: randomUUID(), target: reversal }),
+		save({ ...intent, idempotency_key: randomUUID() }),
+	]);
+	const [firstSave, replay, reversed, competing] = saved.map(
+		([status]) => status,
+	);
+	assert.equal(firstSave, replay);
+	assert.equal(reversed, 409);
+	assert.deepEqual([firstSave, competing].sort(), [200, 409]);
+	assert.equal(
+		(await save({ ...pick("exit"), action: "not_fit", target }))[0],
+		409,
+	);
+	const another = first.intros.items.find(
+		({ target }) => target.vendor_id === id(16) && target.peer.id === id(13),
+	);
+	assert(another);
+	assert.equal(
+		(
+			await save({
+				...pick("exit"),
+				action: "introduced",
+				target: another.target,
+			})
+		)[0],
+		200,
+	);
+	const withTwo = await get();
+	assert(withTwo.active);
+	assert.equal(withTwo.progress.intros, 2);
+	await seed(`select merge_party('${id(10)}', '${id(16)}')`);
+	const merged = await get();
+	assert(merged.active && "items" in merged.intros);
+	assert.equal(merged.progress.intros, 1);
+	const includesPair = merged.intros.items.some(
+		({ target }) =>
+			[target.vendor_id, target.peer.id].sort().join() ===
+			[id(13), id(16)].join(),
+	);
+	assert.equal(includesPair, false);
+	t.mock.timers.setTime(Date.parse("2026-12-16T14:00:00Z"));
+	const next = await get();
+	assert(next.active && "items" in next.intros);
+	assert.equal(next.progress.intros, 0);
+	assert(
+		!next.intros.items.some(
+			({ target }) =>
+				[target.vendor_id, target.peer.id].sort().join() ===
+				[id(13), id(16)].join(),
+		),
+	);
+	const resurfaced = next.intros.items.find(
+		({ target }) => target.vendor_id === id(16) && target.peer.id === id(19),
+	);
+	assert(resurfaced);
+	assert.equal(
+		(
+			await save({
+				...pick("exit", next.day),
+				action: "not_fit",
+				target: resurfaced.target,
+			})
+		)[0],
+		200,
+	);
+	t.mock.timers.setTime(Date.parse("2026-12-22T14:00:00Z"));
+	const nextTuesday = await get("entry=auto");
+	assert(nextTuesday.active && "items" in nextTuesday.intros);
+	assert.equal(nextTuesday.progress.intros, 0);
+	assert(
+		!nextTuesday.intros.items.some(
+			({ target }) => target.vendor_id === id(16) && target.peer.id === id(19),
+		),
+	);
+});
+
+test("follow-ups count confirmed current vendor replies and explicit quiet reports once per provider", async () => {
+	await seed(vendors(4));
+	const reply = (n: number, firm: number, confirmed: boolean) => `
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${id(n)}', 'email', '2026-12-15T12:00Z');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${id(n)}', '<reply${n}@example.test>', 'example${firm}@example.test', 'Example request', 'Example evidence');
+		insert into email_mailbox (activity_id, user_id) values ('${id(n)}', '${owner}');
+		insert into activity_about (activity_id, party_id) values ('${id(n)}', '${id(firm + 1)}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, subject, body, evidence, proposed_by_job)
+			values ('${id(n + 1)}', '${id(n)}', '${owner}', 'Example reply', 'Example response', 'Example evidence', 'old_system');
+		set local engine.job = '';
+		update reply_draft set status = 'approved', to_address = 'example${firm}@example.test', cc_address = 'copy@example.test'
+			where id = '${id(n + 1)}';
+		insert into reply_draft_release (draft_id, approved_revision, mailbox_user_id, manifest, manifest_sha256,
+			claim_token, claim_expires_at, attempt_id, dispatched_at, binding_id, outcome, sent_item_id, confirmed_at)
+			select id, revision, owner_user_id, jsonb_build_object('draft_id', id, 'approved_revision', revision,
+				'mailbox_user_id', owner_user_id, 'source_activity_id', email_activity_id, 'subject', subject, 'body', body,
+				'to', to_address, 'cc', cc_address, 'attachments', '[]'::jsonb), repeat('a', 64),
+				gen_random_uuid(), now(), gen_random_uuid(), now(), 'example-binding-${n}',
+				${confirmed ? `'confirmed_sent', 'example-item-${n}', '2026-12-15T13:40Z'` : "'pending', null, null"}
+			from reply_draft where id = '${id(n + 1)}';
+	`;
+	await seed(
+		reply(100, 10, true) +
+			reply(102, 13, false) +
+			`
+		insert into next_step (id, what, owner_party_id, party_id, resolution, done_at)
+			values ('${id(104)}', 'Example check-in', '${owner}', '${id(11)}', 'done', '2026-12-15T06:01Z');
+	`,
+	);
+	const initial = await get();
+	assert(initial.active);
+	assert.equal(initial.progress.follow_ups, 1);
+	const target = {
+		kind: "quiet",
+		subject_type: "vendor",
+		party_id: id(16),
+		subject_id: id(16),
+		due_on: "2026-08-30",
+		last_contact_on: null,
+	} as const;
+	assert.equal(
+		(
+			await save({
+				...pick("exit"),
+				action: "followed_up",
+				target: { ...target, due_on: "2026-08-31" },
+			})
+		)[0],
+		409,
+	);
+	const choice = { ...pick("exit"), action: "followed_up", target } as const;
+	assert.equal((await save(choice))[0], 200);
+	assert.equal((await save(choice))[1].replayed, true);
+	const afterQuiet = await get();
+	assert(afterQuiet.active);
+	assert.equal(afterQuiet.progress.follow_ups, 2);
+	assert.deepEqual(afterQuiet.quiet_excluded, [id(16)]);
+	await seed(
+		`update next_step set resolution = null, done_at = null where id = '${id(104)}'`,
+	);
+	const reopened = await get();
+	assert(reopened.active);
+	assert.equal(reopened.progress.follow_ups, 2);
+	await seed(
+		`insert into party_email (party_id, address, label) values ('${id(20)}', 'example10@example.test', 'work')`,
+	);
+	const ambiguous = await get();
+	assert(ambiguous.active);
+	assert.equal(ambiguous.progress.follow_ups, 1);
+});

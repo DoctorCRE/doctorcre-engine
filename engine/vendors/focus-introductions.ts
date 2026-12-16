@@ -406,7 +406,7 @@ function compare(a: Rank, b: Rank) {
 	return 0;
 }
 
-function parseAfter(after: string, day: string) {
+export function parseIntroCursor(after: string, day: string) {
 	if (after.length > 768) return;
 	try {
 		return z
@@ -460,7 +460,11 @@ function best(rows: Match[], day: string) {
 	return winner ? [winner] : [];
 }
 
-type Options = { after?: string; excludedPairs?: ReadonlySet<string> };
+type Options = {
+	after?: string;
+	excludedPairs?: ReadonlySet<string>;
+	cleared?: readonly Intro[];
+};
 export async function readFocusIntroductions(
 	db: Transaction<DB>,
 	owner: string,
@@ -469,7 +473,7 @@ export async function readFocusIntroductions(
 ): Promise<FocusPage<FocusIntro>> {
 	const day = focusDay(now);
 	const after =
-		options.after === undefined ? null : parseAfter(options.after, day);
+		options.after === undefined ? null : parseIntroCursor(options.after, day);
 	if (after === undefined) return { unavailable: true };
 	const winners = await attempt(db, () =>
 		eligible(db, owner, now, options.excludedPairs ?? new Set()),
@@ -478,12 +482,21 @@ export async function readFocusIntroductions(
 	const ranked = winners
 		.filter((candidate) => !after || compare(candidate.rank, after) > 0)
 		.sort((a, b) => compare(a.rank, b.rank));
-	const page = ranked.slice(0, 3);
+	const page: { item: FocusIntro; rank: Rank }[] = [];
+	const cleared = new Set(options.cleared?.map((target) => sortedHash(target)));
+	for (const { row, rank } of ranked) {
+		const item = itemFor(row, owner);
+		if (cleared.size && cleared.has(sortedHash(item.target))) continue;
+		page.push({ item, rank });
+		if (page.length === 4) break;
+	}
+	const hasMore = page.length === 4;
+	if (hasMore) page.pop();
 	const last = page.at(-1);
 	return {
-		items: page.map(({ row }) => itemFor(row, owner)),
+		items: page.map(({ item }) => item),
 		next:
-			last && ranked.length > page.length
+			last && hasMore
 				? btoa(JSON.stringify(["vendor_intro", day, last.rank]))
 				: null,
 	};

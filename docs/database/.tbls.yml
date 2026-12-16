@@ -239,6 +239,7 @@ viewpoints:
       - next.contract_date_warning
       - next.home_mark
       - next.home_update
+      - next.home_vendor_focus
       - next.morning_digest_delivery
       - next.partner_ask
       - next.updates_filing_check

@@ -166,6 +166,7 @@
 | [next.home_mark](next.home_mark.md)                                                           | 20      |                                                                                    | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                                 | 24      |                                                                                    | VIEW       |
 | [next.home_update](next.home_update.md)                                                       | 23      |                                                                                    | BASE TABLE |
+| [next.home_vendor_focus](next.home_vendor_focus.md)                                           | 6       |                                                                                    | BASE TABLE |
 | [next.how_found](next.how_found.md)                                                           | 6       |                                                                                    | BASE TABLE |
 | [next.idea](next.idea.md)                                                                     | 12      |                                                                                    | BASE TABLE |
 | [next.idea_scope](next.idea_scope.md)                                                         | 4       |                                                                                    | BASE TABLE |
