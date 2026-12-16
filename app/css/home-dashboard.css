@@ -496,14 +496,20 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 }
 .home-docs-read {
   margin: var(--space-3) var(--space-3) 0;
-  padding: var(--space-3);
+  padding: 0 var(--space-3) var(--space-3);
   border-radius: var(--radius-3);
   background-color: var(--bg-raised);
   box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--fg-1);
   overflow-wrap: anywhere;
 }
-.home-docs-read > strong {
+.home-docs-read > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 36px;
+}
+.home-docs-read strong {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -512,7 +518,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   line-height: var(--line-height-small);
   font-weight: var(--font-weight-strong);
 }
-.home-docs-read p { margin: var(--space-1) 0 0; text-wrap: pretty; }
+.home-docs-read p { margin: 0; text-wrap: pretty; }
 .home-docs-activity {
   margin: var(--space-3) calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
   padding: var(--space-2) var(--space-3);
@@ -707,6 +713,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
     min-block-size: calc(100dvh - var(--layout-bottom, 0px));
   }
   .home-docs-read { margin: var(--space-2) var(--space-4) 0; }
+  .home-docs-read > header { min-block-size: var(--touch); }
   .home-docs-read p { line-height: 22px; }
   .home-handled { margin-inline: var(--space-4); }
   .home-handled :is(.v2-btn, .v2-segment) { min-block-size: var(--touch); }
@@ -1012,7 +1019,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-focus { padding-block: var(--space-1); }
 }
 
-.vendor-start { margin: var(--space-2) var(--space-3) 0; }
+.vendor-start { font-size: var(--font-size-small); }
+.home-queue > .vendor-start { margin: var(--space-2) var(--space-3) 0; }
 .home-workspace[data-vendor-focus] { grid-template-rows: auto auto minmax(0, 1fr); }
 .home-workspace[data-vendor-focus] :is(.home-queue, .home-focus) { grid-row: 3; }
 .vendor-band, .vendor-score, .vendor-clock, .vendor-mail, .vendor-actions, .vendor-links, .vendor-error {
@@ -1055,6 +1063,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .vendor-score { order: 1; flex-basis: 100%; }
 }
 @media (pointer: coarse) {
+  .home-docs-read > header,
   .vendor-list .vendor-row, .vendor-link, .vendor-start,
   [data-vendor-focus] .v2-btn { min-block-size: 44px; }
 }

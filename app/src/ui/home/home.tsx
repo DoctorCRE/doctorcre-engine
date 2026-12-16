@@ -894,21 +894,26 @@ function DocsRead({
   moves,
   today,
   meetings,
+  children,
 }: {
   moves: readonly QueueMove[] | undefined;
   today: string;
   meetings: readonly MeetingRow[];
+  children: ReactNode;
 }) {
   const now = useScheduleClock(meetings);
   const read = docsRead(moves, today, now, meetings);
-  if (!read) return null;
+  if (!read) return children;
   const activity = docActivity(moves);
   return (
     <div className="home-docs-read">
-      <strong>
-        <DocSpark />
-        Doc's read
-      </strong>
+      <header>
+        <strong>
+          <DocSpark />
+          Doc's read
+        </strong>
+        {children}
+      </header>
       <p>{read}</p>
       {activity && <div className="home-docs-activity">{activity}</div>}
     </div>
@@ -3712,16 +3717,6 @@ function Inbox({
           {active && <VendorBand focus={focus} urgent={urgent} />}
           {active && sheetBand && createPortal(<AllHome focus={focus} urgent={urgent} />, sheetBand)}
           <section className="home-queue" aria-label="Your Moves">
-            {writable && !active && settled && (
-              <button
-                className="v2-btn v2-btn--secondary vendor-start"
-                type="button"
-                disabled={openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice}
-                onClick={() => void focus.load("manual")}
-              >
-                Start {tuesday.title}
-              </button>
-            )}
             {focus.error && (
               <div role="status" className="vendor-error">
                 {focus.error}
@@ -3756,7 +3751,22 @@ function Inbox({
             ) : (
               <>
                 {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
-                {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
+                {settled && (
+                  <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows}>
+                    {writable && !active && (
+                      <button
+                        className="v2-btn v2-btn--secondary vendor-start"
+                        type="button"
+                        disabled={
+                          openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice
+                        }
+                        onClick={() => void focus.load("manual")}
+                      >
+                        Start {tuesday.title}
+                      </button>
+                    )}
+                  </DocsRead>
+                )}
                 {settled && !readStatus && (decisionRead === null || workbench.stale) && (
                   <p className="home-read-status" role="status">
                     {workbench.stale ? "Some deal decisions changed." : "Deal decisions unavailable."}{" "}
