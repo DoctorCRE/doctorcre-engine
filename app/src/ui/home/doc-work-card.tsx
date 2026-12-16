@@ -1,22 +1,23 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { type DocWorkRejectRequest, docWorkApproveRequest, docWorkRejectRequest } from "../../../../shared/doc-work.ts";
 import {
   approvalEdits,
+  type DocWorkRejectReason,
   type DocWorkUndo,
   decideDocWork,
+  docWorkApprovalFields,
+  docWorkRejectReason,
   type ReadyDocWork,
   type WorkEdits,
 } from "./doc-work-client.ts";
 import { EmailDraftFields } from "./email-composer.tsx";
 
-const approveFields = docWorkApproveRequest.omit({ idempotency_key: true });
 const reasons = {
   not_needed: "Not needed",
   wrong_record: "Wrong deal or person",
   already_handled: "Already handled",
   too_early: "Wrong timing",
   other: "Other",
-} satisfies Record<DocWorkRejectRequest["reason"], string>;
+} satisfies Record<DocWorkRejectReason, string>;
 const proposalNames: Record<string, string> = {
   next_step: "Add a step",
   next_step_done: "Complete a step",
@@ -81,7 +82,7 @@ function WorkPane({
 }
 
 export function DocWorkCard({
-  work,
+  work: latestWork,
   rankReason,
   phone,
   disabled,
@@ -98,12 +99,14 @@ export function DocWorkCard({
   readOnly: boolean;
   close: () => void;
   saving: (value: boolean) => void;
-  changed: (work: ReadyDocWork) => Promise<unknown>;
+  changed: (work: ReadyDocWork) => Promise<ReadyDocWork | undefined>;
   decided: (work: ReadyDocWork, message: string, undo: DocWorkUndo[]) => void;
 }) {
+  const [reviewed, setReviewed] = useState<ReadyDocWork>();
+  const work = reviewed ?? latestWork;
   const [editing, setEditing] = useState(false);
   const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState<DocWorkRejectRequest["reason"] | "">("");
+  const [reason, setReason] = useState<DocWorkRejectReason | "">("");
   const [note, setNote] = useState("");
   const [edits, updateEdits] = useState<WorkEdits>(() => ({ steps: new Map(), drafts: new Map() }));
   const [changedVersion, setChangedVersion] = useState("");
@@ -113,7 +116,7 @@ export function DocWorkCard({
   const writing = useRef(false);
   const blocked = disabled || busy || changedVersion === work.version;
   const fields = approvalEdits(work, edits);
-  const valid = approveFields.safeParse({ version: work.version, ...fields }).success;
+  const valid = docWorkApprovalFields.safeParse({ version: work.version, ...fields }).success;
 
   async function decide(action: "approve" | "reject") {
     if (writing.current || blocked || (action === "approve" && !valid) || (action === "reject" && !reason)) return;
@@ -137,7 +140,8 @@ export function DocWorkCard({
       );
       if (receipt.state === "changed") {
         setChangedVersion(work.version);
-        await changed(work);
+        const current = await changed(work);
+        setReviewed(current ?? work);
         return;
       }
       if (receipt.state === "rejected") decided(work, "Doc work rejected.", []);
@@ -263,7 +267,7 @@ export function DocWorkCard({
                     value={reason}
                     disabled={busy}
                     onChange={(event) => {
-                      const value = docWorkRejectRequest.shape.reason.safeParse(event.currentTarget.value);
+                      const value = docWorkRejectReason.safeParse(event.currentTarget.value);
                       if (value.success) setReason(value.data);
                     }}
                   >
@@ -313,7 +317,10 @@ export function DocWorkCard({
                     type="button"
                     className="v2-btn v2-btn--secondary"
                     disabled={blocked}
-                    onClick={() => setEditing(true)}
+                    onClick={() => {
+                      setReviewed(work);
+                      setEditing(true);
+                    }}
                   >
                     Edit before approving
                   </button>
@@ -322,7 +329,10 @@ export function DocWorkCard({
                   type="button"
                   className="v2-btn v2-btn--quiet"
                   disabled={blocked}
-                  onClick={() => setRejecting(true)}
+                  onClick={() => {
+                    setReviewed(work);
+                    setRejecting(true);
+                  }}
                 >
                   Reject
                 </button>

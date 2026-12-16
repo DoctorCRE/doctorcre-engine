@@ -1050,7 +1050,8 @@ function Inbox({
   const deskKey = ["home-ranked-desk", actor] as const;
   const desk = useQuery({
     queryKey: deskKey,
-    queryFn: ({ signal }) => readRankedDesk(signal),
+    queryFn: ({ signal }) =>
+      readRankedDesk(signal, cache.getQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(deskKey)?.ready),
     enabled: ownDesk,
     // eslint-disable-next-line no-restricted-syntax -- Query clears the minute clock on unmount. Ready work can arrive without a live notice.
     refetchInterval: (query) => (query.state.data?.supported ? 60_000 : false),
@@ -3347,7 +3348,8 @@ function Inbox({
     );
   }
   async function refreshDocWork() {
-    await Promise.all([desk.refetch(), strip.refetch(), query.refetch()]);
+    const [ranked] = await Promise.all([desk.refetch(), strip.refetch(), query.refetch()]);
+    return ranked.data;
   }
   function renderRankedRow(row: ReturnType<typeof rankedDeskRows>[number]) {
     if (row.kind === "move") return renderMove(row.move, row.rank?.rank_reason);
@@ -4186,7 +4188,8 @@ function Inbox({
                       saving={savingCard}
                       changed={async (work) => {
                         setStaleWork({ ...chosenDesk, work });
-                        await refreshDocWork();
+                        const current = await refreshDocWork();
+                        return current?.ready.find(({ id }) => id === work.id);
                       }}
                       decided={(work, message, undo) => {
                         setDocWorkNotice({ message, undo });

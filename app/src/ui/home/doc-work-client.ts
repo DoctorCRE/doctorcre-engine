@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { undoRequest } from "../../../../shared/capture.ts";
-import { type DocWorkApproveRequest, type DocWorkRejectRequest, docWorkList } from "../../../../shared/doc-work.ts";
 import { request } from "./dashboard-read.ts";
 
 const path = "/api/engine/doc/work";
@@ -25,6 +24,37 @@ const ready = z.object({
   proposals: z.array(proposal),
   drafts: z.array(draft),
 });
+const count = z.int().nonnegative();
+const workStatus = z.object({
+  strip: z.object({
+    working_count: count,
+    waiting_count: count,
+    failed_count: count,
+    failed_items: z.array(z.object({ id: uuid, title: z.string().nullable(), kind: z.string() })),
+  }),
+});
+const editText = z
+  .string()
+  .min(1)
+  .refine((value) => !value.includes("\0"));
+export const docWorkApprovalFields = z.object({
+  version: editText,
+  step_edits: z
+    .array(z.object({ proposal_id: uuid, what: editText.optional(), due_on: day.nullable().optional() }))
+    .max(3),
+  draft_edits: z
+    .array(z.object({ draft_id: uuid, subject: editText.max(998).optional(), body: editText.optional() }))
+    .max(2),
+});
+type DocWorkApproveRequest = z.infer<typeof docWorkApprovalFields> & { idempotency_key: string };
+export const docWorkRejectReason = z.enum(["already_handled", "not_needed", "wrong_record", "too_early", "other"]);
+export type DocWorkRejectReason = z.infer<typeof docWorkRejectReason>;
+type DocWorkRejectRequest = {
+  idempotency_key: string;
+  version: string;
+  reason: DocWorkRejectReason;
+  note: string | null;
+};
 const pauseOffers = z.object({ offers: z.array(z.object({ job_kind: z.string() })) });
 const workUndo = z.object({ next_step_id: uuid, change_id: z.int().positive() });
 const approved = z.object({
@@ -51,7 +81,7 @@ const rankedRow = z.object({
 const rankedHome = z.object({ items: z.array(rankedRow), unavailable_sources: z.array(z.string()) });
 export type RankedRow = z.infer<typeof rankedRow>;
 
-export async function readRankedDesk(signal: AbortSignal) {
+export async function readRankedDesk(signal: AbortSignal, previousReady: readonly ReadyDocWork[] = []) {
   const [rank, ready] = await Promise.allSettled([
     readDocWork("/ranked", signal).then((data) => (data === null ? null : rankedHome.parse(data))),
     readReadyDocWork(signal),
@@ -60,7 +90,7 @@ export async function readRankedDesk(signal: AbortSignal) {
   return {
     supported: ranked !== null,
     ranked: ranked?.items ?? [],
-    ready: ready.status === "fulfilled" ? ready.value : [],
+    ready: ready.status === "fulfilled" ? ready.value : previousReady,
     unavailable: [
       ...(rank.status === "rejected" ? ["Home ranking"] : []),
       ...(ranked?.unavailable_sources ?? []).map(
@@ -93,7 +123,7 @@ async function readReadyDocWork(signal: AbortSignal) {
 
 export async function readDocStrip(signal: AbortSignal) {
   const [work, offers] = await Promise.allSettled([
-    readDocWork("", signal).then((data) => (data === null ? null : docWorkList.parse(data).strip)),
+    readDocWork("", signal).then((data) => (data === null ? null : workStatus.parse(data).strip)),
     readDocWork("/pause-offers", signal).then((data) => (data === null ? [] : pauseOffers.parse(data).offers)),
   ]);
   return {

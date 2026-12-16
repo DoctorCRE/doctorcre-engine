@@ -236,3 +236,55 @@ test("phone review keeps edits after a changed source, and shows Field Notes, re
   await expect(page.getByText("Work queued for Doc.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry Prepare availability check" })).toHaveCount(0);
 });
+
+test("approval checks the version that was opened before a newer draft arrives", async (t) => {
+  const { page, result } = await open(t, 1440);
+  const card = page.locator(".home-doc-work-card");
+  await page
+    .locator(".home-move-list")
+    .getByRole("button", { name: /Prepare lease follow-up/ })
+    .click();
+  await card.getByRole("button", { name: "Edit before approving" }).click();
+  await card.getByLabel("Message").fill("My revision to the original reply.");
+
+  const revised = {
+    ...followUp,
+    title: "Prepare revised lease follow-up",
+    version: "newer",
+    drafts: [{ id: id(103), subject: "Newer subject", body: "Another session revised this reply." }],
+  };
+  result.items = result.items.map((item) => (item.id === revised.id ? revised : item));
+  await page.getByRole("button", { name: "Refresh Home" }).click();
+  await expect(
+    page.locator(".home-move-list").getByRole("button", { name: /Prepare revised lease follow-up/ }),
+  ).toBeVisible();
+
+  await page.route(`${workPath}/${followUp.id}/approve`, (route) =>
+    route.request().postDataJSON().version === revised.version
+      ? route.fulfill({ json: { work_id: followUp.id, state: "approved", can_undo: false, undo: [] } })
+      : route.fulfill({ status: 409, json: { error: "changed" } }),
+  );
+  const approval = page.waitForRequest((request) => request.url().endsWith(`/work/${followUp.id}/approve`));
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  assert.equal((await approval).postDataJSON().version, followUp.version);
+  await expect(card.getByRole("status")).toContainText("The source record changed");
+  await expect(card.getByLabel("Subject")).toHaveValue(revised.drafts[0]?.subject ?? "");
+  await expect(card.getByLabel("Message")).toHaveValue("My revision to the original reply.");
+});
+
+test("refreshing while ready work is unavailable keeps the open editor and unsaved wording", async (t) => {
+  const { page } = await open(t, 1440);
+  const card = page.locator(".home-doc-work-card");
+  await page
+    .locator(".home-move-list")
+    .getByRole("button", { name: /Prepare lease follow-up/ })
+    .click();
+  await card.getByRole("button", { name: "Edit before approving" }).click();
+  await card.getByLabel("Message").fill("Keep this unsaved reply.");
+  await page.route(workPath + "/ready", (route) =>
+    route.fulfill({ status: 503, json: { error: "database_unavailable" } }),
+  );
+  await page.getByRole("button", { name: "Refresh Home" }).click();
+  await expect(page.getByText("Doc work unavailable.", { exact: true })).toBeVisible();
+  await expect(card.getByLabel("Message")).toHaveValue("Keep this unsaved reply.");
+});
