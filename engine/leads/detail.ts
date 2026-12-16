@@ -9,15 +9,17 @@ import type {
 	DocumentText,
 	DocumentTextRequest,
 } from "../../shared/documents.ts";
-import type {
-	LeadBoardEntry,
-	LeadCorrespondenceCursor,
-	LeadDetail,
-	LeadDetailFields,
-	LeadWorkspace,
-	NextLeadCorrespondence,
-	NextLeadDetail,
-	NextLeadWorkspace,
+import {
+	EVIDENCE_LIMIT,
+	type LeadBoardEntry,
+	type LeadCorrespondenceCursor,
+	type LeadDetail,
+	type LeadDetailFields,
+	type LeadFinding,
+	type LeadWorkspace,
+	type NextLeadCorrespondence,
+	type NextLeadDetail,
+	type NextLeadWorkspace,
 } from "../../shared/leads.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { readFiledSendOutcomes } from "../home-email-thread.ts";
@@ -28,6 +30,7 @@ import {
 	readOldRecordNames,
 	recordLinks,
 } from "../old-record-names.ts";
+import { candidateField } from "../prospect-eligibility.ts";
 import { asText, inJsonbOrder, type Reader } from "../reader.ts";
 import { searchableLead } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
@@ -345,6 +348,21 @@ type LeadInquiry = Pick<
 	party: { party_id: string; name: string };
 };
 
+const practiceResearch = sql`select coalesce(jsonb_agg(jsonb_build_object(
+	'flag_id', c.id, 'kind', 'practice', 'source', c.source, 'observed_at', c.created_at,
+	'found', true, 'expired', false, 'expires_on', null, 'proposes_correction', false,
+	'value', jsonb_strip_nulls(jsonb_build_object('address', address, 'website', website))
+) order by c.created_at desc, c.id), '[]')
+from (
+	select id, source, created_at,
+		${candidateField(sql.ref("source_row"), ["street_address", "practice_address", "property_address", "address"])} as street,
+		${candidateField(sql.ref("source_row"), ["website_url", "website"])} as website
+	from candidate where status = 'promoted' and promoted_party_id = opened.id
+	order by created_at desc, id limit ${EVIDENCE_LIMIT}
+) c
+cross join lateral (select case when street !~ '^[^[:space:]@]+@[^[:space:]@]+$' then street end as address) office
+where address is not null or website is not null`;
+
 const leadInquiries = sql`select coalesce(jsonb_agg(jsonb_build_object(
 	'id', i.id, 'received_at', i.received_at, 'outcome', i.outcome,
 	'seen', exists (select 1 from marketing_inquiry_seen s where s.inquiry_id = i.id),
@@ -451,11 +469,19 @@ export async function readNextLeadDetail(
 			(select party_id from outside_id where source = 'old_system_lead' and value = ${normalized}),
 			${normalized}::uuid)`;
 	const { rows } = await sql<
-		NextLeadBoardRow & OpenedLead & { inquiries: LeadInquiry[] }
+		NextLeadBoardRow &
+			OpenedLead & {
+				inquiries: LeadInquiry[];
+				county: string | null;
+				practice: LeadFinding[];
+			}
 	>`
 		with lead_board as materialized (${nextLeadBoardRows(partyId)})
-		select b.*, opened.*, (${leadInquiries}) as inquiries from lead_board b
+		select b.*, opened.*, (${leadInquiries}) as inquiries, county.name as county,
+			(${practiceResearch}) as practice from lead_board b
 		cross join lateral (${detailFields(nextDetail, cursors, "occurred_at")}) opened
+		join party p on p.id = opened.id
+		left join census_county county on county.county_fips = p.county_fips
 		limit 1`.execute(db);
 	const [opened] = rows;
 	const board = await nextLeadWorkspace(db, rows);
@@ -494,6 +520,7 @@ export async function readNextLeadDetail(
 		...board,
 		detail: {
 			...detail,
+			county: opened.county,
 			inquiries: opened.inquiries,
 			...files,
 			note_entries,
@@ -507,6 +534,7 @@ export async function readNextLeadDetail(
 			handling_advice: null,
 			research: {
 				...detail.research,
+				evidence: [...detail.research.evidence, ...opened.practice],
 				next_step:
 					detail.research.state === "needs_research"
 						? "Save findings from practice website, registry and filings."

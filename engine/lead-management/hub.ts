@@ -367,10 +367,15 @@ export async function claimCandidate(
 			? "company"
 			: "person";
 	const npi = field("npi");
+	const fips = field("county_fips");
+	const countyMatch = fips
+		? sql`county_fips = ${fips}`
+		: sql`state = c.state and lower(regexp_replace(name, ' County$', '', 'i')) = lower(c.county)`;
 	const party = (
 		await sql<{ id: string }>`
-		insert into party (kind, name, city, npi, how_found, how_found_detail)
-		select ${entity}, c.name, ${candidate.city},
+		insert into party (kind, name, city, county_fips, npi, how_found, how_found_detail)
+		select ${entity}, c.name, c.city,
+			(select min(county_fips) from census_county where ${countyMatch} having count(*) = 1),
 			case when pg_input_is_valid(${npi}, 'npi') then ${npi}::npi end,
 			${sequenceName === undefined ? "public_records" : "cold_outreach"}, ${sequenceName ?? null}
 		from candidate c
@@ -379,6 +384,15 @@ export async function claimCandidate(
 	`.execute(tx)
 	).rows[0];
 	if (!party) throw new Error("Candidate promotion returned no party");
+	const specialty =
+		field("specialty", "taxonomy_label") ??
+		(candidate.vertical === "other" ? null : candidate.vertical);
+	if (entity === "person" && specialty)
+		await sql`insert into party_specialty (person_id, specialty)
+			select ${party.id}, coalesce(min(slug) filter (where slug = ${specialty}), min(slug))
+			from specialty where slug = ${specialty} or lower(label) = lower(${specialty})
+			having count(*) = 1 or bool_or(slug = ${specialty})
+			on conflict do nothing`.execute(tx);
 	const phone = contactPhone(facts.phone);
 	await sql`insert into party_email (party_id, address, label, is_primary)
 		select ${party.id}, ${facts.email}, 'work', true
@@ -388,8 +402,13 @@ export async function claimCandidate(
 		select ${party.id}, ${phone}, 'work', true
 		where pg_input_is_valid(${phone}, 'phone_number')
 		on conflict do nothing`.execute(tx);
-	await sql`insert into party_role (party_id, role, stage, owner_user_id, estimated_lease_on, lease_estimate_source)
-		values (${party.id}, 'lead', ${stage}, ${owner}, ${candidate.estimated_lease_on}, ${candidate.lease_estimate_source})
+	const confidence = candidate.estimated_lease_on
+		? field("lease_estimate_confidence", "event_confidence")?.toLowerCase()
+		: null;
+	await sql`insert into party_role (party_id, role, stage, owner_user_id, estimated_lease_on, lease_estimate_source,
+			segment, lease_estimate_confidence)
+		values (${party.id}, 'lead', ${stage}, ${owner}, ${candidate.estimated_lease_on}, ${candidate.lease_estimate_source},
+			${field("segment")}, ${confidence === "high" || confidence === "medium" || confidence === "low" ? confidence : null})
 		on conflict do nothing`.execute(tx);
 	await setCandidateStatus(tx, {
 		id,
