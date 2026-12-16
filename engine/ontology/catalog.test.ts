@@ -35,6 +35,14 @@ before(async () => {
 		alter table next.commission drop column fee_rate;
 		alter table next.proposal drop column doc_work_id;
 		alter table next.reply_draft drop column doc_work_id;
+		drop trigger keep_weekly_draft on next.doc_email_draft;
+		drop trigger weekly_update_ready on next.doc_work;
+		drop table next.weekly_update, next.weekly_call_excerpt, next.weekly_call_part, next.weekly_call_input,
+			next.weekly_call_deal_owner, next.weekly_call_deal, next.weekly_call;
+		drop function next.weekly_source_set(jsonb), next.keep_weekly_call(), next.keep_weekly_evidence(),
+			next.keep_weekly_call_input(), next.keep_weekly_call_part(), next.keep_weekly_call_excerpt(),
+			next.check_weekly_excerpt_note(), next.keep_weekly_update(), next.check_weekly_update_work(),
+			next.keep_weekly_draft();
 		drop function next.doc_brief_work();
 		drop table next.doc_brief, next.doc_event, next.doc_work;
 		delete from next.job where slug = 'doc_work';

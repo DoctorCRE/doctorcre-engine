@@ -79,6 +79,12 @@ export type Compose = {
 	target: ComposeTarget;
 	instruction: string;
 };
+// The Engine resolves deal, reader and destination from the prepared copy, never from the request.
+export type WeeklyCompose = {
+	idempotency_key: string;
+	target: { kind: "weekly_update"; id: string; revision: number };
+	instruction: string;
+};
 export type Reserved = { conversation_id: string; turn: DocTurn };
 export type ComposeClaim = Omit<WritingClaim, "kind" | "writing"> & {
 	kind: "turn";

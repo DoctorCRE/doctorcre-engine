@@ -104,8 +104,10 @@ flowchart LR
   center --- n3
   n4["Vendors and territories (area)"]
   center --- n4
-  n5["Workflows (area)"]
+  n5["Weekly call (area)"]
   center --- n5
+  n6["Workflows (area)"]
+  center --- n6
 ```
 
 ### Job
@@ -730,6 +732,10 @@ flowchart LR
 | [vendor_vertical](next.vendor_vertical.md) (`changed_by_user_id`)                                              | [app_user](next.app_user.md) (`id`)                       |
 | [vendor_vertical](next.vendor_vertical.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                       |
 | [vendor_vertical](next.vendor_vertical.md) (`changed_by_job`)                                                  | [job](next.job.md) (`slug`)                               |
+| [weekly_call](next.weekly_call.md) (`opened_by_user_id`, `opened_by_partner`)                                  | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
+| [weekly_call_deal_owner](next.weekly_call_deal_owner.md) (`owner_user_id`, `owner_is_partner`)                 | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
+| [weekly_call_excerpt](next.weekly_call_excerpt.md) (`decided_by_user_id`, `decided_by_partner`)                | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
+| [weekly_call_input](next.weekly_call_input.md) (`consented_by_user_id`, `consenting_partner`)                  | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                       |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`, `reviewer_is_partner`)                           | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
 | [weekly_review](next.weekly_review.md) (`changed_for_user_id`)                                                 | [app_user](next.app_user.md) (`id`)                       |
@@ -742,7 +748,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (15) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client portal](viewpoint-client-portal.md) (6) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (18) · [Deals](viewpoint-deals.md) (40) · [Doc](viewpoint-doc.md) (20) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (22) · [Home and calendar](viewpoint-home-calendar.md) (31) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (12) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (42) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (12) · [Offers](viewpoint-offers.md) (17) · [Ontology](viewpoint-ontology.md) (5) · [Paid ads](viewpoint-paid-ads.md) (4) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (5) · [Territory Radar](viewpoint-territory-radar.md) (2) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Workflows](viewpoint-workflows.md) (20)
+[Activity](viewpoint-activity.md) (15) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client portal](viewpoint-client-portal.md) (6) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (18) · [Deals](viewpoint-deals.md) (40) · [Doc](viewpoint-doc.md) (20) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (22) · [Home and calendar](viewpoint-home-calendar.md) (31) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (12) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (42) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (12) · [Offers](viewpoint-offers.md) (17) · [Ontology](viewpoint-ontology.md) (5) · [Paid ads](viewpoint-paid-ads.md) (4) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (5) · [Territory Radar](viewpoint-territory-radar.md) (2) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Weekly call](viewpoint-weekly-call.md) (4) · [Workflows](viewpoint-workflows.md) (20)
 
 ## Tables
 

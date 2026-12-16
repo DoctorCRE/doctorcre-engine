@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { weeklyCallSource } from "./weekly-call.ts";
 
 const text = z
 	.string()
@@ -40,8 +41,15 @@ const docEventKind = z.enum([
 	"website_inquiry",
 	"collector_failed",
 	"weekly_practice_list",
+	"weekly_call",
+	"weekly_update",
 ]);
 export type DocEventKind = z.infer<typeof docEventKind>;
+// The preceding App reads every listed kind as ordinary work it may approve or reject.
+const ordinaryEventKind = docEventKind.exclude([
+	"weekly_call",
+	"weekly_update",
+]);
 
 const eventFacts = z.strictObject({
 	event_id: z.uuid(),
@@ -52,31 +60,41 @@ const eventFacts = z.strictObject({
 	detected_at: time,
 	expires_at: time.nullable(),
 });
-const docWorkItem = eventFacts.extend({
-	id: z.uuid(),
-	state: docWorkState,
-	created_at: time,
-	attempts: count,
-	title: text.nullable(),
-	why_now: text.nullable(),
-	failure: text.nullable(),
-	finished_at: time.nullable(),
-	proposal_ids: z.array(z.uuid()).max(3),
-	draft_ids: z.array(z.uuid()).max(2),
-});
-export type DocWorkItem = z.infer<typeof docWorkItem>;
-const docWorkStripStatus = z.strictObject({
-	working_count: count,
-	waiting_count: count,
-	waiting_since: time.nullable(),
-	failed_count: count,
-	failed_items: z.array(docWorkItem),
-});
-export type DocWorkStripStatus = z.infer<typeof docWorkStripStatus>;
-export const docWorkList = z.strictObject({
-	items: z.array(docWorkItem),
-	strip: docWorkStripStatus,
-});
+const workItem = (kind: z.ZodType<DocEventKind>) =>
+	eventFacts.extend({
+		kind,
+		id: z.uuid(),
+		state: docWorkState,
+		created_at: time,
+		attempts: count,
+		title: text.nullable(),
+		why_now: text.nullable(),
+		failure: text.nullable(),
+		finished_at: time.nullable(),
+		proposal_ids: z.array(z.uuid()).max(3),
+		draft_ids: z.array(z.uuid()).max(2),
+	});
+const workList = (kind: z.ZodType<DocEventKind>) => {
+	const item = workItem(kind);
+	return z.strictObject({
+		items: z.array(item),
+		strip: z.strictObject({
+			working_count: count,
+			waiting_count: count,
+			waiting_since: time.nullable(),
+			failed_count: count,
+			failed_items: z.array(item),
+		}),
+	});
+};
+export const docWorkList = workList(ordinaryEventKind);
+export const docWorkListWithWeekly = workList(docEventKind);
+type DocWorkList = z.infer<typeof docWorkListWithWeekly>;
+export type DocWorkItem = DocWorkList["items"][number];
+export type DocWorkStripStatus = DocWorkList["strip"];
+// Only a client that asks for this representation receives weekly work.
+export const docWorkWeeklyMediaType =
+	"application/vnd.doctorcre.doc-work.v2+json";
 
 const docWorkContext = z.strictObject({
 	deal_id: z.uuid().optional(),
@@ -108,6 +126,13 @@ const docWorkContext = z.strictObject({
 });
 
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
+
+// A runner that does not name weekly support is never offered a weekly claim.
+export const docWorkClaimRequest = z.strictObject({
+	runner: z.enum(["mac", "backup"]).default("mac"),
+	paused: z.boolean().default(false),
+	supports: z.array(z.literal("weekly_call")).max(1).default([]),
+});
 
 export const docWorkClaimPayload = z.strictObject({
 	work_id: z.uuid(),
@@ -173,6 +198,8 @@ export const docWorkClaimPayload = z.strictObject({
 		send: z.literal(false),
 		save: z.literal(false),
 	}),
+	// Only a weekly_call claim carries its sealed input.
+	weekly_source: weeklyCallSource.optional(),
 });
 export type DocWorkClaimPayload = z.infer<typeof docWorkClaimPayload>;
 

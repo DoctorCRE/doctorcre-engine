@@ -3245,6 +3245,31 @@ const CHANGEABLE: Record<string, string[]> = {
 		"offer_label",
 		"subject_template",
 	],
+	weekly_call: ["ended_at", "prepared_revision", "revision", "window_start"],
+	weekly_call_deal: ["evidence_revision", "sources"],
+	weekly_call_deal_owner: ["evidence_revision", "sources"],
+	weekly_call_excerpt: [
+		"deal_id",
+		"decided_by_user_id",
+		"end_ms",
+		"end_offset",
+		"note_activity_id",
+		"proposed_deal_id",
+		"revision",
+		"start_ms",
+		"start_offset",
+		"status",
+	],
+	weekly_call_input: [
+		"byte_count",
+		"content_sha256",
+		"extraction_work_id",
+		"recorder_until",
+		"status",
+		"upload_id",
+	],
+	weekly_call_part: ["etag"],
+	weekly_update: ["event_id", "retired_at", "turn_id"],
 };
 // Columns the engine leaves to their default when it adds a row.
 const STAMP_COLUMNS = [
@@ -12325,13 +12350,15 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 		),
 		[],
 	);
-	const migrate = () =>
-		promisify(execFile)("psql", [
-			"-X",
-			"-f",
-			fileURLToPath(new URL("../schema/add-doc-loop.sql", import.meta.url)),
-			legacyUrl.href,
-		]);
+	const migrate = async () => {
+		for (const file of ["add-doc-loop.sql", "add-weekly-call-updates.sql"])
+			await promisify(execFile)("psql", [
+				"-X",
+				"-f",
+				fileURLToPath(new URL(`../schema/${file}`, import.meta.url)),
+				legacyUrl.href,
+			]);
+	};
 	await migrate();
 	assert.deepEqual(await metadata(migrated), canonical, "first application");
 	await migrated.query(`begin; set local search_path = next; set local role engine; ${asJob("doc_work")};
