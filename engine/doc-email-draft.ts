@@ -2,6 +2,7 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { Destinations, NewRecord } from "../shared/doc-writing.ts";
 import { contactHolds, heldEmails } from "./contact-holds.ts";
+import { openDealExists } from "./deals/next-read.ts";
 import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -110,10 +111,12 @@ export async function emailRecord(tx: Tx, owner: string, target: NewRecord) {
 			select dp.party_id, dp.role, d.changed_at, dp.changed_at as membership
 			from deal_party dp join deal d on d.id = dp.deal_id
 			where ${kind} = 'deal' and d.id = ${id}
+				and ${openDealExists(tx, sql.ref("d.id"))}
 			union all
 			select r.party_id, r.role, p.changed_at, r.changed_at
 			from party_role r join party p on p.id = r.party_id
 			where r.role = ${kind} and p.id = ${id}
+				and (r.role, r.stage) is distinct from ('lead', 'archived')
 		), contacts as (
 			select parties.*, party_id as contact_id, null::timestamptz as linked from parties
 			union all

@@ -713,7 +713,7 @@ export function ReviewCard<Item extends ReviewItem>({
   const edits = item.engine_marks ? drafts.engine : drafts.legacy;
   const [draftEdits, setDraftEdits] = useState(() => (draftId ? edits.read(draftId) : undefined));
   const composer = useComposer();
-  const memory = composer?.memory;
+  const memory = decisionBasis ? undefined : composer?.memory;
   const [previous, setPrevious] = useState<DraftEdit | undefined>(memory?.previous);
   function updateDraftEdits(edit: DraftEdit | null, undo?: DraftEdit) {
     if (memory) {

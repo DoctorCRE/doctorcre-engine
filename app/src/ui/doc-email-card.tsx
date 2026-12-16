@@ -273,7 +273,7 @@ function useDraftEditor({
     : draftRecipients;
   const recipientsEligible = selectedRecipients.length > 0;
   const version = edits?.version ?? card.version;
-  const changedRecipients = inputs.recipients !== card.recipients.join(", ");
+  const changedRecipients = !!Polish && inputs.recipients !== card.recipients.join(", ");
   const canPolish = !locked && version === card.version && !changedRecipients;
   const rewrite = ({ subject, body, rewrite_id }: AttributedDraft) =>
     applyRewrite({ subject, body, provenance: readDraftProvenance(rewrite_id) }, text);

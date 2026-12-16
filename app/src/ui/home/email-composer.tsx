@@ -79,9 +79,6 @@ export function EmailHost({
     history.replaceState({ ...history.state, homeEmail: { key: bound?.key, ...receipt } }, "");
   }
   function toggle() {
-    if (writing && history.state?.homeEmail?.key === bound?.key)
-      history.replaceState({ ...history.state, homeEmail: undefined }, "");
-    if (!writing && saved) save(saved);
     open(!writing);
   }
   const [mode, setMode] = useState<Mode>(memory?.mode ?? "Ask");

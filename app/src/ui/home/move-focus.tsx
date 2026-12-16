@@ -79,7 +79,14 @@ function linkedRecord(move: QueueMove): NewRecord | undefined {
     if (pathname === "/vendors") include("vendor", searchParams.get("record"));
     if (pathname === "/leads") include("lead", searchParams.get("lead"));
     if (pathname.startsWith("/leads/")) include("lead", pathname.slice(7));
-    if (pathname === "/deals") for (const id of searchParams.getAll("deal")) include("deal", id);
+    if (pathname === "/deals") {
+      searchParams.getAll("deal").forEach((id) => {
+        include("deal", id);
+      });
+      searchParams.getAll("prospect").forEach((id) => {
+        include("lead", id);
+      });
+    }
   }
   if (records.size === 1) return records.values().next().value;
 }

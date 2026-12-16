@@ -16,7 +16,13 @@ const turn = id(81);
 const conversation_id = id(80);
 const email = doc + "/email-drafts/" + turn;
 
-async function open(t: TestContext, kind: "lead" | "deal" | "vendor", width: number, height: number, held = false) {
+async function open(
+  t: TestContext,
+  kind: "lead" | "deal" | "vendor",
+  width: number,
+  height: number,
+  { held, leadUrl }: { held?: boolean; leadUrl?: string } = {},
+) {
   const fixture = await dashboard(t, width, "light");
   const page: Page = fixture.page;
   await quietLiveSocket(page);
@@ -24,7 +30,7 @@ async function open(t: TestContext, kind: "lead" | "deal" | "vendor", width: num
   const ref = { kind, id: id(99) };
   const task =
     kind === "lead"
-      ? step(7, "Check the site plan", { deal_id: null, open_url: "/leads?lead=" + ref.id })
+      ? step(7, "Check the site plan", { deal_id: null, open_url: leadUrl ?? "/leads?lead=" + ref.id })
       : step(7, "Check the site plan");
   fixture.state.items = [task];
   const card = {
@@ -122,6 +128,12 @@ async function open(t: TestContext, kind: "lead" | "deal" | "vendor", width: num
   return { page, button, card };
 }
 
+test("a prospect follow-up offers the linked lead's recipients", async (t) => {
+  const href = `/deals?prospect=${id(99)}&focus=follow-up&step=${id(7)}`;
+  const { page } = await open(t, "lead", 1440, 900, { leadUrl: href });
+  await expect(page.getByLabel("Recipient", { exact: true })).toBeVisible();
+});
+
 for (const [kind, width, height] of [
   ["deal", 1440, 900],
   ["lead", 390, 844],
@@ -143,6 +155,10 @@ for (const [kind, width, height] of [
     await page.reload();
     await read;
     const body = page.getByLabel("Body", { exact: true });
+    await expect(body).toHaveValue(card.body);
+    await button("Back to move").click();
+    await expect(button("Saved draft")).toBeVisible();
+    await page.reload();
     await expect(body).toHaveValue(card.body);
     const to = page.getByLabel("To", { exact: true });
     await to.fill("one@example.test");
@@ -210,7 +226,7 @@ for (const [kind, width, height] of [
     assert.deepEqual(calls, [calls[0], calls[0]]);
   });
 test("a held destination has no draft action", async (t) => {
-  const { page, button } = await open(t, "deal", 1440, 900, true);
+  const { page, button } = await open(t, "deal", 1440, 900, { held: true });
   await expect(page.getByText(/unavailable or on hold/i)).toBeVisible();
   await expect(button("Create draft")).toHaveCount(0);
 });

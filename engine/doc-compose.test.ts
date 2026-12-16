@@ -803,6 +803,45 @@ test("removed party before claim never reaches the writer", async () => {
 	assert.equal((await db.query("select from doc_email_draft")).rowCount, 0);
 });
 
+for (const kind of ["deal", "lead"] as const)
+	test(
+		"new email stops after " +
+			(kind === "deal" ? "closing a deal" : "archiving a lead"),
+		async () => {
+			const { id, request, get, recipient } = await addressBook(kind);
+			const { turn, finish } = await newJob(request);
+			assert.equal((await finish()).status, 204);
+			await db.query(
+				kind === "deal"
+					? `begin; set local engine.job='old_system';
+					insert into phase values ('closed','Closed') on conflict do nothing;
+					insert into deal_phase_change(deal_id,phase,happened_at) values ('${id}','closed',now());
+					commit`
+					: `begin; set local engine.user_id='${owner}';
+					insert into stage(role,slug,label) values ('lead','archived','Archived') on conflict do nothing;
+					insert into lead_stage_move(party_id,from_stage,to_stage,strength,reason,changed_at)
+						values ('${id}','qualified','archived','weak','Example archive',now());
+					commit`,
+			);
+			const offer = await get();
+			const replay = await send(path, request);
+			const approval = await send("/email-drafts/" + turn.id + "/approval", {
+				...copy,
+				idempotency_key: randomUUID(),
+				version: 1,
+				recipients: [recipient],
+				cc: docPartnerCc,
+			});
+			assert.equal(offer.status, 200);
+			assert.deepEqual(await offer.json(), {
+				cc: docPartnerCc,
+				recipients: [],
+			});
+			assert.equal(replay.status, 409);
+			assert.equal(approval.status, 409);
+		},
+	);
+
 test("a lead closed after drafting cannot be approved", async () => {
 	const { id, request, recipient } = await addressBook("lead");
 	const { turn, finish } = await newJob(request);
