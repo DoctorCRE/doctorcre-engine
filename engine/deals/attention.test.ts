@@ -485,6 +485,60 @@ test("fourteen quiet days is the reason when a step is still open, and it sorts 
 	assert.ok(quietAt >= 0 && calmAt > quietAt);
 });
 
+test("only overdue unpaid invoices need attention, after all six open-deal reasons", async () => {
+	const open = await deal("Example open installments");
+	const quiet = await deal("Example quiet installments", addDays(today, -20));
+	await step(open, today);
+	await step(quiet, today, addDays(today, -20));
+	const sent = addDays(today, -10);
+	await job(`insert into commission (deal_id) values ('${open}'), ('${quiet}');
+		insert into commission_payment (deal_id, amount, invoiced_on, due_on, received_on) values
+			('${open}', 10, '${sent}', null, null),
+			('${open}', 20, '${sent}', '${today}', null),
+			('${open}', 30, '${sent}', '${addDays(today, 1)}', null),
+			('${open}', 40, '${sent}', '${addDays(today, -5)}', '${today}'),
+			('${open}', 50, null, '${addDays(today, -5)}', null);
+		delete from deal_invoice where deal_id = '${open}';`);
+	const clear = await seen(open);
+	assert.equal(clear.onBoard, true);
+	assert.equal(clear.attention, null);
+
+	await job(`insert into commission_payment (deal_id, amount, invoiced_on, due_on) values
+			('${open}', 60, '${sent}', '${addDays(today, -1)}'),
+			('${open}', 70, '${sent}', '${addDays(today, -3)}'),
+			('${quiet}', 80, '${sent}', '${addDays(today, -1)}');
+		delete from deal_invoice where deal_id in ('${open}', '${quiet}');`);
+	const overdue = await seen(open);
+	assert.deepEqual(overdue.attention, {
+		reason: "Invoice overdue",
+		since: addDays(today, -2),
+	});
+	assert.equal(overdue.cardAttention, null);
+	assert.equal((await seen(quiet)).attention?.reason, "Quiet 14d");
+});
+
+test("a closed-won deal shows its overdue invoice until payment, ignoring late steps and undated invoices", async () => {
+	const won = await deal("Example invoiced installments");
+	const sent = addDays(today, -10);
+	const due = addDays(today, -1);
+	await step(won, due);
+	await job(`insert into commission (deal_id) values ('${won}');
+		insert into commission_payment (deal_id, amount, invoiced_on, due_on) values
+			('${won}', 20, '${sent}', '${due}'),
+			('${won}', 30, '${sent}', null);`);
+
+	const overdue = await seen(won);
+	assert.equal(overdue.onBoard, false);
+	assert.deepEqual(overdue.attention, {
+		reason: "Invoice overdue",
+		since: today,
+	});
+
+	await job(`update commission_payment set received_on = '${today}'
+		where deal_id = '${won}' and due_on is not null;`);
+	assert.equal((await seen(won)).attention, null);
+});
+
 test("a hand-set flag is not the deal's attention", async () => {
 	const flagged = await deal("Example flagged");
 	await step(flagged, addDays(today, 7));

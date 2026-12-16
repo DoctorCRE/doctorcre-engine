@@ -1908,7 +1908,7 @@ test("Overview records an installment and shows the Engine's pending split", asy
   assert.equal(attempts.length, 1);
   const { idempotency_key, ...body } = attempts[0] ?? {};
   assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
-  assert.deepEqual(body, { amount: "1250", invoiced_on: "2026-11-25", base_version: null });
+  assert.deepEqual(body, { amount: "1250", invoiced_on: "2026-11-25", due_on: null, base_version: null });
   assert.equal(await page.locator("html").evaluate((node) => node.scrollWidth - node.clientWidth), 0);
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight),

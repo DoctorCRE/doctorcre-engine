@@ -120,20 +120,41 @@ export const boardPendingSuggestionDays = sql<{ deal_id: string }>`(
 	group by deal_id
 )`;
 
-export const attentionFrom = ({
-	active = activeOpenDeal,
+const overdueInvoice = sql`
+	select 7 as rank, 'Invoice overdue' as reason, (min(p.due_on) + 1)::text as since
+	from commission_payment p
+	where p.deal_id = d.id and p.invoiced_on is not null and p.received_on is null
+		and p.due_on is not null and p.due_on < days.today
+	having min(p.due_on) is not null
+`;
+
+type Attention = { reason: string; since: string } | null;
+
+const firstAttention = (
+	active: Expression<boolean>,
+	...reasons: Expression<unknown>[]
+) => sql<Attention>`case when ${active} then (
+	select jsonb_build_object('reason', hit.reason, 'since', hit.since)
+	from (select ${today} as today) days
+	cross join lateral (${sql.join(reasons, sql` union all `)}) hit
+	order by hit.rank
+	limit 1
+) end`;
+
+type AttentionInputs = {
+	lastActivity?: Expression<unknown>;
+	lastPhase?: Expression<unknown>;
+	unansweredDue?: Expression<unknown>;
+	oldestPendingDay?: Expression<unknown>;
+};
+
+const workflowReasons = ({
 	lastActivity = sql`(select max(a.happened_at) from activity_about ab
 		join activity a on a.id = ab.activity_id where ab.deal_id = d.id)`,
 	lastPhase = sql`(state.phase_events[1]).happened_at`,
 	unansweredDue = sql`(select min(waiting.due) from (${unansweredDealMail}) waiting)`,
 	oldestPendingDay,
-}: {
-	active?: Expression<boolean>;
-	lastActivity?: Expression<unknown>;
-	lastPhase?: Expression<unknown>;
-	unansweredDue?: Expression<unknown>;
-	oldestPendingDay?: Expression<unknown>;
-} = {}) => {
+}: AttentionInputs) => {
 	const noPendingSuggestion = oldestPendingDay
 		? sql`${oldestPendingDay} is null`
 		: sql`not exists (
@@ -147,11 +168,7 @@ export const attentionFrom = ({
 			where pr.deal_id = d.id and pr.status = 'pending'
 				and ${central(sql`pr.created_at`)} + 2 <= days.today
 			having min(${central(sql`pr.created_at`)}) is not null`;
-	return sql<{ reason: string; since: string } | null>`
-	case when ${active} then (
-		select jsonb_build_object('reason', hit.reason, 'since', hit.since)
-		from (select ${today} as today) days
-		cross join lateral (
+	return sql`
 			select 1 as rank, 'Late step' as reason,
 				(min(s.due_on) + 1)::text as since
 			from next_step s
@@ -208,14 +225,24 @@ export const attentionFrom = ({
 				) moments
 			) quiet
 			where quiet.last_on + 14 <= days.today
-		) hit
-		order by hit.rank
-		limit 1
-	) end
-`;
+		`;
 };
 
+export const attentionFrom = (inputs: AttentionInputs = {}) => sql<Attention>`
+	coalesce(
+		${firstAttention(activeOpenDeal, workflowReasons(inputs), overdueInvoice)},
+		${firstAttention(sql<boolean>`state.cohort = 'closed_won'`, overdueInvoice)}
+	)
+`;
+
 export const dealAttention = attentionFrom();
+
+export const filingAttention = firstAttention(
+	sql<boolean>`d.parking_reason is null`,
+	workflowReasons({
+		lastPhase: sql`(select max(happened_at) from deal_phase_change where deal_id = d.id)`,
+	}),
+);
 
 export async function quietHolds(
 	tx: Transaction<DB>,

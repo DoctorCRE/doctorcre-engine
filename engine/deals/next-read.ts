@@ -1,7 +1,7 @@
 import { type Expression, sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type { DB } from "../next-database.d.ts";
-import { attentionFrom } from "./attention.ts";
+import { filingAttention } from "./attention.ts";
 import type { invoiceStatusOf } from "./invoice-occurrence.ts";
 import { notEndedPhase } from "./shared.ts";
 
@@ -40,10 +40,6 @@ export function selectOpenDeals(
 
 export function readFilingDeals(db: Transaction<DB>) {
 	// The open-name index already accounts for invoicing, so sorting can skip the invoice joins in deal_state.
-	const attention = attentionFrom({
-		active: sql<boolean>`d.parking_reason is null`,
-		lastPhase: sql`(select max(happened_at) from deal_phase_change where deal_id = d.id)`,
-	});
 	const deals = db
 		.selectFrom("deal as d")
 		.innerJoin("deal_open_name as open", "open.deal_id", "d.id")
@@ -53,7 +49,7 @@ export function readFilingDeals(db: Transaction<DB>) {
 		.leftJoin("deal_next_date as next", "next.deal_id", "d.id")
 		.where("open.name_key", "is not", null)
 		.select(["d.id", "d.name"])
-		.orderBy(sql`${attention} is not null`, "desc")
+		.orderBy(sql`${filingAttention} is not null`, "desc")
 		.orderBy(sql`next.due_on::text`, (order) => order.asc().nullsLast())
 		.orderBy("d.name");
 	return db
