@@ -603,7 +603,7 @@ test("email rewrites require both capabilities, a ready Mac and a separate recei
 			enrollment_id: randomUUID(),
 			preview_fingerprint: "a".repeat(64),
 		},
-		{ kind: "proposal", turn_id: randomUUID() },
+		{ kind: "proposal", editor_id: randomUUID() },
 	])
 		assert.equal((await request(route, { ...body, target })).status, 400);
 	assert.equal((await request(path, body)).status, 400);
@@ -656,4 +656,14 @@ test("email rewrites require both capabilities, a ready Mac and a separate recei
 	assert.deepEqual(await (await request(route + "/" + id)).json(), {
 		state: "failed",
 	});
+});
+test("an explicit proposal rewrite needs the author's unconfirmed reply", async () => {
+	const body = {
+		...edited,
+		idempotency_key: randomUUID(),
+		target: { kind: "proposal", turn_id: randomUUID() },
+		instruction: "Warmer",
+	};
+	assert.equal((await request("/email-rewrites", body)).status, 404);
+	assert.equal((await request(path, body)).status, 400);
 });

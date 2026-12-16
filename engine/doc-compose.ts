@@ -1,0 +1,254 @@
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import type { Compose, Question } from "../shared/doc-writing.ts";
+import { Refusal } from "./answer.ts";
+import { emailDeals } from "./doc-knowledge-gates.ts";
+import { docEvidenceAccess, replyTarget } from "./doc-reply-evidence.ts";
+import {
+	emailInput,
+	question,
+	rewriteText,
+	validCopy,
+} from "./doc-rewrite-prompt.ts";
+import type { compositionSources, DocClaimState } from "./doc-tools.ts";
+import { firstReply, mandatoryTemplate, replySource } from "./doc-writing.ts";
+import { lockReplyReviewConversation } from "./home-email-thread.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
+import { SaveRefusal, sortedHash } from "./save.ts";
+
+type Tx = Transaction<DB>;
+const target = z.strictObject({
+	kind: z.literal("email"),
+	id: z.guid().lowercase(),
+	workflow: z.literal("email_reply"),
+});
+export const compose = z.strictObject({
+	idempotency_key: z.guid().lowercase(),
+	target,
+	instruction: emailInput.shape.instruction,
+}) satisfies z.ZodType<Compose>;
+export const workbench = target.extend({
+	email_workbench: z.strictObject({ basis: z.string() }),
+});
+type Context = z.infer<typeof workbench>;
+const missing = new Refusal(404, "not_found");
+const changed = new Refusal(409, "draft_changed");
+
+async function pending(tx: Tx, owner: string, id: string) {
+	const { rows } = await sql<{ id: string; status: string }>`
+		select d.id, d.status from reply_draft d
+		join email e on e.activity_id = d.email_activity_id
+		join email_mailbox m on m.activity_id = e.activity_id and m.user_id = d.owner_user_id
+		where d.owner_user_id = ${owner}
+		and (e.activity_id = ${id}
+			or (d.status = 'pending' and e.conversation_id = (select conversation_id from email where activity_id = ${id})))
+		limit 2`.execute(tx);
+	if (rows.length > 1 || rows.some((d) => d.status !== "pending"))
+		return changed;
+	return rows[0]?.id ?? null;
+}
+
+export async function offerReply(tx: Tx, owner: string, id: string) {
+	const source = await replySource(tx, owner, id);
+	if (
+		source instanceof Refusal ||
+		!source.latest ||
+		!source.exact.authored ||
+		(await emailDeals(tx, id)).length > 1
+	)
+		throw new SaveRefusal(missing);
+	const draft_id = await pending(tx, owner, id);
+	if (draft_id instanceof Refusal) throw new SaveRefusal(missing);
+	return {
+		sender: source.sender,
+		cc: source.cc,
+		ask: source.exact.authored,
+		draft_id,
+	};
+}
+
+const questions: Record<Question["need"], string> = {
+	time: "What time should I include?",
+	amount: "What amount should I use?",
+	recipient: "Who is this for?",
+	commitment: "What can I promise?",
+	context: "What should the email say?",
+};
+function clarification(need: Question["need"]) {
+	return {
+		kind: "clarification",
+		text: questions[need],
+		sources: [],
+		proposal: null,
+	};
+}
+
+export async function prepareReply(
+	tx: Tx,
+	owner: string,
+	{ target, instruction }: Compose,
+) {
+	await lockReplyReviewConversation(tx, target.id);
+	const current = await firstReply(tx, owner, target, instruction);
+	if (current instanceof Refusal) throw new SaveRefusal(current);
+	if (await pending(tx, owner, target.id)) throw new SaveRefusal(changed);
+	return {
+		context: { ...target, email_workbench: { basis: current.basis } },
+		answer: current.clarify ? clarification("context") : null,
+	};
+}
+
+async function resolveReply(
+	tx: Tx,
+	owner: string,
+	context: Context,
+	instruction: string,
+	claim = false,
+) {
+	const { email_workbench, ...target } = context;
+	const current = await firstReply(tx, owner, target, instruction, claim);
+	if (current instanceof Refusal) return current;
+	if (current.clarify || current.basis !== email_workbench.basis)
+		return changed;
+	return current;
+}
+
+export function claimComposition(
+	register: typeof compositionSources,
+	writer: string,
+	owner: string,
+	context: Context,
+	instruction: string,
+) {
+	return nextTransaction(writer, "job", async (tx) => {
+		await setNextReadViewer(tx, owner);
+		const current = await resolveReply(tx, owner, context, instruction, true);
+		if (current instanceof Refusal) return current;
+		const state = await register(
+			tx,
+			current.mail,
+			current.deals.ids,
+			current.guidance,
+		);
+		if (!state) return changed;
+		return { state, writing: current.writing };
+	});
+}
+
+export async function composeAnswer(
+	tx: Tx,
+	owner: string,
+	context: Context,
+	instruction: string,
+	state: DocClaimState,
+	value: unknown,
+) {
+	const answer = z.union([question, rewriteText]).safeParse(value).data;
+	if (!answer) return;
+	await lockReplyReviewConversation(tx, context.id);
+	const current = await resolveReply(tx, owner, context, instruction);
+	if (current instanceof Refusal) return current;
+	if ("need" in answer) return clarification(answer.need);
+	if (!validCopy(answer, current.writing.facts)) return;
+	const evidence = Object.values(state.sources).map((source) => ({
+		...source.ref,
+		...(source.ref.kind === "knowledge" &&
+			"version" in source && { version: source.version }),
+	}));
+	return {
+		kind: "answer",
+		text: "Review the reply.",
+		sources: Object.keys(state.sources),
+		proposal: {
+			kind: "reply_draft",
+			source: "email:" + context.id,
+			...answer,
+			basis: {
+				reason: "You asked for a reply to the selected email.",
+				evidence,
+			},
+		},
+	};
+}
+
+export async function checkReplyEdits(
+	tx: Tx,
+	owner: string,
+	context: Context,
+	instruction: string,
+	edits: unknown,
+) {
+	const copy = rewriteText
+		.extend({ rewrite_id: z.guid().nullish() })
+		.safeParse(edits).data;
+	if (!copy) throw new SaveRefusal(new Refusal(400, "invalid_field_value"));
+	await lockReplyReviewConversation(tx, context.id);
+	const current = await resolveReply(tx, owner, context, instruction);
+	if (current instanceof Refusal) throw new SaveRefusal(current);
+	if (
+		!validCopy(copy, current.writing.facts) ||
+		(await mandatoryTemplate(tx, context.id, copy, instruction))
+	)
+		throw new SaveRefusal(new Refusal(422, "invalid_field_value"));
+}
+
+export async function proposalBasis(
+	tx: Tx,
+	owner: string,
+	turn_id: string,
+	input: z.infer<typeof emailInput>,
+	claim: boolean,
+) {
+	const turn = await tx
+		.selectFrom("doc_turn")
+		.select([
+			"context",
+			"question",
+			"answer",
+			"confirmation_key",
+			"share_sources",
+		])
+		.where("id", "=", turn_id)
+		.where("owner_user_id", "=", owner)
+		.where("state", "=", "answered")
+		.executeTakeFirst();
+	const context = workbench.safeParse(turn?.context).data;
+	if (!turn || !context || replyTarget(turn.answer) !== context.id)
+		return missing;
+	if (turn.confirmation_key) return changed;
+	if (!(await docEvidenceAccess(tx, owner, turn)).safe) return missing;
+	const current = await resolveReply(tx, owner, context, turn.question);
+	if (current instanceof Refusal) return current;
+	const { email_workbench: _stamp, ...source } = context;
+	const revised = await firstReply(tx, owner, source, input.instruction, claim);
+	if (revised instanceof Refusal) return revised;
+	const { instruction, ...copy } = input;
+	const writing = {
+		...revised.writing,
+		facts: {
+			...revised.writing.facts,
+			required: [
+				...new Set([
+					...current.writing.facts.required,
+					...revised.writing.facts.required,
+				]),
+			],
+		},
+		mode: "rewrite" as const,
+		current: copy,
+	};
+	return {
+		sourceId: context.id,
+		writing,
+		clarify: revised.clarify,
+		stamp: {
+			basis: sortedHash({
+				turn_id,
+				basis: current.basis,
+				revised: revised.basis,
+			}),
+			scope: "proposal",
+		},
+	};
+}

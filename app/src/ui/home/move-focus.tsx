@@ -519,7 +519,10 @@ export function MoveFocus({
   });
   const metadata = phone ? [] : record.facts.filter(({ label }) => label === "Due" || label === "Stage");
   const facts = phone ? record.facts : record.facts.filter((fact) => !metadata.includes(fact));
-  const titleText = filing ? "Where should I file this email?" : move.title;
+  const composer = useComposer();
+  const writing =
+    objective && objective.kind !== "draft" && objective.emailId && composer?.available && composer.mode === "Email";
+  const titleText = writing ? "Reply by email" : filing ? "Where should I file this email?" : move.title;
   const initial = useRef({ record, facts, move, titleText, filing });
   const surfaceRef = useRef<HTMLElement | null>(null);
 

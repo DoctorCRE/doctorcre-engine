@@ -15,6 +15,7 @@ import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
+import type { DraftText } from "../../../../shared/doc.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
@@ -2069,6 +2070,7 @@ function Inbox({
   }[filter];
   const selectedMove = (active && focus.review?.move) || visibleMoves.find(({ id }) => id === moveId);
   const chosenMove = selectedMove ?? nextMove(visibleMoves);
+  const [recoverable] = useState(() => new Map<string, DraftText>());
   const [emailEdits] = useState(() => new Map<string, PaneEdits & { email: EmailMemory }>());
   const homeEdits = useRef<PaneEdits>({});
   const vendorEdits = useRef<PaneEdits>({});
@@ -2079,7 +2081,8 @@ function Inbox({
     : chosenMove?.kind === "item"
       ? [chosenMove.id, chosenMove.item.base_version, pickedObjective?.id, reviewDisplay?.suggestionEdit]
       : chosenMove && moveNoteTarget(chosenMove);
-  noteSelection.current = JSON.stringify([selectedNoteSource, active, filter, sheetOpen]);
+  const selection = JSON.stringify([selectedNoteSource, active, filter, sheetOpen]);
+  noteSelection.current = selection;
   const briefingMoves =
     query.data && !query.isError
       ? moves.filter(
@@ -2633,6 +2636,18 @@ function Inbox({
             filingReady: setCanDeclineFiling,
             filed: (label: string) => showNotice(`Email filed to ${label}.`),
             refresh: () => void query.refetch(),
+            unsaved: recoverable.get(draftReference(reviewing)?.id ?? ""),
+            async openDraft(id, unsaved) {
+              if (unsaved) recoverable.set(id, unsaved);
+              const fresh = await query.refetch();
+              if (!mounted.current || selection !== noteSelection.current) return;
+              const current = fresh.data?.items.find((row) => draftReference(row)?.id === id);
+              if (!current || fresh.isError) throw Error("Draft unavailable");
+              const card = cardKey(current);
+              pickObjective({ card, id });
+              setMoveId(card);
+              setReviewing(current);
+            },
             readback: reconcileReview,
             select: (id: string) => pickObjective({ card: chosenMove?.id ?? cardKey(reviewing), id }),
             display: setReviewDisplay,
@@ -3425,7 +3440,7 @@ function Inbox({
   }
 
   function emailPane(move: QueueMove, objective: CardObjective | undefined) {
-    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft")) return;
+    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft" && !objective?.emailId)) return;
     const key = JSON.stringify([actor, move.id, objective?.id]);
     let pane = emailEdits.get(key);
     if (!pane) {

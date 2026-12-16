@@ -16,6 +16,7 @@ import {
 	ontologyKey,
 	ontologyObservations,
 } from "./doc-ontology.ts";
+import { workbenchMail } from "./doc-writing.ts";
 import type { DB } from "./next-database.d.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
 import { isArguments } from "./save-door.ts";
@@ -182,7 +183,9 @@ export async function docEvidenceAccess(
 					[
 						id,
 						id === targetId
-							? await readCanonicalDocMail(db, owner, id)
+							? await (isArguments(turn.context) && turn.context.email_workbench
+									? workbenchMail
+									: readCanonicalDocMail)(db, owner, id)
 							: (
 									await readDocMail(db, owner, id, {
 										showThread: false,

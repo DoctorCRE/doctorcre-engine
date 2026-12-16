@@ -126,8 +126,10 @@ import {
 	stageSkillInput,
 	stageSkillResult,
 } from "./doc-skill-results.ts";
+import type { claimGuidance } from "./doc-task-guidance.ts";
 import { docText as text } from "./doc-text.ts";
 import type { DocToolOutcome } from "./doc-tool-session.ts";
+import { workbenchMail } from "./doc-writing.ts";
 import {
 	draftFromTemplate,
 	normalizeTemplateEmail,
@@ -1689,7 +1691,9 @@ export async function validateDocAnswerAsync(
 		if (
 			!actor?.id ||
 			actor.self_note ||
-			!(await readCanonicalDocMail(db, actor.id, target))
+			!(await (isArguments(context) && context.email_workbench
+				? workbenchMail
+				: readCanonicalDocMail)(db, actor.id, target))
 		)
 			throw new DocAnswerRefusal("reply_evidence_unavailable", {});
 		const basisRefs = validated.proposal.basis.evidence.flatMap((item) =>
@@ -1864,6 +1868,63 @@ function registerDebriefReadTool(
 	);
 }
 
+function registerClaimSource(state: DocClaimState, record: ClaimSource) {
+	const source =
+		record.ref.kind === "knowledge" && "version" in record
+			? knowledgeKey(record.ref.id, record.version)
+			: `${record.ref.kind}:${record.ref.id}`;
+	state.returned_record = true;
+	state.sources[source] = record;
+	if ("deal_count" in record && record.deal_count !== undefined) {
+		state.numeric_facts ??= {};
+		state.numeric_facts[source] = [{ value: record.deal_count, unit: null }];
+	}
+	return { ...record, source };
+}
+
+export async function compositionSources(
+	db: Transaction<DB>,
+	mail: NonNullable<Awaited<ReturnType<typeof readDocMail>>>,
+	deals: string[],
+	guidance: Awaited<ReturnType<typeof claimGuidance>>,
+) {
+	const { packet, digest, observed_knowledge } = guidance;
+	const id = mail.record.ref.id;
+	const state: DocClaimState = {
+		reads: 1,
+		knowledge_reads: 1,
+		sources: {},
+		reply_email: id,
+		exact_mail: { [id]: { deal_id: mail.deal_id } },
+		guidance_digest: digest,
+		observed_knowledge,
+		guidance_revisions: [
+			...(packet.standing_guidance ?? []),
+			...(packet.task_guidance?.guidance ?? []),
+		].map(({ item_id, version }) => ({ item_id, version })),
+	};
+	registerClaimSource(state, mail.record);
+	const [deal] = deals;
+	if (deal) {
+		const record = await readDocRecordPick(db, { kind: "deal", id: deal });
+		if (!record) return;
+		state.record_reads = [registerClaimSource(state, record).source];
+		state.reads++;
+	}
+	const book = await readDocKnowledge(
+		db,
+		{ topic: "email_reply", ...(deal && { deal_id: deal }) },
+		{ kind: "playbook" },
+		(record) => registerClaimSource(state, record),
+	);
+	if (
+		book.status === "unavailable" ||
+		book.narrow ||
+		book.playbooks?.some((match) => match.choices?.length)
+	)
+		return;
+	return state;
+}
 export function registerDocTools(
 	server: McpServer,
 	{
@@ -1937,20 +1998,8 @@ export function registerDocTools(
 			state.ontology_citations[key] = definitionChip(turnId, definition);
 		}
 	}
-	function registerSource(record: ClaimSource) {
-		const source =
-			record.ref.kind === "knowledge" && "version" in record
-				? knowledgeKey(record.ref.id, record.version)
-				: `${record.ref.kind}:${record.ref.id}`;
-		state.returned_record = true;
-		state.sources[source] = record;
-		if ("deal_count" in record && record.deal_count !== undefined) {
-			state.numeric_facts ??= {};
-			state.numeric_facts[source] = [{ value: record.deal_count, unit: null }];
-		}
-		return { ...record, source };
-	}
-
+	const registerSource = (record: ClaimSource) =>
+		registerClaimSource(state, record);
 	function recordRead(key: string) {
 		if (!state.record_reads?.includes(key))
 			state.record_reads = [...(state.record_reads ?? []), key];

@@ -1,5 +1,6 @@
 import type {
 	DocChoice,
+	DocTurn,
 	DraftRewriteStatus,
 	DraftRewriteTarget,
 	DraftText,
@@ -7,7 +8,9 @@ import type {
 
 export type EmailRewrite = DraftText & {
 	idempotency_key: string;
-	target: Extract<DraftRewriteTarget, { kind: "local" | "reply" }>;
+	target:
+		| Extract<DraftRewriteTarget, { kind: "local" | "reply" }>
+		| { kind: "proposal"; turn_id: string };
 	instruction: string;
 };
 export type Question = {
@@ -30,9 +33,10 @@ export type Facts = {
 	attachments: string[];
 	signoff: string | null;
 };
-export type Writing = {
-	mode: "rewrite";
-	current: DraftText;
+export type Writing = (
+	| { mode: "rewrite"; current: DraftText }
+	| { mode: "reply"; current: null }
+) & {
 	instruction: string;
 	draft_length: "short" | "standard" | "detailed";
 	facts: Facts;
@@ -43,10 +47,36 @@ export type WritingClaim = {
 	claim_id: string;
 	claim_until: string;
 	run_with: DocChoice;
-	writing: Writing;
+	writing: Extract<Writing, { mode: "rewrite" }>;
 };
 export type WritingResult = Pick<WritingClaim, "kind" | "claim_id"> & {
 	outcome:
 		| { kind: "answered"; result: DraftText | Question }
 		| { kind: "failed" };
+};
+
+export type ComposeTarget = {
+	kind: "email";
+	id: string;
+	workflow: "email_reply";
+};
+export type Compose = {
+	idempotency_key: string;
+	target: ComposeTarget;
+	instruction: string;
+};
+export type Reserved = { conversation_id: string; turn: DocTurn };
+export type ComposeClaim = Omit<WritingClaim, "kind" | "writing"> & {
+	kind: "turn";
+	writing: Extract<Writing, { mode: "reply" }>;
+};
+export type ComposeResult = {
+	kind: "answered";
+	claim_id: string;
+	provider: DocChoice["provider"];
+	answer: DraftText | Question;
+};
+export type ConfirmReply = {
+	idempotency_key: string;
+	edits: DraftText & { rewrite_id?: string | null };
 };

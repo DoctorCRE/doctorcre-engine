@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DraftText } from "../shared/doc.ts";
 import type {
+	ComposeClaim,
 	Question,
 	Writing,
 	WritingClaim,
@@ -91,6 +92,11 @@ export const writingClaim = z.strictObject({
 	}).shape,
 	writing,
 }) satisfies z.ZodType<WritingClaim>;
+
+export const composeClaim = writingClaim.extend({
+	kind: z.literal("turn"),
+	writing: writing.extend({ mode: z.literal("reply"), current: z.null() }),
+}) satisfies z.ZodType<ComposeClaim>;
 
 const outcome = z.union([question, rewriteText]);
 export const writingOutcome = z.discriminatedUnion("kind", [

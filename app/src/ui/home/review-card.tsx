@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import type { DraftText } from "../../../../shared/doc.ts";
 import type { HomeDocNotice } from "../../../../shared/home.ts";
 import { CurrentCallStep, callStepConflict, seenCallStep } from "../call-suggestion-step.tsx";
 import { cardDueLabel } from "../card-due.ts";
@@ -32,7 +33,7 @@ import {
 } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { type DropCategory, dropCategoryForKey, reasonlessDrop } from "./drop-reasons.ts";
-import { useComposer, useEmailEditor } from "./email-composer.tsx";
+import { FirstReply, useComposer, useEmailEditor } from "./email-composer.tsx";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote, formatReplyQuote } from "./email-quote.ts";
 import { emailMainPoint } from "./email-signature.ts";
 import type { EmailThread } from "./email-thread.ts";
@@ -603,6 +604,8 @@ type Props<Item extends ReviewItem> = {
     filingReady(ready: boolean): void;
     filed(label: string): void;
     refresh(): void;
+    openDraft(id: string, unsaved?: DraftText): Promise<void>;
+    unsaved: DraftText | undefined;
     readback(item: Item, request: ReviewRequest): Promise<Item | null>;
     select(id: string): void;
     display(value: ReviewDisplay | null): void;
@@ -709,7 +712,8 @@ export function ReviewCard<Item extends ReviewItem>({
   const draftId = engineDraftId ?? legacyDraftId;
   const edits = item.engine_marks ? drafts.engine : drafts.legacy;
   const [draftEdits, setDraftEdits] = useState(() => (draftId ? edits.read(draftId) : undefined));
-  const memory = useComposer()?.memory;
+  const composer = useComposer();
+  const memory = composer?.memory;
   const [previous, setPrevious] = useState<DraftEdit | undefined>(memory?.previous);
   function updateDraftEdits(edit: DraftEdit | null, undo?: DraftEdit) {
     if (memory) {
@@ -957,6 +961,15 @@ export function ReviewCard<Item extends ReviewItem>({
       state.phase === "editing" ||
       state.phase === "proposal-refused" ||
       state.phase === "step-conflict");
+  const firstEmail =
+    memory &&
+    triage?.selected &&
+    triage.selected.kind !== "draft" &&
+    !editingProposal &&
+    !readOnly &&
+    selectedProposal?.emailId === triage.selected.emailId &&
+    selectedProposal?.emailId;
+  const composing = firstEmail && composer?.available && composer.mode === "Email";
   const writing = useEmailEditor(
     memory &&
       showReply &&
@@ -1864,11 +1877,33 @@ export function ReviewCard<Item extends ReviewItem>({
       {client && state.phase === "loading" && <p role="status">Loading current evidence…</p>}
       {(state.phase === "refused" || state.phase === "done") && <p role="status">{state.message}</p>}
       {state.phase === "proposal-refused" && !state.filing && <p role="alert">{state.message}</p>}
+      {firstEmail && triage && docLinkRequest && (
+        <FirstReply
+          key={firstEmail}
+          email={firstEmail}
+          request={docLinkRequest}
+          disabled={!editable}
+          openDraft={triage.openDraft}
+        />
+      )}
+      {showReply && savedDraft && triage?.unsaved && (
+        <section className="home-first-reply">
+          <strong>Another draft already exists. Your edits weren’t saved.</strong>
+          <label>
+            Unsaved subject
+            <input readOnly value={triage.unsaved.subject} />
+          </label>
+          <label>
+            Unsaved message
+            <textarea readOnly value={triage.unsaved.body} />
+          </label>
+        </section>
+      )}
       {writing.composer}
       {savedDraft && reviewAlerts}
       {savedDraft && reviewStatus}
-      {!savedDraft && supportingDetails}
-      {review && (
+      {!savedDraft && !composing && supportingDetails}
+      {review && !composing && (
         <form
           ref={form}
           onSubmit={(event) => event.preventDefault()}

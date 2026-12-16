@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
+import type { Page, Route } from "playwright";
+import { quietLiveSocket } from "./browser-harness.mjs";
+import {
+  dashboard,
+  draftCard,
+  id,
+  mailCard,
+  useHomeSectionsArtifact as prepareHome,
+} from "./home-sections-fixture.mjs";
+
+prepareHome();
+const doc = "/api/engine/doc";
+const target = { kind: "email", id: id(40), workflow: "email_reply" };
+const turn = { id: id(81), state: "queued" };
+const receipt = { conversation_id: id(80), turn };
+const proposal = {
+  kind: "reply_draft",
+  target: { ref: { kind: "email", id: id(40) } },
+  subject: "Tour",
+  body: "Would Thursday work?",
+};
+async function open(
+  t: TestContext,
+  width = 1440,
+  height = 900,
+  theme: "light" | "dark" = "light",
+  draft_id: string | null = null,
+) {
+  const fixture = await dashboard(t, width, theme);
+  const page: Page = fixture.page;
+  await quietLiveSocket(page);
+  await page.setViewportSize({ width, height });
+  fixture.state.items = [mailCard];
+  await page.route("**" + doc + "/email-compositions/" + id(40), (route) =>
+    route.fulfill({
+      json: {
+        sender: "sender@example.test",
+        cc: "partner@example.test",
+        ask: "Can you send the plan?",
+        draft_id,
+      },
+    }),
+  );
+  await page.route("**" + doc + "/email-compositions", (route) => route.fulfill({ status: 202, json: receipt }));
+  await page.route("**" + doc + "/conversations/" + id(80), (route) =>
+    route.fulfill({
+      json: {
+        turns: [
+          { ...turn, state: "answered", answer: { kind: "answer", proposal } },
+          { id: id(83), state: "answered", answer: { kind: "answer", proposal: { ...proposal, body: "Wrong turn" } } },
+        ],
+      },
+    }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      headers: { "x-doctorcre-partner-sign-in": "engine" },
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
+  );
+  await fixture.open("/?mode=live");
+  await page.getByRole("button", { name: mailCard.title }).first().click();
+  const pane = page.locator(".home-focus-host");
+  const button = (name: string) => pane.getByRole("button", { name, exact: true });
+  await button("Email").click();
+  const instructions = pane.getByRole("textbox", { name: "Email instructions" });
+  if (!draft_id) await instructions.fill("Ask about Thursday.");
+  return { page, fixture, pane, button, instructions };
+}
+test("Write reply edits the reserved answer inline and saves before offering Send reply", async (t) => {
+  const { page, fixture, pane, button } = await open(t);
+  const sent = page.waitForRequest("**" + doc + "/email-compositions");
+  await button("Write reply").click();
+  assert.deepEqual((await sent).postDataJSON().target, target);
+  const body = pane.getByRole("textbox", { name: "Message", exact: true });
+  await expect(body).toHaveValue(proposal.body);
+  await expect(button("Send reply")).toHaveCount(0);
+  await page.route("**" + doc + "/email-rewrites", (route) => {
+    const request = route.request().postDataJSON();
+    assert.deepEqual(request.target, { kind: "proposal", turn_id: turn.id });
+    return route.fulfill({ status: 202, json: { id: request.idempotency_key } });
+  });
+  await page.route("**" + doc + "/email-rewrites/*", (route) =>
+    route.fulfill({ json: { state: "answered", subject: "Tour", body: "Thursday?" } }),
+  );
+  await button("Shorter").click();
+  await expect(body).toHaveValue("Thursday?");
+  await button("Undo").click();
+  await expect(body).toHaveValue(proposal.body);
+  await body.fill("Thursday afternoon?");
+  await page.route("**" + doc + "/turns/" + turn.id + "/confirmation", (route) => {
+    assert.deepEqual(route.request().postDataJSON().edits, { subject: "Tour", body: "Thursday afternoon?" });
+    fixture.state.items = [draftCard(), mailCard];
+    fixture.state.draft.body = "Thursday afternoon?";
+    return route.fulfill({ json: { result: { kind: "reply_draft", id: id(20), existing: false } } });
+  });
+  await button("Save draft").click();
+  await expect(button("Send reply")).toBeVisible();
+  assert.equal(fixture.state.draftWrites.length, 0);
+});
+test("cancel during reservation cancels the received turn without showing its answer", async (t) => {
+  const { page, button, pane } = await open(t, 390, 844, "dark");
+  const pending = Promise.withResolvers<Route>();
+  await page.route("**" + doc + "/email-compositions", (route) => pending.resolve(route));
+  await button("Write reply").click();
+  const route = await pending.promise;
+  const cancelled = page.waitForRequest("**" + doc + "/turns/" + turn.id + "/cancel");
+  await page.route("**" + doc + "/turns/" + turn.id + "/cancel", (r) => r.fulfill({ status: 204 }));
+  await button("Cancel").click();
+  await route.fulfill({ status: 202, json: receipt });
+  assert.deepEqual((await cancelled).postDataJSON(), {});
+  await expect(pane.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+});
+
+test("a question keeps the brief and a racing draft opens with recoverable edits", async (t) => {
+  const { page, fixture, pane, button, instructions } = await open(t, 1280, 640);
+  await page.route(
+    "**" + doc + "/conversations/" + id(80),
+    (route) =>
+      route.fulfill({
+        json: {
+          turns: [
+            {
+              ...turn,
+              state: "answered",
+              answer: { kind: "clarification", text: "What time should I include?", proposal: null },
+            },
+          ],
+        },
+      }),
+    { times: 1 },
+  );
+  await button("Write reply").click();
+  await expect(pane.getByText("What time should I include?")).toBeVisible();
+  await expect(instructions).toHaveValue("Ask about Thursday.");
+  await instructions.fill("Ask about Thursday at two.");
+  await button("Write reply").click();
+  await pane.getByRole("textbox", { name: "Message", exact: true }).fill("Two on Thursday?");
+  await page.route("**" + doc + "/turns/" + turn.id + "/confirmation", (route) => {
+    fixture.state.items = [draftCard(), mailCard];
+    return route.fulfill({ json: { result: { kind: "reply_draft", id: id(20), existing: true } } });
+  });
+  await button("Save draft").click();
+  await expect(pane.getByText(/edits weren’t saved/)).toBeVisible();
+  await expect(pane.getByLabel("Unsaved message")).toHaveValue("Two on Thursday?");
+  await expect(pane.getByText("First draft.", { exact: true })).toBeVisible();
+  assert.equal(fixture.state.draftWrites.length, 0);
+});
+
+test("the selected message opens an existing draft without reserving or sending", async (t) => {
+  const { page, fixture, button } = await open(t, 390, 844, "light", id(20));
+  await expect(button("Write reply")).toHaveCount(0);
+  let writes = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/email-compositions")) writes++;
+  });
+  fixture.state.items = [draftCard(), mailCard];
+  await button("Open draft").click();
+  await expect(button("Send reply")).toBeVisible();
+  assert.equal(writes, 0);
+  assert.deepEqual(fixture.state.draftWrites, []);
+});
+test("starting over after polish restores the original reply instructions", async (t) => {
+  const { button, instructions, page, pane } = await open(t);
+  await button("Write reply").click();
+  await page.route("**/email-rewrites", (r) => r.fulfill({ json: { id: r.request().postDataJSON().idempotency_key } }));
+  await page.route("**/email-rewrites/*", (r) =>
+    r.fulfill({ json: { state: "answered", subject: "Tour", body: "Thursday?" } }),
+  );
+  await button("Shorter").click();
+  await expect(pane.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Thursday?");
+  await button("Start over").click();
+  await expect(instructions).toHaveValue("Ask about Thursday.");
+  await expect(button("Write reply")).toBeEnabled();
+});
