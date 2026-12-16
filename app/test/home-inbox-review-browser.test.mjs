@@ -417,7 +417,8 @@ test('A note on a dirty reply binds the saved revision and keeps the draft when 
   const host = page.locator('.home-focus-host');
   await host.getByRole('button', { name: 'Edit', exact: true }).first().click();
   await host.getByRole('textbox', { name: 'Subject', exact: true }).fill('Unsaved wording stays here');
-  await host.getByRole('textbox', { name: 'Ask Doc', exact: true }).fill('Hold this reply for the signed plan.');
+  await host.getByRole('button', { name: 'Leave note', exact: true }).click();
+  await host.getByRole('textbox', { name: 'Leave note', exact: true }).fill('Hold this reply for the signed plan.');
   await host.getByRole('button', { name: 'Leave note & clear' }).click();
   await expect(page.getByText('Note left for Doc', { exact: true })).toBeVisible();
   doc_notes.cleared.length = 0;

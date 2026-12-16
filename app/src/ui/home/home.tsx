@@ -3424,17 +3424,21 @@ function Inbox({
     );
   }
 
-  function withEmail(move: QueueMove, objective: CardObjective | undefined, content: ReactNode) {
-    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft")) return content;
+  function emailPane(move: QueueMove, objective: CardObjective | undefined) {
+    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft")) return;
     const key = JSON.stringify([actor, move.id, objective?.id]);
     let pane = emailEdits.get(key);
     if (!pane) {
       pane = { email: {} };
       emailEdits.set(key, pane);
     }
+    return pane;
+  }
+  function withEmail(move: QueueMove, objective: CardObjective | undefined, content: ReactNode) {
+    const pane = emailPane(move, objective);
     return (
-      <EditContext value={pane} key={key}>
-        <EmailHost memory={pane.email}>{content}</EmailHost>
+      <EditContext value={pane ?? edits.current} key={JSON.stringify([actor, move.id])}>
+        <EmailHost memory={pane?.email}>{content}</EmailHost>
       </EditContext>
     );
   }

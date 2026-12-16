@@ -25,7 +25,7 @@ function assertRewriteId(payload: Record<string, unknown> | undefined, expected:
 }
 
 for (const [action, change] of [
-  ["Undo rewrite"],
+  ["Undo"],
   ["Discard"],
   ["Use my edits"],
   ["Use my edits", "subject"],
@@ -45,12 +45,12 @@ for (const [action, change] of [
     state.items = [card];
     const originalSubject = state.draft.subject;
     const ids: string[] = [];
-    await page.route("**/api/engine/doc/draft-rewrites", (route) => {
+    await page.route("**/api/engine/doc/email-rewrites", (route) => {
       const key = route.request().postDataJSON().idempotency_key;
       ids.push(key);
       return route.fulfill({ status: 202, json: { id: key } });
     });
-    await page.route("**/api/engine/doc/draft-rewrites/*", (route) =>
+    await page.route("**/api/engine/doc/email-rewrites/*", (route) =>
       route.fulfill({ json: { state: "answered", subject: "Plan", body: `Short version ${ids.length}` } }),
     );
     const submissions: Record<string, unknown>[] = [];
@@ -65,16 +65,16 @@ for (const [action, change] of [
     });
     await open("/?mode=live");
     await page.getByRole("button", { name: card.title }).click();
-    const pane = page.getByRole("region", { name: `Details for ${card.title}` });
+    const pane = page.locator(".home-focus-host");
     const click = (name: string) => pane.getByRole("button", { name, exact: true }).click();
     await click("Edit");
     const message = pane.getByRole("textbox", { name: "Message", exact: true });
     const retainedBody = change === "manual" ? "My original edit." : "Short version 2";
     if (change === "manual") await message.fill(retainedBody);
     else {
-      await pane.getByLabel("Ask Doc to rewrite").fill("Shorter");
+      await click("Email");
       for (const n of [1, 2]) {
-        await click("Rewrite");
+        await click("Shorter");
         await expect(message).toHaveValue(`Short version ${n}`);
       }
     }

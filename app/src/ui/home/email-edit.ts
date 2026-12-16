@@ -36,7 +36,7 @@ export type Passage = ReturnType<typeof selectedPassage>;
 
 export function instructionFor(brief: string, selection: Passage) {
   if (!selection) return brief;
-  return `${brief}\nOnly change the selected wording (UTF-16 offsets ${selection.start} to ${selection.end}, end excluded): “${selection.text}”. Keep the subject and all other text identical.`;
+  return `${brief}\nChange only the body passage at UTF-16 offsets ${selection.start} to ${selection.end} (end excluded). Keep the subject and all other text identical.`;
 }
 
 export function withinPassage({ subject, body }: DraftText, selection: Passage) {

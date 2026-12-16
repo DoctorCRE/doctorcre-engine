@@ -297,11 +297,12 @@ export function MoveDoc(props: MoveDocProps) {
 }
 
 function AskForm({ leave, ...props }: MoveDocProps & { leave: boolean }) {
-  const { move, label, scope, prompt, readOnly, note, focus, title = move?.title ?? label } = props;
+  const { move, label, scope, prompt, readOnly, focus, title = move?.title ?? label } = props;
+  const note = useComposer()?.available && !leave ? undefined : props.note;
   const suggestion = move ? askDocSuggestion(move) : "";
   const field = useRef<HTMLInputElement>(null);
   const { question, typed, text, setEdit, change, inputLabel, placeholder } = useQuestionEdit(
-    props,
+    { ...props, note },
     title,
     suggestion,
     leave,
@@ -369,7 +370,7 @@ function AskForm({ leave, ...props }: MoveDocProps & { leave: boolean }) {
           </a>
         ) : (
           <button className="v2-btn v2-btn--secondary" type="submit" disabled={!text || disabled}>
-            {askLabel(conversation, waiting, Boolean(leaveTarget))}
+            {askLabel(conversation, waiting, Boolean(props.note?.target))}
           </button>
         )}
       </div>

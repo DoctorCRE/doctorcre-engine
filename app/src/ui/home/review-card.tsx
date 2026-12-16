@@ -2274,7 +2274,7 @@ export function ReviewCard<Item extends ReviewItem>({
                 (!savedDraft.schedule || savedDraft.schedule.kind === "none") &&
                 operations?.some((op) => op.verb === "submit-email-draft") && (
                   <div className="home-send-later">
-                    {writing.active && (
+                    {writing.bound && (
                       <button
                         className="v2-btn v2-btn--quiet"
                         type="button"

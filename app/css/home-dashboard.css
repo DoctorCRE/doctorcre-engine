@@ -1136,6 +1136,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-focus-host:has(.home-email-slot) .home-embedded-review form > fieldset { margin: 0; }
 .home-focus-host:has(.home-email-slot) .home-embedded-review textarea { field-sizing: content; min-block-size: 5lh; }
 @container (width < 420px) {
+  .home-send-later:has(> .v2-btn) { display: block; position: relative; }
   .home-send-later > .v2-btn { display: inline-flex; }
   .home-send-later > button[aria-expanded="false"] + button { display: none; }
   .home-send-later > button[aria-expanded="true"] + button {

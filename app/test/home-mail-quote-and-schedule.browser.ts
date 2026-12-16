@@ -827,6 +827,7 @@ for (const viewport of [
 
     await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
     const dialog = page.locator(".home-focus-host");
+    if (viewport.width === 390) await dialog.getByRole("button", { name: "More", exact: true }).click();
     await dialog.getByRole("button", { name: "Send later", exact: true }).click();
 
     // Tomorrow 8 AM preset
@@ -869,6 +870,7 @@ for (const viewport of [
     assert.equal(cancelCalls[0]?.version, 2);
 
     // Re-schedule and test Send now!
+    if (viewport.width === 390) await dialog.getByRole("button", { name: "More", exact: true }).click();
     await dialog.getByRole("button", { name: "Send later", exact: true }).click();
     await dialog.getByRole("button", { name: "Tomorrow 8 AM", exact: true }).click();
     await dialog.getByText(/Wed, Dec 2.*8:00 AM/).waitFor();

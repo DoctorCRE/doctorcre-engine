@@ -27,15 +27,17 @@ type Host = {
 };
 const Context = createContext<Host | null>(null);
 
-export function EmailHost({ memory, children }: { memory: EmailMemory; children: ReactNode }) {
-  const [mode, setMode] = useState<Mode>(memory.mode ?? "Ask");
+export function EmailHost({ memory, children }: { memory: EmailMemory | undefined; children: ReactNode }) {
+  const [mode, setMode] = useState<Mode>(memory?.mode ?? "Ask");
+  useLayoutEffect(() => setMode(memory?.mode ?? "Ask"), [memory]);
   const [available, register] = useState(false);
   const [slot, mount] = useState<HTMLDivElement | null>(null);
-  function choose(next: Mode) {
-    memory.mode = next;
+  const choose = (next: Mode) => {
+    if (memory) memory.mode = next;
     setMode(next);
-  }
-  return <Context value={{ memory, mode, choose, available, register, slot, mount }}>{children}</Context>;
+  };
+  const host = memory ? { memory, mode, choose, available, register, slot, mount } : null;
+  return <Context value={host}>{children}</Context>;
 }
 
 export function ComposerModes({
@@ -304,7 +306,7 @@ function EmailComposer({
           Rewrite
         </button>
       </div>
-      {overflow && <p role="alert">Use up to 4,000 characters, including selected wording.</p>}
+      {overflow && <p role="alert">Use up to 4,000 characters, including the selection range.</p>}
       <div className="home-email-tools">
         {(["Shorter", "Warmer", "More direct"] as const).map((label) => (
           <button
