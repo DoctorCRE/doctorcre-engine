@@ -198,7 +198,7 @@ const viewers = [
 test("a partner sees the notes, skip, result and who did what", async () => {
 	await viewAs(joe);
 	const steps = await stepsOf("workflow_plan_for_deal");
-	assert.equal(steps.length, 19);
+	assert.equal(steps.length, 21);
 	assert.ok(
 		steps.every((step) => step.notes === `Example note for ${step.todo_key}`),
 	);
@@ -223,7 +223,7 @@ for (const [name, user, job] of viewers.slice(2, 4)) {
 	test(`${name} gets no partner-only field`, async () => {
 		await viewAs(user, job);
 		const steps = await stepsOf("workflow_plan_for_deal");
-		assert.equal(steps.length, 19);
+		assert.equal(steps.length, 21);
 		for (const step of steps)
 			for (const field of REDACTED)
 				assert.equal(step[field], null, `${step.todo_key} ${field}`);
@@ -254,7 +254,7 @@ test("a full plan resolves its revision once for the header and once for step se
 	await viewAs(joe);
 	await db.query("begin; set local track_functions = 'all'");
 	try {
-		assert.equal((await stepsOf("workflow_plan_for_deal")).length, 19);
+		assert.equal((await stepsOf("workflow_plan_for_deal")).length, 21);
 		const {
 			rows: [row],
 		} = await db.query<{ calls: number }>(`

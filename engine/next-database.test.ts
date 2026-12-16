@@ -7,7 +7,9 @@ import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import {
 	asAdmin,
 	dropTestDatabase,
+	loadNextSection,
 	testDatabaseName,
+	withSnapshot,
 } from "../scripts/test-database.ts";
 import {
 	beforeBrokerageSplits,
@@ -11337,5 +11339,147 @@ test("Home vendor focus checks choice shape and restricts reads and writes to th
 	await db.query("reset role; set role engine_reader");
 	await assert.rejects(db.query("select from home_vendor_focus"), {
 		code: "42501",
+	});
+});
+
+test("post-close migration keeps approved partner edits and publishes only once", async (t) => {
+	const actor = id(970);
+	const steps = ["testimonial_request", "referral_thank_you"];
+	const schema = (await readSchema("next.sql")).replace(
+		/,\n[^\n]*\('testimonial_request'[^\n]*\n[^\n]*\('referral_thank_you'[^\n]*/,
+		"",
+	);
+	await withSnapshot(async (url, template) => {
+		await loadNextSection(url, schema);
+		const copy = copyTest({ template });
+		await copy.setup();
+		t.after(copy.cleanup);
+		await copy.db.query(`
+		${asJob("old_system")};
+		insert into deal_kind values ('lease', 'Lease'), ('purchase', 'Purchase'), ('other', 'Other');
+		insert into phase (slug, label)
+		select phase, phase from (select distinct phase from workflow_baseline()) phases;
+		select seed_knowledge_workflows();
+		insert into party (id, kind, name) values ('${actor}', 'person', 'Example Workflow Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${actor}', 'example_workflow_partner', true);
+		insert into todo (key, completion_mode)
+		values ('example_partner_follow_up', 'partner_checked'), ('example_scoped_follow_up', 'partner_checked');
+		${asUser(actor)};
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed') from workflow;
+		select decide_knowledge_revision(id, 1, 'proposed', 'approved',
+			knowledge_business_day() - 2, knowledge_business_day() - 2) from workflow;
+		insert into knowledge_revision (item_id, title, notes, playbook_gates)
+		select id, 'Example updated lease workflow', 'Example partner instructions',
+			'[{"key":"example_gate","target_phase":"closed","label":"Example gate",
+				"all_of":[{"label":"Follow-up recorded","todo_keys":["example_partner_follow_up"]}],"any_of":[]}]'
+		from workflow where (deal_kind, selector) = ('lease', 'standard');
+	`);
+		const {
+			rows: [lease],
+		} = await copy.db.query<{ id: string }>(
+			"select item_id as id from knowledge_revision where version = 2",
+		);
+		assert.ok(lease);
+		const workflow = lease.id;
+		await copy.db.query(`
+		${asUser(actor)};
+		insert into knowledge_revision_topic (item_id, version, topic)
+		values ('${workflow}', 2, 'deal_workflow'), ('${workflow}', 2, 'client_education');
+		insert into knowledge_source (item_id, version, locator, observed_on)
+		values ('${workflow}', 2, 'Example working notes', knowledge_business_day() - 3);
+		insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common)
+		select workflow_id, 2, todo_key, phase, position, label, common
+		from playbook_step where (workflow_id, version) = ('${workflow}', 1);
+		insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common,
+			notes, owner_role, track, subtasks, coaching, resources)
+		values
+			('${workflow}', 2, 'example_partner_follow_up', 'closed', 101, 'Example partner follow-up', true,
+				'Example note', 'client', 'after_close', array['Example subtask'], array['Example coaching'],
+				'[{"title":"Example resource","href":"https://example.test/resource"}]'),
+			('${workflow}', 2, 'example_scoped_follow_up', 'closed', 3, 'Example scoped follow-up', false,
+				'Example scope note', 'vendor', 'conditional', '{}', '{}', '[]');
+		insert into deal (id, name, kind, owner_user_id)
+		values ('${id(971)}', 'Example scoped deal', 'lease', '${actor}');
+		insert into knowledge_scope (item_id, version, todo_key, deal_id)
+		values ('${workflow}', 2, 'example_scoped_follow_up', '${id(971)}');
+		select decide_knowledge_revision('${workflow}', 2, 'draft', 'proposed');
+		select decide_knowledge_revision('${workflow}', 2, 'proposed', 'approved',
+			knowledge_business_day() - 1, knowledge_business_day() - 2);
+	`);
+		const contents = async (version: number) => {
+			const { rows } = await copy.db.query(
+				`select
+				to_jsonb(r) - array['version', 'approved_at', 'home_review_id', 'changed_at',
+					'changed_by_user_id', 'changed_by_job', 'changed_for_user_id'] as revision,
+				(select jsonb_agg(to_jsonb(s) - array['version', 'changed_at', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id'] order by todo_key) from playbook_step s
+					where (s.workflow_id, s.version) = (r.item_id, r.version)
+						and s.todo_key <> all($3)) as steps,
+				(select array_agg(topic order by topic) from knowledge_revision_topic t
+					where (t.item_id, t.version) = (r.item_id, r.version)) as topics,
+				(select jsonb_agg(to_jsonb(s) - array['id', 'version', 'changed_at', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id'] order by locator) from knowledge_source s
+					where (s.item_id, s.version) = (r.item_id, r.version)) as sources,
+				(select jsonb_agg(to_jsonb(s) - array['id', 'version', 'changed_at', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id'] order by todo_key) from knowledge_scope s
+					where (s.item_id, s.version) = (r.item_id, r.version)) as scopes
+			from knowledge_revision r where (r.item_id, r.version) = ($1, $2)`,
+				[workflow, version, steps],
+			);
+			return rows;
+		};
+		const prior = await contents(2);
+		const migration = await readSchema("add-post-close-checklist-steps.sql");
+		const state = async () =>
+			(
+				await copy.db.query(
+					`select w.id, r.version, r.status, r.approved_at, array_agg(s.todo_key order by s.todo_key) as follow_ups,
+				(select max(version) from knowledge_revision where item_id = w.id) as latest_version
+			from workflow w cross join lateral live_knowledge_revision(w.id) r
+			join playbook_step s on (s.workflow_id, s.version) = (w.id, r.version)
+			where s.todo_key = any($1)
+			group by w.id, r.version, r.status, r.approved_at order by w.id`,
+					[steps],
+				)
+			).rows;
+		await copy.db.query(migration);
+		assert.deepEqual(await contents(2), prior);
+		assert.deepEqual(await contents(3), prior);
+		const published = await state();
+		assert.equal(published.length, 4);
+		for (const row of published) {
+			assert.partialDeepStrictEqual(row, {
+				version: row.id === workflow ? 3 : 2,
+				latest_version: row.version,
+				status: "approved",
+				follow_ups: [...steps].sort(),
+			});
+		}
+		const followUps = (
+			await copy.db.query(
+				`select s.todo_key, s.phase, s.position, s.common, t.completion_mode
+			from playbook_step s join todo t on t.key = s.todo_key
+			where (s.workflow_id, s.version) = ($1, 3) and s.todo_key = any($2)
+			order by s.position`,
+				[workflow, steps],
+			)
+		).rows;
+		assert.deepEqual(followUps, [
+			{
+				todo_key: "referral_thank_you",
+				phase: "closed",
+				position: 4,
+				common: true,
+				completion_mode: "partner_checked",
+			},
+			{
+				todo_key: "testimonial_request",
+				phase: "closed",
+				position: 102,
+				common: true,
+				completion_mode: "partner_checked",
+			},
+		]);
+
+		await copy.db.query(migration);
+		assert.deepEqual(await state(), published);
+		assert.deepEqual(await contents(3), prior);
 	});
 });

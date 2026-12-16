@@ -468,7 +468,7 @@ test("a job acting for a partner cannot use the workflow save doors", async () =
 	}
 });
 
-test("the Plan still shows the eleven fallback to-dos without an approved workflow", async () => {
+test("the Plan shows thirteen fallback to-dos without an approved workflow", async () => {
 	const response = await request(
 		partner,
 		`deals/${fallbackDeal}`,
@@ -486,7 +486,7 @@ test("the Plan still shows the eleven fallback to-dos without an approved workfl
 	assert.equal(
 		plan.rows.filter((row: unknown) => isArguments(row) && row.kind === "todo")
 			.length,
-		11,
+		13,
 	);
 });
 

@@ -891,7 +891,7 @@ test("approved workflow drafts match the old checklist order and keep every stor
 			[id(24), null],
 		] as const)
 			assert.deepEqual(await placements(actor, deal), legacySteps(type));
-		assert.equal((await placements(actor, id(24))).length, 11);
+		assert.equal((await placements(actor, id(24))).length, 13);
 		assert.equal(
 			(
 				await actor.query(
