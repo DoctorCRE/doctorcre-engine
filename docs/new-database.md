@@ -184,6 +184,8 @@ An email or attachment is evidence of an invoice; that evidence does not prove p
 
 Activity records what happened, including attempted contacts. The same event can concern several records. An actionable next step says who should do what. It stays distinct from both an activity summary and a decision to approve a proposal. An ordinary deal step and a call follow-up represent separate work. A meeting follow-up has the identity of the meeting occurrence that created it.
 
+Apply the mailed letter migration before deploying code that records mailed outreach. [Mailed letter migration](../schema/add-activity-mail-kind.sql)
+
 ### 18. Next steps
 
 Moving, holding, completing and replacing a step have different meanings. Holding leaves work owned and open. Completion records an outcome where the partner has one. Strict Undo must respect the version the partner saw. A repeated request for the same completed save should recover the original result. A step drawn from email keeps who owes the action: the partner owes it when the mail asked them or they promised it, and the partner follows up when someone else owes it. Only a partner changes that purpose, and repeats and email settlement carry it forward. [Next-step implementation](../engine/next-steps.ts)

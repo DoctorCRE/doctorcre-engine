@@ -5,7 +5,7 @@ import { formatCentralDate, safeSourceUrl } from "./territory-radar/model.ts";
 
 const touch: CSSProperties = { minBlockSize: 44, minInlineSize: 44, overflowWrap: "anywhere" };
 const list: CSSProperties = { listStyle: "none", margin: 0, padding: 0, overflowWrap: "anywhere" };
-const kindLabel = { email: "Email", call: "Call", meeting: "Meeting", note: "Note" };
+const kindLabel = { email: "Email", call: "Call", meeting: "Meeting", note: "Note", mail: "Mail" };
 
 function ContextLink({ href, children, external }: { href: string; children: ReactNode; external?: boolean }) {
   return (

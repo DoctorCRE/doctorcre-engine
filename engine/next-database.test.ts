@@ -1449,7 +1449,7 @@ const RULES: Record<string, Case[]> = {
 			"offer_commencement_date_or_days",
 		],
 	],
-	"an activity is an email, call, meeting or note, and each about link names one record once":
+	"an activity has a supported kind, and each about link names one record once":
 		[
 			[
 				insert("activity_about", { activity_id: CALL, property_id: MISSING }),
@@ -12068,6 +12068,77 @@ test("a date can cite only a document filed on its own deal", () =>
 			{ constraint: "critical_date_document_on_deal" },
 		);
 	}));
+
+test("a mailed letter can be recorded as an activity on a fresh database", () =>
+	rolledBack(async () => {
+		const letter = id(303);
+		await db.query(
+			"insert into activity (id, kind, happened_at, summary) values ($1, 'mail', '2026-04-02T15:00:00Z', 'Example letter sent')",
+			[letter],
+		);
+		assert.deepEqual(
+			(
+				await db.query("select kind, summary from activity where id = $1", [
+					letter,
+				])
+			).rows,
+			[{ kind: "mail", summary: "Example letter sent" }],
+		);
+	}));
+
+test("the mailed letter migration matches the fresh catalog and preserves existing activities on replay", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	const catalog = async () =>
+		JSON.stringify(await readOntologyCatalog(copy.db));
+	const fresh = await catalog();
+	await copy.db.query(`alter table next.activity drop constraint activity_kind_check,
+		add constraint activity_kind_check check (kind in ('email', 'call', 'meeting', 'note'));
+		set engine.job = 'old_system';
+		insert into activity (kind, happened_at, summary) values
+			('email', '2026-04-02T15:00:00Z', 'Example email sent'),
+			('call', '2026-04-02T16:00:00Z', 'Example call made'),
+			('meeting', '2026-04-02T17:00:00Z', 'Example meeting held'),
+			('note', '2026-04-02T18:00:00Z', 'Example note saved');`);
+	const existing = async () =>
+		(
+			await copy.db.query(
+				"select * from activity where kind <> 'mail' order by id",
+			)
+		).rows;
+	const before = await existing();
+	assert.equal(before.length, 4);
+	const migration = await readSchema("add-activity-mail-kind.sql");
+	await copy.db.query(migration);
+	assert.ok(
+		(await catalog()) === fresh,
+		"first application matches the fresh catalog",
+	);
+	assert.deepEqual(await existing(), before);
+	const {
+		rows: [letter],
+	} = await copy.db.query(
+		`insert into activity (kind, happened_at, summary)
+		values ('mail', '2026-04-03T15:00:00Z', 'Example letter sent') returning *`,
+	);
+	await copy.db.query(migration);
+	assert.ok(
+		(await catalog()) === fresh,
+		"second application matches the fresh catalog",
+	);
+	assert.deepEqual(await existing(), before);
+	assert.deepEqual(
+		(await copy.db.query("select * from activity where kind = 'mail'")).rows,
+		[letter],
+	);
+	await assert.rejects(
+		copy.db.query(
+			`insert into activity (kind, happened_at) values ('fax', '2026-04-03T15:00:00Z')`,
+		),
+		{ code: "23514", constraint: "activity_kind_check" },
+	);
+});
 
 test("Doc memory note migration matches fresh storage and preserves notes on replay", async (t) => {
 	const copy = copyTest();

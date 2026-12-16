@@ -478,7 +478,7 @@ export type ContractComparison = {
 export type DealLeadHistory = {
 	activities: {
 		id: string;
-		kind: "email" | "call" | "meeting" | "note";
+		kind: "email" | "call" | "meeting" | "note" | "mail";
 		summary: string;
 		occurred_at: string;
 		body: NullableText;
