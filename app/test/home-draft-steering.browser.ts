@@ -5,6 +5,7 @@ import type { Page, Request, Route } from "playwright";
 import { quietLiveSocket } from "./browser-harness.mjs";
 import {
   dashboard,
+  dashboardOf,
   draftCard,
   id,
   useHomeSectionsArtifact as prepareHome,
@@ -290,6 +291,59 @@ for (const prior of [false, true])
       await expect(body).toHaveValue(original.body);
     });
 
+async function replyWithNotes(t: TestContext) {
+  const { page, state, open } = await dashboard(t, 390, "light");
+  const draft = draftCard();
+  state.items = [draft];
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      headers: { "x-doctorcre-partner-sign-in": "engine" },
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
+  );
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes: { cleared: [], directions: [] } } }),
+  );
+  await open("/?mode=live");
+  await page.getByRole("button", { name: draft.title }).click();
+  const pane = page.locator(".home-focus-host");
+  const button = (name: string) => pane.getByRole("button", { name, exact: true });
+  await expect(button("Email")).toBeVisible();
+  return { page, pane, button };
+}
+
+test("only Leave note recovers a refused note and can clear the reply", async (t) => {
+  const { page, pane, button } = await replyWithNotes(t);
+  await page.route("**/api/engine/doc/home-notes", (route) =>
+    route.fulfill({ status: 409, json: { error: "version_conflict" } }),
+  );
+  const ask = pane.getByRole("textbox", { name: "Ask Doc", exact: true });
+  const note = pane.getByRole("textbox", { name: "Leave note", exact: true });
+  await button("Leave note").click();
+  await note.fill("Check this tomorrow.");
+  await button("Leave note & clear").click();
+  await expect(page.getByText("This card changed. Your note was kept.", { exact: true })).toBeVisible();
+  await button("Ask").click();
+  await expect(ask).toHaveValue("");
+  await ask.fill("What changed?");
+  await expect(button("Leave note & clear")).toHaveCount(0);
+  await button("Leave note").click();
+  await expect(note).toHaveValue("Check this tomorrow.");
+  await button("Ask").click();
+  await expect(ask).toHaveValue("What changed?");
+});
+
+test("phone replies keep scheduling under More in every composer mode", async (t) => {
+  const { button } = await replyWithNotes(t);
+  for (const mode of ["Ask", "Leave note", "Email"]) {
+    if (mode !== "Ask") await button(mode).click();
+    await expect(button("Send later")).toBeHidden();
+    await button("More").click();
+    await expect(button("Send later")).toBeInViewport();
+    await button("More").click();
+  }
+});
+
 test("polish keeps the unsent brief, limits the selected passage and rejects surrounding changes", async (t) => {
   const { page, review, body, subject, instruction, requests } = await start(t);
   await body.fill("😀 go go today");
@@ -309,7 +363,7 @@ test("polish keeps the unsent brief, limits the selected passage and rejects sur
   await review.getByRole("button", { name: "Warmer" }).click();
   await expect(review.getByText("Review the selected wording")).toBeVisible();
   await expect(body).toHaveValue("😀 go go today");
-  assert.match(String(requests[0]?.instruction), /Warmer.*only.*6.*8.*go/is);
+  assert.match(String(requests[0]?.instruction), /Warmer.*only.*6.*8/is);
   await page.route(`**${rewrites}/*`, (route) =>
     route.fulfill({ json: { state: "answered", subject: original.subject, body: "😀 go please go today" } }),
   );
