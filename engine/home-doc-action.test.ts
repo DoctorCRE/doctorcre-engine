@@ -219,6 +219,20 @@ test("step dates must match their own due and hold clauses", async (t) => {
 			SaveRefusal,
 		);
 	}
+	await assert.rejects(
+		f.act(b, "Change the due date to Friday and review Monday.", {
+			kind: "step",
+			due_on: monday,
+		}),
+		SaveRefusal,
+	);
+	await assert.rejects(
+		f.act(b, "Hold until Monday and change the due date to Friday.", {
+			kind: "step",
+			hold_until: friday,
+		}),
+		SaveRefusal,
+	);
 	await f.act(b, question, {
 		kind: "step",
 		due_on: friday,
@@ -247,9 +261,22 @@ test("a shared deal note refuses private or Doc-only wording", async (t) => {
 			);
 		}
 	}
+	await assert.rejects(
+		f.act(b, 'Add a deal note: "Plans confirmed." This is only for Doc.', {
+			kind: "note",
+			text: "Plans confirmed.",
+		}),
+		SaveRefusal,
+	);
 	assert.equal(
 		(await f.db.query("select id from activity where kind='note'")).rowCount,
 		0,
+	);
+	const text = "Plans confirmed. Delivery Friday.";
+	await f.act(b, `Add a deal note: “${text}”`, { kind: "note", text });
+	assert.deepEqual(
+		(await f.db.query("select summary from activity where kind='note'")).rows,
+		[{ summary: text }],
 	);
 });
 
