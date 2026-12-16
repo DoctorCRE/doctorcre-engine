@@ -955,6 +955,7 @@ function Rail({ view, ports, input }: { view: CommandCenter; ports: CommandCente
           deal={input.deal.id}
           saved={input.commission}
           parts={input.commission_split ?? []}
+          parties={input.participants ?? []}
           save={view.canSave ? ports.saveCommission : undefined}
         />
       )}

@@ -86,7 +86,7 @@ Show actionable steps with their instruction, owner, source and due date when kn
 
 ### The rest of Overview
 
-**Commission** shows each party’s percentage and amount. The amounts are estimates until you enter the gross commission. In **Edit commission**, open **This deal only** to override the partner’s share of gross or the brokerage’s share of the remainder. Clear either field to use the usual split.
+**Commission** shows the recorded fee rate and each party’s percentage and amount. The amounts are estimates until you enter the gross commission. In **Edit commission**, leave **Expected commission ($)** blank to calculate it from the fee rate and deal terms, or enter your own amount. Use **Outside shares** to add, change, or remove a referral, brokerage, or other share of gross. Open **This deal only** to override the partner’s share of gross or the brokerage’s share of the remainder. Clear either override to use the usual split.
 
 Activity and context support the decision without competing with the next work. Invoice appears once the deal closes or its invoice is triggered or holds an installment, and shows whether it is triggered, sent or paid. Record an installment with an optional invoice date before the gross commission or the owner's ladder is set. The summary shows **Split pending** for recorded installments awaiting allocation. **Your take** shows your total for the deal across all installments. Confirm which installment gets a held email's saved date before moving the deal to Invoiced. Detailed invoice history belongs on Invoices. [Invoices](invoices.md)
 

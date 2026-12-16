@@ -503,6 +503,26 @@ export type DealRadarMatch = {
 	href: string;
 };
 
+export type CommissionShareKind = "referral" | "brokerage" | "other";
+export type CommissionShareInput = {
+	party_id: string;
+	kind: CommissionShareKind;
+	share: string;
+};
+
+type DealCommissionValues = {
+	gross: NullableText;
+	expected: NullableText;
+	closing_share: NullableText;
+	agent_share: NullableText;
+	base_version: number | null;
+};
+
+export type DealCommissionWrite = DealCommissionValues & {
+	fee_rate?: NullableText;
+	shares?: CommissionShareInput[];
+};
+
 export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
 		before_deal?: DealLeadHistory;
@@ -524,13 +544,12 @@ export type NextDealTimeline = DealTimeline &
 			toured: boolean;
 			toured_at: NullableText;
 		}[];
-		commission: {
-			gross: NullableText;
-			expected: NullableText;
-			closing_share: NullableText;
-			agent_share: NullableText;
-			base_version: number | null;
-		} | null;
+		commission:
+			| (DealCommissionValues & {
+					fee_rate: NullableText;
+					shares: (CommissionShareInput & { id: string; name: string })[];
+			  })
+			| null;
 		commission_split: {
 			party_id: string;
 			name: string;
