@@ -283,7 +283,7 @@ test("a fee rate can be saved before deal value is known, derive from recorded v
 	});
 });
 
-test("the lease fee follows signed terms, accepted terms, then the latest open offer before the deal value", async (t) => {
+async function rentFeeFixture(t: TestContext) {
 	const { db, read, post } = await fixture(t);
 	const property = randomUUID();
 	const lease = randomUUID();
@@ -296,12 +296,12 @@ test("the lease fee follows signed terms, accepted terms, then the latest open o
 		insert into space_need (deal_id, name, min_sf, max_sf, created_at) values
 			('${deal}', 'Previous size', 3000, null, '2025-01-01'),
 			('${deal}', 'Target size', 800, 1200, '2025-02-01');
-		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, rent_per_sf_yr, term_months)
-		values ('${deal}', '${property}', 1, '${client}', 'client', '2025-02-01', 12, 12),
-			('${deal}', '${property}', 2, '${client}', 'client', '2025-03-01', 24, 12);
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, rent_per_sf_yr, term_months, free_rent_months)
+		values ('${deal}', '${property}', 1, '${client}', 'client', '2025-02-01', 12, 12, 0),
+			('${deal}', '${property}', 2, '${client}', 'client', '2025-03-01', 24, 12, 0);
 		commit`);
 	let base_version: unknown = null;
-	async function expectFee(expected: string, fee_rate = "0.04") {
+	async function expectFee(expected: string | null, fee_rate = "0.04") {
 		const [status, receipt] = await post(commission, {
 			...estimateOnly,
 			base_version,
@@ -313,30 +313,96 @@ test("the lease fee follows signed terms, accepted terms, then the latest open o
 			commission: { expected },
 		});
 	}
+	async function recordLease() {
+		await db.query(`begin; set engine.job = 'old_system';
+			insert into lease (id, deal_id, party_id, property_id) values ('${lease}', '${deal}', '${client}', '${property}');
+			insert into document (id, name, r2_key) values ('${document}', 'Example signed lease', 'lease-3503');
+			insert into lease_version (id, lease_id, version, offer_id, document_id, expiration_on, rent_per_sf_yr, term_months, free_rent_months, escalation_pct)
+				values ('${leaseVersion}', '${lease}', 1,
+					(select id from offer where deal_id = '${deal}' and status = 'accepted'),
+					'${document}', '2028-01-01', 24, 30, 13.5, 10);
+			commit`);
+	}
+	async function linkSuites(secondArea: number | null) {
+		await db.query(`begin; set engine.job = 'old_system';
+			with suites as (
+				insert into suite (property_id, area_sf) values ('${property}', 600), ('${property}', ${secondArea}) returning id
+			)
+			insert into lease_suite (lease_version_id, lease_id, property_id, suite_id)
+			select '${leaseVersion}', '${lease}', '${property}', id from suites;
+			commit`);
+	}
+	return { db, property, leaseVersion, expectFee, recordLease, linkSuites };
+}
+
+test("the lease fee follows signed terms, accepted terms, then the latest open offer before the deal value", async (t) => {
+	const { db, expectFee, recordLease, linkSuites } = await rentFeeFixture(t);
 	await expectFee("960.00");
 	await db.query(
-		`update offer set rent_per_sf_yr = 10, term_months = 13 where deal_id = '${deal}' and round = 2`,
+		`update offer set rent_per_sf_yr = 10, term_months = 13, escalation_pct = 0 where deal_id = '${deal}' and round = 2`,
 	);
 	await expectFee("36.08", "0.00333");
 	await db.query(
 		`update offer set status = 'accepted' where deal_id = '${deal}' and round = 1`,
 	);
 	await expectFee("480.00");
-	await db.query(`begin; set engine.job = 'old_system';
-		insert into lease (id, deal_id, party_id, property_id) values ('${lease}', '${deal}', '${client}', '${property}');
-		insert into document (id, name, r2_key) values ('${document}', 'Example signed lease', 'lease-3503');
-		insert into lease_version (id, lease_id, version, document_id, expiration_on, rent_per_sf_yr, term_months, free_rent_months, escalation_pct)
-			values ('${leaseVersion}', '${lease}', 1, '${document}', '2028-01-01', 24, 30, 13.5, 10);
-		commit`);
+	await recordLease();
 	// 10.5 paid months at year two's rate and six at year three's rate.
 	await expectFee("1504.80");
-	await db.query(`begin; set engine.job = 'old_system';
-		with suites as (
-			insert into suite (property_id, area_sf) values ('${property}', 600), ('${property}', 900) returning id
-		)
-		insert into lease_suite (lease_version_id, lease_id, property_id, suite_id)
-		select '${leaseVersion}', '${lease}', '${property}', id from suites;
-		commit`);
+	await linkSuites(900);
+	await expectFee("2257.20");
+});
+
+test("commission falls through until free rent and any required escalation are recorded", async (t) => {
+	const { db, leaseVersion, expectFee, recordLease } = await rentFeeFixture(t);
+	await db.query(`update offer set status = 'accepted', free_rent_months = null
+		where deal_id = '${deal}' and round = 1`);
+	await expectFee("960.00");
+	await db.query(`update offer set free_rent_months = null
+		where deal_id = '${deal}' and round = 2`);
+	await expectFee("40000.00");
+	await db.query(`update offer set free_rent_months = 0
+		where deal_id = '${deal}' and round = 1`);
+	await expectFee("480.00");
+	await db.query(`update offer set term_months = 18
+		where deal_id = '${deal}' and round = 1`);
+	await expectFee("40000.00");
+	await db.query(`update offer set escalation_pct = 0
+		where deal_id = '${deal}' and round = 1`);
+	await expectFee("720.00");
+	await recordLease();
+	await db.query(
+		`update lease_version set free_rent_months = null where id = '${leaseVersion}'`,
+	);
+	await expectFee("720.00");
+	await db.query(
+		`update lease_version set free_rent_months = 0, escalation_pct = null where id = '${leaseVersion}'`,
+	);
+	await expectFee("720.00");
+	await db.query(
+		`update lease_version set escalation_pct = 0 where id = '${leaseVersion}'`,
+	);
+	await expectFee("2400.00");
+});
+
+test("a missing suite area disqualifies both its lease and the linked offer", async (t) => {
+	const { db, property, expectFee, recordLease, linkSuites } =
+		await rentFeeFixture(t);
+	await db.query(
+		`update offer set status = 'accepted' where deal_id = '${deal}' and round = 1`,
+	);
+	await recordLease();
+	await linkSuites(null);
+	await expectFee("960.00");
+	await db.query(
+		`update offer set status = 'withdrawn' where deal_id = '${deal}' and round = 2`,
+	);
+	await expectFee("40000.00");
+	await db.query(`update deal set closed_value = null where id = '${deal}'`);
+	await expectFee(null);
+	await db.query(
+		`update suite set area_sf = 900 where property_id = '${property}' and area_sf is null`,
+	);
 	await expectFee("2257.20");
 });
 

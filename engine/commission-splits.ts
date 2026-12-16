@@ -313,41 +313,46 @@ async function expectedCommission(
 			from space_need where deal_id = ${deal} and coalesce(min_sf, max_sf) is not null
 			order by created_at desc, id desc limit 1
 		), rent_terms as (
-			(select 1 as priority, l.rent_per_sf_yr, l.term_months, l.free_rent_months, l.escalation_pct,
-				coalesce(suites.sf, (select sf from target_size)) as sf
+			(select 1 as priority, l.rent_per_sf_yr, l.term_months, l.free_rent_months, l.escalation_pct, suites.sf
 			from current_lease l
 			cross join lateral (
-				select sum(s.area_sf) as sf from lease_suite ls join suite s on s.id = ls.suite_id
+				select case when count(*) = 0 then (select sf from target_size)
+					when count(*) = count(s.area_sf) then sum(s.area_sf) end as sf
+				from lease_suite ls join suite s on s.id = ls.suite_id
 				where ls.lease_version_id = l.id
 			) suites
 			where l.deal_id = ${deal} and l.rent_per_sf_yr is not null and l.term_months is not null
 			order by l.executed_on desc nulls last, l.created_at desc, l.id desc limit 1)
 			union all
-			(select 2, o.rent_per_sf_yr, o.term_months, o.free_rent_months, o.escalation_pct,
-				coalesce(suites.sf, (select sf from target_size))
+			(select distinct on (o.status) case when o.status = 'accepted' then 2 else 3 end,
+				o.rent_per_sf_yr, o.term_months, o.free_rent_months, o.escalation_pct, suites.sf
 			from offer o
 			left join lateral (
-				select sum(s.area_sf) as sf from lease_version l
+				select case when count(*) = 0 then (select sf from target_size)
+					when count(*) = count(s.area_sf) then sum(s.area_sf) end as sf
+				from lease_version l
 				join lease_suite ls on ls.lease_version_id = l.id join suite s on s.id = ls.suite_id
 				where l.id = (select v.id from lease_version v where v.offer_id = o.id
 					order by v.created_at desc, v.id desc limit 1)
 			) suites on true
 			where o.deal_id = ${deal} and o.status in ('accepted', 'open')
-			order by (o.status = 'accepted') desc, o.round desc limit 1)
+			order by o.status, o.round desc)
 		), bases as (
 			select t.priority, t.rent_per_sf_yr * t.sf * rent.weighted_months as value_times_twelve
 			from rent_terms t
 			cross join lateral (
 				select sum(
 					greatest(0, least(12, t.term_months - 12::bigint * year)
-						- greatest(0, coalesce(t.free_rent_months, 0) - 12::bigint * year))
+						- greatest(0, t.free_rent_months - 12::bigint * year))
 					* power(1 + coalesce(t.escalation_pct, 0) / 100, year)
 				) as weighted_months
 				from generate_series(0, (t.term_months - 1) / 12) as years(year)
 			) rent
 			where t.rent_per_sf_yr > 0 and t.term_months > 0 and t.sf > 0
+				and t.free_rent_months is not null
+				and (t.term_months <= 12 or t.escalation_pct is not null)
 			union all
-			select 3, closed_value * 12 from deal where id = ${deal}
+			select 4, closed_value * 12 from deal where id = ${deal}
 		)
 		-- Apply the rate before dividing by 12 so a repeating decimal cannot move a half-cent.
 		select nullif(round(value_times_twelve * ${rate}::numeric / 12, 2), 0)::text as expected
