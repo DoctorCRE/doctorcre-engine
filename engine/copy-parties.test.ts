@@ -145,8 +145,11 @@ insert into public.record_source (entity_type, entity_id, source_system, externa
 
 const { db, setup, cleanup } = copyTest();
 
-const copyResults = async (sql = "") =>
-	(await db.query(sql + COPY)) as unknown as pg.QueryResult[];
+const copyResults = async (sql = ""): Promise<pg.QueryResult[]> => {
+	const results = await db.query(sql + COPY);
+	assert.ok(Array.isArray(results));
+	return results;
+};
 const copy = async (sql = "") =>
 	(await copyResults(sql)).at(-1)?.rows.map((row) => Object.values(row));
 const rows = async (query: string) => (await db.query(query)).rows;
@@ -233,41 +236,95 @@ test("the database refuses an untrimmed or blank city", async () => {
 
 test("each value it does not copy is listed, with why", async () => {
 	assert.deepEqual(await rows("select * from party_role"), []);
-	// biome-ignore format: one row per value
 	assert.deepEqual(report, [
-		[id(10), "contact_state", "do_not_contact", "do not contact without a reason"],
-		[id(10), "contact_state_cadence", "quarterly", "no place in the new database"],
+		[
+			id(10),
+			"contact_state",
+			"do_not_contact",
+			"do not contact without a reason",
+		],
+		[
+			id(10),
+			"contact_state_cadence",
+			"quarterly",
+			"no place in the new database",
+		],
 		[id(10), "county", "Example County", "no place in the new database"],
 		[id(10), "email", "bad@example", "not an email address"],
-		[id(10), "notes_path", "notes/example-10.md", "no place in the new database"],
+		[
+			id(10),
+			"notes_path",
+			"notes/example-10.md",
+			"no place in the new database",
+		],
 		[id(10), "state", "IL", "no place in the new database"],
 		[id(11), "email", "ask the front desk", "not an email address"],
 		[id(11), "npi", NPI, `also held by ${id(10)}`],
-		[id(11), "org_id", id(11), "company links are only kept as brand memberships"],
+		[
+			id(11),
+			"org_id",
+			id(11),
+			"company links are only kept as brand memberships",
+		],
 		[id(11), "phone", "555-0100", "not a phone number"],
-		[id(11), "record_source", "Old System X-EX-2", "a source the copy keeps for itself"],
+		[
+			id(11),
+			"record_source",
+			"Old System X-EX-2",
+			"a source the copy keeps for itself",
+		],
 		[id(11), "specialty", "Dental", "only a person holds a specialty"],
 		[id(12), "npi", "9000000023", "its record holds another NPI"],
 		[id(12), "record_source", "2024 import X-EX-1", "not an outside id"],
 		[id(12), "record_source", "client-roster-2  ", "not an outside id"],
-		[id(12), "record_source", "dup_candidate C-EX-001:C-EX-002", "a hint of a duplicate, not an id"],
+		[
+			id(12),
+			"record_source",
+			"dup_candidate C-EX-001:C-EX-002",
+			"a hint of a duplicate, not an id",
+		],
 		[id(12), "title", "Manager", "its record holds another title there"],
 		[id(14), "party", "Example 14", "deleted"],
-		[id(14), "record_source", "lead-registry L-EX-001", "its record is not copied"],
+		[
+			id(14),
+			"record_source",
+			"lead-registry L-EX-001",
+			"its record is not copied",
+		],
 		[id(15), "party", "Example 15", "merged into a record not copied"],
 		[id(16), "npi", "9000000016", "not an NPI"],
 		[id(16), "org_id", id(14), "its company is not copied"],
-		[id(16), "record_source", "example-contacts K-EX-1", "no place in the new database"],
+		[
+			id(16),
+			"record_source",
+			"example-contacts K-EX-1",
+			"no place in the new database",
+		],
 		[id(17), "cell", "217-555-0104 (fax)", "not a phone number"],
 		[id(17), "contact_state", "nurture", "its record has no lead role"],
 		[id(17), "email", "@example.com; ok@example.com", "not an email address"],
 		[id(17), "org_id", id(16), "not a company"],
-		[id(17), "record_source", "lead-registry L-EX-017", "its record is not copied"],
-		[id(17), "record_source", "Vendors XLSX V-EX-001", `also the id of ${id(16)}`],
+		[
+			id(17),
+			"record_source",
+			"lead-registry L-EX-017",
+			"its record is not copied",
+		],
+		[
+			id(17),
+			"record_source",
+			"Vendors XLSX V-EX-001",
+			`also the id of ${id(16)}`,
+		],
 		[id(17), "specialty", "--", "not a specialty"],
 		[id(17), "title", "Dentist", "its company is not copied"],
 		[id(18), "title", "Owner", "a title without a company"],
-		[id(30), "record_source", "vendors.xlsx V-EX-030", "its record is not copied"],
+		[
+			id(30),
+			"record_source",
+			"vendors.xlsx V-EX-030",
+			"its record is not copied",
+		],
 	]);
 });
 
@@ -343,25 +400,89 @@ test("each row keeps when it was stored, and names the partner who last changed 
 });
 
 test("each address in an email is a work row in lower case, once, and the first stored is primary", async () => {
-	// biome-ignore format: one row per address
-	assert.deepEqual(await rows("select party_id, address, label, is_primary from party_email order by address"), [
-		{ party_id: id(10), address: "avery@example.com", label: "work", is_primary: true },
-		{ party_id: id(10), address: "merged@example.com", label: "work", is_primary: false },
-		{ party_id: id(17), address: "ok@example.com", label: "work", is_primary: true },
-		{ party_id: id(10), address: "second@example.net", label: "work", is_primary: false },
-	]);
+	assert.deepEqual(
+		await rows(
+			"select party_id, address, label, is_primary from party_email order by address",
+		),
+		[
+			{
+				party_id: id(10),
+				address: "avery@example.com",
+				label: "work",
+				is_primary: true,
+			},
+			{
+				party_id: id(10),
+				address: "merged@example.com",
+				label: "work",
+				is_primary: false,
+			},
+			{
+				party_id: id(17),
+				address: "ok@example.com",
+				label: "work",
+				is_primary: true,
+			},
+			{
+				party_id: id(10),
+				address: "second@example.net",
+				label: "work",
+				is_primary: false,
+			},
+		],
+	);
 });
 
 test("a phone is a work number and a cell a mobile one, in E.164 with the extension apart, and the first stored is primary", async () => {
-	// biome-ignore format: one row per number
-	assert.deepEqual(await rows("select party_id, number, extension, label, is_primary from party_phone order by party_id, number"), [
-		{ party_id: id(10), number: "+12175550100", extension: "12", label: "work", is_primary: true },
-		{ party_id: id(10), number: "+12175550101", extension: null, label: "mobile", is_primary: false },
-		{ party_id: id(10), number: "+12175550105", extension: null, label: "mobile", is_primary: false },
-		{ party_id: id(11), number: "+12175550102", extension: null, label: "mobile", is_primary: true },
-		{ party_id: id(16), number: "+12175550103", extension: null, label: "work", is_primary: true },
-		{ party_id: id(17), number: "+442079460958", extension: "7", label: "work", is_primary: true },
-	]);
+	assert.deepEqual(
+		await rows(
+			"select party_id, number, extension, label, is_primary from party_phone order by party_id, number",
+		),
+		[
+			{
+				party_id: id(10),
+				number: "+12175550100",
+				extension: "12",
+				label: "work",
+				is_primary: true,
+			},
+			{
+				party_id: id(10),
+				number: "+12175550101",
+				extension: null,
+				label: "mobile",
+				is_primary: false,
+			},
+			{
+				party_id: id(10),
+				number: "+12175550105",
+				extension: null,
+				label: "mobile",
+				is_primary: false,
+			},
+			{
+				party_id: id(11),
+				number: "+12175550102",
+				extension: null,
+				label: "mobile",
+				is_primary: true,
+			},
+			{
+				party_id: id(16),
+				number: "+12175550103",
+				extension: null,
+				label: "work",
+				is_primary: true,
+			},
+			{
+				party_id: id(17),
+				number: "+442079460958",
+				extension: "7",
+				label: "work",
+				is_primary: true,
+			},
+		],
+	);
 });
 
 test("do not contact keeps its reason and who set it and when, and a survivor takes its duplicate's", async () => {
@@ -422,11 +543,27 @@ test("a person's specialties are on the specialty list once however spelled, lab
 });
 
 test("a person keeps their company, through its merges, and a title from the survivor first, then any", async () => {
-	// biome-ignore format: one row per place
-	assert.deepEqual(await rows("select person_id, company_id, title, started_on, ended_on from party_company order by person_id"), [
-		{ person_id: id(10), company_id: id(11), title: "Office Manager", started_on: null, ended_on: null },
-		{ person_id: id(26), company_id: id(11), title: "Lead", started_on: null, ended_on: null },
-	]);
+	assert.deepEqual(
+		await rows(
+			"select person_id, company_id, title, started_on, ended_on from party_company order by person_id",
+		),
+		[
+			{
+				person_id: id(10),
+				company_id: id(11),
+				title: "Office Manager",
+				started_on: null,
+				ended_on: null,
+			},
+			{
+				person_id: id(26),
+				company_id: id(11),
+				title: "Lead",
+				started_on: null,
+				ended_on: null,
+			},
+		],
+	);
 });
 
 const placeholderCounts = [
@@ -558,16 +695,20 @@ for (const { scenario, employer } of [
 }
 
 test("today's import history and reference numbers are outside ids of the record each old one became", async () => {
-	// biome-ignore format: one row per id
-	assert.deepEqual(await rows("select source, value, party_id from outside_id where source <> 'old_system' order by source, value"), [
-		{ source: "client_roster", value: "C-EX-001", party_id: id(10) },
-		{ source: "example_brokers", value: "B-EX-1", party_id: id(16) },
-		{ source: "lead_registry", value: "L-EX-002", party_id: id(11) },
-		{ source: "old_system_ref", value: "P-0010", party_id: id(10) },
-		{ source: "old_system_ref", value: "P-0011", party_id: id(11) },
-		{ source: "old_system_ref", value: "P-0013", party_id: id(10) },
-		{ source: "vendors_xlsx", value: "V-EX-001", party_id: id(16) },
-	]);
+	assert.deepEqual(
+		await rows(
+			"select source, value, party_id from outside_id where source <> 'old_system' order by source, value",
+		),
+		[
+			{ source: "client_roster", value: "C-EX-001", party_id: id(10) },
+			{ source: "example_brokers", value: "B-EX-1", party_id: id(16) },
+			{ source: "lead_registry", value: "L-EX-002", party_id: id(11) },
+			{ source: "old_system_ref", value: "P-0010", party_id: id(10) },
+			{ source: "old_system_ref", value: "P-0011", party_id: id(11) },
+			{ source: "old_system_ref", value: "P-0013", party_id: id(10) },
+			{ source: "vendors_xlsx", value: "V-EX-001", party_id: id(16) },
+		],
+	);
 });
 
 test("every copy folds an outside source to lower-case words joined by _ and trims only the space around its key", async () => {
@@ -603,17 +744,41 @@ test("a second run copies only what is new, finds a record merged since through 
 				(row) => !(row[0] === id(17) && row[2] === "Vendors XLSX V-EX-001"),
 			),
 		);
-		// biome-ignore format: one row per value
-		assert.deepEqual(again?.filter((row) => [20, 21, 22, 23, 24, 28, 29].some((n) => row[0] === id(n))), [
-			[id(20), "city", "Example City", "its record does not hold this city"],
-			[id(20), "email", "late@example.com", "its record does not hold this value"],
-			[id(21), "npi", ` ${NPI} `, `also held by ${id(10)}`],
-			[id(22), "specialty", "Example", "its record does not hold this specialty"],
-			[id(23), "org_id", id(11), "its record does not hold this company"],
-			[id(24), "notes_path", "notes/example-24.md", "no place in the new database"],
-			[id(28), "title", "Example title", "a title without a company"],
-			[id(29), "contact_state", "do_not_contact", "its record does not hold this restriction"],
-		]);
+		assert.deepEqual(
+			again?.filter((row) =>
+				[20, 21, 22, 23, 24, 28, 29].some((n) => row[0] === id(n)),
+			),
+			[
+				[id(20), "city", "Example City", "its record does not hold this city"],
+				[
+					id(20),
+					"email",
+					"late@example.com",
+					"its record does not hold this value",
+				],
+				[id(21), "npi", ` ${NPI} `, `also held by ${id(10)}`],
+				[
+					id(22),
+					"specialty",
+					"Example",
+					"its record does not hold this specialty",
+				],
+				[id(23), "org_id", id(11), "its record does not hold this company"],
+				[
+					id(24),
+					"notes_path",
+					"notes/example-24.md",
+					"no place in the new database",
+				],
+				[id(28), "title", "Example title", "a title without a company"],
+				[
+					id(29),
+					"contact_state",
+					"do_not_contact",
+					"its record does not hold this restriction",
+				],
+			],
+		);
 		await db.query("discard temp");
 		assert.deepEqual(await copy(), again);
 		assert.deepEqual(

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
-import type pg from "pg";
 import { copyTest, readSchema } from "./test-copy.ts";
 
 const id = (n: number) =>
@@ -133,11 +132,21 @@ commit;`;
 
 const { db, setup, cleanup } = copyTest();
 const rows = async (sql: string) => (await db.query(sql)).rows;
-const copy = async (sql = "") => {
-	const results = await db.query(sql + COPY);
-	return (results as unknown as pg.QueryResult[])
-		.at(-1)
-		?.rows.map((row) => Object.values(row));
+type Correction = [
+	oldId: string,
+	field: string,
+	value: string | null,
+	reason: string,
+];
+const copy = async (sql = ""): Promise<Correction[]> => {
+	const results = await db.query<Correction>({
+		text: sql + COPY,
+		rowMode: "array",
+	});
+	assert.ok(Array.isArray(results));
+	const last = results.at(-1);
+	assert.ok(last);
+	return last.rows;
 };
 const rolledBack = async (check: () => Promise<void>) => {
 	await db.query("begin");
@@ -147,31 +156,37 @@ const rolledBack = async (check: () => Promise<void>) => {
 		await db.query("rollback");
 	}
 };
-let report: unknown[][] = [];
+let report: Correction[];
 
 before(async () => {
 	await setup();
 	await db.query(SETUP);
 	await db.query("begin");
-	report = (await copy()) ?? [];
+	report = await copy();
 	await db.query("commit");
 });
 
 after(cleanup);
 
 test("each category is a vendor role, gc is contractor, and the roles vendors play on deals join them", async () => {
-	// biome-ignore format: one row per role
-	assert.deepEqual(await rows("select slug, label, category_of from role order by slug"), [
-		{ slug: "architect", label: "Architect", category_of: "vendor" },
-		{ slug: "attorney", label: "Attorney", category_of: "vendor" },
-		{ slug: "contractor", label: "Example contractor", category_of: "vendor" },
-		{ slug: "cpa", label: "Example accountant", category_of: "vendor" },
-		{ slug: "inspector", label: "Inspector", category_of: "vendor" },
-		{ slug: "landlord_rep", label: "Landlord rep", category_of: "vendor" },
-		{ slug: "lender", label: "Example lender", category_of: "vendor" },
-		{ slug: "title", label: "Title", category_of: "vendor" },
-		{ slug: "vendor", label: "Vendor", category_of: null },
-	]);
+	assert.deepEqual(
+		await rows("select slug, label, category_of from role order by slug"),
+		[
+			{ slug: "architect", label: "Architect", category_of: "vendor" },
+			{ slug: "attorney", label: "Attorney", category_of: "vendor" },
+			{
+				slug: "contractor",
+				label: "Example contractor",
+				category_of: "vendor",
+			},
+			{ slug: "cpa", label: "Example accountant", category_of: "vendor" },
+			{ slug: "inspector", label: "Inspector", category_of: "vendor" },
+			{ slug: "landlord_rep", label: "Landlord rep", category_of: "vendor" },
+			{ slug: "lender", label: "Example lender", category_of: "vendor" },
+			{ slug: "title", label: "Title", category_of: "vendor" },
+			{ slug: "vendor", label: "Vendor", category_of: null },
+		],
+	);
 });
 
 test("today's stages are vendor stages, but not the nine that migration 0047 split", async () => {
@@ -181,17 +196,77 @@ test("today's stages are vendor stages, but not the nine that migration 0047 spl
 });
 
 test("a record's vendors become one vendor role with each category", async () => {
-	// biome-ignore format: one row per role
-	assert.deepEqual(await rows("select party_id, role, stage, relationship_level, disposition, is_target from party_role order by party_id, role"), [
-		{ party_id: id(10), role: "contractor", stage: null, relationship_level: null, disposition: null, is_target: false },
-		{ party_id: id(10), role: "cpa", stage: null, relationship_level: null, disposition: null, is_target: false },
-		{ party_id: id(10), role: "lender", stage: null, relationship_level: null, disposition: null, is_target: false },
-		{ party_id: id(10), role: "vendor", stage: "example", relationship_level: 2, disposition: null, is_target: true },
-		{ party_id: id(11), role: "vendor", stage: null, relationship_level: null, disposition: null, is_target: false },
-		{ party_id: id(17), role: "cpa", stage: null, relationship_level: null, disposition: null, is_target: false },
-		{ party_id: id(17), role: "vendor", stage: null, relationship_level: null, disposition: "parked", is_target: false },
-		{ party_id: id(19), role: "vendor", stage: null, relationship_level: null, disposition: "avoid", is_target: false },
-	]);
+	assert.deepEqual(
+		await rows(
+			"select party_id, role, stage, relationship_level, disposition, is_target from party_role order by party_id, role",
+		),
+		[
+			{
+				party_id: id(10),
+				role: "contractor",
+				stage: null,
+				relationship_level: null,
+				disposition: null,
+				is_target: false,
+			},
+			{
+				party_id: id(10),
+				role: "cpa",
+				stage: null,
+				relationship_level: null,
+				disposition: null,
+				is_target: false,
+			},
+			{
+				party_id: id(10),
+				role: "lender",
+				stage: null,
+				relationship_level: null,
+				disposition: null,
+				is_target: false,
+			},
+			{
+				party_id: id(10),
+				role: "vendor",
+				stage: "example",
+				relationship_level: 2,
+				disposition: null,
+				is_target: true,
+			},
+			{
+				party_id: id(11),
+				role: "vendor",
+				stage: null,
+				relationship_level: null,
+				disposition: null,
+				is_target: false,
+			},
+			{
+				party_id: id(17),
+				role: "cpa",
+				stage: null,
+				relationship_level: null,
+				disposition: null,
+				is_target: false,
+			},
+			{
+				party_id: id(17),
+				role: "vendor",
+				stage: null,
+				relationship_level: null,
+				disposition: "parked",
+				is_target: false,
+			},
+			{
+				party_id: id(19),
+				role: "vendor",
+				stage: null,
+				relationship_level: null,
+				disposition: "avoid",
+				is_target: false,
+			},
+		],
+	);
 });
 
 test("a vendor role keeps when its vendor was stored and who last changed it", async () => {
@@ -211,27 +286,40 @@ test("a vendor role keeps when its vendor was stored and who last changed it", a
 });
 
 test("each copied vendor's id and reference number lead to its record", async () => {
-	// biome-ignore format: one row per id
-	assert.deepEqual(await rows(`select source, value, party_id from outside_id where value in ('${id(40)}', '${id(41)}', '${id(42)}', '${id(47)}', 'V-0040', 'V-0041', 'P-0010') order by source, value`), [
-		{ source: "old_system", value: id(40), party_id: id(10) },
-		{ source: "old_system", value: id(41), party_id: id(10) },
-		{ source: "old_system", value: id(42), party_id: id(11) },
-		{ source: "old_system", value: id(47), party_id: id(10) },
-		{ source: "old_system_ref", value: "P-0010", party_id: id(10) },
-		{ source: "old_system_ref", value: "V-0040", party_id: id(10) },
-		{ source: "old_system_ref", value: "V-0041", party_id: id(10) },
-	]);
+	assert.deepEqual(
+		await rows(
+			`select source, value, party_id from outside_id where value in ('${id(40)}', '${id(41)}', '${id(42)}', '${id(47)}', 'V-0040', 'V-0041', 'P-0010') order by source, value`,
+		),
+		[
+			{ source: "old_system", value: id(40), party_id: id(10) },
+			{ source: "old_system", value: id(41), party_id: id(10) },
+			{ source: "old_system", value: id(42), party_id: id(11) },
+			{ source: "old_system", value: id(47), party_id: id(10) },
+			{ source: "old_system_ref", value: "P-0010", party_id: id(10) },
+			{ source: "old_system_ref", value: "V-0040", party_id: id(10) },
+			{ source: "old_system_ref", value: "V-0041", party_id: id(10) },
+		],
+	);
 });
 
 test("each value it does not copy is listed, with why", () => {
-	// biome-ignore format: one row per value
 	assert.deepEqual(report, [
 		[id(40), "out_of_market", "true", "no place in the new database"],
-		[id(40), "trust_override", "Proven", "a hand-set rating, which the new database does not keep"],
+		[
+			id(40),
+			"trust_override",
+			"Proven",
+			"a hand-set rating, which the new database does not keep",
+		],
 		[id(41), "originated", "Another origin", "its record holds another value"],
 		[id(41), "owner_id", OTHER_PARTNER, "its record holds another value"],
 		[id(41), "relationship_level", "3", "its record holds another level"],
-		[id(41), "seeking", "Conflicting request", "its record holds another value"],
+		[
+			id(41),
+			"seeking",
+			"Conflicting request",
+			"its record holds another value",
+		],
 		[id(41), "verticals", " ", "blank or null list entry"],
 		[id(41), "verticals", null, "blank or null list entry"],
 		[id(42), "category", "Misc", "not a vendor category"],
@@ -245,8 +333,18 @@ test("each value it does not copy is listed, with why", () => {
 		[id(47), "originated", "Merged origin", "its record holds another value"],
 		[id(47), "owner_label", "Shared", "relationship owner has no actor id"],
 		[id(47), "referral_active", "false", "its record holds another value"],
-		[id(47), "rivalry_group", "Different rivalry note", "its record holds another value"],
-		[id(49), "originated", "Different merged origin", "its record holds another value"],
+		[
+			id(47),
+			"rivalry_group",
+			"Different rivalry note",
+			"its record holds another value",
+		],
+		[
+			id(49),
+			"originated",
+			"Different merged origin",
+			"its record holds another value",
+		],
 	]);
 });
 
@@ -290,7 +388,7 @@ test("a vendor with only a partner label is copied without an owner and listed",
 			[{ owner_user_id: null }],
 		);
 		assert.deepEqual(
-			listed?.filter(
+			listed.filter(
 				([oldId, field]) => oldId === id(59) && field === "owner_label",
 			),
 			[
@@ -376,15 +474,35 @@ const noteId = (vendor: number) => {
 };
 
 test("each nonblank vendor note is a note about its record, unless its surviving vendor holds it too", async () => {
-	// biome-ignore format: one row per note
-	assert.deepEqual(await rows(`select a.id, a.kind, a.happened_at::text, a.summary, about.party_id, about.created_at::text,
+	assert.deepEqual(
+		await rows(`select a.id, a.kind, a.happened_at::text, a.summary, about.party_id, about.created_at::text,
 		a.changed_by_user_id, a.changed_by_job, a.changed_at::text from activity a join activity_about about on about.activity_id = a.id
-		order by a.happened_at`), [
-		{ id: noteId(40), kind: "note", happened_at: "2025-01-02 03:04:05+00", summary: " Example vendor note from January 4, 2025. ", party_id: id(10),
-			created_at: "2025-01-02 03:04:05+00", changed_by_user_id: PARTNER, changed_by_job: null, changed_at: "2025-01-02 03:04:05+00" },
-		{ id: noteId(49), kind: "note", happened_at: "2025-02-03 04:05:06+00", summary: "Example merged note", party_id: id(10),
-			created_at: "2025-02-03 04:05:06+00", changed_by_user_id: PARTNER, changed_by_job: null, changed_at: "2025-02-03 04:05:06+00" },
-	]);
+		order by a.happened_at`),
+		[
+			{
+				id: noteId(40),
+				kind: "note",
+				happened_at: "2025-01-02 03:04:05+00",
+				summary: " Example vendor note from January 4, 2025. ",
+				party_id: id(10),
+				created_at: "2025-01-02 03:04:05+00",
+				changed_by_user_id: PARTNER,
+				changed_by_job: null,
+				changed_at: "2025-01-02 03:04:05+00",
+			},
+			{
+				id: noteId(49),
+				kind: "note",
+				happened_at: "2025-02-03 04:05:06+00",
+				summary: "Example merged note",
+				party_id: id(10),
+				created_at: "2025-02-03 04:05:06+00",
+				changed_by_user_id: PARTNER,
+				changed_by_job: null,
+				changed_at: "2025-02-03 04:05:06+00",
+			},
+		],
+	);
 });
 
 const COPIED_ROWS = `select to_jsonb(v) as row from vendor_vertical v union all select to_jsonb(p) from vendor_loan_program p
@@ -398,12 +516,24 @@ test("a second run changes nothing, lists the same corrections again, and lists 
 		const history = await rows("select * from change order by id");
 		const lists = await rows(COPIED_ROWS);
 		await db.query("discard temp");
-		// biome-ignore format: one vendor
-		assert.deepEqual(await copy(oldVendor(48, 10, { vendor_ref: "V-0048", intro_notes: "Example waiting note" })), [
-			...report.filter(([old]) => String(old) < id(48)),
-			[id(48), "vendor", "V-0048", "its record holds a vendor role copied before"],
-			...report.filter(([old]) => String(old) > id(48)),
-		]);
+		assert.deepEqual(
+			await copy(
+				oldVendor(48, 10, {
+					vendor_ref: "V-0048",
+					intro_notes: "Example waiting note",
+				}),
+			),
+			[
+				...report.filter(([old]) => old < id(48)),
+				[
+					id(48),
+					"vendor",
+					"V-0048",
+					"its record holds a vendor role copied before",
+				],
+				...report.filter(([old]) => old > id(48)),
+			],
+		);
 		assert.deepEqual(
 			await rows("select * from party_role order by party_id, role"),
 			roles,
@@ -425,7 +555,7 @@ const RULING_FIELDS = [
 	"party_link",
 ];
 const rulingRows = async (sql: string) =>
-	(await copy(sql))?.filter((row) => RULING_FIELDS.includes(row[1] as string));
+	(await copy(sql)).filter((row) => RULING_FIELDS.includes(row[1]));
 
 test("vendors with unrecorded reasons keep their rulings and their partner's dated and settled tasks", () =>
 	rolledBack(async () => {
@@ -513,14 +643,33 @@ test("a ruled vendor comes across with its reviewed reason, the strictest on its
 		update public.vendor set disposition = 'avoid', is_target = true where id = '${id(45)}';
 		insert into public.party_link_kind (slug, label, sort) values ('introduced', 'Example', 1);
 		${link(93, 17, 11, "introduced", 17)}`);
-		// biome-ignore format: one row per value
-		assert.deepEqual(await rulingRows(reviewed(...[44, 46].flatMap((n): [number, string][] => [[n, "Example reason one"], [n, "Example reason two"]]))), [
-			[id(43), "vendor", null, "its record is not copied"],
-			[id(44), "disposition", "parked", "its reviewed reasons conflict"],
-			[id(45), "vendor", "V-0045", "another vendor of its record waits for a ruling"],
-			[id(46), "disposition", "avoid", "its reviewed reasons conflict"],
-			[id(93), "party_link", "introduced", "made by neither a copied vendor nor a user"],
-		]);
+		assert.deepEqual(
+			await rulingRows(
+				reviewed(
+					...[44, 46].flatMap((n): [number, string][] => [
+						[n, "Example reason one"],
+						[n, "Example reason two"],
+					]),
+				),
+			),
+			[
+				[id(43), "vendor", null, "its record is not copied"],
+				[id(44), "disposition", "parked", "its reviewed reasons conflict"],
+				[
+					id(45),
+					"vendor",
+					"V-0045",
+					"another vendor of its record waits for a ruling",
+				],
+				[id(46), "disposition", "avoid", "its reviewed reasons conflict"],
+				[
+					id(93),
+					"party_link",
+					"introduced",
+					"made by neither a copied vendor nor a user",
+				],
+			],
+		);
 		assert.deepEqual(await rows(RULED), []);
 
 		await db.query(
@@ -534,19 +683,45 @@ test("a ruled vendor comes across with its reviewed reason, the strictest on its
 			[99, "Example stray reason"],
 		);
 		const listed = await rulingRows(reasons);
-		// biome-ignore format: one row per value
 		assert.deepEqual(listed, [
 			[id(43), "vendor", null, "its record is not copied"],
-			[id(44), "disposition_reason", "Example parked reason", "its record holds a stricter ruling"],
+			[
+				id(44),
+				"disposition_reason",
+				"Example parked reason",
+				"its record holds a stricter ruling",
+			],
 			[id(45), "is_target", "true", "an avoided vendor cannot be a target"],
-			[id(46), "disposition_reason", "Example reason one", "not a parked or avoided vendor"],
+			[
+				id(46),
+				"disposition_reason",
+				"Example reason one",
+				"not a parked or avoided vendor",
+			],
 			[id(99), "disposition_reason", "Example stray reason", "not a vendor"],
 		]);
-		// biome-ignore format: one row per role
 		assert.deepEqual(await rows(RULED), [
-			{ party_id: id(17), role: "cpa", disposition: null, disposition_reason: null, is_target: false },
-			{ party_id: id(17), role: "vendor", disposition: "avoid", disposition_reason: "Example avoid reason", is_target: false },
-			{ party_id: id(19), role: "vendor", disposition: null, disposition_reason: null, is_target: false },
+			{
+				party_id: id(17),
+				role: "cpa",
+				disposition: null,
+				disposition_reason: null,
+				is_target: false,
+			},
+			{
+				party_id: id(17),
+				role: "vendor",
+				disposition: "avoid",
+				disposition_reason: "Example avoid reason",
+				is_target: false,
+			},
+			{
+				party_id: id(19),
+				role: "vendor",
+				disposition: null,
+				disposition_reason: null,
+				is_target: false,
+			},
 		]);
 		assert.deepEqual(
 			await rows(
@@ -811,17 +986,61 @@ const DEAL_FIELDS = ["deal_evidence", "party_link", "party_link_deal"];
 
 test("introductions either way, and the deals a vendor worked or referred, are copied, or listed with why", () =>
 	rolledBack(async () => {
-		const listed = (await copy(DEALS))?.filter((row) =>
-			DEAL_FIELDS.includes(row[1] as string),
+		const listed = (await copy(DEALS)).filter((row) =>
+			DEAL_FIELDS.includes(row[1]),
 		);
-		// biome-ignore format: one row per introduction
-		assert.deepEqual(await rows("select vendor_id, made_by, introduced_by_user_id, introduced_party_id, introduced_on::text, deal_id, note from introduction order by vendor_id, made_by, deal_id"), [
-			{ vendor_id: id(10), made_by: "vendor", introduced_by_user_id: null, introduced_party_id: id(20), introduced_on: null, deal_id: id(70), note: "Example deal referral" },
-			{ vendor_id: id(10), made_by: "vendor", introduced_by_user_id: null, introduced_party_id: id(20), introduced_on: "2025-03-31", deal_id: id(72), note: "Example referred" },
-			{ vendor_id: id(10), made_by: "vendor", introduced_by_user_id: null, introduced_party_id: id(20), introduced_on: "2025-03-01", deal_id: null, note: "Example note 50" },
-			{ vendor_id: id(11), made_by: "team", introduced_by_user_id: PARTNER, introduced_party_id: id(20), introduced_on: "2025-03-01", deal_id: null, note: "Example note 51" },
-			{ vendor_id: id(11), made_by: "vendor", introduced_by_user_id: null, introduced_party_id: id(20), introduced_on: "2025-03-31", deal_id: id(72), note: "Example referred" },
-		]);
+		assert.deepEqual(
+			await rows(
+				"select vendor_id, made_by, introduced_by_user_id, introduced_party_id, introduced_on::text, deal_id, note from introduction order by vendor_id, made_by, deal_id",
+			),
+			[
+				{
+					vendor_id: id(10),
+					made_by: "vendor",
+					introduced_by_user_id: null,
+					introduced_party_id: id(20),
+					introduced_on: null,
+					deal_id: id(70),
+					note: "Example deal referral",
+				},
+				{
+					vendor_id: id(10),
+					made_by: "vendor",
+					introduced_by_user_id: null,
+					introduced_party_id: id(20),
+					introduced_on: "2025-03-31",
+					deal_id: id(72),
+					note: "Example referred",
+				},
+				{
+					vendor_id: id(10),
+					made_by: "vendor",
+					introduced_by_user_id: null,
+					introduced_party_id: id(20),
+					introduced_on: "2025-03-01",
+					deal_id: null,
+					note: "Example note 50",
+				},
+				{
+					vendor_id: id(11),
+					made_by: "team",
+					introduced_by_user_id: PARTNER,
+					introduced_party_id: id(20),
+					introduced_on: "2025-03-01",
+					deal_id: null,
+					note: "Example note 51",
+				},
+				{
+					vendor_id: id(11),
+					made_by: "vendor",
+					introduced_by_user_id: null,
+					introduced_party_id: id(20),
+					introduced_on: "2025-03-31",
+					deal_id: id(72),
+					note: "Example referred",
+				},
+			],
+		);
 		assert.deepEqual(
 			await rows(
 				"select deal_id, party_id, role from deal_party order by party_id, deal_id",
@@ -833,9 +1052,13 @@ test("introductions either way, and the deals a vendor worked or referred, are c
 				{ deal_id: id(70), party_id: id(17), role: "cpa" },
 			],
 		);
-		// biome-ignore format: one row per value
 		assert.deepEqual(listed, [
-			[id(40), "deal_evidence", `example ${id(70)}`, "neither worked nor referred"],
+			[
+				id(40),
+				"deal_evidence",
+				`example ${id(70)}`,
+				"neither worked nor referred",
+			],
 			[id(40), "deal_evidence", `worked ${id(71)}`, "its deal is not copied"],
 			[id(41), "deal_evidence", `referred ${id(20)}`, "its deal is not copied"],
 			[id(53), "party_link", "referred", "who made it is not recorded"],
@@ -858,7 +1081,7 @@ test("introductions either way, and the deals a vendor worked or referred, are c
 		const history = await rows("select * from change order by id");
 		await db.query("discard temp");
 		assert.deepEqual(
-			(await copy())?.filter((row) => DEAL_FIELDS.includes(row[1] as string)),
+			(await copy()).filter((row) => DEAL_FIELDS.includes(row[1])),
 			listed,
 		);
 		assert.deepEqual(await rows("select * from change order by id"), history);
@@ -897,8 +1120,8 @@ const copiedLink = (n: number, kind: string, from: number, to: number) => ({
 
 test("who knows or can introduce whom is copied, and a link with no place is listed with why", () =>
 	rolledBack(async () => {
-		const listed = (await copy(LINKS))?.filter((row) =>
-			LINK_FIELDS.includes(row[1] as string),
+		const listed = (await copy(LINKS)).filter((row) =>
+			LINK_FIELDS.includes(row[1]),
 		);
 		assert.deepEqual(await rows(LINK_ROWS), [
 			copiedLink(80, "knows", 10, 11),
@@ -911,7 +1134,6 @@ test("who knows or can introduce whom is copied, and a link with no place is lis
 			copiedLink(92, "knows", 17, 19),
 			{ ...copiedLink(94, "knows", 11, 19), note: "Works with" },
 		]);
-		// biome-ignore format: one row per value
 		assert.deepEqual(listed, [
 			[id(81), "party_link", "knows", "the same link is kept already"],
 			[id(82), "party_link", "knows", "it links a record to itself"],
@@ -927,7 +1149,7 @@ test("who knows or can introduce whom is copied, and a link with no place is lis
 		const history = await rows("select * from change order by id");
 		await db.query("discard temp");
 		assert.deepEqual(
-			(await copy())?.filter((row) => LINK_FIELDS.includes(row[1] as string)),
+			(await copy()).filter((row) => LINK_FIELDS.includes(row[1])),
 			listed,
 		);
 		assert.deepEqual(await rows(LINK_ROWS), links);
@@ -952,11 +1174,27 @@ test("the reviewed partner alias resolves brokers without changing ordinary link
 				('${id(97)}', '${contact}', '${id(11)}', 'can_introduce', '${id(10)}', '${PARTNER}', 'example'),
 				('${id(98)}', '${contact}', '${id(11)}', 'knows', null, '${PARTNER}', 'example'),
 				('${id(99)}', '${contact}', '${id(1)}', 'referral', null, '${PARTNER}', 'example');`);
-		// biome-ignore format: one row per copied introduction
-		assert.deepEqual(await rows("select id, vendor_id, made_by, introduced_by_user_id, introduced_party_id from introduction order by id"), [
-			{ id: id(95), vendor_id: id(10), made_by: "team", introduced_by_user_id: partner, introduced_party_id: id(20) },
-			{ id: id(96), vendor_id: id(10), made_by: "vendor", introduced_by_user_id: null, introduced_party_id: id(11) },
-		]);
+		assert.deepEqual(
+			await rows(
+				"select id, vendor_id, made_by, introduced_by_user_id, introduced_party_id from introduction order by id",
+			),
+			[
+				{
+					id: id(95),
+					vendor_id: id(10),
+					made_by: "team",
+					introduced_by_user_id: partner,
+					introduced_party_id: id(20),
+				},
+				{
+					id: id(96),
+					vendor_id: id(10),
+					made_by: "vendor",
+					introduced_by_user_id: null,
+					introduced_party_id: id(11),
+				},
+			],
+		);
 		assert.deepEqual(
 			await rows(
 				`select id, party_id, other_party_id from party_link where id in ('${id(97)}', '${id(98)}') order by id`,
@@ -965,7 +1203,7 @@ test("the reviewed partner alias resolves brokers without changing ordinary link
 		);
 		// The broker resolves to the current link from 10 to 11 already copied, so the pair keeps that one.
 		assert.deepEqual(
-			listed?.filter(([oldId]) => oldId === id(97) || oldId === id(99)),
+			listed.filter(([oldId]) => oldId === id(97) || oldId === id(99)),
 			[
 				[
 					id(97),
