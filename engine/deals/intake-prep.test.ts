@@ -496,6 +496,21 @@ test("the market survey names the missing property being priced", () => {
 	});
 });
 
+test("a zero rent budget is a recorded survey input", () => {
+	assert.ok(facts.need);
+	const prep = intakePrepOf(
+		{ ...subject, properties: [{ id: "example-property" }] },
+		{ ...facts, need: { ...facts.need, max_rate_sf_yr: 0 } },
+	);
+	assert.partialDeepStrictEqual(prep.feasibility.verified, [
+		{ label: "Rent budget", value: "Up to $0.00/SF/yr" },
+	]);
+	assert.equal(
+		prep.market.find(({ label }) => label === "Market survey")?.state,
+		"verify",
+	);
+});
+
 test("guidance keeps locator-free filed sources and flags an overdue review", () => {
 	const document = {
 		id: "s1",

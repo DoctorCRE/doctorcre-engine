@@ -9,6 +9,7 @@ import {
 	DEAL_TIMELINE_VERSION,
 	type DealCorrespondence,
 	type DealNoteOrigin,
+	type DealRequirements,
 	hasThumbnail,
 	type NextDealChangeEvent,
 	type NextDealTimeline,
@@ -582,13 +583,25 @@ export async function readNextDealPage(
 	if (!read) return notFound;
 	const review = await readContractReview(db, userId, read.timeline);
 	const closing = await readClosingRoom(db, userId, read.timeline);
+	const { target_move_in_on } = read.timeline.vitals;
 	const intake = intakePrepFor(
-		{
-			...read.timeline,
-			target_move_in_on: read.timeline.vitals.target_move_in_on,
-		},
+		{ ...read.timeline, target_move_in_on },
 		read.intake,
 	);
+	const need = read.intake?.need;
+	const requirements =
+		need &&
+		!need.from_vendor &&
+		({
+			name: need.name,
+			min_sf: need.min_sf,
+			max_sf: need.max_sf,
+			space_type: need.space_type,
+			market_id: need.market_id,
+			max_rate_sf_yr: need.max_rate_sf_yr,
+			must_haves: need.must_haves,
+			target_move_in_on,
+		} satisfies DealRequirements);
 	const page = {
 		...read.timeline,
 		plan: {
@@ -596,6 +609,7 @@ export async function readNextDealPage(
 			...(review && { contract_review: review }),
 			...(closing && { closing_room: closing }),
 			...(intake && { intake_prep: intake }),
+			...(requirements && { requirements }),
 		},
 		proposal_ball_holders: read.holders,
 		proposal_titles: read.titles,

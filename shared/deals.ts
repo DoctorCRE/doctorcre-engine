@@ -376,6 +376,17 @@ export type ProfessionalRole =
 	| "architect"
 	| "equipment_it";
 
+export type DealRequirements = {
+	name: string;
+	min_sf: number | null;
+	max_sf: number | null;
+	space_type: NullableText;
+	market_id: NullableText;
+	max_rate_sf_yr: number | null;
+	must_haves: NullableText;
+	target_move_in_on: NullableText;
+};
+
 /** Read-only: nothing here is sent, saved or added to the deal. A partner makes each decision by hand. */
 export type PlanIntakePrep = {
 	representation: {
