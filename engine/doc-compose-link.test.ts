@@ -9,7 +9,7 @@ const copy = {
 	subject: "Tour",
 	body: "Thursday at two Central? Does the rear door open?\n\nAlex",
 };
-for (const mode of ["reply", "rewrite"] as const)
+for (const mode of ["reply", "new", "rewrite"] as const)
 	for (const [result, intent] of Object.entries({
 		corrected: { ask: [1, 2], keep: [] },
 		aside: { ask: [1, 2], keep: [], text: "713" },
@@ -37,13 +37,13 @@ for (const mode of ["reply", "rewrite"] as const)
 			);
 			const [poll, completion] = await link(
 				Response.json({
-					kind: mode === "reply" ? "turn" : "draft_rewrite",
+					kind: mode === "rewrite" ? "draft_rewrite" : "turn",
 					claim_id: firstClaim,
 					claim_until: new Date(120000).toISOString(),
 					run_with: { provider: "claude", model: null, effort: null },
 					writing: {
 						mode,
-						current: mode === "reply" ? null : copy,
+						current: mode === "rewrite" ? copy : null,
 						instruction,
 						draft_length: "standard",
 						facts: {
@@ -62,6 +62,7 @@ for (const mode of ["reply", "rewrite"] as const)
 				status(204),
 			);
 			assert.match(poll?.work ?? "", /email_composition/);
+			assert.equal(completion?.path, "/api/engine/doc/link/result");
 			assert.equal(tasks.length, result === "corrected" ? 2 : 1);
 			for (const task of tasks) {
 				assert.equal(task.allowTools, false);
@@ -69,11 +70,13 @@ for (const mode of ["reply", "rewrite"] as const)
 				assert.equal(task.nativeSession, undefined);
 				assert.doesNotMatch(task.input, /Tuesday|713|between us/i);
 			}
-			if (result === "corrected")
+			if (result === "corrected") {
+				assert.equal(JSON.parse(tasks[1]?.input ?? "{}").mode, mode);
 				assert.match(
 					tasks[1]?.input ?? "",
 					/Thursday.*rear door.*no commitment/i,
 				);
+			}
 			const answer = result === "corrected" ? copy : { need: "context" };
 			assert.deepEqual(
 				completion?.body,

@@ -136,6 +136,8 @@ test("first reply needs an exact review, private owner and isolated Link before 
 		{ context: {} },
 		{ conversation_id: randomUUID() },
 		{ files: [] },
+		{ target: { ...request.target, workflow: "new" } },
+		{ target: { kind: "deal", id, recipient: "reader@example.test" } },
 		{ instruction: " " },
 		{ instruction: "😀".repeat(4001) },
 	])

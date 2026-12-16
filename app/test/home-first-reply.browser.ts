@@ -34,6 +34,7 @@ async function open(
   await quietLiveSocket(page);
   await page.setViewportSize({ width, height });
   fixture.state.items = [mailCard];
+  Object.assign(fixture.state, { linkedDisposition: draftCard() });
   await page.route("**" + doc + "/email-compositions/" + id(40), (route) =>
     route.fulfill({
       json: {
@@ -70,7 +71,7 @@ async function open(
   if (!draft_id) await instructions.fill("Ask about Thursday.");
   return { page, fixture, pane, button, instructions };
 }
-test("Write reply edits the reserved answer inline and saves before offering Send reply", async (t) => {
+test("Save draft opens the exact edited reply before the next dashboard sweep", async (t) => {
   const { page, fixture, pane, button } = await open(t);
   const sent = page.waitForRequest("**" + doc + "/email-compositions");
   await button("Write reply").click();
@@ -93,12 +94,12 @@ test("Write reply edits the reserved answer inline and saves before offering Sen
   await body.fill("Thursday afternoon?");
   await page.route("**" + doc + "/turns/" + turn.id + "/confirmation", (route) => {
     assert.deepEqual(route.request().postDataJSON().edits, { subject: "Tour", body: "Thursday afternoon?" });
-    fixture.state.items = [draftCard(), mailCard];
     fixture.state.draft.body = "Thursday afternoon?";
     return route.fulfill({ json: { result: { kind: "reply_draft", id: id(20), existing: false } } });
   });
   await button("Save draft").click();
-  await expect(button("Send reply")).toBeVisible();
+  await expect(pane.getByText("Thursday afternoon?", { exact: true })).toBeVisible();
+  await expect(button("Send reply")).toBeEnabled();
   assert.equal(fixture.state.draftWrites.length, 0);
 });
 test("cancel during reservation cancels the received turn without showing its answer", async (t) => {
@@ -115,7 +116,7 @@ test("cancel during reservation cancels the received turn without showing its an
   await expect(pane.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
 });
 
-test("a question keeps the brief and a racing draft opens with recoverable edits", async (t) => {
+test("a racing draft opens before the next dashboard sweep with recoverable edits", async (t) => {
   const { page, fixture, pane, button, instructions } = await open(t, 1280, 640);
   await page.route(
     "**" + doc + "/conversations/" + id(80),
@@ -140,7 +141,6 @@ test("a question keeps the brief and a racing draft opens with recoverable edits
   await button("Write reply").click();
   await pane.getByRole("textbox", { name: "Message", exact: true }).fill("Two on Thursday?");
   await page.route("**" + doc + "/turns/" + turn.id + "/confirmation", (route) => {
-    fixture.state.items = [draftCard(), mailCard];
     return route.fulfill({ json: { result: { kind: "reply_draft", id: id(20), existing: true } } });
   });
   await button("Save draft").click();
