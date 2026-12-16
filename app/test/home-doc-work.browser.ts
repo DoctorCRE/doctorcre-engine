@@ -272,19 +272,41 @@ test("approval checks the version that was opened before a newer draft arrives",
   await expect(card.getByLabel("Message")).toHaveValue("My revision to the original reply.");
 });
 
-test("refreshing while ready work is unavailable keeps the open editor and unsaved wording", async (t) => {
-  const { page } = await open(t, 1440);
-  const card = page.locator(".home-doc-work-card");
-  await page
-    .locator(".home-move-list")
-    .getByRole("button", { name: /Prepare lease follow-up/ })
-    .click();
-  await card.getByRole("button", { name: "Edit before approving" }).click();
-  await card.getByLabel("Message").fill("Keep this unsaved reply.");
-  await page.route(workPath + "/ready", (route) =>
-    route.fulfill({ status: 503, json: { error: "database_unavailable" } }),
-  );
-  await page.getByRole("button", { name: "Refresh Home" }).click();
-  await expect(page.getByText("Doc work unavailable.", { exact: true })).toBeVisible();
-  await expect(card.getByLabel("Message")).toHaveValue("Keep this unsaved reply.");
-});
+for (const unavailable of ["ready", "ranked", "ranked and ready"] as const) {
+  test(`a failed ${unavailable} refresh keeps the open editor and recovers its read`, async (t) => {
+    const { page, result } = await open(t, 1440);
+    const card = page.locator(".home-doc-work-card");
+    const list = page.locator(".home-move-list");
+    const refresh = page.getByRole("button", { name: "Refresh Home" });
+    await list.getByRole("button", { name: /Prepare lease follow-up/ }).click();
+    await card.getByRole("button", { name: "Edit before approving" }).click();
+    await card.getByLabel("Message").fill("Keep this unsaved reply.");
+
+    const failures = [
+      ...(unavailable === "ready" ? [] : [{ path: `${workPath}/ranked`, warning: "Home ranking unavailable." }]),
+      ...(unavailable === "ranked" ? [] : [{ path: `${workPath}/ready`, warning: "Doc work unavailable." }]),
+    ];
+    let readsUnavailable = true;
+    for (const { path } of failures) {
+      await page.route(path, (route) =>
+        readsUnavailable ? route.fulfill({ status: 503, json: { error: "database_unavailable" } }) : route.fallback(),
+      );
+    }
+    await refresh.click();
+    for (const { warning } of failures) await expect(page.getByText(warning, { exact: true })).toBeVisible();
+    await expect(list.getByRole("button", { name: /Prepare lease follow-up/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(card.getByLabel("Message")).toHaveValue("Keep this unsaved reply.");
+
+    readsUnavailable = false;
+    const refreshed = { ...followUp, title: "Review current lease follow-up", version: "recovered" };
+    result.items = result.items.map((item) => (item.id === refreshed.id ? refreshed : item));
+    if (unavailable === "ranked and ready") await page.clock.fastForward(61_000);
+    else await refresh.click();
+    await expect(list.getByRole("button", { name: /Review current lease follow-up/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    for (const { warning } of failures) await expect(page.getByText(warning, { exact: true })).toHaveCount(0);
+    await expect(card.getByLabel("Message")).toHaveValue("Keep this unsaved reply.");
+  });
+}

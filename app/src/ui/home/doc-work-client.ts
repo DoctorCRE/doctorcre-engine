@@ -81,16 +81,23 @@ const rankedRow = z.object({
 const rankedHome = z.object({ items: z.array(rankedRow), unavailable_sources: z.array(z.string()) });
 export type RankedRow = z.infer<typeof rankedRow>;
 
-export async function readRankedDesk(signal: AbortSignal, previousReady: readonly ReadyDocWork[] = []) {
+type RankedDeskSnapshot = {
+  supported: boolean;
+  ranked: readonly RankedRow[];
+  ready: readonly ReadyDocWork[];
+};
+
+export async function readRankedDesk(signal: AbortSignal, previous?: RankedDeskSnapshot) {
   const [rank, ready] = await Promise.allSettled([
     readDocWork("/ranked", signal).then((data) => (data === null ? null : rankedHome.parse(data))),
     readReadyDocWork(signal),
   ]);
   const ranked = rank.status === "fulfilled" ? rank.value : null;
+  const retained = rank.status === "rejected" ? previous : undefined;
   return {
-    supported: ranked !== null,
-    ranked: ranked?.items ?? [],
-    ready: ready.status === "fulfilled" ? ready.value : previousReady,
+    supported: ranked !== null || retained?.supported === true,
+    ranked: ranked?.items ?? retained?.ranked ?? [],
+    ready: ready.status === "fulfilled" ? ready.value : (previous?.ready ?? []),
     unavailable: [
       ...(rank.status === "rejected" ? ["Home ranking"] : []),
       ...(ranked?.unavailable_sources ?? []).map(

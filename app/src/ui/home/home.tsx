@@ -1051,7 +1051,7 @@ function Inbox({
   const desk = useQuery({
     queryKey: deskKey,
     queryFn: ({ signal }) =>
-      readRankedDesk(signal, cache.getQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(deskKey)?.ready),
+      readRankedDesk(signal, cache.getQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(deskKey)),
     enabled: ownDesk,
     // eslint-disable-next-line no-restricted-syntax -- Query clears the minute clock on unmount. Ready work can arrive without a live notice.
     refetchInterval: (query) => (query.state.data?.supported ? 60_000 : false),
