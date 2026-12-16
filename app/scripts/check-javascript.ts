@@ -3,7 +3,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 type Scope = { vendorExceptions: string[]; legacyJavaScript: string[] };
 
@@ -52,7 +51,7 @@ export function unexpectedJavaScript(paths: string[], allowed: Scope): string[] 
   return paths.filter((path) => /\.(?:js|mjs|cjs|jsx)$/.test(path) && !exceptions.has(path));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   process.chdir(resolve(import.meta.dirname, ".."));
   const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
     encoding: "utf8",
