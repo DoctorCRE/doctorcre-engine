@@ -121,12 +121,23 @@ const flyerPages: FixturePage[] = [
   },
 ];
 
+const edgePages: FixturePage[] = [
+  {
+    texts: [
+      { x: 40, y: -6, text: "Lease Rate: $20.00/SF/YR NNN" },
+      { x: 40, y: 20, text: "Address: 6 Edge Row, Austin, TX 78701" },
+    ],
+    images: [photo(-40, 600, 300, 300), photo(700, 100, 300, 300)],
+  },
+];
+
 export const fixtureReports = {
   costar: buildPdf({ pages: costarPages }),
   loopnet: buildPdf({ pages: loopnetPages }),
   crexi: buildPdf({ pages: crexiPages }),
   flyer: buildPdf({ pages: flyerPages, openActionScript: "this.submitForm('https://example.com/collect')" }),
   scan: buildPdf({ pages: [{ images: [photo(0, 0, 612, 792)] }, { images: [photo(0, 0, 612, 792)] }] }),
-  encrypted: buildPdf({ pages: costarPages, userPassword: "fixture" }),
+  edge: buildPdf({ pages: edgePages }),
+  encrypted: buildPdf({ pages: costarPages, encrypted: true }),
   corrupt: new TextEncoder().encode("%PDF-1.7\nthis file was cut off during download"),
 };

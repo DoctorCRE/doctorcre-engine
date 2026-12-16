@@ -38,6 +38,8 @@ export function png(width: number, height: number) {
 type Document = { id: string; deal: string; sha256: string; kind: string; name: string };
 type Crop = { id: string; deal: string; documentId: string; bytes: Uint8Array; metadata: Record<string, unknown> };
 
+const validBox = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) =>
+  x >= 0 && y >= 0 && width > 0 && height > 0 && Math.max(x, y, width, height) <= 20_000;
 const refuse = (field: string) => Response.json({ error: "invalid_field_value", fields: [field] }, { status: 422 });
 const documentsOf = (evidence: EvidenceRef[]) =>
   evidence.flatMap((source) => (source.kind !== "research" && source.documentId ? [source.documentId] : []));
@@ -74,6 +76,7 @@ export function partnerApp() {
       const evidence = evidenceOf(candidate);
       for (const source of evidence) {
         if (source.kind === "research" || !source.documentId) continue;
+        if (source.kind === "listing" && source.bounds && !validBox(source.bounds)) return refuse("evidence");
         const document = documents.get(source.documentId);
         if (document?.deal !== deal || (source.kind === "listing" && document.sha256 !== source.digest))
           return refuse("evidence");
@@ -108,6 +111,11 @@ export function partnerApp() {
     if (filing?.[1] && method === "POST") {
       const body = JSON.parse(String(init.body));
       if (!uploads.has(body.sha256)) return Response.json({ error: "file_not_uploaded" }, { status: 409 });
+      const prior = [...documents.values()].find(({ deal, sha256 }) => deal === filing[1] && sha256 === body.sha256);
+      if (prior)
+        return prior.name === body.name && prior.kind === body.kind
+          ? Response.json({ document_id: prior.id, deal_id: filing[1] })
+          : Response.json({ error: "already_filed", document_id: prior.id }, { status: 409 });
       const id = crypto.randomUUID();
       documents.set(id, { id, deal: filing[1], sha256: body.sha256, kind: body.kind, name: body.name });
       return Response.json({ document_id: id, deal_id: filing[1] }, { status: 201 });
@@ -128,7 +136,7 @@ export function partnerApp() {
       if (sha256(bytes) !== metadata.sha256 || bytes.length !== metadata.bytes || image.type !== metadata.contentType)
         return refuse("image");
       const { x, y, width, height } = metadata.bounds;
-      if (x < 0 || y < 0 || x + width > metadata.pageWidth || y + height > metadata.pageHeight)
+      if (!validBox(metadata.bounds) || x + width > metadata.pageWidth || y + height > metadata.pageHeight)
         return refuse("metadata");
       const id = crypto.randomUUID();
       crops.set(id, { id, deal: crop[1], documentId: document.id, bytes, metadata });

@@ -187,24 +187,20 @@ export function mountListingImport(
       body: JSON.stringify({ idempotency_key: crypto.randomUUID(), sha256: digest, name: name.trim(), kind: "other" }),
       signal: AbortSignal.timeout(15_000),
     });
-    const body: { document_id?: unknown } = filed.ok ? await filed.json() : {};
-    return typeof body.document_id === "string" ? body.document_id : undefined;
+    const body: { error?: unknown; document_id?: unknown } = filed.ok || filed.status === 409 ? await filed.json() : {};
+    const usable = filed.ok || body.error === "already_filed";
+    return usable && typeof body.document_id === "string" && body.document_id ? body.document_id : undefined;
   }
 
   async function uploadCrop(file: ListingFile, reader: ListingReader, crop: ListingCrop) {
-    const right = Math.min(crop.box.x + crop.box.width, crop.pageWidth);
-    const bottom = Math.min(crop.box.y + crop.box.height, crop.pageHeight);
-    const x = Math.max(0, crop.box.x);
-    const y = Math.max(0, crop.box.y);
-    const bounds = { x, y, width: right - x, height: bottom - y };
-    const image = await reader.render(crop.page, bounds);
+    const image = await reader.render(crop.page, crop.box);
     const metadata = {
       documentId: file.documentId,
       documentDigest: file.digest,
       page: crop.page,
       pageWidth: crop.pageWidth,
       pageHeight: crop.pageHeight,
-      bounds,
+      bounds: crop.box,
       contentType: image.contentType,
       sha256: await digestOf(image.bytes.slice().buffer),
       bytes: image.bytes.byteLength,
@@ -290,7 +286,7 @@ export function mountListingImport(
       selected() {
         const value = offerings.find(([option]) => option === offering.value)?.[0];
         const streetText = street.value.trim();
-        if (!accept.checked || !value || !streetText) return;
+        if (fieldset.disabled || !accept.checked || !value || !streetText) return;
         const suiteText = suite.value.trim();
         const identity = {
           ...row.identity,

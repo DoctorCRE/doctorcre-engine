@@ -208,3 +208,75 @@ test("a report filed on another deal fails at save and leaves the draft and its 
   const row = card("flyer.pdf").querySelector<HTMLFieldSetElement>("fieldset[data-anchor]");
   assert.equal(row?.disabled, false);
 });
+
+const batchAt = (server: ReturnType<typeof partnerApp>, index: number) => {
+  const command = server.commands[index];
+  return command?.command === "stageCandidates" ? command.batch : undefined;
+};
+
+test("a report already on the deal under another name reuses that filed document", async () => {
+  const { server, panel, card, submit, status } = await setup();
+  await panel.add([pdf(fixtureReports.flyer, "flyer.pdf"), pdf(fixtureReports.flyer, "flyer copy.pdf")]);
+  const [filed, ...others] = server.documents.values();
+  assert.equal(others.length, 0);
+  assert.match(status("flyer copy.pdf"), /1 property found/);
+  await submit(card("flyer copy.pdf").querySelector("form"));
+  assert.match(status("flyer copy.pdf"), /Staged 1 property/);
+  const source = batchAt(server, 0)?.candidates[0]?.source;
+  assert.equal(source?.kind === "listing" && source.documentId, filed?.id);
+});
+
+test("staging another LoopNet suite later sends only that suite and uploads only its crop", async () => {
+  const { server, panel, card, submit } = await setup();
+  await panel.add([pdf(fixtureReports.loopnet, "survey.pdf")]);
+  const survey = card("survey.pdf");
+  const [, later] = survey.querySelectorAll<HTMLFieldSetElement>("fieldset[data-anchor]");
+  const accept = later?.querySelector<HTMLInputElement>('input[name="accept"]');
+  const photo = later?.querySelector<HTMLInputElement>('input[name="crop"]');
+  assert.ok(accept && photo);
+  accept.checked = false;
+  await submit(survey.querySelector("form"));
+  assert.deepEqual(
+    batchAt(server, 0)?.candidates.map(({ identity }) => identity.suite),
+    ["110"],
+  );
+
+  accept.checked = true;
+  photo.checked = true;
+  await submit(survey.querySelector("form"));
+  const candidates = batchAt(server, 1)?.candidates ?? [];
+  assert.deepEqual(
+    candidates.map(({ identity, media }) => [identity.suite, media.map(({ kind }) => kind)]),
+    [["240", ["photo"]]],
+  );
+  assert.deepEqual(
+    [...server.crops.values()].map(({ metadata }) => [metadata.page, metadata.bounds]),
+    [
+      [2, { x: 80, y: 120, width: 300, height: 200 }],
+      [1, { x: 40, y: 90, width: 420, height: 260 }],
+    ],
+  );
+});
+
+test("text above the page and photos past its edges stage with in-page bounds and crops", async () => {
+  const { server, panel, card, submit, status } = await setup();
+  await panel.add([pdf(fixtureReports.edge, "edge.pdf")]);
+  const edge = card("edge.pdf");
+  assert.equal(edge.querySelectorAll('input[name="crop"]').length, 1);
+  await submit(edge.querySelector("form"));
+  assert.match(status("edge.pdf"), /Staged 1 property/);
+  const [candidate] = batchAt(server, 0)?.candidates ?? [];
+  const bounds = Object.values(candidate?.facts ?? {}).flatMap((fact) =>
+    fact?.state === "sourced"
+      ? fact.evidence.flatMap((source) => (source.kind === "listing" ? [source.bounds] : []))
+      : [],
+  );
+  assert.deepEqual(
+    bounds.map((box) => box && [box.y, box.height > 0]),
+    [[0, true]],
+  );
+  assert.deepEqual(
+    [...server.crops.values()].map(({ metadata }) => metadata.bounds),
+    [{ x: 0, y: 600, width: 260, height: 192 }],
+  );
+});

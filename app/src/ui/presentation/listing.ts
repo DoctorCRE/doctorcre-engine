@@ -291,6 +291,18 @@ function keyValues(pages: Line[][], consumed: Set<Line>) {
   return values;
 }
 
+/**
+ * Keeps a box inside the page and Slice 1's 20,000-point limit, or drops it when no area is left. Whole points keep
+ * x + width exactly at the page edge, where a float sum can overshoot it.
+ */
+function clip(box: Box, page: Pick<SourcePage, "width" | "height">): Box | undefined {
+  const x = Math.max(0, Math.floor(box.x));
+  const y = Math.max(0, Math.floor(box.y));
+  const right = Math.min(Math.ceil(box.x + box.width), Math.floor(page.width), 20_000);
+  const bottom = Math.min(Math.ceil(box.y + box.height), Math.floor(page.height), 20_000);
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
+}
+
 function boundsOf(cells: Cell[]): Box {
   const left = Math.min(...cells.map(({ box }) => box.x));
   const top = Math.min(...cells.map(({ box }) => box.y));
@@ -313,9 +325,12 @@ function cropsOf(pages: SourcePage[], rows: ListingRow[]): ListingCrop[] {
     const text = page.spans.map(({ text }) => text).join("\n");
     if (/listing contact|presented by|exclusively listed|@|\(\d{3}\)\s?\d{3}-\d{4}/i.test(text)) return [];
     const floorPlan = /floor\s?plan/i.exec(text);
+    const drawing = floorPlan && page.drawing && clip(page.drawing, page);
     const regions = [
-      ...page.images.filter(({ width, height }) => width * height >= page.width * page.height * 0.02),
-      ...(floorPlan && page.drawing ? [page.drawing] : []),
+      ...page.images
+        .flatMap((image) => clip(image, page) ?? [])
+        .filter(({ width, height }) => width * height >= page.width * page.height * 0.02),
+      ...(drawing ? [drawing] : []),
     ];
     const suite = floorPlan && /(?:suite|ste\.?|unit)\s+([\w-]+)/i.exec(text)?.[1];
     const onPage = rows.filter((row) => row.page === page.page);
@@ -397,15 +412,19 @@ export function extractListings(pages: SourcePage[], file: ListingFile): Listing
     });
   }
 
-  const evidence = (page: number, anchor: string, cells: Cell[]): EvidenceRef => ({
-    kind: "listing",
-    documentId: file.documentId,
-    digest: file.digest,
-    page,
-    anchor: anchor.slice(0, 300),
-    bounds: boundsOf(cells),
-    provider,
-  });
+  const evidence = (page: number, anchor: string, cells: Cell[]): EvidenceRef => {
+    const sheet = pages.find((source) => source.page === page);
+    const bounds = sheet && clip(boundsOf(cells), sheet);
+    return {
+      kind: "listing",
+      documentId: file.documentId,
+      digest: file.digest,
+      page,
+      anchor: anchor.slice(0, 300),
+      ...(bounds && { bounds }),
+      provider,
+    };
+  };
 
   const rows = raw.map((row): ListingRow => {
     const value = (field: Field) =>

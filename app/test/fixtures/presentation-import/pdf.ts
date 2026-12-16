@@ -12,42 +12,14 @@ export type FixturePage = {
   lines?: Box[];
   link?: { box: Box; uri: string };
 };
-type FixturePdf = { pages: FixturePage[]; userPassword?: string; openActionScript?: string };
+type FixturePdf = { pages: FixturePage[]; encrypted?: boolean; openActionScript?: string };
 
-const padding = Buffer.from("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a", "hex");
-
-function rc4(key: Buffer, data: Buffer) {
-  const state = Array.from({ length: 256 }, (_, index) => index);
-  for (let i = 0, j = 0; i < 256; i++) {
-    j = (j + (state[i] ?? 0) + (key[i % key.length] ?? 0)) & 255;
-    [state[i], state[j]] = [state[j] ?? 0, state[i] ?? 0];
-  }
-  const out = Buffer.alloc(data.length);
-  for (let n = 0, i = 0, j = 0; n < data.length; n++) {
-    i = (i + 1) & 255;
-    j = (j + (state[i] ?? 0)) & 255;
-    [state[i], state[j]] = [state[j] ?? 0, state[i] ?? 0];
-    out[n] = (data[n] ?? 0) ^ (state[((state[i] ?? 0) + (state[j] ?? 0)) & 255] ?? 0);
-  }
-  return out;
-}
-
-const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
-const padded = (password: string) => Buffer.concat([Buffer.from(password, "latin1"), padding]).subarray(0, 32);
-
-/** Standard security handler, revision 2: PDF.js refuses to open it without the user password. */
-function encryption(userPassword: string, documentId: Buffer) {
-  const owner = rc4(md5(padded(`${userPassword}-owner`)).subarray(0, 5), padded(userPassword));
-  const permissions = Buffer.alloc(4);
-  permissions.writeInt32LE(-4);
-  const key = md5(padded(userPassword), owner, permissions, documentId).subarray(0, 5);
-  const user = rc4(key, padding);
-  return `<< /Filter /Standard /V 1 /R 2 /O <${owner.toString("hex")}> /U <${user.toString("hex")}> /P -4 >>`;
-}
+/** Standard security handler entries that no password matches, so PDF.js refuses to open the file. */
+const lockedDictionary = `<< /Filter /Standard /V 1 /R 2 /O <${"5a".repeat(32)}> /U <${"a5".repeat(32)}> /P -4 >>`;
 
 const escapeText = (text: string) => text.replace(/[\\()]/g, (match) => `\\${match}`);
 
-export function buildPdf({ pages, userPassword, openActionScript }: FixturePdf) {
+export function buildPdf({ pages, encrypted, openActionScript }: FixturePdf) {
   const objects: (string | Buffer)[] = [];
   const add = (body: string | Buffer) => objects.push(body);
   const stream = (dictionary: string, bytes: Buffer) =>
@@ -109,9 +81,9 @@ export function buildPdf({ pages, userPassword, openActionScript }: FixturePdf) 
     add(`<< /S /JavaScript /JS (${escapeText(openActionScript)}) >>`);
     objects[0] = `<< /Type /Catalog /Pages 2 0 R /OpenAction ${objects.length} 0 R >>`;
   }
-  const documentId = md5(Buffer.from(JSON.stringify(pages)));
-  if (userPassword) add(encryption(userPassword, documentId));
-  const encrypt = userPassword ? objects.length : 0;
+  const documentId = createHash("sha256").update(JSON.stringify(pages)).digest().subarray(0, 16);
+  if (encrypted) add(lockedDictionary);
+  const encrypt = encrypted ? objects.length : 0;
 
   const chunks = [Buffer.from("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", "latin1")];
   const offsets: number[] = [];
