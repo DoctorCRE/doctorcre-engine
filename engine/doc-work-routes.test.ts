@@ -567,3 +567,84 @@ test("the ranked read separates the owner's older suggestion from a current one 
 	assert.deepEqual(after.older_suggestions, []);
 	assert.ok(after.items.some((item) => item.record.ref.id === current));
 });
+
+test("an approved weekly letter stays on Home until its owner records one mailing", async (t) => {
+	const f = await fixture(t);
+	const candidate = randomUUID();
+	await f.db.query(`
+		set local engine.user_id = '${f.owner}';
+		insert into role(slug,label) values ('lead','Lead');
+		insert into stage(role,slug,label) values ('lead','new','New');
+		insert into how_found(slug,label) values ('public_records','Public records');
+		insert into candidate(id,source,source_key,name,qualification,source_row)
+			values ('${candidate}','fixture','postal','Example Practice','Example signal','{"mailing_address":"Box 4, Example City"}');
+		insert into doc_event(occurrence_key,kind,owner_user_id,record_kind,record_id,source_version)
+		select 'weekly_practice_list:2026-12-14:${candidate}', 'weekly_practice_list','${f.owner}','candidate','${candidate}',max(id)::text
+			from change where table_name='candidate' and record=jsonb_build_object('id','${candidate}'::uuid);
+		insert into doc_work(event_id,owner_user_id,state,run_ceiling_seconds,spend_ceiling_cents,title,why_now,finished_at)
+		select id,owner_user_id,'ready',1200,0,'Mail a letter to Example Practice','Box 4, Example City',now() from doc_event;
+	`);
+	const [work] = await f.list();
+	assert.ok(work);
+	const path = `${base}/${work.id}`;
+	const sent = (idempotency_key = randomUUID(), caller = partner) =>
+		f.save(caller, `${path}/mark-sent`, { idempotency_key });
+	assert.equal((await sent())[0], 409);
+	const [status, result] = await f.save(partner, `${path}/approve`, {
+		version: work.version,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(status, 200, JSON.stringify(result));
+	const {
+		rows: [lead],
+	} = await f.db.query(
+		"select party_id from party_role where role='lead' and owner_user_id=$1",
+		[f.owner],
+	);
+	assert.ok(lead);
+	assert.equal(
+		(await f.db.query("select from activity where kind='mail'")).rowCount,
+		0,
+	);
+	const ranked = async (caller = partner) =>
+		(
+			await f.read<Awaited<ReturnType<typeof readRankedHome>>>("ranked", caller)
+		).items.some(({ record }) => record.ref.id === work.id);
+	assert.equal(await ranked(), true);
+	assert.equal(await ranked(peer), false);
+	assert.deepEqual(await f.list(peer), []);
+	assert.partialDeepStrictEqual(await f.list(), [
+		{ id: work.id, state: "approved" },
+	]);
+	assert.equal((await sent(randomUUID(), peer))[0], 404);
+	const keys = [randomUUID(), randomUUID()];
+	const results = await Promise.all(keys.map((key) => sent(key)));
+	assert.deepEqual(
+		results.map(([code]) => code).sort(),
+		[200, 409],
+		JSON.stringify(results),
+	);
+	const winner = results.findIndex(([code]) => code === 200);
+	const receipt = results[winner]?.[1];
+	assert.equal(receipt?.state, "sent");
+	assert.deepEqual(await sent(keys[winner]), [
+		200,
+		{ ...receipt, replayed: true },
+	]);
+	assert.equal((await sent(keys[winner], peer))[0], 404);
+	assert.deepEqual(
+		(
+			await f.db.query(`select a.id,link.party_id,a.changed_by_user_id from activity a
+		join activity_about link on link.activity_id=a.id where a.kind='mail'`)
+		).rows,
+		[
+			{
+				id: receipt.activity_id,
+				party_id: lead.party_id,
+				changed_by_user_id: f.owner,
+			},
+		],
+	);
+	assert.deepEqual(await f.list(), []);
+	assert.equal(await ranked(), false);
+});

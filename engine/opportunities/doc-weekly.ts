@@ -3,17 +3,27 @@ import type { OpportunityPractice } from "../../shared/opportunities.ts";
 import { practiceContactHeld } from "../contact-holds.ts";
 import { docRunCeilings } from "../doc-run-ceilings.ts";
 import { failureKind } from "../failure.ts";
+import { enrollCampaign, sequences } from "../lead-management/campaigns.ts";
 import { candidateFields } from "../lead-management/classify.ts";
-import { sourceEmail, usableCandidateEmail } from "../lead-management/hub.ts";
+import { balancedPicks } from "../lead-management/daily-outreach.ts";
+import {
+	candidateById,
+	promoteCandidate,
+	sourceEmail,
+	usableCandidateEmail,
+} from "../lead-management/hub.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { stampNextSave } from "../next-save.ts";
+import { createStep } from "../next-steps.ts";
 import { prospectBlock } from "../prospect-eligibility.ts";
+import { lockLead } from "../prospects/membership.ts";
 import { centralDay, centralWeek, shiftDay } from "./timing.ts";
 import { readOpportunityWeek } from "./week.ts";
 
 type Tx = Transaction<DB>;
 type Contact = {
+	candidate_id: string | null;
 	id: string;
 	name: string;
 	source_row: unknown;
@@ -23,6 +33,7 @@ type Contact = {
 	outcome: string | null;
 	staff: string | null;
 	rapport: string | null;
+	last_letter_date: string | null;
 	notes: string | null;
 	return_on: string | null;
 	vendor: string | null;
@@ -35,6 +46,72 @@ type Touch = {
 	why_now: string;
 };
 const weeklyLimit = 8;
+export const markSentVerb = "doc-work-mark-sent";
+const letterTitle = "Mail a letter to ";
+export const fieldNotesTitle = "Field Notes · ";
+const emailTitle = "Email ";
+export const unsentLetter = sql`w.state = 'approved' and e.kind = 'weekly_practice_list'
+	and starts_with(w.title, ${letterTitle})
+	and not exists (
+		select from save_receipt r where r.knowledge_user_id = w.owner_user_id
+			and r.verb = ${markSentVerb} and r.answer->>'work_id' = w.id::text
+	)`;
+
+type WeeklyWork = {
+	record_id: string;
+	record_kind: string;
+	owner_user_id: string;
+	title: string;
+};
+
+export async function weeklyLead(tx: Tx, work: WeeklyWork) {
+	const { record_kind, record_id: id, owner_user_id: owner } = work;
+	if (record_kind !== "candidate" && record_kind !== "party") return;
+	const party =
+		record_kind === "candidate"
+			? (await promoteCandidate(tx, { id, owner, stage: "new" })).party_id
+			: id;
+	const lead = await lockLead(tx, party);
+	return lead?.owner_user_id === owner ? party : undefined;
+}
+
+export async function approveWeeklyTouch(tx: Tx, work: WeeklyWork) {
+	const { record_kind, record_id: id, owner_user_id: owner, title } = work;
+	if (record_kind !== "candidate" && record_kind !== "party") return false;
+	const at = new Date().toISOString();
+	const contact = (await contacts(tx, owner, [id], at)).get(id);
+	if (!contact) return false;
+	if (title.startsWith(fieldNotesTitle)) return !!contact.candidate_id;
+	if (title.startsWith(letterTitle)) return !!(await weeklyLead(tx, work));
+	if (!title.startsWith(emailTitle) || !contact.usable_email) return false;
+	const candidate =
+		contact.candidate_id && (await candidateById(tx, contact.candidate_id));
+	if (candidate) {
+		const [pick] = balancedPicks(
+			[candidate],
+			(await sequences(tx)).filter((s) => s.active && s.steps.length),
+		);
+		if (pick) {
+			const audience =
+				record_kind === "candidate"
+					? { candidate_ids: [id] }
+					: { party_ids: [id] };
+			const batch = await enrollCampaign(tx, owner, {
+				sequence_id: pick.sequence.id,
+				...audience,
+			});
+			return batch.previews.length > 0;
+		}
+	}
+	const party_id = await weeklyLead(tx, work);
+	if (!party_id) return false;
+	await createStep(tx, {
+		party_id,
+		what: title,
+		due_on: centralDay(at),
+	});
+	return true;
+}
 
 const vendorPath = (today: string) => sql`
 	with practice as (
@@ -58,18 +135,7 @@ const vendorPath = (today: string) => sql`
 	where not ${practiceContactHeld(sql.ref("vendor.id"))}
 	order by path.priority, vendor.id limit 1`;
 
-async function contacts(
-	tx: Tx,
-	owner: string,
-	practices: OpportunityPractice[],
-	at: string,
-) {
-	const ids = practices
-		.filter(
-			(p) =>
-				p.contact !== "do_not_contact" && (!p.review?.reviewer || p.review.own),
-		)
-		.map((p) => p.id);
+async function contacts(tx: Tx, owner: string, ids: string[], at: string) {
 	const { rows } = await sql<Contact>`
 		with sources as (
 			select distinct on (coalesce(promoted_party_id, id)) id, promoted_party_id, name, source_row, state, status, action_channel
@@ -79,7 +145,7 @@ async function contacts(
 			order by coalesce(promoted_party_id, id), changed_at desc, id
 		), visits as (
 			select distinct on (target) target, count(*) over (partition by target)::int as visits,
-				outcome, next_visit_on, notes, first_value(staff_contact_name) over (
+				visited_at, outcome, next_visit_on, notes, first_value(staff_contact_name) over (
 					partition by target order by staff_contact_name is null, visited_at desc, id
 				) as staff
 			from (
@@ -89,11 +155,16 @@ async function contacts(
 			) history where target = any(${ids}::uuid[])
 			order by target, visited_at desc, id
 		)
-		select target.id, coalesce(p.name, c.name) as name, c.source_row, c.state as postal_region,
+		select target.id, c.id as candidate_id, coalesce(p.name, c.name) as name, c.source_row, c.state as postal_region,
 			case when p.id is null then ${usableCandidateEmail} and ch.checked_at <= ${at}::timestamptz
 				else pe.address is not null end
 				and (ch.status is distinct from 'mx_ok' or coalesce(control.allow_mx_only, true)) as usable_email,
 			coalesce(visit.visits, 0) as visits, visit.outcome, visit.staff, visit.notes, visit.next_visit_on::text as return_on,
+			(select (max(a.happened_at) at time zone 'America/Chicago')::date::text
+				from activity_about link join activity a on a.id = link.activity_id
+				where link.party_id = p.id and a.kind = 'mail' and a.happened_at <= ${at}::timestamptz
+					and (visit.visited_at is null or a.happened_at > visit.visited_at)
+					and coalesce(a.changed_by_user_id, a.changed_for_user_id) = ${owner}) as last_letter_date,
 			(select left(a.summary, 140) from activity_about link join activity a on a.id = link.activity_id
 				where link.party_id = p.id and a.kind in ('note', 'meeting') and a.happened_at <= ${at}::timestamptz
 					and a.summary ~* '(front desk|office manager|receptionist|staff)'
@@ -111,6 +182,12 @@ async function contacts(
 		where (c.status = 'unreviewed' or (lead.owner_user_id = ${owner} and
 			${prospectBlock({ party: sql.ref("p.id"), email: sql.ref("pe.address"), phone: sql`null`, npi: sql`null` })} is null))
 			and visit.outcome is distinct from 'not_interested'
+			and not exists (
+				select from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+				left join candidate original on e.record_kind = 'candidate' and original.id = e.record_id
+				where w.owner_user_id = ${owner} and ${unsentLetter}
+					and coalesce(original.promoted_party_id, e.record_id) = target.id
+			)
 			and not exists (select from lead_contact_draft d where d.party_id = p.id)
 			and not exists (
 				select from lead_sequence_enrollment e left join candidate ec on ec.id=e.candidate_id
@@ -143,6 +220,7 @@ function fieldNotes(
 		[...new Set([name, c.name, p.specialty])].filter(Boolean).join(" · "),
 		location,
 		[p.timing.window?.label, hook].filter(Boolean).join(" · "),
+		...(c.last_letter_date ? [`Letter mailed · ${c.last_letter_date}`] : []),
 		...(c.staff ? [`Front desk · ${c.staff}`] : []),
 		...(c.rapport ? [c.rapport] : []),
 	];
@@ -194,7 +272,7 @@ function touchFor(
 		return {
 			...base,
 			channel: "email",
-			title: `Email ${name}`,
+			title: emailTitle + name,
 			why_now: compact(hook),
 		};
 	const street =
@@ -226,18 +304,18 @@ function touchFor(
 		c.return_on !== null &&
 		c.return_on >= week &&
 		c.return_on < shiftDay(week, 7);
-	if (mail && !(office && planned))
+	if (mail && !c.last_letter_date && !(office && planned))
 		return {
 			...base,
 			channel: "mail",
-			title: `Mail a letter to ${name}`,
+			title: letterTitle + name,
 			why_now: `${compact(hook)}\n${compact(mail)}`,
 		};
 	if (!office) return null;
 	return {
 		...base,
 		channel: "walk_in",
-		title: `Field Notes · ${name}`,
+		title: fieldNotesTitle + name,
 		why_now: fieldNotes(p, c, { name, location, hook, planned }),
 	};
 }
@@ -298,7 +376,14 @@ export function buildWeeklyDocList(
 			.where("is_account_partner", "=", true)
 			.executeTakeFirstOrThrow();
 		const { practices } = await readOpportunityWeek(tx, owner, week, at);
-		const byId = await contacts(tx, owner, practices, at);
+		const ids = practices
+			.filter(
+				(p) =>
+					p.contact !== "do_not_contact" &&
+					(!p.review?.reviewer || p.review.own),
+			)
+			.map((p) => p.id);
+		const byId = await contacts(tx, owner, ids, at);
 		const touches: Touch[] = [];
 		const refused: { id: string; reason: "no_channel" }[] = [];
 		for (const practice of practices) {

@@ -281,7 +281,14 @@ leadManagement.post("/lead-management/walk-ins/plan", async (c) => {
 		await c.req.json().catch(() => undefined),
 	);
 	if (!input.success) return c.json({ error: "invalid_body" }, 400);
-	return read(c, (tx) => officeVisitPlan(tx, input.data));
+	const writer = c.env.DATABASE_WRITER?.connectionString;
+	if (!writer) return c.json({ error: "database_unavailable" }, 503);
+	return c.json(
+		await nextTransaction(writer, "job", async (tx) => {
+			await stampNextSave(tx, { user: c.get("partner").slug });
+			return officeVisitPlan(tx, input.data);
+		}),
+	);
 });
 leadManagement.post(
 	"/lead-management/walk-ins",

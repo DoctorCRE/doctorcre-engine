@@ -750,7 +750,7 @@ for (const [actor, readsOn, savesOn] of [
     const writes: Record<string, unknown>[] = [],
       uploads: unknown[] = [],
       uploadRequests: string[] = [];
-    const revised = { id: crypto.randomUUID(), name: "Revised plan.pdf", kind: "lease", version: 3 };
+    const revised = { id: crypto.randomUUID(), name: "Example Plan v3.pdf", kind: "lease", version: 3 };
     const env = {
       ENGINE_ROUTING: {
         get: async (key: string) =>
@@ -1022,20 +1022,19 @@ for (const [actor, readsOn, savesOn] of [
       assert.deepEqual(opened, [plan, letter, earlierPlan]);
       assert.doesNotMatch(await renderedText(tab), /2026-11-01T/);
       assert.deepEqual(carr, []);
-      const upload = tab.getByRole("button", { name: "Upload to this deal", exact: true });
+      const upload = tab.locator(".deal-file-drop");
       if (savesOn) {
         await upload.waitFor({ timeout: 5000 });
         const type = tab.getByLabel("Document type");
-        const replaces = tab.getByLabel("Replaces");
-        const file = tab.getByLabel("File", { exact: true });
+        const file = tab.getByLabel("Files", { exact: true });
+        const queue = tab.getByRole("region", { name: "Upload queue" });
         await type.selectOption({ label: "Lease" });
         await file.setInputFiles({
           name: "Large plan.pdf",
           mimeType: "application/pdf",
           buffer: Buffer.alloc(25 * 1024 * 1024 + 1),
         });
-        await upload.click();
-        await tab.getByText("Choose a file no larger than 25 MB.", { exact: true }).waitFor({ timeout: 5000 });
+        await queue.getByText("Choose a file no larger than 25 MB.", { exact: true }).waitFor({ timeout: 5000 });
         assert.deepEqual(uploadRequests, []);
 
         await file.setInputFiles({
@@ -1043,49 +1042,31 @@ for (const [actor, readsOn, savesOn] of [
           mimeType: "image/jpeg",
           buffer: Buffer.from("synthetic photo"),
         });
-        await upload.click();
-        await tab
+        await queue
           .getByText("Choose a PDF, Word, Excel or PowerPoint file.", { exact: true })
           .waitFor({ timeout: 5000 });
         assert.deepEqual(uploadRequests, []);
         assert.equal(await file.getAttribute("accept"), ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx");
-        await tab.getByText("PDF, Word, Excel or PowerPoint · Up to 25 MB", { exact: true }).waitFor();
+        await tab.getByText("PDF, Word, Excel or PowerPoint · Up to 25 MB each", { exact: true }).waitFor();
+        await queue.getByRole("button", { name: "Clear finished", exact: true }).click();
+        await queue.waitFor({ state: "detached" });
 
         await file.setInputFiles({ name: revised.name, mimeType: "application/pdf", buffer: bytes });
-        await tab
-          .getByText("Choose a PDF, Word, Excel or PowerPoint file.", { exact: true })
-          .waitFor({ state: "hidden" });
+        const replace = queue.getByRole("button", { name: "Replace Example Plan.pdf v2", exact: true });
+        await replace.waitFor();
+        assert.deepEqual(uploadRequests, [], "a newer version waits for the partner before it uploads");
         const back = page.getByRole("button", { name: "Back to deals", exact: true });
         const canceled = page.waitForEvent("dialog", { timeout: 5000 }).then(async (dialog) => {
           const message = dialog.message();
           await dialog.dismiss();
-          assert.equal(message, "Leave this deal and discard the selected file?");
+          assert.equal(message, "Leave this deal and cancel the uploads that have not finished?");
         });
         await Promise.all([canceled, back.click()]);
-        assert.equal(
-          await file.evaluate(
-            (input) =>
-              ((value) => {
-                if (value === null || value === undefined) throw new Error("Expected a value in the test fixture");
-                return value;
-              })(input instanceof HTMLInputElement ? input.files : null)[0]?.name,
-          ),
-          revised.name,
-        );
-        assert.deepEqual(await replaces.locator("option").allTextContents(), [
-          "None",
-          "Example Plan.pdf · Version 2",
-          "Example Plan.pdf · Version 1",
-        ]);
-        await replaces.selectOption(required(plan));
+        await replace.waitFor();
         await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
         await page.screenshot({ path: join(evidence, `engine-upload-${actor}.png`) });
-        await upload.click();
-        if (actor === "joe") {
-          await tab.getByText("Could not confirm the upload. Try again.").waitFor();
-          await upload.click();
-        }
-        await tab.getByRole("link", { name: "Revised plan.pdf, Version 3" }).waitFor();
+        await replace.click();
+        await tab.getByRole("link", { name: `${revised.name}, Version 3` }).waitFor();
         const firstWrite = required(writes[0]);
         const replay = writes[1];
         assert.deepEqual(firstWrite, {
@@ -1106,25 +1087,23 @@ for (const [actor, readsOn, savesOn] of [
           .or(other.getByRole("button", { name: "Add a document" }))
           .filter({ visible: true })
           .click();
-        await other.getByRole("link", { name: "Revised plan.pdf, Version 3" }).waitFor();
+        await other.getByRole("link", { name: `${revised.name}, Version 3` }).waitFor();
         await page.reload();
         await page
           .getByRole("tab", { name: "Documents", exact: true })
           .or(page.getByRole("button", { name: "Add a document" }))
           .filter({ visible: true })
           .click();
-        await tab.getByRole("link", { name: "Revised plan.pdf, Version 3" }).waitFor();
+        await tab.getByRole("link", { name: `${revised.name}, Version 3` }).waitFor();
         assert.equal(await tab.getByRole("link", { name: "Example Plan.pdf, Version 2" }).count(), 1);
-        await tab
-          .getByLabel("File", { exact: true })
-          .setInputFiles({ name: revised.name, mimeType: "application/pdf", buffer: bytes });
         await type.selectOption({ label: "LOI" });
-        await upload.click();
-        await tab.getByText("This file is already on this deal as Revised plan.pdf.").waitFor();
+        await tab
+          .getByLabel("Files", { exact: true })
+          .setInputFiles({ name: revised.name, mimeType: "application/pdf", buffer: bytes });
+        await queue.getByText(`Already on this deal as ${revised.name}`).waitFor();
         assert.equal(required(writes.at(-1)).supersedes_id, undefined);
         await tab.screenshot({ path: join(evidence, `engine-documents-${actor}.png`) });
-        const confirmed = page.waitForEvent("dialog", { timeout: 5000 }).then((dialog) => dialog.accept());
-        await Promise.all([confirmed, fromBoard ? page.evaluate(() => history.back()) : back.click()]);
+        await (fromBoard ? page.evaluate(() => history.back()) : back.click());
         await tab.waitFor({ state: "hidden" });
         assert.equal(new URL(page.url()).searchParams.get("deal"), null);
       } else {

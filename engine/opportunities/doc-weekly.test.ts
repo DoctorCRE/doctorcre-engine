@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { approveDocWork, listReadyDocWork } from "../doc-work-decisions.ts";
+import { officeVisitPlan } from "../lead-management/walkin.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
 import { buildWeeklyDocList } from "./doc-weekly.ts";
@@ -288,4 +290,81 @@ test("only Monday at 05:30 Central adds weekly work alongside daily briefs durin
 		).rows,
 		[f.emerald, f.harbor, f.emerald].map((record_id) => ({ record_id })),
 	);
+});
+
+async function approvePractice(
+	{
+		db,
+		connectionString,
+	}: Pick<
+		Awaited<ReturnType<typeof opportunityDatabase>>,
+		"db" | "connectionString"
+	>,
+	party: string,
+) {
+	await db.query(
+		"update doc_work set state='ready', finished_at=now() where state='queued'",
+	);
+	await nextTransaction(connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { user: "avery" });
+		const item = (await listReadyDocWork(tx)).items.find(
+			(w) => w.record_id === party,
+		);
+		assert.ok(item);
+		await approveDocWork(tx, {
+			id: item.id,
+			version: item.version,
+			idempotency_key: crypto.randomUUID(),
+			step_edits: [],
+			draft_edits: [],
+		});
+	});
+}
+
+test("a partner's mailed letter informs the next visit without counting as a visit", async (t) => {
+	const { db, connectionString } = await opportunityDatabase(t);
+	await db.query(`
+		set local engine.user_id = '${f.avery}';
+		insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id)
+		values ('fixture', 'postal', '{"street_address":"3 Example Way","practice_state":"Florida","zip":"00001"}',
+			'Example office', 'Matched', 'promoted', '${f.emerald}');
+		with letter as (
+			insert into activity(kind,happened_at,summary)
+			values ('mail','2026-12-07T18:00Z','Mailed a letter') returning id
+		) insert into activity_about(activity_id,party_id) select id,'${f.emerald}' from letter;
+	`);
+	const list = await buildWeeklyDocList(connectionString, "avery", monday);
+	const touch = list.queued.find((item) => item.id === f.emerald);
+	assert.equal(touch?.channel, "walk_in");
+	assert.match(touch.why_now, /Letter mailed · 2026-12-07/);
+	assert.match(touch.why_now, /Visit 1/);
+	await approvePractice({ db, connectionString }, f.emerald);
+	const plan = await nextTransaction(connectionString, "job", async (tx) => {
+		await stampNextSave(tx, { user: "avery" });
+		return officeVisitPlan(tx, { day: f.week, q: "", hours: [] });
+	});
+	assert.equal(plan.offices[0]?.field_notes, touch.why_now);
+	assert.deepEqual(plan.routes, []);
+});
+
+test("an existing lead without a matching campaign gets one assigned email follow-up across weeks", async (t) => {
+	const { db, connectionString } = await opportunityDatabase(t);
+	await db.query(`set engine.user_id = '${f.avery}';
+		update next_step set resolution='done', done_at=now() where party_id='${f.harbor}'`);
+	for (const date of [monday, new Date("2026-12-21T11:30Z")]) {
+		const list = await buildWeeklyDocList(connectionString, "avery", date);
+		const touch = list.queued.find((item) => item.id === f.harbor);
+		assert.equal(touch?.channel, "email");
+		await approvePractice({ db, connectionString }, f.harbor);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select what,owner_party_id from next_step where party_id=$1 and status='open'",
+					[f.harbor],
+				)
+			).rows,
+			[{ what: touch.title, owner_party_id: f.avery }],
+		);
+	}
+	assert.equal((await db.query("select from lead_outreach_send")).rowCount, 0);
 });
