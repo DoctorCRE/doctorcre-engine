@@ -13,6 +13,8 @@ import { readDocRecord } from "../doc-reads.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
+import { readNextBoard } from "./next-board.ts";
+import { readNextDealDetail } from "./next-detail.ts";
 
 const { db, setup, cleanup, save, readerUrl, writerUrl, connectionString } =
 	doorTest();
@@ -501,7 +503,7 @@ test("a partner saves each lease version and its dates in one transaction", asyn
 
 	await db.query(`begin; select set_config('engine.user_id', '${owner}', true);
 		update critical_date set status = 'open'
-		where deal_id = '${deal}' and kind = 'lease_commencement';
+		where lease_version_id = '${lease.lease_version_id}' and kind = 'lease_commencement';
 		insert into deal_property (deal_id, property_id) values ('${deal}', '${otherProperty}');
 		commit;`);
 	await offerFor(deal, 2, otherProperty);
@@ -550,7 +552,7 @@ test("a partner saves each lease version and its dates in one transaction", asyn
 	assert.deepEqual(
 		(
 			await db.query(
-				"select status from critical_date where deal_id = $1 and kind = 'lease_commencement' order by status",
+				"select status from critical_date where deal_id = $1 and lease_version_id is not null and kind = 'lease_commencement' order by status",
 				[deal],
 			)
 		).rows,
@@ -579,6 +581,19 @@ test("a refused lease save leaves no partial records", async () => {
 		"document_not_lease",
 	);
 	assert.equal((await extract(signed.path, pdf()))[0], 201);
+	const dateHistory = () =>
+		rows(
+			"select * from critical_date where deal_id = any($1::uuid[]) order by id",
+			[[unsigned.deal, loi.deal, signed.deal]],
+		);
+	const beforeRefusals = await dateHistory();
+	assert.ok(
+		beforeRefusals.every(
+			(date) =>
+				date.document_id === signed.document ||
+				date.document_id === loi.document,
+		),
+	);
 	await refusal(
 		save(job, endpoint, saveBody(signed.document)),
 		403,
@@ -671,12 +686,8 @@ test("a refused lease save leaves no partial records", async () => {
 			(await db.query("select from lease where deal_id = $1", [deal])).rowCount,
 			0,
 		);
-		assert.equal(
-			(await db.query("select from critical_date where deal_id = $1", [deal]))
-				.rowCount,
-			0,
-		);
 	}
+	assert.deepEqual(await dateHistory(), beforeRefusals);
 });
 
 const hash = "a".repeat(64);
@@ -2400,4 +2411,172 @@ test("a suite-specific amendment cannot split or rewrite a saved combined lease"
 		),
 		[{ version: 1, suites: 2 }],
 	);
+});
+
+test("filed PDFs propose only their fixed deadlines, once per kind and day", async () => {
+	for (const [pages, expected] of [
+		[
+			["LETTER OF INTENT\nExpiration Date: April 30, 2030"],
+			[["loi_expiry", "2030-04-30"]],
+		],
+		[
+			[
+				"PURCHASE AND SALE AGREEMENT\nEffective Date: 2030-05-01\nInspection Deadline: 05/15/2030\nClosing Date: June 1, 2030",
+			],
+			[
+				["phase_effective_date", "2030-05-01"],
+				["due_diligence", "2030-05-15"],
+				["phase_effective_date", "2030-06-01"],
+			],
+		],
+		[
+			[
+				"PURCHASE CONTRACT\nDue Diligence Deadline: 2030-06-07\nEstimated Closing Date: 2030-06-30\nEffective Date: 2030-02-30",
+			],
+			[["due_diligence", "2030-06-07"]],
+		],
+		[
+			[
+				...lease_pages,
+				"Rent Start: 2027-02-01\nOption 1 Notice Date: 2036-09-30\nOption 2 Notice: 2036-12-01",
+			],
+			[
+				["lease_commencement", "2027-01-01"],
+				["rent_start", "2027-02-01"],
+				["option_notice", "2036-09-30"],
+				["option_notice", "2036-12-01"],
+				["lease_end", "2036-12-31"],
+			],
+		],
+		[
+			[
+				"LEASE AMENDMENT\nExpiration Date: 2038-02-28\nOption 1 Notice: 30 days before expiration",
+			],
+			[["lease_end", "2038-02-28"]],
+		],
+		[
+			[
+				"COMMENCEMENT LETTER\nActual Commencement Date: 2027-01-15\nRent Start: 60 days after delivery",
+			],
+			[["lease_commencement", "2027-01-15"]],
+		],
+		[
+			[
+				"LEASE\nEstimated Commencement Date: 2027-02-01\nExpiration Date: 2030-01-01\nExpiration Date: 2031-01-01",
+			],
+			[],
+		],
+		[draft_pages, []],
+		[["UNSIGNED LEASE AGREEMENT\nRent Start: 2030-02-01"], []],
+		[
+			["LEASE\nOption Notice Date: 2030-01-01\nOption Notice Date: 2031-01-01"],
+			[
+				["option_notice", "2030-01-01"],
+				["option_notice", "2031-01-01"],
+			],
+		],
+		[["ESTOPPEL CERTIFICATE\nExpiration Date: 2030-01-01"], []],
+	] satisfies [string[], string[][]][]) {
+		const { path, deal, document } = await dealWithFile();
+		const body = marked(pages, "complete");
+		await accepted(extract(path, body));
+		await accepted(extract(path, body));
+		await accepted(
+			extract(path, marked(pages, "complete", { extractor_version: "pdf-v2" })),
+		);
+		assert.deepEqual(
+			await rows(
+				`select kind, due_on::text, document_id, status, changed_by_job
+			from critical_date where deal_id = $1 order by due_on`,
+				[deal],
+			),
+			expected.map(([kind, due_on]) => ({
+				kind,
+				due_on,
+				document_id: document,
+				status: "proposed",
+				changed_by_job: "mail_capture",
+			})),
+			pages[0],
+		);
+	}
+});
+
+test("structured extraction proposes a cited lease date and rejects an estimate or invented value", async () => {
+	const { path, deal } = await dealWithFile();
+	const pages = [
+		"LEASE\nRent shall begin on May 1, 2030.\nEstimated expiration is May 2, 2031.",
+	];
+	const { extraction_id } = await extracted(
+		extract(path, marked(pages, "complete")),
+	);
+	const body = pinned(extraction_id, {
+		readings: [
+			{
+				field: "rent_starts_on",
+				value: "2030-05-01",
+				...quoted(0, "May 1, 2030", pages),
+				method: "structured_extraction",
+			},
+			{
+				field: "expiration_on",
+				value: "2031-05-02",
+				...quoted(0, "May 2, 2031", pages),
+				method: "structured_extraction",
+			},
+			{
+				field: "commencement_on",
+				value: "2030-04-30",
+				...quoted(0, "May 1, 2030", pages),
+				method: "structured_extraction",
+			},
+		],
+	});
+	await accepted(extract(path, body));
+	await accepted(extract(path, body));
+	assert.deepEqual(
+		await rows(
+			"select kind, due_on::text from critical_date where deal_id = $1",
+			[deal],
+		),
+		[{ kind: "rent_start", due_on: "2030-05-01" }],
+	);
+});
+
+test("a filed proposal reaches Overview, Plan and both board reads before a lease save", async () => {
+	const { deal, path } = await dealWithFile();
+	await accepted(extract(path, pdf(["LEASE\nRent Start: 2099-10-31"])));
+	const [date] = await rows("select id from critical_date where deal_id = $1", [
+		deal,
+	]);
+	const proposed = {
+		id: date.id,
+		kind: "rent_start",
+		due_on: "2099-10-31",
+		status: "proposed",
+	};
+	const source_reference = "Example signed lease.pdf · Version 1";
+	const marker = {
+		id: `critical-date:${date.id}`,
+		on: proposed.due_on,
+		status: "proposed",
+		source_reference,
+	};
+	await nextTransaction(readerUrl, "read", async (tx) => {
+		const detail = await readNextDealDetail(tx, deal);
+		assert.partialDeepStrictEqual(detail, {
+			next_critical_date: proposed,
+			critical_dates: [{ ...proposed, source_reference }],
+			plan: { rows: [marker] },
+		});
+		const board = await readNextBoard(tx, { partner: partner.user });
+		assert.partialDeepStrictEqual(
+			board.deals.find((row) => row.id === deal),
+			{
+				card_attention: { label: "Date proposed" },
+				next_critical_date: proposed,
+				timeline: { dates: [marker] },
+			},
+		);
+	});
 });

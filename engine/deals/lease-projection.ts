@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { CriticalDateAddRequest } from "../../shared/deals.ts";
 import {
 	type LeaseValues,
 	leaseCalendarChanges,
@@ -9,6 +10,8 @@ import {
 import type { DB } from "../next-database.d.ts";
 import {
 	type DealLeaseProperty,
+	dateOf,
+	estimated,
 	type FieldValue,
 	foldLeaseEvidence,
 	type GroundedEvidence,
@@ -72,8 +75,8 @@ function selectionOf(found: unknown): Selection | undefined {
 
 // The engine role reads the tables under row security with the view's selection.
 export async function engineSelection(tx: Tx, ids: DealDocument) {
-	const { rows } = await sql`
-		select d.deal_id, d.id as document_id, e.id as extraction_id, p.coverage,
+	const { rows } = await sql<{ kind: string }>`
+		select d.kind, e.id as extraction_id, p.coverage,
 			p.grounded as pdf_grounded, s.grounded as structured_grounded
 		from document d
 		cross join lateral (
@@ -92,7 +95,8 @@ export async function engineSelection(tx: Tx, ids: DealDocument) {
 			and d.content_type = 'application/pdf'
 			and not exists (select from document successor where successor.supersedes_id = d.id)
 	`.execute(tx);
-	return selectionOf(rows[0]);
+	const selection = selectionOf(rows[0]);
+	return selection && { ...selection, filedKind: rows[0]?.kind ?? null };
 }
 
 // Imported page text and fact receipts have no projection, but their file still reads as a neutral review.
@@ -142,6 +146,122 @@ export function projectedCandidate(
 		);
 	}
 	return { candidate, usable };
+}
+
+type DocumentDate = Pick<CriticalDateAddRequest, "kind" | "due_on" | "source">;
+
+const purchaseTitle =
+	/^[ \t]*(?:real estate )?purchase(?: (?:and|&) sale)? (?:agreement|contract)[ \t]*\r?$/im;
+
+function deadlineKind(
+	label: string,
+	loi: boolean,
+): DocumentDate["kind"] | undefined {
+	if (
+		/^(?:due diligence|inspection)(?: period)? (?:deadline|expiration|end|ends|date|end date|expiration date)$/.test(
+			label,
+		)
+	)
+		return "due_diligence";
+	if (/^(?:closing|effective|contract effective)(?: date)?$/.test(label))
+		return "phase_effective_date";
+	if (
+		loi &&
+		/^(?:(?:loi|offer|letter of intent) )?(?:expires|expiration|expiry)(?: date)?$/.test(
+			label,
+		)
+	)
+		return "loi_expiry";
+	if (/^lease expiration(?: date)?$/.test(label)) return "lease_end";
+	if (label === "lease commencement") return "lease_commencement";
+	if (/^option notice(?: date| deadline)?$/.test(label)) return "option_notice";
+}
+
+function labeledDeadlines(pages: readonly string[], loi: boolean) {
+	const dates: DocumentDate[] = [];
+	for (const page of pages) {
+		for (const line of page.split("\n")) {
+			const split = line.indexOf(":");
+			if (split < 0) continue;
+			const source = line.slice(0, split).trim();
+			const label = source.toLowerCase();
+			// The lease projection already resolves conflicting expiration readings.
+			if (label === "expiration date") continue;
+			const kind = deadlineKind(label, loi);
+			if (!kind) continue;
+			const due_on = dateOf(line.slice(split + 1).trim());
+			if (due_on) dates.push({ kind, due_on, source });
+		}
+	}
+	return dates;
+}
+
+function deadlineDocument(
+	type: LeaseCandidate["document_type"],
+	pages: readonly string[],
+	filedKind: string | null,
+) {
+	if (type !== "other") return type;
+	if (pages.some((page) => purchaseTitle.test(page)))
+		return "purchase_contract";
+	if (pages.some((page) => /^[ \t]*LOI[ \t]*\r?$/im.test(page))) return "loi";
+	return filedKind;
+}
+
+function fixedCitation(field: FieldValue, pages: readonly string[]) {
+	if (field.status !== "found") return;
+	for (const { page, start, end } of field.citations) {
+		const text = pages[page];
+		if (!text) continue;
+		const after = text.indexOf("\n", end);
+		const line = text.slice(
+			text.lastIndexOf("\n", start - 1) + 1,
+			after < 0 ? undefined : after,
+		);
+		if (!estimated.test(line)) return field.value;
+	}
+}
+
+export function documentDates(
+	candidate: LeaseCandidate,
+	pages: readonly string[],
+	filedKind: string | null,
+) {
+	const { document_type, terms, options, problems } = candidate;
+	if (
+		problems.includes("document_draft") ||
+		problems.includes("document_type_contradictory") ||
+		pages.some((page) => /^[ \t]*(?:unsigned|unexecuted)\b/im.test(page))
+	)
+		return [];
+	const type = deadlineDocument(document_type, pages, filedKind);
+	if (
+		type === "purchase_contract" ||
+		type === "contract" ||
+		type === "purchase_agreement"
+	)
+		return labeledDeadlines(pages, false);
+	const loi = type === "loi";
+	if (!loi && type !== "lease" && !versionsExistingLease(type ?? "")) return [];
+	const dates = labeledDeadlines(pages, loi);
+	const add = (
+		kind: DocumentDate["kind"],
+		field: FieldValue,
+		source: string,
+	) => {
+		const due_on = fixedCitation(field, pages);
+		if (due_on) dates.push({ kind, due_on, source });
+	};
+	add("lease_commencement", terms.commencement_on, "Lease commencement");
+	add("rent_start", terms.rent_starts_on, "Rent start");
+	add(
+		loi ? "loi_expiry" : "lease_end",
+		terms.expiration_on,
+		loi ? "LOI expiration" : "Lease expiration",
+	);
+	for (const option of options)
+		add("option_notice", option.notice_on, `Option ${option.number} notice`);
+	return dates;
 }
 
 type SavedLease = Omit<LeaseValues, "options"> & {

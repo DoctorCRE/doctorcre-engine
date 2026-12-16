@@ -28,6 +28,7 @@ import {
 } from "./attention.ts";
 import type { BoardInputs, Scope } from "./board.ts";
 import { CLIENT_WEBSITE_ORIGIN } from "./client-website.ts";
+import { documentProposal } from "./date-review.ts";
 import {
 	automaticPhaseReceipt,
 	automaticPhaseReceipts,
@@ -438,31 +439,31 @@ export const selectNextDeals = (
 // A passed critical date has simply passed, so the next one is today or later.
 const centralToday = sql<string>`(now() at time zone 'America/Chicago')::date`;
 
+export type NextDate = {
+	id: string;
+	kind: string;
+	due_on: string;
+	status: "open" | "proposed";
+	label: string | null;
+};
+const nextDate = sql`json_build_object('id', cd.id, 'kind', cd.kind, 'due_on', ${asText(sql`cd.due_on`)},
+	'status', cd.status, 'label', case when cd.status = 'proposed' then 'Proposed' end)`;
+const nextDateFilter = sql`cd.due_on >= ${centralToday} and (cd.status = 'open' or ${documentProposal})`;
+const nextDateOrder = sql`(cd.status = 'open') desc, cd.due_on, cd.id`;
+
 export const selectNextDealsWithFacts = (
 	db: Transaction<DB>,
 	batched = false,
 ) =>
-	selectNextDeals(db, undefined, batched).select((eb) => [
+	selectNextDeals(db, undefined, batched).select(
 		dealFact(
 			batched,
 			"next_critical_date",
-			jsonObjectFrom(
-				eb
-					.selectFrom("critical_date as cd")
-					.select((eb) => [
-						"cd.id",
-						"cd.kind",
-						asText(eb.ref("cd.due_on")).as("due_on"),
-					])
-					.whereRef("cd.deal_id", "=", "d.id")
-					.where("cd.status", "=", "open")
-					.where("cd.due_on", ">=", centralToday)
-					.orderBy("cd.due_on")
-					.orderBy("cd.id")
-					.limit(1),
-			),
+			sql<NextDate | null>`(select ${nextDate} from critical_date cd
+				where cd.deal_id = d.id and ${nextDateFilter}
+				order by ${nextDateOrder} limit 1)`,
 		),
-	]);
+	);
 
 // One pass over every deal, so the board runs no per-deal fact lookups.
 const boardDealFacts = sql<{ deal_id: string }>`(
@@ -490,10 +491,10 @@ const boardDealFacts = sql<{ deal_id: string }>`(
 	) vendors on vendors.deal_id = d.id
 	left join (
 		select distinct on (cd.deal_id) cd.deal_id,
-			json_build_object('id', cd.id, 'kind', cd.kind, 'due_on', ${asText(sql`cd.due_on`)}) as next_critical_date
+			${nextDate} as next_critical_date
 		from critical_date cd
-		where cd.status = 'open' and cd.due_on >= ${centralToday}
-		order by cd.deal_id, cd.due_on, cd.id
+		where ${nextDateFilter}
+		order by cd.deal_id, ${nextDateOrder}
 	) critical on critical.deal_id = d.id)`;
 
 export function nextBoardQuery(

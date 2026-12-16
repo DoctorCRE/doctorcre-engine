@@ -68,6 +68,7 @@ import {
 	checkInNextStep,
 	clientWebsiteOf,
 	isOpenBoardDeal,
+	type NextDate,
 	parkingNoteForDisplay,
 	selectNextDealsWithFacts,
 } from "./next-board.ts";
@@ -695,6 +696,9 @@ function proposalTitles(
 	);
 }
 
+const confirmedDeadline = (date: NextDate | null) =>
+	date?.status === "open" ? date : null;
+
 async function readDealTimeline(
 	db: Transaction<DB>,
 	deal: string,
@@ -990,6 +994,7 @@ async function readDealTimeline(
 	const deal_summary = buildDealSummaryBrief({
 		...detail,
 		...timeline,
+		next_critical_date: confirmedDeadline(detail.next_critical_date),
 		email_follow_ups: viewed?.email_follow_ups ?? [],
 		today,
 		phase_label,

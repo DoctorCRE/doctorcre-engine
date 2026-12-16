@@ -12055,3 +12055,50 @@ test("Doc loop gives the direct partner only their own work, briefs, events and 
 			),
 		);
 	}));
+
+test("a date can cite only a document filed on its own deal", () =>
+	rolledBack(async () => {
+		await db.query(dealFile());
+		await assert.rejects(
+			db.query(
+				newCriticalDate({ document_id: DEAL_FILE, deal_id: LENDER_DEAL }),
+			),
+			{ constraint: "critical_date_document_on_deal" },
+		);
+	}));
+
+test("document date migration preserves existing decisions and matches fresh constraints on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const catalog = async () =>
+		(await readOntologyCatalog(legacy.db)).filter(
+			({ object }) => object === "next.critical_date",
+		);
+	const fresh = await catalog();
+	await legacy.db.query(`alter table critical_date drop constraint critical_date_document_on_deal;
+		drop index critical_date_document_once;
+		set engine.job = 'old_system';
+		${USERS};
+		insert into deal (id,name,owner_user_id) values ('${DEAL}','Example deal','${USER}');
+		insert into document_kind values ('lease','Lease');
+		${dealFile()};
+		${newCriticalDate({ document_id: DEAL_FILE })};
+		${asUser(USER)};
+		update critical_date set status='open';`);
+	const history = async () =>
+		(await legacy.db.query("select * from critical_date")).rows;
+	const before = await history();
+	for (const run of [1, 2]) {
+		await promisify(execFile)("psql", [
+			"-X",
+			"-f",
+			fileURLToPath(
+				new URL("../schema/add-document-critical-dates.sql", import.meta.url),
+			),
+			legacy.connectionString,
+		]);
+		assert.deepEqual(await history(), before);
+		assert.deepEqual(await catalog(), fresh, `migration run ${run}`);
+	}
+});

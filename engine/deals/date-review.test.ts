@@ -295,3 +295,79 @@ test("saving a lease amendment proposes the new expiration on every linked renew
 		assert.deepEqual(await fx.proposals(id), [leaseEnd("2036-12-31")]);
 	}
 });
+
+test("a filed deadline stays proposed until a partner decides and only confirmed dates warn", async (t) => {
+	const fx = await fixture(t);
+	const { db, deal, dates, confirm, drop, calendar, sweep } = fx;
+	const file = randomUUID();
+	await db.query(`insert into document_kind values ('loi','LOI');
+		insert into document (id,deal_id,name,r2_key,content_type,sha256,bytes,kind)
+		values ('${file}','${deal}','Example terms.pdf','example/terms','application/pdf',repeat('a',64),42,'loi');`);
+	const submit = (version: string) =>
+		fx.save(
+			{ job: "mail_capture", for_user: "example" },
+			`deals/${deal}/documents/${file}/extractions`,
+			{
+				idempotency_key: randomUUID(),
+				method: "pdf_text",
+				extractor_version: version,
+				model: null,
+				text_format_version: "pages-v1",
+				pages: [
+					"LETTER OF INTENT\nLOI Expiration: 2030-05-11\nInspection Deadline: 2000-01-01\nClosing Date: 2030-06-01",
+				],
+			},
+		);
+	const saved = await submit("v1");
+	assert.equal(saved[0], 201, JSON.stringify(saved));
+	const [late, expiry, closing] = await dates();
+	assert.ok(late && expiry && closing);
+	assert.equal(late.review_reason, "overdue");
+	assert.equal(expiry.source_reference, "Example terms.pdf · Version 1");
+	const readCalendar = async () => {
+		const result = await calendar();
+		assert.ok("critical_dates" in result);
+		return result.critical_dates.map(({ id, status }) => [id, status]);
+	};
+	assert.deepEqual(await readCalendar(), [
+		[late.id, "proposed"],
+		[expiry.id, "proposed"],
+		[closing.id, "proposed"],
+	]);
+	const warnings = async () =>
+		(await db.query("select critical_date_id from contract_date_warning")).rows;
+	await sweep();
+	assert.deepEqual(await warnings(), []);
+	assert.equal((await confirm(expiry.id))[0], 200);
+	assert.equal((await drop(late.id, "proposed"))[0], 200);
+	assert.equal((await submit("v2"))[0], 201);
+	assert.deepEqual(
+		(await dates()).map(({ status }) => status),
+		["dropped", "open", "proposed"],
+	);
+	await sweep();
+	assert.deepEqual(await warnings(), [{ critical_date_id: expiry.id }]);
+	await db.query(`insert into document (deal_id,name,r2_key,content_type,sha256,bytes,kind,version,supersedes_id)
+		values ('${deal}','Example revised terms.pdf','example/terms2','application/pdf',repeat('b',64),42,'loi',2,'${file}');`);
+	assert.deepEqual(
+		(await dates()).map(({ review_reason }) => review_reason),
+		[null, null, "superseded"],
+	);
+	assert.equal((await confirm(closing.id))[0], 409);
+	assert.deepEqual(await readCalendar(), [[expiry.id, "confirmed"]]);
+	assert.equal((await drop(closing.id, "proposed"))[0], 200);
+});
+
+test("a document expiry conflicts with a confirmed offer on the deal", async (t) => {
+	const { db, deal, offer, confirm, dates } = await fixture(t);
+	assert.equal((await confirm(await offer(1, "2030-05-11")))[0], 200);
+	await db.query(`insert into document_kind values ('loi','LOI');
+		with filed as (insert into document (deal_id,name,r2_key,content_type,sha256,bytes,kind)
+			values ('${deal}','Example offer.pdf','example/offer','application/pdf',repeat('a',64),42,'loi') returning id)
+		insert into critical_date (deal_id,document_id,kind,due_on,source)
+		select '${deal}',id,'loi_expiry','2030-05-12','Filed document' from filed`);
+	const next = (await dates()).find((row) => row.status === "proposed");
+	assert.ok(next);
+	assert.equal(next.review_reason, "conflict");
+	assert.equal((await confirm(next.id))[0], 409);
+});

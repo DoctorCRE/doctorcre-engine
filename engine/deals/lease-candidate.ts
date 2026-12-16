@@ -102,7 +102,7 @@ function isoDay(year: string, month: string, day: string) {
 	return year !== "0000" && isCalendarDate(value) ? value : undefined;
 }
 
-function dateOf(value: string) {
+export function dateOf(value: string) {
 	if (isCalendarDate(value) && !value.startsWith("0000-")) return value;
 	const numeric = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
 	if (numeric) {
@@ -195,7 +195,7 @@ const title =
 	/^[ \t]*(LEASE(?: AGREEMENT)?|(?:[A-Z\d-]+[ \t]+){0,2}AMENDMENT(?:[ \t]+TO(?:[ \t]+THE)?[ \t]+LEASE(?: AGREEMENT)?)?|(?:LEASE[ \t]+)?COMMENCEMENT[ \t]+(?:DATE[ \t]+)?(?:LETTER|AGREEMENT|CERTIFICATE)|(?:TENANT[ \t]+)?ESTOPPEL(?:[ \t]+CERTIFICATE)?|LETTER OF INTENT)[ \t]*\r?$/dgim;
 const draftTitle =
 	/^[ \t]*(DRAFT(?:[ \t]+[^\r\n]+)?|UNEXECUTED|UNSIGNED)[ \t]*\r?$/dgim;
-const estimated =
+export const estimated =
 	/\b(?:estimat(?:e|ed)|project(?:ed|ion)|anticipat(?:ed|ion)|unconfirmed|tentative|approximate|expected|proposed|subject to confirmation|on or about)\b/i;
 
 function documentType(heading: string) {

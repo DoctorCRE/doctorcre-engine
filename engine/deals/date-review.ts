@@ -7,8 +7,12 @@ export type DateReview = "superseded" | "conflict" | "overdue";
 
 // Each caller aliases critical_date as cd. An unanswered round on a different
 // property is independent. An explicit counter can also change properties.
+const currentDocument = sql<boolean>`not exists (select from document where supersedes_id = cd.document_id)`;
+export const documentProposal = sql<boolean>`(cd.status = 'proposed' and cd.document_id is not null and ${currentDocument})`;
+
 export const currentDateSource = sql<boolean>`(
-	(cd.offer_id is null or exists (
+	(cd.document_id is null or ${currentDocument})
+	and (cd.offer_id is null or exists (
 		select from offer o where o.id = cd.offer_id and o.status = 'open' and o.expires_on = cd.due_on
 			and not exists (
 				select from offer later where later.deal_id = o.deal_id and later.round > o.round
@@ -22,6 +26,8 @@ export const currentDateSource = sql<boolean>`(
 )`;
 
 export const dateSourceReference = sql<string | null>`case
+	when cd.document_id is not null then (
+		select name || ' · Version ' || version from document where id = cd.document_id)
 	when cd.offer_id is not null then (select 'Offer round ' || round from offer where id = cd.offer_id)
 	when cd.lease_version_id is not null then (
 		select 'Lease version ' || version || coalesce(' · Option ' || cd.option_number, '')
@@ -30,13 +36,14 @@ end`;
 
 export const dateReviewReason = sql<DateReview | null>`case
 	when cd.status not in ('proposed', 'open') then null
-	when not ${currentDateSource} then 'superseded'
+	when (cd.status = 'proposed' or cd.document_id is null) and not ${currentDateSource} then 'superseded'
 	when cd.status = 'open' then null
-	when (cd.offer_id is not null or cd.lease_version_id is not null) and exists (
+	when (cd.document_id is not null or cd.offer_id is not null or cd.lease_version_id is not null) and exists (
 		select from critical_date prior
 		where prior.deal_id = cd.deal_id and prior.kind = cd.kind and prior.status = 'open'
 			and (
-				(prior.offer_id is null and prior.lease_version_id is null)
+				cd.document_id is not null
+				or (prior.offer_id is null and prior.lease_version_id is null)
 				or exists (select from offer a join offer b using (property_id)
 					where a.id = cd.offer_id and b.id = prior.offer_id)
 				or (prior.option_number is not distinct from cd.option_number and exists (
