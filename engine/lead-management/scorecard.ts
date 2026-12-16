@@ -12,7 +12,8 @@ const counts = sql`
 		'enrolled', count(*) filter (where event = 'enrolled'),
 		'sent', count(*) filter (where event = 'sent'),
 		'replied', count(*) filter (where event in ('reply', 'opt_out')),
-		'positive', count(*) filter (where event = 'positive'),
+		-- Reserved v1 count. Stopping a sequence does not establish interest.
+		'positive', 0,
 		'bounced', count(*) filter (where event = 'bounce'),
 		'promoted', count(*) filter (where event = 'promotion'),
 		'deals_opened', count(distinct deal_id)
@@ -43,19 +44,7 @@ export async function campaignScorecard(
 			select e.id, e.sequence_id, e.approved_at, e.stopped_at, e.status,
 				coalesce(c.play_category, 'unclassified') as play_category,
 				coalesce(c.vertical, 'other') as vertical, coalesce(c.county, 'unclassified') as county,
-				r.party_id as promoted_party_id, r.lead_client_id,
-				case when e.status = 'stopped_reply' then (
-					-- A prospect promoted by the reply starts Engaged in the same transaction.
-					(c.changed_by_job = 'lead_outreach' and c.changed_at = e.changed_at and r.created_at = e.changed_at)
-					or exists (
-						select from lead_stage_move m
-						join activity a on a.id = m.activity_id
-						join email mail on mail.activity_id = a.id
-						where m.party_id = coalesce(e.party_id, c.promoted_party_id) and m.to_stage = 'engaged'
-							and m.changed_by_job = 'lead_outreach' and m.changed_for_user_id = e.owner_user_id
-							and a.happened_at = e.stopped_at and mail.sender = e.recipient_email
-					)
-				) else false end as positive
+				r.party_id as promoted_party_id, r.lead_client_id
 			from lead_sequence_enrollment e
 			left join candidate c on c.id = e.candidate_id
 			left join party_role r on r.party_id = coalesce(e.party_id, c.promoted_party_id)
@@ -76,7 +65,6 @@ export async function campaignScorecard(
 				('enrolled', true),
 				('reply', l.status = 'stopped_reply'),
 				('opt_out', l.status = 'stopped_dnc'),
-				('positive', l.positive),
 				('promotion', l.promoted_party_id is not null)
 			) v(event, present)
 			where v.present

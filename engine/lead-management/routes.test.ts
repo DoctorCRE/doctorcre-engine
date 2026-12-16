@@ -328,6 +328,7 @@ test("partner hub imports CoStar, filters candidates, logs visits, and follows t
 	);
 	assert.deepEqual(fromCandidate, fromParty);
 	assert.equal(fromParty.party_id, first.party_id);
+	assert.equal(fromParty.provenance.source, "costar-lease-csv");
 	assert.equal(fromParty.estimated_lease_on, "2028-05-01");
 	assert.equal("can_convert" in fromParty, false);
 	assert.partialDeepStrictEqual(
@@ -550,11 +551,7 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 			recipients: [],
 		},
 	});
-	const reply = mail(
-		"reply@example.test",
-		"Re: Example subject",
-		"Yes, please send the example.",
-	);
+	const reply = mail("reply@example.test", "Re: Example subject", "No thanks.");
 	const received = await expectJson<{
 		party_id: string;
 		outreach_status: string;
@@ -585,25 +582,30 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 		),
 	);
 	assert.equal(optedOut.outreach_status, "stopped_dnc");
-	const card = leadCampaignScorecardSchema.parse(
-		await expectJson(await partner("/campaigns/scorecard")),
-	);
-	assert.partialDeepStrictEqual(
-		card.sequences.find(({ slug }) => slug === "example"),
-		{
-			totals: { replied: 2, positive: 1 },
-			touches: [
-				{ step_order: 1, positive: 1 },
-				{ step_order: 2, positive: 0 },
-			],
-		},
-	);
 	const anchored = anchors.find(({ source_key }) => source_key === "reply");
 	assert.ok(anchored);
 	const profile = leadProfileSchema.parse(
 		await expectJson(await partner(`/profile/${anchored.id}`)),
 	);
 	assert.equal(profile.party_id, received.party_id);
+	assert.equal(profile.provenance.source, "Example Sequence");
+	const fromParty = leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${received.party_id}`)),
+	);
+	assert.equal(fromParty.provenance.source, "Example Sequence");
+	const card = leadCampaignScorecardSchema.parse(
+		await expectJson(await partner("/campaigns/scorecard")),
+	);
+	assert.partialDeepStrictEqual(
+		card.sequences.find(({ slug }) => slug === "example"),
+		{
+			totals: { replied: 2, positive: 0 },
+			touches: [
+				{ step_order: 1, positive: 0 },
+				{ step_order: 2, positive: 0 },
+			],
+		},
+	);
 	assert.equal(profile.provenance.promotion?.changed_by_job, "lead_outreach");
 	assert.equal(profile.provenance.promotion?.changed_for_user_id, owner);
 	assert.ok(profile.timeline.some((entry) => entry.kind === "activity"));
@@ -1498,7 +1500,7 @@ test("a reply after claim links the existing lead and stays on the sender's Home
 		card.sequences.find(({ slug }) => slug === "example")?.totals,
 		{
 			replied: cases.length,
-			positive: 1,
+			positive: 0,
 		},
 	);
 	assert.deepEqual(
