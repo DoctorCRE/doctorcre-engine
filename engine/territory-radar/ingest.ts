@@ -9,6 +9,7 @@ import {
 import type { DB } from "../next-database.d.ts";
 import { developmentStage } from "./matches.ts";
 import { hasDevelopmentEvidence } from "./noise.ts";
+import { linkPracticeRadarSignals } from "./practice-signals.ts";
 
 type StoredStage = { stage: RadarStage; previous_stage: RadarStage | null };
 
@@ -276,5 +277,6 @@ async function saveItems(
 			})),
 		)
 		.execute();
+	await linkPracticeRadarSignals(tx, known);
 	return counts;
 }

@@ -1,6 +1,6 @@
 # Source registry
 
-The migration and the [Wave 2 seed](../../schema/seed-territory-radar-wave2.sql) fill `territory_radar_source` with these rows. Every Wave 1 row was observed live and open on 2026-12-07 (the Mac Studio source audit): no login, key, CAPTCHA or paywall. All are public agencies, public feeds or public publications. Adapter parameters beyond the URL (CivicClerk category IDs, ArcGIS `where` clauses, link patterns) are set by the builder from one recorded response per adapter and kept in the seed.
+The migration, [Wave 2 seed](../../schema/seed-territory-radar-wave2.sql) and [registry repair](../../schema/fix-territory-radar-registry-and-practice-signals.sql) fill `territory_radar_source` with these rows. Every Wave 1 row was observed live and open on 2026-12-07 (the Mac Studio source audit): no login, key, CAPTCHA or paywall. All are public agencies, public feeds or public publications. Adapter parameters beyond the URL (CivicClerk category IDs, ArcGIS `where` clauses, link patterns) are set by the builder from one recorded response per adapter and kept in the seed.
 
 Tier: 1 agendas and review committees · 2 regulatory and health filings · 3 land records · 4 local news and EDCs · 5 firms and health systems. Confidence is the source's default before TR-11.
 
@@ -29,16 +29,16 @@ All use `https://<tenant>.api.civicclerk.com/v1/Events`. Published files may sup
 | id                          | Adapter     | Corridors                                                       | Name                                               | URL                                                                              | Tier |
 | --------------------------- | ----------- | --------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------- | ---- |
 | `nwfwmd-notices-of-receipt` | nwfwmd-json | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | NWFWMD Notices of Receipt                          | `https://permitting.sjrwmd.com/restapi-nw/api/custom/search/NWRcptNoticesList/`  | 2    |
-| `fdep-erp-nwd`              | arcgis-rest | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | FDEP Environmental Resource Permits, NW District   | `https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1/query` | 2    |
+| `fdep-erp-nwd`              | arcgis-rest | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | FDEP Environmental Resource Permits, NW District   | `https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1`       | 2    |
 | `shpda-con-announcements`   | shpda-http  | eastern-shore, south-baldwin, mobile, dothan                    | Alabama SHPDA CON announcements and CONRB meetings | `http://shpda.alabama.gov/Announcements/certificateofneed/conannouncements.aspx` | 2    |
 
 Confidence `official`. SHPDA links to the CONRB agenda index at `conrbmeetings.aspx`. Both indexes can link documents with relative paths.
 
 ### Land records (1)
 
-| id                     | Adapter     | Corridors                                                       | Name                                                                                             | URL                                                                                                                    | Tier |
-| ---------------------- | ----------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | ---- |
-| `floridagio-cadastral` | arcgis-rest | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | Florida Statewide Cadastral (200 per page by county and sale year, 1,000 matching sales per run) | `https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query` | 3    |
+| id                     | Adapter     | Corridors                                                       | Name                                                                                             | URL                                                                                                              | Tier |
+| ---------------------- | ----------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ---- |
+| `floridagio-cadastral` | arcgis-rest | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | Florida Statewide Cadastral (200 per page by county and sale year, 1,000 matching sales per run) | `https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0` | 3    |
 
 Confidence `official`. The live use codes are `010` and `050` through `069`. Older registry entries have an extra leading zero. Owner names are not stored.
 
@@ -90,12 +90,12 @@ Confidence `official`. The live use codes are `010` and `050` through `069`. Old
 | `html-foley-agendas`      | south-baldwin                                                   | City of Foley boards and council agendas                         | `https://cityoffoley.org/city-boards/agenda-and-minutes/`                 | 1    | official   |
 | `html-baldwin-planning`   | eastern-shore, south-baldwin                                    | Baldwin County Planning Commission and BOA agendas               | `https://www.baldwincountyal.gov/services/planning-zoning/meeting-agenda` | 1    | official   |
 | `html-dothan-agendas`     | dothan                                                          | City of Dothan Agenda Center                                     | `https://dothan.org/AgendaCenter`                                         | 1    | official   |
-| `html-fdot-d3`            | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | FDOT District 3 project notices                                  | `https://www.nwflroads.com/`                                              | 2    | official   |
-| `html-floridawest`        | pensacola                                                       | FloridaWest EDC                                                  | `https://www.floridawest.org/`                                            | 4    | reported   |
+| `html-fdot-d3`            | pensacola, santa-rosa, okaloosa, south-walton, bay, tallahassee | FDOT District 3 project notices                                  | `https://www.fdot.gov/contracts/district-offices/d3/lettings`             | 2    | official   |
+| `html-floridawest`        | pensacola                                                       | FloridaWest EDC                                                  | `https://www.floridawesteda.com/news-media-center/`                       | 4    | reported   |
 | `html-santarosa-edo`      | santa-rosa                                                      | Santa Rosa EDO                                                   | `https://www.santarosaedo.com/`                                           | 4    | reported   |
 | `html-oneokaloosa`        | okaloosa                                                        | One Okaloosa EDC                                                 | `https://www.oneokaloosa.org/news`                                        | 4    | reported   |
-| `html-bay-edc`            | bay                                                             | Bay EDC                                                          | `https://www.bayedc.org/`                                                 | 4    | reported   |
-| `html-baldwin-eda`        | eastern-shore, south-baldwin                                    | Baldwin EDA                                                      | `https://www.baldwineda.com/`                                             | 4    | reported   |
+| `html-bay-edc`            | bay                                                             | Bay EDC                                                          | `https://bayeda.com/news/`                                                | 4    | reported   |
+| `html-baldwin-eda`        | eastern-shore, south-baldwin                                    | Baldwin EDA                                                      | `https://baldwinalliance.com/news/`                                       | 4    | reported   |
 | `html-stirling-news`      | pensacola                                                       | Stirling Properties news                                         | `https://www.stirlingprop.com/news`                                       | 5    | reported   |
 
 Count: 11 + 3 + 1 + 11 + 12 + 16 = **54**.

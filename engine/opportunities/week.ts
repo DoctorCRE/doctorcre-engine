@@ -18,6 +18,7 @@ import {
 	relationshipContactHeld,
 } from "../relationships/network.ts";
 import { readSharedNextNetwork } from "../relationships/next-network.ts";
+import { activeRadar } from "../territory-radar/noise.ts";
 import {
 	centralDay,
 	earlyLeadChange,
@@ -201,21 +202,7 @@ async function readPartyPractices(
 						'observed_at', distinct_radar.observed_at,
 						'label', distinct_radar.source_name, 'href', distinct_radar.source_url, 'window', null::jsonb
 					) as item
-				from (
-					select distinct on (pc.promoted_party_id, r.fingerprint)
-						pc.promoted_party_id, r.id, r.fingerprint, r.title, r.source_name, r.source_url, r.detected_at,
-						greatest(r.detected_at, coalesce(r.stage_changed_at, r.detected_at), r.updated_at) as observed_at
-					from promoted_candidates pc
-					join candidate_signal signal on signal.candidate_id = pc.id and signal.signal_kind = 'practice_location_added'
-					join territory_radar_item r on r.id::text = signal.payload->>'radar_item_id' and r.source_url = signal.source_url
-					where r.confidence <> 'rumor'
-						and exists (select from party subject where subject.id = pc.promoted_party_id
-							and (strpos(lower(r.title), lower(subject.name)) > 0
-								or exists (select from party_company company_link join party firm on firm.id = company_link.company_id
-									where company_link.person_id = subject.id and company_link.ended_on is null
-										and strpos(lower(r.title), lower(firm.name)) > 0)))
-					order by pc.promoted_party_id, r.fingerprint, r.detected_at, r.id
-				) distinct_radar
+				from (${practiceRadar(sql`any(select promoted_party_id from promoted_candidates)`)}) distinct_radar
 				where distinct_radar.detected_at <= ${at}::timestamptz
 					and distinct_radar.observed_at <= ${at}::timestamptz
 			) visible_radar
@@ -838,14 +825,14 @@ export async function readOpportunityProfile(
 				);
 
 	const { rows: nearby } = await sql<TimingEvidence>`
-		select r.id, 'nearby' as kind, r.title as text, ${date("r.detected_at")} as "on",
-			r.detected_at as observed_at, r.source_name as label, r.source_url as href
-		from territory_radar_item r
-		join market_county mc on mc.market_id = r.market_id
+		select i.id, 'nearby' as kind, i.title as text, ${date("i.detected_at")} as "on",
+			i.detected_at as observed_at, i.source_name as label, i.source_url as href
+		from territory_radar_item i
+		join market_county mc on mc.market_id = i.market_id
 		join party p on p.county_fips = mc.county_fips and p.id = ${id}::uuid
-		where r.detected_at <= ${at}::timestamptz and r.detected_at >= ${shiftDay(week, -7)}::date
-			and r.id not in (select m.id from (${practiceRadar(sql.val(id))}) m)
-		order by r.detected_at desc, r.id limit 5
+		where ${activeRadar} and i.detected_at <= ${at}::timestamptz and i.detected_at >= ${shiftDay(week, -7)}::date
+			and i.id not in (select m.id from (${practiceRadar(sql.val(id))}) m)
+		order by i.detected_at desc, i.id limit 5
 	`.execute(tx);
 	const {
 		rows: [currentNeed],

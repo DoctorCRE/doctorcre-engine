@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextPartnerRead } from "../next-connection.ts";
-import { weeklyFixture as f, opportunityDatabase } from "./fixture.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
+import { saveRadarBatch } from "../territory-radar/ingest.ts";
+import {
+	weeklyFixture as f,
+	openingBatch,
+	opportunityDatabase,
+} from "./fixture.ts";
 import {
 	readOpportunityCoverage,
 	readOpportunityProfile,
@@ -516,4 +521,71 @@ test("coverage scales in constant queries and preserves missing-location and mis
 		assert.equal(queries, 2);
 		assert.ok(all.known.length >= 1022);
 	});
+});
+
+test("the week and profile follow a named opening and drop it when withdrawn", async (t) => {
+	const db = await opportunityDatabase(t);
+	const title = "HARBOR  Light Pediatric Dentistry opens a clinic";
+	const batch = openingBatch({ title });
+	await nextTransaction(db.connectionString, "save", (tx) =>
+		saveRadarBatch(tx, batch, "c".repeat(64)),
+	);
+	const check = (active: boolean) =>
+		nextPartnerRead(db.connectionString, "avery", async (tx) => {
+			const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+			const practice = week.practices.find((p) => p.id === f.harbor);
+			const profile = await readOpportunityProfile(
+				tx,
+				f.avery,
+				f.harbor,
+				f.week,
+				f.at,
+			);
+			assert.equal(
+				practice?.changes.some(
+					(e) => e.kind === "practice_change" && e.text === title,
+				),
+				active,
+			);
+			assert.equal(
+				profile?.timing.evidence.some(
+					(e) => e.kind === "practice_change" && e.text === title,
+				),
+				active,
+			);
+			assert.ok(
+				!profile?.timing.evidence.some(
+					(e) => e.kind === "nearby" && e.text === title,
+				),
+			);
+		});
+	await check(true);
+	await db.db.query(
+		"update territory_radar_item set stage = 'withdrawn' where title = $1",
+		[title],
+	);
+	await check(false);
+});
+
+test("six newer inactive stories cannot crowd a nearby permit out of the profile", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		insert into territory_radar_item (fingerprint, story_key, source_id, first_run_id, last_run_id, external_id,
+			corridor, market_id, jurisdiction, category, stage, signal_tier, confidence, relevance, title, summary,
+			source_url, source_name, detected_at, updated_at)
+		select lpad(n::text,64,'0'), lpad(n::text,64,'0'), source_id, first_run_id, last_run_id, n::text,
+			corridor, market_id, jurisdiction, category, case when n=1 then 'withdrawn' else stage end, signal_tier,
+			case when n=2 then 'rumor' else confidence end, case when n=3 then 0 else relevance end,
+			case when n>3 then 'Community scoreboard' else title end, '', source_url || '/' || n, source_name,
+			'2026-12-14T12:00Z', updated_at
+		from territory_radar_item cross join generate_series(1,6) n where external_id = 'permit'`);
+	const profile = await nextPartnerRead(db.connectionString, "avery", (tx) =>
+		readOpportunityProfile(tx, f.avery, f.harbor, f.week, f.at),
+	);
+	assert.deepEqual(
+		profile?.timing.evidence
+			.filter((e) => e.kind === "nearby")
+			.map((e) => e.href),
+		["https://public.example.test/permit"],
+	);
 });

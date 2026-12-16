@@ -13859,9 +13859,9 @@ values
 	('civicclerk-mobileal', 'City of Mobile meetings', 'City of Mobile', 'civicclerk', 'https://mobileal.api.civicclerk.com/v1/Events', '{"tenant":"mobileal","category_ids":[26]}', array['mobile'], 1, 'official', 'open', true),
 	('civicclerk-tallahasseefl', 'Tallahassee-Leon County meetings', 'Tallahassee-Leon County', 'civicclerk', 'https://tallahasseefl.api.civicclerk.com/v1/Events', '{"tenant":"tallahasseefl","category_ids":[28,29,30,33,34]}', array['tallahassee'], 1, 'official', 'open', true),
 	('nwfwmd-notices-of-receipt', 'NWFWMD Notices of Receipt', 'Northwest Florida Water Management District', 'nwfwmd-json', 'https://permitting.sjrwmd.com/restapi-nw/api/custom/search/NWRcptNoticesList/', '{}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
-	('fdep-erp-nwd', 'FDEP Environmental Resource Permits, NW District', 'Florida Department of Environmental Protection', 'arcgis-rest', 'https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1/query', '{"layer_url":"https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1/query","where":"DISTRICT = ''NWD'' AND RECEIVED_DATE >= CURRENT_TIMESTAMP - INTERVAL ''14'' DAY","out_fields":["OBJECTID","APPLICATION_ID","PERMIT_ID","PROJECT_NAME","PERMIT_TYPE","PERMIT_STATUS","STREET_ADDRESS","CITY","ZIP5","RECEIVED_DATE","DOCUMENTS"],"page_size":500,"cap_records":2000}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
+	('fdep-erp-nwd', 'FDEP Environmental Resource Permits, NW District', 'Florida Department of Environmental Protection', 'arcgis-rest', 'https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1', '{"layer_url":"https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1","where":"DISTRICT = ''NWD''","out_fields":["OBJECTID","APPLICATION_ID","PERMIT_ID","PROJECT_NAME","PERMIT_TYPE","PERMIT_STATUS","STREET_ADDRESS","CITY","ZIP5","RECEIVED_DATE","DOCUMENTS"],"page_size":500,"cap_records":2000}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
 	('shpda-con-announcements', 'Alabama SHPDA CON announcements and CONRB meetings', 'Alabama State Health Planning and Development Agency', 'shpda-http', 'http://shpda.alabama.gov/Announcements/certificateofneed/conannouncements.aspx', '{}', array['eastern-shore', 'south-baldwin', 'mobile', 'dothan'], 2, 'official', 'open', true),
-	('floridagio-cadastral', 'Florida Statewide Cadastral', 'Florida', 'arcgis-rest', 'https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query', '{"layer_url":"https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query","where":"CO_NO IN (13, 27, 47, 56, 67, 76) AND DOR_UC IN (''0010'', ''0050'', ''0051'', ''0052'', ''0053'', ''0054'', ''0055'', ''0056'', ''0057'', ''0058'', ''0059'', ''0060'', ''0061'', ''0062'', ''0063'', ''0064'', ''0065'', ''0066'', ''0067'', ''0068'', ''0069'') AND SALE_YR1 = EXTRACT(YEAR FROM CURRENT_DATE)","out_fields":["OBJECTID","CO_NO","PARCEL_ID","DOR_UC","SALE_YR1","SALE_MO1","SALE_PRC1","PHY_ADDR1","PHY_CITY","PHY_ZIPCD","LND_SQFOOT"],"page_size":200,"cap_records":1000}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 3, 'official', 'open', true),
+	('floridagio-cadastral', 'Florida Statewide Cadastral', 'Florida', 'arcgis-rest', 'https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0', '{"layer_url":"https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0","where":"CO_NO IN (13, 27, 47, 56, 67, 76) AND DOR_UC IN (''010'', ''050'', ''051'', ''052'', ''053'', ''054'', ''055'', ''056'', ''057'', ''058'', ''059'', ''060'', ''061'', ''062'', ''063'', ''064'', ''065'', ''066'', ''067'', ''068'', ''069'') AND SALE_YR1 = EXTRACT(YEAR FROM CURRENT_DATE)","out_fields":["OBJECTID","CO_NO","PARCEL_ID","DOR_UC","SALE_YR1","SALE_MO1","SALE_PRC1","PHY_ADDR1","PHY_CITY","PHY_ZIPCD","LND_SQFOOT"],"page_size":200,"cap_records":1000}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 3, 'official', 'open', true),
 	('rss-ricksblog', 'Rick''s Blog', 'Rick''s Blog', 'rss', 'https://ricksblog.biz/feed/', '{"strip_publisher":false}', array['pensacola', 'santa-rosa'], 4, 'reported', 'open', true),
 	('rss-inweekly', 'Inweekly', 'Inweekly', 'rss', 'https://inweekly.net/feed/', '{"strip_publisher":false}', array['pensacola'], 4, 'reported', 'open', true),
 	('rss-getthecoast', 'Get The Coast', 'Get The Coast', 'rss', 'https://getthecoast.com/feed/', '{"strip_publisher":false}', array['santa-rosa', 'okaloosa', 'south-walton'], 4, 'reported', 'open', true),
@@ -13894,13 +13894,13 @@ values
 	('html-foley-agendas', 'City of Foley boards and council agendas', 'City of Foley boards and council agendas', 'html-index', 'https://cityoffoley.org/city-boards/agenda-and-minutes/', '{"link_pattern":"(?:agenda[^/]*\\.pdf|/city-boards/[^/]+/(?:agenda|meeting))"}', array['south-baldwin'], 1, 'official', 'open', true),
 	('html-baldwin-planning', 'Baldwin County Planning Commission and BOA agendas', 'Baldwin County Planning Commission and BOA agendas', 'html-index', 'https://www.baldwincountyal.gov/services/planning-zoning/meeting-agenda', '{"link_pattern":"(?:agenda|\\.pdf(?:[?#]|$))"}', array['eastern-shore', 'south-baldwin'], 1, 'official', 'open', true),
 	('html-dothan-agendas', 'City of Dothan Agenda Center', 'City of Dothan Agenda Center', 'html-index', 'https://dothan.org/AgendaCenter', '{"link_pattern":"(?:/agendacenter/(?:viewfile|data|agendas)|/documentcenter/view/)"}', array['dothan'], 1, 'official', 'open', true),
-	('html-fdot-d3', 'FDOT District 3 project notices', 'FDOT District 3 project notices', 'html-index', 'https://www.nwflroads.com/', '{"link_pattern":"(?:project(?:s|[-_ ]details?)|\\.pdf(?:[?#]|$))"}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
-	('html-floridawest', 'FloridaWest EDC', 'FloridaWest EDC', 'html-index', 'https://www.floridawest.org/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['pensacola'], 4, 'reported', 'open', true),
+	('html-fdot-d3', 'FDOT District 3 project notices', 'FDOT District 3 project notices', 'html-index', 'https://www.fdot.gov/contracts/district-offices/d3/lettings', '{"link_pattern":"(?:/d3/lettings?|/projects?(?:/|[-_])|\\.pdf(?:[?#]|$))"}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
+	('html-floridawest', 'FloridaWest EDC', 'FloridaWest EDC', 'html-index', 'https://www.floridawesteda.com/news-media-center/', '{"link_pattern":"^https?://(?:www\\.)?floridawesteda\\.com/(?:news/|press-releases?/|blog/)?[a-z0-9]+(?:-[a-z0-9]+)+/?(?:[?#]|$)"}', array['pensacola'], 4, 'reported', 'open', true),
 	('html-santarosa-edo', 'Santa Rosa EDO', 'Santa Rosa EDO', 'html-index', 'https://www.santarosaedo.com/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['santa-rosa'], 4, 'reported', 'open', true),
-	('html-oneokaloosa', 'One Okaloosa EDC', 'One Okaloosa EDC', 'html-index', 'https://www.oneokaloosa.org/news', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['okaloosa'], 4, 'reported', 'open', true),
-	('html-bay-edc', 'Bay EDC', 'Bay EDC', 'html-index', 'https://www.bayedc.org/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['bay'], 4, 'reported', 'open', true),
-	('html-baldwin-eda', 'Baldwin EDA', 'Baldwin EDA', 'html-index', 'https://www.baldwineda.com/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
-	('html-stirling-news', 'Stirling Properties news', 'Stirling Properties news', 'html-index', 'https://www.stirlingprop.com/news', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['pensacola'], 5, 'reported', 'open', true),
+	('html-oneokaloosa', 'One Okaloosa EDC', 'One Okaloosa EDC', 'html-index', 'https://www.oneokaloosa.org/news', '{"link_pattern":"(?:/news-item/|/news/|/press-releases?/|/blog/)"}', array['okaloosa'], 4, 'reported', 'open', true),
+	('html-bay-edc', 'Bay EDC', 'Bay EDC', 'html-index', 'https://bayeda.com/news/', '{"link_pattern":"^https?://(?:www\\.)?bayeda\\.com/(?:news/|press-releases?/|blog/)?[a-z0-9]+(?:-[a-z0-9]+)+/?(?:[?#]|$)"}', array['bay'], 4, 'reported', 'open', true),
+	('html-baldwin-eda', 'Baldwin EDA', 'Baldwin EDA', 'html-index', 'https://baldwinalliance.com/news/', '{"link_pattern":"^https?://(?:www\\.)?baldwinalliance\\.com/(?:news/|press-releases?/|blog/)?[a-z0-9]+(?:-[a-z0-9]+)+/?(?:[?#]|$)"}', array['eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
+	('html-stirling-news', 'Stirling Properties news', 'Stirling Properties news', 'html-index', 'https://www.stirlingprop.com/news', '{"link_pattern":"(?:/\\d{4}/\\d{2}/\\d{2}/|/news/|/press-releases?/|/blog/)"}', array['pensacola'], 5, 'reported', 'open', true),
 	('rss-ballinger', 'Ballinger Publishing', 'Ballinger Publishing', 'rss', 'https://www.ballingerpublishing.com/feed/', '{"strip_publisher":false}', array['pensacola', 'santa-rosa'], 4, 'reported', 'open', true),
 	('html-pensacola-dib', 'Pensacola Downtown Improvement Board news', 'Pensacola Downtown Improvement Board', 'html-index', 'https://downtownpensacola.com/news', '{"link_pattern":"(?:/news/(?!p\\d+$)[^/?#]+)"}', array['pensacola'], 4, 'reported', 'open', true),
 	('html-triumph-gulf-coast', 'Triumph Gulf Coast grant proposals', 'Triumph Gulf Coast', 'html-index', 'https://www.myfloridatriumph.com/proposals/current-proposals/', '{"link_pattern":"(?:/proposal-details/\\d+/?)"}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay'], 2, 'official', 'open', true),
@@ -14036,9 +14036,15 @@ create table candidate_signal (
 	signal_date date,
 	summary text not null check (summary ~ '\S'),
 	source_url text,
-	payload jsonb not null default '{}' check (jsonb_typeof(payload) = 'object'),
-	unique nulls not distinct (candidate_id, source_id, signal_kind, signal_date)
+	payload jsonb not null default '{}' check (jsonb_typeof(payload) = 'object')
 );
+
+create unique index candidate_signal_non_radar_unique
+	on candidate_signal (candidate_id, source_id, signal_kind, signal_date) nulls not distinct
+	where signal_kind <> 'practice_location_added';
+create unique index candidate_signal_practice_radar_unique
+	on candidate_signal (candidate_id, (payload ->> 'radar_item_id'))
+	where signal_kind = 'practice_location_added' and (payload ->> 'radar_item_id') is not null;
 
 create table candidate_email_check (
 	email text primary key check (email = lower(btrim(email)) and email ~ '\S'),
@@ -14240,6 +14246,7 @@ grant select on lead_outreach_draft_edit to engine, engine_reader;
 grant insert, update (subject, body) on lead_outreach_draft_edit to engine;
 
 insert into lead_radar_source (id, name, adapter, enabled, cadence) values
+	('territory-radar', 'Territory Radar', 'territory-radar', false, 'manual'),
 	('nppes-weekly', 'CMS NPPES weekly provider file', 'nppes', true, 'weekly'),
 	('costar-lease-csv', 'CoStar lease-event CSV', 'costar-csv', true, 'manual'),
 	('pecos-quarterly', 'CMS PECOS quarterly file', 'pecos', true, 'quarterly'),

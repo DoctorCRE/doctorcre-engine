@@ -1,4 +1,10 @@
+import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
+import {
+	RADAR_INGEST_VERSION,
+	type RadarIngestBatch,
+	type RadarIngestItem,
+} from "../../shared/territory-radar.ts";
 import { copyTest } from "../test-copy.ts";
 
 const id = (number: number) =>
@@ -221,4 +227,39 @@ export async function seedOpportunityOutcomes(
 			and record = jsonb_build_object('id', '${id(110)}'::uuid);
 		commit;
 	`);
+}
+
+export function openingBatch(
+	...items: Partial<RadarIngestItem>[]
+): RadarIngestBatch {
+	return {
+		schema_version: RADAR_INGEST_VERSION,
+		run_key: randomUUID(),
+		collector_version: "example",
+		started_at: "2026-12-15T01:00:00Z",
+		finished_at: "2026-12-15T01:30:00Z",
+		sources: [],
+		items: items.map((item, n) => ({
+			fingerprint: n.toString(16).padStart(64, "0"),
+			story_key: n.toString(16).padStart(64, "0"),
+			source_id: "civicclerk-escambiacofl",
+			external_id: String(n),
+			corridor: "santa-rosa",
+			market_id: id(81),
+			jurisdiction: "Santa Rosa County",
+			category: "medical",
+			stage: "announced",
+			confidence: "reported",
+			signal_tier: 4,
+			relevance: 80,
+			title: "Harbor Light Pediatric Dentistry opens a second clinic",
+			summary: "",
+			location_text: null,
+			source_url: `https://records.example.test/opening/${n}`,
+			source_name: "Example Bulletin",
+			published_at: null,
+			detected_at: "2026-12-15T01:10:00Z",
+			...item,
+		})),
+	};
 }

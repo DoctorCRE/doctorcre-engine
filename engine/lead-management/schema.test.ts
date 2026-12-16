@@ -97,7 +97,7 @@ function priorSchema(commit: string) {
 test("fresh Lead Management installation seeds six enabled sources and five multi-touch sequences", async () => {
 	const { sources, sequences } = await seedRows();
 	assert.deepEqual(
-		sources.map(({ id }) => id),
+		sources.filter(({ enabled }) => enabled).map(({ id }) => id),
 		LEAD_RADAR_SOURCE_IDS.toSorted(),
 	);
 	assert.deepEqual(sources, [
@@ -131,6 +131,12 @@ test("fresh Lead Management installation seeds six enabled sources and five mult
 			enabled: true,
 			adapter: "sunbiz",
 			cadence: "daily",
+		},
+		{
+			id: "territory-radar",
+			enabled: false,
+			adapter: "territory-radar",
+			cadence: "manual",
 		},
 	]);
 	assert.deepEqual(sequences, [
@@ -718,7 +724,7 @@ async function batch2Catalog(client: typeof db) {
 		order by conname
 	`);
 	const { rows: sources } = await client.query(
-		"select * from lead_radar_source order by id",
+		"select * from lead_radar_source where enabled order by id",
 	);
 	return { indexes, definitions, constraints, sources };
 }
