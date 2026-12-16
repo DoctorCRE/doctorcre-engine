@@ -295,6 +295,29 @@ export function isIntroductionRecord(
 	);
 }
 
+const unresolved = sql`not exists (select from introduction i where i.confirmed
+	and (i.id = thread.attribution_id or (i.vendor_id::text = entry->>'vendor_id' and i.made_by = entry->>'made_by'
+	and i.introduced_party_id::text = entry->>'introduced_party_id'
+	and (i.introduced_on is null or i.introduced_on = sent.date))))`;
+
+export async function pendingIntroductionPairs(
+	tx: Transaction<DB>,
+	pairs: readonly { key: string; first: string[]; second: string[] }[],
+) {
+	const { rows } = await sql<Candidate & { pair_key: string }>`
+		with pairs as (
+			select * from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb)
+				as pair(key text, first text[], second text[])
+		)
+		select ${filedFields}, j.id, j.result, pair.key as pair_key ${jobSource}
+		join pairs pair on (
+			(entry->>'vendor_id' = any(pair.first) and entry->>'introduced_party_id' = any(pair.second))
+			or (entry->>'vendor_id' = any(pair.second) and entry->>'introduced_party_id' = any(pair.first))
+		)
+		where j.owner_user_id = ${ACTING_USER} and ${unresolved}`.execute(tx);
+	return new Set(rows.filter(review).map((mail) => mail.pair_key));
+}
+
 export async function readFiledIntroductions(
 	tx: Transaction<DB>,
 	record: string,
@@ -306,10 +329,7 @@ export async function readFiledIntroductions(
 			: sql`(${id}::text in (entry->>'vendor_id', entry->>'introduced_party_id', entry->>'introduced_by_user_id'))`;
 	const { rows } =
 		await sql<Candidate>`select ${filedFields}, j.id, j.result ${jobSource}
-		where ${matches} and not exists (select from introduction i where i.confirmed
-			and (i.id = thread.attribution_id or (i.vendor_id::text = entry->>'vendor_id' and i.made_by = entry->>'made_by'
-			and i.introduced_party_id::text = entry->>'introduced_party_id'
-			and (i.introduced_on is null or i.introduced_on = sent.date))))
+		where ${matches} and ${unresolved}
 		order by a.happened_at desc, j.id limit 25`.execute(tx);
 	const suggestions = rows.flatMap((mail) => review(mail)?.suggestion ?? []);
 	return { suggestions };
