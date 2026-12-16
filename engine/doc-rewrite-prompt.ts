@@ -113,7 +113,8 @@ const privateMarker =
 	/\b(?:between us|off[ -]the[ -]record|privately|private aside|for (?:your|our) (?:eyes|information) only|(?:don['’]t|do not|never) (?:mention|include|share|say|tell|disclose))\b/i;
 const outbound =
 	/^(?:ask|tell|say|write|invite|request|offer|include|mention|thank|reply|let (?:them|him|her) know|confirm|suggest|propose|add|remove|delete|change|replace|keep|preserve|use|make|shorten|tighten|soften|rewrite|rephrase|edit|clarify|check|follow up|find out|shorter|warmer|more direct)\b/i;
-const correction = /\b(?:sorry|i mean|actually|correction|make that)\b/i;
+const correction =
+	/(?:[.!?]\s+|[;\r\n]\s*)?\b(sorry|i mean|actually|correction|make that)\b[,:]?/gi;
 const noCommitment = "Make no commitment.";
 const context: Question = { need: "context" };
 type Clause = { id: number; text: string };
@@ -130,11 +131,12 @@ function corrected(raw: string) {
 	if (
 		!last ||
 		changes.some(
-			(detail) => !detail.trim() || /^(?:maybe|or|not sure)\b/i.test(detail),
+			(detail) =>
+				!/[^\s.!?…]/.test(detail) || /^(?:maybe|or|not sure)\b/i.test(detail),
 		)
 	)
 		return;
-	if (outbound.test(last)) return last;
+	if (outbound.test(last)) return last.charAt(0).toUpperCase() + last.slice(1);
 	if (prefix && !/\b(?:or|and)\b/i.test(first)) return prefix + last;
 }
 
@@ -153,6 +155,7 @@ function clauses(instruction: string) {
 	let constrain = false;
 	const parts = instruction
 		.replace(/^(?:um+|uh+|okay)[, ]+/i, "")
+		.replace(correction, " $1")
 		.split(
 			/(?<=[.!?])\s+|[;\r\n]+|,\s+(?=(?:and\s+)?(?:ask|tell|say|write|keep|between us|off[ -]the[ -]record|don['’]t|do not)\b)/i,
 		);
@@ -173,7 +176,7 @@ function clauses(instruction: string) {
 				continue;
 		}
 		aside = false;
-		const text = correction.test(raw) ? corrected(raw) : raw;
+		const text = corrected(raw);
 		if (!text) return;
 		eligible.push({ id: index + 1, text });
 	}

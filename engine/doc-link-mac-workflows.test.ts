@@ -785,6 +785,7 @@ for (const instruction of [
 for (const instruction of [
 	"Ask about access, sorry, maybe.",
 	"Ask about Tuesday. Actually, maybe Thursday.",
+	"Ask about Tuesday. Actually.",
 	"Actually, ask about Thursday.",
 ]) {
 	test(`unclear correction asks for context before either model runs: ${instruction}`, async (t) => {

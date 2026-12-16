@@ -107,17 +107,20 @@ export async function writingThread(
 	return rows;
 }
 
-function assemble(rows: Mail[], id: string, addresses: string[]) {
-	const visible = rows.filter(
-		(m): m is Mail & { authored: string } =>
-			!!m.authored?.trim() &&
-			m.covered &&
-			beforeEmailHistory(m.authored) === m.authored &&
-			!/^(?:fw|fwd):/i.test(m.subject),
+type AuthoredMail = Mail & { authored: string };
+function eligible(m: Mail): m is AuthoredMail {
+	return (
+		!!m.authored?.trim() &&
+		m.covered &&
+		beforeEmailHistory(m.authored) === m.authored &&
+		!/^(?:fw|fwd):/i.test(m.subject)
 	);
+}
+
+function assemble(visible: AuthoredMail[], id: string, addresses: string[]) {
 	const source = visible.find((m) => m.activity_id === id);
 	const thread: Facts["thread"] = [];
-	if (!source) return { thread, incomplete: true };
+	if (!source) return thread;
 	const { groups } = groupThreadRows(visible, (m) => m === source, id);
 	let room = 24000;
 	for (const { display: m } of groups.reverse()) {
@@ -133,7 +136,7 @@ function assemble(rows: Mail[], id: string, addresses: string[]) {
 			text: m.authored,
 		});
 	}
-	return { thread, incomplete: rows.length > thread.length };
+	return thread;
 }
 
 async function readersFor(tx: Tx, addresses: string[], name: string | null) {
@@ -223,13 +226,22 @@ async function styleFor(
 }
 
 function closing(body: string, sender: string) {
-	const lines = body.trimEnd().split(/\r?\n/);
+	const trimmed = body.trimEnd();
+	const lines = trimmed.split(/(?<=\n)/);
 	const last = lines.at(-1)?.trim();
 	const name = last === sender || last === sender.split(" ")[0];
-	const start = body.search(
-		/^(?:thanks(?: again)?|thank you|best(?: regards)?|regards|sincerely|cheers|appreciate it|warmly)[,!.\s-]*$/im,
-	);
-	if (start >= 0) return body.slice(start);
+	let start = trimmed.length;
+	for (const line of lines.reverse()) {
+		start -= line.length;
+		const text = line.trim();
+		if (
+			/^(?:thanks(?: again)?|thank you|best(?: regards)?|regards|sincerely|cheers|appreciate it|warmly)[,!.\s-]*$/i.test(
+				text,
+			)
+		)
+			return body.slice(start);
+		if (!text || /[.!?]$/.test(text)) break;
+	}
 	return name && last ? body.slice(body.lastIndexOf(last)) : null;
 }
 
@@ -306,18 +318,20 @@ async function replyFacts(
 	if (source.frozen) return changed;
 	const addresses = [source.to_address, ...(source.cc ? [source.cc] : [])];
 	const id = source.activity_id;
-	const rows = await writingThread(tx, owner, id, addresses);
-	const latest = rows.at(-1);
-	if (!latest) return missing;
+	const mailbox = await writingThread(tx, owner, id, addresses);
+	const index = mailbox.findIndex((m) => m.activity_id === id);
+	const exact = mailbox[index];
+	if (!exact) return missing;
 	if (
-		latest.activity_id !== id ||
-		latest.conversation_id !== source.conversation_id
+		exact.conversation_id !== source.conversation_id ||
+		mailbox.slice(index + 1).some(eligible)
 	)
 		return changed;
 	if ((await heldEmails(addresses).execute(tx)).rows.length) return changed;
-	const history = assemble(rows, id, addresses);
-	facts.thread = history.thread;
-	facts.incomplete = history.incomplete;
+	const prior = mailbox.slice(0, index).filter(eligible);
+	const rows = eligible(exact) ? [...prior, exact] : prior;
+	facts.thread = assemble(rows, id, addresses);
+	facts.incomplete = facts.thread.length < index + 1;
 	facts.readers = await readersFor(tx, addresses, source.name);
 	const attachments = await tx
 		.selectFrom("reply_draft_document as r")
@@ -355,18 +369,18 @@ async function replyFacts(
 		sourceId: id,
 		match: {
 			audience: facts.readers[0]?.role ?? "other",
-			purpose: latest.own ? "follow_up" : "reply",
+			purpose: exact.own ? "follow_up" : "reply",
 			address: source.to_address,
 			source: id,
 			conversation: source.conversation_id,
-			depth: rows.length - 1,
+			depth: prior.length,
 		},
 		evidence: {
 			addresses,
 			attachments,
 			source,
 			thread: {
-				latest: latest.activity_id,
+				latest: id,
 				rows,
 				incomplete: facts.incomplete,
 			},
