@@ -19,6 +19,7 @@ import {
 import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { Refusal } from "./answer.ts";
 import { contactHolds } from "./contact-holds.ts";
+import { partnerAddress } from "./deals/attention.ts";
 import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
@@ -34,6 +35,21 @@ import { SaveRefusal, type WriterEnv } from "./save.ts";
 type Tx = Transaction<DB>;
 const job = "doc_work";
 const finishVerb = "doc-work-finish";
+
+// The Engine can update only doc_event.job_id. Reconstruct a retry's version at
+// claim time from the same change history that supplied the event's change ID.
+function sourceVersion(atClaim = false) {
+	return sql`coalesce((
+		select c.id::text from change c
+		where c.table_name = e.record_kind
+			and c.record = jsonb_build_object(case e.record_kind when 'email' then 'activity_id' else 'id' end, e.record_id)
+			${atClaim ? sql`and c.changed_at <= coalesce(uuid_extract_timestamp(w.claim_id), w.finished_at, now())` : sql``}
+		order by c.id desc limit 1
+	), e.source_version)`;
+}
+
+const claimedVersion = sql`case when w.attempts > 1 then ${sourceVersion(true)} else e.source_version end`;
+
 const eventFacts = sql`
 	select e.id as event_id, e.owner_user_id, e.kind, e.record_kind, e.record_id, e.source_version,
 		to_jsonb(e.detected_at) as detected_at, to_jsonb(e.expires_at) as expires_at
@@ -129,7 +145,8 @@ async function takeOldest(tx: Tx, owner: string) {
 			from next_job n where w.id = n.id returning w.*
 		)
 		select w.id as work_id, w.claim_id, to_jsonb(w.claim_until) as claim_until,
-			w.run_ceiling_seconds, w.spend_ceiling_cents, to_jsonb(e) - 'owner_user_id' as event
+			w.run_ceiling_seconds, w.spend_ceiling_cents,
+			(to_jsonb(e) - 'owner_user_id') || jsonb_build_object('source_version', ${claimedVersion}) as event
 		from claimed w join (${eventFacts}) e using (event_id, owner_user_id)
 	`.execute(tx);
 	return claim ?? { claim: null };
@@ -139,8 +156,20 @@ export async function claimDocWork(
 	tx: Tx,
 	owner: string,
 	runner: "mac" | "backup",
+	paused = false,
 ) {
 	if (runner === "backup") return { error: "runner_not_allowed" } as const;
+	const preferences = await readDocClaimPreferences(tx);
+	if (
+		paused ||
+		preferences.some(
+			(p) =>
+				p.scope === "personal" &&
+				p.key === "background_work" &&
+				p.value === "paused",
+		)
+	)
+		return { error: "kind_paused" } as const;
 	const claim = await asJob(tx, () => takeOldest(tx, owner));
 	if (!("claim_id" in claim)) return claim;
 	const {
@@ -153,7 +182,7 @@ export async function claimDocWork(
 		...claim,
 		brief: brief ?? null,
 		signals: await recentSignals(tx, owner, claim.event.kind),
-		preferences: await readDocClaimPreferences(tx),
+		preferences,
 		guidance: await readDocStandingGuidance(tx),
 		tool_policy: {
 			book: "read_only",
@@ -178,7 +207,7 @@ async function recentSignals(tx: Tx, owner: string, kind: DocEventKind) {
 
 type LiveClaim = {
 	id: string;
-	source_version: string;
+	stale_source: boolean;
 	over_limit: boolean;
 	can_retry: boolean;
 };
@@ -186,14 +215,19 @@ async function liveClaim(
 	tx: Tx,
 	owner: string,
 	claimId: string,
-	spentCents = 0,
+	request: { spentCents: number } | { sourceVersion: string },
 ) {
+	const stale =
+		"sourceVersion" in request
+			? sql`${request.sourceVersion} <> ${claimedVersion} or ${request.sourceVersion} <> ${sourceVersion()}`
+			: sql`false`;
 	const {
 		rows: [claim],
 	} = await sql<LiveClaim>`
-		select w.id, e.source_version, w.attempts < 3 and (w.expires_at is null or w.expires_at > now()) as can_retry,
+		select w.id, (${stale}) as stale_source,
+			w.attempts < 3 and (w.expires_at is null or w.expires_at > now()) as can_retry,
 			(now() >= uuid_extract_timestamp(w.claim_id) + make_interval(secs => w.run_ceiling_seconds)
-				or greatest(w.spent_cents, ${spentCents}::bigint) > w.spend_ceiling_cents) as over_limit
+				or greatest(w.spent_cents, ${"spentCents" in request ? request.spentCents : 0}::bigint) > w.spend_ceiling_cents) as over_limit
 		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
 		where w.owner_user_id = ${owner} and w.claim_id = ${claimId} and w.state = 'working' and w.claim_until > now()
 		for update of w
@@ -226,7 +260,7 @@ export function renewDocWork(
 	spentCents: number,
 ) {
 	return asJob(tx, async () => {
-		const claim = await liveClaim(tx, owner, claimId, spentCents);
+		const claim = await liveClaim(tx, owner, claimId, { spentCents });
 		if (!claim) return { error: "claim_lost" };
 		if (claim.over_limit) {
 			await endAttempt(tx, claim.id, "failed", { failure: "ceiling" });
@@ -300,7 +334,13 @@ async function draftReply(
 		from email e join email_mailbox m using (activity_id)
 		where e.activity_id = ${d.email_activity_id} and m.user_id = ${owner}
 			and not ${storedSelfNote(sql.ref("e.activity_id"))}
-			and not exists (select from (${contactHolds}) h where h.address = e.sender)
+			and not exists (select from (${contactHolds}) h where h.address = coalesce((
+				select er.address from email_recipient er
+				where er.activity_id = e.activity_id and er.kind = 'to'
+					and exists (select from party_email pe where pe.party_id = m.user_id and pe.address = e.sender)
+					and not ${partnerAddress("er.address")}
+				order by er.position limit 1
+			), e.sender))
 		on conflict do nothing returning id
 	`.execute(tx);
 	if (!draft) return false;
@@ -362,7 +402,7 @@ async function finishAttempt(
 		await endAttempt(tx, work_id, "failed", { failure: "ceiling" });
 		return { work_id, error: "ceiling_reached" };
 	}
-	if (payload.source_version !== claim.source_version) {
+	if (claim.stale_source) {
 		if (claim.can_retry && !staleBefore)
 			await endAttempt(tx, work_id, "queued");
 		else await endAttempt(tx, work_id, "failed", { failure: "stale_source" });
@@ -404,7 +444,9 @@ export async function finishDocWork(
 	claimId: string,
 	payload: DocWorkFinishPayload,
 ) {
-	const claim = await asJob(tx, () => liveClaim(tx, owner, claimId));
+	const claim = await asJob(tx, () =>
+		liveClaim(tx, owner, claimId, { sourceVersion: payload.source_version }),
+	);
 	if (!claim) {
 		const prior = await tx
 			.selectFrom("save_receipt")
@@ -416,7 +458,7 @@ export async function finishDocWork(
 		return prior?.answer ?? { error: "claim_lost" };
 	}
 	const staleBefore =
-		payload.source_version !== claim.source_version &&
+		claim.stale_source &&
 		Boolean(
 			await tx
 				.selectFrom("save_receipt")
@@ -444,12 +486,14 @@ export async function finishDocWork(
 async function listWork(tx: Tx) {
 	const { rows } = await sql<DocWorkItem & { mac_recent: boolean }>`
 		with mine as (
-			select w.id, w.event_id, w.owner_user_id, w.created_at, w.attempts, w.title, w.why_now, w.failure, w.finished_at,
+			select w.id, w.event_id, w.owner_user_id, w.created_at, w.claim_id,w.attempts, w.title, w.why_now, w.failure, w.finished_at,
 				case when state = 'working' and claim_until <= now() then ${lapseState} else state end as current_state
 			from doc_work w where owner_user_id = knowledge_partner() and state in ('working','queued','ready','failed')
 				and not (state = 'queued' and expires_at is not null and expires_at <= now())
 		)
-		select e.event_id, e.kind, e.record_kind, e.record_id, e.source_version, e.detected_at, e.expires_at,
+		select e.event_id, e.kind, e.record_kind, e.record_id, e.detected_at, e.expires_at,
+			case when w.current_state = 'queued' and w.attempts > 0 then ${sourceVersion()}
+				else ${claimedVersion} end as source_version,
 			w.id, w.current_state as state, to_jsonb(w.created_at) as created_at, w.attempts, w.title, w.why_now,
 			case when w.current_state = 'failed' then coalesce(w.failure, 'lapsed_three_attempts') end as failure,
 			to_jsonb(w.finished_at) as finished_at,
@@ -547,6 +591,7 @@ async function authorizeDocLink<T>(
 
 const claimRequest = z.strictObject({
 	runner: z.enum(["mac", "backup"]).default("mac"),
+	paused: z.boolean().default(false),
 });
 const renewRequest = z.strictObject({
 	claim_id: z.uuid(),
@@ -564,7 +609,7 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	})
 	.post("/claim", (c) =>
 		authorizeDocLink(c, claimRequest, (tx, owner, r) =>
-			claimDocWork(tx, owner, r.runner),
+			claimDocWork(tx, owner, r.runner, r.paused),
 		),
 	)
 	.post("/renew", (c) =>

@@ -41,6 +41,13 @@ async function fixture(t: TestContext) {
 			('${mail}', '${owner}'), ('${second}', '${owner}'), ('${foreign}', '${other}');
 		insert into activity_about (activity_id, deal_id) select id, '${deal}' from activity;
 	`);
+	const emailVersion = (
+		await db.query<{ version: string }>(
+			"select max(id)::text as version from change where table_name = 'email' and record = jsonb_build_object('activity_id', $1::uuid)",
+			[mail],
+		)
+	).rows[0]?.version;
+	assert.ok(emailVersion);
 	const link = (id: string) =>
 		docLinkOwnerTransaction(connectionString, id, (tx) => issueDocLink(tx, id));
 	const token = (await link(owner)).credential,
@@ -105,7 +112,8 @@ async function fixture(t: TestContext) {
 		const id = randomUUID();
 		await db.query(
 			`insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, expires_at)
-			 values ($1::uuid, 'Untrusted inquiry ' || $1::uuid::text, 'email_unanswered', $2, 'email', $3, 'v1',
+			 values ($1::uuid, 'Untrusted inquiry ' || $1::uuid::text, 'email_unanswered', $2, 'email', $3,
+				(select max(id)::text from change where table_name = 'email' and record = jsonb_build_object('activity_id', $3::uuid)),
 				now() + case when $4 then interval '-1 day' else interval '1 day' end)`,
 			[id, user, user === owner ? mail : foreign, expired],
 		);
@@ -119,7 +127,11 @@ async function fixture(t: TestContext) {
 	const claim = async (credential = token) =>
 		docWorkClaimPayload.parse(await mac("claim", {}, credential));
 	const finish = (claim_id: string, result: object, credential = token) =>
-		mac("finish", { claim_id, source_version: "v1", ...result }, credential);
+		mac(
+			"finish",
+			{ claim_id, source_version: emailVersion, ...result },
+			credential,
+		);
 	return {
 		db,
 		owner,
@@ -393,12 +405,12 @@ test("finish keeps valid proposals and pending drafts once, without saving steps
 test("a rolled back finish leaves no partial results or replay and can still be renewed", async (t) => {
 	const f = await fixture(t);
 	await f.queue(await f.event());
-	const { claim_id } = await f.claim();
+	const { claim_id, event } = await f.claim();
 	await assert.rejects(
 		docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
 			const result = await finishDocWork(tx, f.owner, claim_id, {
 				outcome: "ready",
-				source_version: "v1",
+				source_version: event.source_version,
 				title: "Check plans",
 				why_now: "Review due",
 				proposals: [
@@ -479,4 +491,118 @@ test("a contact hold and a proposal constraint leave the valid step pending", as
 	const item = (await f.list()).items[0];
 	assert.equal(item?.proposal_ids.length, 1);
 	assert.deepEqual(item.draft_ids, []);
+});
+
+test("an edit during a deal claim requeues once with the current change ID", async (t) => {
+	const f = await fixture(t);
+	const id = randomUUID();
+	const version = async () =>
+		(
+			await f.db.query<{ version: string }>(
+				"select max(id)::text as version from change where table_name='deal' and record=jsonb_build_object('id',$1::uuid)",
+				[f.deal],
+			)
+		).rows[0]?.version;
+	const original = await version();
+	assert.ok(original);
+	await f.db.query(
+		`insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		values ($1, 'quiet example', 'deal_quiet', $2, 'deal', $3, $4)`,
+		[id, f.owner, f.deal, original],
+	);
+	await f.queue(id);
+	const first = await f.claim();
+	assert.equal(first.event.source_version, original);
+	await f.db.query(
+		`set local engine.user_id='${f.owner}'; update deal set name='Edited example' where id='${f.deal}'`,
+	);
+	const current = await version();
+	assert.ok(current);
+	assert.notEqual(current, original);
+	const ready = { outcome: "ready", title: "Review", why_now: "Due today" };
+	const stale = await f.finish(first.claim_id, {
+		...ready,
+		source_version: first.event.source_version,
+	});
+	assert.equal(stale.error, "stale_source");
+	const queued = (await f.list()).items[0];
+	assert.equal(queued?.state, "queued");
+	assert.equal(queued.source_version, current);
+	const retry = await f.claim();
+	assert.equal(retry.event.source_version, current);
+	assert.equal(
+		(
+			await f.finish(retry.claim_id, {
+				...ready,
+				source_version: retry.event.source_version,
+			})
+		).state,
+		"ready",
+	);
+});
+
+test("outbound mail to a held contact cannot receive a pending reply", async (t) => {
+	const f = await fixture(t);
+	const party = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id,kind,name) values ('${party}','person','Example recipient');
+		insert into party_email (party_id,address,label,is_primary) values
+			('${f.owner}','sender@example.test','work',true),
+			('${f.other}','partner@example.test','work',true),
+			('${party}','held@example.test','work',true);
+		insert into email_recipient(activity_id,position,kind,address) values
+			('${f.mail}',0,'to','partner@example.test'), ('${f.mail}',1,'to','held@example.test');
+		insert into do_not_contact (party_id,reason) values ('${party}','Example hold');
+	`);
+	await f.queue(await f.event());
+	const { claim_id } = await f.claim();
+	const result = await f.finish(claim_id, {
+		outcome: "ready",
+		title: "Review",
+		why_now: "Due today",
+		drafts: [
+			{
+				email_activity_id: f.mail,
+				subject: "Review",
+				body: "Draft",
+				evidence: "Example",
+			},
+		],
+	});
+	assert.deepEqual(result.dropped, ["draft[0]: invalid_result"]);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+});
+
+test("the Mac can pause already queued work without using an attempt", async (t) => {
+	const f = await fixture(t);
+	const id = await f.event();
+	await f.queue(id);
+	assert.deepEqual(await f.mac("claim", { paused: true }), {
+		error: "kind_paused",
+	});
+	assert.equal((await f.list()).items[0]?.attempts, 0);
+	const resumed = await f.mac("claim", { paused: false });
+	assert.equal(docWorkClaimPayload.parse(resumed).event.event_id, id);
+});
+
+test("the partner's saved pause still applies when their Mac asks for work", async (t) => {
+	const f = await fixture(t);
+	const id = await f.event();
+	await f.queue(id);
+	await f.queue(await f.event(f.other));
+	await f.db.query(`
+		insert into doc_preference_key (key,label,scope,default_value) values ('background_work','Background work','personal','active');
+		insert into doc_preference_option (key,value,label,position) values
+			('background_work','active','Active',1),('background_work','paused','Paused',2);
+		insert into doc_preference (key,scope,owner_user_id,value,changed_by_user_id)
+			values ('background_work','personal','${f.owner}','paused','${f.owner}');
+	`);
+	assert.deepEqual(await f.mac("claim"), { error: "kind_paused" });
+	assert.equal((await f.list()).items[0]?.attempts, 0);
+	assert.notEqual((await f.claim(f.peer)).event.event_id, id);
+	await f.db.query("delete from doc_preference where owner_user_id=$1", [
+		f.owner,
+	]);
+	assert.equal((await f.claim()).event.event_id, id);
 });
