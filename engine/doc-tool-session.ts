@@ -227,13 +227,13 @@ export async function withDocTools<T>(
 	)
 	select id, position, claim_state as state, slug as partner, context, question, has_question_files,
 		case when claim_state @> '{"cancel_requested":true}'::jsonb then 'cancelled'
-			when context ? 'home_note' then 'denied_or_expired'
+			when context ? 'home_note' or context ? 'email_workbench' then 'denied_or_expired'
 			when (${available} and not (claim_state @> '{"cancel_requested":true}'::jsonb)) is not true then 'denied_or_expired'
 		end as unavailable,
 		case when ${available}
 			then least(45000, ceil(extract(epoch from claim_until - clock_timestamp()) * 1000) - 15000)::int
 			else 0 end as timeout
-from locked
+from locked limit 1
 `.execute(tx);
 	if (!turn || turn.unavailable || turn.timeout <= 0) {
 		await onUnavailable?.(turn?.unavailable ?? "denied_or_expired");

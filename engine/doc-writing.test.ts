@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, test } from "node:test";
 import { sql } from "kysely";
-import type { WritingClaim } from "../shared/doc-writing.ts";
+import type {
+	ComposeClaim,
+	Reserved,
+	WritingClaim,
+} from "../shared/doc-writing.ts";
+import { readCanonicalDocMail } from "./doc-mail.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { writingThread } from "./doc-writing.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
@@ -14,6 +19,7 @@ import {
 	db,
 	docClientRequest,
 	docPartnerCc,
+	fixtureReplyReview,
 	issue,
 	mac,
 	other,
@@ -58,6 +64,32 @@ async function mail(
 	);
 	return id;
 }
+function claimWriting(token: string) {
+	return mac.request(
+		"/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: "Bearer " + token,
+				"Doc-Link-Work": "draft_rewrite, email_writing, email_composition",
+				"Doc-Link-Backend": "claude",
+				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+			},
+			body: JSON.stringify({
+				providers: [
+					{
+						provider: "claude",
+						readiness: "ready",
+						mail_readiness: "ready",
+						resets_at: null,
+						models: [],
+					},
+				],
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+}
 async function enqueue(
 	source: string,
 	instruction = "Shorter",
@@ -76,31 +108,7 @@ async function enqueue(
 	assert.equal(response.headers.get("cache-control"), "no-store");
 	assert.deepEqual(await response.json(), { id });
 	const token = await issue(owner);
-	const claim = () =>
-		mac.request(
-			"/claim",
-			{
-				method: "POST",
-				headers: {
-					Authorization: "Bearer " + token,
-					"Doc-Link-Work": "draft_rewrite, email_writing",
-					"Doc-Link-Backend": "claude",
-					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
-				},
-				body: JSON.stringify({
-					providers: [
-						{
-							provider: "claude",
-							readiness: "ready",
-							mail_readiness: "ready",
-							resets_at: null,
-							models: [],
-						},
-					],
-				}),
-			},
-			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
-		);
+	const claim = () => claimWriting(token);
 	return {
 		id,
 		body,
@@ -524,4 +532,67 @@ test("non-curators use three house then two distinct personal samples and withdr
 	await db.query("delete from doc_voice_private where sample='Personal'");
 	assert.equal((await job.read()).status, 409);
 	assert.equal((await post(route, job.body)).status, 409);
+});
+test("workbench groups covered mail before choosing a canonical source, ordinary chat still uses all copies", async () => {
+	const conversation = randomUUID();
+	await mail(conversation, 1, "PRIVATE", sender, [docPartnerCc]);
+	await mail(conversation, 2, "PRIVATE-OTHER", sender, [
+		"other@example.test",
+		docPartnerCc,
+	]);
+	await mail(conversation, 3, "PRIVATE-MISSING", reader, [sender]);
+	const pair = [
+		await mail(conversation, 4, "Latest ask"),
+		await mail(conversation, 4, "Latest ask"),
+	].sort();
+	const [low, high] = pair;
+	assert.ok(low && high);
+	await db.query(
+		`begin;set local engine.job='old_system';delete from email_recipient where activity_id='${low}' and kind='cc';update email set imported=true,message_id=null where activity_id='${low}';commit`,
+	);
+	await fixtureReplyReview(high);
+	await nextTransaction(connectionString, "save", async (tx) => {
+		await setNextReadViewer(tx, owner);
+		assert.equal(await readCanonicalDocMail(tx, owner, high), undefined);
+	});
+	const response = await post("/email-compositions", {
+		target: { kind: "email", id: high, workflow: "email_reply" },
+		instruction: "Ask about Thursday.",
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(response.status, 202, await response.clone().text());
+	const { turn, conversation_id } = await response.json<Reserved>();
+	const token = await issue(owner);
+	const { claim_id, writing } = await (
+		await claimWriting(token)
+	).json<ComposeClaim>();
+	assert.deepEqual(
+		writing.facts.thread.map((row) => row.text),
+		["Latest ask"],
+	);
+	assert.doesNotMatch(JSON.stringify(writing), /PRIVATE|SECRET/);
+	await complete(token, { claim_id, kind: "started" });
+	const result = await complete(token, {
+		claim_id,
+		provider: "claude",
+		kind: "answered",
+		answer: preview,
+	});
+	assert.equal(result.status, 204, await result.text());
+	const detail = await (await post("/conversations/" + conversation_id)).json<{
+		turns: { answer: { proposal: typeof preview } }[];
+	}>();
+	const proposal = detail.turns[0]?.answer.proposal;
+	assert.equal(proposal?.body, preview.body);
+	assert.equal(proposal.subject, preview.subject);
+	const polish = await post("/email-rewrites", {
+		...preview,
+		idempotency_key: randomUUID(),
+		instruction: "Shorter",
+		target: { kind: "proposal", turn_id: turn.id },
+	});
+	assert.equal(polish.status, 202, await polish.text());
+	const revised = await (await claimWriting(token)).json<WritingClaim>();
+	assert.deepEqual(revised.writing.facts.thread, writing.facts.thread);
+	assert.doesNotMatch(JSON.stringify(revised), /PRIVATE|SECRET/);
 });

@@ -1,4 +1,5 @@
 import type { AttributedDraft, DraftRewriteRequest } from "../../../shared/doc.ts";
+import type { EmailRewrite } from "../../../shared/doc-writing.ts";
 import { isRecord } from "./home/record.ts";
 
 const unavailable = "Doc’s Mac is unavailable. Try again when it’s connected.";
@@ -25,7 +26,7 @@ async function readResponse(response: Response, email: boolean) {
   return data;
 }
 
-function wait(signal: AbortSignal) {
+export function wait(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     signal.throwIfAborted();
     // eslint-disable-next-line no-restricted-syntax -- A single 500 ms delay is cleared on abort or editor close.
@@ -54,7 +55,7 @@ export async function requestRewrite(
 }
 
 export async function pollRewrite<T>(
-  request: DraftRewriteRequest,
+  request: DraftRewriteRequest | EmailRewrite,
   signal: AbortSignal,
   onStatus: ((state: "queued" | "working") => void) | undefined,
   email: boolean,

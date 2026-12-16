@@ -398,7 +398,11 @@ export async function storeReplyDraft(
 		await assignAttentionRelease(
 			tx,
 			owner_user_id,
-			{ kind: "reply_draft", id: draft.id, tier: 2 },
+			{
+				kind: "reply_draft",
+				id: draft.id,
+				tier: "confirmed_doc_turn_id" in reply ? 1 : 2,
+			},
 			new Date(created_at),
 		);
 	const observed = await replyEvidence(tx, draft.id);

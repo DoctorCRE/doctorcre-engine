@@ -15,6 +15,7 @@ import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
+import type { DraftText } from "../../../../shared/doc.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
@@ -1130,6 +1131,7 @@ function Inbox({
     );
   }
   const [reviewing, setReviewing] = useState<InboxItem | null>(null);
+  const [openedDraftId, setOpenedDraftId] = useState<string | null>(null);
   const filingDismiss = useRef<() => void>(null);
   const [canDeclineFiling, setCanDeclineFiling] = useState(false);
   type Selection = { card: string; id: string } | null;
@@ -1254,7 +1256,21 @@ function Inbox({
     showNotice("Saved. Refresh unavailable.", true);
     return fresh.isError ? undefined : fresh.data;
   }
+  async function refreshDraft(id: string) {
+    const { data } = await query.refetch();
+    const listed = data?.items.find((row) => draftReference(row)?.id === id);
+    if (listed) return { item: listed, heldId: null };
+    const review = await client.linkedReview.read(`reply_draft:${id}`);
+    if (review.state !== "active") throw Error("Draft unavailable");
+    return { item: review.item, heldId: id };
+  }
   async function reconcileReview(item: InboxItem, request: ReviewRequest): Promise<InboxItem | null> {
+    if (request.verb === "edit-email-draft" && openedDraftId) {
+      const refreshed = await refreshDraft(openedDraftId);
+      setReviewing(refreshed.item);
+      return refreshed.item;
+    }
+    setOpenedDraftId(null);
     const resolved = resolvedReview(item, request);
     if (!resolved) {
       const fresh = await refreshSavedReview();
@@ -1966,7 +1982,21 @@ function Inbox({
       showNotice(message(error), true);
     }
   }
-  const items = query.data?.items ?? EMPTY_ITEMS;
+  const dashboardItems = query.data?.items ?? EMPTY_ITEMS;
+  // Until the next attention sweep the same conversation can still show only the incoming suggestion.
+  const heldReply =
+    openedDraftId &&
+    reviewing &&
+    draftReference(reviewing)?.id === openedDraftId &&
+    !dashboardItems.some((row) => draftReference(row)?.id === openedDraftId)
+      ? reviewing
+      : null;
+  if (openedDraftId && !heldReply) setOpenedDraftId(null);
+  const items = useMemo(
+    () =>
+      heldReply ? [...dashboardItems.filter((row) => cardKey(row) !== cardKey(heldReply)), heldReply] : dashboardItems,
+    [dashboardItems, heldReply],
+  );
   const today = day(new Date(query.dataUpdatedAt || Date.now()));
   const pinnedTile = reviewing && tileOf(reviewing);
   const tiles = useMemo(() => {
@@ -2069,6 +2099,7 @@ function Inbox({
   }[filter];
   const selectedMove = (active && focus.review?.move) || visibleMoves.find(({ id }) => id === moveId);
   const chosenMove = selectedMove ?? nextMove(visibleMoves);
+  const [recoverable] = useState(() => new Map<string, DraftText>());
   const [emailEdits] = useState(() => new Map<string, PaneEdits & { email: EmailMemory }>());
   const homeEdits = useRef<PaneEdits>({});
   const vendorEdits = useRef<PaneEdits>({});
@@ -2079,7 +2110,8 @@ function Inbox({
     : chosenMove?.kind === "item"
       ? [chosenMove.id, chosenMove.item.base_version, pickedObjective?.id, reviewDisplay?.suggestionEdit]
       : chosenMove && moveNoteTarget(chosenMove);
-  noteSelection.current = JSON.stringify([selectedNoteSource, active, filter, sheetOpen]);
+  const selection = JSON.stringify([selectedNoteSource, active, filter, sheetOpen]);
+  noteSelection.current = selection;
   const briefingMoves =
     query.data && !query.isError
       ? moves.filter(
@@ -2633,6 +2665,17 @@ function Inbox({
             filingReady: setCanDeclineFiling,
             filed: (label: string) => showNotice(`Email filed to ${label}.`),
             refresh: () => void query.refetch(),
+            unsaved: recoverable.get(draftReference(reviewing)?.id ?? ""),
+            async openDraft(id, unsaved) {
+              if (unsaved) recoverable.set(id, unsaved);
+              const { item: current, heldId } = await refreshDraft(id);
+              if (!mounted.current || selection !== noteSelection.current) return;
+              const card = cardKey(current);
+              setOpenedDraftId(heldId);
+              pickObjective({ card, id });
+              setMoveId(card);
+              setReviewing(current);
+            },
             readback: reconcileReview,
             select: (id: string) => pickObjective({ card: chosenMove?.id ?? cardKey(reviewing), id }),
             display: setReviewDisplay,
@@ -3425,7 +3468,7 @@ function Inbox({
   }
 
   function emailPane(move: QueueMove, objective: CardObjective | undefined) {
-    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft")) return;
+    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft" && !objective?.emailId)) return;
     const key = JSON.stringify([actor, move.id, objective?.id]);
     let pane = emailEdits.get(key);
     if (!pane) {

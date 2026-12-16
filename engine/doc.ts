@@ -17,6 +17,7 @@ import type {
 	DocTurn,
 	DocWorkflowList,
 } from "../shared/doc.ts";
+import type { Compose } from "../shared/doc-writing.ts";
 import {
 	answerNextRead,
 	Refusal,
@@ -62,6 +63,7 @@ import {
 	readChildJob,
 } from "./doc-child-jobs.ts";
 import { childAnswer, childBatch, childRetry } from "./doc-child-protocol.ts";
+import { compose, offerReply, prepareReply } from "./doc-compose.ts";
 import {
 	confirmDocSave,
 	draftContext,
@@ -510,8 +512,12 @@ type Turn = Pick<
 
 function withoutCapabilities<T>(context: T) {
 	const value = withoutKnowledgeDraftContext(context);
-	if (!isArguments(value) || !("debrief" in value)) return value;
-	const { debrief: _debrief, ...rest } = value;
+	if (
+		!isArguments(value) ||
+		!("debrief" in value || "email_workbench" in value)
+	)
+		return value;
+	const { debrief: _debrief, email_workbench: _workbench, ...rest } = value;
 	return rest;
 }
 async function projectDebrief(
@@ -1012,6 +1018,12 @@ function projectClauseEmailCard<T extends { subject: string; body: string }>(
 	return { ...card, comments };
 }
 
+function publicTurn<T extends Pick<Turn, "context">>(turn: T): T {
+	if (!isArguments(turn.context) || !("email_workbench" in turn.context))
+		return turn;
+	const { email_workbench: _internal, ...context } = turn.context;
+	return { ...turn, context };
+}
 async function projectTurnContext<
 	T extends Pick<Turn, "id" | "context" | "answer" | "confirmation">,
 >(tx: DocTransaction, rawTurn: T, owner?: string): Promise<T> {
@@ -1045,7 +1057,7 @@ async function projectTurnContext<
 				"answer" in turn && { answer: withholdClauseProposal(turn.answer) }),
 		};
 	}
-	return turn;
+	return publicTurn(turn);
 }
 
 async function ownerIdForProjection(tx: DocTransaction) {
@@ -1097,6 +1109,7 @@ async function projectTurnContexts<
 			turns.map((turn) => projectDocEvidence(tx, owner, turn)),
 		);
 	}
+	turns = turns.map(publicTurn);
 	const quoted: { index: number; quote: EmailQuoteContext }[] = [];
 	const claused: { index: number; clause: DocumentClauseContext }[] = [];
 	const clauseDrafts: { index: number; draft: StoredClauseDraftContext }[] = [];
@@ -1339,6 +1352,23 @@ const nextPosition = (conversation_id: string) => sql<number>`(
 	where conversation_id = ${conversation_id} and owner_user_id = ${ACTING_USER}
 )`;
 
+async function reservedTurn(
+	tx: DocTransaction,
+	conversation_id: string,
+	id: string,
+) {
+	const {
+		rows: [turn],
+	} = await sql<Turn>`with ${actingLink}
+			select ${turnFields}
+			from doc_turn t cross join link
+			where t.conversation_id = ${conversation_id} and t.owner_user_id = ${ACTING_USER}
+				and t.id = ${id}`.execute(tx);
+	if (!turn) return reject(404, "not_found");
+
+	return turn;
+}
+
 async function reserve(
 	tx: DocTransaction,
 	{ key, args, edit, files, knowledgeDraft, debrief }: Ask,
@@ -1346,20 +1376,23 @@ async function reserve(
 		skillLaunch,
 		staged,
 		standing = false,
+		composition,
 	}: {
+		composition?: Compose;
 		skillLaunch?: "button" | "composer";
 		staged?: StagedQuestionFiles | undefined;
 		standing?: boolean;
 	} = {},
 ) {
 	const request_hash = sortedHash(
-		skillLaunch === "button"
-			? { context: args.context, conversation_id: args.conversation_id }
-			: edit
-				? { ...args, edit_from: edit.turn_id }
-				: files
-					? { ...args, files: files.map(({ metadata }) => metadata) }
-					: args,
+		composition ??
+			(skillLaunch === "button"
+				? { context: args.context, conversation_id: args.conversation_id }
+				: edit
+					? { ...args, edit_from: edit.turn_id }
+					: files
+						? { ...args, files: files.map(({ metadata }) => metadata) }
+						: args),
 	);
 	const prior = await lockReservation(tx, key);
 	if (prior && prior.request_hash !== request_hash) reject(409, "key_reuse");
@@ -1376,7 +1409,10 @@ async function reserve(
 		(
 			await tx
 				.insertInto("doc_conversation")
-				.values({ owner_user_id: ACTING_USER })
+				.values({
+					owner_user_id: ACTING_USER,
+					...(composition && { title: "Reply draft" }),
+				})
 				.returning("id")
 				.executeTakeFirstOrThrow()
 		).id;
@@ -1399,15 +1435,13 @@ async function reserve(
 		tx,
 	);
 	if (prior) {
-		const {
-			rows: [turn],
-		} = await sql<Turn>`with ${actingLink}
-			select ${turnFields}
-			from doc_turn t cross join link
-			where t.conversation_id = ${conversation_id} and t.owner_user_id = ${ACTING_USER}
-				and t.id = ${prior.id}`.execute(tx);
-		if (!turn) return reject(404, "not_found");
-		if (turn.state !== "failed" || skillLaunch === "button" || files)
+		const turn = await reservedTurn(tx, conversation_id, prior.id);
+		if (
+			composition ||
+			turn.state !== "failed" ||
+			skillLaunch === "button" ||
+			files
+		)
 			return {
 				conversation_id,
 				turn: await projectDebrief(
@@ -1559,16 +1593,21 @@ async function reserve(
 		!(boundContext && "skill" in boundContext)
 			? { ...boundContext, knowledge_draft: true }
 			: boundContext;
-	const turnContext =
-		debrief &&
-		args.context?.kind === "deal" &&
-		recordContext.safeParse(args.context).success &&
-		!skillLaunch &&
-		!standing
+	const prepared = composition
+		? await prepareReply(tx, await ownerIdForProjection(tx), composition)
+		: undefined;
+	const turnContext = prepared
+		? prepared.context
+		: debrief &&
+				args.context?.kind === "deal" &&
+				recordContext.safeParse(args.context).success &&
+				!skillLaunch &&
+				!standing
 			? { ...capableContext, debrief: true }
 			: capableContext;
-	const answer =
-		active || revision || files || standing || emailQuote || documentClause
+	const answer = prepared
+		? prepared.answer
+		: active || revision || files || standing || emailQuote || documentClause
 			? null
 			: await proposeDocPreference(tx, args.question);
 	const state = active ? "waiting" : answer ? "answered" : "queued";
@@ -2597,6 +2636,72 @@ export function docRoutes() {
 			recheckVendorRecipient(c, c.req.param("id")),
 		)
 		.post("/home-notes", submitHomeNote)
+		.use("/email-compositions/*", async (c, next) => {
+			c.header("Cache-Control", "no-store");
+			const session = c.get("partnerSession");
+			const params = new URL(c.req.url).searchParams;
+			if (
+				params.has("cover") ||
+				c.get("stamp")?.job ||
+				c.req.header("Engine-Job") !== undefined ||
+				session?.readOnly ||
+				(session && session.actor.slug !== c.get("partner").slug)
+			)
+				return reject(403, "AUTHORIZATION_REFUSED");
+			if (params.size) return reject(400, "invalid_field_value");
+			await next();
+		})
+		.get("/email-compositions/:id", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(400, "invalid_field_value");
+			return c.json(
+				await transact(c, async (tx) =>
+					offerReply(tx, await ownerIdForProjection(tx), id.toLowerCase()),
+				),
+			);
+		})
+		.post("/email-compositions", async (c) => {
+			const composition = compose.safeParse(
+				await c.req.json().catch(() => null),
+			).data;
+			if (!composition) return reject(400, "invalid_field_value");
+			const { replayed, ...result } = await transact(c, async (tx) => {
+				// Retain only IDs outside Doc. A replay must recheck access to the answer.
+				const receipt = await saveNextChange(
+					tx,
+					{
+						verb: "doc-email-composition",
+						args: composition,
+						stamp: { user: c.get("partner").slug },
+						partnerReceipt: true,
+					},
+					async (tx) => {
+						const { conversation_id, turn } = await reserve(
+							tx,
+							{
+								key: composition.idempotency_key,
+								args: { question: composition.instruction },
+							},
+							{ composition },
+						);
+						return { conversation_id, turn_id: turn.id };
+					},
+				);
+				const { conversation_id, turn_id } = receipt;
+				if (!isUuid(conversation_id) || !isUuid(turn_id))
+					return reject(404, "not_found");
+				const turn = await reservedTurn(tx, conversation_id, turn_id);
+				return {
+					conversation_id,
+					turn: await projectTurnContext(tx, turn),
+					replayed: receipt.replayed === true,
+				};
+			});
+			return c.json(
+				result,
+				replayed && result.turn.state === "answered" ? 200 : 202,
+			);
+		})
 		.post(
 			"/turns",
 			bodyLimit({

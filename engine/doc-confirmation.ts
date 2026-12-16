@@ -3,6 +3,7 @@ import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import type { Json, JsonObject } from "./database.d.ts";
+import { checkReplyEdits, workbench } from "./doc-compose.ts";
 import {
 	debriefEdits,
 	debriefProposal,
@@ -53,6 +54,7 @@ import {
 	storeDocSkillFile,
 } from "./doc-skill-results.ts";
 import { currentProposalGuidance } from "./doc-task-guidance.ts";
+import { workbenchMail } from "./doc-writing.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -257,6 +259,18 @@ export async function confirmDocSave(
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
 			if (turn.confirmation_key) return fail(409, "already_confirmed");
+			const workbenchContext = workbench.safeParse(turn.context).data;
+			if (workbenchContext) {
+				if (replyTarget(turn.answer) !== workbenchContext.id)
+					return fail(409, "no_proposal");
+				await checkReplyEdits(
+					tx,
+					turn.owner_user_id,
+					workbenchContext,
+					turn.question,
+					edits,
+				);
+			}
 			if (
 				needsDocEvidenceAccess(turn.answer) &&
 				!(await docEvidenceAccess(tx, turn.owner_user_id, turn)).safe
@@ -486,7 +500,7 @@ export async function confirmDocSave(
 				return response;
 			const turn = await tx
 				.selectFrom("doc_turn")
-				.select(["answer", "owner_user_id"])
+				.select(["answer", "owner_user_id", "context"])
 				.where("id", "=", turn_id)
 				.where("owner_user_id", "=", ACTING_USER)
 				.executeTakeFirst();
@@ -494,7 +508,9 @@ export async function confirmDocSave(
 			if (
 				!turn ||
 				!target ||
-				!(await readCanonicalDocMail(tx, turn.owner_user_id, target)) ||
+				!(await (workbench.safeParse(turn.context).success
+					? workbenchMail
+					: readCanonicalDocMail)(tx, turn.owner_user_id, target)) ||
 				!(await assertDraftReadable(tx, turn.owner_user_id, result.id))
 			)
 				return fail(404, "not_found");

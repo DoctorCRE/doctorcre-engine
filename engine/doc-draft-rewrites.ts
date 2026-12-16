@@ -6,8 +6,13 @@ import type {
 	DraftRewriteRequest,
 	DraftRewriteTarget,
 } from "../shared/doc.ts";
-import type { EmailStatus, WritingClaim } from "../shared/doc-writing.ts";
+import type {
+	EmailRewrite,
+	EmailStatus,
+	WritingClaim,
+} from "../shared/doc-writing.ts";
 import { Refusal, refuse } from "./answer.ts";
+import { proposalBasis } from "./doc-compose.ts";
 import { checkDecisionDraft, decisionDraftRefusal } from "./doc-deal-mail.ts";
 import { docEmailRewriteRestriction } from "./doc-email.ts";
 import type { DocChoice } from "./doc-models.ts";
@@ -56,6 +61,10 @@ const requestSchema = rewriteInput.extend({
 	target: targetSchema,
 });
 const emailTarget = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("proposal"),
+		turn_id: z.guid().lowercase(),
+	}),
 	z.strictObject({
 		kind: z.literal("reply"),
 		draft_id: z.guid().lowercase(),
@@ -146,6 +155,18 @@ async function restriction(
 	);
 }
 
+function resolveWriting(
+	tx: Tx,
+	owner: string,
+	target: EmailRewrite["target"],
+	input: z.infer<typeof emailInput>,
+	claim = false,
+) {
+	return target.kind === "proposal"
+		? proposalBasis(tx, owner, target.turn_id, input, claim)
+		: writingBasis(tx, owner, target, input, claim);
+}
+
 type Stored = {
 	target: unknown;
 	input: unknown;
@@ -168,20 +189,24 @@ async function review(
 		row.writing !== null,
 	);
 	if (refusal || row.writing === null) return refusal;
-	const request = emailTarget.safeParse(target).data;
+	const stamp = z
+		.object({ basis: z.string(), scope: z.string() })
+		.parse(row.writing);
+	const request =
+		stamp.scope === "proposal" && target.kind === "local"
+			? { kind: "proposal" as const, turn_id: target.editor_id }
+			: emailTarget.safeParse(target).data;
 	if (!request) return missing;
 	const input = emailInput.parse(row.input);
 	const owner = row.owner_user_id;
 	const current = writer
 		? await nextTransaction(writer, "job", async (snapshot) => {
 				await setNextReadViewer(snapshot, owner);
-				return writingBasis(snapshot, owner, request, input, true);
+				return resolveWriting(snapshot, owner, request, input, true);
 			})
-		: await writingBasis(tx, owner, request, input);
+		: await resolveWriting(tx, owner, request, input);
 	if (current instanceof Refusal) return current;
-	const stamp = z
-		.object({ basis: z.string(), scope: z.string() })
-		.parse(row.writing);
+
 	return current.stamp.basis === stamp.basis &&
 		current.stamp.scope === stamp.scope
 		? current
@@ -250,52 +275,59 @@ export const draftRewriteRoutes = new Hono<
 	.on("POST", ["/draft-rewrites", "/email-rewrites"], async (c) => {
 		const email = c.req.path.endsWith("/email-rewrites");
 		const live = new DocNotices(c.env.LIVE_CHANNEL);
-		const response = await answerNextSave<DraftRewriteRequest>(
+		const response = await answerNextSave<DraftRewriteRequest | EmailRewrite>(
 			c,
 			email ? "doc-email-rewrite" : "doc-draft-rewrite",
 			(body) =>
 				(email ? emailSchema : requestSchema).safeParse(body).data ??
 				new Refusal(400, "invalid_field_value"),
-			live.watch(async (tx, { idempotency_key: id, target, ...input }) => {
-				const refusal = await restriction(
-					tx,
-					target,
-					c.env.DATABASE?.connectionString,
-					"claim",
-					email,
-				);
-				if (refusal) throw new SaveRefusal(refusal);
-				const current = email
-					? await writingBasis(
-							tx,
-							(
-								await tx
-									.selectNoFrom(ACTING_USER.as("id"))
-									.executeTakeFirstOrThrow()
-							).id,
-							emailTarget.parse(target),
-							input,
-						)
-					: null;
-				if (current instanceof Refusal) throw new SaveRefusal(current);
-				const inserted = await tx
-					.insertInto("doc_draft_rewrite")
-					.values({
-						id,
-						owner_user_id: ACTING_USER,
+			live.watch(
+				async (tx, { idempotency_key: id, target: requested, ...input }) => {
+					const target =
+						requested.kind === "proposal"
+							? { kind: "local" as const, editor_id: requested.turn_id }
+							: requested;
+					const refusal = await restriction(
+						tx,
 						target,
-						input,
-						writing: current?.stamp ?? null,
-						state: current?.clarify ? "answered" : "queued",
-						result: current?.clarify ? { need: "context" } : null,
-						created_at: sql<string>`clock_timestamp()`,
-					})
-					.onConflict((conflict) => conflict.column("id").doNothing())
-					.executeTakeFirst();
-				if (!inserted.numInsertedOrUpdatedRows) throw new SaveRefusal(missing);
-				if (!current?.clarify) recordDocWorkReady(tx, id);
-				return { id };
-			}),
+						c.env.DATABASE?.connectionString,
+						"claim",
+						email,
+					);
+					if (refusal) throw new SaveRefusal(refusal);
+					const current = email
+						? await resolveWriting(
+								tx,
+								(
+									await tx
+										.selectNoFrom(ACTING_USER.as("id"))
+										.executeTakeFirstOrThrow()
+								).id,
+								emailTarget.parse(requested),
+								input,
+							)
+						: null;
+					if (current instanceof Refusal) throw new SaveRefusal(current);
+					const inserted = await tx
+						.insertInto("doc_draft_rewrite")
+						.values({
+							id,
+							owner_user_id: ACTING_USER,
+							target,
+							input,
+							writing: current?.stamp ?? null,
+							state: current?.clarify ? "answered" : "queued",
+							result: current?.clarify ? { need: "context" } : null,
+							created_at: sql<string>`clock_timestamp()`,
+						})
+						.onConflict((conflict) => conflict.column("id").doNothing())
+						.executeTakeFirst();
+					if (!inserted.numInsertedOrUpdatedRows)
+						throw new SaveRefusal(missing);
+					if (!current?.clarify) recordDocWorkReady(tx, id);
+					return { id };
+				},
+			),
 			202,
 			undefined,
 			{ partnerReceipt: true },

@@ -74,3 +74,16 @@ test("the email request accepts 4,000 code points and only eligible targets", ()
   ])
     assert.equal(emailRequest.safeParse({ ...input, ...change }).success, false);
 });
+
+test("polish names the unconfirmed turn explicitly", () => {
+  const id = crypto.randomUUID();
+  const value = {
+    subject: "Plan",
+    body: "When?",
+    instruction: "Shorter",
+    idempotency_key: id,
+    target: { kind: "proposal", turn_id: id },
+  };
+  assert.ok(emailRequest.safeParse(value).success);
+  assert.ok(!emailRequest.safeParse({ ...value, target: { ...value.target, editor_id: id } }).success);
+});
