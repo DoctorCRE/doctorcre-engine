@@ -39,6 +39,18 @@ const TIME_ZONES = [
   ["America/Los_Angeles", "Pacific (America/Los_Angeles)"],
 ] as const;
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value)
+      .filter(([, entry]: [string, unknown]) => entry !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([key, entry]: [string, unknown]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`);
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 function candidateLabel(candidate: Candidate): string {
   const { street } = candidate.identity.address;
   return candidate.identity.suite ? `${street}, Suite ${candidate.identity.suite}` : street;
@@ -657,7 +669,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
     const previousTour = tour;
     draft = nextDraft;
     if (nextDraft.presentation.tour) tour = nextDraft.presentation.tour;
-    if (tour !== previousTour && JSON.stringify(tour) !== JSON.stringify(previousTour)) {
+    if (tour !== previousTour && canonicalJson(tour) !== canonicalJson(previousTour)) {
       cancelInFlightRoute();
       if (projection) projection = tour.stops.length > 0 ? rebuildReorderedProjection() : undefined;
     }

@@ -621,6 +621,142 @@ test("tour editor discards in-flight route responses after reorder or parameter 
   workspace.close();
 });
 
+test("tour editor keeps road preview intact when saving after setting an appointment time and receiving a Zod-ordered response", async () => {
+  const { window } = new JSDOM();
+  let current = sampleDraft();
+  const workspace = createPresentationWorkspace(deal, async (_url, options) => {
+    if (options?.method !== "POST") return Response.json(current);
+    const body = JSON.parse(String(options.body));
+    if (body.command === "applyPresentationEdits") {
+      for (const op of body.operations) {
+        if (op.op === "setTour") {
+          const zodOrderedStops = op.tour.stops.map(
+            (stop: NonNullable<PresentationDraft["presentation"]["tour"]>["stops"][number]) => ({
+              id: stop.id,
+              candidateId: stop.candidateId,
+              ...(stop.appointmentLocal !== undefined ? { appointmentLocal: stop.appointmentLocal } : {}),
+              ...(stop.visitMinutes !== undefined ? { visitMinutes: stop.visitMinutes } : {}),
+              destination: stop.destination,
+            }),
+          );
+          current = {
+            ...current,
+            revision: current.revision + 1,
+            presentation: {
+              ...current.presentation,
+              tour: { target: op.tour.target, stops: zodOrderedStops },
+            },
+          };
+        }
+      }
+    }
+    return Response.json({ revision: current.revision, presentation: current.presentation });
+  });
+  await workspace.load();
+
+  const host = window.document.createElement("div");
+  const editor = mountPresentationTourEditor(host, {
+    workspace,
+    async prepareTour({ tour, options }) {
+      const stops = tour.stops.map((stop, index) => ({
+        stop_id: stop.id,
+        candidate_id: stop.candidateId,
+        property_id: current.presentation.candidates[stop.candidateId]?.propertyId ?? null,
+        position: index + 1,
+        label: stop.destination.state === "reviewed" ? stop.destination.address : "Pending stop",
+        address: stop.destination.state === "reviewed" ? stop.destination.address : "Pending stop",
+        suite: null,
+        appointment_local: stop.appointmentLocal ?? null,
+        scheduled_start_local: stop.appointmentLocal ?? "09:00",
+        scheduled_end_local: "09:30",
+        visit_minutes: stop.visitMinutes ?? 30,
+        opens_at: null,
+        closes_at: null,
+        access_note: null,
+        destination_state: stop.destination.state,
+        destination_point: stop.destination.state === "reviewed" ? stop.destination.point : null,
+        directions_url: null,
+        fingerprint: `fp-${stop.id}-${index + 1}`,
+      }));
+      const [firstStop, secondStop] = stops;
+      assert.ok(firstStop && secondStop);
+      return sampleProjection({
+        buffer_minutes: options.buffer_minutes ?? 10,
+        suggested_order: [1, 2],
+        route_status: "road",
+        stops,
+        legs: [
+          {
+            from_stop_id: firstStop.stop_id,
+            to_stop_id: secondStop.stop_id,
+            from_position: 1,
+            to_position: 2,
+            status: "road",
+            source: "road",
+            minutes: 8,
+            buffer_minutes: options.buffer_minutes ?? 10,
+            distance_meters: 3600,
+            duration_seconds: 430,
+            label: "8 min driving (2.2 mi · osrm)",
+          },
+        ],
+        map: {
+          ...sampleProjection().map,
+          pins: stops.map((stop) => ({
+            stop_id: stop.stop_id,
+            candidate_id: stop.candidate_id,
+            position: stop.position,
+            label: stop.label,
+            address: stop.address,
+            destination_state: stop.destination_state,
+            point: stop.destination_point,
+          })),
+          route_status: "road",
+        },
+      });
+    },
+  });
+
+  const addA = host.querySelector<HTMLButtonElement>(`[data-add-candidate="${candA}"]`);
+  const addB = host.querySelector<HTMLButtonElement>(`[data-add-candidate="${candB}"]`);
+  assert.ok(addA && addB);
+  addA.click();
+  addB.click();
+
+  const timeInput = host.querySelector<HTMLInputElement>('[data-stop-time="1"]');
+  assert.ok(timeInput);
+  timeInput.value = "09:30";
+  timeInput.dispatchEvent(new window.Event("input"));
+
+  await editor.refreshRoute();
+  assert.equal(host.querySelector('[data-route-status="road"]') !== null, true);
+  assert.equal(host.querySelector('[data-route-geometry="road"]') !== null, true);
+
+  await editor.saveTourDraft();
+
+  assert.equal(host.querySelector('[data-route-status="road"]') !== null, true);
+  assert.equal(host.querySelector('[data-route-geometry="road"]') !== null, true);
+  assert.equal(host.querySelector('[data-route-status="reordered"]'), null);
+  assert.doesNotMatch(host.querySelector(".ptour-preview")?.textContent ?? "", /Route needs refresh after reorder/);
+  assert.match(host.querySelector(".ptour-preview")?.textContent ?? "", /8 min driving/);
+
+  const savedTour = current.presentation.tour;
+  assert.ok(savedTour);
+  current = {
+    ...current,
+    revision: current.revision + 1,
+    presentation: {
+      ...current.presentation,
+      tour: { ...savedTour, stops: [...savedTour.stops].reverse() },
+    },
+  };
+  await workspace.load();
+  assert.equal(host.querySelector('[data-route-status="reordered"]') !== null, true);
+  assert.match(host.querySelector(".ptour-preview")?.textContent ?? "", /Route needs refresh after reorder/);
+
+  workspace.close();
+});
+
 test("presentation-tour.css uses only 4px-grid --space-* tokens and zero raw colors or gradients", async () => {
   const css = (await readFile(new URL("../css/presentation-tour.css", import.meta.url), "utf8")).replace(
     /\/\*[\s\S]*?\*\//g,
