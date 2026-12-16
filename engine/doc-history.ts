@@ -87,6 +87,11 @@ async function firstUnsafePriorTurn(
 	return -1;
 }
 
+// Home exchanges reach the first live claim separately as read-only evidence.
+const liveHistory = sql`${turnsOnBranch}
+	and t.state = 'answered' and not t.has_question_files
+	and not coalesce(t.context ?| array['second_opinion_of', 'home_note'], false)`;
+
 export async function recentDocTurns(
 	tx: DocTransaction,
 	owner: string,
@@ -95,11 +100,8 @@ export async function recentDocTurns(
 ) {
 	const { rows } = await sql<StoredPriorTurn>`${branchHistory(conversation)}
 		select question, answer - 'answered_model' as answer, t.context,
-			to_jsonb(t) -> 'share_sources' as share_sources ${turnsOnBranch}
-		and position < ${position} and state = 'answered' and not has_question_files
-		and not coalesce(t.context ? 'second_opinion_of', false) order by position`.execute(
-		tx,
-	);
+			to_jsonb(t) -> 'share_sources' as share_sources ${liveHistory}
+		and position < ${position} order by position`.execute(tx);
 	const bindings = rows.map((turn) =>
 		priorTurnBindings(turn, parseDocObservations(turn.share_sources)),
 	);
@@ -142,9 +144,8 @@ export async function docContinuityPrefix(
 		await sql<ContinuityTurn>`${branchHistory(turn.conversation_id)}
 		select t.id, t.conversation_id, t.position, to_jsonb(t) ->> 'answered_by' as answered_by, t.working_state,
 			t.share_sources, t.continuity_sources_complete, t.context, t.question, t.answer - 'answered_model' as answer
-		${turnsOnBranch}
-		and t.position < ${current.position} and t.state = 'answered' and not t.has_question_files
-		and not coalesce(t.context ? 'second_opinion_of', false)
+		${liveHistory}
+		and t.position < ${current.position}
 		and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
 		order by t.position
 	`.execute(tx);

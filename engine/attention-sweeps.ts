@@ -218,7 +218,11 @@ export function actionRequiredReplies(partner: string, at: string) {
 }
 
 export type ReleasedAttentionItem = {
-	source_kind: ReleaseSource["kind"] | "partner_ask" | "doc_child_job";
+	source_kind:
+		| ReleaseSource["kind"]
+		| "partner_ask"
+		| "doc_child_job"
+		| "doc_note";
 	open_url: string | null;
 	proposal_id: string | null;
 	routing_revision: string | null;
@@ -341,6 +345,18 @@ export function actionableDocFailures(partner: string, at: string) {
 	`;
 }
 
+export function visibleAttention(
+	items: ReleasedAttentionItem[],
+	cleared: ReadonlySet<string>,
+) {
+	return items.filter(
+		(item) =>
+			!cleared.has(
+				item.proposal_id ? `suggestion:${item.proposal_id}` : item.item_id,
+			),
+	);
+}
+
 export function readActionableDocAttention(
 	writer: string,
 	partner: string,
@@ -359,7 +375,34 @@ export function readActionableDocAttention(
 			union all
 			${actionableDocFailures(partner, at)}
 		`.execute(tx);
-		return rows;
+		const { homeNotes, objective } = await import("./home-doc-notes.ts");
+		const { notes, notices } = await homeNotes(tx, at);
+		for (const {
+			doc_note: { conversation_id, turn_id },
+			created_at,
+		} of notices) {
+			rows.push({
+				item_id: `doc_note:${turn_id}`,
+				source_id: turn_id,
+				created_at,
+				source_kind: "doc_note",
+				tier: 1,
+				open_url: `/doc-chats?chat=${conversation_id}&turn=${turn_id}`,
+				release_at: null,
+				unseen: true,
+				proposal_id: null,
+				routing_revision: null,
+			});
+		}
+		const cleared = new Set(notes.cleared.map(objective));
+		return {
+			rows: visibleAttention(rows, cleared),
+			notes,
+			cleared,
+			notices: new Map(
+				notices.map(({ doc_note }) => [doc_note.turn_id, doc_note]),
+			),
+		};
 	});
 }
 

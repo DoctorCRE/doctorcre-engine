@@ -105,7 +105,7 @@ import {
 	validateDocAnswerAsync,
 } from "./doc-tools.ts";
 import { applyHomeDocAction, type homeDocAction } from "./home-doc-action.ts";
-import { lockHomeDocSource } from "./home-doc-source.ts";
+import { lockHomeDocSource, readHomeDocSources } from "./home-doc-source.ts";
 import {
 	recordDocClaim,
 	recordDocTurnChange,
@@ -530,7 +530,59 @@ async function homeDocExchange(
 	}));
 }
 
-function homeDocEvidence(source: HomeDocSource) {
+async function liveHomeEvidence(
+	tx: Transaction<DB>,
+	turn: HomeTurnRef & { owner_user_id: string; position: number; now: string },
+) {
+	if (turn.position === 1) return;
+	const {
+		rows: [prior],
+	} = await sql<{
+		id: string;
+		state: string;
+		binding: Pick<HomeDocBinding, "target" | "version"> | null;
+	}>`
+		select id, state, coalesce(answer -> 'home_effect', context -> 'home_note') binding
+		from doc_turn where owner_user_id = ${turn.owner_user_id} and conversation_id = ${turn.conversation_id}
+			and position < ${turn.position}
+			and (context ? 'home_note' or (state = 'answered' and not coalesce(context ? 'second_opinion_of', false)))
+		order by position desc limit 1
+	`.execute(tx);
+	if (!prior?.binding || prior.state === "cancelled") return;
+	const [source] = await readHomeDocSources(
+		tx,
+		[prior.binding.target],
+		turn.now,
+	);
+	if (!source || source.binding.version !== prior.binding.version) return;
+	const exchange = await homeDocExchange(tx, turn.owner_user_id, {
+		id: prior.id,
+		conversation_id: turn.conversation_id,
+	});
+	if (!exchange) return;
+	const { target, evidence } = homeDocEvidence(source);
+	return { target, evidence, exchange };
+}
+
+async function priorDirection(
+	tx: Transaction<DB>,
+	owner: string,
+	version: string,
+) {
+	const {
+		rows: [row],
+	} = await sql<{ text: string }>`
+		select coalesce(answer #>> '{home_effect,action,text}', answer #>> '{home_effect,action,what}') as text
+		from doc_turn where owner_user_id = ${owner} and answer #>> '{home_effect,version}' = ${version}
+			and answer #>> '{home_effect,action,kind}' in ('context','reframe')
+		order by answered_at desc limit 1
+	`.execute(tx);
+	return row?.text;
+}
+
+function homeDocEvidence(
+	source: NonNullable<Awaited<ReturnType<typeof readHomeDocSources>>[number]>,
+) {
 	const { target, subject, thread_id } = source.binding;
 	const allowed_actions: HomeActionKind[] = [];
 	if (target.kind === "step") allowed_actions.push("step");
@@ -671,7 +723,17 @@ async function claimDocTurn(
 			conversation_id,
 			turn: {
 				...turn,
-				context: { home_note: { ...homeDocEvidence(source), exchange } },
+				context: {
+					home_note: {
+						...homeDocEvidence(source),
+						exchange,
+						direction: await priorDirection(
+							tx,
+							owner_user_id,
+							source.binding.version,
+						),
+					},
+				},
 			},
 			preference_details: [],
 			standing_guidance: undefined,
@@ -849,6 +911,10 @@ async function claimDocTurn(
 			})
 			.where("id", "=", turn.id)
 			.execute();
+	const home =
+		opinionContext || unavailable
+			? undefined
+			: await liveHomeEvidence(tx, claimed);
 	recordDocTurnChange(tx, turn.id, "working");
 	recordDocClaim(tx, "turn", turn.id, claim_until);
 	return {
@@ -860,7 +926,15 @@ async function claimDocTurn(
 		conversation_id,
 		turn: unavailable
 			? { ...modelTurn, context: access.unavailable }
-			: modelTurn,
+			: home
+				? {
+						...modelTurn,
+						context: {
+							...(isArguments(modelTurn.context) ? modelTurn.context : {}),
+							home_evidence: home,
+						},
+					}
+				: modelTurn,
 		preference_details,
 		...packet,
 		...(ontology_publication && { ontology_publication }),

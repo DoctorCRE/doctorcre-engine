@@ -116,6 +116,8 @@
 
 **One partner per browser context.** Keep the sign-in on the App origin and let the Engine check eligibility. Use separate browser profiles or a private window for separate partner sessions. [Sign-in](sign-in.md)
 
+**A Home note authorizes one internal change to one revision.** A partner may leave a card before Doc finishes. The Engine rechecks access and the selected item before it acts. Doc may edit the partner's open step, defer a reminder, dismiss an obsolete suggestion, manage a private watch or keep private guidance. Only an explicit request can add the partner's exact words to a shared record. Sending, filing, publication and approval stay separate. A mixed request waits for review. Continuing in Ask Doc grants no background authority. [Home card notes](screens/doc.md#leave-a-note-on-home)
+
 **195. Doc uses the partner's own plan first.** Use the selected provider on the partner's authorized Mac and eligible prepaid backup only within the dispatch boundary. Jobs do not gain a right to use another partner's plan.
 
 **197. A personal Mac controls its Doc tools.** Use the approved Doc link tools without loading unrelated managed Claude Code settings. A laptop setup that cannot establish its configuration needs the partner's attention. [Doc link setup](doc-harness/setup.md)

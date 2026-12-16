@@ -1,4 +1,5 @@
 import { STEP_PURPOSES, type StepPurpose } from "./deals.ts";
+import type { HomeDocTarget } from "./home-doc-note.ts";
 import type { QuietContactKind } from "./leads.ts";
 import type { OpportunitySource } from "./opportunities.ts";
 
@@ -27,8 +28,26 @@ export type HomeDealStakes = DealStakeAmounts & { deal_phase: string | null };
 // Read-only deal context for a card whose saved subject is not the deal, such as a mail review or a party task.
 export type HomeDisplayDeal = { id: string; name: string };
 
+export type HomeDocNotes = {
+	cleared: HomeDocTarget[];
+	directions: {
+		target: HomeDocTarget;
+		text: string;
+		conversation_id: string;
+	}[];
+};
+export type HomeDocNotice = {
+	conversation_id: string;
+	turn_id: string;
+	state: "question" | "failed" | "waiting" | "changed" | "refused";
+	note: string | null;
+	text: string;
+	source_href: string | null;
+};
+
 export type HomeDashboardCard = Partial<HomeDealStakes> & {
 	card_id: string;
+	doc_note?: HomeDocNotice;
 	item_id: string;
 	display_deal?: HomeDisplayDeal;
 	surfaced_early?: OpportunitySource;
@@ -48,6 +67,7 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 					schema_version: "home-inbox.v6";
 					inbox: HomeCardGroup<Card>;
 					cover?: { user_id: string; name: string } | null;
+					doc_notes?: HomeDocNotes;
 					attention_sweep?: HomeAttentionSweep | null;
 					meeting_preps?: MeetingPrepBrief[];
 					quiet_follow_ups?: HomeQuietFollowUp[];

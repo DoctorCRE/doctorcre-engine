@@ -21,6 +21,7 @@ type DocJson =
 	| { [key: string]: DocJson | undefined };
 
 export type DocTurn = {
+	home_note?: true;
 	id: string;
 	position: number;
 	created_at: string;
