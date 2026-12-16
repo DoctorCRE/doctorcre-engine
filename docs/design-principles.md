@@ -22,7 +22,7 @@ A detail page may add back/title, the facts line its screen file requires and a 
 
 ## 3. Spacing: one scale and one left edge
 
-Every gap and padding is a step on the app's spacing tokens (4, 8, 12, 16, 24, 32 and 48px). The page title, the toolbar's first control and the content's first column share one left edge.
+Every gap and padding is one step of the global spacing tokens. `--space-1` through `--space-7` are 4, 8, 12, 16, 24, 32 and 48px. Items inside one group use a tighter step than the gap between sibling sections. A container's padding is at least the gap between the items inside it. The page title, the toolbar's first control and the content's first column share one left edge.
 
 ## 4. Type: few sizes, with weight and tone doing the work
 
