@@ -590,6 +590,7 @@ async function lockStep(tx: Transaction<DB>, id: string) {
 			"status",
 			"deal_id",
 			"party_id",
+			"property_id",
 			"owner_party_id",
 			"item_title",
 			"call_activity_id",
@@ -624,7 +625,7 @@ function editStepItems(items: StepItem[], edits: StepItemEdit[]) {
 	});
 }
 
-async function changeStep(
+export async function changeStep(
 	tx: Transaction<DB>,
 	request: StepRequest<StepChangeRequest>,
 	stamp: Stamp,
@@ -826,7 +827,7 @@ async function takeStep(
 	};
 }
 
-async function lockStepForLifecycle(tx: Transaction<DB>, id: string) {
+export async function lockStepForLifecycle(tx: Transaction<DB>, id: string) {
 	const target = await tx
 		.selectFrom("next_step")
 		.select(["deal_id", "party_id"])

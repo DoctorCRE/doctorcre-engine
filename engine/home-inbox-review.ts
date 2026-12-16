@@ -16,6 +16,7 @@ import {
 	filingReviewTitle,
 	filingScope,
 } from "./activity/filing-evidence.ts";
+import { lockEmail } from "./activity/next-record.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import {
 	attentionReleaseAllows,
@@ -890,6 +891,77 @@ export function homeFilingIsMarked(
 	)`;
 }
 
+export async function lockHomeDocReview(
+	tx: Transaction<DB>,
+	userId: string,
+	kind: ReviewKind,
+	id: string,
+	now: string,
+) {
+	const groups = homeReviewGroups(userId, {
+		dashboard: true,
+		at: now,
+		requireMailbox: true,
+	});
+	const member =
+		kind === "proposal"
+			? sql`${id}::uuid=any(pending_member_ids)`
+			: sql`id=${id}::uuid`;
+	const {
+		rows: [card],
+	} = await sql<{
+		draft: string | null;
+		activity: string | null;
+		members: string[];
+	}>`
+ ${groups}
+ select id draft,email_activity_id activity,coalesce(member_ids,'{}'::uuid[]) members from draft_cards where status='pending' and ${member}
+ union all
+ select (fallback_reply_draft->>'id')::uuid,null,member_ids from suggestion_cards where ${kind}='proposal' and ${member}
+ limit 1`.execute(tx);
+	if (!card) return false;
+	const { rows } = await sql<{
+		key: string;
+	}>`select coalesce(message_id,activity_id::text) as key from email
+ where activity_id in (select activity_id from proposal where id=any(${card.members}::uuid[])
+ union select email_activity_id from reply_draft where id=${card.draft})`.execute(
+		tx,
+	);
+	for (const key of rows.map((r) => r.key).sort()) await lockEmail(tx, key);
+	if (card.activity) {
+		const { lockDraftConversation } = await import("./reply-drafts.ts");
+		await lockDraftConversation(tx, {
+			activity_id: card.activity,
+			owner_user_id: userId,
+		});
+	}
+	await lockMembers(tx, card.draft, card.members);
+	return true;
+}
+
+async function lockMembers(
+	tx: Transaction<DB>,
+	draftId: string | null | undefined,
+	members: string[] | null,
+) {
+	if (draftId)
+		await tx
+			.selectFrom("reply_draft")
+			.select("id")
+			.where("id", "=", draftId)
+			.forNoKeyUpdate()
+			.execute();
+	if (members?.length)
+		await tx
+			.selectFrom("proposal")
+			.select("id")
+			.where("id", "in", members)
+			.orderBy("id")
+			.limit(members.length)
+			.forNoKeyUpdate()
+			.execute();
+}
+
 export async function lockHomeReview(
 	tx: Transaction<DB>,
 	kind: ReviewKind,
@@ -909,23 +981,7 @@ export async function lockHomeReview(
 	if (!group) return;
 	const draftId =
 		"fallback_reply_draft" in group ? group.fallback_reply_draft?.id : group.id;
-	if (draftId) {
-		await tx
-			.selectFrom("reply_draft")
-			.select("id")
-			.where("id", "=", draftId)
-			.forNoKeyUpdate()
-			.execute();
-	}
-	if (group.member_ids) {
-		await tx
-			.selectFrom("proposal")
-			.select("id")
-			.where("id", "in", group.member_ids)
-			.orderBy("id")
-			.forNoKeyUpdate()
-			.execute();
-	}
+	await lockMembers(tx, draftId, group.member_ids);
 	const {
 		rows: [card],
 	} = await sql<ReviewRow & ReviewMark>`

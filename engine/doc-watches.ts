@@ -510,12 +510,18 @@ async function lockRows(tx: Tx, sweep: boolean, decisions = false) {
 	return rows;
 }
 
-async function refresh(
-	tx: Tx,
-	r: Row,
-	e: Evidence | undefined,
-	now: string,
-): Promise<Item> {
+type EvidenceRow = Pick<
+	Row,
+	| "id"
+	| "settings"
+	| "version"
+	| "paused"
+	| "ended"
+	| "doc_only"
+	| "revision"
+	| "snoozed"
+>;
+function watchFinding(r: EvidenceRow, e: Evidence | undefined) {
 	const result = r.ended
 		? finding("ended", "Watch ended. Private notes are kept.")
 		: r.paused
@@ -528,6 +534,60 @@ async function refresh(
 	const revision = createHash("sha256")
 		.update(JSON.stringify([result.state, e?.stamp]))
 		.digest("hex");
+	return { result, revision };
+}
+
+export async function lockHomeWatches(tx: Tx) {
+	await lockOwner(tx);
+	await lockRows(tx, false);
+}
+
+export async function homeWatchEvidence(
+	tx: Tx,
+	now: string,
+	ids: string[],
+	keys: string[],
+) {
+	const { rows } =
+		await sql<EvidenceRow>`select id,settings,version,paused,ended,doc_only,revision,
+ to_jsonb(snoozed_until)#>>'{}' snoozed
+ from doc_watch where owner_user_id=${ACTING_USER} and is_account_partner and not ended
+ and (id=any(${ids}::uuid[]) or target=any(${keys}::text[]))
+ order by id limit ${ids.length + keys.length}`.execute(tx);
+	const sources = await evidence(
+		tx,
+		now,
+		rows.filter((r) => !r.paused).map((r) => r.settings.key),
+		true,
+	);
+	const byKey = new Map(sources.map((e) => [e.choice.key, e]));
+	return rows.map((r) => {
+		const key = r.settings.key;
+		const source = r.paused ? undefined : byKey.get(key);
+		const { result, revision } = watchFinding(r, source);
+		return {
+			id: r.id,
+			key,
+			version: r.version,
+			revision,
+			stored: r.revision,
+			state: result.state,
+			summary: result.summary,
+			choice: source?.choice ?? null,
+			docOnly: r.doc_only,
+			snoozed:
+				r.snoozed && Date.parse(r.snoozed) > Date.parse(now) ? r.snoozed : null,
+		};
+	});
+}
+
+async function refresh(
+	tx: Tx,
+	r: Row,
+	e: Evidence | undefined,
+	now: string,
+): Promise<Item> {
+	const { result, revision } = watchFinding(r, e);
 	const changed = revision !== r.revision;
 	const history = changed
 		? [{ at: now, state: result.state }, ...r.history].slice(0, 12)

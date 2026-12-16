@@ -45,7 +45,7 @@ type ItemKind =
 	| "proposal"
 	| "reply_draft"
 	| KnowledgeReviewKind;
-const itemKinds = new Map<string, ItemKind>([
+export const itemKinds = new Map<string, ItemKind>([
 	["next_action", "next_step"],
 	["capture_post_call_action", "call_follow_up"],
 	["notification", "home_update"],
@@ -242,7 +242,7 @@ async function readMarkState(
 	return state;
 }
 
-async function saveMark(tx: Transaction<DB>, request: MarkRequest) {
+export async function saveMark(tx: Transaction<DB>, request: MarkRequest) {
 	const { item_kind, item_id, change } = request;
 	const item = await lockItem(tx, request.id, item_kind);
 	if (!item?.user_id)
