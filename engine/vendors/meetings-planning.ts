@@ -1,4 +1,5 @@
 import type { VendorMeetingCandidate } from "../../shared/directory.ts";
+import type { MeetingSlot } from "../../shared/vendor-focus.ts";
 import type {
 	MeetingPlanning,
 	MeetingStatus,
@@ -42,12 +43,59 @@ export function meetingOpening(openings: Opening[]) {
 	return null;
 }
 
+type SoloInvitation = {
+	contact: { name: string };
+	service_coverage: string | null;
+};
+
+function greeting(name: string | undefined) {
+	const first = name?.trim().split(/\s+/)[0];
+	return first ? `Hi ${first},` : "Hi,";
+}
+
+function soloInvitation(
+	{ contact, service_coverage }: SoloInvitation,
+	slot: MeetingSlot | null,
+) {
+	const when = slot
+		? `Would ${requestTime.format(Date.parse(slot.start))} Central work for ${slot.meal}?`
+		: "Would Wednesday or Thursday work for coffee or lunch?";
+	const invitation = service_coverage
+		? `I’d like to meet and hear about your work in ${service_coverage}.`
+		: "I’d like to meet and hear more about your work.";
+	return {
+		subject: "Quick meeting",
+		body: [greeting(contact.name), `${invitation} ${when}`, "Thanks"].join(
+			"\n\n",
+		),
+	};
+}
+
+export function meetingPlan(
+	candidate: SoloInvitation,
+	slot: MeetingSlot | null,
+): ReturnType<typeof soloInvitation>;
 export function meetingPlan(
 	candidate: VendorMeetingCandidate,
 	context: PlanningContext,
 	status: MeetingStatus,
 	opening: string | null,
-): MeetingPlanning {
+): MeetingPlanning;
+export function meetingPlan(
+	candidate: SoloInvitation | VendorMeetingCandidate,
+	context: PlanningContext | MeetingSlot | null,
+	status?: MeetingStatus,
+	opening: string | null = null,
+) {
+	if (!("reason" in candidate) && (!context || "meal" in context))
+		return soloInvitation(candidate, context);
+	if (
+		!("reason" in candidate) ||
+		!context ||
+		!("open_steps" in context) ||
+		!status
+	)
+		throw new TypeError("Invalid meeting plan context");
 	const { last_contact: last, open_steps, territories } = context;
 	const summary =
 		last &&
@@ -59,7 +107,6 @@ export function meetingPlan(
 	if (status !== "ready")
 		return { ...evidence, status, draft: null, suggested_time: null };
 
-	const name = candidate.contact?.name.trim().split(/\s+/)[0];
 	const market = territories.find(({ has_office }) => has_office)?.name;
 	const coverage = candidate.service_coverage;
 	const route = market
@@ -87,7 +134,7 @@ export function meetingPlan(
 				? `Quick meeting about ${market ?? coverage}`
 				: "Quick meeting",
 			body: [
-				name ? `Hi ${name},` : "Hi,",
+				greeting(candidate.contact?.name),
 				`${route} ${when}`,
 				discussion,
 				"Thanks",

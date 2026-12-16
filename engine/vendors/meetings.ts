@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import {
 	type MeetingQuery,
 	type MeetingView,
@@ -50,8 +50,13 @@ const held = sql`coalesce(p.id in (select party_id from held_parties)
 	or c.id in (select party_id from held_parties)
 	or ${companyId} in (select party_id from held_parties)
 	or contact.info ->> 'email' in (select address from holds), false)`;
-const canReach = sql`nullif(btrim(c.name), '') is not null
-	and coalesce(contact.info ->> 'email', contact.info ->> 'phone', contact.info ->> 'cell') is not null`;
+export const reachableMeetingContact = (channel: RawBuilder<unknown>) =>
+	sql`nullif(btrim(c.name), '') is not null and ${channel} is not null`;
+
+export const meetingCandidateSource = (contacts: RawBuilder<unknown>) => sql`
+	from party_role pr join party p on p.id = pr.party_id
+	left join lateral ${contacts} c on true`;
+
 const cadence = DEFAULT_CADENCE.vendor_days;
 const today = chicagoDay(sql`now()`);
 
@@ -95,7 +100,7 @@ function candidates(
 			case when eligibility.avoid then 'avoid' when eligibility.held then 'hold'
 				when pr.disposition = 'parked' then 'parked'
 				when visits.visits is not null then 'booked'
-				when ${canReach} then 'ready' else 'research' end as status,
+				when ${reachableMeetingContact(sql`coalesce(contact.info ->> 'email', contact.info ->> 'phone', contact.info ->> 'cell')`)} then 'ready' else 'research' end as status,
 			jsonb_build_object('vendor_id', p.id, 'ref', vendor.ref, 'party_id', p.id,
 				'company', ${company},
 				'contact', contact.info,
@@ -108,11 +113,9 @@ function candidates(
 				'missing', ${missing}) as item,
 			concat_ws(' ', vendor.ref, c.name, ${company} ->> 'name', cat.slug, cat.label,
 				vendor.territory, c.city) as searched
-		from party_role pr
-		join party p on p.id = pr.party_id
+		${meetingCandidateSource(nextVendorContacts)}
 		cross join lateral (select ${nextRef} as ref, ${nextTerritory} as territory) vendor
 		left join lateral ${nextVendorCategory} cat on true
-		left join lateral ${nextVendorContacts} c on true
 		cross join lateral (select case when c.id is not null then ${nextVendorContact} end as info) contact
 		cross join lateral (select ${held} as held, ${avoid} as avoid) eligibility
 		left join booked visits on visits.vendor_id = p.id
