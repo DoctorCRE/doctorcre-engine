@@ -117,6 +117,33 @@ test("Save draft keeps the edited reply open across a refresh until another move
   assert.equal(fixture.state.draftWrites.length, 0);
 });
 
+for (const existing of [false, true]) {
+  test(`Edit keeps the second revision open for a ${existing ? "sweep-held" : "new"} first reply`, async (t) => {
+    const { page, fixture, pane, button } = await open(t);
+    const { state } = fixture;
+    const card = { ...draftCard(), card_id: mailCard.card_id };
+    await page.route("**" + doc + "/turns/" + turn.id + "/confirmation", (route) => {
+      if (!existing) {
+        state.items = [card];
+        state.draft.body = proposal.body;
+      }
+      Object.assign(state, { linkedDisposition: existing ? card : undefined });
+      return route.fulfill({ json: { result: { kind: "reply_draft", id: id(20), existing } } });
+    });
+    await button("Write reply").click();
+    await button("Save draft").click();
+    await expect(button("Send reply")).toBeEnabled();
+    await button("Edit").click();
+    const body = pane.getByRole("textbox", { name: "Message", exact: true });
+    await body.fill("Could we meet Friday instead?");
+    if (existing) Object.assign(state, { linkedDisposition: { ...card, source_version: "2", base_version: "2:0:inbox" } });
+    await button("Save draft").click();
+    await expect(button("Send reply")).toBeEnabled();
+    await expect(pane.getByText("Could we meet Friday instead?", { exact: true })).toBeVisible();
+    assert.equal(state.draft.version, 2);
+  });
+}
+
 test("the dashboard takes over an opened reply and can retire it", async (t) => {
   const { page, fixture, pane, button } = await open(t, 1440, 900, "light", id(20));
   await button("Open draft").click();

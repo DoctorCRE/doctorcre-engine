@@ -314,6 +314,29 @@ test("first reply needs an exact review, private owner and isolated Link before 
 	}
 });
 
+test("Home shows a confirmed first reply immediately and holds a background draft", async (t) => {
+	const job = await reserve();
+	assert.equal((await (await started(job)).finish(copy)).status, 204);
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const background = await storeJobDraft((await inbound()).id);
+	const saved = await job.confirm();
+	assert.equal(saved.status, 200, await saved.clone().text());
+	const { result } = await saved.json<{
+		result: { id: string; existing: boolean };
+	}>();
+	assert.equal(result.existing, false);
+	const dashboard = await send(
+		"/home/inbox?view=dashboard&contract=home-inbox.v6",
+	);
+	assert.equal(dashboard.status, 200, await dashboard.clone().text());
+	const { inbox } = await dashboard.json<{
+		inbox: { items: { reply_draft_id?: string }[] };
+	}>();
+	const drafts = inbox.items.map((item) => item.reply_draft_id);
+	assert.ok(drafts.includes(result.id));
+	assert.ok(!drafts.includes(background));
+});
+
 test("a pending reply wins a confirmation race without saving edits", async () => {
 	const job = await reserve();
 	assert.equal((await (await started(job)).finish(copy)).status, 204);
