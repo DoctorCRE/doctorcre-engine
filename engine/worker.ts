@@ -75,6 +75,7 @@ import { docMcp } from "./doc-mcp.ts";
 import { docPreferenceRoutes } from "./doc-preferences.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { docVoiceRoutes } from "./doc-voice.ts";
+import { docWorkLinkRoutes, docWorkRoutes } from "./doc-work.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeDealDecisions, homeInbox } from "./home-inbox.ts";
@@ -291,6 +292,7 @@ const engine = new Hono<WorkerEnv>()
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine/doc", docHandledRoutes);
+partnerApi.route("/api/engine/doc", docWorkRoutes);
 partnerApi.get("/api/engine/doc/deal-decisions", homeDealDecisions);
 partnerApi.route("/api/engine/doc/deal-decisions", decisionCommands);
 partnerApi.route("/api/engine", territoryRadar);
@@ -383,6 +385,8 @@ const docLinkBodyLimit = bodyLimit({
 	maxSize: 512 * 1024,
 	onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
 });
+app.use("/api/engine/doc/link/work/*", docLinkBodyLimit);
+app.route("/api/engine/doc/link/work", docWorkLinkRoutes);
 app.get("/api/engine/doc/link/live", openDocLinkSocket);
 app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
 app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);

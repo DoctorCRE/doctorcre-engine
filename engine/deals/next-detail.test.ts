@@ -173,8 +173,10 @@ before(async () => {
 		update critical_date set status = 'open' where id in ('${id(82)}', '${id(86)}');
 		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share)
 		values ('${id(2)}', 1, '${id(1)}', 0.8);
-		insert into commission (deal_id, expected, gross)
-		values ('${id(31)}', null, 200), ('${id(33)}', 20, 100), ('${id(34)}', null, 300);
+		insert into commission (deal_id, expected, gross, fee_rate)
+		values ('${id(31)}', null, 200, null), ('${id(33)}', 20, 100, 0.04), ('${id(34)}', null, 300, null);
+		insert into commission_share (id, deal_id, party_id, kind, share)
+		values ('${id(97)}', '${id(33)}', '${id(13)}', 'referral', 0.1);
 		insert into commission_payment (id, deal_id, amount, invoiced_on, received_on)
 		values ('${id(87)}', '${id(31)}', 100, '2025-02-01', '2025-02-03'),
 			('${id(88)}', '${id(31)}', 100, '2025-02-02', '2025-02-03'),
@@ -1114,6 +1116,26 @@ test("the deal summary skips a passed option notice for the next upcoming date",
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		deal_summary: { headline: "Closed · Phase effective date due Jan 1, 2999" },
+	});
+});
+
+test("deal detail returns named editable outside shares and the recorded fee rate", async () => {
+	const response = await get(`/deals/${id(33)}`, "next");
+	assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(await response.json(), {
+		commission: {
+			fee_rate: "0.04000",
+			shares: [
+				{
+					id: id(97),
+					party_id: id(13),
+					name: "Example Listing Broker",
+					kind: "referral",
+					share: "0.10000",
+				},
+			],
+		},
+		commission_split: [{ party_id: id(13), amount: "10.00" }],
 	});
 });
 

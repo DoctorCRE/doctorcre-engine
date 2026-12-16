@@ -5,6 +5,11 @@ import {
 	sql,
 	type Transaction,
 } from "kysely";
+import type {
+	CommissionShareInput,
+	CommissionShareKind,
+	DealCommissionWrite,
+} from "../shared/deals.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -14,8 +19,10 @@ import {
 	fit,
 	fitting,
 	isChangeId,
+	isOneOf,
 	isStoredText,
 	isUuid,
+	optional,
 	orNull,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
@@ -24,6 +31,13 @@ const amount = (v: unknown): v is string =>
 	typeof v === "string" && /^\d{1,12}(?:\.\d{1,2})?$/.test(v);
 const share = (v: unknown): v is string =>
 	typeof v === "string" && /^(?:0(?:\.\d{1,5})?|1(?:\.0{1,5})?)$/.test(v);
+const positiveShare = (v: unknown): v is string => share(v) && Number(v) > 0;
+const outsideShare = fitting({
+	party_id: isUuid,
+	kind: (v: unknown): v is CommissionShareKind =>
+		isOneOf(["referral", "brokerage", "other"], v),
+	share: positiveShare,
+});
 const tier = { from_volume: orNull(amount), agent_share: share };
 type Tier = Fitted<typeof tier>;
 const versioned = { idempotency_key: isUuid, base_version: orNull(isChangeId) };
@@ -40,8 +54,13 @@ const commission = {
 	...versioned,
 	gross: orNull(amount),
 	expected: orNull(amount),
+	fee_rate: optional(orNull(positiveShare)),
 	closing_share: orNull(share),
 	agent_share: orNull(share),
+	shares: optional(
+		(v: unknown): v is CommissionShareInput[] =>
+			Array.isArray(v) && v.every(outsideShare),
+	),
 };
 
 const planVersion = (user: string | Expression<string>) => sql<number | null>`(
@@ -56,7 +75,11 @@ export const commissionVersion = (deal: string | Expression<string>) => sql<
 	number | null
 >`(
 	select max(c.id)::float8 from change c
-	where c.table_name = 'commission' and c.record = jsonb_build_object('deal_id', ${deal}::uuid)
+	where (c.table_name = 'commission' and c.record = jsonb_build_object('deal_id', ${deal}::uuid))
+		or (c.table_name = 'commission_share' and (
+			c.record in (select jsonb_build_object('id', s.id) from commission_share s where s.deal_id = ${deal}::uuid)
+			or c.old_value ->> 'deal_id' = ${deal}::uuid::text
+			or c.new_value ->> 'deal_id' = ${deal}::uuid::text))
 )`;
 
 async function readPlans(db: Transaction<DB>) {
@@ -201,9 +224,17 @@ async function savePlan(
 
 async function saveCommission(
 	tx: Transaction<DB>,
-	request: Fitted<typeof commission> & { deal_id: string },
+	request: DealCommissionWrite & { deal_id: string },
 ) {
-	const { deal_id, gross, expected, closing_share, agent_share } = request;
+	const {
+		deal_id,
+		gross,
+		expected,
+		fee_rate,
+		closing_share,
+		agent_share,
+		shares,
+	} = request;
 	const deal = await tx
 		.selectFrom("deal")
 		.select("id")
@@ -213,18 +244,121 @@ async function saveCommission(
 	if (!deal) throw new SaveRefusal(new Refusal(404, "deal_not_found"));
 	const version = commissionVersion(deal_id);
 	await checkVersion(tx, version, request.base_version);
-	const fields = { gross, expected, closing_share, agent_share };
+	const fields = {
+		gross,
+		expected:
+			expected ??
+			(fee_rate ? await expectedCommission(tx, deal_id, fee_rate) : null),
+		fee_rate,
+		closing_share,
+		agent_share,
+	};
 	await tx
 		.insertInto("commission")
 		.values({ deal_id, ...fields, changed_at: sql<string>`now()` })
 		.onConflict((c) => c.column("deal_id").doUpdateSet(fields))
 		.execute();
+	if (shares !== undefined) await replaceOutsideShares(tx, deal_id, shares);
 	await sql`set constraints commission_adds_up, commission_ladder_holds immediate`.execute(
 		tx,
 	);
 	return tx
 		.selectNoFrom([sql.lit(true).as("ok"), version.as("base_version")])
 		.executeTakeFirstOrThrow();
+}
+
+async function replaceOutsideShares(
+	tx: Transaction<DB>,
+	deal_id: string,
+	shares: CommissionShareInput[],
+) {
+	if (shares.length) {
+		const recipients = shares.map(({ party_id }) => party_id);
+		const { rows } = await sql<{ missing: boolean }>`
+			select exists (
+				select from unnest(${recipients}::uuid[]) as recipient(id)
+				where not exists (select from party where id = recipient.id)
+			) as missing
+		`.execute(tx);
+		if (rows[0]?.missing)
+			throw new SaveRefusal(
+				new Refusal(422, "invalid_field_value", { fields: ["shares"] }),
+			);
+	}
+	await tx
+		.deleteFrom("commission_share")
+		.where("deal_id", "=", deal_id)
+		.execute();
+	if (shares.length)
+		await tx
+			.insertInto("commission_share")
+			.values(
+				shares.map((part) => ({
+					...part,
+					deal_id,
+					changed_at: sql<string>`now()`,
+				})),
+			)
+			.execute();
+}
+
+async function expectedCommission(
+	tx: Transaction<DB>,
+	deal: string,
+	rate: string,
+) {
+	const { rows } = await sql<{ expected: string | null }>`
+		with target_size as (
+			select coalesce((min_sf + max_sf) / 2, min_sf, max_sf) as sf
+			from space_need where deal_id = ${deal} and coalesce(min_sf, max_sf) is not null
+			order by created_at desc, id desc limit 1
+		), rent_terms as (
+			(select 1 as priority, l.rent_per_sf_yr, l.term_months, l.free_rent_months, l.escalation_pct, suites.sf
+			from current_lease l
+			cross join lateral (
+				select case when count(*) = 0 then (select sf from target_size)
+					when count(*) = count(s.area_sf) then sum(s.area_sf) end as sf
+				from lease_suite ls join suite s on s.id = ls.suite_id
+				where ls.lease_version_id = l.id
+			) suites
+			where l.deal_id = ${deal} and l.rent_per_sf_yr is not null and l.term_months is not null
+			order by l.executed_on desc nulls last, l.created_at desc, l.id desc limit 1)
+			union all
+			(select distinct on (o.status) case when o.status = 'accepted' then 2 else 3 end,
+				o.rent_per_sf_yr, o.term_months, o.free_rent_months, o.escalation_pct, suites.sf
+			from offer o
+			left join lateral (
+				select case when count(*) = 0 then (select sf from target_size)
+					when count(*) = count(s.area_sf) then sum(s.area_sf) end as sf
+				from lease_version l
+				join lease_suite ls on ls.lease_version_id = l.id join suite s on s.id = ls.suite_id
+				where l.id = (select v.id from lease_version v where v.offer_id = o.id
+					order by v.created_at desc, v.id desc limit 1)
+			) suites on true
+			where o.deal_id = ${deal} and o.status in ('accepted', 'open')
+			order by o.status, o.round desc)
+		), bases as (
+			select t.priority, t.rent_per_sf_yr * t.sf * rent.weighted_months as value_times_twelve
+			from rent_terms t
+			cross join lateral (
+				select sum(
+					greatest(0, least(12, t.term_months - 12::bigint * year)
+						- greatest(0, t.free_rent_months - 12::bigint * year))
+					* power(1 + coalesce(t.escalation_pct, 0) / 100, year)
+				) as weighted_months
+				from generate_series(0, (t.term_months - 1) / 12) as years(year)
+			) rent
+			where t.rent_per_sf_yr > 0 and t.term_months > 0 and t.sf > 0
+				and t.free_rent_months is not null
+				and (t.term_months <= 12 or t.escalation_pct is not null)
+			union all
+			select 4, closed_value * 12 from deal where id = ${deal}
+		)
+		-- Apply the rate before dividing by 12 so a repeating decimal cannot move a half-cent.
+		select nullif(round(value_times_twelve * ${rate}::numeric / 12, 2), 0)::text as expected
+		from bases where value_times_twelve > 0 order by priority limit 1
+	`.execute(tx);
+	return rows[0]?.expected ?? null;
 }
 
 export const commissionSplits = new Hono<DatabaseEnv & NextSaveEnv>()

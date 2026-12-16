@@ -30,6 +30,7 @@ before(async () => {
 	// Rewind the current database to the schema the historical publications describe.
 	await beforeBrokerageSplits(db);
 	await db.query(`
+		alter table next.commission drop column fee_rate;
 		alter table next.proposal drop column doc_work_id;
 		alter table next.reply_draft drop column doc_work_id;
 		drop function next.doc_brief_work();

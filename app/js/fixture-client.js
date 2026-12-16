@@ -1549,11 +1549,22 @@ export async function createFixtureClient(opts = {}) {
     ...knowledge,
     ...invoices,
     async saveDealCommission(deal, body) {
-      getDealOrThrow(deal);
-      const version = commissions.get(deal)?.base_version ?? null;
+      const record = getDealOrThrow(deal);
+      const prior = commissions.get(deal);
+      const version = prior?.base_version ?? null;
       if (body.base_version !== version) return { ok: false, problem: { error: 'version_conflict' } };
+      const { fee_rate = prior?.fee_rate ?? null, shares, ...amounts } = body;
+      const names = new Map([...(prior?.shares ?? []), ...(extraParticipants.get(deal) ?? [])]
+        .map(({party_id, name}) => [party_id, name]));
+      if (shares?.some(({party_id}) => !names.has(party_id)))
+        return { ok: false, problem: { error: 'invalid_field_value', fields: ['shares'] } };
+      if (shares?.reduce((sum, part) => sum + Math.round(Number(part.share) * 100000), 0) > 100000)
+        return { ok: false, problem: { rule: 'commission_shares_within_whole' } };
       const base_version = (version ?? 0) + 1;
-      commissions.set(deal, { ...body, base_version });
+      const expected = amounts.expected ?? (body.fee_rate && record.closed_value > 0
+        ? (record.closed_value * Number(body.fee_rate)).toFixed(2) : null);
+      commissions.set(deal, { ...amounts, expected, fee_rate, base_version,
+        shares: shares?.map((part) => ({ ...part, id: uuidv4(), name: names.get(part.party_id) })) ?? prior?.shares ?? [] });
       return { ok: true, data: { ok: true, base_version } };
     },
     async getRelationshipNetwork({ step, activity } = {}) {
@@ -1648,8 +1659,17 @@ export async function createFixtureClient(opts = {}) {
         .slice()
         .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at));
       const critical_dates = (criticalDates.get(dealId) || []).map(row => ({ ...row }));
+      const commission = commissions.get(dealId) ?? null;
+      const basis = commission?.gross ?? commission?.expected;
+      let allocated = 0;
+      const commission_split = commission?.shares.map(({ party_id, name, kind, share }) => {
+        const before = Math.round(Number(basis) * allocated * 100);
+        allocated += Number(share);
+        const amount = basis == null ? null : ((Math.round(Number(basis) * allocated * 100) - before) / 100).toFixed(2);
+        return { party_id, name, kind, share, amount };
+      }) ?? [];
       return { items: structuredClone(deal.items || []), item_schema_version: 'deal-items.v1', deal: {...deal, phase_change: phaseChangeFor(dealId)}, thread, critical_dates, history: hist,
-        commission: structuredClone(commissions.get(dealId) ?? null), commission_split: [],
+        commission: structuredClone(commission), commission_split,
         next_actions: actionsFor(deal),
         activities: activitiesFor(dealId).slice(0, 4),
         participants: [{ role: 'lead', name: actorLabel(deal.owner), actor: deal.owner },

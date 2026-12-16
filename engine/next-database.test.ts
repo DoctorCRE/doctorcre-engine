@@ -2801,7 +2801,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"review_required_at",
 	],
 	brokerage_split_tier: ["agent_share", "brokerage_party_id", "from_volume"],
-	commission: ["agent_share", "closing_share", "expected", "gross"],
+	commission: ["agent_share", "closing_share", "expected", "fee_rate", "gross"],
 	commission_payment: ["amount", "due_on", "invoiced_on", "received_on"],
 	commission_share: ["share"],
 	commission_tier: ["closing_share"],
@@ -8587,6 +8587,44 @@ test("the imported commission order migration ranks imports on replay with the s
 		);
 		assert.deepEqual(await closingShares(), projectedImports);
 	}
+});
+
+test("the commission fee rate migration matches the fresh schema and preserves a recorded rate on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const migration = await readSchema("add-commission-fee-rate.sql");
+	const schema = await readSchema("next.sql");
+	for (const line of migration
+		.split("\n")
+		.filter((line) => line.includes("fee_rate"))) {
+		assert.ok(schema.split("\n").includes(line));
+	}
+	const metadata = async () =>
+		(
+			await legacy.db.query(`
+			select format_type(a.atttypid, a.atttypmod) as type, a.attnotnull, a.attacl::text,
+				pg_get_constraintdef(c.oid) as rule
+			from pg_attribute a join pg_constraint c on c.conrelid = a.attrelid
+				and c.conkey = array[a.attnum]
+			where a.attrelid = 'commission'::regclass and a.attname = 'fee_rate'`)
+		).rows;
+	const fresh = await metadata();
+	assert.equal(fresh.length, 1);
+	await legacy.db.query(`alter table commission drop column fee_rate;
+		begin; ${asJob("old_system")}; ${USERS};
+		insert into deal (id, name, owner_user_id) values ('${DEAL}', 'Example fee rate deal', '${USER}');
+		${COMMISSION}; commit`);
+	await legacy.db.query(migration);
+	assert.deepEqual(await metadata(), fresh);
+	await legacy.db.query(`begin; set local role engine; ${asUser(USER)};
+		update commission set fee_rate = 0.04 where deal_id = '${DEAL}'; commit`);
+	await legacy.db.query(migration);
+	assert.deepEqual(await metadata(), fresh);
+	assert.deepEqual(
+		(await legacy.db.query("select fee_rate::text from commission")).rows,
+		[{ fee_rate: "0.04000" }],
+	);
 });
 
 test("brokerage split upgrades replay with fresh permissions and history before any seed", async (t) => {
