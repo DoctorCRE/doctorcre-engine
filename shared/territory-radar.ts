@@ -131,6 +131,23 @@ const radarIngestItemSchema = z.strictObject({
 	title: z.string().min(1).max(200),
 	summary: z.string().max(1000),
 	location_text: z.string().max(200).nullable(),
+	county_fips: z
+		.string()
+		.regex(/^[0-9]{5}$/)
+		.nullable()
+		.optional(),
+	zip: z
+		.string()
+		.regex(/^[0-9]{5}$/)
+		.nullable()
+		.optional(),
+	parcel_id: z
+		.string()
+		.min(1)
+		.max(80)
+		.refine((value) => value === value.trim())
+		.nullable()
+		.optional(),
 	source_url: httpUrl,
 	source_name: z.string(),
 	published_at: timestamp.nullable(),

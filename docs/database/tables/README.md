@@ -343,7 +343,7 @@
 | [next.territory](next.territory.md)                                                           | 7       |                                                                                    | BASE TABLE |
 | [next.territory_piece](next.territory_piece.md)                                               | 12      |                                                                                    | BASE TABLE |
 | [next.territory_radar_delivery](next.territory_radar_delivery.md)                             | 8       |                                                                                    | BASE TABLE |
-| [next.territory_radar_item](next.territory_radar_item.md)                                     | 25      |                                                                                    | BASE TABLE |
+| [next.territory_radar_item](next.territory_radar_item.md)                                     | 28      |                                                                                    | BASE TABLE |
 | [next.territory_radar_partner_state](next.territory_radar_partner_state.md)                   | 5       |                                                                                    | BASE TABLE |
 | [next.territory_radar_run](next.territory_radar_run.md)                                       | 8       |                                                                                    | BASE TABLE |
 | [next.territory_radar_snapshot](next.territory_radar_snapshot.md)                             | 6       |                                                                                    | BASE TABLE |

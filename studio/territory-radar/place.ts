@@ -76,8 +76,9 @@ function matchPlace(names: Iterable<string>, city: string, text: string) {
 }
 
 function matchCounty(
-	signal: Pick<RadarSignal, "county" | "jurisdiction" | "zip">,
+	signal: Pick<RadarSignal, "county" | "jurisdiction">,
 	text: string,
+	zip: string | null,
 ) {
 	const county = normalize(signal.county ?? signal.jurisdiction).replace(
 		/ county$/,
@@ -90,9 +91,17 @@ function matchCounty(
 				county === name ||
 				(!county && text.includes(` ${name} county `)),
 		)?.[0] ??
-		floridaZipFips.get(signal.zip ?? "") ??
+		floridaZipFips.get(zip ?? "") ??
 		county
 	);
+}
+
+function countyForCorridor(corridor: RadarCorridor) {
+	const [first, second] = counties.filter(
+		([fips, , ...corridors]) =>
+			/^[0-9]{5}$/.test(fips) && corridors.includes(corridor),
+	);
+	return second ? null : (first?.[0] ?? null);
 }
 
 function marketCities(market: RadarSources["markets"][number] | undefined) {
@@ -143,10 +152,12 @@ export function placeSignal({
 		>
 	>;
 	markets: RadarSources["markets"];
-}): { corridor: RadarCorridor; market_id: string | null } | null {
+}) {
 	const text = ` ${normalize(`${signal.title ?? ""} ${signal.summary ?? ""} ${signal.location_text ?? ""}`)} `;
 	const city = normalize(signal.city);
-	const county = matchCounty(signal, text);
+	const zip =
+		/^(\d{5})(?:-\d{4})?$/.exec(signal.zip?.trim() ?? "")?.[1] ?? null;
+	const county = matchCounty(signal, text, zip);
 	const [cityMatch] = markets
 		.map((market) => ({ market, city: matchPlace(market.cities, city, text) }))
 		.filter((match) => match.city)
@@ -173,5 +184,12 @@ export function placeSignal({
 	const market =
 		cityMatch?.market ??
 		(countyMarkets.length === 1 ? countyMarkets[0] : undefined);
-	return { corridor, market_id: market?.id ?? null };
+	return {
+		corridor,
+		market_id: market?.id ?? null,
+		county_fips: /^[0-9]{5}$/.test(county)
+			? county
+			: countyForCorridor(corridor),
+		zip,
+	};
 }

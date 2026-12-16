@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import type { RadarIngestItem } from "../../shared/territory-radar.ts";
 import { openingBatch, opportunityDatabase } from "../opportunities/fixture.ts";
 import { stageTransition } from "./ingest.ts";
 import { territoryRadarJobs } from "./jobs.ts";
@@ -148,4 +149,64 @@ test("two locations on one Central day keep their own signals across receipt and
 			stage: item.stage,
 		});
 	}
+});
+
+test("ingest saves structured locations and preserves them across partial updates", async (t) => {
+	const db = await opportunityDatabase(t);
+	const first = {
+		county_fips: "12113",
+		zip: "32563",
+		parcel_id: "EXAMPLE-PARCEL-A",
+	};
+	const second = {
+		county_fips: "12091",
+		zip: "32541",
+		parcel_id: "EXAMPLE-PARCEL-B",
+	};
+	const changes = {
+		county_fips: "12005",
+		zip: "32401",
+		parcel_id: "EXAMPLE-PARCEL-C",
+	};
+	const missing = { county_fips: null, zip: null, parcel_id: null };
+	const collectAt = async (
+		finished_at: string,
+		...locations: Pick<RadarIngestItem, "county_fips" | "zip" | "parcel_id">[]
+	) => {
+		const batch = openingBatch(...locations);
+		const result = await territoryRadarJobs.request(
+			"/territory-radar/ingest",
+			{
+				method: "POST",
+				headers: { "Engine-Job": "territory_radar" },
+				body: JSON.stringify({ ...batch, finished_at }),
+			},
+			{ DATABASE_WRITER: { connectionString: db.connectionString } },
+		);
+		assert.equal(result.status, 200);
+		return (
+			await db.db.query(
+				`
+			select county_fips, zip, parcel_id,
+				to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_at
+			from territory_radar_item where fingerprint = any($1::text[]) order by fingerprint
+		`,
+				[batch.items.map(({ fingerprint }) => fingerprint)],
+			)
+		).rows;
+	};
+	const initial = "2026-12-15T01:30:00Z";
+	const enriched = "2026-12-15T02:00:00Z";
+	assert.deepEqual(await collectAt(initial, first, {}), [
+		{ ...first, updated_at: initial },
+		{ ...missing, updated_at: initial },
+	]);
+	assert.deepEqual(await collectAt(enriched, changes, second), [
+		{ ...changes, updated_at: enriched },
+		{ ...second, updated_at: enriched },
+	]);
+	assert.deepEqual(await collectAt("2026-12-15T02:30:00Z", {}, missing), [
+		{ ...changes, updated_at: enriched },
+		{ ...second, updated_at: enriched },
+	]);
 });

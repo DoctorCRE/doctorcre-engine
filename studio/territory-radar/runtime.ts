@@ -61,13 +61,11 @@ function readAdapter(
 	}
 }
 
-type Candidate = Pick<
-	RadarIngestItem,
-	"corridor" | "market_id" | "fingerprint" | "title"
-> & {
-	source: RadarSource;
-	signal: RadarSignal;
-};
+type Candidate = Pick<RadarIngestItem, "fingerprint" | "title"> &
+	NonNullable<ReturnType<typeof placeSignal>> & {
+		source: RadarSource;
+		signal: RadarSignal;
+	};
 
 function batchItems(
 	items: Candidate[],
@@ -99,7 +97,16 @@ function batchItems(
 	}
 	return Array.from(
 		byFingerprint.values(),
-		({ source, signal, fingerprint, corridor, market_id, title }) => {
+		({
+			source,
+			signal,
+			fingerprint,
+			corridor,
+			market_id,
+			county_fips,
+			zip,
+			title,
+		}) => {
 			const story_key = stories[fingerprint] ?? fingerprint;
 			const summary = signal.summary ?? "";
 			const input = { ...signal, title: signal.title, summary, source };
@@ -123,6 +130,9 @@ function batchItems(
 				title,
 				summary,
 				location_text: signal.location_text?.slice(0, 200) ?? null,
+				county_fips,
+				zip,
+				parcel_id: signal.parcel_id?.trim().slice(0, 80).trimEnd() || null,
 				source_url: signal.source_url,
 				source_name: source.name,
 				published_at: signal.published_at ?? null,

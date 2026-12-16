@@ -65,6 +65,7 @@ async function radarSchema(db: pg.Client) {
 	const { rows: columns } = await db.query(
 		`
 		select c.relname as table_name, a.attname as column_name,
+			has_column_privilege('engine', c.oid, a.attnum, 'UPDATE') as engine_updates,
 			pg_get_expr(d.adbin, d.adrelid) as expression
 		from pg_class c join pg_attribute a on a.attrelid = c.oid
 		left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
@@ -93,7 +94,7 @@ async function radarSchema(db: pg.Client) {
 	};
 }
 
-test("Territory Radar migration commits once, rolls back on repeat, and with the Wave 2 seed, Triumph proposals update and edition grant matches the fresh schema", async () => {
+test("Territory Radar migration commits once, rolls back on repeat, and with later migrations matches the fresh schema", async () => {
 	const migration = await readSchema("add-territory-radar.sql");
 	const wave2 = await readSchema("seed-territory-radar-wave2.sql");
 	const triumph = await readSchema(
@@ -218,6 +219,12 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 
 		await prior.db.query(editionGrant);
 		await prior.db.query(editionGrant);
+		const locationMigration = await readSchema(
+			"add-territory-radar-location.sql",
+		);
+		await prior.db.query(locationMigration);
+		assert.deepEqual(await radarSchema(prior.db), await radarSchema(fresh.db));
+		await prior.db.query(locationMigration);
 		assert.deepEqual(await radarSchema(prior.db), await radarSchema(fresh.db));
 	} finally {
 		await prior.cleanup();
@@ -403,6 +410,61 @@ function saveItem(runId: string, fields: Partial<ItemFields> = {}) {
 		],
 	);
 }
+
+test("Radar item location columns accept null or valid values and enforce their formats", () =>
+	rolledBack(async () => {
+		const run = await seedRun();
+		const {
+			rows: [item],
+		} = await saveItem(run);
+		assert.ok(item);
+		const location = async () =>
+			(
+				await db.query(
+					"select county_fips, zip, parcel_id from territory_radar_item where id = $1",
+					[item.id],
+				)
+			).rows[0];
+		assert.deepEqual(await location(), {
+			county_fips: null,
+			zip: null,
+			parcel_id: null,
+		});
+		const updates = {
+			county_fips: "01003",
+			zip: "01234",
+			parcel_id: "P".repeat(80),
+		};
+		const setLocation = (column: keyof typeof updates, value: string | null) =>
+			db.query(`update territory_radar_item set ${column} = $1 where id = $2`, [
+				value,
+				item.id,
+			]);
+		await db.query("set local role engine");
+		await setLocation("county_fips", updates.county_fips);
+		await setLocation("zip", updates.zip);
+		await setLocation("parcel_id", updates.parcel_id);
+		assert.deepEqual(await location(), updates);
+		const invalid = {
+			county_fips: ["1003", "01X03"],
+			zip: ["1234", "01234-5678"],
+			parcel_id: [" EXAMPLE-PARCEL-A", "EXAMPLE-PARCEL-A ", "", "P".repeat(81)],
+		};
+		for (const column of ["county_fips", "zip", "parcel_id"] as const) {
+			for (const value of invalid[column]) {
+				await refuses(() => setLocation(column, value), {
+					code: "23514",
+					constraint: `territory_radar_item_${column}`,
+				});
+			}
+			await setLocation(column, null);
+		}
+		assert.deepEqual(await location(), {
+			county_fips: null,
+			zip: null,
+			parcel_id: null,
+		});
+	}));
 
 test("radar items enforce fingerprint uniqueness, corridor, relevance, stage timestamp and market", () =>
 	rolledBack(async () => {
