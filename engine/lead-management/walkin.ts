@@ -131,8 +131,9 @@ export async function officeVisitPlan(
 		follow_up: boolean;
 	}>`
 		with planned as (
-			select source.id, w.why_now as field_notes, p.city, county.state
+			select source.id, w.why_now as field_notes, p.city, county.state, control.allow_mx_only
 			from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+			left join lead_outreach_control control on control.owner_user_id = w.owner_user_id
 			cross join lateral (
 				select c.id, c.promoted_party_id from candidate c
 				where (c.changed_for_user_id is null or c.changed_for_user_id = w.owner_user_id)
@@ -159,7 +160,8 @@ export async function officeVisitPlan(
 		left join lateral (${latestWalkIn(sql.ref("c.id"), sql.ref("c.promoted_party_id"))}) visit on true
 		cross join lateral (select ${officeAddress} as street,
 			coalesce(c.city, planned.city) as city, coalesce(c.state, planned.state) as state) a
-		where not (${usableCandidateEmail}) and (
+		where not (${usableCandidateEmail} and (ch.status <> 'mx_ok' or planned.allow_mx_only is not false))
+			and (
 				(planned.id is not null and c.status in ('unreviewed', 'promoted'))
 				or (c.play_category = 'lease_renewal' and (c.status = 'unreviewed'
 					or (c.status = 'promoted' and visit.next_visit_on = ${day}::date)))
@@ -167,7 +169,8 @@ export async function officeVisitPlan(
 			and ${clearedCandidate} and not ${officeHeld}
 			and not ${refusedPhone(candidateIdentity(sql.ref("c.source_row")).phone)}
 			and not exists (select from party_email e join candidate_email_check check_email on check_email.email = e.address
-				where e.party_id = c.promoted_party_id and check_email.status in ('verified', 'mx_ok'))
+				where e.party_id = c.promoted_party_id and (check_email.status = 'verified'
+					or (check_email.status = 'mx_ok' and planned.allow_mx_only is not false)))
 			${q ? sql`and strpos(lower(concat_ws(' ', ${officeName}, a.city, c.county, a.state)), ${q}) > 0` : sql``}
 		order by (planned.id is not null) desc, (visit.next_visit_on = ${day}::date) desc nulls last, c.id limit ${shortlistSize + 1}
 	`.execute(tx);
