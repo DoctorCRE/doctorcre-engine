@@ -11,6 +11,7 @@ import {
 } from "../attention-sweeps.ts";
 import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
+import { scheduledPushSource, scheduledPushStillCurrent } from "./scheduled.ts";
 
 type PushEvent = {
 	id: string;
@@ -201,7 +202,7 @@ async function stillCurrent(
 			and (e.update_id is null or (u.id is not null and u.read_at is null
 				and (u.event_key is null or ${currentDocPushSource(tx, at)})))
 	`.execute(tx);
-	return rows.length > 0;
+	return rows.length > 0 && scheduledPushStillCurrent(tx, job, at);
 }
 
 async function settle(
@@ -261,7 +262,12 @@ export async function drainPhonePush(
 		);
 		// A network error may follow provider acceptance, so only a definite refusal is retried.
 		const outcome = allowed
-			? await send(job).catch(() => ({ kind: "unknown" as const }))
+			? await send({
+					...job,
+					target_ref: scheduledPushSource(job.target_ref)
+						? null
+						: job.target_ref,
+				}).catch(() => ({ kind: "unknown" as const }))
 			: { kind: "skipped" as const };
 		await nextTransaction(writer, "save", (tx) =>
 			settle(tx, job, outcome, clock()),
