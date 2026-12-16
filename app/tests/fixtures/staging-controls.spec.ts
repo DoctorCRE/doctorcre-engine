@@ -30,7 +30,7 @@ test.beforeEach(async ({ page }) => {
 
 import "../staging/clients.spec.ts";
 import "../staging/invoices.spec.ts";
-import { parkedDeals } from "../staging/journey-flows.mjs";
+import { parkedDeals } from "../staging/journey-flows.ts";
 
 test("Local Deals shows parked records and recent changes read-only", async ({ page }) => {
   await parkedDeals(page);

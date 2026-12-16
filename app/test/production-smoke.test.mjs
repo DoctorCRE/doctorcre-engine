@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "./browser-harness.mjs";
-import { RELEASE_IDENTITY } from "../smoke/production/release-identity.mjs";
+import { RELEASE_IDENTITY } from "../smoke/production/release-identity.ts";
 
 // The production journeys run against the live app after every release
 // (carr-system ops/release-smoke.py). These guards keep them read-only and out
@@ -24,11 +24,11 @@ test("production journeys exist and live outside the default test discovery", as
 
 test("the production config points at production, starts nothing and keeps evidence", async () => {
   const config = await read("e2e.production.config.ts");
-  assert.match(config, /tests: \['smoke\/production\/\*\*\/\*\.e2e\.ts'\]/);
-  assert.match(config, /process\.env\.DOCTORCRE_SMOKE_URL \?\? 'https:\/\/app\.doctorcre\.com'/);
+  assert.match(config, /tests: \["smoke\/production\/\*\*\/\*\.e2e\.ts"\]/);
+  assert.match(config, /process\.env\.DOCTORCRE_SMOKE_URL \?\? "https:\/\/app\.doctorcre\.com"/);
   assert.doesNotMatch(config, /command:/, "a production run must never start a local server");
   assert.doesNotMatch(config, /agents:/, "a production run never calls a model");
-  assert.match(config, /trace: 'on'/);
+  assert.match(config, /trace: "on"/);
   assert.match(config, /E2E_TELEMETRY_DISABLED/);
 });
 
@@ -70,7 +70,7 @@ async function statusIdentity(t, release) {
 
 test("the status journey requires a valid release identity, not just any answer", async (t) => {
   const journey = await read("smoke/production/status.e2e.ts");
-  assert.match(journey, /locator\('#statusIdentity'\)\)\.toHaveText\(RELEASE_IDENTITY\)/);
+  assert.match(journey, /locator\("#statusIdentity"\)\)\.toHaveText\(RELEASE_IDENTITY\)/);
   const commit = "0123456789abcdef0123456789abcdef01234567";
   await t.test("valid release", async (t) => {
     assert.match(await statusIdentity(t, { service: "doctorcre-app", environment: "production", source_commit: commit }), RELEASE_IDENTITY);

@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { openSearch, reproTest } from "./support.mjs";
+import { openSearch, reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-006 changing Companies scope retains visible keyboard focus", {

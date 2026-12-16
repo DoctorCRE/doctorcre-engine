@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { reproTest } from "../support.mjs";
+import { reproTest } from "../support.ts";
 
 const test = reproTest();
 test("QA-034 National Accounts detail preserves an unassigned market agent", {

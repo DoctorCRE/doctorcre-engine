@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { openSearch, reproTest } from "./support.mjs";
+import { openSearch, reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-020 submitting a cleared search removes the previous query from the URL", {

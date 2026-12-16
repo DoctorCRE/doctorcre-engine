@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { reproTest, textContrast } from "./support.mjs";
+import { reproTest, textContrast } from "./support.ts";
 
 const test = reproTest();
 test("QA-015 submitted dark Search button retains readable contrast", {

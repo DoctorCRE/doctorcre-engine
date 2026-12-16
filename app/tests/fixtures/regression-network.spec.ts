@@ -26,7 +26,7 @@ export default { ...config, tests: [${JSON.stringify(relative(process.cwd(), fix
     );
     await writeFile(
       fixture,
-      `import { reproTest, refuseReads } from ${JSON.stringify(resolve("tests/regressions/support.mjs"))};
+      `import { reproTest, refuseReads } from ${JSON.stringify(resolve("tests/regressions/support.ts"))};
 const test = reproTest();
 test('unexpected outbound request', { requires: ['browser'] }, async ({ app, browser }) => {
   await refuseReads(app, browser);

@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { reproTest } from "./support.mjs";
+import { reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-021 one matching lead uses singular count", {

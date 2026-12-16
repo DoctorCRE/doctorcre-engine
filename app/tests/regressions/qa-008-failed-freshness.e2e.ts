@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { WebRoute } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { reproTest } from "./support.mjs";
+import { reproTest } from "./support.ts";
 
 const test = reproTest();
 const surfaces = [

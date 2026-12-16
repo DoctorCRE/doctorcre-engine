@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { openSearch, reproTest } from "./support.mjs";
+import { openSearch, reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-007 disabling initially pressed Leads retains the other scopes", {

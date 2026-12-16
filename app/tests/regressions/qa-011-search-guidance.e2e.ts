@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { openSearch, reproTest } from "./support.mjs";
+import { openSearch, reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-011 results show clear names without candidate instructions", {
