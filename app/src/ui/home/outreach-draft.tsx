@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Partner } from "../../../../shared/directory.ts";
 import type { DraftText } from "../../../../shared/doc.ts";
 import type { HomeContact } from "../../../../shared/home.ts";
@@ -6,6 +6,11 @@ import { DraftSteering } from "../draft-steering.tsx";
 import { createLeadClient } from "../lead-management/client.ts";
 import type { QueueMove } from "./move-queue.ts";
 
+export type PaneEdits = {
+  draft?: { source: string; text: DraftText; undo: DraftText | undefined };
+  question?: { key: string; question: string; typed: boolean };
+};
+export const EditContext = createContext<PaneEdits | null>(null);
 const leadClient = createLeadClient();
 
 function invitation(move: QueueMove): [subject: string, message: string] {
@@ -56,19 +61,32 @@ export function OutreachDraft({ move, actor }: { move: QueueMove; actor: Partner
   return (
     <DraftFields
       key={JSON.stringify([actor, move.id, move.contact.email])}
-      contact={move.contact}
+      recipients={[move.contact]}
       initial={draftFor(move, move.contact, sender)}
     />
   );
 }
 
-function DraftFields({ contact, initial }: { contact: HomeContact; initial: DraftText }) {
+export function DraftFields({
+  recipients,
+  initial,
+  recheck,
+}: {
+  recipients: readonly Pick<HomeContact, "name" | "email">[];
+  initial: DraftText;
+  recheck?: () => Promise<boolean>;
+}) {
   const [editor] = useState(() => ({ kind: "local" as const, editor_id: crypto.randomUUID() }));
-  const [text, setText] = useState(initial);
-  const [undo, setUndo] = useState<DraftText>();
+  const edits = useContext(EditContext);
+  const source = JSON.stringify([recipients, initial]);
+  const previous = edits?.draft?.source === source ? edits.draft : undefined;
+  const [text, setText] = useState(previous?.text ?? initial);
+  const [undo, setUndo] = useState<DraftText | undefined>(previous?.undo);
   const [cc, setCc] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const { name, email } = contact;
+  const [checking, setChecking] = useState(false);
+  const handoff = useRef<HTMLAnchorElement>(null);
+  const email = recipients.map(({ email }) => email && encodeURIComponent(email).replaceAll("%40", "@")).join(",");
   const { subject, body } = text;
   useEffect(() => {
     if (!email) return;
@@ -86,8 +104,23 @@ function DraftFields({ contact, initial }: { contact: HomeContact; initial: Draf
   const href =
     email &&
     cc &&
-    `mailto:${encodeURIComponent(email).replaceAll("%40", "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}&cc=${encodeURIComponent(cc)}`;
+    `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}&cc=${encodeURIComponent(cc)}`;
+  async function openMail() {
+    if (!recheck || !handoff.current) return;
+    const link = handoff.current;
+    const reviewed = link.href;
+    setChecking(true);
+    try {
+      if ((await recheck()) && link.isConnected && link.href === reviewed) link.click();
+      else setNotice("Review current facts before opening Mail.");
+    } catch {
+      setNotice("Couldn’t verify this draft. Review current facts before opening Mail.");
+    } finally {
+      setChecking(false);
+    }
+  }
   function update(next: DraftText, previous?: DraftText) {
+    if (edits) edits.draft = { source, text: next, undo: previous };
     setText(next);
     setUndo(previous);
     setNotice("");
@@ -101,11 +134,17 @@ function DraftFields({ contact, initial }: { contact: HomeContact; initial: Draf
     }
   }
   return (
-    <section className="home-outreach" aria-label="Draft email">
-      <h3>Draft email</h3>
+    <section
+      className="home-outreach"
+      data-dirty={subject !== initial.subject || body !== initial.body || undefined}
+      aria-label="Draft email"
+    >
+      {!recheck && <h3>Draft email</h3>}
       <div>
-        To · {name} · {email ?? "Add email on record"}
+        To · {recipients.map(({ name, email }) => name + " · " + (email ?? "Add email on record")).join(", ")}
+        {recheck && <div>Cc · {cc ?? "Partner address unavailable"}</div>}
       </div>
+      {recipients.length === 2 && <strong>Both recipients will see each other's address</strong>}
       <label>
         Subject
         <input
@@ -135,10 +174,26 @@ function DraftFields({ contact, initial }: { contact: HomeContact; initial: Draf
         <button type="button" className="v2-btn v2-btn--secondary" onClick={copy}>
           Copy draft
         </button>
-        {href && (
-          <a className="v2-btn v2-btn--primary" href={href}>
-            Open in Mail
-          </a>
+        {href && recheck ? (
+          <>
+            <button
+              className="v2-btn v2-btn--primary"
+              type="button"
+              disabled={checking || !subject.trim() || !body.trim()}
+              onClick={openMail}
+            >
+              Open in Mail
+            </button>
+            <a hidden ref={handoff} href={href}>
+              Open reviewed draft
+            </a>
+          </>
+        ) : (
+          href && (
+            <a className="v2-btn v2-btn--primary" href={href}>
+              Open in Mail
+            </a>
+          )
         )}
         <span role="status">{notice}</span>
       </div>

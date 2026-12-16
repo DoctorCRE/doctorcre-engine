@@ -1,7 +1,7 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { HomeDocNotice } from "../../../../shared/home.ts";
-import type { HomeDocTarget } from "../../../../shared/home-doc-note.ts";
+import type { HomeDocNoteTarget } from "../../../../shared/home-doc-note.ts";
 import { openMountedDoc, setDocFocus } from "../doc-companion.ts";
 import {
   type DocLinkRequest,
@@ -20,6 +20,7 @@ import { DocSpark } from "./doc-spark.tsx";
 import { type HomeNoteIntent, homeDocChatHref } from "./home-doc-note.ts";
 import { object } from "./inbox.tsx";
 import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
+import { EditContext } from "./outreach-draft.tsx";
 import { WeeklyReview } from "./weekly-review.tsx";
 
 let previousDesktopMoveId: string | null = null;
@@ -58,6 +59,7 @@ export function watchScope(move: QueueMove | undefined): string | undefined {
 const conversationHref = (id: string) => `/doc-chats?chat=${encodeURIComponent(id)}`;
 
 function moveDocLabel(move: HomeMove) {
+  if (move.kind === "vendor") return "Ask about this suggestion";
   if (move.kind === "prep") return "Prepare for this meeting";
   if (move.kind === "date") return "Check this deadline";
   if (move.kind === "item" && move.item.research_only) return "Research this practice";
@@ -65,7 +67,7 @@ function moveDocLabel(move: HomeMove) {
 }
 
 export type MoveNote = {
-  target?: HomeDocTarget | undefined;
+  target?: HomeDocNoteTarget | undefined;
   notice?: HomeDocNotice | undefined;
   authority?: string | undefined;
   draft?: string | undefined;
@@ -99,7 +101,10 @@ function useConversationOpener(label: string) {
 
 function NoticeDoc({ note, notice, label }: { note: MoveNote; notice: HomeDocNotice; label: string }) {
   const { conversation_id, turn_id, state } = notice;
-  const [edited, setQuestion] = useState<string>();
+  const edits = useContext(EditContext);
+  const [edited, setQuestion] = useState(() =>
+    edits?.question?.key === turn_id ? edits.question.question : undefined,
+  );
   const question = edited ?? note.draft ?? "";
   const field = useRef<HTMLInputElement>(null);
   const { openConversation, error } = useConversationOpener(label);
@@ -126,7 +131,12 @@ function NoticeDoc({ note, notice, label }: { note: MoveNote; notice: HomeDocNot
               value={question}
               readOnly={note.saving || note.unresolved}
               maxLength={4000}
-              onChange={(event) => setQuestion(event.currentTarget.value)}
+              data-dirty={!!text || undefined}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (edits) edits.question = { key: turn_id, question: value, typed: true };
+                setQuestion(value);
+              }}
             />
             <button className="v2-btn v2-btn--primary" type="submit" disabled={!canReply}>
               Reply &amp; clear
@@ -244,14 +254,24 @@ function askLabel(conversation: string | undefined, waiting: boolean, canLeave: 
   return canLeave ? "Ask Doc" : "Ask";
 }
 
-export function MoveDoc(props: MoveDocProps) {
-  const { move, label, scope, prompt, readOnly, note, focus, title = move?.title ?? label } = props;
-  const suggestion = move ? askDocSuggestion(move) : "";
-  const [edit, setEdit] = useState<{ question: string; typed: boolean }>();
-  const field = useRef<HTMLInputElement>(null);
+function useQuestionEdit({ askKey, note, move }: MoveDocProps, title: string, suggestion: string) {
+  const edits = useContext(EditContext);
+  const key = askKey ?? title;
+  const [edit, setEdit] = useState<{ question: string; typed: boolean } | undefined>(() =>
+    edits?.question?.key === key ? edits.question : undefined,
+  );
+
   const question = edit?.question ?? note?.draft ?? (move?.kind === "quiet" ? suggestion : "");
   const typed = edit?.typed ?? Boolean(note?.draft);
   const text = question.trim();
+  return { edits, key, question, typed, text, setEdit };
+}
+
+export function MoveDoc(props: MoveDocProps) {
+  const { move, label, scope, prompt, readOnly, note, focus, title = move?.title ?? label } = props;
+  const suggestion = move ? askDocSuggestion(move) : "";
+  const field = useRef<HTMLInputElement>(null);
+  const { edits, key, question, typed, text, setEdit } = useQuestionEdit(props, title, suggestion);
   const { ask, conversation, waiting, error, setError, prepLink } = useAskQuestion(props, title, text);
   const disabled = waiting || readOnly || note?.disabled;
   const leaveTarget = note?.target;
@@ -290,11 +310,14 @@ export function MoveDoc(props: MoveDocProps) {
           aria-label="Ask Doc"
           placeholder={prompt ?? `Ask Doc about ${move?.record ?? "this move"}`}
           value={question}
+          data-dirty={(typed && !!text) || undefined}
           disabled={readOnly}
           readOnly={waiting || note?.saving || note?.unresolved}
           maxLength={scope ? 4000 : Math.max(1, 4000 - title.length - 2)}
           onChange={(event) => {
-            setEdit({ question: event.currentTarget.value, typed: true });
+            const value = { key, question: event.currentTarget.value, typed: true };
+            if (edits) edits.question = value;
+            setEdit(value);
             setError("");
           }}
         />
@@ -400,6 +423,15 @@ function ScopedMoveDoc({
       askKey={docKey}
     />
   );
+}
+
+function movePrompt(move: HomeMove, filing: boolean, reply: boolean) {
+  if (move.kind === "vendor")
+    return move.suggestion.target.kind === "vendor_intro"
+      ? "Tell Doc about this pair…"
+      : "Tell Doc about this invitation…";
+  if (filing) return "Tell Doc where this belongs…";
+  return reply ? "Tell Doc about this reply…" : null;
 }
 
 export function MoveFocus({
@@ -579,7 +611,7 @@ export function MoveFocus({
     !filing && request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") ? (
       <DocWatches request={request} move home scope={watchScope(move)} />
     ) : null;
-  const prompt = filing ? "Tell Doc where this belongs…" : reply ? "Tell Doc about this reply…" : null;
+  const prompt = movePrompt(move, filing, reply);
   return (
     <div className="home-focus-host" data-filing={filing || undefined} ref={anchor}>
       {createPortal(

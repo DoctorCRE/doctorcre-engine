@@ -10,7 +10,17 @@ import { Accounts } from "./marketing-accounts.tsx";
 import { accountsFor, connectionWarning, signInNotice } from "./marketing-accounts-model.ts";
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
-import { Brain } from "./marketing-brain.tsx";
+import {
+  Brain,
+  brainRevision,
+  brainRuleTopic,
+  pendingGuidance,
+  readJson,
+  reviewPost,
+  type visualAnnotationSchema,
+  type visualRevisionSchema,
+  weeklyLessons,
+} from "./marketing-brain.tsx";
 import {
   addDays,
   isHeld,
@@ -44,45 +54,17 @@ const qualityCheck = z.object({
   word_count: z.number().nullable(),
   findings: z.array(z.union([text, z.looseObject({ pattern: text })])),
 });
-const coordinate = z.number().min(0).max(1);
-const dimension = z.number().positive().max(1);
-const point = z.object({ x: coordinate, y: coordinate });
-const markup = { id: text.min(1).max(64), comment: text.trim().min(1).max(1000) };
-const visualAnnotationSchema = z.discriminatedUnion("kind", [
-  point.extend({ ...markup, kind: z.literal("pin") }),
-  point.extend({ ...markup, kind: z.literal("box"), width: dimension, height: dimension }),
-  z.object({ ...markup, kind: z.literal("path"), points: z.array(point).min(2).max(200) }),
-]);
-const visualRevision = z.object({
-  id: text,
-  position: z.int().min(1).max(20),
-  document_id: text,
-  note: nullableText,
-  annotations: z.array(visualAnnotationSchema).max(30),
-  requested_at: text,
-});
-const visualRevisionSchema = z.discriminatedUnion("status", [
-  visualRevision.extend({ status: z.literal("open"), replaced_document_id: z.null(), resolved_at: z.null() }),
-  visualRevision.extend({ status: z.literal("resolved"), replaced_document_id: nullableText, resolved_at: text }),
-]);
-const queuePost = z.object({
-  id: text,
+const queuePost = reviewPost.extend({
   social_account_id: text,
   account_handle: text,
   owner: accountOwner,
   platform: text,
   format: text,
-  scheduled_at: text,
   published_at: nullableText,
-  status: z.enum(["drafted", "scheduled", "publishing", "published", "failed", "cancelled"]),
   reason: nullableText,
   approval_mode: z.enum(["auto_window", "explicit_required"]),
   approval_reasons: z.array(text),
   rotation_override_note: nullableText,
-  can_review: z.boolean(),
-  paused_at: nullableText.default(null),
-  approved_latest: z.boolean().default(false),
-  visual_revisions: z.array(visualRevisionSchema).default([]),
   text: z.object({ version: z.number(), body: text }).nullable(),
   media: z.array(z.object({ position: z.number(), document_id: text, media_type: text, filename: text })),
   template: z.object({ id: text, name: text, format: text, is_approved: z.boolean() }).nullable(),
@@ -175,18 +157,7 @@ const weekSchema = z.object({
     practice_stages: z.array(text),
     markets: z.array(z.object({ id: text, name: text })),
   }),
-  lessons: z.object({
-    revisions: z.array(
-      z.object({
-        item_id: text,
-        version: z.number(),
-        title: text,
-        notes: nullableText,
-        status: text,
-        private_to_user_id: nullableText,
-      }),
-    ),
-  }),
+  ...weeklyLessons.shape,
   demand: z.object({
     links: z.array(z.object({ code: text, destination: text, human_clicks: z.number() })),
     attributions: z.array(z.object({ party_id: text, post_id: text })),
@@ -240,14 +211,6 @@ const accountsSchema = z.object({
     }),
   ),
 });
-const brainRuleTopic = z.enum(["marketing_claims", "marketing_playbook", "marketing_visuals", "marketing_voice"]);
-const brainRevision = z.object({
-  item_id: text,
-  version: z.number(),
-  title: text,
-  notes: nullableText,
-  is_private: z.boolean(),
-});
 const rankedPost = z.object({
   post_id: text,
   published_at: text,
@@ -269,7 +232,7 @@ const channelRanking = z.object({
   sample_sufficient: z.boolean(),
   posts: z.array(rankedPost),
 });
-const brainSchema = z.object({
+const brainSchema = pendingGuidance.extend({
   week_start: text,
   channel_rankings: z.array(channelRanking).default([]),
   averages: z.object({
@@ -283,15 +246,6 @@ const brainSchema = z.object({
       kind: text.optional(),
     }),
   ),
-  pending: z
-    .array(
-      brainRevision.extend({
-        topic: z.enum([...brainRuleTopic.options, "marketing_learning"]),
-        status: z.enum(["draft", "proposed"]),
-        kind: text,
-      }),
-    )
-    .default([]),
 });
 
 export type QueuePost = z.infer<typeof queuePost>;
@@ -323,14 +277,6 @@ function mondayOf(day: string) {
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
   return date.toISOString().slice(0, 10);
 }
-async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
-  const response = await fetchRead(path, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
-  if (!response.ok) throw new Error(`${path} ${response.status}`);
-  const parsed = schema.safeParse(await response.json(), { jitless: true });
-  if (!parsed.success) throw new Error(`${path} shape`);
-  return parsed.data;
-}
-
 /** Reads `path` once it is set and again whenever it changes. A reload of the same path keeps showing the last answer. */
 function useRead<T>(path: string | null, schema: z.ZodType<T>): [Read<T>, () => Promise<T | undefined>] {
   const [state, setState] = useState<{ path: string; read: Read<T> } | null>(null);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { HomeDocNotes, HomeDocNotice } from "../../../../shared/home.ts";
-import type { HomeDocTarget } from "../../../../shared/home-doc-note.ts";
+import type { HomeDocNoteTarget, HomeDocTarget } from "../../../../shared/home-doc-note.ts";
 import type { DocLinkRequest } from "../doc-link.ts";
 
 const item = { item_id: z.string(), base_version: z.string() };
@@ -60,7 +60,7 @@ export const homeDocChatHref = ({ conversation_id, turn_id }: ChatTurn) =>
   `/doc-chats?${new URLSearchParams({ chat: conversation_id, turn: turn_id })}`;
 
 export type HomeNoteIntent =
-  | { action: "leave"; target: HomeDocTarget; question: string }
+  | { action: "leave"; target: HomeDocNoteTarget; question: string }
   | ({ action: "reply"; question: string } & ChatTurn)
   | ({ action: "retry" } & ChatTurn);
 
@@ -88,8 +88,19 @@ export async function submitHomeNote(request: DocLinkRequest, body: string) {
   return { state: "unknown" as const };
 }
 
-export function homeDocTargetKey(value: HomeDocTarget) {
+export function homeDocTargetKey(value: HomeDocNoteTarget) {
   switch (value.kind) {
+    case "vendor_intro":
+      return JSON.stringify([
+        value.kind,
+        value.vendor_id,
+        value.contact_id,
+        value.peer.kind,
+        value.peer.id,
+        value.version,
+      ]);
+    case "vendor_meeting":
+      return JSON.stringify([value.kind, value.vendor_id, value.contact_id, value.version]);
     case "step":
     case "update":
       return JSON.stringify([value.kind, value.item_id, value.base_version]);

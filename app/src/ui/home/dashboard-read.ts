@@ -52,7 +52,7 @@ function cards(group: unknown): DashboardCard[] {
   return items;
 }
 
-async function request(path: string, init: RequestInit): Promise<Response> {
+export async function request(path: string, init: RequestInit): Promise<Response> {
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
   return sessionFetch(path, {
     ...init,
@@ -340,6 +340,8 @@ export async function readDashboard(signal: AbortSignal, readOnly = false): Prom
         {
           ...reconcilePrep(parsed, preps),
           dashboard_tile: tile,
+          ...(text(item.vendor_party_id) && { vendor_party_id: item.vendor_party_id }),
+          ...(Array.isArray(item.urgent_mail_ids) && { urgent_mail_ids: item.urgent_mail_ids.filter(text) }),
           ...(doc_note && { doc_note }),
           ...(early && { surfaced_early: early }),
           ...(parsed.action_id && item.research_only === true && { research_only: true }),
