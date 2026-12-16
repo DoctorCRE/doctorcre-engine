@@ -6,7 +6,7 @@ import { launch } from "@puppeteer/browsers";
 import { chromium } from "playwright";
 import { hideProfileMarker } from "./cdp-negative-corpus.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
-import { ownedBrowserProcesses } from "./proof-browser-harness.mjs";
+import { ownedBrowserProcesses } from "./proof-browser-harness.ts";
 import { unreachableCdpEndpoint } from "./unreachable-cdp-fixture.ts";
 
 test("fixture refuses an unreachable advertised endpoint and disposes its process", async () => {

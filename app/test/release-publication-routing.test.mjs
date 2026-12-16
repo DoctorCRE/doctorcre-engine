@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixture, canary, versionId } from './release-publication-fixture.mjs';
+import { fixture, canary, versionId } from './release-publication-fixture.ts';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const status = ['deployments', 'status'];

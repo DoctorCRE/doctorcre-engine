@@ -6,7 +6,7 @@ import { returnToTab, settles } from './browser-harness.mjs';
 import { handleDoctorcreRequest } from '../src/worker.js';
 // v2 controls are 28px on a fine pointer (tokens.css sets --touch to 28px there) and 44px on touch.
 const controlFloor = width => (width > 760 ? 28 : 44);
-import { evidence, outDir, origin, dealPages, startDealFixture, useDealroomAcceptanceArtifact } from './dealroom-acceptance-fixture.mjs';
+import { evidence, outDir, origin, dealPages, startDealFixture, useDealroomAcceptanceArtifact } from './dealroom-acceptance-fixture.ts';
 
 useDealroomAcceptanceArtifact();
 

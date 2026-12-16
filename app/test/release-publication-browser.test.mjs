@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
-import { fixture } from './release-publication-fixture.mjs';
+import { fixture } from './release-publication-fixture.ts';
 test('real browser preparation preserves tracked source and both publishers accept its artifact', t => {
   const runnerOutput = join(temporaryDirectory('release-runner-', t), 'runner-output');
   writeFileSync(runnerOutput, '');

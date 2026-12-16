@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fixture, canary } from './release-publication-fixture.mjs';
+import { fixture, canary } from './release-publication-fixture.ts';
 test('both actual publishers refuse ancestor, mismatched and external Wrangler entrypoints', t => {
   for (const installation of ['missing', 'mismatch', 'symlink']) {
     const f = fixture(t);

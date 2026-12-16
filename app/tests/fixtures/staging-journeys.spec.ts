@@ -5,7 +5,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { appAssetSnapshot } from "../../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../../scripts/fixture-http.mjs";
 import { temporaryDirectory } from "../../scripts/temp-directory.mjs";
-import { detail } from "../../test/fixtures/tour-day.synthetic.mjs";
+import { detail } from "../../test/fixtures/tour-day.synthetic.ts";
 
 const deal = {
   id: "22222222-2222-4222-8222-222222222222",

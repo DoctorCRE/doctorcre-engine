@@ -10,7 +10,7 @@ import { prove } from "../scripts/prove-vendor-meetings.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
-import { assertProofDeadlineCleanup } from "./proof-browser-harness.mjs";
+import { assertProofDeadlineCleanup } from "./proof-browser-harness.ts";
 
 const exec = promisify(execFile);
 const commit = "1".repeat(40);

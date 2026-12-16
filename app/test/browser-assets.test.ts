@@ -30,7 +30,7 @@ async function copyCheckout(t: TestContext) {
     "src/portal",
     "test/browser-assets.ts",
     "test/browser-harness.mjs",
-    "test/component-document.mjs",
+    "test/component-document.ts",
     "test/fixture-probe.ts",
     "test/steady-history.ts",
   ];

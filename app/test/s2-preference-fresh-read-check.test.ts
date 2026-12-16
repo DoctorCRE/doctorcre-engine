@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import type { JSDOM } from "jsdom";
-
 import { BUSINESS_TIME_ZONE, meetingTime } from "../js/business-date.js";
+import { openDom } from "./jsdom-harness.ts";
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
@@ -90,15 +89,6 @@ const commandFeedback: unknown = await import(import.meta.resolve("../js/command
 if (!isCommandFeedback(commandFeedback)) throw new Error("Missing expected exports from ../js/command-feedback.mjs");
 const { performCommand } = commandFeedback;
 
-type JsdomHarnessModule = {
-  openDom: (html: string, options: ConstructorParameters<typeof JSDOM>[1]) => JSDOM;
-};
-function isJsdomHarnessModule(value: unknown): value is JsdomHarnessModule {
-  return typeof value === "object" && value !== null && "openDom" in value && typeof value.openDom === "function";
-}
-const jsdomHarnessModule: unknown = await import(import.meta.resolve("./jsdom-harness.mjs"));
-if (!isJsdomHarnessModule(jsdomHarnessModule)) throw new Error("Missing expected exports from ./jsdom-harness.mjs");
-const { openDom } = jsdomHarnessModule;
 const html = await readFile(new URL("../settings.html", import.meta.url), "utf8");
 const source = (await readFile(new URL("../js/notifications.js", import.meta.url), "utf8"))
   .replace(/^import[\s\S]*?from ["'][^"']+["'];/gm, "")

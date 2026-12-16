@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { scenario } from './browser-scenario.mjs';
+import { scenario } from './browser-scenario.ts';
 
 const NOW = '2026-11-03T16:00:00Z';
 const options = { now: NOW, timezone: 'America/Chicago', seed: { notes: [] } };

@@ -10,7 +10,7 @@ import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
 import { prove } from "../scripts/prove-answer-table-sourced-csv-download.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 import { required } from "./test-values.ts";
 
 const receiptSchema = z.looseObject({

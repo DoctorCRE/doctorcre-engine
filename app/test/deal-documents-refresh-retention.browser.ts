@@ -1,40 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { componentDocument } from "./component-document.ts";
+import {
+  type ListDocuments,
+  type MountDealDocuments,
+  observeRefreshRetention,
+} from "./deal-documents-refresh-observer.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import refreshRecordings from "./fixtures/deal-documents-refresh-retention/recordings.json" with { type: "json" };
-
-type ListDocuments = (
-  args: { deal_id: string; limit: number; cursor?: string },
-  options: { signal: AbortSignal },
-) => Promise<unknown>;
-type MountDealDocuments = (
-  element: Element,
-  options: { dealId: string; client: { listDealDocuments: ListDocuments } },
-) => { dispose(): void; refresh(): Promise<void> };
-
-const {
-  componentDocument,
-}: {
-  componentDocument(
-    page: Page,
-    origin: string,
-    options: { html?: string; owner?: string; dispose?(page: Page): Promise<void> },
-  ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
-const {
-  observeRefreshRetention,
-}: {
-  observeRefreshRetention(options: {
-    assetUrl: string;
-    recordings: typeof refreshRecordings;
-    failure?: string;
-    replacement?: string;
-  }): Promise<{ retained: boolean; authorizationCleared: boolean }>;
-} = await import(new URL("./deal-documents-refresh-observer.mjs", import.meta.url).href);
 
 test("refresh retains last successful metadata and replaces scans", async (t) => {
   const artifact = await temporaryDirectory("documents-retention-", t);

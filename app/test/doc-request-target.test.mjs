@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, waitForAsync } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { CONVERSATION, ANSWER } from './doc-request-fixture.mjs';
+import { CONVERSATION, ANSWER } from './doc-request-fixture.ts';
 const path = `/doc/conversations/${CONVERSATION}/turns/${ANSWER}`;
 let server;
 before(async () => { server = await fixtureServer(); });

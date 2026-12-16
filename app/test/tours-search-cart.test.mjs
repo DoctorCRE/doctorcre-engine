@@ -2,7 +2,7 @@ import { buildToursAppScript } from "./tours-app-loader.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { openDom } from "./jsdom-harness.mjs";
+import { openDom } from "./jsdom-harness.ts";
 
 const script = await buildToursAppScript();
 const html = await readFile(new URL("../tours/route-editor.html", import.meta.url), "utf8");

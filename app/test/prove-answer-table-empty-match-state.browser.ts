@@ -7,7 +7,7 @@ import { z } from "zod";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
 import { prove } from "../scripts/prove-answer-table-empty-match-state.ts";
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 import { required } from "./test-values.ts";
 
 const receiptSchema = z.looseObject({

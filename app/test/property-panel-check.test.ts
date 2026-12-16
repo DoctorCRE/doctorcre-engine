@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
+import { openDom } from "./jsdom-harness.ts";
 
 type PanelRequest = (path: string) => Promise<unknown>;
 type Fact = {
@@ -13,15 +14,6 @@ type Fact = {
 };
 type PanelChild = Node | string | null | undefined | false | PanelChild[];
 
-type JsdomHarnessModule = {
-  openDom(html: string, options: ConstructorParameters<typeof JSDOM>[1]): JSDOM;
-};
-function isJsdomHarnessModule(value: unknown): value is JsdomHarnessModule {
-  return typeof value === "object" && value !== null && "openDom" in value && typeof value.openDom === "function";
-}
-const jsdomHarness: unknown = await import(import.meta.resolve("./jsdom-harness.mjs"));
-if (!isJsdomHarnessModule(jsdomHarness)) throw new Error("Missing expected exports from ./jsdom-harness.mjs");
-const { openDom } = jsdomHarness;
 type PropertyPanelModule = {
   mountPropertyPanel(options: { tour: typeof tour; request: PanelRequest; document: Document }): unknown;
   propertyPanelView(evidence: unknown): Fact[];

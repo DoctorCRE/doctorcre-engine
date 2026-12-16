@@ -8,7 +8,7 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
 import { exerciseSourceFilter, prove } from "../scripts/prove-contact-reasons-source-filter.ts";
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 import { commandError } from "./proof-cli-result.ts";
 
 const exec = promisify(execFile);

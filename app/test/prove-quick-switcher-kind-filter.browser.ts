@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { type TestContext, test } from "node:test";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 const snapshot = await proofAssetSnapshot();
 

@@ -6,7 +6,7 @@ import { mountTourDay } from '../tours/day.js';
 import { createDayClient } from '../tours/day-client.js';
 import { offlineTourSession } from '../js/offline-tour-session.js';
 import * as drafts from '../tours/day-store.js';
-import { detail, tourId } from './fixtures/tour-day.synthetic.mjs';
+import { detail, tourId } from './fixtures/tour-day.synthetic.ts';
 const html = await readFile(new URL('../tours/day.html', import.meta.url), 'utf8');
 const tick = () => new Promise(r => setImmediate(r));
 async function settle() { for (let i = 0; i < 8; i++) await tick(); }

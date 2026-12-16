@@ -4,7 +4,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 type FixtureAssetLoader = {
   loadFixtureAssets(input: { root: string; manifest: Map<string, string> }): ReturnType<typeof proofAssetSnapshot>;

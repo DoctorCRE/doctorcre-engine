@@ -11,7 +11,7 @@ import { startFixture } from "../scripts/fixture-http.mjs";
 import { prove } from "../scripts/prove-client-anniversary-panel.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
-import { assertProofDeadlineCleanup } from "./proof-browser-harness.mjs";
+import { assertProofDeadlineCleanup } from "./proof-browser-harness.ts";
 import { required } from "./test-values.ts";
 
 const exec = promisify(execFile),

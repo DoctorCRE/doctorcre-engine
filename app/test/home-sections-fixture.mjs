@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { returnToTab } from './browser-harness.mjs';
-import { scenario } from './browser-scenario.mjs';
+import { scenario } from './browser-scenario.ts';
 
 // Below three columns an opened item covers the list and its close button reads Back.
 const closeReview = /^(Close review|Back)$/;
