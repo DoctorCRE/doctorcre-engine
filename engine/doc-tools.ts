@@ -1636,9 +1636,7 @@ export async function validateDocAnswerAsync(
 			id: string | null;
 			self_note: boolean;
 		}>`select nullif(current_setting('engine.user_id', true), '') as id,
-			${storedSelfNote(sql.val(target), sql`nullif(current_setting('engine.user_id', true), '')::uuid`)} as self_note`.execute(
-			db,
-		);
+			${storedSelfNote(sql.val(target))} as self_note`.execute(sourceDb ?? db);
 		if (
 			!actor?.id ||
 			actor.self_note ||

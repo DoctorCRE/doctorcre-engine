@@ -111,14 +111,15 @@ export function selfNoteEnvelope(
 
 export function storedSelfNote(
 	activity: Expression<string | null>,
-	owner: Expression<string | null>,
+	mailbox?: Expression<string | null>,
 ) {
 	return sql<boolean>`exists (
 		select from email note
 		join activity captured on captured.id = note.activity_id
 		join email_mailbox box on box.activity_id = note.activity_id
-		where note.activity_id = ${activity} and box.user_id = ${owner}
-			and captured.changed_by_job = 'mail_capture' and captured.changed_for_user_id = box.user_id
+			and box.user_id = captured.changed_for_user_id
+		where note.activity_id = ${activity} and captured.changed_by_job = 'mail_capture'
+			${mailbox ? sql`and box.user_id = ${mailbox}` : sql``}
 			and ${selfNoteEnvelope(
 				sql.ref("box.user_id"),
 				sql.ref("note.sender"),

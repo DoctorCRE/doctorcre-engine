@@ -322,16 +322,9 @@ export async function lockDraftConversation(
 	return source?.conversation_id ?? null;
 }
 
-async function requireReplySource(
-	tx: Transaction<DB>,
-	{ activity_id, owner_user_id }: DraftEmail,
-) {
+async function requireReplySource(tx: Transaction<DB>, activityId: string) {
 	const { self_note } = await tx
-		.selectNoFrom(
-			storedSelfNote(sql.val(activity_id), sql.val(owner_user_id)).as(
-				"self_note",
-			),
-		)
+		.selectNoFrom(storedSelfNote(sql.val(activityId)).as("self_note"))
 		.executeTakeFirstOrThrow();
 	if (self_note)
 		fail(new Refusal(422, "invalid_field_value", { fields: ["activity_id"] }));
@@ -347,7 +340,7 @@ export async function storeReplyDraft(
 ) {
 	const { activity_id, owner_user_id } = source;
 	const conversation = await lockDraftConversation(tx, source);
-	await requireReplySource(tx, source);
+	await requireReplySource(tx, activity_id);
 	const canReuseConversationDraft =
 		!("proposed_by_job" in reply) ||
 		reply.proposed_by_job !== "follow_up_draft";
@@ -843,7 +836,12 @@ replyDrafts
 				...(release && { release }),
 				...(send_outcome && { send_outcome }),
 				...(release?.review_required_at &&
-					(await readClosedReview(db, id, email_activity_id))),
+					(await readClosedReview(
+						db,
+						id,
+						email_activity_id,
+						c.env.DATABASE_WRITER?.connectionString,
+					))),
 				source_activity: sourceActivity ?? detail.source_activity,
 				thread,
 			};
@@ -872,7 +870,7 @@ export const replyJobs = new Hono<ReplyEnv>()
 				const user = await owner(tx, c);
 				const { activity_id, evidence, subject, body, mail } = request;
 				const source = { activity_id, owner_user_id: user.id };
-				await requireReplySource(tx, source);
+				await requireReplySource(tx, activity_id);
 				if (mail)
 					await checkTypedMail(tx, {
 						activity_id,
@@ -1128,6 +1126,7 @@ export async function replyEvidence(
 				select from party_email pe join app_user u on u.id = pe.party_id
 				where pe.address = e.sender and u.is_account_partner and u.id <> d.owner_user_id
 			)
+				and not ${storedSelfNote(sql.ref("e.activity_id"))}
 			order by observed.happened_at desc, observed.id desc
 			limit 1
 		) reply on true
@@ -1141,8 +1140,14 @@ async function readClosedReview(
 	db: Transaction<DB>,
 	draftId: string,
 	sourceId: string,
+	writer?: string,
 ) {
-	const evidence = await replyEvidence(db, draftId, "release");
+	// Verifying the sender's self note also checks their private Sent release records.
+	const evidence = writer
+		? await nextTransaction(writer, "job", (tx) =>
+				replyEvidence(tx, draftId, "release"),
+			)
+		: await replyEvidence(db, draftId, "release");
 	const review_required = true;
 	if (
 		!evidence.conversation_id ||
