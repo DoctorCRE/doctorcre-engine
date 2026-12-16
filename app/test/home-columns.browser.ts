@@ -1311,12 +1311,12 @@ for (const width of [1440, 1280, 390]) {
               ccReads++;
               return route.fulfill({ json: { cc } });
             });
-            await page.route("**/api/engine/doc/draft-rewrites", (route) => {
+            await page.route("**/api/engine/doc/email-rewrites", (route) => {
               const request = route.request().postDataJSON();
               rewriteRequests.push(request);
               return route.fulfill({ status: 202, json: { id: request.idempotency_key } });
             });
-            await page.route("**/api/engine/doc/draft-rewrites/*", (route) =>
+            await page.route("**/api/engine/doc/email-rewrites/*", (route) =>
               route.fulfill({
                 json: { state: "answered", subject: "Hello & welcome", body: "Hello Alex,\n\nLunch #2?" },
               }),
@@ -1377,9 +1377,10 @@ for (const width of [1440, 1280, 390]) {
       assert.match(body, /Best,\n[A-Z][a-z]+$/);
       assert.equal(body.split("\n").at(-1)?.toLowerCase(), actor);
       assert.ok(!body.includes(why));
-      const instruction = draft.getByRole("textbox", { name: "Ask Doc to rewrite" });
+      await pane.getByRole("button", { name: "Email", exact: true }).click();
+      const instruction = pane.getByRole("textbox", { name: "Email instructions" });
       await instruction.fill("Make it friendly");
-      await draft.getByRole("button", { name: "Rewrite", exact: true }).click();
+      await pane.getByRole("button", { name: "Rewrite", exact: true }).click();
       await expect(subject).toHaveValue("Hello & welcome");
       await expect(message).toHaveValue("Hello Alex,\n\nLunch #2?");
       assert.deepEqual(Object.keys(rewriteRequests[0]?.target ?? {}).sort(), ["editor_id", "kind"]);

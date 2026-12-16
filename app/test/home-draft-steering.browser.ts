@@ -6,28 +6,34 @@ import { quietLiveSocket } from "./browser-harness.mjs";
 import {
   dashboard,
   draftCard,
+  id,
   useHomeSectionsArtifact as prepareHome,
   refreshOnReturn,
   step,
 } from "./home-sections-fixture.mjs";
 
 prepareHome();
-const rewrites = "/api/engine/doc/draft-rewrites";
+const rewrites = "/api/engine/doc/email-rewrites";
 const isRewrite = (request: Request) => request.method() === "POST" && new URL(request.url()).pathname === rewrites;
 const original = { subject: "  Re: Scope ", body: "  Unsaved text.\n\nThank you.  " };
 const answer = { state: "answered", subject: "Scope", body: "Revised." } as const;
 
-async function start(t: TestContext) {
-  const fixture = await dashboard(t, 1440, "light");
+async function start(t: TestContext, width = 1440, height = 900, theme: "light" | "dark" = "light") {
+  const fixture = await dashboard(t, width, theme);
   const page: Page = fixture.page;
   await quietLiveSocket(page);
+  await page.setViewportSize({ width, height });
   const draft = draftCard();
   const second = step(7, "Check another card");
   fixture.state.items = [draft, second];
   const requests: Record<string, unknown>[] = [];
   const submissions: string[] = [];
   page.on("request", (r) => {
-    if (r.url().endsWith("/submission") || r.postData()?.includes("submit-engine-home-draft"))
+    if (
+      r.url().endsWith("/submission") ||
+      r.postData()?.includes("submit-engine-home-draft") ||
+      (r.method() === "POST" && /\/doc\/(home-notes|conversations)/.test(r.url()))
+    )
       submissions.push(r.url());
   });
   await page.route(`**${rewrites}`, (route) => {
@@ -39,16 +45,17 @@ async function start(t: TestContext) {
   await fixture.open("/?mode=live");
   const card = page.getByRole("button", { name: draft.title });
   await card.click();
-  const review = page.getByRole("region", { name: `Details for ${draft.title}` });
+  const review = page.locator(".home-focus-host");
+  await review.getByRole("button", { name: "Email", exact: true }).click();
   await review.getByRole("button", { name: "Edit", exact: true }).click();
   const subject = review.getByRole("textbox", { name: "Subject", exact: true });
   const body = review.getByRole("textbox", { name: "Message", exact: true });
   await subject.fill(original.subject);
   await body.fill(original.body);
-  const instruction = review.getByRole("textbox", { name: "Ask Doc to rewrite" });
+  const instruction = review.getByRole("textbox", { name: "Email instructions" });
   await instruction.fill("Keep it short");
   const rewrite = review.getByRole("button", { name: "Rewrite", exact: true });
-  const undo = review.getByRole("button", { name: "Undo rewrite" });
+  const undo = review.getByRole("button", { name: "Undo", exact: true });
   async function holdRewrite(...later: PromiseWithResolvers<Route>[]) {
     const first = Promise.withResolvers<Route>();
     const polls = [first, ...later];
@@ -103,11 +110,18 @@ async function lateAnswer(route: Route, body: string = answer.body) {
   assert.equal(route.request().failure()?.errorText, "net::ERR_ABORTED");
 }
 
-test("Enter previews unsaved text, Undo restores it exactly and only Save draft writes a revision", async (t) => {
+test("Enter adds a line and Rewrite previews unsaved text, Undo restores it exactly and only Save draft writes a revision", async (t) => {
   const { page, state, review, subject, body, instruction, rewrite, undo, requests, submissions } = await start(t);
   await instruction.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   assert.equal(requests.length, 0);
+  await instruction.press("End");
   await instruction.press("Enter");
+  await expect(instruction).toHaveValue("Keep it short\n");
+  await instruction.press("ControlOrMeta+Z");
+  await expect(instruction).toHaveValue("Keep it short");
+  await instruction.blur();
+  assert.equal(requests.length, 0);
+  await rewrite.click();
   await expect(body).toHaveValue(answer.body);
   await expect(subject).toHaveValue(answer.subject);
   assert.deepEqual(requests[0], {
@@ -120,12 +134,15 @@ test("Enter previews unsaved text, Undo restores it exactly and only Save draft 
   await undo.click();
   await expect(body).toHaveValue(original.body);
   await expect(subject).toHaveValue(original.subject);
+  await expect(instruction).toHaveValue("");
+  await review.getByRole("button", { name: "Edit instructions" }).click();
   await rewrite.click();
   await expect(body).toHaveValue(answer.body);
   await review.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Saved as a draft. Nothing was sent.", { exact: true })).toBeVisible();
   assert.equal(state.draftWrites.length, 1);
   assert.equal(state.draftWrites[0]?.version, 1);
+  assert.partialDeepStrictEqual(state.draftWrites[0], { rewrite_id: requests[1]?.idempotency_key });
   assert.equal(state.draftWrites[0]?.body, answer.body);
   assert.equal(new Set([...requests.map((r) => r.idempotency_key), state.draftWrites[0]?.idempotency_key]).size, 3);
   await undo.click();
@@ -141,9 +158,12 @@ for (const change of ["typing", "switching"])
     const { body, card, other, holdRewrite, undo } = await start(t);
     const route = await holdRewrite();
     if (change === "typing") await body.fill("Keep my words.");
-    else await other.click();
+    else {
+      await other.click();
+      await card.click();
+      await expect(body).toHaveValue(original.body);
+    }
     await lateAnswer(route);
-    if (change === "switching") await card.click();
     await expect(body).toHaveValue(change === "typing" ? "Keep my words." : original.body);
     await expect(undo).toHaveCount(0);
   });
@@ -236,4 +256,269 @@ test("a focus refresh to a newer draft discards a late rewrite and keeps unsaved
   await expect(body).toHaveValue(original.body);
   await expect(subject).toHaveValue(original.subject);
   await expect(undo).toHaveCount(0);
+});
+
+for (const prior of [false, true])
+  for (const started of [false, true])
+    test(`changed writing context blocks approval until review (preview ${prior}, writing ${started})`, async (t) => {
+      const { review, body, holdRewrite, instruction, rewrite, undo, requests, state } = await start(t);
+      if (prior) {
+        await rewrite.click();
+        await expect(body).toHaveValue(answer.body);
+        await instruction.fill("Keep it formal");
+      }
+      const next = Promise.withResolvers<Route>();
+      let held = await holdRewrite(next);
+      const save = review.getByRole("button", { name: "Save draft" });
+      const send = review.getByRole("button", { name: "Send reply" });
+      await expect(save).toBeDisabled();
+      await expect(send).toBeDisabled();
+      if (started) {
+        await progress(held, { state: "working" });
+        held = await next.promise;
+      }
+      await held.fulfill({ status: 409, json: { error: "draft_changed" } });
+      await expect(review.getByText("Writing context changed. Review the draft again.")).toBeVisible();
+      await expect(save).toBeDisabled();
+      await expect(send).toBeDisabled();
+      await expect(body).toHaveValue(prior ? answer.body : original.body);
+      await review.getByRole("button", { name: "Review draft" }).click();
+      await expect(send).toBeEnabled();
+      assert.equal(state.draftWrites.length, 0);
+      assert.equal(requests.length, prior ? 2 : 1);
+      if (prior) await undo.click();
+      await expect(body).toHaveValue(original.body);
+    });
+
+test("polish keeps the unsent brief, limits the selected passage and rejects surrounding changes", async (t) => {
+  const { page, review, body, subject, instruction, requests } = await start(t);
+  await body.fill("😀 go go today");
+  await body.focus();
+  await body.evaluate((field) => {
+    if (field instanceof HTMLTextAreaElement) field.setSelectionRange(6, 6);
+  });
+  await body.press("Shift+ArrowRight");
+  await body.press("Shift+ArrowRight");
+  assert.equal(
+    await body.evaluate(
+      (field) => field instanceof HTMLTextAreaElement && field.value.slice(field.selectionStart, field.selectionEnd),
+    ),
+    "go",
+  );
+  await expect(review.getByText(/Only change.*go/i)).toBeVisible();
+  await review.getByRole("button", { name: "Warmer" }).click();
+  await expect(review.getByText("Review the selected wording")).toBeVisible();
+  await expect(body).toHaveValue("😀 go go today");
+  assert.match(String(requests[0]?.instruction), /Warmer.*only.*6.*8.*go/is);
+  await page.route(`**${rewrites}/*`, (route) =>
+    route.fulfill({ json: { state: "answered", subject: original.subject, body: "😀 go please go today" } }),
+  );
+  await review.getByRole("button", { name: "Shorter" }).click();
+  await expect(body).toHaveValue("😀 go please go today");
+  await expect(subject).toHaveValue(original.subject);
+  await expect(instruction).toHaveValue("Keep it short");
+  await review.getByRole("button", { name: "More direct" }).click();
+  await expect.poll(() => requests.length).toBe(3);
+  assert.equal(requests[2]?.instruction, "More direct");
+  assert.equal(requests[2]?.body, "😀 go please go today");
+});
+
+test("native multiline insertion keeps all code points and never submits on input or blur", async (t) => {
+  const { page, instruction, rewrite, requests, review } = await start(t);
+  await instruction.fill("");
+  await instruction.dispatchEvent("compositionstart");
+  await page.keyboard.insertText("Go");
+  await instruction.dispatchEvent("compositionend");
+  const paste = `\n${"😀".repeat(3997)}`;
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await page.evaluate((text) => navigator.clipboard.writeText(text), paste);
+  await instruction.press("ControlOrMeta+V");
+  await expect(instruction).toHaveValue(`Go${paste}`);
+  await expect(rewrite).toBeEnabled();
+  await page.keyboard.insertText("!");
+  await instruction.blur();
+  await expect(instruction).toHaveValue(`Go${paste}!`);
+  await expect(review.getByText(/4,000/)).toBeVisible();
+  await expect(rewrite).toBeDisabled();
+  assert.equal(requests.length, 0);
+});
+
+test("Cancel, mode change and switching away from a question retain preview and Undo", async (t) => {
+  const { page, state, card, review, body, holdRewrite, instruction, rewrite, undo, requests } = await start(t);
+  const survey = {
+    ...draftCard(),
+    item_id: `reply_draft:${id(21)}`,
+    source_id: id(21),
+    reply_draft_id: id(21),
+    card_id: "conversation:2",
+    title: "Reply to the surveyor",
+  };
+  Object.assign(state, { otherDraft: { ...state.draft, draft_id: id(21), body: "Survey notes." } });
+  state.items = [draftCard(), survey];
+  await refreshOnReturn(page);
+  const other = page.getByRole("button", { name: survey.title });
+  await expect(other).toBeVisible();
+  const button = (name: string) => review.getByRole("button", { name, exact: true });
+  await rewrite.click();
+  await expect(body).toHaveValue(answer.body);
+  await instruction.fill("Add a date");
+  const first = await holdRewrite();
+  await button("Cancel").click();
+  await lateAnswer(first);
+  const second = await holdRewrite();
+  await button("Ask").click();
+  await lateAnswer(second);
+  await button("Email").click();
+  assert.notEqual(requests[1]?.idempotency_key, requests[2]?.idempotency_key);
+  const third = await holdRewrite();
+  await third.fulfill({ json: { state: "clarify", need: "time" } });
+  await expect(review.getByText(/What time/)).toBeVisible();
+  await expect(button("Send reply")).toBeDisabled();
+  await other.click();
+  await button("Email").click();
+  await expect(instruction).toHaveValue("");
+  await expect(button("Send reply")).toBeEnabled();
+  await instruction.fill("Keep survey details");
+  const late = await holdRewrite();
+  await card.click();
+  await button("Email").click();
+  await lateAnswer(late, "Late survey answer");
+  await expect(review.getByText(/What time/)).toHaveCount(0);
+  await expect(button("Send reply")).toBeEnabled();
+  await expect(instruction).toHaveValue("Add a date");
+  await expect(body).toHaveValue(answer.body);
+  await undo.click();
+  await expect(body).toHaveValue(original.body);
+  await other.click();
+  await expect(instruction).toHaveValue("Keep survey details");
+  await button("Edit").click();
+  await expect(body).toHaveValue("Survey notes.");
+  await expect(undo).toHaveCount(0);
+});
+
+for (const theme of ["light", "dark"] as const)
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 640],
+    [1920, 1080],
+    [390, 844],
+  ] as const)
+    test(`Email footer stays in view at ${width} in ${theme}`, async (t) => {
+      const { page, review, body, instruction } = await start(t, width, height, theme);
+      await body.fill("Can we visit Thursday?\nWill the rear door be open?");
+      await review.locator(".v2-pane-body").evaluate((node) => (node.scrollTop = 0));
+      await instruction.focus();
+      await expect(review.locator(".home-ask-doc-host textarea")).toHaveCount(1);
+      const send = review.getByRole("button", { name: "Send reply" });
+      const screenshots = process.env.UI_SCREENSHOT_DIR;
+      if (screenshots)
+        await page.screenshot({ path: `${screenshots}/reply-${width}-${theme}.png`, animations: "disabled" });
+      await expect(review.locator(".home-recipients")).toBeInViewport();
+      await expect(review.getByRole("button", { name: "Discard" })).toBeInViewport({ ratio: 1 });
+      await body.fill("Can we visit Thursday?\n".repeat(30));
+      await expect(send).toBeInViewport({ ratio: 1 });
+      await expect(instruction).toBeInViewport({ ratio: 1 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (width === 390) {
+        const later = review.getByRole("button", { name: "Send later" });
+        await expect(later).toBeHidden();
+        await review.getByRole("button", { name: "More", exact: true }).click();
+        await expect(later).toBeInViewport();
+        assert.ok(
+          await review
+            .locator(".home-ask-doc-host button:visible")
+            .evaluateAll((buttons) => buttons.every((b) => b.getBoundingClientRect().height >= 44)),
+        );
+      } else assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), height);
+    });
+
+test("a changed source invalidates writing even if the saved version did not change", async (t) => {
+  const { page, review, state, holdRewrite, body } = await start(t);
+  const route = await holdRewrite();
+  state.items = [{ ...draftCard(), base_version: "1:1:inbox" }, step(7, "New source")];
+  await refreshOnReturn(page);
+  await expect(page.getByRole("button", { name: "New source" })).toBeVisible();
+  await lateAnswer(route);
+  await expect(body).toHaveValue(original.body);
+  await expect(review.getByRole("button", { name: "Send reply" })).toBeDisabled();
+  await review.getByRole("button", { name: "Review draft" }).click();
+  await expect(review.getByRole("button", { name: "Send reply" })).toBeEnabled();
+});
+
+test("Email works before Edit and a question stays open while correcting the brief", async (t) => {
+  const { page, review, body, instruction, holdRewrite, rewrite } = await start(t);
+  await review.getByRole("button", { name: "Discard" }).click();
+  await expect(body).toHaveCount(0);
+  const held = await holdRewrite();
+  await held.fulfill({ json: { state: "clarify", need: "amount" } });
+  await expect(review.getByText(/What amount/)).toBeVisible();
+  await instruction.fill("Use the quoted amount");
+  await expect(review.getByRole("button", { name: "Send reply" })).toBeDisabled();
+  await rewrite.click();
+  await expect(body).toHaveValue(answer.body);
+  await expect(page.getByRole("button", { name: "Send reply" })).toBeEnabled();
+});
+
+test("a refused save retains the preview without allowing approval after ownership is lost", async (t) => {
+  const { page, review, body, rewrite, submissions } = await start(t);
+  await rewrite.click();
+  await expect(body).toHaveValue(answer.body);
+  await page.route("**/mcp", (route) => {
+    const { id, params } = route.request().postDataJSON();
+    if (params.name !== "edit-engine-home-draft") return route.fallback();
+    return route.fulfill({
+      json: {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          content: [{ type: "text", text: JSON.stringify({ error: "email_draft_not_owner", http_status: 403 }) }],
+        },
+      },
+    });
+  });
+  await review.getByRole("button", { name: "Save draft" }).click();
+  await expect(review.getByText(/owning verified partner/)).toBeVisible();
+  await expect(body).toHaveValue(answer.body);
+  await expect(review.getByRole("button", { name: "Send reply" })).toBeDisabled();
+  assert.deepEqual(submissions, []);
+});
+
+test("the same reply in a different filter rejects the previous poll", async (t) => {
+  const { page, body, card, holdRewrite, review } = await start(t);
+  const route = await holdRewrite();
+  await page
+    .locator(".home-queue")
+    .getByRole("button", { name: /^Email 1/ })
+    .click();
+  await expect(review.getByText("Waiting for Doc")).toHaveCount(0);
+  await card.click();
+  await lateAnswer(route);
+  await expect(body).toHaveValue(original.body);
+});
+
+test("the dock leaves room for the queue and the reply decision", async (t) => {
+  const { page, review, instruction } = await start(t, 1280, 640);
+  await instruction.blur();
+  await page.keyboard.press("Alt+j");
+  await expect(page.locator("#docCompanion")).toBeVisible();
+  await expect(review.getByRole("button", { name: "Send reply" })).toBeInViewport({ ratio: 1 });
+  assert.ok(await page.locator(".home-queue").evaluate((queue) => queue.clientWidth >= 300));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1280);
+});
+
+test("the phone keyboard leaves the composer and decision visible", async (t) => {
+  const { page, review, instruction } = await start(t, 390, 844);
+  await instruction.focus();
+  await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) throw Error("No visual viewport");
+    Object.defineProperty(viewport, "height", { configurable: true, value: innerHeight - 290 });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  await expect
+    .poll(() =>
+      review.getByRole("button", { name: "Send reply" }).evaluate((button) => button.getBoundingClientRect().bottom),
+    )
+    .toBeLessThanOrEqual(554);
+  await expect(instruction).toBeInViewport({ ratio: 1 });
 });

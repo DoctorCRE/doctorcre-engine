@@ -71,6 +71,7 @@ import { DocSpark } from "./doc-spark.tsx";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason, HomeDropActions } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
+import { EmailHost, type EmailMemory } from "./email-composer.tsx";
 import { type MarkUndo, markTarget, restoreMark } from "./engine-marks.ts";
 import {
   draftCardStatus,
@@ -751,7 +752,9 @@ function WarmReplyFocus({
   phone,
   close,
   notice,
+  request,
 }: {
+  request: DocLinkRequest | undefined;
   move: WarmReplyMove;
   actor: InboxProps["actor"];
   phone: boolean;
@@ -765,6 +768,18 @@ function WarmReplyFocus({
       phone={phone}
       close={close}
       openHref={move.openHref}
+      footer={
+        move.contact && actor ? (
+          <MoveDoc
+            title={move.title}
+            label={move.title}
+            scope={undefined}
+            request={request}
+            readOnly={false}
+            prompt={null}
+          />
+        ) : undefined
+      }
       openLabel="Open"
     >
       {notice}
@@ -1375,7 +1390,11 @@ function Inbox({
     await cache.cancelQueries({ queryKey });
     const { intent } = attempt;
     const advance = mounted.current && noteSelection.current === attempt.selection;
-    if (advance) delete edits.current.question;
+    if (advance) {
+      const pane = emailEdits.get(JSON.stringify([actor, attempt.move?.id, attempt.objective]));
+      if (pane?.email.mode === "Leave note") delete pane.email.note;
+      else delete (pane ?? edits.current).question;
+    }
     const snapshot = cache.setQueryData<InboxSnapshot>(queryKey, (current) => {
       if (!current || !("grouped" in current) || !current.doc_notes) return current;
       if (intent.action === "leave") {
@@ -2050,6 +2069,7 @@ function Inbox({
   }[filter];
   const selectedMove = (active && focus.review?.move) || visibleMoves.find(({ id }) => id === moveId);
   const chosenMove = selectedMove ?? nextMove(visibleMoves);
+  const [emailEdits] = useState(() => new Map<string, PaneEdits & { email: EmailMemory }>());
   const homeEdits = useRef<PaneEdits>({});
   const vendorEdits = useRef<PaneEdits>({});
   const edits = active ? vendorEdits : homeEdits;
@@ -2078,7 +2098,7 @@ function Inbox({
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     const host = workspace.current;
-    if (!phone || !sheetOpen || !docNotes || !viewport || !host) return;
+    if (!phone || !sheetOpen || !viewport || !host) return;
     const resize = () => {
       const inset = viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
       host.style.setProperty("--home-note-keyboard-inset", `${inset}px`);
@@ -2091,7 +2111,7 @@ function Inbox({
       viewport.removeEventListener("scroll", resize);
       host.style.removeProperty("--home-note-keyboard-inset");
     };
-  }, [phone, sheetOpen, docNotes]);
+  }, [phone, sheetOpen]);
   useLayoutEffect(() => {
     if (!redesigned || !settled || !paneShown || !chosenMove || moveId) return;
     setMoveId(chosenMove.id);
@@ -3250,7 +3270,7 @@ function Inbox({
           </a>
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true, detailFacts: facts })}
-        <OutreachDraft move={move} actor={actor} />
+        {objective?.kind !== "draft" && !readOnly && <OutreachDraft move={move} actor={actor} />}
         {move.kind === "meeting" && (
           <MeetingReview
             data={meetings.data}
@@ -3404,17 +3424,34 @@ function Inbox({
     );
   }
 
+  function withEmail(move: QueueMove, objective: CardObjective | undefined, content: ReactNode) {
+    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft")) return content;
+    const key = JSON.stringify([actor, move.id, objective?.id]);
+    let pane = emailEdits.get(key);
+    if (!pane) {
+      pane = { email: {} };
+      emailEdits.set(key, pane);
+    }
+    return (
+      <EditContext value={pane} key={key}>
+        <EmailHost memory={pane.email}>{content}</EmailHost>
+      </EditContext>
+    );
+  }
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
-      return (
+      return withEmail(
+        move,
+        undefined,
         <WarmReplyFocus
+          request={docLinkRequest}
           key={move.id}
-          actor={actor}
+          actor={readOnly ? null : actor}
           move={move}
           phone={phone}
           close={closeSheet}
           notice={phone ? noticeBanner : null}
-        />
+        />,
       );
     if (move.kind === "decision") return renderDecisionFocus(move);
     if (move.kind === "vendor")
@@ -3466,7 +3503,9 @@ function Inbox({
     const record = focusedRecord(move, today, glance, objective);
     const filing = objective?.kind === "filing";
     const reply = objective?.kind === "draft";
-    return (
+    return withEmail(
+      move,
+      objective,
       <MoveFocus
         key={move.id}
         move={move}
@@ -3498,7 +3537,7 @@ function Inbox({
         }
       >
         {moveDetails(move, activeItem, record.facts, docObjective)}
-      </MoveFocus>
+      </MoveFocus>,
     );
   }
   const [sheetBand, setSheetBand] = useState<Element | null>(null);

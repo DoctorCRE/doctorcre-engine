@@ -17,6 +17,7 @@ import { askDocQuestion, askDocSuggestion, askDocSuggestionLabel, objectiveDocSc
 import { wholeDollars } from "./briefing.ts";
 import type { CardObjective } from "./card-triage.ts";
 import { DocSpark } from "./doc-spark.tsx";
+import { ComposerModes, useComposer } from "./email-composer.tsx";
 import { type HomeNoteIntent, homeDocChatHref } from "./home-doc-note.ts";
 import { object } from "./inbox.tsx";
 import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
@@ -254,28 +255,61 @@ function askLabel(conversation: string | undefined, waiting: boolean, canLeave: 
   return canLeave ? "Ask Doc" : "Ask";
 }
 
-function useQuestionEdit({ askKey, note, move }: MoveDocProps, title: string, suggestion: string) {
+function useQuestionEdit(
+  { askKey, note, move, prompt }: MoveDocProps,
+  title: string,
+  suggestion: string,
+  leave: boolean,
+) {
+  const host = useComposer();
   const edits = useContext(EditContext);
   const key = askKey ?? title;
   const [edit, setEdit] = useState<{ question: string; typed: boolean } | undefined>(() =>
     edits?.question?.key === key ? edits.question : undefined,
   );
 
-  const question = edit?.question ?? note?.draft ?? (move?.kind === "quiet" ? suggestion : "");
-  const typed = edit?.typed ?? Boolean(note?.draft);
-  const text = question.trim();
-  return { edits, key, question, typed, text, setEdit };
+  const [noteText, setNoteText] = useState(host?.memory.note ?? note?.draft ?? "");
+  const question = leave ? noteText : (edit?.question ?? note?.draft ?? (move?.kind === "quiet" ? suggestion : ""));
+  const typed = leave || (edit?.typed ?? Boolean(note?.draft));
+  function change(question: string) {
+    if (leave && host) {
+      host.memory.note = question;
+      setNoteText(question);
+      return;
+    }
+    const value = { key, question, typed: true };
+    if (edits) edits.question = value;
+    setEdit(value);
+  }
+  const inputLabel = leave ? "Leave note" : "Ask Doc";
+  const placeholder = leave ? "Leave a note for Doc…" : (prompt ?? `Ask Doc about ${move?.record ?? "this move"}`);
+  return { question, typed, text: question.trim(), setEdit, change, inputLabel, placeholder };
 }
 
 export function MoveDoc(props: MoveDocProps) {
+  const host = useComposer();
+  const leave = host?.available && host.mode === "Leave note" && !!props.note?.target;
+  return (
+    <ComposerModes canLeave={!!props.note?.target} label={props.label}>
+      <AskForm {...props} key={leave ? "note" : "ask"} leave={!!leave} />
+    </ComposerModes>
+  );
+}
+
+function AskForm({ leave, ...props }: MoveDocProps & { leave: boolean }) {
   const { move, label, scope, prompt, readOnly, note, focus, title = move?.title ?? label } = props;
   const suggestion = move ? askDocSuggestion(move) : "";
   const field = useRef<HTMLInputElement>(null);
-  const { edits, key, question, typed, text, setEdit } = useQuestionEdit(props, title, suggestion);
+  const { question, typed, text, setEdit, change, inputLabel, placeholder } = useQuestionEdit(
+    props,
+    title,
+    suggestion,
+    leave,
+  );
   const { ask, conversation, waiting, error, setError, prepLink } = useAskQuestion(props, title, text);
   const disabled = waiting || readOnly || note?.disabled;
   const leaveTarget = note?.target;
-  const showSuggestion = move && !readOnly && !question && !prompt;
+  const showSuggestion = !leave && move && !readOnly && !question && !prompt;
   useLayoutEffect(() => {
     if (focus) field.current?.focus();
   }, [focus]);
@@ -287,7 +321,7 @@ export function MoveDoc(props: MoveDocProps) {
       data-home-note={leaveTarget ? "" : undefined}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled) void ask(field.current);
+        if (!disabled && !leave) void ask(field.current);
       }}
     >
       <div className="home-ask-doc-source" title={label}>
@@ -307,17 +341,15 @@ export function MoveDoc(props: MoveDocProps) {
       <div className="v2-field home-ask-doc-box">
         <input
           ref={field}
-          aria-label="Ask Doc"
-          placeholder={prompt ?? `Ask Doc about ${move?.record ?? "this move"}`}
+          aria-label={inputLabel}
+          placeholder={placeholder}
           value={question}
           data-dirty={(typed && !!text) || undefined}
           disabled={readOnly}
           readOnly={waiting || note?.saving || note?.unresolved}
           maxLength={scope ? 4000 : Math.max(1, 4000 - title.length - 2)}
           onChange={(event) => {
-            const value = { key, question: event.currentTarget.value, typed: true };
-            if (edits) edits.question = value;
-            setEdit(value);
+            change(event.currentTarget.value);
             setError("");
           }}
         />
@@ -331,7 +363,7 @@ export function MoveDoc(props: MoveDocProps) {
             Leave note &amp; clear
           </button>
         )}
-        {prepLink ? (
+        {leave ? null : prepLink ? (
           <a className="v2-btn v2-btn--secondary" href={conversationHref(prepLink)}>
             Open conversation
           </a>
@@ -666,7 +698,12 @@ export function MoveFocus({
         </>,
         lead,
       )}
-      {createPortal(actions, footer)}
+      {createPortal(<MoveActions>{actions}</MoveActions>, footer)}
     </div>
   );
+}
+
+function MoveActions({ children }: { children: ReactNode }) {
+  const host = useComposer();
+  return host?.available && host.mode === "Email" ? null : children;
 }

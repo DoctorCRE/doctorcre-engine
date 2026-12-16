@@ -127,6 +127,7 @@ async function openHome(browser: Awaited<ReturnType<typeof chromium.launch>>, wi
       json: {
         ok: true,
         schema_version: "home-inbox.v6",
+        doc_notes: { cleared: [], directions: [] },
         home_mark_drop: true,
         home_proposal_drop: true,
         reminders: { count: 1, items: [step] },
@@ -269,4 +270,54 @@ test("quiet leads and vendors join Today in the one feed, never Overdue, and sti
   assert.equal(await pane.getByText("LOI timing (email yesterday)", { exact: true }).count(), 1);
   assert.equal(await pane.getByText(/days? late/).count(), 0);
   assert.equal(await pane.getByRole("link", { name: "Open record" }).getAttribute("href"), vendor.open_url);
+});
+
+test("local email keeps separate previews, briefs and undo per move without a send action", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, region } = await openHome(browser);
+  const pane = page.locator(".home-focus-host");
+  const button = (name: string) => pane.getByRole("button", { name, exact: true });
+  const message = pane.getByRole("textbox", { name: "Message", exact: true });
+  const brief = pane.getByLabel("Email instructions");
+  await page.route("**/doc/email-rewrites", (route) => {
+    const data = route.request().postDataJSON();
+    assert.equal(data.target.kind, "local");
+    assert.equal(data.instruction, "Warmer");
+    return route.fulfill({ status: 202, json: { id: data.idempotency_key } });
+  });
+  await page.route("**/doc/email-rewrites/*", (route) =>
+    route.fulfill({ json: { state: "answered", subject: "Visit", body: "Lunch?" } }),
+  );
+  await region.getByRole("button", { name: title }).click();
+  const ask = pane.getByRole("textbox", { name: "Ask Doc", exact: true });
+  const note = pane.getByRole("textbox", { name: "Leave note", exact: true });
+  await ask.fill("Question about the move");
+  await button("Leave note").click({ timeout: 4000 });
+  await note.fill("Make a private note");
+  await button("Email").click();
+  await message.fill("Local copy");
+  await brief.fill("Keep this idea");
+  await button("Ask").click();
+  assert.equal(await ask.inputValue(), "Question about the move");
+  await button("Leave note").click();
+  assert.equal(await note.inputValue(), "Make a private note");
+  await button("Email").click();
+  await button("Warmer").click();
+  await button("Undo").waitFor();
+  assert.equal(await brief.inputValue(), "Keep this idea");
+  assert.equal(await message.inputValue(), "Lunch?");
+  await region.getByRole("button", { name: vendorTitle }).click();
+  await button("Email").click();
+  assert.equal(await brief.inputValue(), "");
+  await message.fill("Vendor copy");
+  await region.getByRole("button", { name: title }).click();
+  await button("Email").click();
+  assert.equal(await message.inputValue(), "Lunch?");
+  await button("Undo").click();
+  assert.equal(await message.inputValue(), "Local copy");
+  assert.equal(await brief.inputValue(), "Keep this idea");
+  assert.equal(await button("Send reply").count(), 0);
+  await button("Copy draft").waitFor();
+  await pane.getByRole("link", { name: "Open in Mail" }).waitFor();
 });
