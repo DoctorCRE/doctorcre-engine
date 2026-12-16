@@ -2,10 +2,16 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { HandledHomeNote } from "../shared/doc-handled.ts";
 import type { HomeDocNotes, HomeDocNotice } from "../shared/home.ts";
-import type {
-	HomeDocBinding,
-	HomeDocTarget as Target,
+import {
+	type HomeDocBinding,
+	isVendorFocusTarget,
+	type HomeDocNoteTarget as Target,
 } from "../shared/home-doc-note.ts";
+import {
+	type Intro,
+	type VendorFocusRead,
+	vendorFocusTarget,
+} from "../shared/vendor-focus.ts";
 import { Refusal } from "./answer.ts";
 import { docLinkState } from "./doc-link.ts";
 import { homeWatchEvidence } from "./doc-watches.ts";
@@ -19,6 +25,7 @@ import { ACTING_USER } from "./next-save.ts";
 import { activityDay } from "./plain-activity.ts";
 import { SaveRefusal } from "./save.ts";
 import { isUuid } from "./uuid.ts";
+import { introPairKey } from "./vendors/focus-introductions.ts";
 
 type Tx = Transaction<DB>;
 const id = z.string().refine(isUuid).toLowerCase();
@@ -38,6 +45,7 @@ const item = (...prefixes: string[]) => ({
 const review = item("suggestion", "reply_draft");
 const version = z.int().positive();
 const target = z.discriminatedUnion("kind", [
+	...vendorFocusTarget.options,
 	z.strictObject({
 		kind: z.literal("step"),
 		...item("next_action", "capture_post_call_action"),
@@ -112,6 +120,10 @@ export function objective(t: Target) {
 			return `quiet:${t.subject_type}:${t.party_id}`;
 		case "proposal":
 			return `suggestion:${t.proposal_id}`;
+		case "vendor_meeting":
+			return `vendor_meeting:${t.vendor_id}`;
+		case "vendor_intro":
+			return `vendor_intro:${introPairKey(t.vendor_id, t.peer.id)}`;
 		default:
 			return `${t.kind}:${t.id}`;
 	}
@@ -147,6 +159,9 @@ async function attempts(tx: Tx, now: string) {
 }
 
 function sourceHref({ subject, activity_id, target }: HomeDocBinding) {
+	if (target.kind === "vendor_intro" && target.peer.kind === "client")
+		return `/deals?deal=${target.peer.deal_id}`;
+	if (isVendorFocusTarget(target)) return `/vendors?record=${target.vendor_id}`;
 	if (target.kind === "watch" && activity_id)
 		return `/doc-chats?email=${activity_id}`;
 	if (target.kind === "proposal" || target.kind === "reply_draft")
@@ -231,6 +246,18 @@ function clears(n: Attempt, source: Source, now: string, waiting: Set<string>) {
 	return !!n.answered_at && activityDay(n.answered_at) === activityDay(now);
 }
 
+function deferredIntro(n: Attempt, now: string) {
+	const effect = n.effect;
+	if (
+		n.state !== "cancelled" &&
+		effect?.target.kind === "vendor_intro" &&
+		effect.action.kind === "defer" &&
+		effect.returns_at &&
+		Date.parse(effect.returns_at) > Date.parse(now)
+	)
+		return effect.target;
+}
+
 function direction(action?: Effect["action"]) {
 	if (action?.kind === "context") return action.text;
 	if (action?.kind === "reframe") return action.what;
@@ -280,16 +307,45 @@ async function changedLinks(tx: Tx, stale: Attempt[], now: string) {
 	return links;
 }
 
-export async function homeNotes(tx: Tx, now: string) {
+type Direction = Omit<HomeDocNotes["directions"][number], "target"> & {
+	target: Target;
+};
+
+function noteTargets(cleared: Target[], directions: Direction[]) {
 	const notes: HomeDocNotes = { cleared: [], directions: [] };
-	const notices: { doc_note: HomeDocNotice; created_at: string }[] = [];
+	const focus: {
+		cleared: Extract<Target, { kind: "vendor_meeting" | "vendor_intro" }>[];
+		directions: Extract<VendorFocusRead, { active: true }>["directions"];
+	} = { cleared: [], directions: [] };
+	for (const target of cleared) {
+		if (isVendorFocusTarget(target)) focus.cleared.push(target);
+		else notes.cleared.push(target);
+	}
+	for (const { target, ...direction } of directions) {
+		if (isVendorFocusTarget(target))
+			focus.directions.push({ target, ...direction });
+		else notes.directions.push({ target, ...direction });
+	}
+	return { notes, focus };
+}
+
+export async function homeNotes(tx: Tx, now: string) {
+	const notices: {
+		doc_note: HomeDocNotice;
+		created_at: string;
+		target: Target;
+	}[] = [];
+	const deferredIntros: Intro[] = [];
+	const cleared: Target[] = [];
+	const directions: Direction[] = [];
 	const rows = await attempts(tx, now);
-	if (!rows.length) return { notes, notices };
-	const sources = await readHomeDocSources(
-		tx,
-		rows.map((n) => n.effect?.target ?? n.binding.target),
-		now,
-	);
+	const sources = rows.length
+		? await readHomeDocSources(
+				tx,
+				rows.map((n) => n.effect?.target ?? n.binding.target),
+				now,
+			)
+		: [];
 	const waiting = await waitingWatches(tx, rows, now);
 	const seen = new Set<string>();
 	const directed = new Set<string>();
@@ -308,7 +364,7 @@ export async function homeNotes(tx: Tx, now: string) {
 		const text = direction(n.effect?.action);
 		if (current && text && !directed.has(key)) {
 			directed.add(key);
-			notes.directions.push({
+			directions.push({
 				target: current.binding.target,
 				conversation_id: n.conversation_id,
 				text,
@@ -316,8 +372,10 @@ export async function homeNotes(tx: Tx, now: string) {
 		}
 		if (seen.has(key)) continue;
 		seen.add(key);
+		const deferred = deferredIntro(n, now);
+		if (deferred) deferredIntros.push(deferred);
 		if (current && clears(n, current, now, waiting))
-			notes.cleared.push(current.binding.target);
+			cleared.push(current.binding.target);
 		const state = noticeState(n, !!current);
 		if (state) pending.push({ n, state, current });
 	}
@@ -331,6 +389,7 @@ export async function homeNotes(tx: Tx, now: string) {
 		: undefined;
 	for (const { n, state, current } of pending) {
 		notices.push({
+			target: n.binding.target,
 			created_at: n.created_at,
 			doc_note: notice(
 				n,
@@ -340,7 +399,7 @@ export async function homeNotes(tx: Tx, now: string) {
 			),
 		});
 	}
-	return { notes, notices };
+	return { ...noteTargets(cleared, directions), notices, deferredIntros };
 }
 
 export async function bindHomeCommand(tx: Tx, command: Command) {
@@ -362,8 +421,9 @@ export async function bindHomeCommand(tx: Tx, command: Command) {
 		);
 		if (
 			prior &&
-			(prior.effect ?? prior.binding).version === source.binding.version &&
-			clears(prior, source, now, await waitingWatches(tx, [prior], now))
+			(deferredIntro(prior, now) ||
+				((prior.effect ?? prior.binding).version === source.binding.version &&
+					clears(prior, source, now, await waitingWatches(tx, [prior], now))))
 		)
 			throw new SaveRefusal(new Refusal(409, "version_conflict"));
 		return { binding: source.binding, question: command.question };

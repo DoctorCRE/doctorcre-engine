@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { sql, type Transaction } from "kysely";
-import type { HomeDocBinding, HomeDocTarget } from "../shared/home-doc-note.ts";
+import type {
+	HomeDocBinding,
+	HomeDocNoteTarget,
+} from "../shared/home-doc-note.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { changeWatch, readWatches } from "./doc-watches.ts";
 import { applyHomeDocAction } from "./home-doc-action.ts";
@@ -63,7 +66,7 @@ async function fixture(t: TestContext) {
 			base_version: `${row.version}:0:inbox`,
 		};
 	};
-	const bind = (target: HomeDocTarget, user?: string) =>
+	const bind = (target: HomeDocNoteTarget, user?: string) =>
 		run(async (tx) => (await lockHomeDocSource(tx, target, now)).binding, user);
 	const act = (
 		binding: HomeDocBinding,
@@ -140,7 +143,7 @@ async function fixture(t: TestContext) {
 		}
 		assert.fail("Missing review member");
 	};
-	const job = (targets: HomeDocTarget[], at: string) =>
+	const job = (targets: HomeDocNoteTarget[], at: string) =>
 		nextTransaction(connectionString, "job", async (tx) => {
 			await sql`select set_config('engine.user_id',${owner},true)`.execute(tx);
 			return readHomeDocSources(tx, targets, at);

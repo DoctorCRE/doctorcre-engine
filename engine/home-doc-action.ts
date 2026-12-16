@@ -1,6 +1,9 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import type { HomeDocBinding } from "../shared/home-doc-note.ts";
+import {
+	type HomeDocBinding,
+	isVendorFocusTarget,
+} from "../shared/home-doc-note.ts";
 import { Refusal } from "./answer.ts";
 import { nudgeSources } from "./deals/nudge.ts";
 import { saveDocNote } from "./doc-record-save.ts";
@@ -58,6 +61,12 @@ function changed(): never {
 const quotedMail = /^\s*(?:>|["“']|from:|.*\bwrote:|--+)/im;
 const gatedAction =
 	/\b(?:send|email|text|message|forward|schedule\s+(?:(?:the|this|that|a|an|my|our)\s+)?(?:reply|outreach|draft|call)|publish|approve|accept|delete|complete|assign|reassign|cancel|file\s+to|(?:close|hold|park|pause)\s+(?:(?:this|the)\s+)?deal)\b/i;
+const dismissSuggestion =
+	/\b(?:not a fit|dismiss|never show|permanently (?:remove|hide)|(?:remove|hide).*permanently)\b/i;
+const deferSuggestion =
+	/\b(?:defer|snooze|postpone|hold|wait|delay|put .+ off|remind me|bring (?:it|this) back|come back)\b/i;
+const returnTime =
+	/\b(?:today|tomorrow|tonight|next (?:week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|noon|midnight|\d{1,4}[-/:](?=\d)|\d{1,2}\s*(?:am|pm)\b|(?:\d+|one|two|three|four|five|six|seven|an?)\s+(?:minutes?|hours?|days?|weeks?|months?)\b)/i;
 
 function instructed(action: Action, instructions: string[], now: string) {
 	const words = instructions.join("\n").trim();
@@ -296,6 +305,16 @@ export async function applyHomeDocAction(
 	if (!parsed.success || !instructed(parsed.data, instructions, now))
 		return refuse();
 	const action = parsed.data;
+	if (isVendorFocusTarget(binding.target)) {
+		const words = instructions.join("\n");
+		if (
+			dismissSuggestion.test(words) ||
+			(action.kind !== "context" && action.kind !== "defer") ||
+			(action.kind === "defer" &&
+				(!deferSuggestion.test(words) || !returnTime.test(words)))
+		)
+			return refuse();
+	}
 	const s = await lockHomeDocSource(tx, binding, now);
 	const { target, subject } = s.binding;
 	let result_id = s.id,
