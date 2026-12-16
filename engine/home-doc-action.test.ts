@@ -245,10 +245,75 @@ test("step dates must match their own due and hold clauses", async (t) => {
 	);
 });
 
+test("a weekday in step wording cannot supply a due date or hold", async (t) => {
+	const f = await fixture(t);
+	const b = await f.bind(await f.target("step"));
+	for (const [question, dates] of [
+		["Change the step to Call Monday, due Friday", { due_on: "2026-12-21" }],
+		["Change the step to Call Monday", { hold_until: "2026-12-21" }],
+		[
+			'Change the step to "Call Monday, due Friday, please"',
+			{ due_on: "2026-12-18" },
+		],
+		["Due Friday, due Monday", { due_on: "2026-12-18" }],
+	] as const)
+		await assert.rejects(
+			f.act(b, question, { kind: "step", ...dates }),
+			SaveRefusal,
+			question,
+		);
+});
+
+test("the explicit due clause sets Friday independently of Call Monday", async (t) => {
+	const f = await fixture(t);
+	const b = await f.bind(await f.target("step"));
+	await f.act(b, "Change the step to Call Monday, due Friday", {
+		kind: "step",
+		what: "Call Monday",
+		due_on: "2026-12-18",
+	});
+	assert.deepEqual(
+		(await f.db.query("select what,due_on::text,hold_until from next_step"))
+			.rows,
+		[{ what: "Call Monday", due_on: "2026-12-18", hold_until: null }],
+	);
+});
+
+for (const question of [
+	"Snooze until Friday; deadline Monday",
+	"Park until Friday and by Monday",
+])
+	test(`step dates follow their markers in “${question}”`, async (t) => {
+		const f = await fixture(t);
+		const b = await f.bind(await f.target("step"));
+		await f.act(b, question, {
+			kind: "step",
+			hold_until: "2026-12-18",
+			due_on: "2026-12-21",
+		});
+		assert.deepEqual(
+			(await f.db.query("select due_on::text,hold_until::text from next_step"))
+				.rows,
+			[{ due_on: "2026-12-21", hold_until: "2026-12-18" }],
+		);
+	});
+
 test("a shared deal note refuses private or Doc-only wording", async (t) => {
 	const f = await fixture(t);
 	const b = await f.bind(await f.target("update"));
 	for (const text of [
+		"Plans confirmed, but keep this to yourself: pricing was too high.",
+		"Keep the initial price between us.",
+		"Keep this to yourself.",
+		"Only for Doc.",
+		"Don't share the initial price.",
+		"Do not share the initial price.",
+		"Just for Doc.",
+		"For Doc only.",
+		"Not for the client.",
+		"Off the record.",
+		"Confidential to Doc.",
+		"Internal only.",
 		"Plans confirmed. The following is only for Doc: preliminary pricing was too high.",
 		"Plans confirmed, but keep the initial price private.",
 		"Plans confirmed (Doc-only: preliminary pricing was too high).",
@@ -275,6 +340,35 @@ test("a shared deal note refuses private or Doc-only wording", async (t) => {
 	);
 	const text = "Plans confirmed. Delivery Friday.";
 	await f.act(b, `Add a deal note: “${text}”`, { kind: "note", text });
+	assert.deepEqual(
+		(await f.db.query("select summary from activity where kind='note'")).rows,
+		[{ summary: text }],
+	);
+});
+
+test("only an isolated shared passage reaches the timeline", async (t) => {
+	const f = await fixture(t);
+	const b = await f.bind(await f.target("update"));
+	const text = "Plans confirmed and pricing was too high.";
+	await assert.rejects(
+		f.act(b, `Add a deal note: ${text}`, { kind: "note", text }),
+		SaveRefusal,
+	);
+	await f.act(b, `Add a deal note: "${text}" Keep my rationale private.`, {
+		kind: "note",
+		text,
+	});
+	assert.deepEqual(
+		(await f.db.query("select summary from activity where kind='note'")).rows,
+		[{ summary: text }],
+	);
+});
+
+test("private entrance describes a property in a shared note", async (t) => {
+	const f = await fixture(t);
+	const b = await f.bind(await f.target("update"));
+	const text = "Tenant needs a private entrance.";
+	await f.act(b, `Add a deal note: ${text}`, { kind: "note", text });
 	assert.deepEqual(
 		(await f.db.query("select summary from activity where kind='note'")).rows,
 		[{ summary: text }],
