@@ -485,7 +485,7 @@ nodeTest.describe('Thread filing', () => {
   test('a confirmed filing skip stays saved when the dashboard is unavailable', async t => {
     const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
     state.items = [{
-      ...draftCard(), suggestions: [{ id: uid(41), kind: 'file_to_deal', activity_id: uid(42), routing_revision: '0' }],
+      ...draftCard(), suggestions: [{ id: uid(41), kind: 'file_to_deal', activity_kind: 'email', activity_id: uid(42), routing_revision: '0' }],
     }];
     state.filingWrites = [];
     await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>

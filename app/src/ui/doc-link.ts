@@ -179,11 +179,16 @@ export async function readDocLinkStatus(request: DocLinkRequest, signal?: AbortS
 
 export type DocRecordScope = { kind: "deal" | "lead" | "client" | "email"; id: string };
 
+export type DocQuestionScope =
+  | DocRecordScope
+  | { kind: "email"; id: string; workflow: "email_filing"; proposal_id: string }
+  | { kind: "reply_draft"; id: string; version: number };
+
 const conversationReceipt = z.object({ conversation_id: z.guid() });
 
 export async function submitScopedDocQuestion(
   request: DocLinkRequest,
-  context: DocRecordScope,
+  context: DocQuestionScope | undefined,
   question: string,
   idempotencyKey: string,
 ) {

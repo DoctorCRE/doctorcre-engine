@@ -27,6 +27,10 @@ export function cardObjectives(item: InboxItem) {
         category,
         label: member?.subject ?? (typeof raw.what === "string" && raw.what.trim() ? raw.what : null),
         emailId,
+        vendorOnly:
+          Array.isArray(raw.filing_choices) &&
+          raw.filing_choices.length === 1 &&
+          raw.filing_choices[0]?.kind === "vendor",
         activityId: typeof raw.activity_id === "string" ? raw.activity_id : null,
         revision: typeof raw.routing_revision === "string" ? raw.routing_revision : null,
       };

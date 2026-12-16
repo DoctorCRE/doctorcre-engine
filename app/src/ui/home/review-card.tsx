@@ -44,7 +44,7 @@ import {
   refusedReplyEvidence,
   type Suggestion,
 } from "./engine-review.ts";
-import { FilingControls, type FilingDestination, renderFilingGroups } from "./filing-controls.tsx";
+import { FilingControls, type FilingDestination, filingDeclineReason, renderFilingGroups } from "./filing-controls.tsx";
 import {
   type CardReview,
   type LinkedReview,
@@ -89,7 +89,7 @@ function keepSuggestionOwners(previous: Review, refreshed: CardReview): CardRevi
 type State =
   | { phase: "loading" }
   | { phase: "ready" | "editing"; review: Review }
-  | { phase: "submitting" | "uncertain"; review: Review; request: ReviewRequest }
+  | { phase: "submitting" | "uncertain"; review: Review; request: ReviewRequest; filingLabel?: string | undefined }
   | { phase: "conflict"; review: Review; message: string }
   | { phase: "step-conflict"; review: Review; id: string }
   | { phase: "proposal-refused"; review: Review; message: string; id: string; filing: FilingReasonRefusal | null }
@@ -326,6 +326,23 @@ function FilingSource({ proposal }: { proposal: Suggestion }) {
         </>
       )}
     </div>
+  );
+}
+
+function ActiveProposalSource({
+  proposal,
+  filing,
+  compact,
+}: {
+  proposal: Suggestion;
+  filing: boolean;
+  compact: boolean;
+}) {
+  return (
+    <>
+      {filing && <FilingSource proposal={proposal} />}
+      {!compact && (!filing || !proposal.filingChoices?.length) && <ProposalSource proposal={proposal} />}
+    </>
   );
 }
 
@@ -577,6 +594,10 @@ type Props<Item extends ReviewItem> = {
     today: string;
     disabled: boolean;
     canSave(): boolean;
+    filingDismiss: Ref<() => void>;
+    filingReady(ready: boolean): void;
+    filed(label: string): void;
+    refresh(): void;
     readback(item: Item, request: ReviewRequest): Promise<Item | null>;
     select(id: string): void;
     editing(value: "draft" | "decision" | null): void;
@@ -913,7 +934,7 @@ export function ReviewCard<Item extends ReviewItem>({
       busy?.(false);
     }
   }
-  async function run(request: ReviewRequest, detail: Review) {
+  async function run(request: ReviewRequest, detail: Review, filingLabel?: string) {
     if (!client || lock.current || (triage && !triage.canSave())) return;
     lock.current = true;
     busy?.(true);
@@ -922,7 +943,10 @@ export function ReviewCard<Item extends ReviewItem>({
     try {
       const homeRead =
         triage && item.engine_marks && (engineDraftId || proposals.length)
-          ? () => triage.readback(anchor.current, request)
+          ? (outcome: number | "already_decided" | undefined) => {
+              if (filingLabel && outcome !== "already_decided") triage.filed(filingLabel);
+              return triage.readback(anchor.current, request);
+            }
           : undefined;
       const result = await client.run(anchor.current, request, homeRead);
       if (!alive.current) return;
@@ -1073,11 +1097,14 @@ export function ReviewCard<Item extends ReviewItem>({
         const filing = typeof deal_id === "string" ? filingReasonRefusal(error, deal_id) : null;
         setMessage("");
         setState(
-          decision === "accept" && typeof id === "string"
+          typeof id === "string" && (decision === "accept" || typeof request.args.activity_id === "string")
             ? { phase: "proposal-refused", review: detail, message: refusal, id, filing }
             : { phase: "refused", message: refusal },
         );
-        if (!filing) host.current?.focus();
+        if (!filing) {
+          if (typeof request.args.activity_id === "string" && payload?.http_status === 409) triage?.refresh();
+          host.current?.focus();
+        }
         return;
       }
       if (request.verb === "submit-email-draft" || request.verb === "retry-engine-home-draft") {
@@ -1140,7 +1167,7 @@ export function ReviewCard<Item extends ReviewItem>({
       }
       const failure = reviewError(error);
       setMessage("");
-      if (failure.kind === "uncertain") setState({ phase: "uncertain", review: detail, request });
+      if (failure.kind === "uncertain") setState({ phase: "uncertain", review: detail, request, filingLabel });
       else if (failure.kind === "conflict") setState({ phase: "conflict", review: detail, message: failure.message });
       else setState({ phase: "refused", message: failure.message });
     } finally {
@@ -1294,6 +1321,7 @@ export function ReviewCard<Item extends ReviewItem>({
     reason?: string,
     destination?: FilingDestination,
     dueToday?: string,
+    filingLabel?: string,
   ) {
     if (!review || !form.current || !editable) return;
     const fields = new FormData(form.current);
@@ -1302,6 +1330,7 @@ export function ReviewCard<Item extends ReviewItem>({
     const dueOn = dueToday ?? fields.get(`${proposal.id}-date`) ?? saved?.dueOn ?? proposal.dueOn;
     const owner = fields.get(`${proposal.id}-owner`) ?? saved?.owner ?? proposal.owner?.defaultId;
     const ownerEdit = proposal.owner?.options.find(({ id }) => id === owner && id !== proposal.owner?.defaultId);
+    const activityId = proposal.filingEmailId ?? (filing && decision === "dismiss" ? proposal.emailId : null);
     const edits = decision === "accept" && proposal.editable;
     if (edits && (typeof what !== "string" || !what.trim())) {
       setMessage("Enter a next step before accepting.");
@@ -1313,6 +1342,7 @@ export function ReviewCard<Item extends ReviewItem>({
         args: {
           id: proposal.id,
           decision,
+          ...(activityId && { activity_id: activityId }),
           ...(reason && { reason }),
           ...destination,
           idempotency_key: crypto.randomUUID(),
@@ -1337,8 +1367,18 @@ export function ReviewCard<Item extends ReviewItem>({
         },
       },
       review,
+      filingLabel,
     );
   }
+  useImperativeHandle(triage?.filingDismiss, () => () => {
+    if (filing && selectedProposal?.emailId) decideSuggestion(selectedProposal, "dismiss", filingDeclineReason);
+  });
+  const filingReady = triage?.filingReady;
+  const canDecline = Boolean(filing && selectedProposal?.emailId && editable);
+  useLayoutEffect(() => {
+    filingReady?.(canDecline);
+    return () => filingReady?.(false);
+  }, [canDecline, filingReady]);
   function canAcceptSuggestion(proposal: Suggestion) {
     return (
       proposal.canAccept &&
@@ -1452,39 +1492,39 @@ export function ReviewCard<Item extends ReviewItem>({
     );
   }
   function renderFilingControls(proposal: Suggestion) {
-    if (!proposal.filingChoices || readOnly || !client) return null;
-    const askDoc = !embedded && editable && docLinkRequest && proposal.filingEmailId;
+    if (!proposal.filingChoices?.length || !client) return null;
+    if (!proposal.filingEmailId) return <p role="status">Filing directory unavailable for this email.</p>;
+    const pair = { proposal_id: proposal.id, activity_id: proposal.filingEmailId };
     return (
-      <FilingControls
-        proposalId={proposal.id}
-        checkReason={client.checkFilingReason}
-        reasonDraft={(dealId) => drafts.filingReason(proposal.id, dealId)}
-        choices={proposal.filingChoices}
-        askDocHref={
-          askDoc
-            ? `/doc-chats?${new URLSearchParams({
-                email: askDoc,
-                proposal: proposal.id,
-                workflow: "email_filing",
-              })}#${new URLSearchParams({ question: "Where should I file this email?" })}`
-            : undefined
-        }
-        refusal={state.phase === "proposal-refused" && state.id === proposal.id ? state.filing : null}
-        file={(destination, reason) => decideSuggestion(proposal, "accept", reason, destination)}
-        dismiss={
-          embedded
-            ? undefined
-            : (opener) =>
-                setDrop({
-                  id: proposal.id,
-                  title: proposal.label.toLowerCase(),
-                  heading: "Drop this filing suggestion?",
-                  category: dropCategoryForKey(proposal.kind),
-                  opener,
-                  confirm: (reason) => decideSuggestion(proposal, "dismiss", reason),
-                })
-        }
-      />
+      <>
+        <FilingControls
+          key={`${proposal.id}:${proposal.filingEmailId}:${proposal.routingRevision ?? ""}`}
+          pair={pair}
+          revision={proposal.routingRevision}
+          reasonDraft={(dealId) => drafts.filingReason(proposal.id, dealId)}
+          refusal={state.phase === "proposal-refused" && state.id === proposal.id ? state : null}
+          disabled={!editable}
+          file={(destination, label, reason) =>
+            decideSuggestion(proposal, "accept", reason, destination, undefined, label)
+          }
+          dismiss={
+            !embedded && !readOnly ? () => decideSuggestion(proposal, "dismiss", filingDeclineReason) : undefined
+          }
+          refresh={triage?.refresh}
+        />
+        {!embedded && editable && docLinkRequest && (
+          <a
+            className="btn"
+            href={`/doc-chats?${new URLSearchParams({
+              email: pair.activity_id,
+              proposal: pair.proposal_id,
+              workflow: "email_filing",
+            })}#${new URLSearchParams({ question: "Where should I file this email?" })}`}
+          >
+            Ask Doc
+          </a>
+        )}
+      </>
     );
   }
   function renderStepComparison(proposal: Suggestion) {
@@ -1522,7 +1562,6 @@ export function ReviewCard<Item extends ReviewItem>({
             className={compact ? "home-compact-suggestion" : undefined}
             aria-label={proposal.member?.subject ?? proposal.label}
           >
-            {filing && <FilingSource proposal={proposal} />}
             {!filing && (
               <SuggestionHeading
                 proposal={proposal}
@@ -1532,7 +1571,7 @@ export function ReviewCard<Item extends ReviewItem>({
                 overdue={overdue}
               />
             )}
-            {!compact && <ProposalSource proposal={proposal} />}
+            <ActiveProposalSource compact={compact} filing={filing} proposal={proposal} />
             {overdue && due && triage && (
               <SuggestionDates instant={proposal.sourceDate} due={proposal.dueOn ?? due} today={triage.today} />
             )}
@@ -1617,7 +1656,7 @@ export function ReviewCard<Item extends ReviewItem>({
       {state.phase === "uncertain" && (
         <>
           <p role="alert">The result is uncertain. Your exact request is kept.</p>
-          <button type="button" onClick={() => void run(state.request, state.review)}>
+          <button type="button" onClick={() => void run(state.request, state.review, state.filingLabel)}>
             {embedded ? "Check outcome" : "Retry same review request"}
           </button>
         </>
@@ -1705,6 +1744,7 @@ export function ReviewCard<Item extends ReviewItem>({
             setMessage("");
           }}
         >
+          {filing && suggestionFields}
           <fieldset disabled={!editable}>
             {(!triage || (showReply && !editingProposal && savedDraft)) && (
               <legend className={engineReply ? "home-reply-label" : undefined}>
@@ -1723,7 +1763,7 @@ export function ReviewCard<Item extends ReviewItem>({
             )}
             {review.kind === "action" && <p>{review.title}</p>}
             {triage
-              ? (!showReply || editingProposal) && suggestionFields
+              ? !filing && (!showReply || editingProposal) && suggestionFields
               : proposalLed && !savedDraft && suggestionFields}
             {review.kind === "reply_draft" && draft && showReply && !editingProposal && (
               <>

@@ -258,6 +258,7 @@ test('Home skips edits from a retired session when the same partner signs back i
   state.items = [draft, filingCard];
   state.filingChoices = [dealChoice];
   state.filingChecks = [];
+  state.filingReasonHint = 'Explain why this email belongs on that deal.';
   let signedIn = true;
   const auth = route => route.fulfill({
     status: signedIn ? 200 : 401,
@@ -274,8 +275,7 @@ test('Home skips edits from a retired session when the same partner signs back i
   await leaveMove(page);
   await moveButton(page, filingCard.title).click();
   const filing = page.getByRole('region', { name: 'File this email', exact: true });
-  await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
-  await filing.getByRole('combobox', { name: 'Selected deal', exact: true }).selectOption({ label: 'Sample clinic' });
+  await filing.getByRole('button', { name: /Deal · Sample clinic/ }).click();
   await filing.getByRole('textbox', { name: 'Reason for filing', exact: true }).fill(filingReason);
   await page.getByRole('button', { name: 'Other…', exact: true }).click();
   await page.getByRole('textbox', { name: 'Reason for dropping', exact: true }).fill(dropReason);
@@ -406,10 +406,11 @@ test('Home reply draft Discard restores the saved text', async t => {
 
 test('Home keeps a filing reason through Back and reload and clears it on Cancel or File email', async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
-  const item = { ...mailCard, suggestions: [{ id: id(41) }], filing_choices: [dealChoice] };
+  const item = { ...mailCard, suggestions: [mailSuggestions[0]], filing_choices: [dealChoice] };
   state.items = [item];
   state.filingChoices = [dealChoice];
   state.filingChecks = [];
+  state.filingReasonHint = 'Explain why this email belongs on that deal.';
   state.filingDeals = [{ id: id(61), name: 'Sample clinic' }, { id: id(62), name: 'Sample dental office' }];
   state.filingWrites = [];
   await open('/?mode=live');
@@ -419,11 +420,10 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
   const filing = review.getByRole('region', { name: 'File this email' });
   const reason = filing.getByRole('textbox', { name: 'Reason for filing', exact: true });
   const text = 'The sender confirmed the sample clinic.';
-  const destination = filing.getByRole('combobox', { name: 'Selected deal', exact: true });
+  const destination = name => filing.getByRole('button', { name: `Deal · ${name} Prospective Client` });
   async function selectDeal() {
     await card.click();
-    await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
-    await destination.selectOption({ label: 'Sample clinic' });
+    await destination('Sample clinic').click();
     return reason.inputValue();
   }
 
@@ -434,9 +434,9 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
   await page.goto(new URL('/deals?mode=live', page.url()).href);
   await page.goBack();
   assert.equal(await selectDeal(), text);
-  await destination.selectOption({ label: 'Sample dental office' });
+  await destination('Sample dental office').click();
   assert.equal(await reason.inputValue(), '');
-  await destination.selectOption({ label: 'Sample clinic' });
+  await destination('Sample clinic').click();
   assert.equal(await reason.inputValue(), text);
   await page.reload();
   assert.equal(await selectDeal(), text);
@@ -455,18 +455,18 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
 
 async function homeFilingDrafts(t) {
   const { page, open, state } = await dashboard(t, 390, 'light');
-  const item = { ...mailCard, suggestions: [{ id: id(41) }], filing_choices: [dealChoice] };
+  const item = { ...mailCard, suggestions: [mailSuggestions[0]], filing_choices: [dealChoice] };
   state.items = [item];
   state.filingChoices = [dealChoice];
   state.filingChecks = [];
+  state.filingReasonHint = 'Explain why this email belongs on that deal.';
   state.filingDeals = [{ id: id(61), name: 'Sample clinic' }, { id: id(62), name: 'Sample dental office' }];
   state.filingWrites = [];
   async function openFiling(card) {
     await moveButton(page, card.title).click();
     const review = page.getByRole('region', { name: `Details for ${card.title}` });
     const filing = review.getByRole('region', { name: 'File this email' });
-    await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
-    return { review, filing, destination: filing.getByRole('combobox', { name: 'Selected deal', exact: true }),
+    return { review, filing, destination: name => filing.getByRole('button', { name: `Deal · ${name} Prospective Client` }),
       reason: filing.getByRole('textbox', { name: 'Reason for filing', exact: true }) };
   }
   return { page, open, state, item, openFiling };
@@ -499,7 +499,7 @@ test('Home clears a filing reason after an accepted receipt even when inbox read
   await open('/?mode=live');
 
   const { review, filing, destination, reason } = await openFiling(item);
-  await destination.selectOption({ label: 'Sample clinic' });
+  await destination('Sample clinic').click();
   await reason.fill(text);
   await filing.getByRole('button', { name: 'File email', exact: true }).click();
   const retry = review.getByRole('button', { name: 'Check outcome' });
@@ -518,23 +518,23 @@ test('Home clears a filing reason after an accepted receipt even when inbox read
 test('Home clears filing reasons for both deals on the accepted proposal and keeps unrelated drafts', async t => {
   const { page, open, state, item, openFiling } = await homeFilingDrafts(t);
   const other = { ...item, title: 'Review the other floor plan', item_id: `suggestion:${id(43)}`,
-    source_id: id(43), card_id: 'conversation:3', suggestions: [{ id: id(43) }] };
+    source_id: id(43), card_id: 'conversation:3', suggestions: [{ ...mailSuggestions[0], id: id(43) }] };
   state.items.push(other);
   state.proposals = { [id(43)]: { kind: 'possible_new_deal', filing_choices: [dealChoice] } };
   await open('/?mode=live');
 
   const otherFiling = await openFiling(other);
   const otherText = 'This reason belongs to the other proposal.';
-  await otherFiling.destination.selectOption({ label: 'Sample clinic' });
+  await otherFiling.destination('Sample clinic').click();
   await otherFiling.reason.fill(otherText);
   await leaveMove(page);
 
   const { filing, destination, reason } = await openFiling(item);
   const alternateText = 'The sample dental office asked for this plan.';
   const text = 'The sample clinic asked for this plan.';
-  await destination.selectOption({ label: 'Sample dental office' });
+  await destination('Sample dental office').click();
   await reason.fill(alternateText);
-  await destination.selectOption({ label: 'Sample clinic' });
+  await destination('Sample clinic').click();
   await reason.fill(text);
   for (const draft of [text, alternateText, otherText]) assert.equal(await localDraftIsStored(page, draft), true);
 
@@ -552,7 +552,7 @@ test('Home keeps a filing reason when the write returns already decided', async 
   await open('/?mode=live');
   const { filing, destination, reason } = await openFiling(item);
   const text = 'The sample clinic confirmed this filing.';
-  await destination.selectOption({ label: 'Sample clinic' });
+  await destination('Sample clinic').click();
   await reason.fill(text);
   assert.equal(await localDraftIsStored(page, text), true);
 
@@ -831,7 +831,7 @@ for (const width of [390, 1440]) {
     const requested_item_id = `suggestion:${proposalId}`;
     const leading = {
       ...mailCard, item_id: `suggestion:${id(41)}`, source_id: id(41),
-      suggestions: [{ id: id(41), kind: 'possible_new_deal' }], requested_item_id,
+      suggestions: [mailSuggestions[0], { ...mailSuggestions[0], id: proposalId }], requested_item_id,
     };
     state.filingChoices = [dealChoice, vendorChoice];
     state.proposals = {
@@ -856,11 +856,10 @@ for (const width of [390, 1440]) {
 
     state.linkedDisposition = leading;
     await open(path);
-    await filing.getByRole('button', { name: 'Choose vendor', exact: true }).waitFor();
+    await filing.getByRole('button', { name: /Vendor · Sample surveyors/ }).waitFor();
     await page.getByRole('button', { name: /Show earlier emails/ }).click();
     await page.getByRole('region', { name: 'Email thread' }).getByText(mailThread[0].body, { exact: true }).waitFor();
-    await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
-    await filing.getByRole('combobox', { name: 'Selected deal', exact: true }).selectOption({ label: 'Sample clinic' });
+    await filing.getByRole('button', { name: /Deal · Sample clinic/ }).click();
     await filing.getByText(state.filingReasonHint, { exact: true }).waitFor();
     const file = filing.getByRole('button', { name: 'File email', exact: true });
     assert.equal(await file.isDisabled(), true);

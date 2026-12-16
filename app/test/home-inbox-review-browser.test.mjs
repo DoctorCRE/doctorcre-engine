@@ -7,6 +7,7 @@ import { expect } from '@playwright/test';
 import { animationsSettled } from './browser-harness.mjs';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
+import { answerMoveQuestion } from "./home-columns-fixture.ts";
 import { controlFloor } from "./control-floor.ts";
 import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, dashboard as fixtureDashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, mailSuggestions, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
@@ -736,7 +737,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
       body: '&amp;lt; is a literal reference. Our R&D team said &lt;strong&gt;Ready&#33;&lt;/strong&gt;' }] });
   details.set(nested, { ...evidence, proposal_id: nested, kind: 'next_step', what: 'Share the sample plan', due_on: '2026-11-04' });
   details.set(remaining, { ...evidence, proposal_id: remaining, kind: 'possible_new_deal' });
-  details.set(dismissNested, { ...evidence, proposal_id: dismissNested, kind: 'file_to_deal', filing_choices: [{ kind: 'deal', label: 'Choose deal' }] });
+  details.set(dismissNested, { ...evidence, proposal_id: dismissNested, kind: 'file_to_deal', filing_choices: [dealChoice],
+    source_activity: { kind: 'email', id: dismissNested, subject: 'File the sample plan' } });
   details.set(draft, { draft_id: draft, version: 1, status: 'pending', subject: 'Sample reply', body: 'First draft.',
     to: 'sender@example.test', cc: 'partner@example.test', attachments: [{ document_id: dealId, name: 'Sample plan' }],
     source_activity: { kind: 'email', subject: 'Sample email' },
@@ -1626,6 +1628,259 @@ const dealChoiceEmail = (number, name, sender, subject, why, happened_at) => {
 const fridayEmail = dealChoiceEmail(71, 'Maya Example', 'maya@example.test', 'Friday tour', 'Friday morning works.', '2026-11-03T15:00:00Z');
 const parkingEmail = dealChoiceEmail(72, 'Maya Example', 'MAYA@example.test', 'Parking plan', 'Use the west entrance.', '2026-11-02T20:00:00Z');
 
+test('Home opens the full filing directory and files the focused deal in one tap', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  state.items = [fridayEmail];
+  state.proposals = { [id(71)]: { kind: 'possible_new_deal', filing_choices: [dealChoice], source_activity: fridayEmail.source_activity } };
+  state.filingDeals = [
+    { id: id(61), name: 'Sample clinic', client: 'Maple Dental', parked: true },
+    { id: id(62), name: 'West suite', client: 'Pear Dental', stage: 'closed', fileable: false },
+    { id: id(63), name: 'Last office', stage: 'pending' },
+  ];
+  state.filingChecks = [];
+  state.filingWrites = [];
+  await open('/?mode=live');
+  const directory = page.getByRole('region', { name: 'Filing directory' });
+  const search = directory.getByRole('searchbox');
+  await expect(directory.getByRole('button', { name: /Sample clinic/ })).toBeVisible();
+  await expect(directory.getByRole('button', { name: /West suite/ })).toBeDisabled();
+  await search.focus();
+  await search.press('ArrowDown');
+  await expect(directory.getByRole('button', { name: /Sample clinic/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(directory.getByRole('button', { name: /Last office/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => state.filingWrites).toEqual([{
+    id: id(71), activity_id: fridayEmail.source_activity.id, decision: 'accept', deal_id: id(63),
+    idempotency_key: expect.any(String),
+  }]);
+  assert.deepEqual(state.filingChecks, [{ id: id(71), deal_id: id(63) }]);
+});
+
+test('Home keeps remote filing results bound to the selected email and search', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const slow = Promise.withResolvers();
+  t.after(() => slow.resolve());
+  const first = fridayEmail;
+  const second = parkingEmail;
+  state.items = [first, second];
+  const read = (email, proposalId) => ({
+    kind: 'possible_new_deal', filing_choices: [dealChoice, vendorChoice],
+    routing_revision: 'r1', source_activity: email.source_activity,
+    target_name: proposalId,
+  });
+  state.proposals = { [first.source_id]: read(first, first.source_id), [second.source_id]: read(second, second.source_id) };
+  const queries = [];
+  let unavailable = true;
+  state.readFilingOptions = async params => {
+    queries.push(Object.fromEntries(params));
+    const selected = params.get('proposal_id');
+    const query = params.get('q');
+    if (selected === first.source_id && !query && unavailable) {
+      unavailable = false;
+      return null;
+    }
+    if (selected === first.source_id && query === 'delayed') await slow.promise;
+    const initial = !query && !params.has('kind') && !params.has('after');
+    const matches = selected === first.source_id && query === 'delayed'
+      ? [{ kind: 'vendor', id: id(81), name: 'Stale search name', context: 'Tulsa' }]
+      : query ? [
+          { kind: 'client', id: id(82), name: 'Oak Clinic', context: 'Dallas' },
+          { kind: 'lead', id: id(83), name: 'Oak Clinic', context: 'Austin' },
+        ].filter(({ kind }) => !params.has('kind') || params.get('kind') === kind)
+      : params.has('after') ? [{ kind: 'vendor', id: id(84), name: 'Page two survey', context: 'Houston' }]
+      : [{ kind: 'vendor', id: id(85), name: 'Page one survey', context: 'Austin' }];
+    return {
+      proposal_id: selected, activity_id: params.get('activity_id'), routing_revision: 'r1',
+      allowed: ['deal', 'vendor', 'client', 'lead'], suggested: [], filed_deals: [],
+      directory: initial ? [{ id: id(61), name: 'Orchard suite', client: 'Oak Clinic', stage: 'pending', parked: false, fileable: true }] : [],
+      matches, next: initial ? 'second-page' : null,
+    };
+  };
+  await open('/?mode=live');
+  const directory = page.getByRole('region', { name: 'Filing directory' });
+  await expect(directory.getByText(/Filing directory unavailable/)).toBeVisible();
+  await expect(directory.getByText('No matching records.')).toHaveCount(0);
+  await directory.getByRole('button', { name: 'Retry' }).click();
+  await expect(directory.getByRole('button', { name: /Page two survey/ })).toBeVisible();
+  const search = directory.getByRole('searchbox');
+  await search.fill('oak');
+  await expect(directory.getByRole('button', { name: /Orchard suite/ })).toBeVisible();
+  await expect(directory.getByRole('button', { name: /Client · Oak Clinic · Dallas/ })).toBeVisible();
+  await expect(directory.getByRole('button', { name: /Lead · Oak Clinic · Austin/ })).toBeVisible();
+  await directory.getByRole('button', { name: 'Leads', exact: true }).click();
+  await expect(directory.getByRole('button', { name: /Lead · Oak Clinic · Austin/ })).toBeVisible();
+  await expect(directory.getByRole('button', { name: /Client · Oak Clinic/ })).toHaveCount(0);
+  await search.fill('delayed');
+  await expect.poll(() => queries.some(({ q }) => q === 'delayed')).toBe(true);
+  await page.locator(`[data-inbox-row="${second.item_id}"] .home-move-row`).click();
+  await expect(search).toHaveValue('');
+  slow.resolve();
+  await expect(directory.getByRole('button', { name: /Page two survey/ })).toBeVisible();
+  await expect(directory.getByText('Stale search name')).toHaveCount(0);
+  assert.ok(queries.some(({ proposal_id, activity_id, after }) =>
+    proposal_id === second.source_id && activity_id === second.source_activity.id && after === 'second-page'));
+});
+
+for (const { width, failDock, late, readOnly } of [
+  { width: 1440 }, { width: 390, failDock: true }, { width: 1440, late: true }, { width: 390, readOnly: true },
+]) test(`Home Ask Doc keeps its exact filing source on ${width}px${failDock ? ' during dock recovery' : late ? ' after switching' : readOnly ? ' read-only' : ''}`, async t => {
+  const { page, open, state } = await dashboard(t, width, 'light');
+  const member = (subject, num) => ({
+    proposal_id: id(num), activity_id: id(num + 10), subject,
+    activity_kind: 'email', kind: 'file_to_deal', display_group: 'both',
+    routing_revision: 'r1', filing_choices: [dealChoice],
+  });
+  const first = member('First sample source', 71);
+  const second = member('Second sample source', 72);
+  state.items = [{ ...draftCard(), filing_members: [first, second] }];
+  state.proposals = Object.fromEntries([first, second].map(row => [row.proposal_id, {
+    kind: row.kind, filing_choices: row.filing_choices, routing_revision: row.routing_revision,
+    source_activity: { kind: 'email', id: row.activity_id, subject: row.subject, happened_at: now.toISOString() },
+  }]));
+  state.filingWrites = [];
+  const calls = [];
+  const chatId = id(90);
+  await answerMoveQuestion(page, chatId, calls);
+  await page.route('**/auth/session', route => route.fulfill({
+    headers: { 'x-doctorcre-partner-sign-in': 'engine' },
+    json: { actor: { slug: 'joe' }, csrf_token: 'synthetic', read_only: Boolean(readOnly) },
+  }));
+  const pause = Promise.withResolvers();
+  if (late) {
+    t.after(() => pause.resolve());
+    await page.route('**/api/engine/doc/turns', async route => {
+      await pause.promise;
+      return route.fallback();
+    });
+  }
+  const style = '**/css/doc-chats.css';
+  if (failDock) await page.route(style, route => route.abort());
+  await open('/?mode=live');
+  if (width === 390) await page.getByRole('button', { name: state.items[0].title }).click();
+  const picker = page.getByRole('combobox', { name: 'Decision', exact: true });
+  await picker.selectOption(second.proposal_id);
+  const pane = page.locator('.home-focus-host');
+  const composer = pane.getByRole('form', { name: 'Ask Doc' });
+  const input = composer.getByRole('textbox', { name: 'Ask Doc' });
+  await expect(composer.getByText(/Linked source · Second sample source/)).toBeVisible();
+  assert.equal(calls.length, 0);
+  if (readOnly) {
+    await expect(input).toBeDisabled();
+    await expect(composer.getByRole('button', { name: 'Ask', exact: true })).toBeDisabled();
+    return;
+  }
+  const question = 'Which record matches this note?';
+  const home = page.url();
+  await input.fill(question);
+  assert.equal(calls.length, 0);
+  if (late) {
+    const sent = page.waitForRequest('**/api/engine/doc/turns');
+    await input.press('Enter');
+    await sent;
+    await picker.selectOption(first.proposal_id);
+    const received = page.waitForResponse('**/api/engine/doc/turns');
+    pause.resolve();
+    await received;
+    await expect(input).toHaveValue('');
+    await expect(page.locator('#docCompanion[open]')).toHaveCount(0);
+  } else {
+    await input.press('Enter');
+    const dock = page.locator('#docCompanion');
+    if (failDock) {
+      await expect(composer.getByRole('alert')).toContainText('Resume the conversation');
+      await expect(input).toHaveValue(question);
+      assert.equal(page.url(), home);
+      await page.unroute(style);
+      await composer.getByRole('button', { name: 'Resume conversation' }).click();
+    }
+    await expect(dock.getByText('Check the sample lease.')).toBeVisible();
+    if (width === 390) await dock.getByRole('button', { name: 'Close', exact: true }).click();
+    else await page.keyboard.press('Escape');
+    await expect(dock).toBeHidden();
+    await expect(input).toHaveValue(question);
+    await expect(picker).toHaveValue(second.proposal_id);
+  }
+  assert.equal(page.url(), home);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].context, {
+    kind: 'email', id: second.activity_id, workflow: 'email_filing', proposal_id: second.proposal_id,
+  });
+  assert.deepEqual(state.filingWrites, []);
+});
+
+test('Home retries a saved draft question with the same key and keeps the draft', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const draft = { ...draftCard(), source_version: '4' };
+  state.items = [draft];
+  state.draft.version = 4;
+  const calls = [];
+  await answerMoveQuestion(page, id(90), calls);
+  await page.route('**/auth/session', route => route.fulfill({
+    headers: { 'x-doctorcre-partner-sign-in': 'engine' },
+    json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' },
+  }));
+  let attempted;
+  await page.route('**/api/engine/doc/turns', route => {
+    if (attempted) return route.fallback();
+    attempted = route.request().postDataJSON();
+    return route.fulfill({ status: 503 });
+  });
+  await open('/?mode=live');
+  const composer = page.locator('.home-focus-host').getByRole('form', { name: 'Ask Doc' });
+  const input = composer.getByRole('textbox', { name: 'Ask Doc' });
+  await input.fill('Is this draft ready to send?');
+  await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(composer.getByRole('alert')).toContainText('Could not confirm the question');
+  await expect(input).toHaveValue('Is this draft ready to send?');
+  const conversationRead = page.waitForRequest(request =>
+    new URL(request.url()).pathname === `/api/engine/doc/conversations/${id(90)}`);
+  await input.press('Enter');
+  await conversationRead;
+  await expect(page.locator('#docCompanion')).toBeVisible();
+  assert.deepEqual(calls, [attempted]);
+  assert.deepEqual(calls[0].context, { kind: 'reply_draft', id: draft.reply_draft_id, version: 4 });
+  assert.deepEqual(state.draftWrites, []);
+});
+
+test('A Doc question on a partner ask goes to its lead, while the partner reply stays open', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const askId = id(75);
+  const target = { kind: 'lead', id: id(76) };
+  const source = { kind: 'note', activity_id: id(77) };
+  const ask = step(75, 'Ask about the expansion', {
+    item_id: `partner_ask:${askId}`, kind: 'partner_ask', kind_label: 'Update', source_type: 'notification',
+    action_id: null, action_version: null, open_url: `/leads?lead=${target.id}`,
+    partner_ask: {
+      id: askId, author_id: id(79), recipient_id: id(80), first_read_at: now.toISOString(), target, source,
+      resolution: null, destination: { ...source, target, open_url: `/leads?lead=${target.id}&activity=${source.activity_id}` },
+    },
+  });
+  state.items = [ask];
+  await page.route('**/auth/session', route => route.fulfill({
+    headers: { 'x-doctorcre-partner-sign-in': 'engine' },
+    json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' },
+  }));
+  await page.route(url => url.pathname.startsWith('/api/engine/home/cards/') &&
+    decodeURIComponent(url.pathname).endsWith(ask.item_id), route =>
+      route.fulfill({ json: dashboardOf([ask]).inbox.items[0] }));
+  await page.route(url => url.pathname === '/api/engine/home/inbox' && url.searchParams.get('cover') === 'other',
+    route => route.fulfill({ json: { ...dashboardOf([]), cover: { user_id: id(79), name: 'Dell Example' } } }));
+  const calls = [];
+  await answerMoveQuestion(page, id(90), calls);
+  await open('/?mode=live');
+  await page.getByRole('button', { name: /Ask about the expansion/ }).click();
+  const pane = page.locator('.home-focus-host');
+  await expect(pane.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
+  const input = pane.getByRole('textbox', { name: 'Ask Doc' });
+  await input.fill('What context should I consider?');
+  await input.press('Enter');
+  await expect(page.locator('#docCompanion').getByText('Check the sample lease.')).toBeVisible();
+  assert.deepEqual(calls.map(({ context }) => context), [target]);
+  await page.keyboard.press('Escape');
+  await expect(pane.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
+});
+
 for (const width of [390, 1440]) test(`Home lists each deal-choice email as its own row and keeps each actionable at ${width}px`, async t => {
   const { page, open, state } = await dashboard(t, width, 'light', 'America/Chicago');
   const first = fridayEmail;
@@ -1655,6 +1910,11 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
   await detail.getByText('More about Friday tour.', { exact: true }).waitFor();
   assert.equal(await detail.getByText('More about Friday tour.', { exact: true }).count(), 1);
   if (width < 760) {
+    const search = filing.getByRole('searchbox');
+    await search.fill('Looking for a deal');
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(page.locator('dialog.v2-sheet[open]')).toBeVisible();
     await page.keyboard.press('Escape');
     // The dialog closes at once; Home lets it go on the close event that follows.
     await detail.waitFor({ state: 'detached' });
@@ -1662,9 +1922,7 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
     await page.keyboard.press('Enter');
     await detail.getByText('More about Friday tour.', { exact: true }).waitFor();
   }
-  await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
-  await filing.getByRole('combobox', { name: 'Selected deal' }).selectOption({ label: 'Sample clinic' });
-  await filing.getByRole('button', { name: 'File email' }).click();
+  await filing.getByRole('button', { name: /Deal · Sample clinic/ }).click();
   await detail.getByText('More about Suite photos.', { exact: true }).waitFor();
   assert.deepEqual(state.filingWrites.map(({ id, decision, deal_id }) => [id, decision, deal_id]), [[id(71), 'accept', id(61)]]);
   await detail.getByRole('button', { name: 'Other…', exact: true }).click();
@@ -1674,8 +1932,9 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
   assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[id(71), 'accept']]);
   assert.deepEqual(state.cardDrops[0].proposals.map(({ id }) => id), [id(73)]);
   if (width < 760) {
+    await expect(detail.getByRole('button', { name: 'Drop card', exact: true })).toBeEnabled();
     await page.keyboard.press('Escape');
-    await detail.waitFor({ state: 'detached' });
+    await page.locator('dialog.v2-sheet[open]').waitFor({ state: 'hidden' });
   }
   await row(second).getByRole('button', { name: second.title }).click();
   await detail.getByText('More about Parking plan.', { exact: true }).waitFor();
@@ -1699,142 +1958,102 @@ for (const width of [390, 1440]) test(`Home refresh keeps focus on a surviving e
 
 
 
-for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired, filterDeals, retryCheck } of [
-  { name: 'mixed choices file to a deal', choices: [dealChoice, vendorChoice], kind: 'deal' },
-  { name: 'the deal picker keeps the selected deal while searching', choices: [dealChoice], kind: 'deal', filterDeals: true },
+for (const { name, choices, kind, dismiss, reasonRefused, reasonRequired, retryCheck, viaSuggestion } of [
+  { name: 'a suggested deal files in one tap', choices: [dealChoice, vendorChoice], kind: 'deal', viaSuggestion: true },
+  { name: 'a suggested vendor files in one tap', choices: [vendorChoice], kind: 'vendor', viaSuggestion: true },
+  { name: 'a suggested lead files in one tap', choices: [dealChoice], kind: 'lead', viaSuggestion: true },
   { name: 'a required reason blocks the first save', choices: [dealChoice], kind: 'deal', reasonRequired: true },
   { name: 'an unavailable check keeps the chosen deal and allows retry', choices: [dealChoice], kind: 'deal', retryCheck: true },
-  { name: 'a reason refusal keeps the chosen deal and allows retry', choices: [dealChoice], kind: 'deal', reasonRefused: true },
+  { name: 'a changed reason requirement keeps the same deal', choices: [dealChoice], kind: 'deal', reasonRefused: true },
   { name: 'vendor-only choices file to a vendor', choices: [vendorChoice], kind: 'vendor' },
-  { name: 'an already decided filing opens the lead card', choices: [vendorChoice], kind: 'vendor', focus: 'next' },
-  { name: 'an already decided last filing opens the previous card', choices: [vendorChoice], kind: 'vendor', focus: 'previous' },
-  { name: 'a filing can be dismissed', choices: [dealChoice], dismiss: true },
-  { name: 'an older filing keeps Accept', choices: undefined },
+  { name: 'a client needs no related deal', choices: [dealChoice], kind: 'client' },
+  { name: 'a lead needs no related deal', choices: [dealChoice], kind: 'lead' },
+  { name: 'only the selected filing is dismissed', choices: [dealChoice], dismiss: true },
+  { name: 'a vendor-only filing can be dismissed', choices: [vendorChoice], dismiss: true },
 ]) test(`Home filing: ${name}`, async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
-  state.items = [{ ...mailCard, suggestions: [mailSuggestions[0]], ...(choices && {
-    filing_choices: choices, primary_action: choices.length === 1 ? choices[0].label : 'Review filing',
-  }) }];
+  const proposal = { ...mailSuggestions[0], filing_choices: choices };
+  state.items = [{ ...mailCard, suggestions: [proposal], filing_choices: choices }];
   state.filingChoices = choices;
-  state.filingConflict = Boolean(focus);
   state.filingReasonRequired = reasonRequired || reasonRefused;
   state.failFirstFilingCheck = retryCheck;
-  state.filingChecks = [];
-  let finishFilingCheck;
-  if (reasonRequired) {
-    state.filingReasonHint = 'This email is already filed to another deal. Explain why you are moving it.';
-    state.waitForFilingCheck = new Promise(resolve => { finishFilingCheck = resolve; });
-  }
   state.filingWrites = [];
-  // Focus moves within the Email column, so the neighbours are emails to file.
-  const update = { source_type: 'notification', action_id: null, action_version: null, kind_label: 'Update' };
-  const previous = step(63, 'File the sample project email', { ...update, item_id: `notification:${id(63)}`, card_id: 'project:63' });
-  const next = step(64, 'File the sample space email', { ...update, item_id: `notification:${id(64)}`, card_id: 'project:64' });
-  if (focus) state.items.unshift(previous);
-  if (focus === 'next') state.items.push(next);
-  await page.route('**/api/v1/business/vendors?**', route => route.fulfill({
-    json: { rows: [{ id: id(62), name: 'Sample surveyors' }], page_count: 1 },
-  }));
+  if (reasonRequired) state.filingReasonHint = 'Explain why you are moving this email.';
+  const vendorOnly = choices[0] === vendorChoice;
+  const targetId = ({ deal: id(61), vendor: id(62), client: id(63), lead: id(64) })[kind];
+  const nameByKind = { deal: 'Sample clinic', vendor: 'Sample surveyors', client: 'Sample Dental', lead: 'Sample Therapy' };
+  state.readFilingOptions = params => {
+    const initial = !params.has('q') && !params.has('kind') && !params.has('after');
+    const allowed = vendorOnly ? ['vendor'] : choices.includes(vendorChoice)
+      ? ['deal', 'vendor', 'client', 'lead'] : ['deal', 'client', 'lead'];
+    return {
+      proposal_id: proposal.id, activity_id: proposal.activity_id, routing_revision: proposal.routing_revision,
+      allowed,
+      filed_deals: initial ? [{ id: id(71), name: 'Existing suite' }, { id: id(72), name: 'Other suite' }] : [],
+      directory: initial && !vendorOnly ? [{ id: id(61), name: 'Sample clinic', client: 'Orchard Dental', stage: 'pending', parked: false, fileable: true }] : [],
+      suggested: initial && viaSuggestion ?
+        [{ id: targetId, kind, name: nameByKind[kind], why: 'Matches the sender' }] : [],
+      matches: ['vendor', 'client', 'lead'].flatMap((kind, index) =>
+        allowed.includes(kind) && (!params.has('kind') || params.get('kind') === kind)
+          ? [{ kind, id: id(62 + index), name: nameByKind[kind], context: 'Austin' }]
+          : []),
+      next: null,
+    };
+  };
   await open('/?mode=live');
   const card = page.getByRole('button', { name: mailCard.title });
   await card.click();
-  const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
-  const filing = review.getByRole('region', { name: 'File this email' });
-  await filing.waitFor();
-  const expected = { id: id(41), decision: dismiss ? 'dismiss' : 'accept' };
-  if (choices) {
-    for (const choice of [dealChoice, vendorChoice]) {
-      assert.equal(await filing.getByRole('button', { name: choice.label, exact: true }).count(),
-        Number(choices.includes(choice)));
-    }
-    assert.equal(await filing.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
-    if (dismiss) {
-      await page.getByRole('button', { name: 'Other…', exact: true }).click();
-      await page.getByRole('textbox', { name: 'Reason for dropping' }).fill('  Not relevant  ');
-      await page.getByRole('button', { name: 'Drop card', exact: true }).click();
-      await card.waitFor({ state: 'detached' });
-      assert.deepEqual(state.filingWrites, []);
-      assert.deepEqual(state.cardDrops.map(({ reason, proposals }) => [reason, proposals.map(({ id }) => id)]), [['Not relevant', [id(41)]]]);
-      return;
-    }
-    else {
-      await filing.getByRole('button', { name: `Choose ${kind}` }).click();
-      if (kind === 'vendor') {
-        await filing.getByRole('searchbox', { name: 'Vendor name' }).fill('surveyors');
-        const searched = page.waitForRequest(request => new URL(request.url()).searchParams.get('q') === 'surveyors');
-        await filing.getByRole('button', { name: 'Search vendors' }).click();
-        await searched;
-      }
-      const destination = filing.getByRole('combobox', { name: kind === 'deal' ? /^(Deal|Selected deal)$/ : 'Vendor', exact: true });
-      const label = kind === 'deal' ? 'Sample clinic' : 'Sample surveyors';
-      await destination.selectOption({ label });
-      if (filterDeals) {
-        await filing.getByRole('searchbox', { name: /Deal name|Search existing deals/ }).fill('other practice');
-        assert.equal(await destination.inputValue(), id(61));
-      }
-      const file = filing.getByRole('button', { name: 'File email' });
-      assert.deepEqual(state.filingWrites, []);
-      if (kind === 'deal') {
-        if (reasonRequired) {
-          await filing.getByRole('status').getByText('Checking filing requirements…').waitFor();
-          assert.equal(await file.isDisabled(), true);
-          finishFilingCheck();
-        }
-        if (retryCheck) {
-          const retry = filing.getByRole('button', { name: 'Retry', exact: true });
-          await retry.waitFor();
-          assert.equal(await file.isDisabled(), true);
-          assert.equal(await destination.inputValue(), id(61));
-          assert.deepEqual(state.filingWrites, []);
-          await retry.click();
-        }
-        if (reasonRefused) {
-          const reason = filing.getByRole('textbox', { name: /Reason/ });
-          assert.equal(await reason.getAttribute('aria-required'), null);
-          await file.click();
-          const refusal = filing.getByRole('alert');
-          await refusal.waitFor();
-          assert.equal(await refusal.textContent(),
-            "This email isn't linked to that deal yet. Add a short reason to file it there.");
-          await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true');
-          assert.equal(await reason.getAttribute('aria-required'), 'true');
-          assert.equal(await file.isDisabled(), true);
-          assert.equal(await destination.inputValue(), id(61));
-          const [{ idempotency_key, ...first }] = state.filingWrites;
-          assert.deepEqual(first, { ...expected, deal_id: id(61) });
-        }
-        const reason = filing.getByRole('textbox', { name: 'Reason for filing', exact: true });
-        await reason.waitFor();
-        const check = { id: id(41), deal_id: id(61) };
-        assert.deepEqual(state.filingChecks, retryCheck ? [check, check] : [check]);
-        assert.equal(await reason.getAttribute('aria-required'), reasonRequired || reasonRefused ? 'true' : null);
-        if (reasonRequired) {
-          await filing.getByText(state.filingReasonHint, { exact: true }).waitFor();
-          assert.equal(await file.isDisabled(), true);
-          assert.deepEqual(state.filingWrites, []);
-        }
-        if (reasonRequired || reasonRefused) {
-          expected.reason = 'This email is about the sample clinic.';
-          await reason.fill(expected.reason);
-        }
-      }
-      await file.click();
-      expected[`${kind}_id`] = kind === 'deal' ? id(61) : id(62);
-    }
+  const pane = page.locator('.home-focus-host');
+  const filing = pane.getByRole('region', { name: 'Filing directory' });
+  await expect(filing.getByText(/Existing suite, Other suite/)).toBeVisible();
+  const exact = { id: proposal.id, activity_id: proposal.activity_id, idempotency_key: expect.any(String) };
+  if (dismiss) {
+    await pane.getByRole('button', { name: vendorOnly ? 'Don’t file' : 'Not a deal / Don’t file', exact: true }).click();
+    await expect.poll(() => state.filingWrites).toEqual([{ ...exact, decision: 'dismiss', reason: 'Not a deal / Personal' }]);
   } else {
-    assert.equal(await filing.getByRole('button', { name: /^Choose / }).count(), 0);
-    await filing.getByRole('button', { name: 'Accept', exact: true }).click();
+    const expected = { ...exact, decision: 'accept', [`${kind}_id`]: targetId };
+    const row = filing.getByRole('button', { name: new RegExp(` · ${nameByKind[kind]}`) });
+    const suggested = filing.getByRole('button', { name: `File to ${nameByKind[kind]}`, exact: true });
+    if (kind === 'lead' && !viaSuggestion) {
+      await filing.getByRole('searchbox').fill('sample');
+      await filing.getByRole('button', { name: 'Leads', exact: true }).click();
+    }
+    await (viaSuggestion ? suggested : row).click();
+    if (retryCheck) {
+      await expect(filing.getByText(/Could not check this deal/)).toBeVisible();
+      assert.deepEqual(state.filingWrites, []);
+      await filing.getByRole('button', { name: 'Retry' }).click();
+    }
+    if (reasonRefused) {
+      await expect(filing.getByRole('alert')).toContainText("This email isn't linked");
+      await expect.poll(() => state.filingWrites).toEqual([expected]);
+    }
+    if (reasonRequired || reasonRefused) {
+      const reason = filing.getByRole('textbox', { name: 'Reason for filing' });
+      const submit = filing.getByRole('button', { name: 'File email' });
+      await expect(submit).toBeDisabled();
+      expected.reason = 'The sender confirmed the clinic.';
+      await reason.fill(expected.reason);
+      if (reasonRequired) {
+        state.filingReasonHint = null;
+        let refused = false;
+        await page.route('**/mcp', async route => {
+          if (route.request().postDataJSON().params.name !== 'decide-engine-home-proposal' || refused) return route.fallback();
+          refused = true;
+          return route.fulfill({ status: 422, json: { error: 'database_refused_the_statement', rule: 'proposal_filing_reason' } });
+        });
+        await submit.click();
+        await expect(filing.getByRole('alert')).toContainText("This email isn't linked");
+        await expect(reason).toHaveValue(expected.reason);
+      }
+      await submit.click();
+    }
+    await expect.poll(() => state.filingWrites.at(-1)).toEqual(expected);
+    assert.deepEqual(state.filingChecks, kind === 'deal'
+      ? Array.from({ length: retryCheck ? 2 : 1 }, () => ({ id: proposal.id, deal_id: targetId })) : []);
   }
   await card.waitFor({ state: 'hidden' });
-  await review.waitFor({ state: 'hidden' });
-  assert.equal(state.filingWrites.length, reasonRefused ? 2 : 1);
-  const { idempotency_key, ...request } = state.filingWrites.at(-1);
-  assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
-  assert.deepEqual(request, expected);
-  if (focus) {
-    const selected = page.locator('.home-move-row[aria-pressed="true"]');
-    assert.equal(await selected.locator('.v2-row-title').textContent(), previous.title);
-  }
+  assert.deepEqual(state.cardDrops, []);
 });
 
 for (const width of [390, 1440]) test(`Home preserves authored lines and empty message disclosures at ${width}px`, async t => {

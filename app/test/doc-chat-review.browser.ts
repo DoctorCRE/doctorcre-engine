@@ -34,9 +34,23 @@ async function filingReviewFixture(t: TestContext, grouped = false, legacy = fal
   const asks: unknown[] = [];
   const writes: unknown[] = [];
   const { page, origin } = await docChatFixture(t, async (request) => {
-    switch (new URL(request.url).pathname) {
-      case "/api/engine/deals/filing-options":
-        return Response.json({ deals: [deal] });
+    const url = new URL(request.url);
+    switch (url.pathname) {
+      case "/api/engine/home/filing-options":
+        return Response.json({
+          proposal_id: url.searchParams.get("proposal_id"),
+          activity_id: url.searchParams.get("activity_id"),
+          routing_revision: "1",
+          allowed: legacy ? ["deal", "client", "lead"] : ["deal", "vendor", "client", "lead"],
+          filed_deals: [],
+          suggested: [],
+          matches: [],
+          next: null,
+          directory: [{ ...deal, client: null, stage: "pending", parked: false, fileable: true }],
+        });
+      case `/api/engine/proposals/${proposalId}`:
+        previews.push({ id: proposalId, deal_id: url.searchParams.get("deal_id") });
+        return Response.json({ reason_required: true, hint });
       case "/api/engine/doc/conversations":
         return Response.json({ conversations: [], next_before: null });
       case "/api/engine/doc/turns": {
@@ -90,9 +104,12 @@ async function filingReviewFixture(t: TestContext, grouped = false, legacy = fal
         waiting_on: null,
         merged_source_ids: [],
         suggestions: [
+          ...(grouped
+            ? [{ id: siblingId, activity_id: displayId, activity_kind: "email", kind: "possible_new_deal" }]
+            : []),
           {
-            id: grouped ? siblingId : proposalId,
-            activity_id: grouped ? displayId : activityId,
+            id: proposalId,
+            activity_id: activityId,
             activity_kind: "email",
             kind: legacy ? "file_to_deal" : "possible_new_deal",
           },
@@ -120,10 +137,10 @@ async function filingReviewFixture(t: TestContext, grouped = false, legacy = fal
           { kind: "deal", label: "Choose deal" },
           ...(!legacy ? [{ kind: "vendor", label: "Choose vendor" }] : []),
         ],
-        source_activity: { kind: "email", id: displayId, subject: "Suite plans" },
+        source_activity: { kind: "email", id: activityId, subject: "Suite plans" },
         thread: [
           { activity_id: id, happened_at: created_at, body: "The first message." },
-          { activity_id: displayId, happened_at: "2026-01-02T00:00:00Z", body: "The message under review." },
+          { activity_id: activityId, happened_at: "2026-01-02T00:00:00Z", body: "The message under review." },
           { activity_id: proposalId, happened_at: "2026-01-03T00:00:00Z", body: "The newest message." },
         ],
       };
@@ -185,26 +202,24 @@ test("Ask Doc advises on the filing's originating email without deciding the rev
   assert.deepEqual(asks, [{ ...context, workflow: "email_filing", proposal_id: proposalId }]);
   assert.deepEqual(writes, []);
   await openReview();
-  await expect(filing.getByRole("button", { name: "Choose deal" })).toBeVisible();
-  await expect(filing.getByRole("button", { name: "Drop", exact: true })).toBeVisible();
+  await expect(filing.getByRole("button", { name: /Deal · Example Clinic/ })).toBeVisible();
+  await expect(filing.getByRole("button", { name: "Not a deal / Don’t file", exact: true })).toBeVisible();
   await expect(filing.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
 });
 
 test("A linked filing hidden in a grouped Home row opens the requested proposal", async (t) => {
-  const { page, filing, reads, proposalId, decisions } = await filingReviewFixture(t, true);
-  await expect(filing.getByRole("button", { name: "Choose deal" })).toBeVisible();
+  const { filing, reads, proposalId, decisions } = await filingReviewFixture(t, true);
+  await expect(filing.getByRole("button", { name: /Deal · Example Clinic/ })).toBeVisible();
   assert.deepEqual(reads, [proposalId]);
-  await filing.getByRole("button", { name: "Drop", exact: true }).click();
-  const prompt = page.getByRole("dialog", { name: "Drop with a reason" });
-  await prompt.getByLabel("Reason for dropping").fill("Already filed with the plan.");
-  await prompt.getByRole("button", { name: "Drop", exact: true }).click();
+  await filing.getByRole("button", { name: "Not a deal / Don’t file", exact: true }).click();
   await expect
     .poll(() => decisions)
     .toEqual([
       {
         id: proposalId,
         decision: "dismiss",
-        reason: "Already filed with the plan.",
+        reason: "Not a deal / Personal",
+        activity_id: "00000000-0000-4000-8000-000000000012",
         idempotency_key: expect.any(String),
       },
     ]);
@@ -212,8 +227,7 @@ test("A linked filing hidden in a grouped Home row opens the requested proposal"
 
 test("An exact legacy filing in Home requires a reason before accepting", async (t) => {
   const { filing, previews, decisions, deal, hint, proposalId } = await filingReviewFixture(t, false, true);
-  await filing.getByRole("button", { name: "Choose deal" }).click();
-  await filing.getByRole("combobox", { name: "Selected deal" }).selectOption({ label: deal.name });
+  await filing.getByRole("button", { name: /Deal · Example Clinic/ }).click();
   await expect(filing.getByText(hint)).toBeVisible();
   const file = filing.getByRole("button", { name: "File email" });
   await expect(file).toBeDisabled();

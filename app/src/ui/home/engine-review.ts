@@ -1,5 +1,7 @@
+import { z } from "zod";
 import type { CallSuggestionStep } from "../../../../shared/deals.ts";
 import type { DealDraft } from "../../../../shared/doc-deal-decisions.ts";
+import type { HomeFilingOptions, HomeFilingOptionsRequest } from "../../../../shared/home-triage.ts";
 import { parseCallSuggestionStep } from "../call-suggestion-step.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { sendOutcome } from "../send-outcome.ts";
@@ -243,11 +245,68 @@ export async function readDealFilingReason(
   dealId: string,
   signal: AbortSignal,
 ): Promise<DealFilingReason> {
-  const value = await answer(rpc, "read-engine-home-proposal", { id, deal_id: dealId }, signal);
+  return parseFilingReason(await answer(rpc, "read-engine-home-proposal", { id, deal_id: dealId }, signal));
+}
+
+function parseFilingReason(value: unknown): DealFilingReason {
+  if (!isRecord(value)) throw unreadable();
   if (value.reason_required === true && typeof value.hint === "string" && value.hint.trim())
     return { required: true, hint: value.hint };
   if (value.reason_required === false && value.hint === null) return { required: false, hint: null };
   throw unreadable();
+}
+
+const filingKind = z.enum(["deal", "vendor", "client", "lead"]);
+const partyKind = z.enum(["vendor", "client", "lead"]);
+const filingRecord = z.object({ id: z.guid(), name: z.string() });
+const filingOptions = z.object({
+  proposal_id: z.guid(),
+  activity_id: z.guid(),
+  routing_revision: z.string(),
+  allowed: filingKind.array(),
+  filed_deals: filingRecord.array(),
+  suggested: filingRecord.extend({ kind: filingKind, why: z.string() }).array(),
+  directory: filingRecord
+    .extend({
+      client: z.string().nullable(),
+      stage: z.string(),
+      parked: z.boolean(),
+      fileable: z.boolean(),
+    })
+    .array(),
+  matches: filingRecord.extend({ kind: partyKind, context: z.string().nullable() }).array(),
+  next: z.string().nullable(),
+});
+
+export type FilingPair = Pick<HomeFilingOptionsRequest, "proposal_id" | "activity_id">;
+type FilingQuery = HomeFilingOptionsRequest & { routing_revision?: string };
+
+async function filingRead(path: string, signal: AbortSignal): Promise<unknown> {
+  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const response: Response = await sessionFetch(path, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+  if (!response.ok) throw Error("Filing unavailable.");
+  return response.json();
+}
+
+export async function readFilingOptions({ routing_revision, ...query }: FilingQuery, signal: AbortSignal) {
+  const value: HomeFilingOptions = filingOptions.parse(
+    await filingRead(`/api/engine/home/filing-options?${new URLSearchParams(query)}`, signal),
+  );
+  if (
+    value.proposal_id !== query.proposal_id ||
+    value.activity_id !== query.activity_id ||
+    (routing_revision !== undefined && value.routing_revision !== routing_revision)
+  )
+    throw unreadable();
+  return value;
+}
+
+export async function previewFilingDeal(pair: FilingPair, dealId: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ deal_id: dealId });
+  const value = await filingRead(`/api/engine/proposals/${encodeURIComponent(pair.proposal_id)}?${query}`, signal);
+  return parseFilingReason(value);
 }
 
 export function filingReasonRefusal(error: unknown, dealId: string): FilingReasonRefusal | null {
@@ -279,7 +338,7 @@ export function proposalRefusal(error: unknown) {
         : "This suggestion could not be saved. Review the linked record or drop the suggestion.";
   }
 }
-export type FilingChoice = { kind: "deal" | "vendor"; label: string };
+type FilingChoice = { kind: "deal" | "vendor"; label: string };
 
 function filingChoices(value: unknown): FilingChoice[] | undefined {
   if (value === undefined) return undefined;
@@ -334,6 +393,7 @@ export type Suggestion = {
   canAccept: boolean;
   filingChoices: FilingChoice[] | undefined;
   filingEmailId: string | null;
+  routingRevision?: string;
   emailId: string | null;
   sourceDate: string | null;
   thread: EmailThread | null;
@@ -363,7 +423,8 @@ function parseProposal(value: Record<string, unknown>, { id, emailId, member }: 
   const exactWhen = thread?.messages.find(({ id }) => id === emailId)?.occurredAt;
   const sourceDate =
     exactWhen ?? (activity?.kind !== "email" || activity.id === emailId ? string(activity?.happened_at) : null);
-  const choices = filingChoices(value.filing_choices);
+  const choices = filingChoices(member?.raw.filing_choices ?? value.filing_choices);
+  const revision = string(member?.raw.routing_revision) ?? string(value.routing_revision);
   const newDeal = value.kind === "possible_new_deal";
   const leadStep =
     kind === "next_step" && Boolean(string(value.party_id)) && !string(value.deal_id) && "current_step" in value;
@@ -388,6 +449,7 @@ function parseProposal(value: Record<string, unknown>, { id, emailId, member }: 
     canAccept,
     filingChoices: choices,
     filingEmailId: choices?.length ? emailId : null,
+    ...(revision && { routingRevision: revision }),
     emailId,
     sourceDate,
     thread: thread ? combineThreads([thread]) : null,
@@ -580,7 +642,9 @@ export async function saveEngineReview(
   if (verb === "decide-engine-home-proposal") {
     const ref = proposalReferences(item).find(({ id }) => id === args.id);
     if (!ref) throw unreadable();
-    const result = await answer(rpc, verb, ref.member ? { ...args, activity_id: ref.member.emailId } : args);
+    if (ref.emailId && args.activity_id !== undefined && args.activity_id !== ref.emailId) throw unreadable();
+    const activity = ref.member?.emailId ?? args.activity_id;
+    const result = await answer(rpc, verb, activity ? { ...args, activity_id: activity } : args);
     if (result.error === "already_decided") return "already_decided";
     if (result.proposal_id !== args.id || result.status !== (args.decision === "accept" ? "accepted" : "dismissed"))
       throw unreadable();

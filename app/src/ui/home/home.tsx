@@ -689,7 +689,6 @@ function focusedRecord(
     return {
       facts: [],
       openHref: `/inbox/card/suggestion:${encodeURIComponent(objective.id)}?exact=1`,
-      ...(objective.emailId && { docScope: { kind: "email" as const, id: objective.emailId } }),
     };
   if (move.kind === "item" && hasEngineReview(move.item)) {
     record.openHref ??= `/inbox/card/${encodeURIComponent(move.item.item_id)}`;
@@ -1029,6 +1028,8 @@ function Inbox({
     );
   }
   const [reviewing, setReviewing] = useState<InboxItem | null>(null);
+  const filingDismiss = useRef<() => void>(null);
+  const [canDeclineFiling, setCanDeclineFiling] = useState(false);
   const [pickedObjective, pickObjective] = useState<{ card: string; id: string } | null>(null);
   const [editingReview, setEditingReview] = useState<"draft" | "decision" | null>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
@@ -1150,13 +1151,14 @@ function Inbox({
       return advanceAfterReview(item, snapshot, true);
     }
     const snapshot = await retireReviewMembers(item, draftId, proposals);
-    if (!remainder && !sending) {
+    const exactFiling = request.verb === "decide-engine-home-proposal" && typeof request.args.activity_id === "string";
+    if (!remainder && !sending && !exactFiling) {
       advanceAfterReview(item, snapshot, true);
       await refreshSavedReview();
       return null;
     }
     const fresh = await refreshSavedReview();
-    return advanceAfterReview(remainder ?? item, fresh ?? snapshot, !remainder);
+    return advanceAfterReview(remainder ?? item, fresh ?? snapshot, !remainder && !exactFiling);
   }
   const reviewFocus = useRef<{
     opener: HTMLElement;
@@ -2245,13 +2247,10 @@ function Inbox({
                   count={decisionCount(objectives)}
                   drop={(reason) => submitDrop(item, reason)}
                   {...(selected?.kind === "filing" &&
-                    objectives.length > 1 && {
-                      skipFiling: (reason: string) =>
-                        submitDrop(item, reason, {
-                          kind: "suggestions",
-                          ids: [selected.id],
-                          ...(selected.emailId && { activity_id: selected.emailId }),
-                        }),
+                    selected.emailId && {
+                      skipFiling: () => filingDismiss.current?.(),
+                      vendorOnly: selected.vendorOnly,
+                      filingReady: canDeclineFiling,
                     })}
                 />
               );
@@ -2291,6 +2290,10 @@ function Inbox({
             today: day(new Date()),
             disabled: !!pending || saving.has("card") || !online,
             canSave: () => !inFlight.current.size && !pending,
+            filingDismiss,
+            filingReady: setCanDeclineFiling,
+            filed: (label: string) => showNotice(`Email filed to ${label}.`),
+            refresh: () => void query.refetch(),
             readback: reconcileReview,
             select: (id: string) => pickObjective({ card: chosenMove?.id ?? cardKey(reviewing), id }),
             editing: setEditingReview,
@@ -2932,7 +2935,6 @@ function Inbox({
       <MoveFocus
         key={move.id}
         move={move}
-        selected
         phone={phone}
         locked={openingLocked}
         close={closeSheet}
@@ -2941,6 +2943,8 @@ function Inbox({
         fee={filing || reply ? undefined : moveDealFee(move)?.estimatedFee}
         filing={filing}
         reply={reply}
+        objective={objective}
+        readOnly={readOnly}
         request={docLinkRequest}
         {...(move.kind === "weekly_review" && {
           weeklyReview: {

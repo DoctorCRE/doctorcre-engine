@@ -1,3 +1,5 @@
+import type { DocQuestionScope } from "../doc-link.ts";
+import type { CardObjective } from "./card-triage.ts";
 import type { HomeMove } from "./move-queue.ts";
 
 type SuggestionMove = {
@@ -31,7 +33,14 @@ export function askDocSuggestionLabel(move: SuggestionMove): string {
   return "Insert follow-up question";
 }
 
-/** A move with no linked record opens a new chat that carries the move's title with the question. */
-export function askDocHref(title: string, question: string) {
-  return `/doc-chats#${new URLSearchParams({ question: `${title}\n\n${question}` })}`;
+export function objectiveDocScope(objective: CardObjective | undefined): DocQuestionScope | undefined {
+  if (objective?.kind === "draft") return { kind: "reply_draft", id: objective.id, version: objective.version };
+  if (!objective?.emailId) return undefined;
+  return objective.kind === "filing"
+    ? { kind: "email", id: objective.emailId, workflow: "email_filing", proposal_id: objective.id }
+    : { kind: "email", id: objective.emailId };
+}
+
+export function askDocQuestion(title: string, question: string, scope: DocQuestionScope | undefined) {
+  return scope ? question : `${title}\n\n${question}`;
 }

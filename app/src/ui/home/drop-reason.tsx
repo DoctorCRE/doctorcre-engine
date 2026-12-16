@@ -114,13 +114,17 @@ export function HomeDropActions({
   count,
   drop,
   skipFiling,
+  vendorOnly = false,
+  filingReady = true,
 }: {
   category: DropCategory | null;
   draft: TextDraft | undefined;
   disabled: boolean;
   count: string;
   drop(reason: string): void;
-  skipFiling?: (reason: string) => void;
+  skipFiling?: () => void;
+  vendorOnly?: boolean;
+  filingReady?: boolean;
 }) {
   const [reason, setReason] = useState(() => draft?.read() ?? "");
   const [other, setOther] = useState(Boolean(reason));
@@ -151,10 +155,10 @@ export function HomeDropActions({
             className="drop-chip"
             type="button"
             key={choice}
-            disabled={disabled}
-            onClick={() => (choice === dontFileReason && skipFiling ? skipFiling : drop)(choice)}
+            disabled={disabled || Boolean(choice === dontFileReason && skipFiling && !filingReady)}
+            onClick={() => (choice === dontFileReason && skipFiling ? skipFiling() : drop(choice))}
           >
-            {choice}
+            {choice === dontFileReason && vendorOnly ? "Don’t file" : choice}
           </button>
         ))}
         <button

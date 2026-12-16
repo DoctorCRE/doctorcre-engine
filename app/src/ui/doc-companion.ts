@@ -9,6 +9,9 @@ export type DocFocus = {
 type Options = { question?: string; send?: boolean; label?: string };
 type ShowDoc = (href: string, options?: Options) => void;
 let show: ShowDoc | undefined;
+let showMounted:
+  | ((href: string, options: Options, stillCurrent: () => boolean, opener: HTMLElement | null) => Promise<boolean>)
+  | undefined;
 let selected: DocFocus | undefined;
 let onSelection: (() => void) | undefined;
 
@@ -28,6 +31,15 @@ export function openDoc(href: string, options?: Options) {
   if (show) return show(href, options);
   const url = new URL(href, location.href);
   openFallback(url, options);
+}
+
+export function openMountedDoc(
+  href: string,
+  options: Options,
+  stillCurrent: () => boolean,
+  opener: HTMLElement | null,
+) {
+  return showMounted?.(href, options, stillCurrent, opener) ?? Promise.resolve(false);
 }
 
 function openFallback(url: URL, options?: Options) {
@@ -286,28 +298,46 @@ export function mountDocCompanion(
     unsubscribe = subscribe(changed);
   }
 
-  async function open(href: string, options?: Options, fresh = false, focusComposer = true) {
+  type Mounted = { stillCurrent: () => boolean; opener: HTMLElement | null };
+
+  async function prepare(ticket: number, url: URL, options: Options | undefined, mounted: Mounted | undefined) {
+    try {
+      ready ??= loadStyle(root);
+      const [module] = await Promise.all([load(), ready]);
+      if (signal.aborted || ticket !== generation || (mounted && !mounted.stillCurrent())) return false;
+      view = module.mountCompanionChat(host);
+      host.addEventListener("keydown", closeOnEscape);
+      return true;
+    } catch {
+      ready = undefined;
+      if (!mounted && !signal.aborted && ticket === generation) openFallback(url, options);
+      return false;
+    }
+  }
+
+  async function open(href: string, options?: Options, fresh = false, focusComposer = true, mounted?: Mounted) {
     const url = new URL(href, location.href);
-    if (url.origin !== location.origin || url.pathname !== "/doc-chats" || signal.aborted) return;
-    if (!host.contains(root.activeElement) && root.activeElement instanceof HTMLElement) opener = root.activeElement;
+    if (
+      url.origin !== location.origin ||
+      url.pathname !== "/doc-chats" ||
+      signal.aborted ||
+      (mounted && !mounted.stillCurrent())
+    )
+      return false;
+    const source = mounted?.opener ?? root.activeElement;
+    if (source instanceof HTMLElement && !host.contains(source)) opener = source;
     if (new URLSearchParams(location.search).get("mode") === "live") url.searchParams.set("mode", "live");
     const launch = docLaunch(url, focus(), options);
-    if (!fresh && launch.ambient && active && (!clean || launch.originKey === active.originKey)) return resume();
-    if (files && !window.confirm("Leave the files attached to this question behind?")) return;
-    const ticket = ++generation;
-    if (!view) {
-      try {
-        ready ??= loadStyle(root);
-        const [module] = await Promise.all([load(), ready]);
-        if (signal.aborted || ticket !== generation) return;
-        view = module.mountCompanionChat(host);
-        host.addEventListener("keydown", closeOnEscape);
-      } catch {
-        ready = undefined;
-        if (!signal.aborted && ticket === generation) openFallback(url, options);
-        return;
-      }
+    const chat = url.searchParams.get("chat");
+    const resuming = mounted && chat && active?.url.searchParams.get("chat") === chat;
+    if (resuming || (!fresh && launch.ambient && active && (!clean || launch.originKey === active.originKey))) {
+      resume();
+      return true;
     }
+    if (files && !window.confirm("Leave the files attached to this question behind?")) return false;
+    const ticket = ++generation;
+    if (!view && !(await prepare(ticket, url, options, mounted))) return false;
+    if (signal.aborted || ticket !== generation || (mounted && !mounted.stillCurrent())) return false;
     active = launch;
     clean = false;
     files = false;
@@ -315,8 +345,10 @@ export function mountDocCompanion(
     unread = false;
     answered = "";
     resume(focusComposer, true);
+    return true;
   }
 
+  showMounted = (href, options, stillCurrent, opener) => open(href, options, false, true, { stillCurrent, opener });
   show = (href, options) => void open(href, options);
   reflect();
   rememberDocScreen();
@@ -396,6 +428,7 @@ export function mountDocCompanion(
       onSelection = undefined;
       selected = undefined;
       show = undefined;
+      showMounted = undefined;
       host.close();
       working = false;
       unread = false;
