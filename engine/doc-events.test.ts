@@ -6,7 +6,7 @@ import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
 import { recordDocEvents } from "./doc-events.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { doorTest } from "./test-door.ts";
-import { quietEmail } from "./test-follow-up.ts";
+import { quietDeal, quietEmail } from "./test-follow-up.ts";
 
 async function fixture(t: TestContext) {
 	const door = doorTest();
@@ -259,5 +259,51 @@ test("duplicate inputs share one job and Wrong record only dismisses that occurr
 			occurrence_key: `deal_quiet:${deal}:${randomUUID()}`,
 		}),
 		["already_recorded", "queued"],
+	);
+});
+
+test("quiet deals and closed steps use the latest change to the deal as their source version", async (t) => {
+	const { db, owner, deal, write, sweep } = await fixture(t);
+	const quiet = await quietDeal(db, owner);
+	await quietEmail(db, quiet, owner, "Tour");
+	await write(`insert into next_step (deal_id, owner_party_id, what, resolution, done_at)
+		values ('${deal}', '${owner}', 'Call back', 'done', '2026-03-06T19:00Z');
+		update deal set name = name || ' revised' where id in ('${deal}', '${quiet}')`);
+	await sweep(new Date().toISOString());
+	const { rows } = await db.query(`
+		select e.kind, e.source_version = (select max(id)::text from change
+			where table_name = 'deal' and record = jsonb_build_object('id', e.record_id)) as current
+		from doc_event e where e.record_kind = 'deal' order by e.kind
+	`);
+	assert.deepEqual(rows, [
+		{ kind: "deal_no_next_step", current: true },
+		{ kind: "deal_quiet", current: true },
+	]);
+});
+
+test("mail without a conversation ID only counts a reply on the same subject", async (t) => {
+	const { db, owner, deal, sweep } = await fixture(t);
+	const to = ["one@example.test"];
+	const waiting = await quietEmail(db, deal, owner, null, {
+		to,
+		subject: "Lease renewal question",
+	});
+	await quietEmail(db, deal, owner, null, { to, subject: "Tour schedule" });
+	for (const subject of ["Parking pass update", " Re: FWD: TOUR  Schedule "]) {
+		await quietEmail(db, deal, owner, null, {
+			age: 5,
+			sender: "one@example.test",
+			to: [`${deal}@example.test`],
+			subject,
+		});
+	}
+	await sweep(new Date().toISOString());
+	assert.deepEqual(
+		(
+			await db.query(
+				"select record_id from doc_event where kind = 'email_unanswered'",
+			)
+		).rows,
+		[{ record_id: waiting }],
 	);
 });
