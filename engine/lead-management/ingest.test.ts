@@ -692,7 +692,8 @@ async function radarScenario(t: TestContext) {
 		lease_estimate_source: null,
 		signals: [],
 	};
-	const now = Date.now();
+	// PostgreSQL omits the trailing zero in .090Z when it reports the run time.
+	const now = Math.floor(Date.now() / 1_000) * 1_000 + 90;
 	const minutesBefore = (minutes: number) =>
 		new Date(now - minutes * 60_000).toISOString();
 	const batch = (source_id: string, minutesAgo: number, items = [item]) => ({
@@ -743,10 +744,9 @@ test("a reported Lead Radar failure is visible until a newer successful run", as
 	assert.equal((await post({ ...failed, items: earlier.items }))[0], 400);
 	const [status, receipt] = await post(failed);
 	assert.equal(status, 200, JSON.stringify(receipt));
-	assert.partialDeepStrictEqual(await leadStatus(source), {
-		last_status: "failed",
-		last_ok_at: earlier.finished_at,
-	});
+	const { last_status, last_ok_at } = await leadStatus(source);
+	assert.equal(last_status, "failed");
+	assert.equal(Date.parse(last_ok_at), Date.parse(earlier.finished_at));
 	assert.deepEqual((await health()).outcomes, ["failed"]);
 	assert.equal((await post(batch(source, 10)))[0], 200);
 	assert.equal((await leadStatus(source)).last_status, "failed");
