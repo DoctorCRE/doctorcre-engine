@@ -7,13 +7,15 @@ import type {
   MeetingPrepBrief,
 } from "../../../../shared/home.ts";
 import { homeOutreachContact } from "../../../../shared/home.ts";
+import type { HomeDocTarget } from "../../../../shared/home-doc-note.ts";
 import { centralToday, centralWallTime } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, leadSuggestionKind, queueTagForItem } from "./bento.ts";
-import { cardObjectives } from "./card-triage.ts";
+import { type CardObjective, cardNoteTarget, cardObjectives, removeCardDecisions } from "./card-triage.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
 import { draftReference, filingMembers } from "./engine-review.ts";
+import { homeDocHeadings, homeDocTargetKey } from "./home-doc-note.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
 import { isRecord } from "./record.ts";
@@ -49,6 +51,22 @@ export type WarmReplyMove = QueueRow & {
 };
 type DecisionMove = QueueRow & { kind: "decision"; work: DecisionWork };
 export type QueueMove = HomeMove | WarmReplyMove | DecisionMove;
+
+export function moveNoteTarget(move: QueueMove, objective?: CardObjective): HomeDocTarget | undefined {
+  if (move.kind === "item") return cardNoteTarget(move.item, objective);
+  if (move.kind === "decision") {
+    const { key, digest } = move.work.decision;
+    return { kind: "decision", key, digest };
+  }
+  if (move.kind === "date") {
+    const { id, dealId, day } = move.date;
+    return { kind: "date", id, deal_id: dealId, due_on: day };
+  }
+  if (move.kind === "quiet") {
+    const { subject_type, subject_id, party_id, due_on, last_contact_on } = move.quiet;
+    return { kind: "quiet", subject_type, subject_id, party_id, due_on, last_contact_on };
+  }
+}
 
 const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
 const monthDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
@@ -154,6 +172,67 @@ type Covered = Decision["covered"][number];
 type Tiles = Readonly<Record<HomeTileName, readonly InboxItem[]>>;
 export type DecisionWork = { decision: Decision; nudges: NudgeDecision[]; record: string | null };
 
+function subtractNoteCard(item: InboxItem, cleared: ReadonlySet<string>): InboxItem[] {
+  const has = (target?: HomeDocTarget) => target && cleared.has(homeDocTargetKey(target));
+  if (item.covers) {
+    const { covers: before, ...card } = item;
+    const remaining = before.filter(({ item_id, base_version }) => !has({ kind: "step", item_id, base_version }));
+    if (remaining.length === before.length) return [item];
+    const [first, second, ...rest] = remaining;
+    if (!first) return [];
+    const covers = second ? { covers: [first, second, ...rest] as const } : {};
+    const merged_source_ids = remaining.map(({ action_id }) => action_id);
+    if (first.item_id === item.item_id) return [{ ...card, ...covers, merged_source_ids }];
+    // Only the identity and record name are available for a sibling until the dashboard refreshes.
+    const { record_name, ...identity } = first;
+    const {
+      display_deal,
+      contact,
+      checklist,
+      estimated_fee,
+      target_size_min_sf,
+      target_size_max_sf,
+      deal_phase,
+      ...common
+    } = card;
+    return [
+      {
+        ...common,
+        ...identity,
+        ...covers,
+        merged_source_ids,
+        source_type: first.item_id.startsWith("capture_post_call_action:") ? "capture_post_call_action" : "next_action",
+        source_id: first.action_id,
+        source_version: String(first.action_version),
+        context_label: record_name,
+        open_url: null,
+        deal_id: null,
+        ...("source_activity" in item && { source_activity: null }),
+      },
+    ];
+  }
+  if (has(cardNoteTarget(item))) return [];
+  const clearedMembers = cardObjectives(item).filter((member) => has(cardNoteTarget(item, member)));
+  if (!clearedMembers.length) return [item];
+  const draft = clearedMembers.find(({ kind }) => kind === "draft");
+  const remainder = removeCardDecisions(
+    item,
+    draft?.id ?? null,
+    new Set(clearedMembers.filter(({ kind }) => kind !== "draft").map(({ id }) => id)),
+  );
+  return remainder ? [remainder] : [];
+}
+
+export function subtractHomeNotes(tiles: Tiles, targets: readonly HomeDocTarget[] | undefined): Tiles {
+  if (!targets?.length) return tiles;
+  const cleared = new Set(targets.map(homeDocTargetKey));
+  return {
+    reminders: tiles.reminders.flatMap((item) => subtractNoteCard(item, cleared)),
+    inbox: tiles.inbox.flatMap((item) => subtractNoteCard(item, cleared)),
+    waiting: tiles.waiting,
+  };
+}
+
 const identity = ({ kind, id }: Pick<Covered, "kind" | "id">) => `${kind}:${id}`;
 const sameVersion = (a: Covered["version"] | null, b: Covered["version"]) => a !== null && String(a) === String(b);
 const versionOf = (row: Record<string, unknown>) =>
@@ -205,6 +284,7 @@ function subtractCovered(item: InboxItem, exact: ReadonlyMap<string, Covered["ve
     ),
     ...((removeReply || item.item_id.startsWith("suggestion:")) &&
       typeof proposal === "string" && {
+        docNoteAnchor: item.docNoteAnchor ?? { item_id: item.item_id, base_version: item.base_version },
         item_id: `suggestion:${proposal}`,
         source_id: proposal,
         proposal_id: proposal,
@@ -347,6 +427,7 @@ export function queueMoves(
   warmReplies: readonly HomeWarmReply[] = [],
   decisions: readonly DecisionWork[] = [],
   weeklyWeek?: string,
+  cleared?: readonly HomeDocTarget[],
 ): QueueMove[] {
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
   // Snoozed and held work stays off Home until it returns; work already in motion stays in the one feed.
@@ -365,7 +446,7 @@ export function queueMoves(
       ...row,
       kind: "item",
       item,
-      title: contact ? contactLine(contact) : row.title,
+      title: item.doc_note ? homeDocHeadings[item.doc_note.state] : contact ? contactLine(contact) : row.title,
       record: contact ? null : item.context_label,
       contact,
       category: row.filingObjective
@@ -493,7 +574,16 @@ export function queueMoves(
   const extra = new Map<string, QueueMove>();
   for (const move of [...dateMoves, ...prepMoves, ...warmReplyMoves, ...meetingMoves, ...quietMoves])
     if (!extra.has(move.id)) extra.set(move.id, move);
-  const moves: QueueMove[] = [...items, ...decisions.map((work) => decisionMove(work, today)), ...extra.values()];
+  const clearedKeys = new Set(cleared?.map(homeDocTargetKey));
+  const remaining = (decision: Decision) =>
+    !clearedKeys.has(homeDocTargetKey({ kind: "decision", key: decision.key, digest: decision.digest }));
+  const decisionMoves = decisions.flatMap((work) => {
+    const nudges = work.nudges.filter(remaining);
+    return remaining(work.decision)
+      ? [decisionMove({ ...work, nudges }, today)]
+      : nudges.map((decision) => decisionMove({ decision, nudges: [], record: work.record }, today));
+  });
+  const moves: QueueMove[] = [...items, ...decisionMoves, ...extra.values()];
   if (weeklyWeek)
     moves.push({
       kind: "weekly_review",
@@ -506,8 +596,15 @@ export function queueMoves(
       group: "Today",
       due: null,
     });
+  const visible = clearedKeys.size
+    ? moves.filter((move) => {
+        if (move.kind !== "date" && move.kind !== "quiet") return true;
+        const target = moveNoteTarget(move);
+        return !target || !clearedKeys.has(homeDocTargetKey(target));
+      })
+    : moves;
   return moveGroups.flatMap((group) => {
-    const queued = moves.filter((move) => move.group === group);
+    const queued = visible.filter((move) => move.group === group);
     const hasPrep = queued.some((move) => move.kind === "prep");
     function priority(move: QueueMove) {
       if (move.kind === "date" || move.kind === "prep") return 0;

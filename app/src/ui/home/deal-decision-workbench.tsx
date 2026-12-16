@@ -366,6 +366,7 @@ type WorkbenchProps = {
   readOnly: boolean;
   docLinkRequest: DocLinkRequest | undefined;
   refresh: Refresh;
+  noteSave: { disabled: boolean; canSave: () => boolean };
 };
 
 function reviewDrafts(decision: InboundDecision): DraftEffect[] {
@@ -495,7 +496,15 @@ function ChangedMessages({
   );
 }
 
-export function DealDecisionWorkbench({ work, drafts, client, readOnly, docLinkRequest, refresh }: WorkbenchProps) {
+export function DealDecisionWorkbench({
+  work,
+  drafts,
+  client,
+  readOnly,
+  docLinkRequest,
+  refresh,
+  noteSave,
+}: WorkbenchProps) {
   const { decision, nudges } = work;
   const queue = useContext(DecisionSave);
   const [editing, setEditing] = useState(false);
@@ -614,6 +623,7 @@ export function DealDecisionWorkbench({ work, drafts, client, readOnly, docLinkR
           drafts={drafts}
           docLinkRequest={docLinkRequest}
           readOnly={readOnly}
+          saveLock={noteSave}
           close={() => setEditing(false)}
           busy={(value) => queue?.saving(value)}
           confirmed={() => void refresh()}

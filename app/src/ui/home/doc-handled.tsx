@@ -1,15 +1,18 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DealDecisions } from "../../../../shared/doc-deal-decisions.ts";
 import type {
   HandledEffect,
   DocHandled as HandledFeed,
+  HandledHomeNote,
   HandledItem,
   HandledReceipt,
   UndoHandled,
 } from "../../../../shared/doc-handled.ts";
+import { mountLiveRefresh } from "../live-channel.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import { DecisionNoteUndo } from "./deal-decision-workbench.tsx";
+import { homeDocChatHref } from "./home-doc-note.ts";
 import { DisclosureChevron } from "./queue-icons.tsx";
 
 const path = "/api/engine/doc/handled";
@@ -100,9 +103,29 @@ function previousDay(day: string) {
   return date.toISOString().slice(0, 10);
 }
 
-function summary(feed: HandledFeed | undefined, period: Period) {
-  if (!feed?.count) return `Doc’s handled updates from ${period}`;
-  return `Doc handled ${feed.count} ${feed.count === 1 ? "update" : "updates"} ${period}`;
+function handledNotes(feed: HandledFeed | undefined, readOnly: boolean) {
+  return readOnly ? [] : [...new Map(feed?.home_notes?.map((note) => [note.turn_id, note])).values()];
+}
+
+function summary(feed: HandledFeed | undefined, period: Period, readOnly: boolean) {
+  const count = (feed?.count ?? 0) + handledNotes(feed, readOnly).length;
+  if (!count) return `Doc’s handled updates from ${period}`;
+  return `Doc handled ${count} ${count === 1 ? "update" : "updates"} ${period}`;
+}
+
+function HandledNoteRow({ note }: { note: HandledHomeNote }) {
+  return (
+    <li className="home-handled-row">
+      <strong>{note.text}</strong>
+      <div className="home-handled-meta">
+        <time dateTime={note.time}>{formatClock(new Date(note.time))} CT</time>
+      </div>
+      <div className="home-handled-actions">
+        <a href={homeDocChatHref(note)}>Open in Ask Doc</a>
+        {note.source_href && <a href={note.source_href}>Open record</a>}
+      </div>
+    </li>
+  );
 }
 
 function Unavailable({ reload }: { reload: () => void }) {
@@ -184,20 +207,28 @@ function HandledList({
   undo: (effect: HandledEffect, control: HTMLButtonElement) => Promise<void>;
 }) {
   if (feed.isPending) return <p role="status">Loading handled updates…</p>;
-  if (!feed.data?.items.length) return feed.isSuccess ? <p role="status">No handled updates {period}.</p> : null;
+  const rows = [
+    ...(feed.data?.items.map((item) => ({ item, time: item.time })) ?? []),
+    ...handledNotes(feed.data, readOnly).map((note) => ({ note, time: note.time })),
+  ].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+  if (!rows.length) return feed.isSuccess ? <p role="status">No handled updates {period}.</p> : null;
   return (
     <>
-      {readOnly && feed.data.count > 0 && <p>Read-only session</p>}
+      {readOnly && !!feed.data?.count && <p>Read-only session</p>}
       <ul aria-label="Handled updates">
-        {feed.data.items.map((item) => (
-          <HandledRow
-            key={effectId(item.effect)}
-            item={item}
-            attempt={attempts.get(effectId(item.effect))}
-            readOnly={readOnly || feed.isError}
-            undo={(control) => void undo(item.effect, control)}
-          />
-        ))}
+        {rows.map((row) =>
+          "note" in row ? (
+            <HandledNoteRow key={row.note.turn_id} note={row.note} />
+          ) : (
+            <HandledRow
+              key={effectId(row.item.effect)}
+              item={row.item}
+              attempt={attempts.get(effectId(row.item.effect))}
+              readOnly={readOnly || feed.isError}
+              undo={(control) => void undo(row.item.effect, control)}
+            />
+          ),
+        )}
       </ul>
     </>
   );
@@ -255,7 +286,7 @@ function HandledFeedPanel({
   const closeButton = useRef<HTMLButtonElement>(null);
   const panel = useId();
   const today = useQuery({ queryKey: [...queryKey, "today", day], queryFn: ({ signal }) => readHandled(signal) });
-  const emptyToday = today.isSuccess && today.data.items.length === 0;
+  const emptyToday = today.isSuccess && today.data.items.length === 0 && !handledNotes(today.data, readOnly).length;
   const previous = previousDay(today.data?.day ?? day);
   const yesterday = useQuery({
     queryKey: [...queryKey, "yesterday", previous],
@@ -266,6 +297,10 @@ function HandledFeedPanel({
   const overview = emptyToday ? yesterday : today;
   const active = period === "yesterday" ? yesterday : today;
   const expanded = period !== null;
+
+  useEffect(() => {
+    if (!readOnly && show) return mountLiveRefresh(document, ["doc-turn"], () => cache.invalidateQueries({ queryKey }));
+  }, [cache, readOnly, show]);
 
   useLayoutEffect(() => {
     if (phone && show && expanded) dialog.current?.showModal();
@@ -326,7 +361,7 @@ function HandledFeedPanel({
         <Unavailable reload={() => void overview.refetch()} />
       </div>
     );
-  if (!period && !overview.data?.items.length) return null;
+  if (!period && !overview.data?.items.length && !handledNotes(overview.data, readOnly).length) return null;
   const contents = period && (
     <>
       <fieldset className="v2-segmented" aria-label="Handled updates day">
@@ -368,7 +403,7 @@ function HandledFeedPanel({
         aria-haspopup={phone ? "dialog" : undefined}
         onClick={() => (period ? close() : setPeriod(defaultPeriod))}
       >
-        {summary(overview.isError ? undefined : overview.data, defaultPeriod)}
+        {summary(overview.isError ? undefined : overview.data, defaultPeriod, readOnly)}
         <DisclosureChevron />
       </button>
       {phone ? (

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { askDocQuestion, askDocSuggestion, askDocSuggestionLabel, objectiveDocScope } from "../src/ui/home/ask-doc.ts";
+import { homeNoteBody, submitHomeNote } from "../src/ui/home/home-doc-note.ts";
 
 test("Ask Doc offers the next question a move calls for", () => {
   assert.equal(
@@ -56,4 +57,26 @@ test("An unsupported record sends the explicit title and question without record
     askDocQuestion("Check in on the demo suite", "Draft the follow-up.", { kind: "deal", id: "deal" }),
     "Draft the follow-up.",
   );
+});
+
+test("Home notes check the same request after a lost response and require a 202 receipt", async () => {
+  const conversation_id = "00000000-0000-4000-8000-000000000001";
+  const turn_id = "00000000-0000-4000-8000-000000000002";
+  const body = homeNoteBody({ action: "retry", conversation_id, turn_id });
+  const replies = [
+    Response.json({ conversation_id, turn_id }),
+    Response.json({ conversation_id, turn_id }, { status: 202 }),
+  ];
+  const sent: (BodyInit | null | undefined)[] = [];
+  const request = async (path: string, init: RequestInit) => {
+    assert.equal(path, "/api/engine/doc/home-notes");
+    assert.equal(init.method, "POST");
+    sent.push(init.body);
+    const reply = replies.shift();
+    if (!reply) throw Error("Missing test reply");
+    return reply;
+  };
+  assert.deepEqual(await submitHomeNote(request, body), { state: "unknown" });
+  assert.deepEqual(await submitHomeNote(request, body), { state: "accepted", receipt: { conversation_id, turn_id } });
+  assert.deepEqual(sent, [body, body]);
 });

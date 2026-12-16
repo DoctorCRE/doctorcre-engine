@@ -1,3 +1,4 @@
+import type { HomeDocTarget } from "../../../../shared/home-doc-note.ts";
 import type { HomeCardDropRequest } from "../../../../shared/home-triage.ts";
 import { dropCategoryForKey } from "./drop-reasons.ts";
 import type { InboxItem, ReviewItem, ReviewRequest } from "./inbox.tsx";
@@ -123,6 +124,25 @@ export function cardObjectives(item: InboxItem) {
 
 export type CardObjective = ReturnType<typeof cardObjectives>[number];
 
+export function cardNoteTarget(item: InboxItem, objective?: CardObjective): HomeDocTarget | undefined {
+  if (!item.engine_marks || item.section !== "inbox" || item.disposition !== "inbox" || item.waiting_reason) return;
+  const { item_id, base_version } = item.docNoteAnchor ?? item;
+  const anchor = { item_id, base_version };
+  if (objective?.kind === "draft" && Number.isSafeInteger(objective.version) && objective.version > 0)
+    return { kind: "reply_draft", ...anchor, id: objective.id, version: objective.version };
+  if (objective && "revision" in objective && objective.revision)
+    return {
+      kind: "proposal",
+      ...anchor,
+      proposal_id: objective.id,
+      activity_id: objective.activityId,
+      routing_revision: objective.revision,
+    };
+  if (item.action_id && /^(next_action|capture_post_call_action):/.test(item_id)) return { kind: "step", ...anchor };
+  if (item.source_type === "notification" && /^notification:[\da-f-]{36}$/i.test(item_id))
+    return { kind: "update", ...anchor };
+}
+
 export type ReviewDisplay = {
   editing: "draft" | "decision" | null;
   suggestionEdit: string | null;
@@ -223,6 +243,7 @@ export function removeCardDecisions(
     ...(filings && { filing_members: filings.filter((row) => !proposalIds.has(row?.proposal_id)) }),
     merged_source_ids: item.merged_source_ids.filter((id) => id !== draftId && !proposalIds.has(id)),
     ...(reanchor && {
+      docNoteAnchor: item.docNoteAnchor ?? { item_id: item.item_id, base_version: item.base_version },
       item_id: `suggestion:${first.id}`,
       source_id: first.id,
       proposal_id: first.id,

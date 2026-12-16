@@ -16,12 +16,13 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
+import type { HomeDocTarget } from "../../../../shared/home-doc-note.ts";
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
-import { openDoc } from "../doc-companion.ts";
+import { openDoc, openMountedDoc } from "../doc-companion.ts";
 import type { DocLinkRequest } from "../doc-link";
-import { DocWatches } from "../doc-watches.tsx";
+import { DocWatches, type WatchForNote } from "../doc-watches.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel";
@@ -34,6 +35,7 @@ import { CoverMenuItem, HomeActions } from "./actions";
 import { docActivity, docsRead, docsTake, docWork, wholeDollars } from "./briefing.ts";
 import {
   type CardObjective,
+  cardNoteTarget,
   cardObjectives,
   decisionCount,
   type ReviewDisplay,
@@ -81,6 +83,13 @@ import {
 } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
 import {
+  type HomeNoteIntent,
+  homeDocChatHref,
+  homeDocTargetKey,
+  homeNoteBody,
+  submitHomeNote,
+} from "./home-doc-note.ts";
+import {
   type Action,
   askRecordUrl,
   askResultUrl,
@@ -106,7 +115,7 @@ import {
 } from "./inbox";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { dismissMeetingReview, MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
-import { MoveFocus, watchScope } from "./move-focus.tsx";
+import { MoveDoc, MoveFocus, type MoveNote, watchScope } from "./move-focus.tsx";
 import {
   decisionQueue,
   type HomeMove,
@@ -116,16 +125,18 @@ import {
   moveDealFee,
   moveGroups,
   moveMatches,
+  moveNoteTarget,
   moveTone,
   outstandingDecisions,
   paneHeader,
   type QueueMove,
   queueMoves,
+  subtractHomeNotes,
   type WarmReplyMove,
 } from "./move-queue.ts";
 import { OutreachDraft } from "./outreach-draft.tsx";
 import { DisclosureChevron } from "./queue-icons.tsx";
-import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
+import { HomeDocNoticeBody, ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
   CardTile,
@@ -152,7 +163,28 @@ import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useToda
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean; detailFacts?: RecordDetail["facts"] };
 type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
-type Save = "card" | "review";
+type Save = "card" | "review" | "note";
+type NoteAttempt = {
+  intent: HomeNoteIntent;
+  body: string;
+  move: QueueMove | null;
+  watch: WatchForNote | null;
+  draftKey: string;
+  label: string;
+  selection: string;
+  objective: string | undefined;
+};
+type RefusedNote = { label: string; text: string };
+
+function noteAuthority(target: HomeDocTarget | null | undefined, move: QueueMove | null) {
+  if (target?.kind === "step") return "Doc can update this step. Sending still needs approval.";
+  if (!move || !target || target.kind === "watch" || (target.kind === "quiet" && target.subject_type !== "lead"))
+    return;
+  const affected =
+    move.kind === "decision" ? (move.work.decision.deal_name ?? move.record) : (paneHeader(move) ?? move.contact?.name);
+  if (affected) return `Doc can save an explicit note to ${affected}. Sending still needs approval.`;
+}
+
 type Undo = { items: readonly InboxItem[] } & (
   | { mark: MarkUndo }
   | { action: Action | "reopen"; until?: string; receipt?: TaskReceipt }
@@ -169,6 +201,8 @@ const EMPTY_ITEMS: readonly InboxItem[] = [];
 const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
 const snapshotQuiet = (snapshot: InboxSnapshot | undefined) =>
   snapshot && "quiet_follow_ups" in snapshot ? snapshot.quiet_follow_ups : EMPTY_QUIET;
+const snapshotNotes = (snapshot: InboxSnapshot | undefined) =>
+  snapshot && "grouped" in snapshot ? snapshot.doc_notes : undefined;
 const EMPTY_WARM_REPLIES: readonly HomeWarmReply[] = [];
 const snapshotWarmReplies = (snapshot: InboxSnapshot | undefined) =>
   snapshot && "warm_replies" in snapshot ? snapshot.warm_replies : EMPTY_WARM_REPLIES;
@@ -284,7 +318,8 @@ const visibleRow = (node: HTMLElement) =>
 const isEngineStep = (item: InboxItem) => item.engine_marks && item.source_type === "next_action";
 const isDoneStep = (item: InboxItem) =>
   item.engine_marks && item.section === "done" && item.source_state === "done" && item.action_id !== null;
-const canSnooze = (item: InboxItem) => !item.engine_marks || (item.section === "inbox" && markTarget(item.item_id));
+const canSnooze = (item: InboxItem) =>
+  !item.doc_note && (!item.engine_marks || (item.section === "inbox" && markTarget(item.item_id)));
 function homeCardCue(item: InboxItem) {
   if (item.source_state === "failed") return "Didn't go through";
   if (item.source_state === "needs_attention" && item.kind_label === "Reply draft") return "Draft ready";
@@ -703,14 +738,24 @@ function WarmReplyFocus({
   actor,
   phone,
   close,
+  notice,
 }: {
   move: WarmReplyMove;
   actor: InboxProps["actor"];
   phone: boolean;
   close: () => void;
+  notice: ReactNode;
 }) {
   return (
-    <ReviewMovePane move={move} phone={phone} close={close} openHref={move.openHref} openLabel="Open">
+    <ReviewMovePane
+      move={move}
+      header={paneHeader(move)}
+      phone={phone}
+      close={close}
+      openHref={move.openHref}
+      openLabel="Open"
+    >
+      {notice}
       <dl className="v2-pane-facts">
         {move.facts.map(({ label, value }) => (
           <div className="home-warm-reply-fact" key={label}>
@@ -730,21 +775,31 @@ function ReviewMovePane({
   close,
   openHref,
   openLabel,
+  footer,
+  title = move.title,
+  header,
+  locked = false,
+  focusComposer = false,
   children,
 }: {
-  move: QueueMove;
+  move: Pick<QueueMove, "title" | "category" | "status">;
   phone: boolean;
   close: () => void;
-  openHref: string;
+  openHref?: string;
   openLabel: string;
+  footer?: ReactNode;
+  title?: string;
+  header?: string | null;
+  locked?: boolean;
+  focusComposer?: boolean;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    if (phone) dialog.current?.showModal();
-  }, [phone]);
-  const stalled = move.kind === "decision" && move.work.decision.source.kind === "stalled";
-  const header = paneHeader(move);
+    if (!phone) return;
+    dialog.current?.showModal();
+    if (focusComposer) dialog.current?.querySelector<HTMLInputElement>(".home-ask-doc input")?.focus();
+  }, [phone, focusComposer]);
   const content = (
     <>
       <header className="v2-pane-band v2-pane-band--controls">
@@ -756,16 +811,17 @@ function ReviewMovePane({
         </div>
         {header && <span className="home-focus-context">{header}</span>}
         {phone && (
-          <button className="v2-btn v2-btn--quiet" type="button" onClick={close} aria-label="Close">
+          <button className="v2-btn v2-btn--quiet" type="button" disabled={locked} onClick={close} aria-label="Close">
             Close
           </button>
         )}
       </header>
       <div className="v2-pane-body">
-        <h2 className="v2-pane-title">{stalled ? move.work.decision.reason : move.title}</h2>
+        <h2 className="v2-pane-title">{title}</h2>
         {children}
       </div>
-      {!stalled && (
+      {footer && <div className="home-ask-doc-host">{footer}</div>}
+      {openHref && (
         <footer className="v2-pane-actions">
           <a className="v2-btn v2-btn--primary" href={openHref}>
             {openLabel}
@@ -777,7 +833,15 @@ function ReviewMovePane({
   return (
     <div className="home-focus-host">
       {phone ? (
-        <dialog ref={dialog} className="v2-sheet" onClose={close} aria-label={move.title}>
+        <dialog
+          ref={dialog}
+          className="v2-sheet"
+          onClose={close}
+          onCancel={(event) => {
+            if (locked) event.preventDefault();
+          }}
+          aria-label={move.title}
+        >
           {content}
         </dialog>
       ) : (
@@ -930,7 +994,8 @@ function Inbox({
   const mounted = useRef(true);
   const query = useQuery({
     queryKey,
-    queryFn: async ({ signal }) => (home && engineHome ? readDashboard(signal) : client.read(signal)),
+    queryFn: async ({ signal }) => (home && engineHome ? readDashboard(signal, readOnly) : client.read(signal)),
+    refetchOnWindowFocus: () => !inFlight.current.has("note"),
     // eslint-disable-next-line no-restricted-syntax -- The standalone Inbox has no live subscription. Query clears its minute clock on unmount.
     refetchInterval: () =>
       !redesigned && navigator.onLine && document.visibilityState === "visible" && !saving.size ? 60_000 : false,
@@ -976,7 +1041,8 @@ function Inbox({
     if (!redesigned) return;
     const refreshes = new Map<string, "reading" | "queued">();
     const unmount = liveTileKeys.map(([key, keyForDay]) =>
-      mountLiveRefresh(document, [key], async (notice) => {
+      mountLiveRefresh(document, key === queryKey[0] ? [key, "doc-turn"] : [key], async (notice) => {
+        if (key === queryKey[0] && inFlight.current.has("note")) return;
         const today = day(new Date());
         if (key === "home-tours" && (!notice || notice.topic === "day")) setMeetingDay(today);
 
@@ -1063,18 +1129,7 @@ function Inbox({
     retire = false,
   ) {
     const work = decisionQueue(rows, snapshot && "grouped" in snapshot ? snapshot.deal_decisions : undefined);
-    const live = queueMoves(
-      work.tiles,
-      comingUpDates.rows,
-      meetingOutcomes,
-      snapshotQuiet(snapshot),
-      meetingDay,
-      partner,
-      snapshotPreps(snapshot),
-      snapshotWarmReplies(snapshot),
-      work.decisions,
-      snapshot && dashboardWeek(meetingDay),
-    ).filter((move) => filter !== "leads" && moveMatches(move, filter));
+    const live = movesFrom(snapshot, work, work.tiles);
     const members = new Set(cardObjectives(saved).map(({ id }) => id));
     const survivors = retire
       ? []
@@ -1086,17 +1141,40 @@ function Inbox({
             !isWaitingCard(move.item),
         );
     const kept = survivors.find((move) => move.id === chosenMove?.id) ?? survivors[0];
-    const next = kept || leadMove(live, meetingDay)?.move;
+    selectAfterSave(kept || leadMove(live, meetingDay)?.move, kept);
+    return kept?.kind === "item" ? kept.item : null;
+  }
+  function movesFrom(
+    snapshot: InboxSnapshot | undefined,
+    work: ReturnType<typeof decisionQueue>,
+    rows: ReturnType<typeof decisionQueue>["tiles"],
+  ) {
+    const cleared = snapshotNotes(snapshot)?.cleared;
+    return queueMoves(
+      subtractHomeNotes(rows, cleared),
+      comingUpDates.rows,
+      meetingOutcomes,
+      snapshotQuiet(snapshot),
+      meetingDay,
+      partner,
+      snapshotPreps(snapshot),
+      snapshotWarmReplies(snapshot),
+      work.decisions,
+      snapshot && dashboardWeek(meetingDay),
+      cleared,
+    ).filter((move) => filter !== "leads" && moveMatches(move, filter));
+  }
+  function selectAfterSave(next: QueueMove | undefined, kept?: QueueMove) {
     focusSurvivingReview.current = kept?.id ?? null;
     setMoveId(next?.id ?? null);
     setReviewing(next?.kind === "item" ? next.item : null);
     if (!next) {
+      sheetOpener.current = null;
       setSheetOpen(false);
-      focusRow();
+      focusRow("list");
     } else if (!phone && !kept) {
       focusRow([next.kind === "item" ? next.item.item_id : next.id]);
     }
-    return kept?.kind === "item" ? kept.item : null;
   }
   async function retireReviewMembers(item: InboxItem, draftId: string | null, proposals: ReadonlySet<string>) {
     await cache.cancelQueries({ queryKey });
@@ -1196,7 +1274,7 @@ function Inbox({
   }, [reviewing, covering, redesigned]);
   const [selected, select] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<Pending | null>(null);
-  const busy = saving.has("card");
+  const busy = saving.has("card") || saving.has("note");
   function beginSave(save: Save) {
     const alone = !inFlight.current.size;
     inFlight.current.set(save, (inFlight.current.get(save) ?? 0) + 1);
@@ -1213,10 +1291,114 @@ function Inbox({
   }
   const [notice, setNotice] = useState("");
   const [noticeAlert, setNoticeAlert] = useState(false);
+  const [noteAttempt, setNoteAttempt] = useState<NoteAttempt>();
+  const [refusedNotes, setRefusedNotes] = useState(() => new Map<string, RefusedNote>());
+  const [savedNote, setSavedNote] = useState<string>();
+  const [watchNote, setWatchNote] = useState<WatchForNote | null>(null);
   const showNotice = useCallback((text: string, alert = false) => {
+    setSavedNote(undefined);
     setNoticeAlert(alert);
     setNotice(text);
   }, []);
+  async function saveNote(attempt: NoteAttempt) {
+    if (!docLinkRequest || readOnly || inFlight.current.size || !online) return;
+    await beginSave("note");
+    showNotice("");
+    try {
+      const result = await submitHomeNote(docLinkRequest, attempt.body);
+      if (result.state === "unknown") {
+        setNoteAttempt(attempt);
+        showNotice("Could not confirm the note. Check outcome before sending again.", true);
+        return;
+      }
+      setNoteAttempt(undefined);
+      if (result.state === "refused") {
+        if ("question" in attempt.intent) {
+          const draft = { label: attempt.label, text: attempt.intent.question };
+          setRefusedNotes((notes) => new Map(notes).set(attempt.draftKey, draft));
+        }
+        showNotice(
+          result.stale ? "This card changed. Your note was kept." : "Doc couldn't take the note. Your text was kept.",
+          true,
+        );
+        if (result.stale) {
+          const watch = attempt.watch;
+          if (watch) {
+            const [, fresh] = await Promise.all([query.refetch(), watch.refresh()]);
+            setWatchNote((selected) => (selected?.id === watch.id ? fresh : selected));
+          } else {
+            await query.refetch();
+          }
+        }
+        return;
+      }
+      setRefusedNotes((notes) => {
+        if (!notes.has(attempt.draftKey)) return notes;
+        const remaining = new Map(notes);
+        remaining.delete(attempt.draftKey);
+        return remaining;
+      });
+      await announceAcceptedNote(attempt, homeDocChatHref(result.receipt));
+    } finally {
+      endSave("note");
+    }
+  }
+  async function announceAcceptedNote(attempt: NoteAttempt, href: string) {
+    await cache.cancelQueries({ queryKey });
+    const { intent } = attempt;
+    const advance = mounted.current && noteSelection.current === attempt.selection;
+    const snapshot = cache.setQueryData<InboxSnapshot>(queryKey, (current) => {
+      if (!current || !("grouped" in current) || !current.doc_notes) return current;
+      if (intent.action === "leave") {
+        const notes = current.doc_notes;
+        return { ...current, doc_notes: { ...notes, cleared: [...notes.cleared, intent.target] } };
+      }
+      return {
+        ...current,
+        items: current.items.filter(
+          ({ doc_note }) => doc_note?.turn_id !== intent.turn_id || doc_note.conversation_id !== intent.conversation_id,
+        ),
+      };
+    });
+    if (advance) advanceAcceptedNote(attempt, snapshot);
+    if (!mounted.current) return;
+    showNotice("Note left for Doc");
+    setSavedNote(href);
+    void query.refetch().then((result) => {
+      if (mounted.current && result.isError) {
+        setNotice((current) => (current === "Note left for Doc" ? "Saved. Refresh unavailable." : current));
+      }
+    });
+  }
+  function advanceAcceptedNote(
+    { move, intent, objective: submitted }: NoteAttempt,
+    snapshot: InboxSnapshot | undefined,
+  ) {
+    setWatchNote(null);
+    const rows = dashboardCards(snapshot?.items ?? [], meetingDay);
+    const work = decisionQueue(rows, snapshot && "grouped" in snapshot ? snapshot.deal_decisions : undefined);
+    const live = movesFrom(snapshot, work, work.tiles);
+    const members = move?.kind === "item" && intent.action === "leave" ? cardObjectives(move.item) : [];
+    const at = members.findIndex(({ id }) => id === submitted);
+    const siblings = at < 0 ? members : [...members.slice(at + 1), ...members.slice(0, at)];
+    const surviving =
+      move?.kind === "item" && intent.action === "leave"
+        ? live.filter(
+            (next): next is Extract<HomeMove, { kind: "item" }> =>
+              next.kind === "item" && cardKey(next.item) === cardKey(move.item),
+          )
+        : [];
+    const objective = siblings.find((member) =>
+      surviving.some((next) => cardObjectives(next.item).some(({ id }) => id === member.id)),
+    );
+    const kept =
+      surviving.find((next) => objective && next.filingObjective === objective.id) ??
+      surviving.find(({ id }) => id === move?.id) ??
+      surviving[0];
+    pickObjective(objective && kept ? { card: kept.id, id: objective.id } : null);
+    if (kept?.id !== move?.id) setReviewDisplay(null);
+    selectAfterSave(kept ?? leadMove(live, meetingDay)?.move, kept);
+  }
   const [failures, setFailures] = useState<ItemResult[]>([]);
   const [undo, setUndo] = useState<Undo[]>([]);
   const automaticUndoKeys = useRef(new Map<string, string>());
@@ -1398,22 +1580,26 @@ function Inbox({
   useLayoutEffect(() => {
     if (snoozeCancelled) snoozeOpener.current?.focus();
   }, [snoozeCancelled]);
-  const [focusTargets, setFocusTargets] = useState<string[] | null>(null);
-  function focusRow(preferred: string[] = []) {
-    setFocusTargets([...preferred]);
+  const [focusTargets, setFocusTargets] = useState<{ preferred: string[] | "list" } | null>(null);
+  function focusRow(preferred: string[] | "list" = []) {
+    setFocusTargets({ preferred });
   }
   useLayoutEffect(() => {
     if (!focusTargets) return;
     const links = Array.from(root.current?.querySelectorAll<HTMLElement>(`[data-inbox-row] ${cardTitle}`) || []).filter(
       visibleRow,
     );
+    const { preferred } = focusTargets;
+    const row =
+      preferred === "list"
+        ? undefined
+        : (preferred
+            .map((id) => links.find((node) => node.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow === id))
+            .find(Boolean) ?? links[0]);
     const target =
-      focusTargets
-        .map((id) => links.find((node) => node.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow === id))
-        .find(Boolean) ||
-      links[0] ||
-      root.current?.querySelector<HTMLElement>(".home-queue h2, .home-slice h2") ||
-      document.querySelector<HTMLElement>("#inboxCommands button") ||
+      row ??
+      root.current?.querySelector<HTMLElement>(".home-queue h2, .home-slice h2") ??
+      document.querySelector<HTMLElement>("#inboxCommands button") ??
       root.current;
     target?.focus();
     target?.scrollIntoView({ block: "center" });
@@ -1742,7 +1928,11 @@ function Inbox({
     () => decisionQueue(tiles, redesigned ? decisionRead : undefined),
     [tiles, decisionRead, redesigned],
   );
-  const workTiles = workbench.tiles;
+  const docNotes = snapshotNotes(query.data);
+  const directionFor = (target: HomeDocTarget | undefined) =>
+    target &&
+    docNotes?.directions.find((direction) => homeDocTargetKey(direction.target) === homeDocTargetKey(target))?.text;
+  const workTiles = useMemo(() => subtractHomeNotes(workbench.tiles, docNotes?.cleared), [workbench.tiles, docNotes]);
   const decisionCoverage = workbench.decisions.length > 0 || !!decisionRead?.withdrawn.length;
   const pinnedReminder = !redesigned && pinnedTile === "reminders" && !reviewing?.covered_by_meeting ? reviewing : null;
   const drawn = {
@@ -1751,10 +1941,6 @@ function Inbox({
     waiting: useTileRows(workTiles.waiting, !redesigned && pinnedTile === "waiting" ? reviewing : null),
   };
   const homeLoaded = query.data != null;
-  useHomeTabBadge(
-    home,
-    homeLoaded ? outstandingDecisions([...workTiles.reminders, ...workTiles.inbox]) + workbench.decisions.length : null,
-  );
   const moves = queueMoves(
     drawn,
     comingUpDates.rows,
@@ -1766,6 +1952,14 @@ function Inbox({
     snapshotWarmReplies(query.data),
     workbench.decisions,
     redesigned && homeLoaded ? dashboardWeek(meetingDay) : undefined,
+    docNotes?.cleared,
+  );
+  useHomeTabBadge(
+    home,
+    homeLoaded
+      ? outstandingDecisions([...workTiles.reminders, ...workTiles.inbox]) +
+          moves.filter(({ kind }) => kind === "decision").length
+      : null,
   );
   const leadsOnly = filter === "leads";
   const showOutreach = filter === "all" || leadsOnly;
@@ -1778,7 +1972,13 @@ function Inbox({
   }[filter];
   const selectedMove = visibleMoves.find(({ id }) => id === moveId);
   const chosenMove = selectedMove ?? leadMove(visibleMoves, meetingDay)?.move;
-  if (redesigned && moveId && !selectedMove && !saving.size) setMoveId(null);
+  const noteSelection = useRef("");
+  const selectedNoteSource = watchNote
+    ? [watchNote.id, watchNote.version]
+    : chosenMove?.kind === "item"
+      ? [chosenMove.id, chosenMove.item.base_version, pickedObjective?.id, reviewDisplay?.suggestionEdit]
+      : chosenMove && moveNoteTarget(chosenMove);
+  noteSelection.current = JSON.stringify([selectedNoteSource, filter, sheetOpen]);
   const briefingMoves =
     query.data && !query.isError
       ? moves.filter(
@@ -1794,6 +1994,23 @@ function Inbox({
   const refreshDecisions = () => query.refetch();
   const coveredWatchIds = workbench.coveredWatchIds;
   const paneShown = !phone || sheetOpen;
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const host = workspace.current;
+    if (!phone || !sheetOpen || !docNotes || !viewport || !host) return;
+    const resize = () => {
+      const inset = viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      host.style.setProperty("--home-note-keyboard-inset", `${inset}px`);
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+      host.style.removeProperty("--home-note-keyboard-inset");
+    };
+  }, [phone, sheetOpen, docNotes]);
   useLayoutEffect(() => {
     if (!redesigned || !settled || !paneShown || !chosenMove || moveId) return;
     setMoveId(chosenMove.id);
@@ -1866,9 +2083,14 @@ function Inbox({
     if (leadsOnly && !phone && !openingLocked && !pickedOutreach && firstDraftId) pickOutreach(firstDraftId);
   }, [firstDraftId, leadsOnly, openingLocked, phone, pickOutreach, pickedOutreach]);
   const closeSheet = useCallback(() => {
+    setWatchNote(null);
     setSheetOpen(false);
     setReviewing(null);
   }, []);
+  if (redesigned && moveId && !selectedMove && !saving.size) {
+    setMoveId(null);
+    if (sheetOpen && !chosenMove && !watchNote && !(showOutreach && pickedOutreach)) closeSheet();
+  }
   useLayoutEffect(() => {
     if (sheetOpen || !sheetOpener.current) return;
     const opener = sheetOpener.current;
@@ -2290,7 +2512,10 @@ function Inbox({
           triage: {
             ...objectivesFor(reviewing),
             today: day(new Date()),
-            disabled: !!pending || saving.has("card") || !online,
+            disabled: !!pending || busy || !online,
+            direction: (objective: CardObjective) => {
+              if (objective.kind === "suggestion") return directionFor(cardNoteTarget(reviewing, objective));
+            },
             canSave: () => !inFlight.current.size && !pending,
             filingDismiss,
             filingReady: setCanDeclineFiling,
@@ -2650,54 +2875,82 @@ function Inbox({
     );
   }
   const row = (item: InboxItem) => renderRow(item);
-  const noticeBanner = notice ? (
-    <div className="inbox-notice" role={noticeAlert ? "alert" : "status"}>
-      <p>{notice}</p>
-      {failures.map(
-        (result) =>
-          !result.ok && (
-            <p key={result.item_id}>
-              {items.find((item) => item.item_id === result.item_id)?.title || result.item_id} ·{" "}
-              {inboxRefusal(result.error)}
-            </p>
-          ),
-      )}
-      {pending && (
-        <>
-          <button type="button" disabled={busy || !online} onClick={() => void run(pending)}>
-            {pending.request.action === "cover"
-              ? "Retry the rest"
-              : pending.request.action === "drop" && pending.request.target.kind === "card"
-                ? "Check outcome"
-                : "Retry same request"}
-          </button>
+  const refusedNoteDetails = Array.from(refusedNotes, ([key, { label, text }]) => (
+    <details key={key} className="home-refused-note">
+      <summary>Unsent note for {label}</summary>
+      <p>{text}</p>
+    </details>
+  ));
+  const noticeBanner =
+    notice || noteAttempt || (phone && refusedNotes.size > 0) ? (
+      <div className="inbox-notice" role={noticeAlert ? "alert" : "status"}>
+        {notice && <p>{notice}</p>}
+        {savedNote && (
           <button
             type="button"
-            disabled={busy || (redesigned ? switchingBlocked : !!reviewing)}
-            onClick={() => {
-              setPending(null);
-              setFailures([]);
-              showNotice("Request dismissed. Refresh to check canonical state before another action.");
-              void query.refetch();
+            onClick={(event) => {
+              const opener = event.currentTarget;
+              void openMountedDoc(savedNote, {}, () => opener.isConnected, opener).then((opened) => {
+                if (!opened && opener.isConnected) setNotice("Doc couldn’t open here. Try again.");
+              });
             }}
           >
-            Dismiss and refresh
+            Open in Ask Doc
           </button>
-        </>
-      )}
-      {!pending &&
-        availableUndo.map((previous) => (
-          <button
-            type="button"
-            key={previous.items[0]?.item_id}
-            disabled={busy || (redesigned ? switchingBlocked : !!reviewing)}
-            onClick={() => undoChange(previous)}
-          >
-            {availableUndo.length === 1 ? "Undo" : `Undo ${previous.items[0]?.title}`}
+        )}
+        {noteAttempt && (
+          <button type="button" disabled={saving.size > 0 || !online} onClick={() => void saveNote(noteAttempt)}>
+            Check outcome
           </button>
-        ))}
-    </div>
-  ) : null;
+        )}
+        {phone && refusedNoteDetails}
+        {failures.map(
+          (result) =>
+            !result.ok && (
+              <p key={result.item_id}>
+                {items.find((item) => item.item_id === result.item_id)?.title || result.item_id} ·{" "}
+                {inboxRefusal(result.error)}
+              </p>
+            ),
+        )}
+        {pending && (
+          <>
+            <button type="button" disabled={busy || !online} onClick={() => void run(pending)}>
+              {pending.request.action === "cover"
+                ? "Retry the rest"
+                : pending.request.action === "drop" && pending.request.target.kind === "card"
+                  ? "Check outcome"
+                  : "Retry same request"}
+            </button>
+            <button
+              type="button"
+              disabled={busy || (redesigned ? switchingBlocked : !!reviewing)}
+              onClick={() => {
+                setPending(null);
+                setFailures([]);
+                showNotice("Request dismissed. Refresh to check canonical state before another action.");
+                void query.refetch();
+              }}
+            >
+              Dismiss and refresh
+            </button>
+          </>
+        )}
+        {!pending &&
+          !savedNote &&
+          !noteAttempt &&
+          availableUndo.map((previous) => (
+            <button
+              type="button"
+              key={previous.items[0]?.item_id}
+              disabled={busy || (redesigned ? switchingBlocked : !!reviewing)}
+              onClick={() => undoChange(previous)}
+            >
+              {availableUndo.length === 1 ? "Undo" : `Undo ${previous.items[0]?.title}`}
+            </button>
+          ))}
+      </div>
+    ) : null;
 
   function focusMoveTitle() {
     if (!focusDetails.current || phone) return;
@@ -2735,6 +2988,7 @@ function Inbox({
 
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
+    setWatchNote(null);
     if (move.kind === "item" && move.filingObjective) pickObjective(null);
     focusDetails.current = keyboard && !phone;
     // Reselecting the open move can leave React with no state change to commit.
@@ -2798,7 +3052,8 @@ function Inbox({
           />
         </DecisionSave>
       );
-    if (move.kind !== "item" || tileOf(move.item) === "waiting" || isWaitingCard(move.item)) return null;
+    if (move.kind !== "item" || move.item.doc_note || tileOf(move.item) === "waiting" || isWaitingCard(move.item))
+      return null;
     const { snoozeButton, dropButton } = taskButtons(move.item);
     return (
       <>
@@ -2859,11 +3114,22 @@ function Inbox({
     if (followUp && opener) selectMove(followUp, opener, true);
   }
 
-  function moveDetails(move: HomeMove, activeItem: InboxItem | null, facts: RecordDetail["facts"]) {
+  function moveDetails(
+    move: HomeMove,
+    activeItem: InboxItem | null,
+    facts: RecordDetail["facts"],
+    objective: CardObjective | undefined,
+  ) {
     const item = move.kind === "item" ? move.item : null;
+    const direction = objective?.kind !== "suggestion" && directionFor(moveNoteTarget(move, objective));
     return (
       <>
         {phone && noticeBanner}
+        {direction && (
+          <p>
+            <strong>Your direction</strong> · {direction}
+          </p>
+        )}
         {item && draftDelivery(item)?.outcome === "pending" && (
           <p className="home-queue-delivery">
             <SendOutcomeBadge outcome="pending" />
@@ -2897,31 +3163,171 @@ function Inbox({
     );
   }
 
+  function noteControls(move: QueueMove | null, objective?: CardObjective): MoveNote | undefined {
+    if (readOnly || !docNotes) return;
+    const notice = move?.kind === "item" ? move.item.doc_note : undefined;
+    const target = notice
+      ? undefined
+      : move
+        ? moveNoteTarget(move, objective)
+        : watchNote && {
+            kind: "watch" as const,
+            id: watchNote.id,
+            version: watchNote.version,
+          };
+    if (!target && !notice) return;
+    const draftKey = JSON.stringify([
+      objective?.kind ?? move?.kind ?? "watch",
+      objective?.id ?? move?.id ?? watchNote?.id,
+    ]);
+    const unresolved = noteAttempt?.draftKey === draftKey;
+    const draft =
+      unresolved && "question" in noteAttempt.intent ? noteAttempt.intent.question : refusedNotes.get(draftKey)?.text;
+    return {
+      target: target ?? undefined,
+      notice,
+      authority: noteAuthority(target, move),
+      draft,
+      unresolved,
+      disabled: openingLocked || outreach.busy || !docLinkRequest || !online || !!noteAttempt,
+      saving: saving.has("note"),
+      submit(intent) {
+        if (inFlight.current.size || openingLocked || noteAttempt || outreach.busy) return;
+        void saveNote({
+          intent,
+          body: homeNoteBody(intent),
+          move,
+          watch: move ? null : watchNote,
+          draftKey,
+          label: objective?.label ?? move?.title ?? watchNote?.title ?? "Doc",
+          objective: objective?.id,
+          selection: noteSelection.current,
+        });
+      },
+    };
+  }
+
+  function renderWatchNote(watch: WatchForNote) {
+    const note = noteControls(null);
+    const direction = directionFor(note?.target);
+    return (
+      <ReviewMovePane
+        key={watch.id}
+        move={{ title: watch.title, category: "Doc watch", status: "info" }}
+        phone={phone}
+        locked={openingLocked}
+        focusComposer
+        close={closeSheet}
+        openHref={watch.href}
+        openLabel="Open source"
+        footer={
+          <MoveDoc
+            label={watch.title}
+            scope={undefined}
+            request={docLinkRequest}
+            prompt="Ask Doc about this watch…"
+            readOnly={readOnly}
+            note={note}
+            focus
+          />
+        }
+      >
+        {phone && noticeBanner}
+        <p>{watch.summary}</p>
+        {direction && (
+          <p>
+            <strong>Your direction</strong> · {direction}
+          </p>
+        )}
+      </ReviewMovePane>
+    );
+  }
+
+  function renderDecisionFocus(move: Extract<QueueMove, { kind: "decision" }>) {
+    const { decision } = move.work;
+    const direction = directionFor(moveNoteTarget(move));
+    return (
+      <ReviewMovePane
+        key={move.id}
+        move={move}
+        header={paneHeader(move)}
+        phone={phone}
+        locked={openingLocked}
+        close={closeSheet}
+        {...(decision.source.kind === "stalled"
+          ? { title: decision.reason }
+          : { openHref: `/deals?deal=${decision.deal_id}` })}
+        openLabel="Open deal"
+        footer={
+          docNotes &&
+          !readOnly && (
+            <MoveDoc
+              label={move.record ?? move.title}
+              title={move.title}
+              scope={{ kind: "deal", id: decision.deal_id }}
+              request={docLinkRequest}
+              prompt={null}
+              readOnly={readOnly}
+              note={noteControls(move)}
+            />
+          )
+        }
+      >
+        {phone && noticeBanner}
+        {direction && (
+          <p>
+            <strong>Your direction</strong> · {direction}
+          </p>
+        )}
+        <DecisionSave value={decisionSave}>
+          <DealDecisionWorkbench
+            work={move.work}
+            drafts={drafts}
+            client={client.linkedReview.client}
+            docLinkRequest={docLinkRequest}
+            readOnly={readOnly}
+            noteSave={{ disabled: saving.has("note"), canSave: () => !inFlight.current.has("note") }}
+            refresh={refreshDecisions}
+          />
+        </DecisionSave>
+      </ReviewMovePane>
+    );
+  }
+
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
-      return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
-    if (move.kind === "decision")
       return (
-        <ReviewMovePane
+        <WarmReplyFocus
           key={move.id}
+          actor={actor}
           move={move}
           phone={phone}
           close={closeSheet}
-          openHref={`/deals?deal=${move.work.decision.deal_id}`}
-          openLabel="Open deal"
-        >
-          <DecisionSave value={decisionSave}>
-            <DealDecisionWorkbench
-              work={move.work}
-              drafts={drafts}
-              client={client.linkedReview.client}
-              docLinkRequest={docLinkRequest}
-              readOnly={readOnly}
-              refresh={refreshDecisions}
-            />
-          </DecisionSave>
-        </ReviewMovePane>
+          notice={phone ? noticeBanner : null}
+        />
       );
+    if (move.kind === "decision") return renderDecisionFocus(move);
+    if (move.kind === "item" && move.item.doc_note) {
+      const notice = move.item.doc_note;
+      return (
+        <MoveFocus
+          key={move.id}
+          move={move}
+          phone={phone}
+          locked={openingLocked}
+          close={closeSheet}
+          record={{ facts: [], ...(notice.source_href && { openHref: notice.source_href }) }}
+          note={noteControls(move)}
+          readOnly={readOnly}
+        >
+          {phone && noticeBanner}
+          <HomeDocNoticeBody notice={notice} />
+        </MoveFocus>
+      );
+    }
+    return renderOrdinaryMoveFocus(move);
+  }
+  function renderOrdinaryMoveFocus(move: HomeMove) {
     const item = move.kind === "item" ? move.item : null;
     const dealId = moveDealId(move);
     const glance = dealId ? dealContext.data?.[dealId] : undefined;
@@ -2950,6 +3356,7 @@ function Inbox({
         reply={reply}
         objective={docObjective && docLabel ? { ...docObjective, label: docLabel } : docObjective}
         readOnly={readOnly}
+        note={noteControls(move, docObjective)}
         request={docLinkRequest}
         {...(move.kind === "weekly_review" && {
           weeklyReview: {
@@ -2960,7 +3367,7 @@ function Inbox({
         })}
         actions={activeItem && renderRow(activeItem, { actionsOnly: true })}
       >
-        {moveDetails(move, activeItem, record.facts)}
+        {moveDetails(move, activeItem, record.facts, docObjective)}
       </MoveFocus>
     );
   }
@@ -2996,6 +3403,7 @@ function Inbox({
     <section
       aria-label="Inbox cards"
       className={redesigned ? "home-inbox home-v2" : home ? "home-inbox" : undefined}
+      data-home-doc-notes={docNotes ? "" : undefined}
       ref={root}
       tabIndex={home ? -1 : undefined}
       onKeyDown={(event) => {
@@ -3024,6 +3432,7 @@ function Inbox({
             updatedAt={query.dataUpdatedAt}
             refreshing={query.isFetching}
             refresh={() => {
+              if (inFlight.current.has("note")) return;
               void query.refetch();
               void meetings.refetch();
               void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
@@ -3129,6 +3538,20 @@ function Inbox({
                   home
                   scope={chosenMove?.kind === "decision" ? chosenMove.work.decision.deal_id : watchScope(chosenMove)}
                   {...{ coveredWatchIds }}
+                  clearedNotes={docNotes?.cleared}
+                  leaveNote={
+                    !docNotes || readOnly || quickDisabled
+                      ? undefined
+                      : (watch, opener) => {
+                          setWatchNote(watch);
+                          setReviewing(null);
+                          pickOutreach(null);
+                          if (phone) {
+                            sheetOpener.current = opener;
+                            setSheetOpen(true);
+                          }
+                        }
+                  }
                 />
               </section>
             )}
@@ -3150,6 +3573,11 @@ function Inbox({
                 decisions={workbench.decisions}
                 withdrawn={decisionRead?.withdrawn}
               />
+            )}
+            {!phone && refusedNotes.size > 0 && (
+              <section className="home-handled" aria-label="Unsent notes for Doc">
+                {refusedNoteDetails}
+              </section>
             )}
             <DocHandled
               notes={decisionRead?.handled}
@@ -3194,6 +3622,7 @@ function Inbox({
                           if (openingLocked || value === filter) return;
                           setFilter(value);
                           setMoveId(null);
+                          setWatchNote(null);
                           if (value !== "leads") pickOutreach(null);
                           setSheetOpen(false);
                           setReviewing(null);
@@ -3269,7 +3698,9 @@ function Inbox({
           <section className="home-focus" aria-label="Selected move">
             <div>
               <div className="home-move-detail">
-                {settled && showOutreach && pickedOutreach ? (
+                {settled && watchNote && paneShown ? (
+                  renderWatchNote(watchNote)
+                ) : settled && showOutreach && pickedOutreach ? (
                   <DailyOutreachDetail outreach={outreach} phone={phone} />
                 ) : (
                   settled && chosenMove && paneShown && renderMoveFocus(chosenMove)

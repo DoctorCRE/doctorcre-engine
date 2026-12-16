@@ -5,6 +5,7 @@ import type {
   HomeDashboardCard,
   HomeDealStakes,
   HomeDisplayDeal,
+  HomeDocNotes,
   HomeInbox,
   HomeMarkReceipt,
   HomeQuietFollowUp,
@@ -90,8 +91,9 @@ export type AutomaticResolution = Readonly<{ next_step_id: string; change_id: nu
 export type HomeTileName = "reminders" | "inbox" | "waiting";
 export type InboxItem = BaseItem &
   Partial<HomeDealStakes> &
-  Pick<HomeDashboardCard, "surfaced_early" | "research_only"> &
+  Pick<HomeDashboardCard, "surfaced_early" | "research_only" | "doc_note"> &
   Readonly<{
+    docNoteAnchor?: { item_id: string; base_version: string };
     waiting_version?: number;
     partnerAsk?: PartnerAsk;
     exactProposal?: true;
@@ -306,6 +308,7 @@ export type DashboardSnapshot = Readonly<{
   grouped: true;
   engine_marks: true;
   deal_decisions?: DealDecisions | null;
+  doc_notes?: HomeDocNotes;
   items: InboxItem[];
   quiet_follow_ups: readonly HomeQuietFollowUp[];
   inquiry_count?: number;

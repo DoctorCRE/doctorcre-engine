@@ -345,7 +345,7 @@ export function mountDocCompanion(
       resume(focusComposer, replacing);
     }
     const chat = url.searchParams.get("chat");
-    const resuming = mounted && chat && active?.url.searchParams.get("chat") === chat;
+    const resuming = mounted && chat && !launch.question && active?.url.searchParams.get("chat") === chat;
     if (resuming || (!fresh && launch.ambient && active && (!clean || launch.originKey === active.originKey))) {
       present();
       return true;

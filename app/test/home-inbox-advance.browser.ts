@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
+import type { HomeDocNotes, HomeWarmReply } from "../../shared/home.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium, returnToTab } from "./browser-harness.mjs";
@@ -117,6 +118,10 @@ type HomeFixture = {
   draft?: { version: number; subject: string; body: string } & Record<string, unknown>;
   submit?: (args: Record<string, unknown>) => unknown;
   retry?: (args: Record<string, unknown>) => unknown;
+  docNotes?: HomeDocNotes;
+  warmReplies?: HomeWarmReply[];
+  leaveNote?: (body: string) => Promise<{ status: number; json: unknown } | null>;
+  beforeDashboard?: () => Promise<void>;
 };
 
 async function openHome(
@@ -137,7 +142,10 @@ async function openHome(
     theme,
   );
   await page.route("**/auth/session", (route) =>
-    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+    route.fulfill({
+      ...(remote.docNotes && { headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
   );
   await page.route("**/api/engine/deals/step-owners", (route) =>
     route.fulfill({
@@ -159,8 +167,9 @@ async function openHome(
     const items = remote.cards.filter((card) => card.tile === tile && card.section !== "done");
     return { count: items.length, items };
   };
-  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
-    route.fulfill({
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", async (route) => {
+    await remote.beforeDashboard?.();
+    return route.fulfill({
       json: {
         ok: true,
         schema_version: "home-inbox.v6",
@@ -169,9 +178,16 @@ async function openHome(
         reminders: group("reminders"),
         inbox: group("inbox"),
         waiting: group("waiting"),
+        doc_notes: remote.docNotes,
+        warm_replies: remote.warmReplies,
       },
-    }),
-  );
+    });
+  });
+  await page.route("**/api/engine/doc/home-notes", async (route) => {
+    const answer = await remote.leaveNote?.(route.request().postData() ?? "");
+    if (answer) await route.fulfill(answer);
+    else await route.abort("timedout");
+  });
   await page.route("**/api/engine/home/cards/partner_ask*", (route) => {
     const item = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
     return route.fulfill({ json: remote.cards.find((card) => card.item_id === item) ?? null });
@@ -294,6 +310,269 @@ const pane = (page: Page, title: string) =>
         .and(page.getByRole("region", { name: `Details for ${title}`, exact: true })),
     );
 const rowTitles = (page: Page) => queue(page).locator(".home-move-row .v2-row-title").allTextContents();
+
+for (const width of [1280, 390]) {
+  test(`Home notes advance the active filter after a receipt and survive reload at ${width}px`, async (t) => {
+    const first = step(301, "Confirm the test fit");
+    const next = step(302, "Check the survey");
+    const remote: HomeFixture = { cards: [first, next], dates: [], docNotes: { cleared: [], directions: [] } };
+    const sends: string[] = [];
+    const received = Promise.withResolvers<void>();
+    const accept = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<void>();
+    t.after(() => {
+      accept.resolve();
+      refresh.resolve();
+    });
+    remote.leaveNote = async (body) => {
+      sends.push(body);
+      received.resolve();
+      await accept.promise;
+      remote.beforeDashboard = () => refresh.promise;
+      remote.docNotes?.cleared.push({
+        kind: "step",
+        item_id: first.item_id,
+        base_version: "1:0:inbox",
+      });
+      return { status: 202, json: { conversation_id: id(303), turn_id: id(304) } };
+    };
+    const page = await openHome(t, remote.cards, remote, { width, height: width === 390 ? 844 : 640 });
+    await page.getByRole("button", { name: /^Tasks/ }).click();
+    if (width === 390) await move(page, "Confirm the test fit").click();
+    const field = pane(page, "Confirm the test fit").getByRole("textbox", { name: "Ask Doc" });
+    await field.fill("Hold this step until Friday.");
+    await page.getByRole("button", { name: "Leave note & clear" }).click();
+    await received.promise;
+    try {
+      assert.equal(await move(page, "Confirm the test fit").count(), 1);
+      assert.equal(await move(page, "Check the survey").getAttribute("aria-disabled"), "true");
+    } finally {
+      accept.resolve();
+    }
+    await pane(page, "Check the survey").waitFor();
+    await page.getByText("Note left for Doc", { exact: true }).waitFor();
+    assert.equal(await page.locator("#docCompanion[open]").count(), 0);
+    assert.equal(sends.length, 1);
+    const [sent] = sends;
+    assert.ok(sent);
+    assert.deepEqual(JSON.parse(sent).target, {
+      kind: "step",
+      item_id: first.item_id,
+      base_version: "1:0:inbox",
+    });
+    refresh.resolve();
+    await page.reload();
+    await move(page, "Check the survey").waitFor();
+    assert.equal(await move(page, "Confirm the test fit").count(), 0);
+  });
+}
+
+for (const removed of [false, true]) {
+  test(`Home recovers a refused note after switching cards (source removed: ${removed})`, async (t) => {
+    const first = step(305, "Check the test fit");
+    const second = step(306, "Review the later plan");
+    const text = "Hold for the architect.";
+    const sends: string[] = [];
+    const remote: HomeFixture = {
+      cards: [first, second],
+      dates: [],
+      docNotes: { cleared: [], directions: [] },
+      leaveNote: async (body) => {
+        sends.push(body);
+        if (sends.length === 1) return null;
+        remote.cards = removed
+          ? [second]
+          : [{ ...first, title: "Check the revised test fit", base_version: "2:0:inbox", action_version: 2 }, second];
+        return { status: 409, json: { error: "version_conflict" } };
+      },
+    };
+    const page = await openHome(t, remote.cards, remote);
+    const field = page.getByRole("textbox", { name: "Ask Doc" });
+    await field.fill(text);
+    await page.getByRole("button", { name: "Leave note & clear" }).click();
+    const check = page.getByRole("button", { name: "Check outcome" });
+    await check.waitFor();
+    await move(page, "Review the later plan").click();
+    await field.fill("Hold for the surveyor.");
+    await check.click();
+    await page.getByText("This card changed. Your note was kept.", { exact: true }).waitFor();
+    await pane(page, "Review the later plan").waitFor();
+    assert.equal(await field.inputValue(), "Hold for the surveyor.");
+    if (removed) {
+      await move(page, "Check the test fit").waitFor({ state: "detached" });
+      await page.getByText("Unsent note for Check the test fit", { exact: true }).click();
+      await page.getByText(text, { exact: true }).waitFor();
+    } else {
+      await move(page, "Check the revised test fit").click();
+      assert.equal(await field.inputValue(), text);
+    }
+    assert.equal(sends.length, 2);
+    assert.equal(sends[0], sends[1]);
+  });
+}
+
+test("Leaving the last phone card closes the sheet and focuses Your Moves", async (t) => {
+  const row = step(311, "Confirm the final drawing");
+  const docNotes: HomeDocNotes = { cleared: [], directions: [] };
+  const page = await openHome(
+    t,
+    [row],
+    {
+      cards: [row],
+      dates: [],
+      docNotes,
+      leaveNote: async () => {
+        docNotes.cleared.push({ kind: "step", item_id: row.item_id, base_version: "1:0:inbox" });
+        return { status: 202, json: { conversation_id: id(312), turn_id: id(313) } };
+      },
+    },
+    { width: 390, height: 844 },
+  );
+  await move(page, "Confirm the final drawing").click();
+  await page.getByRole("textbox", { name: "Ask Doc" }).fill("Wait for Friday.");
+  await page.getByRole("button", { name: "Leave note & clear" }).click();
+  await page.getByText("Note left for Doc", { exact: true }).waitFor();
+  assert.equal(await page.locator(".home-focus-host dialog[open]").count(), 0);
+  assert.equal(
+    await queue(page)
+      .getByRole("heading", { name: "Your Moves" })
+      .evaluate((heading) => heading === document.activeElement),
+    true,
+  );
+});
+
+for (const filter of ["All", "Tasks"]) {
+  for (const replay of [false, true]) {
+    for (const withMail of [false, true]) {
+      test(`Home recovers a refused note for the last phone task in ${filter} (${replay ? "Check outcome" : "direct"} 409, mail: ${withMail})`, async (t) => {
+        const title = "Confirm the final drawing";
+        const text = "Wait for Friday.";
+        const mail = withMail ? [draftCard(1)] : [];
+        let loseResponse = replay;
+        const remote: HomeFixture = {
+          cards: [step(311, title), ...mail],
+          dates: [],
+          docNotes: { cleared: [], directions: [] },
+          leaveNote: async () => {
+            if (loseResponse) {
+              loseResponse = false;
+              return null;
+            }
+            remote.cards = mail;
+            return { status: 409, json: { error: "version_conflict" } };
+          },
+        };
+        const page = await openHome(t, remote.cards, remote, { width: 390, height: 844 });
+        const activeFilter = queue(page).getByRole("button", { name: new RegExp(`^${filter} `) });
+        if (filter === "Tasks") await activeFilter.click();
+        const task = move(page, title);
+        await task.click();
+        await page.getByRole("textbox", { name: "Ask Doc" }).fill(text);
+        await page.getByRole("button", { name: "Leave note & clear" }).click();
+        if (replay) await page.getByRole("button", { name: "Check outcome" }).click();
+
+        await task.waitFor({ state: "detached" });
+        const sheet = page.locator(".home-focus-host dialog[open]");
+        const nextInSheet = withMail && filter === "All";
+        const refusedNote = nextInSheet
+          ? sheet.locator(".home-refused-note")
+          : page.locator(".home-refused-note:not(dialog *)");
+        await refusedNote.getByText(`Unsent note for ${title}`, { exact: true }).click();
+        await refusedNote.getByText(text, { exact: true }).waitFor({ state: "visible" });
+        if (nextInSheet) {
+          await sheet.getByRole("heading", { name: replyTitle, exact: true }).waitFor({ state: "visible" });
+          await sheet.getByRole("button", { name: "Close", exact: true }).click();
+          await move(page, replyTitle).waitFor({ state: "visible" });
+        }
+        assert.equal(await activeFilter.getAttribute("aria-pressed"), "true");
+        await sheet.waitFor({ state: "detached" });
+      });
+    }
+  }
+}
+
+test("Home shows a refused task note in the next warm reply phone sheet", async (t) => {
+  const title = "Confirm the final drawing";
+  const text = "Wait for Friday.";
+  const lead = "Example Doctor";
+  const remote: HomeFixture = {
+    cards: [step(311, title)],
+    dates: [],
+    docNotes: { cleared: [], directions: [] },
+    warmReplies: [
+      {
+        enrollment_id: id(314),
+        party_id: id(315),
+        name: lead,
+        practice_name: null,
+        replied_at: "2026-11-25T15:00:00Z",
+        sequence_name: "Example associates",
+        touch: 2,
+        open_url: `/leads/${id(315)}`,
+      },
+    ],
+    leaveNote: async () => {
+      remote.cards = [];
+      return { status: 409, json: { error: "version_conflict" } };
+    },
+  };
+  const page = await openHome(t, remote.cards, remote, { width: 390, height: 844 });
+  await queue(page)
+    .getByRole("button", { name: /^Tasks / })
+    .click();
+  const task = move(page, title);
+  await task.click();
+  await page.getByRole("textbox", { name: "Ask Doc" }).fill(text);
+  await page.getByRole("button", { name: "Leave note & clear" }).click();
+
+  await task.waitFor({ state: "detached" });
+  const sheet = page.getByRole("dialog", { name: lead, exact: true });
+  await sheet.getByRole("heading", { name: lead, exact: true }).waitFor({ state: "visible" });
+  const refusedNote = sheet.locator(".home-refused-note");
+  await refusedNote.getByText(`Unsent note for ${title}`, { exact: true }).click();
+  await refusedNote.getByText(text, { exact: true }).waitFor({ state: "visible" });
+  await sheet.getByText("This card changed. Your note was kept.", { exact: true }).waitFor({ state: "visible" });
+});
+
+test("Checking a late receipt leaves the newer selection open even if Ask Doc cannot dock", async (t) => {
+  const first = step(321, "Confirm the earlier plan");
+  const second = step(322, "Review the later plan");
+  const docNotes: HomeDocNotes = { cleared: [], directions: [] };
+  const sends: string[] = [];
+  const page = await openHome(t, [first, second], {
+    cards: [first, second],
+    dates: [],
+    docNotes,
+    leaveNote: async (body) => {
+      sends.push(body);
+      if (sends.length === 1) return null;
+      docNotes.cleared.push({ kind: "step", item_id: first.item_id, base_version: "1:0:inbox" });
+      return { status: 202, json: { conversation_id: id(323), turn_id: id(324) } };
+    },
+  });
+  await page.route("**/css/doc-chats.css", (route) => route.abort());
+  const earlier = pane(page, "Confirm the earlier plan").getByRole("textbox", { name: "Ask Doc" });
+  await earlier.fill("Wait for revised plans on Friday.");
+  await page.getByRole("button", { name: "Leave note & clear" }).click();
+  const check = page.getByRole("button", { name: "Check outcome" });
+  await check.waitFor();
+  await earlier.press("ControlOrMeta+A");
+  await earlier.press("M");
+  assert.equal(await earlier.inputValue(), "Wait for revised plans on Friday.");
+  await move(page, "Review the later plan").click();
+  const newer = pane(page, "Review the later plan").getByRole("textbox", { name: "Ask Doc" });
+  await newer.fill("Should we ask for dimensions?");
+  await check.click();
+  await page.getByText("Note left for Doc", { exact: true }).waitFor();
+  const origin = page.url();
+  await page.getByRole("button", { name: "Open in Ask Doc" }).click();
+  await page.getByText("Doc couldn’t open here. Try again.", { exact: true }).waitFor();
+  assert.equal(page.url(), origin);
+  assert.equal(await newer.inputValue(), "Should we ask for dimensions?");
+  assert.equal(await move(page, "Confirm the earlier plan").count(), 0);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[0], sends[1]);
+});
 
 test("Accepting an Inbox item keeps it open while decisions are left, then removes its row and opens the next one, and the last one closes the pane", async (t) => {
   const page = await openHome(t, [
