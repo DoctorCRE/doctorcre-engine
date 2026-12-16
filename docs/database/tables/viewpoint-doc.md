@@ -49,6 +49,21 @@ flowchart LR
   center --- n1
 ```
 
+### Doc brief
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc brief"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Doc chat share
 
 ```mermaid
@@ -215,6 +230,23 @@ flowchart LR
   center --- n5
   n6["Email (area)"]
   center --- n6
+```
+
+### Doc event
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc event"]
+  n0["Doc work"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
 ```
 
 ### Doc skill push event
@@ -599,6 +631,27 @@ flowchart LR
   center["Doc voice house"]
 ```
 
+### Doc work
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc work"]
+  n0["Doc event"]
+  center --- n0
+  n1["Email (area)"]
+  center --- n1
+  n2["Offers (area)"]
+  center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
+```
+
 ### Doc watch
 
 ```mermaid
@@ -721,6 +774,7 @@ flowchart LR
 | [claude_proposal](next.claude_proposal.md) (`owner_user_id`, `owner_is_partner`)                                     | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_action_preference](next.doc_action_preference.md) (`owner_user_id`, `is_account_partner`)                       | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_action_preference](next.doc_action_preference.md) (`action_kind`)                                               | [doc_action_policy](next.doc_action_policy.md) (`action_kind`)                                                 |
+| [doc_brief](next.doc_brief.md) (`owner_user_id`)                                                                     | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_chat_share](next.doc_chat_share.md) (`recipient_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_chat_share](next.doc_chat_share.md) (`conversation_id`, `owner_user_id`)                                        | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_child_job](next.doc_child_job.md) (`retry_of`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) | [doc_child_job](next.doc_child_job.md) (`id`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) |
@@ -743,6 +797,8 @@ flowchart LR
 | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                           | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                                         | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
+| [doc_event](next.doc_event.md) (`owner_user_id`)                                                                     | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_event](next.doc_event.md) (`job_id`)                                                                            | [doc_work](next.doc_work.md) (`id`)                                                                            |
 | [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                           | [change](next.change.md) (`id`)                                                                                |
 | [doc_handled_mail](next.doc_handled_mail.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                                             | [deal](next.deal.md) (`id`)                                                                                    |
@@ -786,6 +842,9 @@ flowchart LR
 | [doc_voice_curator](next.doc_voice_curator.md) (`user_id`, `partner`)                                                | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_voice_private](next.doc_voice_private.md) (`activity_id`, `owner_user_id`)                                      | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_watch](next.doc_watch.md) (`owner_user_id`, `is_account_partner`)                                               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_work](next.doc_work.md) (`decided_by_user_id`)                                                                  | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_work](next.doc_work.md) (`owner_user_id`)                                                                       | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_work](next.doc_work.md) (`event_id`)                                                                            | [doc_event](next.doc_event.md) (`id`)                                                                          |
 | [email_template_part](next.email_template_part.md) (`variant_id`)                                                    | [email_template_variant](next.email_template_variant.md) (`id`)                                                |
 | [email_template_trigger](next.email_template_trigger.md) (`template_key`)                                            | [email_template](next.email_template.md) (`key`)                                                               |
 | [email_template_variant](next.email_template_variant.md) (`template_key`)                                            | [email_template](next.email_template.md) (`key`)                                                               |
@@ -793,20 +852,23 @@ flowchart LR
 | [home_update](next.home_update.md) (`doc_turn_id`, `user_id`, `doc_conversation_id`)                                 | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
 | [introduction](next.introduction.md) (`source_job_id`)                                                               | [doc_judgment_job](next.doc_judgment_job.md) (`id`)                                                            |
 | [knowledge_concept_link](next.knowledge_concept_link.md) (`email_template_key`)                                      | [email_template](next.email_template.md) (`key`)                                                               |
+| [proposal](next.proposal.md) (`doc_work_id`)                                                                         | [doc_work](next.doc_work.md) (`id`)                                                                            |
 | [reply_draft](next.reply_draft.md) (`confirmed_doc_turn_id`, `owner_user_id`)                                        | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [reply_draft](next.reply_draft.md) (`doc_work_id`)                                                                   | [doc_work](next.doc_work.md) (`id`)                                                                            |
 | [reply_draft_release](next.reply_draft_release.md) (`doc_email_draft_id`, `mailbox_user_id`)                         | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (6) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (15)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (19)
 
 ## Tables
 
 - [Claude proposal](next.claude_proposal.md)
 - [Doc action policy](next.doc_action_policy.md)
 - [Doc action preference](next.doc_action_preference.md)
+- [Doc brief](next.doc_brief.md)
 - [Doc chat share](next.doc_chat_share.md)
 - [Doc child job](next.doc_child_job.md)
 - [Doc conversation](next.doc_conversation.md)
@@ -814,6 +876,7 @@ Numbers count foreign keys between the two areas.
 - [Doc debrief draft](next.doc_debrief_draft.md)
 - [Doc nudge draft](next.doc_nudge_draft.md)
 - [Doc email draft](next.doc_email_draft.md)
+- [Doc event](next.doc_event.md)
 - [Doc skill push event](next.doc_skill_push_event.md)
 - [Doc judgment destination](next.doc_judgment_destination.md)
 - [Doc judgment job](next.doc_judgment_job.md)
@@ -835,6 +898,7 @@ Numbers count foreign keys between the two areas.
 - [Doc voice curator](next.doc_voice_curator.md)
 - [Doc voice private](next.doc_voice_private.md)
 - [Doc voice house](next.doc_voice_house.md)
+- [Doc work](next.doc_work.md)
 - [Doc watch](next.doc_watch.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)
 - [Doc ontology revision](next.doc_ontology_revision.md)

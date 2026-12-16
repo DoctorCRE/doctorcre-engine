@@ -315,6 +315,10 @@ Apply the [mail filing policy migration](../schema/add-doc-filing-policy-read.sq
 
 [Doc preferences](../schema/add-doc-preferences.sql), [Approve doc preferences](../schema/approve-doc-preferences.sql).
 
+### Doc background work
+
+Run the [Doc loop migration](../schema/add-doc-loop.sql) with `psql -f` before enabling background detection, queueing or daily briefs. These records and their learning signals stay in the owning partner's scope during Cover.
+
 ### Email voice examples
 
 Apply the [voice migration](../schema/add-doc-voice.sql) before enabling curation. Designate the approved curator once by partner ID in a separate private setup. Until then, partners can choose personal examples only.

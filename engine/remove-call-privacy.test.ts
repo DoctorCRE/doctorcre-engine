@@ -102,7 +102,9 @@ async function catalog(db: pg.Client) {
 			where c.relnamespace = 'next'::regnamespace and not t.tgisinternal order by 1, 2`),
 		activity: await columns(db, "next.activity"),
 		nextStep: await columns(db, "next.next_step"),
-		proposal: await columns(db, "next.proposal"),
+		proposal: (await columns(db, "next.proposal")).filter(
+			({ name }) => name !== "doc_work_id",
+		),
 		changeDefaults: await read(`
 			select attname, pg_get_expr(adbin, adrelid) as default
 			from pg_attrdef join pg_attribute on attrelid = adrelid and attnum = adnum

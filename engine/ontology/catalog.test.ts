@@ -30,6 +30,11 @@ before(async () => {
 	// Rewind the current database to the schema the historical publications describe.
 	await beforeBrokerageSplits(db);
 	await db.query(`
+		alter table next.proposal drop column doc_work_id;
+		alter table next.reply_draft drop column doc_work_id;
+		drop function next.doc_brief_work();
+		drop table next.doc_brief, next.doc_event, next.doc_work;
+		delete from next.job where slug = 'doc_work';
 		drop table next.doc_deal_decision, next.doc_debrief_draft, next.doc_nudge_draft;
 		drop function next.check_doc_decision_source(), next.keep_doc_decision_links(),
 			next.lock_debrief_ask(uuid), next.doc_note_has_other_ask(uuid, uuid),

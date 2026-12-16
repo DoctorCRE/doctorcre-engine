@@ -16,6 +16,7 @@ import {
 	dispatchDocBackup,
 	dispatchDueDocBackup,
 } from "./doc-backup.ts";
+import { buildDailyDocBriefs } from "./doc-brief.ts";
 import { wakePhonePush } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
 import type { WorkDue } from "./live/core.ts";
@@ -81,6 +82,11 @@ export default Object.assign(worker, {
 		const parts = chicagoTime.formatToParts(scheduledAt);
 		const hour = Number(parts.find(({ type }) => type === "hour")?.value);
 		const minute = Number(parts.find(({ type }) => type === "minute")?.value);
+		if (hour === 5 && minute === 30 && env.DATABASE_WRITER)
+			return buildDailyDocBriefs(
+				env.DATABASE_WRITER.connectionString,
+				scheduledAt,
+			).catch(warnScheduledFailure("Doc daily brief"));
 		if ((hour >= 1 && hour < 6) || minute % 15 !== 0) return;
 
 		const marketing = async () => {

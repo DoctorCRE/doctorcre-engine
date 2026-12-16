@@ -1924,7 +1924,7 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 			await db.query(`
 		select column_name, data_type, is_nullable, column_default
 			from information_schema.columns where table_schema in ('next', 'next_partner')
-				and table_name in ('next_step', 'proposal')
+				and table_name in ('next_step', 'proposal') and column_name <> 'doc_work_id'
 			order by table_schema, table_name, ordinal_position
 	`)
 		).rows;
