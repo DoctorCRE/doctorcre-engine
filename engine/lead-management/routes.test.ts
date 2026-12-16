@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
 import {
+	leadCampaignScorecardSchema,
+	leadDailyOutreachSchema,
 	leadHubCategoriesSchema,
 	leadOutreachDueSchema,
 	leadProfileSchema,
@@ -14,6 +16,7 @@ import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
 import { blockedBy } from "../test-lock.ts";
 import { partnerApi } from "../worker.ts";
+import { hashedUuid } from "./campaigns.ts";
 import { leadManagementJobs } from "./jobs.ts";
 import { leadManagement } from "./routes.ts";
 
@@ -37,7 +40,7 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 			('${owner}', 'example_partner', true), ('${other}', 'example_colleague', true);
 		insert into role (slug, label) values ('lead', 'Lead') on conflict do nothing;
 		insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'engaged', 'Engaged') on conflict do nothing;
-		insert into how_found (slug, label) values ('public_records', 'Public records') on conflict do nothing;
+		insert into how_found (slug, label) values ('public_records', 'Public records'), ('cold_outreach', 'Cold outreach') on conflict do nothing;
 		insert into party (id, name, kind, how_found) values ('${lead}', 'Example Worked', 'person', 'public_records');
 		insert into party_role (party_id, role, stage, owner_user_id) values ('${lead}', 'lead', 'engaged', '${owner}');
 		insert into party_email (party_id, address, label, is_primary) values
@@ -559,6 +562,15 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 	assert.equal(received.outreach_status, "stopped_reply");
 	assert.ok(received.party_id);
 	await expectJson(await job("/activities", reply, "mail_capture"), 201);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select how_found, how_found_detail from party where id = $1",
+				[received.party_id],
+			)
+		).rows,
+		[{ how_found: "cold_outreach", how_found_detail: "Example Sequence" }],
+	);
 
 	const optout = mail(
 		"optout@example.test",
@@ -573,6 +585,19 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 		),
 	);
 	assert.equal(optedOut.outreach_status, "stopped_dnc");
+	const card = leadCampaignScorecardSchema.parse(
+		await expectJson(await partner("/campaigns/scorecard")),
+	);
+	assert.partialDeepStrictEqual(
+		card.sequences.find(({ slug }) => slug === "example"),
+		{
+			totals: { replied: 2, positive: 1 },
+			touches: [
+				{ step_order: 1, positive: 1 },
+				{ step_order: 2, positive: 0 },
+			],
+		},
+	);
 	const anchored = anchors.find(({ source_key }) => source_key === "reply");
 	assert.ok(anchored);
 	const profile = leadProfileSchema.parse(
@@ -833,6 +858,84 @@ test("campaign approval queues the reviewed touches and rejects edits from anoth
 	assert.partialDeepStrictEqual(await expectJson(await approve(fresh)), {
 		replayed: true,
 	});
+});
+
+test("campaign previews use the practice's sourced facts and omit sentences with missing facts", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: new Date("2026-12-15T18:00:00Z"),
+	});
+	const { db, partner } = await setup(t);
+	await db.query(`
+		update lead_sequence_step set body_template = 'Can we talk? I saw {{practice_signal}}. The estimated lease date falls {{lease_timing}}.\n\nA local item is {{corridor_signal}}.\n\nThanks for your time.'
+		where sequence_id = '${sequence}' and step_order = 1;
+		update lead_sequence_step set body_template = 'Dr. Example flagged {{practice_signal}}. Thanks again.'
+		where sequence_id = '${sequence}' and step_order = 2;
+	`);
+	const { rows } = await db.query<{ id: string }>(`
+		insert into candidate (source, source_key, source_row, name, qualification, estimated_lease_on, lease_estimate_source)
+		values ('example', 'with-facts', '{"email":"with-facts@example.test","city":"Pensacola","county":"Escambia","state":"FL"}',
+			'Example Practice', 'Example', '2027-06-01', 'Example lease record'),
+			('example', 'without-facts', '{"email":"without-facts@example.test","city":"Dothan","county":"Houston","state":"AL","corridor_signal":"Imported filler"}',
+			'Example New Practice', 'Example', null, null)
+		returning id
+	`);
+	await db.query(`
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('with-facts@example.test', 'verified', 'millionverifier', now()),
+			('without-facts@example.test', 'verified', 'millionverifier', now());
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url)
+		select id, 'nppes-weekly', 'practice_location_added', '2026-12-01', 'a new practice location near Another Example Client', 'https://example.test/filing'
+		from candidate where source_key = 'with-facts';
+		set engine.job = 'territory_radar';
+		with run as (
+			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+			values (gen_random_uuid(), 'example', now(), now(), repeat('b', 64), 1) returning id
+		)
+		insert into territory_radar_item (fingerprint, story_key, source_id, first_run_id, last_run_id,
+			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance,
+			title, summary, source_url, source_name, detected_at, updated_at)
+		select repeat('a', 64), repeat('b', 64), 'civicclerk-escambiacofl', id, id,
+			'example', 'pensacola', 'Example', 'medical', 'filed', 1, 'official', 75,
+			'Clinic expansion filed for Other Example Client', '', 'https://example.test/notice', 'Example', '2026-12-14T18:00Z', now()
+		from run
+	`);
+	const draft = await expectJson<{
+		batch_id: string;
+		previews: { recipient_email: string; step_order: number; body: string }[];
+	}>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: rows.map(({ id }) => id),
+		}),
+	);
+	const body = (email: string, step = 1) =>
+		draft.previews.find(
+			({ recipient_email, step_order }) =>
+				recipient_email === email && step_order === step,
+		)?.body;
+	assert.equal(
+		body("with-facts@example.test"),
+		"Can we talk? I saw a new practice location (dated December 1, 2026). The estimated lease date falls within the next 12 months.\n\nA local item is a medical project (filed, recorded December 14, 2026).\n\nThanks for your time.",
+	);
+	assert.equal(
+		body("without-facts@example.test"),
+		"Can we talk?\n\nThanks for your time.",
+	);
+	assert.equal(body("without-facts@example.test", 2), "Thanks again.");
+	await db.query(
+		"update lead_sequence_enrollment set batch_id = $1 where batch_id = $2",
+		[hashedUuid(["daily outreach", owner, "2026-12-15"]), draft.batch_id],
+	);
+	const daily = leadDailyOutreachSchema.parse(
+		await expectJson(await partner("/outreach/daily-batch")),
+	);
+	assert.deepEqual(
+		daily.drafts
+			.flatMap(({ touches }) => touches.map(({ body }) => body))
+			.sort(),
+		draft.previews.map(({ body }) => body).sort(),
+	);
 });
 
 test("a campaign approves only the reviewed sender and current address even without a client fingerprint", async (t) => {
@@ -1388,6 +1491,25 @@ test("a reply after claim links the existing lead and stays on the sender's Home
 			.sort(),
 	);
 	assert.deepEqual(await dashboard("example_colleague"), []);
+	const card = leadCampaignScorecardSchema.parse(
+		await expectJson(await partner("/campaigns/scorecard")),
+	);
+	assert.partialDeepStrictEqual(
+		card.sequences.find(({ slug }) => slug === "example")?.totals,
+		{
+			replied: cases.length,
+			positive: 1,
+		},
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select how_found, how_found_detail from party where id = $1",
+				[parties.get("claimed")],
+			)
+		).rows,
+		[{ how_found: "public_records", how_found_detail: null }],
+	);
 });
 
 async function queuedOutreach(
