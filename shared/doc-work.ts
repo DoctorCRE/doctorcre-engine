@@ -84,6 +84,8 @@ export const docWorkClaimPayload = z.strictObject({
 	claim_until: time,
 	run_ceiling_seconds: z.int().positive(),
 	spend_ceiling_cents: count,
+	title: text.nullable(),
+	why_now: text.nullable(),
 	event: eventFacts,
 	brief: z
 		.strictObject({

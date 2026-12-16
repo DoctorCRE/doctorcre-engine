@@ -158,6 +158,8 @@ async function takeOldest(tx: Tx, owner: string) {
 			| "claim_until"
 			| "run_ceiling_seconds"
 			| "spend_ceiling_cents"
+			| "title"
+			| "why_now"
 			| "event"
 		>
 	>`
@@ -171,7 +173,7 @@ async function takeOldest(tx: Tx, owner: string) {
 			from next_job n where w.id = n.id returning w.*
 		)
 		select w.id as work_id, w.claim_id, to_jsonb(w.claim_until) as claim_until,
-			w.run_ceiling_seconds, w.spend_ceiling_cents,
+			w.run_ceiling_seconds, w.spend_ceiling_cents, w.title, w.why_now,
 			(to_jsonb(e) - 'owner_user_id') || jsonb_build_object('source_version', ${claimedVersion}) as event
 		from claimed w join (${eventFacts}) e using (event_id, owner_user_id)
 	`.execute(tx);

@@ -209,6 +209,7 @@ function codexCounts(value: unknown): Counts {
 function cliJob(task: ModelTask) {
 	if (task.chat) return "chat";
 	const input = fields.safeParse(readJson(task.input)).data;
+	if (input?.event) return "background";
 	if (input?.job) return "child";
 	if (input?.instruction !== undefined) return "rewrite";
 	return "judgment";
@@ -427,6 +428,27 @@ const claudeStream = z.object({
 	]),
 });
 
+function modelProgress(
+	task: ModelTask,
+	chat: (report: (text: string) => void) => (line: string) => void,
+) {
+	const report = task.onProgress;
+	if (!report) return {};
+	if (cliJob(task) !== "background") return { onLine: chat(report) };
+	return {
+		onLine(line: string) {
+			const event = fields.safeParse(readJson(line)).data;
+			if (
+				event?.type === "stream_event" ||
+				event?.type === "item.updated" ||
+				event?.type === "item.completed" ||
+				event?.type === "item.started"
+			)
+				report("");
+		},
+	};
+}
+
 function claudeProgress(report: (text: string) => void) {
 	let raw = "";
 	return (line: string) => {
@@ -552,7 +574,7 @@ async function runClaude(
 	let gateRejected = false;
 	const result = await runCli(binary, args, timeout, {
 		...(task?.signal && { signal: task.signal }),
-		...(task?.onProgress && { onLine: claudeProgress(task.onProgress) }),
+		...(task && modelProgress(task, claudeProgress)),
 		cwd: allowTools || task?.chat ? homedir() : "/",
 		input: task?.chat
 			? (child) =>
@@ -1411,7 +1433,7 @@ async function runCodex(
 				env,
 				input: task.input,
 				...(task.signal && { signal: task.signal }),
-				...(task.onProgress && { onLine: codexProgress(task.onProgress) }),
+				...modelProgress(task, codexProgress),
 			},
 		),
 		Boolean(task.chat || task.homeNote),

@@ -1,23 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 
-export const followUpQuote = "Can we tour the site?";
-export const followUpAnswer = {
-	subject: "Re: Site tour",
-	body: "Are you still interested in a tour?",
-	quote: followUpQuote,
-	speech: "request",
-	what: "Answer the tour question",
-	due: null,
-	covered_step_id: null,
-};
-export const openAiReply = (result: object = followUpAnswer) =>
-	Response.json({
-		choices: [
-			{ finish_reason: "stop", message: { content: JSON.stringify(result) } },
-		],
-	});
-
 export async function quietDeal(db: Client, owner: string) {
 	const id = randomUUID();
 	const contact = randomUUID();
@@ -44,7 +27,7 @@ export async function quietEmail(
 		sender = `${deal}@example.test`,
 		to = [] as string[],
 		subject = "Site tour",
-		body = followUpQuote,
+		body = "Can we tour the site?",
 	} = {},
 ) {
 	const id = randomUUID();
@@ -63,26 +46,4 @@ export async function quietEmail(
 		[id, age, sender, body, conversation, mailbox, deal, subject, to],
 	);
 	return id;
-}
-
-export function followUpBindings(connectionString: string) {
-	return {
-		FOLLOW_UP_OPENAI_ENABLED: "true",
-		FOLLOW_UP_OPENAI_API_KEY: "fixture-openai",
-		FOLLOW_UP_OPENAI_MODEL: "fixture-model",
-		DATABASE_WRITER: { connectionString },
-		DATABASE: { connectionString },
-	};
-}
-
-// Recreate the retired queue input for the outside sender's remaining contract tests.
-export async function seedLegacyFollowUps(db: Client) {
-	await db.query(`
- insert into doc_judgment_job as j(owner_user_id,activity_id,idempotency_key,kind,follow_up_deal_id)
- select e.owner_user_id,m.activity_id,gen_random_uuid(),'follow_up_draft',e.record_id
- from doc_event e join email_mailbox m on m.activity_id=split_part(e.occurrence_key,':',3)::uuid and m.user_id=e.owner_user_id
- where e.kind='deal_quiet' order by e.created_at,e.occurrence_key
- on conflict(owner_user_id,activity_id) where kind='follow_up_draft'
- do update set state='queued',result=null where j.state='answered' and j.result='{}'::jsonb
- `);
 }

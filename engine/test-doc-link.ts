@@ -168,6 +168,7 @@ export async function runLink(
 			async fetch(url, init) {
 				const request = new Request(url, init);
 				const path = new URL(request.url).pathname;
+				if (path.endsWith("/work/claim")) return Response.json({ claim: null });
 				if (path.endsWith("/progress")) return Response.json({ cancel: false });
 				if (path.endsWith("/mcp"))
 					return claimMcpAvailable
