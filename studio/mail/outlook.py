@@ -237,6 +237,24 @@ def sender_ready(config, run=subprocess.run):
     return int(idle[1]) >= 300 * 10**9
 
 
+def automation_error(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "outlook_automation_timeout"
+    if isinstance(error, subprocess.CalledProcessError) and re.search(r"-1743(?!\d)", str(error.stderr)):
+        return "outlook_automation_denied"
+    return "outlook_automation_unavailable"
+
+
+def outlook_automation_ready(run=subprocess.run, timeout=10) -> bool:
+    try:
+        run(["/usr/bin/osascript", "-e", 'tell application "Microsoft Outlook" to get version'],
+            check=True, capture_output=True, timeout=timeout)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+        print(f"outlook-outbox {automation_error(error)}", flush=True)
+        return False
+    return True
+
+
 def script_string(value):
     tokens = {"\n": "linefeed", "\r": "return", "\t": "tab"}
     parts = re.split(r"([\n\r\t])", value)

@@ -14,7 +14,7 @@ from .intake import capture
 from .lead_outreach import lead_outreach_door
 from .live import run_live
 from .outbox import managed_bindings, sweep
-from .outlook import ADDRESS, press_outlook, sender_ready, snapshot, start_outlook
+from .outlook import ADDRESS, outlook_automation_ready, press_outlook, sender_ready, snapshot, start_outlook
 from .router import classify, route
 from .state import locked, read, save
 
@@ -156,7 +156,7 @@ def run_outbox(config, door):
     outreach = lead_outreach_door(config.credentials, config.owner)
     run_live(config.credentials,
              lambda: sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft, door), now,
-                           outreach=outreach))
+                           outreach=outreach, preflight=outlook_automation_ready))
 
 
 def inspect(config):

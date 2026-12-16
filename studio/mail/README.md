@@ -12,7 +12,7 @@ The prepaid follow-up worker checks both reply and deal follow-up guidance befor
 
 1. Apply [the job registration migration](../../schema/add-carr-retirement-jobs.sql). The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.
 2. Obtain the approved `hxprobe` executable for the profile. The existing installation builds it outside the old checkout. Keep its tested version and record its SHA-256 for the rehearsal. Set `decoder` to the absolute path of that executable. The runtime uses its `db <store-copy> <database> <files-copy>` command.
-3. Use an independent Python 3.11 or later environment on the Studio. Install the pinned dependencies from [requirements.txt](requirements.txt). Give the exact interpreter executable in the rendered plists Full Disk Access. Grant Outlook Automation to the launchd sender as part of the approved consent procedure. A copied plist does not transfer the old helper's Full Disk Access.
+3. Use an independent Python 3.11 or later environment on the Studio. Install the pinned dependencies from [requirements.txt](requirements.txt). Give the intake interpreter Full Disk Access. Install and verify the signed outbox launcher below for each Studio login.
 4. Create a 0700 work directory on the Outlook profile's APFS volume, a 0700 log directory, and a 0600 JSON config file. Keep these outside the repository. Use the existing signed-in Claude CLI for the Engine router. Use the installed `engine_credentials` file if it is private and still valid. It carries `ENGINE_URL`, `ENGINE_ACCESS_CLIENT_ID`, and `ENGINE_ACCESS_CLIENT_SECRET`.
 5. Carry forward the mailbox settings from the installed Outlook configuration. Use the same Outlook profile, account address, folder account ID, mailbox owner slug, business domain, time zone, and partner copy address. Preserve the original private state and any unacknowledged delivery receipts. Use separate state paths for each partner.
 
@@ -61,9 +61,53 @@ The Engine leaves `OUTLOOK_REPLY_SENDER` unbound. Its mailbox-specific readiness
 
 Before binding a sender, rehearse on disposable Outlook profiles with synthetic recipients. Verify that a changed account cannot inherit another sender’s approval. Recheck the exact recipients, newest partner reply, suppression and frozen attachment bytes before release. Prove a single saved-item dispatch and its exact Sent copy, including a delayed copy and a lost receipt. An unknown outcome must remain pending. Do not switch to a different sender or retry automatically.
 
+## Install the outbox and verify Outlook access
+
+From the Engine checkout, build the app with the macOS Command Line Tools. Keep the installed bundle in place across Python updates. If you rebuild it, check both permissions again.
+
+```sh
+studio/mail/launchd/build-outbox-app.sh "$HOME/Applications"
+app="$HOME/Applications/DoctorCREOutbox.app"
+codesign -dvv "$app/Contents/MacOS/DoctorCREOutbox"
+```
+
+Check for `Identifier=com.doctorcre.outlook-outbox` and a positive `Info.plist entries` count. In **System Settings > Privacy & Security > Full Disk Access**, add the app. Render the [outbox template](launchd/com.doctorcre.outlook-outbox.plist) in a private staging directory. Set `{{OUTBOX_APP}}` to the absolute path of the installed app and `{{PYTHON}}` to the virtual environment's Python executable.
+
+With the sender stopped, run this one-time check in the signed-in GUI session. Set `staged` to the rendered plist. For a second mailbox use its own label and rendered file. The temporary agent only reads Outlook's version. Running the command directly in Terminal could test Terminal's consent instead.
+
+```sh
+label=com.doctorcre.outlook-outbox
+staged="$HOME/studio-local/staging/$label.plist"
+domain="gui/$(id -u)"
+check=$(mktemp -d)
+python3 - "$staged" "$check" <<'PY'
+import pathlib, plistlib, sys
+source, folder = map(pathlib.Path, sys.argv[1:])
+job = plistlib.loads(source.read_bytes())
+probe = """from studio.mail.outlook import outlook_automation_ready
+if not outlook_automation_ready(timeout=60):
+    raise SystemExit(1)
+print('Outlook Automation ready')"""
+job["ProgramArguments"] = job["ProgramArguments"][:3] + ["-c", probe]
+job["KeepAlive"] = False
+job["StandardOutPath"] = job["StandardErrorPath"] = str(folder / "result")
+(folder / "check.plist").write_bytes(plistlib.dumps(job))
+PY
+launchctl bootstrap "$domain" "$check/check.plist" && launchctl kickstart "$domain/$label"
+```
+
+Allow DoctorCREOutbox to control Microsoft Outlook when prompted. Verify the grant under **Privacy & Security > Automation**. Wait for the job to exit, then check the result and unload the test agent.
+
+```sh
+cat "$check/result"
+launchctl bootout "$domain/$label"
+```
+
+Require `Outlook Automation ready` before installing the live agent. A failed preflight leaves new sends queued. If a send times out, preserve its state until the sender reconciles it against Sent.
+
 ## Rehearse and cut over
 
-1. Render [the three plists](launchd/) into a private staging directory. Replace `{{PYTHON}}`, `{{CONFIG}}`, `{{ENGINE_CHECKOUT}}`, and `{{LOG_DIR}}` with absolute paths. Use a plist editor or an XML-aware renderer. Run `plutil -lint` on each rendered file.
+1. Render the three `com.doctorcre.outlook-*.plist` files in [launchd](launchd/) into a private staging directory. Replace `{{PYTHON}}`, `{{OUTBOX_APP}}`, `{{CONFIG}}`, `{{ENGINE_CHECKOUT}}`, and `{{LOG_DIR}}` with absolute paths. Use a plist editor or an XML-aware renderer. Run `plutil -lint` on each rendered file.
 2. In the Studio's GUI launchd domain, rehearse with a disposable copy of the account profile and state. Give the rehearsal launcher the same Full Disk Access as the new intake launcher. Temporarily render the intake command with `inspect` in place of `intake`, remove its schedule, and give the rehearsal plist a different label and log file. Bootstrap that plist, kickstart it, read the counts, and boot it out. `inspect` opens a disposable copy and prints only mailbox, message, Sent, attachment, agenda, and follow-up counts. It leaves existing state and the Engine untouched.
 3. Compare those counts with the corresponding scoped legacy snapshot for each partner. On staging, use synthetic addresses and a synthetic approval to rehearse a late Sent copy and a lost delivery receipt. Verify that the candidate mailbox, links and attachments, and changed occurrence agree between the two runners. Reload the synthetic WebSocket peer and verify resume and reset. The hermetic tests exercise these paths with fake Outlook and Engine ports.
 4. At the approved cutover, back up the installed plists. Stop the old intake and sender and verify both have exited. Take the final intake and router state copies after they exit.
@@ -79,13 +123,15 @@ Before binding a sender, rehearse on disposable Outlook profiles with synthetic 
    The two `print` commands should report that the services are absent. The old launch command was `~/carr-local/bin/outlook-intake-copy`. Keep that helper and its consent for rollback until verification finishes.
 
    Complete the [final copy reconciliation](../../docs/system.md#retirement-rollout). Before starting the new sender, verify that its Engine contact policy blocks recipients with reconciled active holds.
-5. Install the rendered plists with mode 0600 in `~/Library/LaunchAgents`. Bootstrap and kickstart them in the GUI domain. The outbox starts at load and stays up through `KeepAlive`.
+5. Install the rendered plists with mode 0600 in `~/Library/LaunchAgents`. Set `staging` to the directory containing the verified plists. The outbox starts at load and stays up through `KeepAlive`.
 
    ```sh
    domain="gui/$(id -u)"
+   staging="$HOME/studio-local/staging"
    for job in intake outbox triage
    do
      label="com.doctorcre.outlook-$job"
+     install -m 600 "$staging/$label.plist" "$HOME/Library/LaunchAgents/$label.plist"
      launchctl bootstrap "$domain" "$HOME/Library/LaunchAgents/$label.plist"
      launchctl print "$domain/$label"
    done
