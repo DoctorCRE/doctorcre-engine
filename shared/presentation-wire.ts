@@ -73,7 +73,7 @@ export type ListingFacts<E = EvidenceRef> = {
 	zoning?: Fact<string[], E> | undefined;
 };
 
-export type CandidateIdentity = {
+type CandidateIdentity = {
 	address: {
 		street: string;
 		city?: string | undefined;
@@ -83,7 +83,7 @@ export type CandidateIdentity = {
 	suite?: string | undefined;
 	listingKey?: string | undefined;
 };
-export type Offering = "sale" | "lease" | "sale_and_lease";
+type Offering = "sale" | "lease" | "sale_and_lease";
 export type CandidateInput = {
 	source: EvidenceRef;
 	identity: CandidateIdentity;
