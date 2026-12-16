@@ -439,6 +439,48 @@ test("Leaving the last phone card closes the sheet and focuses Your Moves", asyn
   );
 });
 
+for (const filter of ["All", "Tasks"]) {
+  for (const replay of [false, true]) {
+    for (const withMail of [false, true]) {
+      test(`Home recovers a refused note for the last phone task in ${filter} (${replay ? "Check outcome" : "direct"} 409, mail: ${withMail})`, async (t) => {
+        const title = "Confirm the final drawing";
+        const text = "Wait for Friday.";
+        const mail = withMail ? [draftCard(1)] : [];
+        let loseResponse = replay;
+        const remote: HomeFixture = {
+          cards: [step(311, title), ...mail],
+          dates: [],
+          docNotes: { cleared: [], directions: [] },
+          leaveNote: async () => {
+            if (loseResponse) {
+              loseResponse = false;
+              return null;
+            }
+            remote.cards = mail;
+            return { status: 409, json: { error: "version_conflict" } };
+          },
+        };
+        const page = await openHome(t, remote.cards, remote, { width: 390, height: 844 });
+        const activeFilter = queue(page).getByRole("button", { name: new RegExp(`^${filter} `) });
+        if (filter === "Tasks") await activeFilter.click();
+        const task = move(page, title);
+        await task.click();
+        await page.getByRole("textbox", { name: "Ask Doc" }).fill(text);
+        await page.getByRole("button", { name: "Leave note & clear" }).click();
+        if (replay) await page.getByRole("button", { name: "Check outcome" }).click();
+
+        await task.waitFor({ state: "detached" });
+        const refusedNote = page.locator(".home-refused-note:not(dialog *)");
+        await refusedNote.getByText(`Unsent note for ${title}`, { exact: true }).click();
+        await refusedNote.getByText(text, { exact: true }).waitFor({ state: "visible" });
+        assert.equal(await activeFilter.getAttribute("aria-pressed"), "true");
+        assert.equal(await page.locator(".home-focus-host dialog[open]").count(), 0);
+        if (withMail && filter === "All") await move(page, replyTitle).waitFor({ state: "visible" });
+      });
+    }
+  }
+}
+
 test("Checking a late receipt leaves the newer selection open even if Ask Doc cannot dock", async (t) => {
   const first = step(321, "Confirm the earlier plan");
   const second = step(322, "Review the later plan");

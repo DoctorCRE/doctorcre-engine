@@ -1976,7 +1976,6 @@ function Inbox({
       ? [chosenMove.id, chosenMove.item.base_version, pickedObjective?.id, reviewDisplay?.suggestionEdit]
       : chosenMove && moveNoteTarget(chosenMove);
   noteSelection.current = JSON.stringify([selectedNoteSource, filter, sheetOpen]);
-  if (redesigned && moveId && !selectedMove && !saving.size) setMoveId(null);
   const briefingMoves =
     query.data && !query.isError
       ? moves.filter(
@@ -2085,6 +2084,10 @@ function Inbox({
     setSheetOpen(false);
     setReviewing(null);
   }, []);
+  if (redesigned && moveId && !selectedMove && !saving.size) {
+    setMoveId(null);
+    if (sheetOpen && !watchNote) closeSheet();
+  }
   useLayoutEffect(() => {
     if (sheetOpen || !sheetOpener.current) return;
     const opener = sheetOpener.current;
