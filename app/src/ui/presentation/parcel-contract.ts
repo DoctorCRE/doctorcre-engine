@@ -9,63 +9,6 @@ export const SUPPORTED_PARCEL_COUNTIES = [
   { fips: "48201", label: "Harris County, TX (48201) · StratMap partial" },
 ] as const;
 
-const STREET_ABBREVIATIONS: Readonly<Record<string, string>> = {
-  AVENUE: "AVE",
-  BOULEVARD: "BLVD",
-  CIRCLE: "CIR",
-  COURT: "CT",
-  DRIVE: "DR",
-  EAST: "E",
-  EXPRESSWAY: "EXPY",
-  FREEWAY: "FWY",
-  HIGHWAY: "HWY",
-  LANE: "LN",
-  NORTH: "N",
-  NORTHEAST: "NE",
-  NORTHWEST: "NW",
-  PARKWAY: "PKWY",
-  PLACE: "PL",
-  ROAD: "RD",
-  SOUTH: "S",
-  SOUTHEAST: "SE",
-  SOUTHWEST: "SW",
-  STREET: "ST",
-  TERRACE: "TER",
-  TRAIL: "TRL",
-  WAY: "WAY",
-  WEST: "W",
-};
-
-function normalizeSitusStreet(street: string): string {
-  const cleaned = street.toUpperCase().replace(/[.,#]/g, " ").replace(/\s+/g, " ").trim();
-  if (!cleaned) return "";
-  return cleaned
-    .split(" ")
-    .map((token) => STREET_ABBREVIATIONS[token] ?? token)
-    .join(" ");
-}
-
-function normalizeOptional(value: string | undefined): string {
-  return value ? value.trim().toUpperCase().replace(/\s+/g, " ") : "";
-}
-
-export function candidateIdentityKey(
-  candidateId: string,
-  identity: Candidate["identity"],
-  offering: Candidate["offering"],
-): string {
-  return JSON.stringify([
-    candidateId.toLowerCase(),
-    normalizeSitusStreet(identity.address.street),
-    normalizeOptional(identity.address.city),
-    normalizeOptional(identity.address.region),
-    normalizeOptional(identity.address.postalCode),
-    normalizeOptional(identity.suite),
-    normalizeOptional(identity.listingKey),
-    offering,
-  ]);
-}
-
 const researchEvidenceSchema = z.strictObject({
   kind: z.literal("research"),
   provider: z.string(),
@@ -225,116 +168,11 @@ export type ParcelLookupRequest = {
   geoId?: string | undefined;
 };
 
-type SourcedFact<T> = Extract<Fact<T>, { state: "sourced" }>;
-
-function factValueKey(value: unknown): string {
-  if (Array.isArray(value)) {
-    return JSON.stringify(value.map((item) => (typeof item === "string" ? item.trim().toUpperCase() : item)));
-  }
-  if (typeof value === "string") return JSON.stringify(value.trim().toUpperCase());
-  if (typeof value === "object" && value !== null) {
-    return JSON.stringify(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
-  }
-  return JSON.stringify(value);
-}
-
-function evidenceKey(ref: EvidenceRef): string {
-  switch (ref.kind) {
-    case "listing":
-      return `listing:${ref.documentId}:${ref.digest}:${ref.page}:${ref.anchor}`;
-    case "research":
-      return `research:${ref.provider}:${ref.dataset}:${ref.recordKey}:${ref.field}`;
-    case "partner":
-      return `partner:${ref.rowKey}:${ref.attestation}`;
-  }
-}
-
-function mergeEvidence(
-  existing: readonly [EvidenceRef, ...EvidenceRef[]],
-  incoming: readonly [EvidenceRef, ...EvidenceRef[]],
-): [EvidenceRef, ...EvidenceRef[]] {
-  const seen = new Set(existing.map(evidenceKey));
-  const merged: [EvidenceRef, ...EvidenceRef[]] = [...existing];
-  for (const ref of incoming) {
-    const key = evidenceKey(ref);
-    if (seen.has(key) || merged.length >= 12) continue;
-    seen.add(key);
-    merged.push(ref);
-  }
-  return merged;
-}
-
-function foldSourcedChoice<T>(existing: Fact<T> | undefined, incoming: SourcedFact<T>): Fact<T> {
-  if (!existing || existing.state === "unknown") return incoming;
-  const incomingKey = factValueKey(incoming.value);
-  if (existing.state === "sourced") {
-    if (factValueKey(existing.value) === incomingKey) {
-      return {
-        state: "sourced",
-        value: existing.value,
-        evidence: mergeEvidence(existing.evidence, incoming.evidence),
-      };
-    }
-    return { state: "conflict", choices: [existing, incoming] };
-  }
-  let matched = false;
-  const updated = existing.choices.map((choice) => {
-    if (factValueKey(choice.value) !== incomingKey) return choice;
-    matched = true;
-    return {
-      state: "sourced" as const,
-      value: choice.value,
-      evidence: mergeEvidence(choice.evidence, incoming.evidence),
-    };
-  });
-  if (!matched && updated.length < 12) updated.push(incoming);
-  const [first, second, ...rest] = updated;
-  if (!first || !second) return incoming;
-  return { state: "conflict", choices: [first, second, ...rest] };
-}
-
-function mergeSingleFact<T>(existing: Fact<T> | undefined, incoming: Fact<T> | undefined): Fact<T> | undefined {
-  if (!incoming) return existing;
-  if (incoming.state === "unknown") {
-    if (existing && existing.state !== "unknown") return existing;
-    return incoming;
-  }
-  if (incoming.state === "sourced") return foldSourcedChoice(existing, incoming);
-  let current = existing;
-  for (const choice of incoming.choices) {
-    current = foldSourcedChoice(current, choice);
-  }
-  return current;
-}
-
-export function mergeCandidateParcelFacts(
-  existing: ListingFacts,
-  incoming: ListingFacts,
-  options: { includeOwnerOfRecord: boolean },
-): ListingFacts {
-  const parcelId = mergeSingleFact(existing.parcelId, incoming.parcelId);
-  const ownerOfRecord = options.includeOwnerOfRecord
-    ? mergeSingleFact(existing.ownerOfRecord, incoming.ownerOfRecord)
-    : existing.ownerOfRecord;
-  const assessedValue = mergeSingleFact(existing.assessedValue, incoming.assessedValue);
-  const marketValue = mergeSingleFact(existing.marketValue, incoming.marketValue);
-  const taxableValue = mergeSingleFact(existing.taxableValue, incoming.taxableValue);
-  const buildingArea = mergeSingleFact(existing.buildingArea, incoming.buildingArea);
-  const landArea = mergeSingleFact(existing.landArea, incoming.landArea);
-  const yearBuilt = mergeSingleFact(existing.yearBuilt, incoming.yearBuilt);
-  const landUse = mergeSingleFact(existing.landUse, incoming.landUse);
-  const zoning = mergeSingleFact(existing.zoning, incoming.zoning);
-  return {
-    ...existing,
-    ...(parcelId !== undefined && { parcelId }),
-    ...(ownerOfRecord !== undefined && { ownerOfRecord }),
-    ...(assessedValue !== undefined && { assessedValue }),
-    ...(marketValue !== undefined && { marketValue }),
-    ...(taxableValue !== undefined && { taxableValue }),
-    ...(buildingArea !== undefined && { buildingArea }),
-    ...(landArea !== undefined && { landArea }),
-    ...(yearBuilt !== undefined && { yearBuilt }),
-    ...(landUse !== undefined && { landUse }),
-    ...(zoning !== undefined && { zoning }),
-  };
-}
+export type ParcelApplyRequest = {
+  candidateId: string;
+  baseRevision: number;
+  idempotencyKey: string;
+  identityKey: string;
+  includeOwnerOfRecord: boolean;
+  lookup: ParcelLookupResult;
+};

@@ -198,199 +198,95 @@ export function mergeParcelFacts(
 	};
 }
 
-export async function lookupCandidateParcel(
-	rawInput: ParcelLookupRequest,
-	options: ParcelLookupOptions = {},
-): Promise<ParcelLookupResult> {
-	const input = parcelLookupRequestSchema.parse(rawInput);
-	const retrievedOn = options.retrievedOn ?? todayIsoDate();
-	const identityKey = candidateIdentityKey(
-		input.candidateId,
-		input.identity,
-		input.offering,
-	);
-	const jurisdiction = resolveJurisdiction(input.countyFips);
-	if (!jurisdiction) {
-		const reason = input.countyFips
-			? `County FIPS ${input.countyFips} is not supported for public parcel lookup`
-			: "Verified county FIPS is required; city name and sales territory cannot select county";
-		return parcelLookupResultSchema.parse({
-			status: "unsupported",
-			candidateId: input.candidateId,
-			baseRevision: input.baseRevision,
-			identityKey,
-			countyFips: input.countyFips ?? null,
-			adapterVersion: PARCEL_ADAPTER_VERSION,
-			retrievedOn,
-			sources: [],
-			reason,
-		});
-	}
+type CountyLookupOutcome = {
+	sources: ParcelSourceStatus[];
+	travisFacts: ListingFacts;
+	rollStatus?: RollStatus | undefined;
+	travisGeoId?: string | undefined;
+	travisSitus?: string | undefined;
+	travisMatched: boolean;
+	travisUnavailable: boolean;
+	taxSummary?: ParcelTaxSummary | undefined;
+	zoningFact: Fact<string[]>;
+};
 
-	const sources: ParcelSourceStatus[] = [];
-	const stratmap = await queryStratMap(
-		{
-			countyFips: jurisdiction.fips,
-			parcelId: input.parcelId,
-			geoId: input.geoId,
-			situsStreet: input.identity.address.street,
-		},
-		{
-			...(options.fetchImpl && { fetchImpl: options.fetchImpl }),
-			...(options.stratmapUrl && { endpointUrl: options.stratmapUrl }),
-			retrievedOn,
-			...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
-		},
-	);
-	sources.push(stratmap.source);
-
-	if (stratmap.status === "ambiguous") {
-		return parcelLookupResultSchema.parse({
-			status: "ambiguous",
-			candidateId: input.candidateId,
-			baseRevision: input.baseRevision,
-			identityKey,
-			countyFips: jurisdiction.fips,
-			adapterVersion: PARCEL_ADAPTER_VERSION,
-			retrievedOn,
-			sources,
-			matches: stratmap.matches,
-		});
-	}
-
-	const resolvedParcelId =
-		stratmap.status === "matched" ? stratmap.parcelId : input.parcelId;
-
-	if (!resolvedParcelId) {
-		const status =
-			stratmap.status === "unavailable" ? "unavailable" : "no_match";
-		const reason =
-			stratmap.status === "matched"
-				? "No matching parcel found"
-				: stratmap.reason;
-		return parcelLookupResultSchema.parse({
-			status,
-			candidateId: input.candidateId,
-			baseRevision: input.baseRevision,
-			identityKey,
-			countyFips: jurisdiction.fips,
-			adapterVersion: PARCEL_ADAPTER_VERSION,
-			retrievedOn,
-			sources,
-			reason,
-		});
-	}
-
-	let travisFacts: ListingFacts = {};
-	let rollStatus: RollStatus | undefined;
-	let travisGeoId: string | undefined;
-	let travisSitus: string | undefined;
-	let travisMatched = false;
-	let travisUnavailable = false;
-	let taxSummary: ParcelTaxSummary | undefined;
-	let zoningFact: Fact<string[]> = { state: "unknown", reason: "unavailable" };
-
-	if (jurisdiction.directAppraisal === "travis_cad") {
-		const [appraisal, tax, zoning] = await Promise.all([
-			queryTravisAppraisal(
-				{ countyFips: jurisdiction.fips, accountId: resolvedParcelId },
+async function lookupCountySources(
+	jurisdiction: NonNullable<ReturnType<typeof resolveJurisdiction>>,
+	resolvedParcelId: string,
+	geometry: Parameters<typeof queryAustinZoning>[0]["geometry"],
+	retrievedOn: string,
+	options: ParcelLookupOptions,
+): Promise<CountyLookupOutcome> {
+	if (jurisdiction.directAppraisal !== "travis_cad") {
+		return {
+			sources: [
 				{
-					...(options.fetchImpl && { fetchImpl: options.fetchImpl }),
-					baseUrl: options.travisAppraisalBaseUrl,
+					source: "travis_cad",
+					provider: "County Appraisal District",
+					status: "unsupported",
 					retrievedOn,
-					...(options.timeoutMs !== undefined && {
-						timeoutMs: options.timeoutMs,
-					}),
+					reason: `Direct county appraisal adapter is not yet supported for FIPS ${jurisdiction.fips}`,
 				},
-			),
-			queryTravisTax(
-				{ countyFips: jurisdiction.fips, accountId: resolvedParcelId },
 				{
-					...(options.fetchImpl && { fetchImpl: options.fetchImpl }),
-					baseUrl: options.travisTaxBaseUrl,
+					source: "austin_zoning",
+					provider: "Municipal Zoning GIS",
+					status: "unsupported",
 					retrievedOn,
-					...(options.timeoutMs !== undefined && {
-						timeoutMs: options.timeoutMs,
-					}),
+					reason: `Municipal zoning GIS adapter is not yet supported for FIPS ${jurisdiction.fips}`,
 				},
-			),
-			queryAustinZoning(
-				{
-					countyFips: jurisdiction.fips,
-					parcelId: resolvedParcelId,
-					geometry:
-						stratmap.status === "matched" ? stratmap.geometry : undefined,
-				},
-				{
-					...(options.fetchImpl && { fetchImpl: options.fetchImpl }),
-					endpointUrl: options.austinZoningUrl,
-					retrievedOn,
-					...(options.timeoutMs !== undefined && {
-						timeoutMs: options.timeoutMs,
-					}),
-				},
-			),
-		]);
-		sources.push(appraisal.source, tax.source, zoning.source);
-		if (appraisal.status === "matched") {
-			travisMatched = true;
-			travisFacts = appraisal.facts;
-			rollStatus = appraisal.rollStatus;
-			travisGeoId = appraisal.geoId;
-			travisSitus = appraisal.situsAddress;
-		} else if (appraisal.status === "unavailable") {
-			travisUnavailable = true;
-		}
-		if (tax.status === "matched") {
-			taxSummary = tax.taxSummary;
-		}
-		if (zoning.status === "matched") {
-			zoningFact = zoning.zoning;
-		}
-	} else {
-		sources.push(
-			{
-				source: "travis_cad",
-				provider: "County Appraisal District",
-				status: "unsupported",
-				retrievedOn,
-				reason: `Direct county appraisal adapter is not yet supported for FIPS ${jurisdiction.fips}`,
-			},
-			{
-				source: "austin_zoning",
-				provider: "Municipal Zoning GIS",
-				status: "unsupported",
-				retrievedOn,
-				reason: `Municipal zoning GIS adapter is not yet supported for FIPS ${jurisdiction.fips}`,
-			},
-		);
+			],
+			travisFacts: {},
+			travisMatched: false,
+			travisUnavailable: false,
+			zoningFact: { state: "unknown", reason: "unavailable" },
+		};
 	}
 
-	const anyMatched = stratmap.status === "matched" || travisMatched;
-	if (!anyMatched) {
-		const status =
-			stratmap.status === "unavailable" || travisUnavailable
-				? "unavailable"
-				: "no_match";
-		return parcelLookupResultSchema.parse({
-			status,
-			candidateId: input.candidateId,
-			baseRevision: input.baseRevision,
-			identityKey,
-			countyFips: jurisdiction.fips,
-			adapterVersion: PARCEL_ADAPTER_VERSION,
-			retrievedOn,
-			sources,
-			reason:
-				status === "unavailable"
-					? "Public parcel sources are currently unavailable"
-					: "No matching parcel record found for the supplied account",
-		});
-	}
+	const shared = {
+		...(options.fetchImpl && { fetchImpl: options.fetchImpl }),
+		retrievedOn,
+		...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
+	};
+	const [appraisal, tax, zoning] = await Promise.all([
+		queryTravisAppraisal(
+			{ countyFips: jurisdiction.fips, accountId: resolvedParcelId },
+			{ ...shared, baseUrl: options.travisAppraisalBaseUrl },
+		),
+		queryTravisTax(
+			{ countyFips: jurisdiction.fips, accountId: resolvedParcelId },
+			{ ...shared, baseUrl: options.travisTaxBaseUrl },
+		),
+		queryAustinZoning(
+			{ countyFips: jurisdiction.fips, parcelId: resolvedParcelId, geometry },
+			{ ...shared, endpointUrl: options.austinZoningUrl },
+		),
+	]);
+	return {
+		sources: [appraisal.source, tax.source, zoning.source],
+		travisFacts: appraisal.status === "matched" ? appraisal.facts : {},
+		rollStatus:
+			appraisal.status === "matched" ? appraisal.rollStatus : undefined,
+		travisGeoId: appraisal.status === "matched" ? appraisal.geoId : undefined,
+		travisSitus:
+			appraisal.status === "matched" ? appraisal.situsAddress : undefined,
+		travisMatched: appraisal.status === "matched",
+		travisUnavailable: appraisal.status === "unavailable",
+		taxSummary: tax.status === "matched" ? tax.taxSummary : undefined,
+		zoningFact:
+			zoning.status === "matched"
+				? zoning.zoning
+				: { state: "unknown", reason: "unavailable" },
+	};
+}
 
-	const stratFacts = stratmap.status === "matched" ? stratmap.facts : {};
+function combineLookupFacts(
+	travisFacts: ListingFacts,
+	stratFacts: ListingFacts,
+	travisMatched: boolean,
+	zoningFact: Fact<string[]>,
+): ListingFacts {
 	const appraisalUnknown = travisMatched ? "not_reported" : "unavailable";
-	const facts: ListingFacts = {
+	return {
 		parcelId: combineDistrictFact(
 			travisFacts.parcelId,
 			stratFacts.parcelId,
@@ -438,33 +334,153 @@ export async function lookupCandidateParcel(
 		),
 		zoning: zoningFact,
 	};
+}
 
-	const geoId =
-		travisGeoId ?? (stratmap.status === "matched" ? stratmap.geoId : undefined);
-	const situsAddress =
-		travisSitus ??
-		(stratmap.status === "matched" ? stratmap.situsAddress : undefined);
+type LookupBase = {
+	candidateId: string;
+	baseRevision: number;
+	identityKey: string;
+	adapterVersion: string;
+	retrievedOn: string;
+};
+
+function resolveMatchedOutcome(
+	base: LookupBase,
+	countyFips: string,
+	resolvedParcelId: string,
+	stratmap: Awaited<ReturnType<typeof queryStratMap>>,
+	county: CountyLookupOutcome,
+	sources: ParcelSourceStatus[],
+): ParcelLookupResult {
+	if (stratmap.status !== "matched" && !county.travisMatched) {
+		const isUnavailable =
+			stratmap.status === "unavailable" || county.travisUnavailable;
+		return parcelLookupResultSchema.parse({
+			...base,
+			status: isUnavailable ? "unavailable" : "no_match",
+			countyFips,
+			sources,
+			reason: isUnavailable
+				? "Public parcel sources are currently unavailable"
+				: "No matching parcel record found for the supplied account",
+		});
+	}
+
+	const matchedStratmap = stratmap.status === "matched" ? stratmap : undefined;
+	const facts = combineLookupFacts(
+		county.travisFacts,
+		matchedStratmap?.facts ?? {},
+		county.travisMatched,
+		county.zoningFact,
+	);
+	const geoId = county.travisGeoId ?? matchedStratmap?.geoId;
+	const situsAddress = county.travisSitus ?? matchedStratmap?.situsAddress;
 
 	return parcelLookupResultSchema.parse({
+		...base,
 		status: "matched",
-		candidateId: input.candidateId,
-		baseRevision: input.baseRevision,
-		identityKey,
-		countyFips: jurisdiction.fips,
-		adapterVersion: PARCEL_ADAPTER_VERSION,
-		retrievedOn,
+		countyFips,
 		sources,
 		parcel: {
-			parcelKey: `${jurisdiction.fips}:${resolvedParcelId}`,
-			countyFips: jurisdiction.fips,
+			parcelKey: `${countyFips}:${resolvedParcelId}`,
+			countyFips,
 			parcelId: resolvedParcelId,
 			...(geoId && { geoId }),
 			...(situsAddress && { situsAddress }),
-			...(rollStatus && { rollStatus }),
+			...(county.rollStatus && { rollStatus: county.rollStatus }),
 			facts,
-			...(taxSummary && { taxSummary }),
+			...(county.taxSummary && { taxSummary: county.taxSummary }),
 		},
 	});
+}
+
+export async function lookupCandidateParcel(
+	rawInput: ParcelLookupRequest,
+	options: ParcelLookupOptions = {},
+): Promise<ParcelLookupResult> {
+	const input = parcelLookupRequestSchema.parse(rawInput);
+	const retrievedOn = options.retrievedOn ?? todayIsoDate();
+	const base: LookupBase = {
+		candidateId: input.candidateId,
+		baseRevision: input.baseRevision,
+		identityKey: candidateIdentityKey(
+			input.candidateId,
+			input.identity,
+			input.offering,
+		),
+		adapterVersion: PARCEL_ADAPTER_VERSION,
+		retrievedOn,
+	};
+	const jurisdiction = resolveJurisdiction(input.countyFips);
+	if (!jurisdiction) {
+		return parcelLookupResultSchema.parse({
+			...base,
+			status: "unsupported",
+			countyFips: input.countyFips ?? null,
+			sources: [],
+			reason: input.countyFips
+				? `County FIPS ${input.countyFips} is not supported for public parcel lookup`
+				: "Verified county FIPS is required; city name and sales territory cannot select county",
+		});
+	}
+
+	const stratmap = await queryStratMap(
+		{
+			countyFips: jurisdiction.fips,
+			parcelId: input.parcelId,
+			geoId: input.geoId,
+			situsStreet: input.identity.address.street,
+		},
+		{
+			...(options.fetchImpl && { fetchImpl: options.fetchImpl }),
+			...(options.stratmapUrl && { endpointUrl: options.stratmapUrl }),
+			retrievedOn,
+			...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
+		},
+	);
+	const sources: ParcelSourceStatus[] = [stratmap.source];
+
+	if (stratmap.status === "ambiguous") {
+		return parcelLookupResultSchema.parse({
+			...base,
+			status: "ambiguous",
+			countyFips: jurisdiction.fips,
+			sources,
+			matches: stratmap.matches,
+		});
+	}
+
+	const resolvedParcelId =
+		stratmap.status === "matched" ? stratmap.parcelId : input.parcelId;
+	if (!resolvedParcelId) {
+		return parcelLookupResultSchema.parse({
+			...base,
+			status: stratmap.status === "unavailable" ? "unavailable" : "no_match",
+			countyFips: jurisdiction.fips,
+			sources,
+			reason:
+				stratmap.status === "matched"
+					? "No matching parcel found"
+					: stratmap.reason,
+		});
+	}
+
+	const county = await lookupCountySources(
+		jurisdiction,
+		resolvedParcelId,
+		stratmap.status === "matched" ? stratmap.geometry : undefined,
+		retrievedOn,
+		options,
+	);
+	sources.push(...county.sources);
+	return resolveMatchedOutcome(
+		base,
+		jurisdiction.fips,
+		resolvedParcelId,
+		stratmap,
+		county,
+		sources,
+	);
 }
 
 export type ParcelProjectionResult =

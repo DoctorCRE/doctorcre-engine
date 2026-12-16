@@ -29,14 +29,14 @@ const STRATMAP_OUT_FIELDS = [
 	"situs_stat",
 	"situs_zip",
 	"tax_year",
-	"date_acq",
 	"mkt_value",
 	"legal_area",
 	"gis_area",
-	"lgl_area_u",
+	"lgl_area_unit",
+	"gis_area_unit",
 	"year_built",
-	"stat_land_",
-	"loc_land_u",
+	"stat_land_use",
+	"loc_land_use",
 ] as const;
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._\-\s]{1,64}$/;
@@ -147,20 +147,19 @@ function readIntInRange(
 	return value >= min && value <= max ? value : undefined;
 }
 
-function readIsoDate(
-	attrs: Record<string, unknown>,
-	key: string,
-): string | undefined {
-	const value = attrs[key];
-	if (typeof value === "string") {
-		const match = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
-		if (match?.[1]) return match[1];
-	}
-	if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-		const parsed = new Date(value);
-		if (!Number.isNaN(parsed.getTime())) {
-			return parsed.toISOString().slice(0, 10);
-		}
+function parseAreaUnit(raw: string | undefined): "acre" | "sq_ft" | undefined {
+	const unit = raw?.toUpperCase();
+	if (!unit) return undefined;
+	if (unit === "AC" || unit === "ACRE" || unit === "ACRES") return "acre";
+	if (
+		unit === "SF" ||
+		unit === "SQFT" ||
+		unit === "SQ_FT" ||
+		unit === "SQ FT" ||
+		unit === "SQUARE FEET" ||
+		unit === "SQUARE FOOT"
+	) {
+		return "sq_ft";
 	}
 	return undefined;
 }
@@ -169,18 +168,14 @@ function readLandArea(
 	attrs: Record<string, unknown>,
 ): { amount: number; unit: "acre" | "sq_ft"; field: string } | undefined {
 	const legalArea = readNumber(attrs, "legal_area");
-	const unitRaw = readString(attrs, "lgl_area_u")?.toUpperCase();
-	if (legalArea !== undefined && legalArea > 0 && unitRaw) {
-		if (unitRaw === "AC" || unitRaw === "ACRE" || unitRaw === "ACRES") {
-			return { amount: legalArea, unit: "acre", field: "legal_area" };
-		}
-		if (unitRaw === "SF" || unitRaw === "SQFT" || unitRaw === "SQ_FT") {
-			return { amount: legalArea, unit: "sq_ft", field: "legal_area" };
-		}
+	const legalUnit = parseAreaUnit(readString(attrs, "lgl_area_unit"));
+	if (legalArea !== undefined && legalArea > 0 && legalUnit) {
+		return { amount: legalArea, unit: legalUnit, field: "legal_area" };
 	}
 	const gisArea = readNumber(attrs, "gis_area");
-	if (gisArea !== undefined && gisArea > 0) {
-		return { amount: gisArea, unit: "acre", field: "gis_area" };
+	const gisUnit = parseAreaUnit(readString(attrs, "gis_area_unit"));
+	if (gisArea !== undefined && gisArea > 0 && gisUnit) {
+		return { amount: gisArea, unit: gisUnit, field: "gis_area" };
 	}
 	return undefined;
 }
@@ -198,13 +193,13 @@ function readSitus(attrs: Record<string, unknown>): string | undefined {
 function readLandUse(
 	attrs: Record<string, unknown>,
 ): { value: string; field: string } | undefined {
-	const local = readString(attrs, "loc_land_u");
-	const state = readString(attrs, "stat_land_");
+	const local = readString(attrs, "loc_land_use");
+	const state = readString(attrs, "stat_land_use");
 	if (local && state && local !== state) {
-		return { value: `${state} / ${local}`, field: "stat_land_" };
+		return { value: `${state} / ${local}`, field: "stat_land_use" };
 	}
-	if (state) return { value: state, field: "stat_land_" };
-	if (local) return { value: local, field: "loc_land_u" };
+	if (state) return { value: state, field: "stat_land_use" };
+	if (local) return { value: local, field: "loc_land_use" };
 	return undefined;
 }
 
@@ -212,7 +207,6 @@ function evidence(
 	recordKey: string,
 	field: string,
 	retrievedOn: string,
-	asOf: string | undefined,
 	sourceUrl: string,
 ): ResearchEvidence {
 	return {
@@ -220,7 +214,6 @@ function evidence(
 		provider: STRATMAP_PROVIDER,
 		recordKey,
 		field,
-		...(asOf && { asOf }),
 		retrievedOn,
 		dataset: STRATMAP_DATASET,
 		sourceUrl,
@@ -243,7 +236,6 @@ function toChoice(
 	const taxYear = readIntInRange(attrs, "tax_year", 1900, 2200);
 	const marketValueUsd = readNumber(attrs, "mkt_value");
 	const landUse = readLandUse(attrs)?.value;
-	const asOf = readIsoDate(attrs, "date_acq");
 	return {
 		parcelKey: `${countyFips}:${parcelId}`,
 		countyFips,
@@ -257,7 +249,127 @@ function toChoice(
 			marketValueUsd >= 0 && { marketValueUsd }),
 		...(landUse && { landUse }),
 		provider: STRATMAP_PROVIDER,
-		...(asOf && { asOf }),
+	};
+}
+
+type StratMapEntry = {
+	attrs: Record<string, unknown>;
+	geometry?: ParcelGeometry | undefined;
+};
+
+function groupStratMapFeatures(
+	features: readonly z.infer<typeof rawFeatureSchema>[],
+	countyFips: string,
+): Map<string, StratMapEntry> {
+	const byParcel = new Map<string, StratMapEntry>();
+	for (const feature of features) {
+		const parcelId = readString(feature.attributes, "prop_id");
+		if (!parcelId) continue;
+		const featureFips = readString(feature.attributes, "fips");
+		if (featureFips && featureFips !== countyFips) continue;
+		if (!byParcel.has(parcelId)) {
+			byParcel.set(parcelId, {
+				attrs: feature.attributes,
+				geometry: extractGeometry(feature.geometry),
+			});
+		}
+	}
+	return byParcel;
+}
+
+function buildStratMapFacts(
+	parcelId: string,
+	recordKey: string,
+	attrs: Record<string, unknown>,
+	retrievedOn: string,
+	endpoint: string,
+): { facts: ListingFacts; taxYear: number | undefined } {
+	const taxYear = readIntInRange(attrs, "tax_year", 1900, 2200);
+	const mktValue = readNumber(attrs, "mkt_value");
+	const owner = readString(attrs, "owner_name");
+	const landArea = readLandArea(attrs);
+	const yearBuilt = readIntInRange(attrs, "year_built", 1800, 2100);
+	const landUse = readLandUse(attrs);
+
+	const facts: ListingFacts = {
+		parcelId: {
+			state: "sourced",
+			value: parcelId,
+			evidence: [evidence(recordKey, "prop_id", retrievedOn, endpoint)],
+		},
+	};
+	if (owner) {
+		facts.ownerOfRecord = {
+			state: "sourced",
+			value: owner,
+			evidence: [evidence(recordKey, "owner_name", retrievedOn, endpoint)],
+		};
+	}
+	// Tax year and market value appear together only when both are supported by evidence.
+	if (taxYear !== undefined && mktValue !== undefined && mktValue >= 0) {
+		facts.marketValue = {
+			state: "sourced",
+			value: { amount: mktValue, unit: "USD", taxYear },
+			evidence: [evidence(recordKey, "mkt_value", retrievedOn, endpoint)],
+		};
+	}
+	if (landArea) {
+		facts.landArea = {
+			state: "sourced",
+			value: { amount: landArea.amount, unit: landArea.unit },
+			evidence: [evidence(recordKey, landArea.field, retrievedOn, endpoint)],
+		};
+	}
+	if (yearBuilt !== undefined) {
+		facts.yearBuilt = {
+			state: "sourced",
+			value: yearBuilt,
+			evidence: [evidence(recordKey, "year_built", retrievedOn, endpoint)],
+		};
+	}
+	if (landUse) {
+		facts.landUse = {
+			state: "sourced",
+			value: landUse.value,
+			evidence: [evidence(recordKey, landUse.field, retrievedOn, endpoint)],
+		};
+	}
+	return { facts, taxYear };
+}
+
+function buildStratMapMatch(
+	countyFips: string,
+	parcelId: string,
+	entry: StratMapEntry,
+	retrievedOn: string,
+	endpoint: string,
+): StratMapResult {
+	const { attrs, geometry } = entry;
+	const geoId = readString(attrs, "geo_id");
+	const situsAddress = readSitus(attrs);
+	const recordKey = `${countyFips}:${parcelId}`;
+	const { facts, taxYear } = buildStratMapFacts(
+		parcelId,
+		recordKey,
+		attrs,
+		retrievedOn,
+		endpoint,
+	);
+	return {
+		status: "matched",
+		source: {
+			source: "stratmap",
+			provider: STRATMAP_PROVIDER,
+			status: "matched",
+			dataset: STRATMAP_DATASET,
+			...(taxYear !== undefined && { taxYear }),
+			retrievedOn,
+		},
+		parcelId,
+		...(geoId && { geoId }),
+		...(situsAddress && { situsAddress }),
+		facts,
+		...(geometry && { geometry }),
 	};
 }
 
@@ -274,18 +386,10 @@ export async function queryStratMap(
 	const endpoint = options.endpointUrl ?? DEFAULT_STRATMAP_URL;
 	const where = buildWhereClause(query);
 	if (!where) {
-		return {
-			status: "no_match",
-			source: {
-				source: "stratmap",
-				provider: STRATMAP_PROVIDER,
-				status: "no_match",
-				dataset: STRATMAP_DATASET,
-				retrievedOn: options.retrievedOn,
-				reason: "No valid situs or parcel identifier to query StratMap",
-			},
-			reason: "No valid situs or parcel identifier to query StratMap",
-		};
+		return noMatch(
+			options.retrievedOn,
+			"No valid situs or parcel identifier to query StratMap",
+		);
 	}
 
 	const url = new URL(endpoint);
@@ -327,38 +431,16 @@ export async function queryStratMap(
 		);
 	}
 
-	const byParcel = new Map<
-		string,
-		{ attrs: Record<string, unknown>; geometry?: ParcelGeometry | undefined }
-	>();
-	for (const feature of parsed.data.features ?? []) {
-		const parcelId = readString(feature.attributes, "prop_id");
-		if (!parcelId) continue;
-		const featureFips = readString(feature.attributes, "fips");
-		if (featureFips && featureFips !== query.countyFips) continue;
-		if (!byParcel.has(parcelId)) {
-			byParcel.set(parcelId, {
-				attrs: feature.attributes,
-				geometry: extractGeometry(feature.geometry),
-			});
-		}
-	}
-
+	const byParcel = groupStratMapFeatures(
+		parsed.data.features ?? [],
+		query.countyFips,
+	);
 	if (byParcel.size === 0) {
-		return {
-			status: "no_match",
-			source: {
-				source: "stratmap",
-				provider: STRATMAP_PROVIDER,
-				status: "no_match",
-				dataset: STRATMAP_DATASET,
-				retrievedOn: options.retrievedOn,
-				reason: "No matching parcel found in Texas StratMap",
-			},
-			reason: "No matching parcel found in Texas StratMap",
-		};
+		return noMatch(
+			options.retrievedOn,
+			"No matching parcel found in Texas StratMap",
+		);
 	}
-
 	if (byParcel.size > 1) {
 		const choices = [...byParcel.entries()]
 			.sort(([left], [right]) => left.localeCompare(right))
@@ -392,96 +474,27 @@ export async function queryStratMap(
 		return unavailable(options.retrievedOn, "Missing StratMap match entry");
 	}
 	const [parcelId, entry] = firstEntry;
-	const { attrs, geometry } = entry;
-	const geoId = readString(attrs, "geo_id");
-	const situsAddress = readSitus(attrs);
-	const recordKey = `${query.countyFips}:${parcelId}`;
-	const asOf = readIsoDate(attrs, "date_acq");
-	const taxYear = readIntInRange(attrs, "tax_year", 1900, 2200);
-	const mktValue = readNumber(attrs, "mkt_value");
-	const owner = readString(attrs, "owner_name");
-	const landArea = readLandArea(attrs);
-	const yearBuilt = readIntInRange(attrs, "year_built", 1800, 2100);
-	const landUse = readLandUse(attrs);
+	return buildStratMapMatch(
+		query.countyFips,
+		parcelId,
+		entry,
+		options.retrievedOn,
+		endpoint,
+	);
+}
 
-	const facts: ListingFacts = {
-		parcelId: {
-			state: "sourced",
-			value: parcelId,
-			evidence: [
-				evidence(recordKey, "prop_id", options.retrievedOn, asOf, endpoint),
-			],
-		},
-	};
-	if (owner) {
-		facts.ownerOfRecord = {
-			state: "sourced",
-			value: owner,
-			evidence: [
-				evidence(recordKey, "owner_name", options.retrievedOn, asOf, endpoint),
-			],
-		};
-	}
-	// Tax year and market value appear together only when both are supported by evidence.
-	if (taxYear !== undefined && mktValue !== undefined && mktValue >= 0) {
-		facts.marketValue = {
-			state: "sourced",
-			value: { amount: mktValue, unit: "USD", taxYear },
-			evidence: [
-				evidence(recordKey, "mkt_value", options.retrievedOn, asOf, endpoint),
-			],
-		};
-	}
-	if (landArea) {
-		facts.landArea = {
-			state: "sourced",
-			value: { amount: landArea.amount, unit: landArea.unit },
-			evidence: [
-				evidence(
-					recordKey,
-					landArea.field,
-					options.retrievedOn,
-					asOf,
-					endpoint,
-				),
-			],
-		};
-	}
-	if (yearBuilt !== undefined) {
-		facts.yearBuilt = {
-			state: "sourced",
-			value: yearBuilt,
-			evidence: [
-				evidence(recordKey, "year_built", options.retrievedOn, asOf, endpoint),
-			],
-		};
-	}
-	if (landUse) {
-		facts.landUse = {
-			state: "sourced",
-			value: landUse.value,
-			evidence: [
-				evidence(recordKey, landUse.field, options.retrievedOn, asOf, endpoint),
-			],
-		};
-	}
-
+function noMatch(retrievedOn: string, reason: string): StratMapResult {
 	return {
-		status: "matched",
+		status: "no_match",
 		source: {
 			source: "stratmap",
 			provider: STRATMAP_PROVIDER,
-			status: "matched",
+			status: "no_match",
 			dataset: STRATMAP_DATASET,
-			...(taxYear !== undefined && { taxYear }),
-			...(asOf && { asOf }),
-			retrievedOn: options.retrievedOn,
+			retrievedOn,
+			reason,
 		},
-		parcelId,
-		...(geoId && { geoId }),
-		...(situsAddress && { situsAddress }),
-		facts,
-		...(geometry && { geometry }),
+		reason,
 	};
 }
 

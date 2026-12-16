@@ -115,10 +115,22 @@ test("Travis account join returns sourced owner, parcel ID, distinct assessed/ma
 	const candidate = sampleCandidate();
 	const calls: string[] = [];
 
-	const fetchImpl = stubFetch((url) => {
+	const fetchImpl = stubFetch((url, init) => {
 		calls.push(url.href);
 		if (url.hostname === "feature.geographic.texas.gov") {
-			assert.equal(url.searchParams.get("outFields")?.includes("mail_"), false);
+			const outFields = (url.searchParams.get("outFields") ?? "").split(",");
+			assert.equal(
+				outFields.some((f) => f.startsWith("mail_")),
+				false,
+			);
+			assert.equal(outFields.includes("lgl_area_unit"), true);
+			assert.equal(outFields.includes("gis_area_unit"), true);
+			assert.equal(outFields.includes("stat_land_use"), true);
+			assert.equal(outFields.includes("loc_land_use"), true);
+			assert.equal(outFields.includes("lgl_area_u"), false);
+			assert.equal(outFields.includes("stat_land_"), false);
+			assert.equal(outFields.includes("loc_land_u"), false);
+			assert.equal(outFields.includes("date_acq"), false);
 			return Response.json({
 				features: [
 					{
@@ -136,9 +148,9 @@ test("Travis account join returns sourced owner, parcel ID, distinct assessed/ma
 							date_acq: "2022-04-15",
 							mkt_value: 2_100_000,
 							legal_area: 1.25,
-							lgl_area_u: "ACRES",
+							lgl_area_unit: "ACRES",
 							year_built: 2014,
-							stat_land_: "F1",
+							stat_land_use: "F1",
 						},
 						geometry: samplePolygon,
 					},
@@ -184,22 +196,19 @@ test("Travis account join returns sourced owner, parcel ID, distinct assessed/ma
 			});
 		}
 		if (url.pathname.includes("/austin-zoning")) {
+			assert.equal(init?.method, "POST");
 			return Response.json({
 				features: [
 					{
 						attributes: {
 							ZONING_ZTYPE: "GR-MU",
 							ZONING_BASE: "GR",
-							ORDINANCE_NUMBER: "20240101-010",
-							EFF_DATE: "2024-02-01",
 						},
 					},
 					{
 						attributes: {
 							ZONING_ZTYPE: "NP",
 							ZONING_BASE: "NP",
-							ORDINANCE_NUMBER: "20240101-010",
-							EFF_DATE: "2024-02-01",
 						},
 					},
 				],
@@ -476,11 +485,13 @@ test("non-Travis Texas county uses StratMap partial coverage and unsupported cou
 								owner_name: "Example Williamson Realty LLC",
 								situs_addr: "500 EXAMPLE LOOP",
 								tax_year: 2026,
+								date_acq: "2022-04-15",
 								mkt_value: 1_250_000,
 								legal_area: 0.9,
-								lgl_area_u: "ACRES",
+								lgl_area_unit: "ACRES",
 								year_built: 2019,
-								stat_land_: "F1",
+								stat_land_use: "F1",
+								loc_land_use: "COM",
 							},
 						},
 					],
@@ -491,6 +502,31 @@ test("non-Travis Texas county uses StratMap partial coverage and unsupported cou
 	);
 	assert.equal(williamson.status, "matched");
 	assert.equal(williamson.parcel.facts.marketValue?.state, "sourced");
+	if (williamson.parcel.facts.marketValue?.state === "sourced") {
+		const ref = williamson.parcel.facts.marketValue.evidence[0];
+		assert.equal(ref.kind, "research");
+		if (ref.kind === "research") {
+			assert.equal(ref.asOf, undefined);
+		}
+	}
+	assert.equal(
+		williamson.sources.find((s) => s.source === "stratmap")?.asOf,
+		undefined,
+	);
+	assert.equal(
+		williamson.sources.find((s) => s.source === "stratmap")?.taxYear,
+		2026,
+	);
+	assert.deepEqual(
+		williamson.parcel.facts.landArea?.state === "sourced" &&
+			williamson.parcel.facts.landArea.value,
+		{ amount: 0.9, unit: "acre" },
+	);
+	assert.deepEqual(
+		williamson.parcel.facts.landUse?.state === "sourced" &&
+			williamson.parcel.facts.landUse.value,
+		"F1 / COM",
+	);
 	assert.deepEqual(williamson.parcel.facts.assessedValue, {
 		state: "unknown",
 		reason: "unavailable",
@@ -733,4 +769,139 @@ test("frozen public facts retain original dates on failed or repeated refresh, a
 	}
 	// Existing MLS buildingArea survives intact because TCAD omitted improvementSqFt!
 	assert.deepEqual(merged.buildingArea, candidate.facts.buildingArea);
+});
+
+test("StratMap reads gis_area_unit and omits deed date_acq from asOf, while Austin zoning uses the real FeatureServer via POST with a strictly interior point", async () => {
+	const candidate = sampleCandidate();
+	// Concave L-shaped parcel whose bounding-box center (-97.7425, 30.2675) lies OUTSIDE the polygon.
+	const concaveLParcel = {
+		rings: [
+			[
+				[-97.744, 30.266],
+				[-97.741, 30.266],
+				[-97.741, 30.267],
+				[-97.743, 30.267],
+				[-97.743, 30.269],
+				[-97.744, 30.269],
+				[-97.744, 30.266],
+			],
+		],
+	};
+
+	let zoningUrl: URL | undefined;
+	let zoningMethod: string | undefined;
+	let zoningContentType: string | undefined;
+	let zoningBody: URLSearchParams | undefined;
+
+	const result = await lookupCandidateParcel(makeRequest(candidate), {
+		fetchImpl: stubFetch((url, init) => {
+			if (url.hostname === "feature.geographic.texas.gov") {
+				return Response.json({
+					features: [
+						{
+							attributes: {
+								prop_id: "R-900888",
+								fips: "48453",
+								owner_name: "Example Concave Lot LLC",
+								situs_addr: "100 EXAMPLE PKWY",
+								tax_year: 2026,
+								date_acq: "2020-06-01",
+								mkt_value: 1_750_000,
+								gis_area: 18500,
+								gis_area_unit: "SQFT",
+								loc_land_use: "OFFICE",
+							},
+							geometry: concaveLParcel,
+						},
+					],
+				});
+			}
+			if (url.hostname === "services.arcgis.com") {
+				zoningUrl = url;
+				zoningMethod = init?.method;
+				const headers = new Headers(init?.headers);
+				zoningContentType = headers.get("content-type") ?? undefined;
+				zoningBody = new URLSearchParams(String(init?.body ?? ""));
+				return Response.json({
+					features: [
+						{
+							attributes: {
+								ZONING_ZTYPE: "CS-MU",
+								ZONING_BASE: "CS",
+							},
+						},
+					],
+				});
+			}
+			return new Response("Not found", { status: 404 });
+		}),
+		retrievedOn,
+	});
+
+	assert.equal(result.status, "matched");
+	assert.deepEqual(
+		result.parcel.facts.landArea?.state === "sourced" &&
+			result.parcel.facts.landArea.value,
+		{ amount: 18500, unit: "sq_ft" },
+	);
+	assert.deepEqual(
+		result.parcel.facts.landUse?.state === "sourced" &&
+			result.parcel.facts.landUse.value,
+		"OFFICE",
+	);
+	// Deed acquisition date is never stamped as asOf on StratMap facts or source status
+	assert.equal(
+		result.sources.find((s) => s.source === "stratmap")?.asOf,
+		undefined,
+	);
+	if (result.parcel.facts.marketValue?.state === "sourced") {
+		const ref = result.parcel.facts.marketValue.evidence[0];
+		assert.equal(ref.kind, "research");
+		if (ref.kind === "research") {
+			assert.equal(ref.asOf, undefined);
+		}
+	}
+
+	// Austin zoning uses the real FeatureServer URL via POST with real fields and an interior point
+	assert.ok(zoningUrl);
+	assert.equal(
+		`${zoningUrl.origin}${zoningUrl.pathname}`,
+		"https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/PLANNINGCADASTRE_zoning_small_map_scale/FeatureServer/0/query",
+	);
+	assert.equal(zoningUrl.search, "");
+	assert.equal(zoningMethod, "POST");
+	assert.match(zoningContentType ?? "", /application\/x-www-form-urlencoded/i);
+	assert.equal(zoningBody?.get("outFields"), "ZONING_ZTYPE,ZONING_BASE");
+	assert.equal(zoningBody?.get("geometryType"), "esriGeometryPoint");
+	assert.equal(zoningBody?.get("spatialRel"), "esriSpatialRelIntersects");
+	const point: { x: number; y: number } = JSON.parse(
+		zoningBody?.get("geometry") ?? "{}",
+	);
+	const inBottomBar =
+		point.x > -97.744 &&
+		point.x < -97.741 &&
+		point.y > 30.266 &&
+		point.y < 30.267;
+	const inLeftBar =
+		point.x > -97.744 &&
+		point.x < -97.743 &&
+		point.y >= 30.267 &&
+		point.y < 30.269;
+	assert.equal(
+		inBottomBar || inLeftBar,
+		true,
+		`expected strictly interior point in concave L-shape, got (${point.x}, ${point.y})`,
+	);
+	assert.equal(
+		result.sources.find((s) => s.source === "austin_zoning")?.asOf,
+		undefined,
+	);
+	if (result.parcel.facts.zoning?.state === "sourced") {
+		assert.deepEqual(result.parcel.facts.zoning.value, ["CS-MU"]);
+		const ref = result.parcel.facts.zoning.evidence[0];
+		assert.equal(ref.kind, "research");
+		if (ref.kind === "research") {
+			assert.equal(ref.asOf, undefined);
+		}
+	}
 });

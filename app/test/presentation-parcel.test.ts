@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import type { Candidate, PresentationCommand, PresentationDraft } from "../../shared/presentation-wire.ts";
-import { candidateIdentityKey, parcelLookupResultSchema } from "../src/ui/presentation/parcel-contract.ts";
+import type { Candidate, PresentationDraft } from "../../shared/presentation-wire.ts";
+import * as parcelContract from "../src/ui/presentation/parcel-contract.ts";
 import { mountPresentationParcelPanel } from "../src/ui/presentation/parcel-panel.ts";
 import { createPresentationWorkspace } from "../src/ui/presentation/workspace.ts";
 
@@ -61,8 +61,11 @@ function flushMicrotasks(): Promise<void> {
     .then(() => Promise.resolve());
 }
 
-function travisMatchedResponse(candidate: Candidate, baseRevision = 1) {
-  const identityKey = candidateIdentityKey(candidate.id, candidate.identity, candidate.offering);
+function travisMatchedResponse(
+  candidate: Candidate,
+  baseRevision = 1,
+  identityKey = `server-key:${candidate.id}:${baseRevision}`,
+) {
   return {
     status: "matched" as const,
     candidateId: candidate.id,
@@ -77,6 +80,7 @@ function travisMatchedResponse(candidate: Candidate, baseRevision = 1) {
         provider: "Texas StratMap",
         status: "matched" as const,
         dataset: "stratmap_land_parcels_48_most_recent@parcel-v1",
+        taxYear: 2026,
         retrievedOn: "2026-12-16",
       },
       {
@@ -94,7 +98,6 @@ function travisMatchedResponse(candidate: Candidate, baseRevision = 1) {
         provider: "City of Austin Zoning GIS",
         status: "matched" as const,
         dataset: "austin-zoning-gis@parcel-v1",
-        asOf: "2024-02-01",
         retrievedOn: "2026-12-16",
       },
     ],
@@ -157,12 +160,11 @@ function travisMatchedResponse(candidate: Candidate, baseRevision = 1) {
           evidence: [
             {
               kind: "research" as const,
-              provider: "Travis Central Appraisal District",
+              provider: "Texas StratMap",
               recordKey: "48453:R-900101",
-              field: "market_val",
-              asOf: "2026-07-25",
+              field: "mkt_value",
               retrievedOn: "2026-12-16",
-              dataset: "tcad-2026-certified@parcel-v1",
+              dataset: "stratmap_land_parcels_48_most_recent@parcel-v1",
             },
           ],
         },
@@ -224,7 +226,6 @@ function travisMatchedResponse(candidate: Candidate, baseRevision = 1) {
               provider: "City of Austin Zoning GIS",
               recordKey: "48453:R-900101",
               field: "ZONING_ZTYPE",
-              asOf: "2024-02-01",
               retrievedOn: "2026-12-16",
               dataset: "austin-zoning-gis@parcel-v1",
             },
@@ -251,25 +252,37 @@ function travisMatchedResponse(candidate: Candidate, baseRevision = 1) {
   };
 }
 
-test("parcel panel sends current candidate identity, cites every numeric field, keeps conflicts visible, shows unknowns, and applies through workspace edits", async () => {
+test("parcel panel sends current candidate identity, cites every numeric field without bogus StratMap asOf, keeps conflicts visible, and applies via engine /parcel/apply without App merge duplication", async () => {
+  assert.equal("candidateIdentityKey" in parcelContract, false);
+  assert.equal("mergeCandidateParcelFacts" in parcelContract, false);
+
   const { window } = new JSDOM();
   const candidate = makeCandidate();
-  let savedCommand: PresentationCommand | undefined;
+  let currentRevision = 1;
+  let workspacePostCount = 0;
   let lookupPayload: Record<string, unknown> | undefined;
+  let applyPayload: Record<string, unknown> | undefined;
+  const matched = travisMatchedResponse(candidate, 1);
 
   const workspace = createPresentationWorkspace(deal, async (_url, options) => {
-    if (options?.method !== "POST") return Response.json(makeDraft(1, candidate));
-    savedCommand = JSON.parse(String(options.body));
-    return Response.json({ revision: 2, presentation: makeDraft(1, candidate).presentation });
+    if (options?.method === "POST") workspacePostCount++;
+    return Response.json(makeDraft(currentRevision, candidate));
   });
 
   const host = window.document.createElement("div");
   const panel = mountPresentationParcelPanel(host, workspace, {
     candidateId,
     fetchParcel: async (url, options) => {
-      assert.equal(url, `/api/engine/deals/${deal}/presentation/parcel/lookup`);
-      lookupPayload = JSON.parse(String(options?.body));
-      return Response.json(travisMatchedResponse(candidate, 1));
+      if (url === `/api/engine/deals/${deal}/presentation/parcel/lookup`) {
+        lookupPayload = JSON.parse(String(options?.body));
+        return Response.json(matched);
+      }
+      if (url === `/api/engine/deals/${deal}/presentation/parcel/apply`) {
+        applyPayload = JSON.parse(String(options?.body));
+        currentRevision = 2;
+        return Response.json({ revision: 2, presentation: makeDraft(2, candidate).presentation });
+      }
+      return new Response("Not found", { status: 404 });
     },
   });
   await workspace.load();
@@ -300,6 +313,9 @@ test("parcel panel sends current candidate identity, cites every numeric field, 
   assert.match(text, /GR-MU, NP/);
   assert.match(text, /\$41,250\.50/);
   const terms = [...host.querySelectorAll('[data-region="parcel-preview"] dt')];
+  const marketValueTerm = terms.find((node) => node.textContent === "Market value");
+  assert.match(marketValueTerm?.nextElementSibling?.textContent ?? "", /Texas StratMap · mkt_value/);
+  assert.equal((marketValueTerm?.nextElementSibling?.textContent ?? "").includes("as of"), false);
   const landAreaTerm = terms.find((node) => node.textContent === "Land area");
   assert.equal(landAreaTerm?.nextElementSibling?.textContent, "Unknown (unavailable)");
 
@@ -313,17 +329,13 @@ test("parcel panel sends current candidate identity, cites every numeric field, 
   apply.click();
   await saved;
 
-  assert.equal(savedCommand?.command, "applyPresentationEdits");
-  if (savedCommand?.command === "applyPresentationEdits") {
-    const op = savedCommand.operations[0];
-    assert.equal(op?.op, "setSourcedFact");
-    if (op?.op === "setSourcedFact") {
-      assert.equal(op.facts.buildingArea?.state, "conflict");
-      assert.equal(op.facts.assessedValue?.state, "sourced");
-      assert.equal(op.facts.zoning?.state, "sourced");
-      assert.deepEqual(op.facts.leaseRate, candidate.facts.leaseRate);
-    }
-  }
+  assert.equal(workspacePostCount, 0);
+  assert.equal(applyPayload?.candidateId, candidateId);
+  assert.equal(applyPayload?.baseRevision, 1);
+  assert.equal(applyPayload?.identityKey, matched.identityKey);
+  assert.equal(applyPayload?.includeOwnerOfRecord, true);
+  assert.equal(typeof applyPayload?.idempotencyKey, "string");
+  assert.deepEqual(applyPayload?.lookup, matched);
   panel.destroy();
   workspace.close();
 });
@@ -332,7 +344,7 @@ test("ambiguous matches require explicit partner choice before Apply is enabled"
   const { window } = new JSDOM();
   const candidate = makeCandidate();
   const requests: Record<string, unknown>[] = [];
-  const key = candidateIdentityKey(candidate.id, candidate.identity, candidate.offering);
+  const key = `server-key:${candidate.id}:1`;
 
   const workspace = createPresentationWorkspace(deal, async () => Response.json(makeDraft(1, candidate)));
   const host = window.document.createElement("div");
@@ -466,18 +478,22 @@ test("stale lookup result is rejected when candidate identity changes while look
 test("owner of record can be withheld during partner review and strict schema rejects mailing fields", async () => {
   const { window } = new JSDOM();
   const candidate = makeCandidate();
-  let savedCommand: PresentationCommand | undefined;
+  let currentRevision = 1;
+  let applyPayload: Record<string, unknown> | undefined;
 
-  const workspace = createPresentationWorkspace(deal, async (_url, options) => {
-    if (options?.method !== "POST") return Response.json(makeDraft(1, candidate));
-    savedCommand = JSON.parse(String(options.body));
-    return Response.json({ revision: 2, presentation: makeDraft(1, candidate).presentation });
-  });
+  const workspace = createPresentationWorkspace(deal, async () => Response.json(makeDraft(currentRevision, candidate)));
 
   const host = window.document.createElement("div");
   const panel = mountPresentationParcelPanel(host, workspace, {
     candidateId,
-    fetchParcel: async () => Response.json(travisMatchedResponse(candidate, 1)),
+    fetchParcel: async (url, options) => {
+      if (url.endsWith("/parcel/apply")) {
+        applyPayload = JSON.parse(String(options?.body));
+        currentRevision = 2;
+        return Response.json({ revision: 2, presentation: makeDraft(2, candidate).presentation });
+      }
+      return Response.json(travisMatchedResponse(candidate, 1));
+    },
   });
   await workspace.load();
 
@@ -501,20 +517,13 @@ test("owner of record can be withheld during partner review and strict schema re
   apply.click();
   await saved;
 
-  assert.equal(savedCommand?.command, "applyPresentationEdits");
-  if (savedCommand?.command === "applyPresentationEdits") {
-    const op = savedCommand.operations[0];
-    assert.equal(op?.op, "setSourcedFact");
-    if (op?.op === "setSourcedFact") {
-      assert.equal(op.facts.ownerOfRecord, undefined);
-    }
-  }
+  assert.equal(applyPayload?.includeOwnerOfRecord, false);
 
   const badWithMailing = {
     ...travisMatchedResponse(candidate, 1),
     parcel: { ...travisMatchedResponse(candidate, 1).parcel, mailingAddress: "PO Box 999" },
   };
-  assert.equal(parcelLookupResultSchema.safeParse(badWithMailing).success, false);
+  assert.equal(parcelContract.parcelLookupResultSchema.safeParse(badWithMailing).success, false);
 
   panel.destroy();
   workspace.close();

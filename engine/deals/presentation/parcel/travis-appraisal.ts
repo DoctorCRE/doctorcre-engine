@@ -155,128 +155,38 @@ function tcadEvidence(
 	};
 }
 
-export async function queryTravisAppraisal(
-	query: { countyFips: string; accountId: string },
-	options: {
-		fetchImpl?: typeof fetch;
-		baseUrl?: string | undefined;
-		retrievedOn: string;
-		timeoutMs?: number;
-		maxBytes?: number;
-	},
-): Promise<TravisAppraisalResult> {
-	if (query.countyFips !== TRAVIS_COUNTY_FIPS) {
-		const reason =
-			"Direct appraisal extract is only supported for Travis County";
-		return {
-			status: "unsupported",
-			source: {
-				source: "travis_cad",
-				provider: TCAD_PROVIDER,
-				status: "unsupported",
-				retrievedOn: options.retrievedOn,
-				reason,
-			},
+function appraisalStatus(
+	status: "no_match" | "unsupported" | "unavailable",
+	retrievedOn: string,
+	reason: string,
+): TravisAppraisalResult {
+	return {
+		status,
+		source: {
+			source: "travis_cad",
+			provider: TCAD_PROVIDER,
+			status,
+			retrievedOn,
 			reason,
-		};
-	}
-	if (!options.baseUrl) {
-		const reason = "Travis appraisal extract source is not configured";
-		return {
-			status: "unavailable",
-			source: {
-				source: "travis_cad",
-				provider: TCAD_PROVIDER,
-				status: "unavailable",
-				retrievedOn: options.retrievedOn,
-				reason,
-			},
-			reason,
-		};
-	}
+		},
+		reason,
+	};
+}
 
-	const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/${encodeURIComponent(query.accountId)}.json`;
-	const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-	let raw: unknown;
-	try {
-		const response = await fetchImpl(endpoint, {
-			method: "GET",
-			headers: { Accept: "application/json" },
-			signal: AbortSignal.timeout(options.timeoutMs ?? 6000),
-		});
-		if (response.status === 404) {
-			const reason = "No Travis appraisal extract record found for account";
-			return {
-				status: "no_match",
-				source: {
-					source: "travis_cad",
-					provider: TCAD_PROVIDER,
-					status: "no_match",
-					retrievedOn: options.retrievedOn,
-					reason,
-				},
-				reason,
-			};
-		}
-		if (!response.ok) {
-			const reason = `Travis appraisal extract returned HTTP ${response.status}`;
-			return {
-				status: "unavailable",
-				source: {
-					source: "travis_cad",
-					provider: TCAD_PROVIDER,
-					status: "unavailable",
-					retrievedOn: options.retrievedOn,
-					reason,
-				},
-				reason,
-			};
-		}
-		raw = await readBoundedJson(response, options.maxBytes ?? 128 * 1024);
-	} catch {
-		const reason = "Travis appraisal extract lookup failed";
-		return {
-			status: "unavailable",
-			source: {
-				source: "travis_cad",
-				provider: TCAD_PROVIDER,
-				status: "unavailable",
-				retrievedOn: options.retrievedOn,
-				reason,
-			},
-			reason,
-		};
-	}
-
-	const picked = pickAllowlisted(raw, APPRAISAL_ALLOWLIST);
-	const parsed = travisAppraisalPayloadSchema.safeParse(picked);
-	if (!parsed.success || parsed.data.accountId !== query.accountId) {
-		const reason = "Travis appraisal extract payload failed validation";
-		return {
-			status: "unavailable",
-			source: {
-				source: "travis_cad",
-				provider: TCAD_PROVIDER,
-				status: "unavailable",
-				retrievedOn: options.retrievedOn,
-				reason,
-			},
-			reason,
-		};
-	}
-
-	const record = parsed.data;
-	const sourceUrl = record.sourceUrl ?? endpoint;
+function buildTravisAppraisalFacts(
+	record: z.infer<typeof travisAppraisalPayloadSchema>,
+	retrievedOn: string,
+	sourceUrl: string,
+): ListingFacts {
 	const makeRef = (field: string) =>
 		tcadEvidence(
 			record.accountId,
 			field,
 			record.dataset,
 			record.asOf,
-			options.retrievedOn,
+			retrievedOn,
 			sourceUrl,
 		);
-
 	const facts: ListingFacts = {
 		parcelId: {
 			state: "sourced",
@@ -355,7 +265,78 @@ export async function queryTravisAppraisal(
 			evidence: [makeRef("land_use_code")],
 		};
 	}
+	return facts;
+}
 
+export async function queryTravisAppraisal(
+	query: { countyFips: string; accountId: string },
+	options: {
+		fetchImpl?: typeof fetch;
+		baseUrl?: string | undefined;
+		retrievedOn: string;
+		timeoutMs?: number;
+		maxBytes?: number;
+	},
+): Promise<TravisAppraisalResult> {
+	if (query.countyFips !== TRAVIS_COUNTY_FIPS) {
+		return appraisalStatus(
+			"unsupported",
+			options.retrievedOn,
+			"Direct appraisal extract is only supported for Travis County",
+		);
+	}
+	if (!options.baseUrl) {
+		return appraisalStatus(
+			"unavailable",
+			options.retrievedOn,
+			"Travis appraisal extract source is not configured",
+		);
+	}
+
+	const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/${encodeURIComponent(query.accountId)}.json`;
+	const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+	let raw: unknown;
+	try {
+		const response = await fetchImpl(endpoint, {
+			method: "GET",
+			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(options.timeoutMs ?? 6000),
+		});
+		if (response.status === 404) {
+			return appraisalStatus(
+				"no_match",
+				options.retrievedOn,
+				"No Travis appraisal extract record found for account",
+			);
+		}
+		if (!response.ok) {
+			return appraisalStatus(
+				"unavailable",
+				options.retrievedOn,
+				`Travis appraisal extract returned HTTP ${response.status}`,
+			);
+		}
+		raw = await readBoundedJson(response, options.maxBytes ?? 128 * 1024);
+	} catch {
+		return appraisalStatus(
+			"unavailable",
+			options.retrievedOn,
+			"Travis appraisal extract lookup failed",
+		);
+	}
+
+	const picked = pickAllowlisted(raw, APPRAISAL_ALLOWLIST);
+	const parsed = travisAppraisalPayloadSchema.safeParse(picked);
+	if (!parsed.success || parsed.data.accountId !== query.accountId) {
+		return appraisalStatus(
+			"unavailable",
+			options.retrievedOn,
+			"Travis appraisal extract payload failed validation",
+		);
+	}
+
+	const record = parsed.data;
+	const sourceUrl = record.sourceUrl ?? endpoint;
 	return {
 		status: "matched",
 		source: {
@@ -372,7 +353,7 @@ export async function queryTravisAppraisal(
 		...(record.geoId && { geoId: record.geoId }),
 		...(record.situsAddress && { situsAddress: record.situsAddress }),
 		rollStatus: record.rollStatus,
-		facts,
+		facts: buildTravisAppraisalFacts(record, options.retrievedOn, sourceUrl),
 	};
 }
 

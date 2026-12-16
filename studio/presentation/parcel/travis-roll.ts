@@ -207,6 +207,72 @@ function parseDelinquent(raw: string | undefined): boolean | undefined {
 	return undefined;
 }
 
+function parseAppraisalRollRow(
+	row: readonly string[],
+	columns: Map<string, number>,
+	dictionary: AppraisalRollDictionary,
+	meta: { dataset: string; rollStatus: TravisRollStatus; asOf: string },
+): TravisAppraisalExtractRecord | undefined {
+	const accountId = cell(row, columns, dictionary.accountId);
+	const taxYear = parseIntInRange(
+		cell(row, columns, dictionary.taxYear),
+		1900,
+		2200,
+	);
+	if (!accountId || taxYear === undefined) return undefined;
+	const acres = parsePositiveNumber(cell(row, columns, dictionary.landAcres));
+	const landSqFt = parsePositiveNumber(cell(row, columns, dictionary.landSqFt));
+	const landArea =
+		acres !== undefined
+			? ({ amount: acres, unit: "acre" } as const)
+			: landSqFt !== undefined
+				? ({ amount: landSqFt, unit: "sq_ft" } as const)
+				: undefined;
+	const geoId = cell(row, columns, dictionary.geoId);
+	const situsAddress = cell(row, columns, dictionary.situsAddress);
+	const ownerOfRecord = cell(row, columns, dictionary.ownerOfRecord);
+	const assessedValueUsd = parseNonNegativeNumber(
+		cell(row, columns, dictionary.assessedValueUsd),
+	);
+	const marketValueUsd = parseNonNegativeNumber(
+		cell(row, columns, dictionary.marketValueUsd),
+	);
+	const taxableValueUsd = parseNonNegativeNumber(
+		cell(row, columns, dictionary.taxableValueUsd),
+	);
+	const improvementSqFt = parsePositiveNumber(
+		cell(row, columns, dictionary.improvementSqFt),
+	);
+	const yearBuilt = parseIntInRange(
+		cell(row, columns, dictionary.yearBuilt),
+		1800,
+		2100,
+	);
+	const landUseCode = cell(row, columns, dictionary.landUseCode);
+	const landUseDescription = cell(row, columns, dictionary.landUseDescription);
+	const parsed = travisAppraisalExtractRecordSchema.safeParse({
+		schemaVersion: 1,
+		countyFips: TRAVIS_COUNTY_FIPS,
+		accountId,
+		...(geoId && { geoId }),
+		taxYear,
+		rollStatus: meta.rollStatus,
+		asOf: meta.asOf,
+		dataset: meta.dataset,
+		...(situsAddress && { situsAddress }),
+		...(ownerOfRecord && { ownerOfRecord }),
+		...(assessedValueUsd !== undefined && { assessedValueUsd }),
+		...(marketValueUsd !== undefined && { marketValueUsd }),
+		...(taxableValueUsd !== undefined && { taxableValueUsd }),
+		...(improvementSqFt !== undefined && { improvementSqFt }),
+		...(landArea && { landArea }),
+		...(yearBuilt !== undefined && { yearBuilt }),
+		...(landUseCode && { landUseCode }),
+		...(landUseDescription && { landUseDescription }),
+	});
+	return parsed.success ? parsed.data : undefined;
+}
+
 export function extractTravisAppraisalRoll(
 	text: string,
 	meta: {
@@ -233,80 +299,18 @@ export function extractTravisAppraisalRoll(
 	let duplicateCount = 0;
 
 	for (const row of rows.slice(1)) {
-		const accountId = cell(row, verified.columns, dictionary.accountId);
-		const taxYear = parseIntInRange(
-			cell(row, verified.columns, dictionary.taxYear),
-			1900,
-			2200,
-		);
-		if (!accountId || taxYear === undefined) {
-			skippedCount++;
-			continue;
-		}
-		const acres = parsePositiveNumber(
-			cell(row, verified.columns, dictionary.landAcres),
-		);
-		const landSqFt = parsePositiveNumber(
-			cell(row, verified.columns, dictionary.landSqFt),
-		);
-		const landArea =
-			acres !== undefined
-				? ({ amount: acres, unit: "acre" } as const)
-				: landSqFt !== undefined
-					? ({ amount: landSqFt, unit: "sq_ft" } as const)
-					: undefined;
-		const geoId = cell(row, verified.columns, dictionary.geoId);
-		const situsAddress = cell(row, verified.columns, dictionary.situsAddress);
-		const ownerOfRecord = cell(row, verified.columns, dictionary.ownerOfRecord);
-		const assessedValueUsd = parseNonNegativeNumber(
-			cell(row, verified.columns, dictionary.assessedValueUsd),
-		);
-		const marketValueUsd = parseNonNegativeNumber(
-			cell(row, verified.columns, dictionary.marketValueUsd),
-		);
-		const taxableValueUsd = parseNonNegativeNumber(
-			cell(row, verified.columns, dictionary.taxableValueUsd),
-		);
-		const improvementSqFt = parsePositiveNumber(
-			cell(row, verified.columns, dictionary.improvementSqFt),
-		);
-		const yearBuilt = parseIntInRange(
-			cell(row, verified.columns, dictionary.yearBuilt),
-			1800,
-			2100,
-		);
-		const landUseCode = cell(row, verified.columns, dictionary.landUseCode);
-		const landUseDescription = cell(
+		const record = parseAppraisalRollRow(
 			row,
 			verified.columns,
-			dictionary.landUseDescription,
+			dictionary,
+			meta,
 		);
-		const parsed = travisAppraisalExtractRecordSchema.safeParse({
-			schemaVersion: 1,
-			countyFips: TRAVIS_COUNTY_FIPS,
-			accountId,
-			...(geoId && { geoId }),
-			taxYear,
-			rollStatus: meta.rollStatus,
-			asOf: meta.asOf,
-			dataset: meta.dataset,
-			...(situsAddress && { situsAddress }),
-			...(ownerOfRecord && { ownerOfRecord }),
-			...(assessedValueUsd !== undefined && { assessedValueUsd }),
-			...(marketValueUsd !== undefined && { marketValueUsd }),
-			...(taxableValueUsd !== undefined && { taxableValueUsd }),
-			...(improvementSqFt !== undefined && { improvementSqFt }),
-			...(landArea && { landArea }),
-			...(yearBuilt !== undefined && { yearBuilt }),
-			...(landUseCode && { landUseCode }),
-			...(landUseDescription && { landUseDescription }),
-		});
-		if (!parsed.success) {
+		if (!record) {
 			skippedCount++;
 			continue;
 		}
-		if (Object.hasOwn(records, accountId)) duplicateCount++;
-		records[accountId] = parsed.data;
+		if (Object.hasOwn(records, record.accountId)) duplicateCount++;
+		records[record.accountId] = record;
 		acceptedCount++;
 	}
 

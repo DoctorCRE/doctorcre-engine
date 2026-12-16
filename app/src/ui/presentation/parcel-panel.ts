@@ -8,13 +8,13 @@ import type {
 import { dom } from "../dom.ts";
 import { readAppResponseJson } from "../failure-report.ts";
 import {
-  candidateIdentityKey,
-  mergeCandidateParcelFacts,
+  type ParcelApplyRequest,
   type ParcelLookupRequest,
   type ParcelLookupResult,
   parcelLookupResultSchema,
   SUPPORTED_PARCEL_COUNTIES,
 } from "./parcel-contract.ts";
+import { presentationSaveSchema } from "./schema.ts";
 import { PresentationRequestError, type PresentationWorkspace } from "./workspace.ts";
 
 async function defaultParcelFetch(path: string, options?: RequestInit) {
@@ -164,6 +164,27 @@ function renderFactValue(
   );
 }
 
+function renderPreviewFact(
+  el: ReturnType<typeof dom>["el"],
+  existing: Fact<unknown> | undefined,
+  incoming: Fact<unknown> | undefined,
+  format: (value: unknown) => string,
+) {
+  const hasExisting = existing !== undefined && existing.state !== "unknown";
+  const hasIncoming = incoming !== undefined && incoming.state !== "unknown";
+  if (hasExisting && hasIncoming) {
+    return el(
+      "ul",
+      { "data-fact-state": "preview-compare", "aria-label": "Current and public-record values" },
+      el("li", null, "Current: ", renderFactValue(el, existing, format)),
+      el("li", null, "Public record: ", renderFactValue(el, incoming, format)),
+    );
+  }
+  if (hasIncoming) return renderFactValue(el, incoming, format);
+  if (hasExisting) return renderFactValue(el, existing, format);
+  return renderFactValue(el, incoming ?? existing, format);
+}
+
 export type ParcelPanelOptions = {
   candidateId?: string;
   fetchParcel?: typeof defaultParcelFetch;
@@ -176,7 +197,9 @@ export function mountPresentationParcelPanel(
 ) {
   const { el } = dom(host.ownerDocument);
   const fetchParcel = options.fetchParcel ?? defaultParcelFetch;
-  const lookupPath = `/api/engine/deals/${encodeURIComponent(workspace.deal)}/presentation/parcel/lookup`;
+  const dealSegment = encodeURIComponent(workspace.deal);
+  const lookupPath = `/api/engine/deals/${dealSegment}/presentation/parcel/lookup`;
+  const applyPath = `/api/engine/deals/${dealSegment}/presentation/parcel/apply`;
 
   const candidateSelect = el("select", { name: "candidateId" });
   const countySelect = el(
@@ -216,11 +239,12 @@ export function mountPresentationParcelPanel(
   );
 
   let selectedCandidateId = options.candidateId ?? "";
-  let activeLookup: ParcelLookupResult | undefined;
+  let activeLookup: { result: ParcelLookupResult; identitySnapshot: string } | undefined;
+  let pendingApply: { key: string; idempotencyKey: string } | undefined;
   let lookupCounter = 0;
   let busy = false;
 
-  function currentCandidate(): { candidate: Candidate; revision: number; identityKey: string } | undefined {
+  function currentCandidate(): { candidate: Candidate; revision: number; identitySnapshot: string } | undefined {
     const draft = workspace.draft;
     if (!draft) return undefined;
     const id = selectedCandidateId || draft.presentation.websiteOrder[0];
@@ -230,17 +254,19 @@ export function mountPresentationParcelPanel(
     return {
       candidate,
       revision: draft.revision,
-      identityKey: candidateIdentityKey(candidate.id, candidate.identity, candidate.offering),
+      identitySnapshot: JSON.stringify([candidate.identity, candidate.offering]),
     };
   }
 
-  function isLookupCurrent(lookup: ParcelLookupResult | undefined): lookup is ParcelLookupResult {
+  function isLookupCurrent(
+    lookup: { result: ParcelLookupResult; identitySnapshot: string } | undefined,
+  ): lookup is { result: ParcelLookupResult; identitySnapshot: string } {
     const current = currentCandidate();
     if (!lookup || !current) return false;
     return (
-      lookup.candidateId === current.candidate.id &&
-      lookup.baseRevision === current.revision &&
-      lookup.identityKey === current.identityKey
+      lookup.result.candidateId === current.candidate.id &&
+      lookup.result.baseRevision === current.revision &&
+      lookup.identitySnapshot === current.identitySnapshot
     );
   }
 
@@ -255,9 +281,10 @@ export function mountPresentationParcelPanel(
       applyButton.disabled = true;
       return;
     }
+    const lookup = activeLookup.result;
 
     sourcesList.replaceChildren(
-      ...activeLookup.sources.map((src) => {
+      ...lookup.sources.map((src) => {
         const meta = [src.status, src.rollStatus, src.taxYear ? String(src.taxYear) : undefined, src.asOf]
           .filter((item): item is string => Boolean(item))
           .join(" · ");
@@ -265,14 +292,14 @@ export function mountPresentationParcelPanel(
       }),
     );
 
-    if (activeLookup.status === "ambiguous") {
+    if (lookup.status === "ambiguous") {
       applyButton.disabled = true;
       choicesRegion.replaceChildren(
         el("p", null, "Multiple parcels matched. Choose the exact parcel to join:"),
         el(
           "ul",
           null,
-          activeLookup.matches.map((choice) => {
+          lookup.matches.map((choice) => {
             const button = el(
               "button",
               { type: "button", class: "btn btn-quiet", "data-parcel-choice": choice.parcelId },
@@ -292,14 +319,11 @@ export function mountPresentationParcelPanel(
       return;
     }
 
-    if (activeLookup.status !== "matched") {
+    if (lookup.status !== "matched") {
       applyButton.disabled = true;
       return;
     }
 
-    const merged = mergeCandidateParcelFacts(current.candidate.facts, activeLookup.parcel.facts, {
-      includeOwnerOfRecord: ownerCheckbox.checked,
-    });
     for (const descriptor of PREVIEW_FIELDS) {
       if (descriptor.key === "ownerOfRecord" && !ownerCheckbox.checked) {
         previewRegion.append(el("dt", null, descriptor.label), el("dd", null, "Held pending partner review approval"));
@@ -307,11 +331,20 @@ export function mountPresentationParcelPanel(
       }
       previewRegion.append(
         el("dt", null, descriptor.label),
-        el("dd", null, renderFactValue(el, merged[descriptor.key], descriptor.format)),
+        el(
+          "dd",
+          null,
+          renderPreviewFact(
+            el,
+            current.candidate.facts[descriptor.key],
+            lookup.parcel.facts[descriptor.key],
+            descriptor.format,
+          ),
+        ),
       );
     }
 
-    const tax = activeLookup.parcel.taxSummary;
+    const tax = lookup.parcel.taxSummary;
     if (tax) {
       const parts = [
         `${tax.taxYear} tax roll`,
@@ -347,6 +380,7 @@ export function mountPresentationParcelPanel(
     candidateSelect.value = selectedCandidateId;
     if (activeLookup && !isLookupCurrent(activeLookup)) {
       activeLookup = undefined;
+      pendingApply = undefined;
       status.textContent = "Candidate changed. Run a fresh public-record lookup.";
     }
     lookupButton.disabled = busy || !currentCandidate();
@@ -360,6 +394,7 @@ export function mountPresentationParcelPanel(
     busy = true;
     lookupButton.disabled = true;
     applyButton.disabled = true;
+    pendingApply = undefined;
     status.textContent = "Looking up public parcel records…";
 
     const parcelIdValue = (explicitParcelId ?? accountInput.value).trim();
@@ -390,8 +425,7 @@ export function mountPresentationParcelPanel(
         !latest ||
         latest.candidate.id !== current.candidate.id ||
         latest.revision !== current.revision ||
-        latest.identityKey !== current.identityKey ||
-        parsed.identityKey !== latest.identityKey ||
+        latest.identitySnapshot !== current.identitySnapshot ||
         parsed.candidateId !== latest.candidate.id ||
         parsed.baseRevision !== latest.revision
       ) {
@@ -400,7 +434,7 @@ export function mountPresentationParcelPanel(
         return;
       }
 
-      activeLookup = parsed;
+      activeLookup = { result: parsed, identitySnapshot: current.identitySnapshot };
       if (parsed.status === "matched") {
         status.textContent = `Matched parcel ${parsed.parcel.parcelId}. Review sources before applying.`;
       } else if (parsed.status === "ambiguous") {
@@ -424,27 +458,56 @@ export function mountPresentationParcelPanel(
 
   async function applyLookup() {
     const current = currentCandidate();
-    if (!current || !activeLookup || activeLookup.status !== "matched" || !isLookupCurrent(activeLookup) || busy) {
+    if (!current || !isLookupCurrent(activeLookup) || activeLookup.result.status !== "matched" || busy) {
       status.textContent = "Candidate changed. Run a fresh public-record lookup before applying.";
       applyButton.disabled = true;
       return;
     }
+    const lookup = activeLookup.result;
+    const includeOwnerOfRecord = ownerCheckbox.checked;
+    const applyKey = JSON.stringify([
+      current.candidate.id,
+      current.revision,
+      lookup.identityKey,
+      lookup.parcel.parcelKey,
+      includeOwnerOfRecord,
+    ]);
+    if (pendingApply?.key !== applyKey) {
+      pendingApply = { key: applyKey, idempotencyKey: crypto.randomUUID() };
+    }
+    const applyRequest: ParcelApplyRequest = {
+      candidateId: current.candidate.id,
+      baseRevision: current.revision,
+      idempotencyKey: pendingApply.idempotencyKey,
+      identityKey: lookup.identityKey,
+      includeOwnerOfRecord,
+      lookup,
+    };
+
     busy = true;
     applyButton.disabled = true;
-    const merged = mergeCandidateParcelFacts(current.candidate.facts, activeLookup.parcel.facts, {
-      includeOwnerOfRecord: ownerCheckbox.checked,
-    });
     try {
-      await workspace.edit(
-        [{ op: "setSourcedFact", candidateId: current.candidate.id, facts: merged }],
-        current.revision,
-      );
+      const response = await fetchParcel(applyPath, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(applyRequest),
+      });
+      if (!response.ok) throw new PresentationRequestError(response.status);
+      presentationSaveSchema.parse(await readAppResponseJson(response, "Could not read parcel apply result."));
       activeLookup = undefined;
+      pendingApply = undefined;
+      await workspace.load();
       status.textContent = "Applied public-record evidence to staged candidate.";
     } catch (error) {
       if (error instanceof PresentationRequestError && error.status === 409) {
         activeLookup = undefined;
-        status.textContent = "Draft changed before apply. Run a fresh lookup on the latest revision.";
+        pendingApply = undefined;
+        try {
+          await workspace.load();
+          status.textContent = "Draft changed before apply. Run a fresh lookup on the latest revision.";
+        } catch {
+          status.textContent = "Draft changed before apply. Reload the draft before running a fresh lookup.";
+        }
       } else {
         status.textContent = "Could not apply public-record evidence.";
       }
@@ -457,6 +520,7 @@ export function mountPresentationParcelPanel(
   candidateSelect.addEventListener("change", () => {
     selectedCandidateId = candidateSelect.value;
     activeLookup = undefined;
+    pendingApply = undefined;
     status.textContent = "";
     renderPreview();
   });
