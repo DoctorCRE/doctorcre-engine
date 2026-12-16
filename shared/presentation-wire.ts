@@ -1,0 +1,180 @@
+type Box = { x: number; y: number; width: number; height: number };
+type Point = [number, number];
+
+export type EvidenceRef =
+	| {
+			kind: "listing";
+			documentId: string;
+			digest: string;
+			page: number;
+			anchor: string;
+			bounds?: Box | undefined;
+			provider: string;
+			reportDate?: string | undefined;
+	  }
+	| {
+			kind: "research";
+			provider: string;
+			recordKey: string;
+			field: string;
+			asOf?: string | undefined;
+			retrievedOn: string;
+			dataset: string;
+			sourceUrl?: string | undefined;
+	  }
+	| {
+			kind: "partner";
+			rowKey: string;
+			attestation: string;
+			documentId?: string | undefined;
+	  };
+
+type Sourced<T, E> = { state: "sourced"; value: T; evidence: [E, ...E[]] };
+export type Fact<T, E = EvidenceRef> =
+	| Sourced<T, E>
+	| {
+			state: "conflict";
+			choices: [Sourced<T, E>, Sourced<T, E>, ...Sourced<T, E>[]];
+	  }
+	| {
+			state: "unknown";
+			reason: "not_reported" | "unavailable" | "unconfirmed";
+	  };
+
+type Area = { amount: number; unit: "sq_ft" | "acre" };
+type Price = { amount: number; unit: "USD" };
+type Rate = {
+	amount: number | [number, number];
+	unit: "USD_per_sq_ft" | "USD";
+	period: "month" | "year";
+	basis: "base" | "all_in" | "nnn" | "cam";
+};
+type AssessedAmount = Price & { taxYear: number };
+type Allowance = { amount: number; unit: "USD" | "USD_per_sq_ft" };
+export type ListingFacts<E = EvidenceRef> = {
+	buildingArea?: Fact<Area, E> | undefined;
+	offeredArea?: Fact<Area, E> | undefined;
+	leasedArea?: Fact<Area, E> | undefined;
+	landArea?: Fact<Area, E> | undefined;
+	salePrice?: Fact<Price, E> | undefined;
+	leaseRate?: Fact<Rate, E> | undefined;
+	operatingExpenses?: Fact<Rate, E> | undefined;
+	tenantAllowance?: Fact<Allowance, E> | undefined;
+	yearBuilt?: Fact<number, E> | undefined;
+	use?: Fact<string, E> | undefined;
+	parking?: Fact<string, E> | undefined;
+	availability?: Fact<string, E> | undefined;
+	parcelId?: Fact<string, E> | undefined;
+	ownerOfRecord?: Fact<string, E> | undefined;
+	assessedValue?: Fact<AssessedAmount, E> | undefined;
+	marketValue?: Fact<AssessedAmount, E> | undefined;
+	taxableValue?: Fact<AssessedAmount, E> | undefined;
+	landUse?: Fact<string, E> | undefined;
+	zoning?: Fact<string[], E> | undefined;
+};
+
+export type CandidateIdentity = {
+	address: {
+		street: string;
+		city?: string | undefined;
+		region?: string | undefined;
+		postalCode?: string | undefined;
+	};
+	suite?: string | undefined;
+	listingKey?: string | undefined;
+};
+export type Offering = "sale" | "lease" | "sale_and_lease";
+export type CandidateInput = {
+	source: EvidenceRef;
+	identity: CandidateIdentity;
+	propertyId?: string | undefined;
+	offering: Offering;
+	facts: ListingFacts;
+	locator?:
+		| {
+				point: Point;
+				precision: "approximate" | "reviewed_destination";
+				source: EvidenceRef;
+		  }
+		| undefined;
+	media: {
+		cropId: string;
+		kind: "photo" | "floor_plan";
+		approval: "held" | "website" | "tour" | "both";
+	}[];
+};
+export type Candidate = CandidateInput & {
+	id: string;
+	websiteNote?: string | undefined;
+};
+export type CandidateBatch = { schemaVersion: 1; candidates: CandidateInput[] };
+
+export type Stop = {
+	id: string;
+	candidateId: string;
+	appointmentLocal?: string | undefined;
+	visitMinutes?: number | undefined;
+	destination:
+		| { state: "pending" }
+		| { state: "reviewed"; point: Point; address: string; source: EvidenceRef };
+};
+type TourPlanRef = { planId: string; baseRevision: number };
+type Tour = {
+	target: { date: string; timeZone: string } | TourPlanRef;
+	stops: Stop[];
+};
+export type Presentation = {
+	candidates: Record<string, Candidate>;
+	websiteOrder: string[];
+	tour?: Tour | undefined;
+	brand: { kind: "practice" } | { kind: "approved"; brandId: string };
+};
+
+export type ReviewTarget =
+	| {
+			kind: "website";
+			revision: number;
+			digest: string;
+			websiteBase: { releaseId: string; revision: number } | null;
+	  }
+	| {
+			kind: "tour";
+			revision: number;
+			digest: string;
+			planBase: TourPlanRef | null;
+			tourReleaseBase: { releaseId: string; itineraryId: string } | null;
+			pdf: string;
+	  };
+
+export type PresentationEdit =
+	| { op: "dropCandidate"; candidateId: string }
+	| {
+			op: "setCandidateIdentity";
+			candidateId: string;
+			identity: CandidateIdentity;
+			offering: Offering;
+	  }
+	| { op: "setWebsiteOrder"; candidateIds: string[] }
+	| { op: "setTourOrder"; stopIds: string[] }
+	| { op: "setTour"; tour: Tour }
+	| { op: "setSourcedFact"; candidateId: string; facts: ListingFacts }
+	| { op: "setWebsiteNote"; candidateId: string; note: string | null };
+
+type Command = { baseRevision: number; idempotencyKey: string };
+export type PresentationCommand =
+	| (Command & { command: "stageCandidates"; batch: CandidateBatch })
+	| (Command & {
+			command: "applyPresentationEdits";
+			operations: PresentationEdit[];
+	  });
+
+export type PresentationSave = {
+	revision: number;
+	presentation: Presentation;
+	replayed?: true | undefined;
+};
+export type PresentationDraft = {
+	revision: number;
+	presentation: Presentation;
+	properties: { id: string; address: string; name: string | null }[];
+};

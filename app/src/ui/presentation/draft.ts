@@ -1,4 +1,4 @@
-import type { Candidate, CandidateInput, PresentationDraft } from "../../../../shared/presentation.ts";
+import type { Candidate, CandidateInput, PresentationDraft } from "../../../../shared/presentation-wire.ts";
 import { dom } from "../dom.ts";
 import { createPresentationWorkspace, PresentationRequestError, type PresentationWorkspace } from "./workspace.ts";
 

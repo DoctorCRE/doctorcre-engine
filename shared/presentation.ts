@@ -1,4 +1,20 @@
 import { z } from "zod";
+import type {
+	Candidate,
+	CandidateBatch,
+	CandidateInput,
+	EvidenceRef,
+	ListingFacts,
+	Presentation,
+	PresentationCommand,
+	PresentationDraft,
+	PresentationEdit,
+	PresentationSave,
+	ReviewTarget,
+	Stop,
+} from "./presentation-wire.ts";
+
+export type * from "./presentation-wire.ts";
 
 const id = z.uuid().transform((value) => value.toLowerCase());
 const label = z.string().trim().min(1).max(300);
@@ -49,10 +65,7 @@ const presentationEvidenceSchema = z.discriminatedUnion("kind", [
 	listingEvidence,
 	researchEvidence,
 	partnerEvidence,
-]);
-export type EvidenceRef = z.infer<typeof presentationEvidenceSchema>;
-
-export type Fact<T> = z.infer<ReturnType<typeof factSchema<z.ZodType<T>>>>;
+]) satisfies z.ZodType<EvidenceRef>;
 
 function factStates<S extends z.ZodType, E extends z.ZodType>(
 	value: S,
@@ -107,7 +120,9 @@ const allowance = z.strictObject({
 	amount: z.number().nonnegative(),
 	unit: z.enum(["USD", "USD_per_sq_ft"]),
 });
-export const listingFactsSchema = listingFacts(presentationEvidenceSchema);
+export const listingFactsSchema = listingFacts(
+	presentationEvidenceSchema,
+) satisfies z.ZodType<ListingFacts>;
 
 export function listingFacts<E extends z.ZodType>(evidence: E) {
 	return z.strictObject({
@@ -168,19 +183,16 @@ const candidateInputSchema = z.strictObject({
 	facts: listingFactsSchema,
 	locator: locator.optional(),
 	media: mediaList,
-});
+}) satisfies z.ZodType<CandidateInput>;
 export const candidateSchema = candidateInputSchema.extend({
 	id,
 	websiteNote: note.optional(),
-});
-export type CandidateInput = z.infer<typeof candidateInputSchema>;
-export type Candidate = z.infer<typeof candidateSchema>;
+}) satisfies z.ZodType<Candidate>;
 
 export const candidateBatchSchema = z.strictObject({
 	schemaVersion: z.literal(1),
 	candidates: z.array(candidateInputSchema).min(1).max(100),
-});
-export type CandidateBatch = z.infer<typeof candidateBatchSchema>;
+}) satisfies z.ZodType<CandidateBatch>;
 
 const destination = z.discriminatedUnion("state", [
 	z.strictObject({ state: z.literal("pending") }),
@@ -197,8 +209,7 @@ export const stopSchema = z.strictObject({
 	appointmentLocal: z.iso.time({ precision: -1 }).optional(),
 	visitMinutes: z.int().positive().max(1440).optional(),
 	destination,
-});
-export type Stop = z.infer<typeof stopSchema>;
+}) satisfies z.ZodType<Stop>;
 const tourPlanRef = z.strictObject({ planId: id, baseRevision });
 const tour = z.strictObject({
 	target: z.union([
@@ -236,8 +247,7 @@ export const presentationSchema = z
 					tour.stops.every(({ candidateId }) =>
 						Object.hasOwn(candidates, candidateId),
 					))),
-	);
-export type Presentation = z.infer<typeof presentationSchema>;
+	) satisfies z.ZodType<Presentation>;
 
 export const reviewTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
@@ -256,8 +266,7 @@ export const reviewTargetSchema = z.discriminatedUnion("kind", [
 			.nullable(),
 		pdf: presentationDigestSchema,
 	}),
-]);
-export type ReviewTarget = z.infer<typeof reviewTargetSchema>;
+]) satisfies z.ZodType<ReviewTarget>;
 
 const presentationEditSchema = z.discriminatedUnion("op", [
 	z.strictObject({ op: z.literal("dropCandidate"), candidateId: id }),
@@ -280,8 +289,7 @@ const presentationEditSchema = z.discriminatedUnion("op", [
 		candidateId: id,
 		note: note.nullable(),
 	}),
-]);
-export type PresentationEdit = z.infer<typeof presentationEditSchema>;
+]) satisfies z.ZodType<PresentationEdit>;
 
 export const presentationCommandSchema = z.discriminatedUnion("command", [
 	z.strictObject({
@@ -296,17 +304,15 @@ export const presentationCommandSchema = z.discriminatedUnion("command", [
 		idempotencyKey: id,
 		operations: z.array(presentationEditSchema).min(1).max(100),
 	}),
-]);
-export type PresentationCommand = z.infer<typeof presentationCommandSchema>;
+]) satisfies z.ZodType<PresentationCommand>;
 const snapshot = { revision: baseRevision, presentation: presentationSchema };
 export const presentationSaveSchema = z.strictObject({
 	...snapshot,
 	replayed: z.literal(true).optional(),
-});
+}) satisfies z.ZodType<PresentationSave>;
 export const presentationDraftSchema = z.strictObject({
 	...snapshot,
 	properties: z.array(
 		z.strictObject({ id, address: z.string(), name: z.string().nullable() }),
 	),
-});
-export type PresentationDraft = z.infer<typeof presentationDraftSchema>;
+}) satisfies z.ZodType<PresentationDraft>;

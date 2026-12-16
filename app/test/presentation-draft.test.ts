@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import type { CandidateBatch, PresentationCommand } from "../../shared/presentation.ts";
+import type { CandidateBatch, PresentationCommand } from "../../shared/presentation-wire.ts";
 import { clientPortalNodes } from "../src/ui/deal-client-portal.ts";
 import { mountPresentationDraft } from "../src/ui/presentation/draft.ts";
 import { createPresentationWorkspace } from "../src/ui/presentation/workspace.ts";

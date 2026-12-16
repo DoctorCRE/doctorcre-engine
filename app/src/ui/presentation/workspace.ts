@@ -1,12 +1,11 @@
-import {
-  type CandidateBatch,
-  type PresentationCommand,
-  type PresentationDraft,
-  type PresentationEdit,
-  presentationDraftSchema,
-  presentationSaveSchema,
-} from "../../../../shared/presentation.ts";
+import type {
+  CandidateBatch,
+  PresentationCommand,
+  PresentationDraft,
+  PresentationEdit,
+} from "../../../../shared/presentation-wire.ts";
 import { readAppResponseJson } from "../failure-report.ts";
+import { presentationDraftSchema, presentationSaveSchema } from "./schema.ts";
 
 async function presentationFetch(path: string, options?: RequestInit) {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
