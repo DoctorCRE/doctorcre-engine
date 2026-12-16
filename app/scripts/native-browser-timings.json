@@ -141,6 +141,7 @@
     "test/home-columns.browser.ts": 141796,
     "test/home-day-ribbon.browser.ts": 61028,
     "test/home-desk-memo.browser.ts": 42148,
+    "test/home-doc-work.browser.ts": 4842,
     "test/home-draft-steering.browser.ts": 31947,
     "test/home-drop-chips.browser.ts": 12613,
     "test/home-first-load.browser.ts": 6421,

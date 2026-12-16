@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { docWorkClaimPayload } from "../shared/doc-work.ts";
-import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import type { readRankedHome } from "./doc-rank.ts";
 import {
 	claimDocWork,
 	finishDocWork,
@@ -12,13 +13,15 @@ import type { listReadyDocWork } from "./doc-work-decisions.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
+import worker from "./worker.ts";
 
 const partner = { user: "partner_a" };
 const peer = { user: "partner_b" };
 const base = "doc/work";
 
 async function fixture(t: TestContext) {
-	const { db, setup, cleanup, save, request, writerUrl } = doorTest();
+	const { db, setup, cleanup, save, request, writerUrl, readerUrl } =
+		doorTest();
 	await setup();
 	t.after(cleanup);
 	const owner = randomUUID();
@@ -133,6 +136,8 @@ async function fixture(t: TestContext) {
 	return {
 		db,
 		owner,
+		writerUrl,
+		readerUrl,
 		deal,
 		second,
 		mail,
@@ -146,6 +151,75 @@ async function fixture(t: TestContext) {
 		editMail,
 	};
 }
+
+test("Home and Ask Doc give the same first ready work, and Cover preserves the acting owner", async (t) => {
+	const f = await fixture(t);
+	const id = await f.ready();
+	type Ranked = Awaited<ReturnType<typeof readRankedHome>>;
+	const own = await f.read<Ranked>("ranked");
+	const first = own.items[0];
+	assert.ok(first);
+	assert.equal(first.kind, "doc_work");
+	assert.equal(first.record.ref.id, id);
+	assert.match(first.rank_reason, /^Waiting since /);
+	assert.deepEqual(own.unavailable_sources, []);
+	const other = await f.read<Ranked>("ranked?cover=other", peer);
+	assert.ok(!other.items.some(({ record }) => record.ref.id === id));
+	assert.deepEqual(await f.read<Ranked>("ranked?cover=other"), own);
+
+	const claim = randomUUID();
+	const { credential } = await docLinkOwnerTransaction(
+		f.writerUrl,
+		f.owner,
+		(tx) => issueDocLink(tx, f.owner),
+	);
+	await f.db.query(
+		`with chat as (insert into doc_conversation (owner_user_id) values ($1) returning id)
+		 insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash,
+			question, state, claim_id, claim_until, claim_state)
+		 select id, $1, 1, gen_random_uuid(), 'example', 'Sample', 'working', $2,
+			clock_timestamp() + interval '60 seconds', '{"reads":0,"sources":{}}' from chat`,
+		[f.owner, claim],
+	);
+	const response = await worker.request(
+		"/api/engine/doc/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 7,
+				method: "tools/call",
+				params: { name: "attention_summary", arguments: {} },
+			}),
+		},
+		{
+			DATABASE: { connectionString: f.readerUrl },
+			DATABASE_WRITER: { connectionString: f.writerUrl },
+		},
+	);
+	assert.equal(response.status, 200);
+	const { result } = await response.json<{
+		result: { isError?: boolean; content: { text: string }[] };
+	}>();
+	assert.ok(!result.isError, JSON.stringify(result));
+	const summary: unknown = JSON.parse(result.content[0]?.text ?? "null");
+	assert.partialDeepStrictEqual(summary, {
+		items: [
+			{
+				ref: first.record.ref,
+				kind: first.kind,
+				rank_reason: first.rank_reason,
+			},
+		],
+		unavailable_sources: own.unavailable_sources,
+	});
+});
 
 test("one tap applies every displayed proposal, leaves the draft pending, and replays the receipt", async (t) => {
 	const f = await fixture(t);

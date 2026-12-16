@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
+import { quietLiveSocket } from "./browser-harness.mjs";
+import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
+
+prepareHome();
+const workPath = "**/api/engine/doc/work";
+const followUp = {
+  id: id(101),
+  kind: "deal_quiet",
+  title: "Prepare lease follow-up",
+  why_now: "The lead asked for plans.\nCheck the timing before sending.",
+  version: "first",
+  proposals: [
+    {
+      id: id(102),
+      kind: "next_step",
+      what: "Check the plans",
+      due_on: null,
+      evidence: "A request for plans.",
+      to_phase: null,
+      to_stage: null,
+    },
+  ],
+  drafts: [{ id: id(103), subject: "Plans for review", body: "Here are the plans." }],
+};
+const walkIn = {
+  id: id(104),
+  kind: "weekly_practice_list",
+  title: "Field Notes · Example Practice",
+  why_now: "• Meet the office manager\n• Ask about move timing",
+  version: "weekly",
+  proposals: [],
+  drafts: [],
+};
+const reversible = {
+  ...followUp,
+  id: id(108),
+  title: "Confirm availability",
+  proposals: followUp.proposals.map((proposal) => ({ ...proposal, id: id(110), what: "Check availability" })),
+  drafts: [],
+};
+const failed = {
+  id: id(105),
+  event_id: id(106),
+  kind: "deal_quiet",
+  record_kind: "deal",
+  record_id: id(107),
+  source_version: "1",
+  detected_at: "2026-11-02T18:00:00Z",
+  expires_at: null,
+  state: "failed",
+  created_at: "2026-11-02T18:00:00Z",
+  attempts: 3,
+  title: "Prepare availability check",
+  why_now: null,
+  failure: "Example failure",
+  finished_at: "2026-11-03T18:00:00Z",
+  proposal_ids: [],
+  draft_ids: [],
+};
+const tierOne = step(1, "Verify the deadline", { due_on: "2026-11-03" });
+const overdue = step(2, "Return the call", { due_on: "2026-11-01", days_late: 2 });
+
+async function open(t: TestContext, width: number) {
+  const fixture = await dashboard(t, width, "light");
+  const { page, state } = fixture;
+  await quietLiveSocket(page);
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      headers: { "x-doctorcre-partner-sign-in": "engine" },
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
+  );
+  state.items = [overdue, tierOne];
+  const result = {
+    items: width > 1000 ? [followUp, reversible, walkIn] : [followUp, walkIn],
+    failed: true,
+    offer: false,
+  };
+  const rank = (kind: string, ref: string, label: string, rank_reason: string) => ({
+    kind,
+    record: { ref: { kind: "attention_item", id: ref }, label, href: "/" },
+    rank_reason,
+  });
+  await page.route(workPath + "/ranked", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          rank("follow_up", id(1), tierOne.title, "Partner ask"),
+          rank("follow_up", id(2), overdue.title, "2 days overdue"),
+          ...result.items.map((item) => rank("doc_work", item.id, item.title, "Waiting since 2026-11-02")),
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route(workPath + "/ready", (route) => route.fulfill({ json: { items: result.items } }));
+  await page.route(workPath, (route) =>
+    route.fulfill({
+      json: {
+        items: result.failed ? [failed] : [],
+        strip: {
+          working_count: 2,
+          waiting_count: 1,
+          waiting_since: "2026-11-02T18:00:00Z",
+          failed_count: Number(result.failed),
+          failed_items: result.failed ? [failed] : [],
+        },
+      },
+    }),
+  );
+  await page.route(workPath + "/pause-offers", (route) =>
+    route.fulfill({
+      json: { offers: result.offer ? [{ job_kind: "weekly_practice_list" }] : [] },
+    }),
+  );
+  await fixture.open("/?mode=live");
+  return { page, result };
+}
+
+test("ranked Home edits one prepared reply, approves it for review, and can undo saved steps", async (t) => {
+  const { page, result } = await open(t, 1440);
+  const list = page.locator(".home-move-list");
+  await expect(list.locator(".v2-row-title")).toHaveText([
+    tierOne.title,
+    overdue.title,
+    followUp.title,
+    reversible.title,
+    walkIn.title,
+    "Weekly opportunities",
+  ]);
+  await expect(page.locator(".home-docs-read")).toContainText("Start with Verify the deadline. Partner ask.");
+  await expect(list.getByText("2 days overdue", { exact: true })).toBeVisible();
+  const strip = page.locator(".home-doc-strip");
+  await expect(strip).toContainText("Doc is working on 2 · Waiting for your Mac · 1 · Doc couldn’t finish 1");
+  await expect(strip.getByRole("alert")).toHaveCount(0);
+
+  await page.route(workPath + "/" + followUp.id + "/approve", (route) => {
+    const { idempotency_key, ...command } = route.request().postDataJSON();
+    assert.match(idempotency_key, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(command, {
+      version: followUp.version,
+      step_edits: [{ proposal_id: followUp.proposals[0]?.id, what: "Confirm the site plans", due_on: "2026-11-06" }],
+      draft_edits: [{ draft_id: followUp.drafts[0]?.id, body: "I’ll send the latest plans." }],
+    });
+    result.items = [reversible, walkIn];
+    return route.fulfill({ json: { work_id: followUp.id, state: "approved", can_undo: false, undo: [] } });
+  });
+  await page.route(`${workPath}/${reversible.id}/approve`, (route) => {
+    const { idempotency_key, ...command } = route.request().postDataJSON();
+    assert.match(idempotency_key, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(command, { version: reversible.version, step_edits: [], draft_edits: [] });
+    result.items = [walkIn];
+    return route.fulfill({
+      json: {
+        work_id: reversible.id,
+        state: "approved",
+        can_undo: true,
+        undo: [{ next_step_id: id(109), change_id: 47 }],
+      },
+    });
+  });
+  await page.route("**/api/engine/next-steps/" + id(109) + "/end", (route) => {
+    assert.equal(route.request().postDataJSON().base_version, 47);
+    assert.equal(route.request().postDataJSON().resolution, "cancelled");
+    return route.fulfill({ json: { next_step_id: id(109), status: "cancelled", change_id: 48 } });
+  });
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /send|schedule|reply-drafts/.test(new URL(request.url()).pathname))
+      sent.push(request.url());
+  });
+  await list.getByRole("button", { name: /Prepare lease follow-up/ }).click();
+  const card = page.locator(".home-doc-work-card");
+  await expect(card.getByText(followUp.why_now)).toHaveCSS("white-space", "pre-wrap");
+  await card.getByRole("button", { name: "Edit before approving" }).click();
+  await card.getByLabel("Step", { exact: true }).fill("Confirm the site plans");
+  await card.getByLabel("Due date").fill("2026-11-06");
+  await card.getByLabel("Message").fill("I’ll send the latest plans.");
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(strip).toContainText("Drafts are waiting for review");
+  await expect(list.getByText(followUp.title)).toHaveCount(0);
+  assert.deepEqual(sent, []);
+  await expect(strip.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await list.getByRole("button", { name: /Confirm availability/ }).click();
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(list.getByText(reversible.title)).toHaveCount(0);
+  await strip.getByRole("button", { name: "Undo" }).click();
+  await expect(strip).toContainText("Saved steps undone");
+});
+
+test("phone review keeps edits after a changed source, and shows Field Notes, reject reason and retry", async (t) => {
+  const { page, result } = await open(t, 390);
+  const list = page.locator(".home-move-list");
+  const sheet = page.getByRole("dialog", { name: followUp.title });
+  await page.route(workPath + "/" + followUp.id + "/approve", (route) => {
+    result.items = [{ ...followUp, version: "refreshed", why_now: "The deal now has a different deadline." }, walkIn];
+    return route.fulfill({ status: 409, json: { error: "changed" } });
+  });
+  await list.getByRole("button", { name: /Prepare lease follow-up/ }).click();
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Edit before approving" }).click();
+  await sheet.getByLabel("Message").fill("My unsaved reply");
+  await sheet.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(sheet.getByRole("status")).toContainText("The source record changed");
+  await expect(sheet.getByText("The deal now has a different deadline.")).toBeVisible();
+  await expect(sheet.getByLabel("Message")).toHaveValue("My unsaved reply");
+  await sheet.getByRole("button", { name: "Back" }).click();
+
+  await page.route(workPath + "/" + walkIn.id + "/reject", (route) => {
+    const { idempotency_key, ...command } = route.request().postDataJSON();
+    assert.match(idempotency_key, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(command, { version: walkIn.version, reason: "not_needed", note: "This practice moved." });
+    result.items = result.items.filter(({ id: item }) => item !== walkIn.id);
+    result.offer = true;
+    return route.fulfill({ json: { work_id: walkIn.id, state: "rejected" } });
+  });
+  await list.getByRole("button", { name: /Field Notes/ }).click();
+  const fieldNotes = page.getByRole("dialog", { name: walkIn.title });
+  await expect(fieldNotes.getByRole("listitem")).toHaveText(["Meet the office manager", "Ask about move timing"]);
+  await fieldNotes.getByRole("button", { name: "Reject", exact: true }).click();
+  await fieldNotes.getByLabel("Reason", { exact: true }).selectOption("not_needed");
+  await fieldNotes.getByLabel("Note (optional)").fill("This practice moved.");
+  await fieldNotes.getByRole("button", { name: "Reject work" }).click();
+  await expect(page.locator(".home-doc-strip")).toContainText("Pause suggestion · weekly practice suggestions");
+  await expect(page.getByRole("link", { name: "Doc preferences" })).toHaveAttribute("href", "/settings#docPreferences");
+
+  await page.route(workPath + "/" + failed.id + "/retry", (route) => {
+    assert.match(route.request().postDataJSON().idempotency_key, /^[0-9a-f-]{36}$/);
+    result.failed = false;
+    return route.fulfill({ json: { id: failed.id, state: "queued" } });
+  });
+  await page.getByRole("button", { name: "Retry Prepare availability check" }).click();
+  await expect(page.getByText("Work queued for Doc.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry Prepare availability check" })).toHaveCount(0);
+});
