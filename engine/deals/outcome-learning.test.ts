@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import type { DealOutcomeLearning } from "../../shared/deal-outcome.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, save } = doorTest();
@@ -39,7 +38,7 @@ const learn = async (deal: string, user = "joe") => {
 		"GET",
 	);
 	assert.equal(status, 200, JSON.stringify(body));
-	return body as unknown as DealOutcomeLearning;
+	return body;
 };
 
 const writeLesson = (
@@ -145,7 +144,8 @@ test("a won deal proposes its signed terms as comps and never a rejected or lost
 	const learning = await learn(won);
 	assert.equal(learning.state, "won");
 	assert.equal(learning.reason_prompt, null);
-	assert.deepEqual(learning.comps, [
+	const comps = learning.comps;
+	assert.deepEqual(comps, [
 		{
 			basis: "accepted_offer",
 			terms_id: accepted,
@@ -166,13 +166,11 @@ test("a won deal proposes its signed terms as comps and never a rejected or lost
 			document_ids: [offerFile],
 		},
 	]);
-	const lostLearning = await learn(lost);
-	assert.deepEqual(lostLearning.comps, []);
+	const lostComps = (await learn(lost)).comps;
+	assert.deepEqual(lostComps, []);
 	assert.ok(
 		![rejected, lostBid].some((id) =>
-			[...learning.comps, ...lostLearning.comps].some(
-				(comp) => comp.terms_id === id,
-			),
+			[...comps, ...lostComps].some((comp) => comp.terms_id === id),
 		),
 	);
 });

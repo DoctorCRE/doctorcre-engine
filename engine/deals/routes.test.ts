@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mock, type TestContext, test } from "node:test";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
+import { z } from "zod";
 import { withSnapshot } from "../../scripts/test-database.ts";
 import {
 	DEAL_BOARD_VERSION,
@@ -10,7 +11,6 @@ import {
 	DEAL_TIMELINE_VERSION,
 	type DealBoard,
 	type LegacyDealTimeline,
-	type NextDealBoard,
 } from "../../shared/deals.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
@@ -27,8 +27,6 @@ import { readNextBoard } from "./next-board.ts";
 import { readFilingDeals } from "./next-read.ts";
 
 const cookie = "__Host-example_session=made-up-session";
-// biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
-const json = (response: Response): Promise<any> => response.json();
 const signedIn = (slug: string) => ({
 	fetch: async () =>
 		Response.json({
@@ -51,6 +49,11 @@ const failedRead = (verb: string) => ({
 	hint: "The operation failed. Quote the correlation_id when reporting it.",
 	verb,
 });
+
+function checkedBody<T>(body: unknown, shape: z.ZodType<T>) {
+	assert.deepEqual(body, shape.parse(body));
+	return body;
+}
 
 async function refused(
 	response: Response,
@@ -258,7 +261,10 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 						`/deals/${encodeURIComponent("Example Route/Slash Deal")}`,
 					);
 					assert.equal(slashed.status, 200);
-					assert.equal((await json(slashed)).name, "Example Route/Slash Deal");
+					assert.equal(
+						(await slashed.json<LegacyDealTimeline>()).name,
+						"Example Route/Slash Deal",
+					);
 				},
 			);
 
@@ -313,7 +319,7 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 				"each partner's board carries their own open review session",
 				async () => {
 					for (const [slug, id] of Object.entries(rows.sessions)) {
-						const board = await json(await get("/deals", slug));
+						const board = await (await get("/deals", slug)).json<DealBoard>();
 						assert.equal(board.open_session?.session_id, id);
 					}
 				},
@@ -337,16 +343,23 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 					});
 					const twins = await get("/deals/Example%20Twin");
 					assert.equal(twins.status, 409);
-					const { candidates, correlation_id, ...rest } = await json(twins);
+					const { candidates, correlation_id, ...rest } = checkedBody(
+						await twins.json(),
+						z.looseObject({
+							candidates: z.array(z.looseObject({ name: z.string() })),
+							correlation_id: z.string(),
+						}),
+					);
 					assert.match(correlation_id, /^[0-9a-f-]{36}$/);
 					assert.deepEqual(rest, {
 						error: "needs_disambiguation",
 						hint: "Choose an exact record reference from the candidates before retrying.",
 					});
-					assert.deepEqual(
-						candidates.map((c: { name: string }) => c.name).sort(),
-						["Example Twin Deal A", "Example Twin Deal B"],
-					);
+					assert.deepEqual(candidates.map((c) => c.name).sort(), [
+						"Example Twin Deal A",
+						"Example Twin Deal B",
+					]);
+					assert.ok(candidates[0]);
 					assert.deepEqual(candidates[0], {
 						name: candidates[0].name,
 						phase: "routes-open",
@@ -604,6 +617,15 @@ const boardKeys = [
 	"schema_version",
 ];
 
+const boardRow = z.looseObject({ id: z.string() });
+const boardShape = z.looseObject({
+	actor: z.string(),
+	deals: z.array(boardRow.extend({ name: z.string() })),
+	closed_deals: z.array(boardRow),
+	lost_deals: z.array(boardRow),
+	accounts: z.array(z.unknown()),
+});
+
 async function dealsBoardFixture(t: TestContext) {
 	const fixture = doorTest();
 	const { db, request } = fixture;
@@ -670,11 +692,13 @@ async function dealsBoardFixture(t: TestContext) {
 				DEALS_READ_SCHEMA: "next",
 			},
 		);
-		const body = await json(response);
+		const body: unknown = await response.json();
 		assert.equal(response.status, 200, JSON.stringify(body));
 		return body;
 	};
-	return { ...fixture, get };
+	const getBoard = async (path: string, user?: string) =>
+		checkedBody(await get(path, user), boardShape);
+	return { ...fixture, get, getBoard };
 }
 
 const publishOpenDealsRevisionTwo = `
@@ -701,12 +725,7 @@ const publishOpenDealsRevisionTwo = `
 	update ontology_release set active = true where key = 'example-open-deals-2';
 `;
 
-function boardInventory(board: {
-	deals: { id: string }[];
-	closed_deals: { id: string }[];
-	lost_deals: { id: string }[];
-	accounts: unknown;
-}) {
+function boardInventory(board: z.infer<typeof boardShape>) {
 	return {
 		open: board.deals.map(({ id }) => id).sort(),
 		closed: board.closed_deals.map(({ id }) => id).sort(),
@@ -825,7 +844,15 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 		return result;
 	};
 	const detail = (user: (typeof PARTNERS)[number], deal = joeDeal) =>
-		counted(() => get(`deals/${deal}`, user));
+		counted(async () =>
+			checkedBody(
+				await get(`deals/${deal}`, user),
+				z.looseObject({
+					proposal_ball_holders: z.array(z.unknown()),
+					email_follow_ups: z.array(z.unknown()),
+				}),
+			),
+		);
 	const sharedBadge = {
 		proposal_id: publicProposal,
 		user_id: joeId,
@@ -861,8 +888,8 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 });
 
 test("filing options match the ordered open board for both partners", async (t) => {
-	const { db, get, request, readerUrl } = await dealsBoardFixture(t);
-	const initial: NextDealBoard = await get("deals");
+	const { db, get, getBoard, request, readerUrl } = await dealsBoardFixture(t);
+	const initial = await getBoard("deals");
 	assert.deepEqual(await get("deals/filing-options"), {
 		deals: initial.deals.map(({ id, name }) => ({ id, name })),
 	});
@@ -880,7 +907,7 @@ test("filing options match the ordered open board for both partners", async (t) 
 			values ('${joeDeal}', 'other', (now() at time zone 'America/Chicago')::date + 2, 'Example contract');
 		commit;`);
 	for (const user of ["joe", "dell"]) {
-		const board: NextDealBoard = await get("deals", user);
+		const board = await getBoard("deals", user);
 		const options = await get("deals/filing-options", user);
 		assert.deepEqual(options, {
 			deals: board.deals.map(({ id, name }) => ({ id, name })),
@@ -935,7 +962,7 @@ test("filing options match the ordered open board for both partners", async (t) 
 });
 
 test("both partners get the published Local Deals count with the team board rows", async (t) => {
-	const { db, get } = await dealsBoardFixture(t);
+	const { db, get, getBoard } = await dealsBoardFixture(t);
 	await db.query(`
 		begin;
 		set local engine.user_id = '${joeId}';
@@ -951,13 +978,13 @@ test("both partners get the published Local Deals count with the team board rows
 
 	for (const user of ["joe", "dell"]) {
 		let day = await centralDay();
-		let board = await get(teamBoard, user);
+		let board = await getBoard(teamBoard, user);
 		let metric = await get(localMetric, user);
 		const after = await centralDay();
 		// A request on each side of midnight would compare different business days.
 		if (day !== after) {
 			day = after;
-			board = await get(teamBoard, user);
+			board = await getBoard(teamBoard, user);
 			metric = await get(localMetric, user);
 		}
 		assert.deepEqual(
@@ -1008,7 +1035,7 @@ test("both partners get the published Local Deals count with the team board rows
 });
 
 test("the board and metric use one PostgreSQL snapshot across a concurrent publication", async (t) => {
-	const { db, get, readerUrl } = await dealsBoardFixture(t);
+	const { db, getBoard, readerUrl } = await dealsBoardFixture(t);
 	const reader = new URL(readerUrl).username;
 	const query = pg.Client.prototype.query;
 	type TransactionState = {
@@ -1065,13 +1092,13 @@ test("the board and metric use one PostgreSQL snapshot across a concurrent publi
 		},
 	);
 
-	let before: Awaited<ReturnType<typeof get>>;
+	let before: Awaited<ReturnType<typeof getBoard>>;
 	try {
-		before = await get(teamBoard);
+		before = await getBoard(teamBoard);
 	} finally {
 		observer.mock.restore();
 	}
-	const after = await get(teamBoard);
+	const after = await getBoard(teamBoard);
 	const priorRows = {
 		open: teamDeals,
 		closed: [closed],
@@ -1137,7 +1164,7 @@ const unavailableDefinitions = [
 
 for (const { reason, change, code } of unavailableDefinitions) {
 	test(`the team board keeps all rows and cards when ${reason}`, async (t) => {
-		const { db, get } = await dealsBoardFixture(t);
+		const { db, getBoard } = await dealsBoardFixture(t);
 		await db.query(`
 			begin;
 			set local engine.user_id = '${joeId}';
@@ -1148,7 +1175,7 @@ for (const { reason, change, code } of unavailableDefinitions) {
 				values ('${lost}', 'dead', '2020-01-02 12:00Z', 'Example no longer looking');
 			commit;
 		`);
-		const healthy = await get(teamBoard);
+		const healthy = await getBoard(teamBoard);
 		assert.deepEqual(boardInventory(healthy), {
 			open: teamDeals,
 			closed: [closed],
@@ -1166,7 +1193,7 @@ for (const { reason, change, code } of unavailableDefinitions) {
 		} finally {
 			await db.query("rollback");
 		}
-		const degraded = await get(teamBoard);
+		const degraded = await getBoard(teamBoard);
 		assert.deepEqual(boardInventory(degraded), boardInventory(healthy));
 		assert.deepEqual(degraded.open_deals, { status: "unavailable" });
 		assert.partialDeepStrictEqual(healthy.open_deals, {
@@ -1178,7 +1205,8 @@ for (const { reason, change, code } of unavailableDefinitions) {
 }
 
 test("only the next-schema team board adds the metric across the signed-in workspace reads", async (t) => {
-	const { db, get, connectionString, readerUrl } = await dealsBoardFixture(t);
+	const { db, getBoard, connectionString, readerUrl } =
+		await dealsBoardFixture(t);
 	await db.query(`
 		begin;
 		set local engine.user_id = '${joeId}';
@@ -1232,7 +1260,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 			{ TEST_SESSION: signedIn("joe"), DATABASE: { connectionString } },
 		);
 		assert.equal(response.status, 200);
-		return json(response);
+		return checkedBody(await response.json(), boardShape);
 	};
 	const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 	for (const [path, workspace, open] of [
@@ -1258,8 +1286,8 @@ test("only the next-schema team board adds the metric across the signed-in works
 		nationalCard,
 		accountCard(otherAccount, "Example Other Account"),
 	];
-	const defaultBoard = await get("deals");
-	const allBoard = await get("deals?workspace=all");
+	const defaultBoard = await getBoard("deals");
+	const allBoard = await getBoard("deals?workspace=all");
 	assert.deepEqual(defaultBoard, allBoard);
 	for (const [
 		board,
@@ -1278,7 +1306,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 			[nationalLost],
 		],
 		[
-			await get("deals?workspace=national_account"),
+			await getBoard("deals?workspace=national_account"),
 			"national_account",
 			null,
 			[national, otherNational],
@@ -1286,7 +1314,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 			[nationalLost],
 		],
 		[
-			await get(
+			await getBoard(
 				`deals?workspace=national_account&account_client_id=${nationalAccount}`,
 			),
 			"national_account",
@@ -1313,7 +1341,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 		);
 	}
 
-	const { open_deals, ...team } = await get(teamBoard);
+	const { open_deals, ...team } = await getBoard(teamBoard);
 	assert.deepEqual(Object.keys(team).sort(), boardKeys);
 	assert.deepEqual(boardInventory(team), {
 		open: teamDeals,
@@ -1327,7 +1355,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 		revision: 1,
 	});
 
-	const teamForAccount = await get(
+	const teamForAccount = await getBoard(
 		`${teamBoard}&account_client_id=${nationalAccount}`,
 	);
 	assert.deepEqual(boardInventory(teamForAccount), {

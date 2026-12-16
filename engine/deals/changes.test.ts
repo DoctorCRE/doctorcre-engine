@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
+import type { DealChangesFeed } from "../../shared/deals.ts";
 import worker from "../test-worker.ts";
 
 const PARTNER = "00000000-0000-4000-8000-000000000001";
@@ -65,8 +66,6 @@ const signedIn = {
 		}),
 };
 const cookie = "__Host-example_session=made-up-session";
-// biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
-const json = (response: Response): Promise<any> => response.json();
 const feed = (
 	query: string,
 	env: Record<string, unknown>,
@@ -88,12 +87,12 @@ test("the change feed pages events and lists live presence and capture sessions"
 			const response = await feed(query, env);
 			assert.equal(response.status, 200);
 			assert.equal(response.headers.get("Cache-Control"), "no-store");
-			return json(response);
+			return response.json<DealChangesFeed>();
 		};
 
 		const first = await page("");
 		assert.deepEqual(
-			first.events.map((e: { id: string }) => e.id),
+			first.events.map((e) => e.id),
 			Array.from({ length: 200 }, (_, i) => eventId(i + 1)),
 		);
 		assert.equal(
@@ -109,7 +108,7 @@ test("the change feed pages events and lists live presence and capture sessions"
 
 		const second = await page(`?cursor=${firstCursor}`);
 		assert.deepEqual(
-			second.events.map((e: { id: string }) => e.id),
+			second.events.map((e) => e.id),
 			[eventId(201), eventId(202), eventId(203)],
 		);
 		const lastCursor = cursorOf({
@@ -144,7 +143,7 @@ test("the change feed pages events and lists live presence and capture sessions"
 		);
 		assert.deepEqual(
 			(await page(`?cursor=${encodeURIComponent(start)}`)).events.map(
-				(e: { id: string }) => e.id,
+				(e) => e.id,
 			),
 			[200, 201, 202, 203].map(eventId),
 		);
@@ -156,7 +155,9 @@ test("the change feed pages events and lists live presence and capture sessions"
 				env,
 			);
 			assert.equal(impossible.status, 503);
-			const { correlation_id, ...body } = await json(impossible);
+			const { correlation_id, ...body } =
+				await impossible.json<Record<string, unknown>>();
+			assert.ok(typeof correlation_id === "string");
 			assert.match(correlation_id, /^[0-9a-f-]{36}$/);
 			assert.deepEqual(body, {
 				error: "database_unavailable",
@@ -217,5 +218,8 @@ test("the change feed refuses like the old system", async () => {
 
 	const unbound = await feed("", {});
 	assert.equal(unbound.status, 503);
-	assert.equal((await json(unbound)).error, "database_unavailable");
+	assert.equal(
+		(await unbound.json<{ error: unknown }>()).error,
+		"database_unavailable",
+	);
 });
