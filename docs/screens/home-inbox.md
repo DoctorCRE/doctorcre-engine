@@ -14,7 +14,7 @@ At 1280 × 640, Desk fits the window with a one-line ribbon. The queue and workb
 
 The queue combines email, steps, dates, meeting prep and reviews, partner asks, and quiet leads and vendors. **Tasks** shows the non-email moves. Snoozed and held work stays off Home until it returns, once. Work already in motion, such as a reply waiting to send, stays in the feed.
 
-Home and Ask Doc use the same lead move. Confirmed dates within three days, partner asks, and blocked deals come first. Then come the most overdue moves, the earliest work due today, the largest estimated fee, and the oldest move. Ranked rows show why they are in that order. The selected move stays open until you leave Home or the move leaves the queue. Changing the Desk filter opens that filter's lead.
+Home and Ask Doc use one ranked list for the signed-in partner. The unread badge on Home in navigation counts moves on that list, including tour feedback and partner asks. The Updates address opens Home. Older clients can still read Updates. Confirmed dates within three days, partner asks, and blocked deals come first. Then come the most overdue moves, the earliest work due today, the largest estimated fee, and the oldest move. Ranked rows show why they are in that order. The selected move stays open until you leave Home or the move leaves the queue. Changing the Desk filter opens that filter's lead.
 
 Doc's read uses the full queue, whatever the filter. It summarizes the move count, the lead and its reason, and the next meeting. It also counts reply drafts waiting for review, meeting briefs, and replies in motion. A failed source is named and the other moves stay available.
 
@@ -84,7 +84,7 @@ Each outreach row names the prospect with specialty, city and campaign, and open
 
 ## Email and Inbox
 
-Emails in the same mailbox and thread can share a filing move when they have the same choices. Use the decision picker to choose the message. A filing decision displays its own subject and exact email. In a bundle, **Not a deal / Don’t file** skips the selected filing. **Drop card** clears the bundle. The Home badge and footer count every pending decision in the bundle.
+Emails in the same mailbox and thread can share a filing move when they have the same choices. Use the decision picker to choose the message. A filing decision displays its own subject and exact email. In a bundle, **Not a deal / Don’t file** skips the selected filing. **Drop card** clears the bundle. The footer counts each pending decision. The navigation badge counts the bundle once.
 
 Choose **Write email** on a move tied to one deal, lead or vendor, including a single vendor in Two for Tuesdays. Check the recipient and partner CC, tell Doc what to say and choose **Create draft**. Doc keeps a private **Saved draft** in the conversation. Return to the move to reopen it. Save recipient changes before asking Doc to rewrite. Review the wording and attachments before **Approve and send**. Each copy shows its own outcome.
 
@@ -102,7 +102,9 @@ Email reviews separate the latest sender's words from quoted history and link to
 
 Only saved edits to replies and first outreach messages count toward [personal draft length](doc.md#personal-draft-length) on Home. Discarding a rewrite, copying a local draft or skipping an outreach message cannot teach Doc to shorten mail.
 
-The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history. Updates is no longer a separate screen; its address opens Home.
+The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history.
+
+After 21 days, an undecided suggestion leaves Home and appears under **Older suggestions** in Inbox. Moving it there leaves it undecided. Expand the shelf to review a suggestion or choose **Clear all** to dismiss the suggestions on that shelf. Inbox reports any changes it couldn’t confirm. Tour feedback and partner asks stay on Home regardless of age.
 
 ## Private deal decisions
 

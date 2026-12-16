@@ -141,6 +141,16 @@ export function mountPrefs({ storageKey = PREFERENCES_KEY, legacyKeys = LEGACY_P
     },
   };
   mountedPrefs.set(document, mounted);
+  if (document.getElementById("homeRoot")) {
+    document.addEventListener("doctorcre:home-count", event => syncNotificationBadge(event.detail));
+  } else if (document.documentElement.hasAttribute?.("data-home-today-from-engine")) {
+    void mountNotificationBadge({
+      async rankedHomeCount() {
+        const { createLiveClient } = await import("./live-client.js");
+        return createLiveClient({ docContext: false }).rankedHomeCount();
+      },
+    });
+  }
   return mounted;
 }
 
@@ -153,20 +163,41 @@ export function renderNotificationBadge(count, badge = document.getElementById("
   else badge.removeAttribute("aria-label");
 }
 
-/** @param {{updatesCount?: () => Promise<object>}} client
+function syncNotificationBadge(count) {
+  for (const link of document.querySelectorAll('[data-app-nav-item][href="/"]')) {
+    let badge = link.querySelector("[data-home-count]");
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.dataset.homeCount = "";
+      badge.className = "v2-count v2-count--unread";
+      if (link.closest("#appShellNavigation")) badge.id = "navUnreadBadge";
+      link.style.position = "relative";
+      Object.assign(badge.style, { position: "absolute", insetInlineEnd: "2px", insetBlockStart: "2px" });
+      link.append(badge);
+    }
+    renderNotificationBadge(count, badge);
+    link.title = count ? `Home (${count})` : "Home";
+  }
+}
+
+/** @param {{rankedHomeCount?: () => Promise<number>, updatesCount?: () => Promise<object>}} client
  * @param {{elementId?: string}} [options]
  */
 export async function mountNotificationBadge(client, { elementId = "navUnreadBadge" } = {}) {
   const badge = document.getElementById(elementId);
-  if (!badge || typeof client?.updatesCount !== "function") return;
+  const ranked = typeof client?.rankedHomeCount === "function";
+  if (ranked && document.querySelector?.('[data-app-nav-item][href="/"]')) {
+    if (badge?.dataset.homeCount !== undefined) return;
+  } else if (!badge || !ranked && typeof client?.updatesCount !== "function") return;
   let readSequence = 0;
   const read = async () => {
     const sequence = ++readSequence;
-    renderNotificationBadge(null, badge);
+    const render = count => badge ? renderNotificationBadge(count, badge) : syncNotificationBadge(count);
+    render(null);
     try {
-      const feed = await client.updatesCount();
+      const count = ranked ? await client.rankedHomeCount() : (await client.updatesCount())?.unread_count;
       if (sequence !== readSequence) return;
-      renderNotificationBadge(feed?.unread_count, badge);
+      render(count);
     } catch (error) {
       if (error?.name !== "AbortError") console.warn("Could not read the unread notification count.");
       return false;

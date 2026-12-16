@@ -523,3 +523,44 @@ test("reject with every reason, preserving records and keeping signals private",
 	);
 	assert.deepEqual(await f.read("pause-offers", peer), { offers: [] });
 });
+
+test("the ranked read separates the owner's older suggestion from a current one on the same email", async (t) => {
+	const f = await fixture(t);
+	const older = randomUUID(),
+		current = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
+		values ('${older}', 'next_step', '${f.mail}', 'email', 'Example', 'old_system', '${f.deal}', 'Older plan', '${f.owner}', now() - interval '22 days'),
+			('${current}', 'next_step', '${f.mail}', 'email', 'Example', 'old_system', '${f.second}', 'Current plan', '${f.owner}', now() - interval '20 days');
+	`);
+	type Ranked = Awaited<ReturnType<typeof readRankedHome>>;
+	const own = await f.read<Ranked>("ranked");
+	assert.deepEqual(own.unavailable_sources, []);
+	assert.ok(own.items.some((item) => item.record.ref.id === current));
+	assert.deepEqual(
+		own.older_suggestions.map((item) => item.id),
+		[older],
+	);
+	assert.deepEqual(
+		(await f.read<Ranked>("ranked", peer)).older_suggestions,
+		[],
+	);
+	assert.equal(
+		(await f.db.query("select id from proposal where status = 'pending'"))
+			.rowCount,
+		2,
+	);
+	const dismiss = () =>
+		f.save(partner, `proposals/${older}/decision`, {
+			decision: "dismiss",
+			idempotency_key: randomUUID(),
+		});
+	const [status, receipt] = await dismiss();
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.equal(receipt.status, "dismissed");
+	assert.equal((await dismiss())[0], 409);
+	const after = await f.read<Ranked>("ranked");
+	assert.deepEqual(after.older_suggestions, []);
+	assert.ok(after.items.some((item) => item.record.ref.id === current));
+});

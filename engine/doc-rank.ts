@@ -177,15 +177,60 @@ function moveTarget(card: HomeCard, released?: ReleasedAttentionItem) {
 	} as const;
 }
 
+type OlderSuggestion = {
+	id: string;
+	title: string;
+	activity_id: string | null;
+	routing_revision: string;
+};
+
 async function homeMoves(
 	db: Tx,
 	partnerId: string,
 	{ cards, attention }: Inbox,
-): Promise<Candidate[]> {
+	at: string,
+) {
 	const byItem = new Map(attention.map((item) => [item.item_id, item]));
 	for (const item of attention)
 		if (item.proposal_id) byItem.set(`suggestion:${item.proposal_id}`, item);
 
+	const cutoff = Date.parse(at) - 21 * 86_400_000;
+	const older = new Map<string, OlderSuggestion>();
+	function shelve(
+		id: string,
+		title: string,
+		activity_id: string | null = null,
+	) {
+		const item = byItem.get(`suggestion:${id}`);
+		if (
+			item?.source_kind !== "proposal" ||
+			item.routing_revision === null ||
+			Date.parse(item.created_at) > cutoff
+		)
+			return false;
+		older.set(id, {
+			id,
+			title,
+			activity_id,
+			routing_revision: item.routing_revision,
+		});
+		return true;
+	}
+
+	for (const card of cards) {
+		if (card.section !== "inbox") continue;
+		if ("suggestions" in card) {
+			for (const suggestion of card.suggestions ?? [])
+				shelve(suggestion.id, card.title);
+			for (const filing of card.filing_members ?? [])
+				shelve(
+					filing.proposal_id,
+					filing.subject || card.title,
+					filing.activity_id,
+				);
+		}
+	}
+	for (const id of older.keys()) byItem.delete(`suggestion:${id}`);
 	const releasedProposalIds = attention
 		.map((item) => item.proposal_id)
 		.filter((id) => id !== null);
@@ -229,11 +274,15 @@ async function homeMoves(
 		const released = byItem.get(
 			completion ? `suggestion:${completion.proposal_id}` : card.item_id,
 		);
+
 		if (
-			(!released && !card.action_id) ||
+			(!released &&
+				!card.action_id &&
+				!("kind" in card && card.kind === "tour_feedback")) ||
 			(released?.source_kind === "home_update" && !released.unseen)
 		)
 			return [];
+
 		const target = moveTarget(card, released);
 		if (!target) return [];
 		const priority =
@@ -257,22 +306,25 @@ async function homeMoves(
 			},
 		];
 	});
-	return [
+	const moves: Candidate[] = [
 		...items,
-		...workflows.map(({ id, what, ...facts }) => {
-			const itemId = `suggestion:${id}`;
-			return {
-				record: attentionSource(
-					id,
-					what ?? "Review suggestion",
-					`/inbox/card/${encodeURIComponent(itemId)}?exact=1`,
-				),
-				kind: "follow_up",
-				...releaseRank(byItem.get(itemId)),
-				...facts,
-			} satisfies Candidate;
-		}),
+		...workflows
+			.filter(({ id, what }) => !shelve(id, what ?? "Review suggestion"))
+			.map(({ id, what, ...facts }) => {
+				const itemId = `suggestion:${id}`;
+				return {
+					record: attentionSource(
+						id,
+						what ?? "Review suggestion",
+						`/inbox/card/${encodeURIComponent(itemId)}?exact=1`,
+					),
+					kind: "follow_up",
+					...releaseRank(byItem.get(itemId)),
+					...facts,
+				} satisfies Candidate;
+			}),
 	];
+	return { moves, older_suggestions: [...older.values()] };
 }
 
 async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
@@ -475,14 +527,16 @@ export async function readRankedHome(
 	}
 	const meetings = await attempt(db, () => meetingPreps(db, partnerId, at));
 	if (!meetings) unavailable_sources.push("meeting_preps");
-	const moves = await source(db, "home", async () => {
+	const home = await attempt(db, async () => {
 		const readInbox = meetings ? readHomeAttentionInbox : homeWithoutCalendar;
 		return homeMoves(
 			db,
 			partnerId,
 			await readInbox(db, partnerId, at, cleared),
+			at,
 		);
 	});
+	if (!home) unavailable_sources.push("home");
 	const work = await source(ownerDb, "doc_work", () =>
 		readyWork(ownerDb, partnerId),
 	);
@@ -493,7 +547,9 @@ export async function readRankedHome(
 	const confirmed = new Set(dates.map((date) => date.record.ref.id));
 	const today = activityDay(at);
 	const items = [
-		...moves.filter((move) => !move.date_id || !confirmed.has(move.date_id)),
+		...(home?.moves ?? []).filter(
+			(move) => !move.date_id || !confirmed.has(move.date_id),
+		),
 		...work,
 		...dates,
 		...(meetings ?? []),
@@ -502,5 +558,9 @@ export async function readRankedHome(
 		.map((item) => rank(item, today))
 		.sort(compare)
 		.map(({ row }) => row);
-	return { items, unavailable_sources };
+	return {
+		items,
+		older_suggestions: home?.older_suggestions ?? [],
+		unavailable_sources,
+	};
 }

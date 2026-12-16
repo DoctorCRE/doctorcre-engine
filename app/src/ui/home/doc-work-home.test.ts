@@ -16,7 +16,7 @@ const hook = registerHooks({
 });
 const { approvalEdits } = await import("./doc-work-client.ts");
 const { deskRowMatches, rankedDeskRows } = await import("./dashboard-read.ts");
-const { parseEngineDashboardCard } = await import("./inbox.tsx");
+const { parseEngineDashboardCard, currentInboxItems } = await import("./inbox.tsx");
 const { queueMoves } = await import("./move-queue.ts");
 test.after(() => hook.deregister());
 
@@ -100,4 +100,32 @@ test("approval sends only changed fields, including an explicitly removed due da
       draft_edits: [{ draft_id: id(5), body: "Here are the new plans." }],
     },
   );
+});
+
+test("shelving one suggestion preserves the other decision and the draft on the same card", () => {
+  const { covers: _covers, ...base } = step(1);
+  const card = {
+    ...base,
+    source_type: "email_proposal" as const,
+    item_id: `suggestion:${id(1)}`,
+    action_id: null,
+    action_version: null,
+    kind_label: "Suggestion" as const,
+    suggestions: [{ id: id(1) }, { id: id(2) }],
+    merged_source_ids: [id(1), id(2)],
+  };
+  const draft = {
+    ...card,
+    item_id: `reply_draft:${id(3)}`,
+    source_id: id(3),
+    reply_draft_id: id(3),
+    reply_draft_status: "pending",
+  };
+  const active = currentInboxItems([card], new Set([id(1)]));
+  assert.equal(active[0]?.source_id, id(2));
+  assert.deepEqual(active[0]?.merged_source_ids, [id(2)]);
+  assert.deepEqual(currentInboxItems([card], new Set([id(1), id(2)])), []);
+  const retained = currentInboxItems([draft], new Set([id(1), id(2)]));
+  assert.equal(retained[0]?.item_id, draft.item_id);
+  assert.deepEqual(retained[0]?.merged_source_ids, []);
 });

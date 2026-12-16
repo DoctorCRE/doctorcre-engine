@@ -73,7 +73,7 @@ import { DocHandled } from "./doc-handled.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { DocStrip, type DocWorkNotice } from "./doc-strip.tsx";
 import { DocWorkCard } from "./doc-work-card.tsx";
-import { readDocStrip, readRankedDesk } from "./doc-work-client.ts";
+import { readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason, HomeDropActions } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
@@ -106,6 +106,7 @@ import {
   type CoveredCard,
   command,
   coverCommand,
+  currentInboxItems,
   dropCommand,
   dropTarget,
   homeDropTarget,
@@ -1081,6 +1082,23 @@ function Inbox({
     refetchInterval: () =>
       !redesigned && navigator.onLine && document.visibilityState === "visible" && !saving.size ? 60_000 : false,
   });
+  const inboxRank = useQuery({
+    queryKey: ["inbox-ranking", actor],
+    queryFn: ({ signal }) => readHomeRanking(signal),
+    enabled: !home && !!query.data?.engine_marks,
+    // eslint-disable-next-line no-restricted-syntax -- Refresh the shelf once a minute alongside Inbox while no save is in flight.
+    refetchInterval: (query) => (query.state.data && !saving.size ? 60_000 : false),
+  });
+  const older = home ? desk.data?.older : inboxRank.data?.older_suggestions;
+  const rankedCount = home
+    ? desk.data?.supported
+      ? desk.data.ranked.length
+      : undefined
+    : inboxRank.data?.items.length;
+  useEffect(() => {
+    if (rankedCount !== undefined)
+      document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: rankedCount }));
+  }, [rankedCount]);
   const meetings = useQuery({
     queryKey: ["home-meetings"],
     queryFn: ({ signal }) => readMeetings(signal),
@@ -2038,7 +2056,33 @@ function Inbox({
       showNotice(message(error), true);
     }
   }
-  const dashboardItems = query.data?.items ?? EMPTY_ITEMS;
+  const dashboardItems = useMemo(
+    () => currentInboxItems(query.data?.items ?? EMPTY_ITEMS, new Set(older?.map((item) => item.id))),
+    [query.data, older],
+  );
+  async function clearOlderSuggestions() {
+    if (!older?.length || readOnly || !online || inFlight.current.size) return;
+    await beginSave("card");
+    try {
+      const fresh = await inboxRank.refetch({ throwOnError: true });
+      const versions = new Map(fresh.data?.older_suggestions.map((item) => [item.id, item.routing_revision]));
+      const matching = older.filter((item) => versions.get(item.id) === item.routing_revision);
+      const receipts = await Promise.allSettled(matching.map((item) => client.dismissSuggestion(item)));
+      const cleared = receipts.filter((result) => result.status === "fulfilled").length;
+      const remaining = older.length - cleared;
+      await Promise.all([query.refetch({ throwOnError: true }), inboxRank.refetch({ throwOnError: true })]);
+      showNotice(
+        remaining
+          ? `Cleared ${cleared}. ${remaining} changed or could not be confirmed. Review the latest suggestions.`
+          : "Older suggestions cleared.",
+        remaining > 0,
+      );
+    } catch {
+      showNotice("Couldn’t refresh older suggestions. Refresh Inbox to check what remains.", true);
+    } finally {
+      endSave("card");
+    }
+  }
   // Until the next attention sweep the same conversation can still show only the incoming suggestion.
   const heldReply =
     openedDraftId &&
@@ -2095,10 +2139,11 @@ function Inbox({
   );
   useHomeTabBadge(
     home,
-    homeLoaded
-      ? outstandingDecisions([...workTiles.reminders, ...workTiles.inbox]) +
+    rankedCount ??
+      (homeLoaded
+        ? outstandingDecisions([...workTiles.reminders, ...workTiles.inbox]) +
           moves.filter(({ kind }) => kind === "decision").length
-      : null,
+        : null),
   );
   const writable = redesigned && !readOnly && actor && !new URLSearchParams(route.search).has("cover") ? actor : null;
   const now = Date.now();
@@ -3845,7 +3890,10 @@ function Inbox({
               type="button"
               className="v2-btn v2-btn--secondary"
               disabled={query.isFetching || busy || !!pending || !online}
-              onClick={() => void query.refetch()}
+              onClick={() => {
+                void query.refetch();
+                if (query.data?.engine_marks) void inboxRank.refetch();
+              }}
             >
               Refresh inbox
             </button>
@@ -3896,6 +3944,36 @@ function Inbox({
               <section className="inbox-section" aria-label="Inbox">
                 {placed.inbox.length ? placed.inbox.map(row) : <p className="inbox-empty">You’re all caught up.</p>}
               </section>
+              {older && older.length > 0 && (
+                <details className="inbox-shelf">
+                  <summary>
+                    <span>Older suggestions</span>
+                    <span>{older.length}</span>
+                  </summary>
+                  <div className="inbox-actions">
+                    <p className="inbox-why">These suggestions have been open for at least 21 days.</p>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn--secondary"
+                        disabled={!!saving.size || !online || !!pending}
+                        onClick={() => void clearOlderSuggestions()}
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+                  {older.map(({ id, title }) => (
+                    <article className="inbox-row" key={id}>
+                      <div className="inbox-copy">
+                        <h3>
+                          <a href={`/inbox/card/suggestion%3A${id}?exact=1`}>{title}</a>
+                        </h3>
+                      </div>
+                    </article>
+                  ))}
+                </details>
+              )}
               {visibleShelves.map((shelf) => (
                 <details className="inbox-shelf" key={shelf} open={placed.current?.section === shelf || undefined}>
                   <summary>

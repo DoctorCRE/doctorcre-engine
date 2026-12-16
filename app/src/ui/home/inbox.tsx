@@ -22,7 +22,8 @@ import { reportAppFailure } from "../failure-report.ts";
 import { repeatMark } from "../repeat-cadence.ts";
 import type { SendOutcome } from "../send-outcome.ts";
 import { stepChecklist } from "../step-checklist.ts";
-import { cardDropTarget } from "./card-triage.ts";
+import { cardDropTarget, removeCardDecisions } from "./card-triage.ts";
+import type { OlderSuggestion } from "./doc-work-client.ts";
 import type { EmailThread } from "./email-thread.ts";
 import { cardKey, type MarkSelection, type MarkUndo, markArgs, markDropTarget, markTarget } from "./engine-marks.ts";
 import {
@@ -1035,7 +1036,17 @@ export type LinkedReview =
   | { state: "deal"; href: string }
   | { state: "done" | "dropped" | "replaced"; reason: string | null };
 
+export function currentInboxItems(items: readonly InboxItem[], older: ReadonlySet<string>) {
+  if (!older.size) return items;
+  return items.flatMap((item) =>
+    item.section === "inbox" && proposalIds(item).some((id) => older.has(id))
+      ? (removeCardDecisions(item, null, older) ?? [])
+      : item,
+  );
+}
+
 export type InboxClient = {
+  dismissSuggestion(suggestion: OlderSuggestion): Promise<void>;
   review?: ReviewClient<InboxItem>;
   linkedReview: {
     read(itemId: string, signal?: AbortSignal, exact?: boolean): Promise<LinkedReview>;
@@ -1341,6 +1352,16 @@ export function createInboxClient(
     readDealFilingReason(rpc, id, dealId, signal);
   return {
     read,
+    async dismissSuggestion({ id, activity_id }) {
+      const result = await rpc("decide-engine-home-proposal", {
+        id,
+        decision: "dismiss",
+        idempotency_key: crypto.randomUUID(),
+        ...(activity_id && { activity_id }),
+      });
+      if (!object(result) || result.proposal_id !== id || result.status !== "dismissed")
+        throw Error("Dismissal unconfirmed.");
+    },
     linkedReview: {
       read: readLinkedReview,
       client: {

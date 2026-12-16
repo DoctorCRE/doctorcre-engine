@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import { quietLiveSocket } from "./browser-harness.mjs";
-import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { chromium, quietLiveSocket } from "./browser-harness.mjs";
+import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
 
 prepareHome();
 const workPath = "**/api/engine/doc/work";
@@ -122,6 +123,7 @@ async function open(t: TestContext, width: number) {
 
 test("ranked Home edits one prepared reply, approves it for review, and can undo saved steps", async (t) => {
   const { page, result } = await open(t, 1440);
+  await expect(page.locator("#navUnreadBadge")).toHaveText("5");
   const list = page.locator(".home-move-list");
   await expect(list.locator(".v2-row-title")).toHaveText([
     tierOne.title,
@@ -182,6 +184,7 @@ test("ranked Home edits one prepared reply, approves it for review, and can undo
   await card.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(strip).toContainText("Drafts are waiting for review");
   await expect(list.getByText(followUp.title)).toHaveCount(0);
+  await expect(page.locator("#navUnreadBadge")).toHaveText("4");
   assert.deepEqual(sent, []);
   await expect(strip.getByRole("button", { name: "Undo" })).toHaveCount(0);
   await list.getByRole("button", { name: /Confirm availability/ }).click();
@@ -310,3 +313,94 @@ for (const unavailable of ["ready", "ranked", "ranked and ready"] as const) {
     await expect(card.getByLabel("Message")).toHaveValue("Keep this unsaved reply.");
   });
 }
+
+test("Inbox lets the partner review or clear only older suggestions and refreshes after a conflict", async (t) => {
+  const { page, state, open } = await dashboard(t, 1280, "light");
+  const suggestion = (n: number, title: string) => ({
+    ...mailCard,
+    item_id: `suggestion:${id(n)}`,
+    source_id: id(n),
+    title,
+    suggestions: [{ id: id(n), kind: "next_step", routing_revision: "1" }],
+    merged_source_ids: [id(n)],
+  });
+  const current = suggestion(301, "Current site plan");
+  const old = suggestion(302, "Earlier site plan");
+  const changed = suggestion(303, "Earlier survey");
+  state.items = [current, old, changed];
+  const writes: string[] = [];
+  let conflict = true;
+  await page.route(`${workPath}/ranked`, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            kind: "email",
+            record: { ref: { id: current.source_id }, label: current.title, href: "/" },
+            rank_reason: "Due today",
+          },
+        ],
+        older_suggestions: [old, changed]
+          .filter((item) => state.items.includes(item))
+          .map((item) => ({ id: item.source_id, title: item.title, activity_id: null, routing_revision: "1" })),
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route("**/mcp", (route) => {
+    const { name, arguments: args } = route.request().postDataJSON().params;
+    if (name !== "decide-engine-home-proposal") return route.fallback();
+    assert.equal(args.decision, "dismiss");
+    writes.push(args.id);
+    if (conflict && args.id === changed.source_id)
+      return route.fulfill({ status: 409, json: { error: "already_decided" } });
+    state.items = state.items.filter((item) => item.item_id !== `suggestion:${args.id}`);
+    return route.fulfill({
+      json: {
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: JSON.stringify({ proposal_id: args.id, status: "dismissed" }) }] },
+      },
+    });
+  });
+  await open("/?mode=live");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("1");
+  await expect(page.locator(`[data-inbox-row="${old.item_id}"]`)).toHaveCount(0);
+  await open("/inbox?mode=live");
+  const shelf = page.locator("details").filter({ hasText: "Older suggestions" });
+  await expect(shelf.locator("summary")).toContainText("2");
+  await shelf.locator("summary").click();
+  await expect(shelf.getByRole("link", { name: old.title })).toHaveAttribute(
+    "href",
+    `/inbox/card/suggestion%3A${old.source_id}?exact=1`,
+  );
+  await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(1);
+  assert.deepEqual(writes, []);
+  await shelf.getByRole("button", { name: "Clear all" }).click();
+  await expect(shelf.locator("summary")).toContainText("1");
+  await expect(page.getByRole("alert")).toContainText("1");
+  assert.deepEqual(writes.sort(), [old.source_id, changed.source_id]);
+  conflict = false;
+  await shelf.getByRole("button", { name: "Clear all" }).click();
+  await expect(shelf).toHaveCount(0);
+  await expect(page.getByText("Older suggestions cleared.")).toBeVisible();
+  await expect(page.getByText(current.title, { exact: true })).toBeVisible();
+});
+
+test("QA navigation shows the ranked count on Home and on another screen", async (t) => {
+  const server = await (await createQaServer()).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.request.post(`${server.origin}/api/test/seed`, {
+    data: { namespace: "ranked-home", viewer: "joe", reset: true },
+  });
+  for (const path of ["/", "/settings"]) {
+    await page.goto(server.origin + path);
+    await expect(page.locator("#navUnreadBadge")).toHaveText("1");
+  }
+  assert.deepEqual(errors, []);
+});

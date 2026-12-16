@@ -46,6 +46,7 @@ test("Doc reads released Attention, exact links, and overdue work for its claim 
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
+		update proposal set created_at = now() - interval '1 day' where id = '${review}';
 		insert into next_step (id, deal_id, what, owner_party_id, due_on, hold_until, item_title, source_ref)
 		select id, deal_id, title, partner, (now() at time zone 'America/Chicago')::date - 3,
 			case when held then current_date + 5 end, title, 'synthetic_fixture'
@@ -197,15 +198,15 @@ test("Doc counts a handed-off workflow suggestion once for the recipient", async
 	await db.query(`
 		begin;
 		set local engine.job = 'workflow_suggestions';
-		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job)
-		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'Synthetic evidence', 'workflow_suggestions');
+		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job, created_at)
+		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'Synthetic evidence', 'workflow_suggestions', now() - interval '30 days');
 		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
 		values ('${owner}', 'proposal', '${suggestion}', 2, now() - interval '1 day');
 		set local engine.job = '';
 		set local engine.user_id = '${owner}';
 		update proposal set ball_user_id = '${other}' where id = '${suggestion}';
 		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind, deal_id, created_at)
-		values (gen_random_uuid(), '${suggestion}', '${owner}', '${other}', 'deal', '${deal}', now() - interval '1 minute');
+		values (gen_random_uuid(), '${suggestion}', '${owner}', '${other}', 'deal', '${deal}', now() - interval '22 days');
 		commit;
 	`);
 
