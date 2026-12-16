@@ -91,7 +91,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 
 /* Manage and Shared items share the segmented toggle chrome used across Activity and Documents. */
 .deal-client-portal-views { display: flex; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-2); background: var(--fill); }
-#workspace-client-portal .deal-client-portal-views > .btn { min-height: calc(var(--touch) - 2 * var(--space-1)); padding-inline: var(--space-3); border: 0; background: none; color: var(--fg-2); }
+#workspace-client-portal .deal-client-portal-views > .btn { min-height: calc(var(--touch) - 2 * var(--space-1)); padding: 0 var(--space-3); border: 0; background: none; color: var(--fg-2); }
 #workspace-client-portal .deal-client-portal-views > .btn[aria-pressed="true"] { background: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); font-weight: var(--font-weight-strong); }
 #workspace-client-portal .deal-client-portal-pane[hidden] { display: none; }
 /* Below a computer's width the summary columns stack, centered. */
