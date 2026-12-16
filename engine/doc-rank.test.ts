@@ -67,7 +67,10 @@ test("a Doc draft joins Home and reply review only after Approve", async (t) => 
 		insert into activity_about (activity_id, party_id) values ('${mail}', '${person}');
 		with event as (
 			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
-			values ('example-practice', 'weekly_practice_list', '${person}', 'practice', '${person}', '1') returning id
+			values (
+				'example-email', 'email_unanswered', '${person}', 'activity', '${mail}',
+				(select id::text from change where table_name = 'email' and record = jsonb_build_object('activity_id', '${mail}'::uuid) order by id desc limit 1)
+			) returning id
 		)
 		insert into doc_work (id, event_id, owner_user_id, state, title, why_now, finished_at, run_ceiling_seconds, spend_ceiling_cents)
 			select '${workId}', id, '${person}', 'ready', 'Review plans', 'Plan received', now(), 1200, 25 from event;

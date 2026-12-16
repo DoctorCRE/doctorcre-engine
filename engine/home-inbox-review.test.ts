@@ -245,7 +245,10 @@ test("Home Drop dismisses a prepared reply only after Doc work is approved", asy
 		insert into activity_about (activity_id, party_id) values ('${mail}', '${knownContact}');
 		with event as (
 			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
-			values ('example-review', 'weekly_practice_list', '${partner}', 'practice', '${partner}', '1') returning id
+			values (
+				'example-review', 'email_unanswered', '${partner}', 'activity', '${mail}',
+				(select id::text from change where table_name = 'email' and record = jsonb_build_object('activity_id', '${mail}'::uuid) order by id desc limit 1)
+			) returning id
 		)
 		insert into doc_work (id, event_id, owner_user_id, state, title, why_now, finished_at, run_ceiling_seconds, spend_ceiling_cents)
 			select '${work}', id, '${partner}', 'ready', 'Review the reply', 'Request received', now(), 1200, 25 from event;
