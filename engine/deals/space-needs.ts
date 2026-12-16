@@ -64,7 +64,10 @@ function parse(body: JsonObject, deal: string) {
 	return { ...request, deal_id: deal };
 }
 
-export const spaceNeedOrder = sql`(n.vendor_id is not null), n.created_at desc, n.id desc`;
+const clientNeedFirst = sql`(n.vendor_id is not null)`;
+const newestNeedFirst = sql`n.created_at desc, n.id desc`;
+export const spaceNeedOrder = sql`${clientNeedFirst}, ${newestNeedFirst}`;
+export const spaceNeedSizeOrder = sql`${clientNeedFirst}, (n.min_sf is null and n.max_sf is null), ${newestNeedFirst}`;
 
 async function saveRequirements(
 	tx: Transaction<DB>,
@@ -111,13 +114,20 @@ async function saveRequirements(
 		name: name?.trim() ?? prior?.name ?? "Primary requirement",
 	};
 
-	if (prior) {
+	const hasCriteria = Object.values(fields).some((value) => value !== null);
+	if (prior && !hasCriteria) {
+		await tx
+			.deleteFrom("space_need")
+			.where("id", "=", prior.id)
+			.where("vendor_id", "is", null)
+			.execute();
+	} else if (prior) {
 		await tx
 			.updateTable("space_need")
 			.set(values)
 			.where("id", "=", prior.id)
 			.execute();
-	} else if (name || Object.values(fields).some((value) => value !== null)) {
+	} else if (hasCriteria) {
 		await tx
 			.insertInto("space_need")
 			.values({ deal_id, ...values, changed_at: sql<string>`now()` })

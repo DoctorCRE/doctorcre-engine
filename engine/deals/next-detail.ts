@@ -81,6 +81,7 @@ import {
 	workflowGuidanceOf,
 } from "./plan-read.ts";
 import { dealEmailSummary } from "./side-panel-comm.ts";
+import { spaceNeedSizeOrder } from "./space-needs.ts";
 import { workflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const HISTORY_CAP = 500;
@@ -186,9 +187,7 @@ export function nextDealDetailQuery(
 						eb.ref("n.max_sf").$castTo<number | null>().as("max_sf"),
 					])
 					.whereRef("n.deal_id", "=", "d.id")
-					.where(sql`num_nonnulls(n.min_sf, n.max_sf)`, ">", 0)
-					.orderBy("n.created_at", "desc")
-					.orderBy("n.id", "desc")
+					.orderBy(spaceNeedSizeOrder)
 					.limit(1),
 			).as("target_size"),
 			eb
