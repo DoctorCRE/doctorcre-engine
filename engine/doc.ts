@@ -63,7 +63,7 @@ import {
 	readChildJob,
 } from "./doc-child-jobs.ts";
 import { childAnswer, childBatch, childRetry } from "./doc-child-protocol.ts";
-import { compose, offerReply, prepareReply } from "./doc-compose.ts";
+import { compose, offerReply, prepareComposition } from "./doc-compose.ts";
 import {
 	confirmDocSave,
 	draftContext,
@@ -82,6 +82,7 @@ import {
 	readDocEmailCards,
 	requireDocEmailRevision,
 } from "./doc-email.ts";
+import { destinations, emailRecord, targetRef } from "./doc-email-draft.ts";
 import { docFilingRetry, docFilingStart } from "./doc-file-binding.ts";
 import {
 	branchHistory,
@@ -1411,7 +1412,10 @@ async function reserve(
 				.insertInto("doc_conversation")
 				.values({
 					owner_user_id: ACTING_USER,
-					...(composition && { title: "Reply draft" }),
+					...(composition && {
+						title:
+							composition.target.kind === "email" ? "Reply draft" : "New email",
+					}),
 				})
 				.returning("id")
 				.executeTakeFirstOrThrow()
@@ -1594,7 +1598,7 @@ async function reserve(
 			? { ...boundContext, knowledge_draft: true }
 			: boundContext;
 	const prepared = composition
-		? await prepareReply(tx, await ownerIdForProjection(tx), composition)
+		? await prepareComposition(tx, await ownerIdForProjection(tx), composition)
 		: undefined;
 	const turnContext = prepared
 		? prepared.context
@@ -2651,6 +2655,21 @@ export function docRoutes() {
 			if (params.size) return reject(400, "invalid_field_value");
 			await next();
 		})
+		.get("/email-compositions/:kind/:id/recipients", async (c) => {
+			const ref = targetRef.safeParse(c.req.param()).data;
+			if (!ref) return reject(400, "invalid_field_value");
+			return c.json(
+				await transact(c, async (tx) => {
+					const record = await emailRecord(
+						tx,
+						await ownerIdForProjection(tx),
+						ref,
+					);
+					if (!record) return reject(404, "not_found");
+					return destinations(record);
+				}),
+			);
+		})
 		.get("/email-compositions/:id", async (c) => {
 			const id = c.req.param("id");
 			if (!isUuid(id)) return reject(400, "invalid_field_value");
@@ -2688,6 +2707,17 @@ export function docRoutes() {
 					},
 				);
 				const { conversation_id, turn_id } = receipt;
+				const { target } = composition;
+				if (receipt.replayed && target.kind !== "email") {
+					const record = await emailRecord(
+						tx,
+						await ownerIdForProjection(tx),
+						target,
+					);
+					if (!record) return reject(404, "not_found");
+					if (!record.contacts.some((c) => c.address === target.recipient))
+						return reject(409, "draft_changed");
+				}
 				if (!isUuid(conversation_id) || !isUuid(turn_id))
 					return reject(404, "not_found");
 				const turn = await reservedTurn(tx, conversation_id, turn_id);

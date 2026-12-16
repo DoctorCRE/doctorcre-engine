@@ -9,7 +9,7 @@ import type {
 export type EmailRewrite = DraftText & {
 	idempotency_key: string;
 	target:
-		| Extract<DraftRewriteTarget, { kind: "local" | "reply" }>
+		| Extract<DraftRewriteTarget, { kind: "local" | "reply" | "doc_email" }>
 		| { kind: "proposal"; turn_id: string };
 	instruction: string;
 };
@@ -55,11 +55,25 @@ export type WritingResult = Pick<WritingClaim, "kind" | "claim_id"> & {
 		| { kind: "failed" };
 };
 
-export type ComposeTarget = {
-	kind: "email";
-	id: string;
-	workflow: "email_reply";
+export type NewRecord = { kind: "deal" | "lead" | "vendor"; id: string };
+export type Destinations = {
+	recipients: { name: string; address: string }[];
+	cc: string | null;
 };
+export type EmailEdit = DraftText & {
+	idempotency_key: string;
+	version: number;
+	recipients: string[];
+	rewrite_id?: string | null;
+};
+export type EmailApproval = EmailEdit & { cc: string };
+export type ComposeTarget =
+	| (NewRecord & { recipient: string })
+	| {
+			kind: "email";
+			id: string;
+			workflow: "email_reply";
+	  };
 export type Compose = {
 	idempotency_key: string;
 	target: ComposeTarget;

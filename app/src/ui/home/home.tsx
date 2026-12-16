@@ -72,7 +72,7 @@ import { DocSpark } from "./doc-spark.tsx";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason, HomeDropActions } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
-import { EmailHost, type EmailMemory } from "./email-composer.tsx";
+import { EmailHost, type EmailMemory, NewEmail, NewEmailAction, useComposer } from "./email-composer.tsx";
 import { type MarkUndo, markTarget, restoreMark } from "./engine-marks.ts";
 import {
   draftCardStatus,
@@ -117,7 +117,7 @@ import {
 } from "./inbox";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { dismissMeetingReview, MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
-import { MoveDoc, MoveFocus, type MoveNote, watchScope } from "./move-focus.tsx";
+import { emailRecord, MoveDoc, MoveFocus, type MoveNote, watchScope } from "./move-focus.tsx";
 import {
   decisionQueue,
   type HomeMove,
@@ -822,6 +822,7 @@ function ReviewMovePane({
   focusComposer?: boolean;
   children: ReactNode;
 }) {
+  const writing = useComposer()?.writing;
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     if (!phone) return;
@@ -846,9 +847,10 @@ function ReviewMovePane({
       </header>
       <div className="v2-pane-body">
         <h2 className="v2-pane-title">{title}</h2>
-        {children}
+        <NewEmailAction />
+        {writing ? <NewEmail /> : children}
       </div>
-      {footer && <div className="home-ask-doc-host">{footer}</div>}
+      {!writing && footer && <div className="home-ask-doc-host">{footer}</div>}
       {openHref && (
         <footer className="v2-pane-actions">
           <a className="v2-btn v2-btn--primary" href={openHref}>
@@ -3467,8 +3469,8 @@ function Inbox({
     );
   }
 
-  function emailPane(move: QueueMove, objective: CardObjective | undefined) {
-    if (readOnly || !actor || (!move.contact && objective?.kind !== "draft" && !objective?.emailId)) return;
+  function emailPane(move: QueueMove, objective: CardObjective | undefined, record: ReturnType<typeof emailRecord>) {
+    if (!writable || (!record && !move.contact && objective?.kind !== "draft" && !objective?.emailId)) return;
     const key = JSON.stringify([actor, move.id, objective?.id]);
     let pane = emailEdits.get(key);
     if (!pane) {
@@ -3478,10 +3480,22 @@ function Inbox({
     return pane;
   }
   function withEmail(move: QueueMove, objective: CardObjective | undefined, content: ReactNode) {
-    const pane = emailPane(move, objective);
+    const record = emailRecord(move);
+    const pane = emailPane(move, objective, record);
+    const bound =
+      record && writable && docLinkRequest
+        ? {
+            actor: writable,
+            record,
+            request: docLinkRequest,
+            key: JSON.stringify([writable, move.id, record.kind, record.id]),
+          }
+        : undefined;
     return (
       <EditContext value={pane ?? edits.current} key={JSON.stringify([actor, move.id])}>
-        <EmailHost memory={pane?.email}>{content}</EmailHost>
+        <EmailHost key={bound?.key} memory={pane?.email} bound={bound}>
+          {content}
+        </EmailHost>
       </EditContext>
     );
   }
@@ -3500,9 +3514,11 @@ function Inbox({
           notice={phone ? noticeBanner : null}
         />,
       );
-    if (move.kind === "decision") return renderDecisionFocus(move);
+    if (move.kind === "decision") return withEmail(move, undefined, renderDecisionFocus(move));
     if (move.kind === "vendor")
-      return (
+      return withEmail(
+        move,
+        undefined,
         <tuesday.objective
           key={move.id}
           move={move}
@@ -3513,7 +3529,7 @@ function Inbox({
           request={docLinkRequest}
           note={noteControls(move)}
           banner={phone && noticeBanner}
-        />
+        />,
       );
     const notice = move.kind === "vendor_notice" ? move.notice : move.kind === "item" ? move.item.doc_note : undefined;
     if (notice) {

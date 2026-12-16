@@ -28,7 +28,11 @@ import {
 } from "./deals/document-comments.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
-import { claimComposition, composeAnswer, workbench } from "./doc-compose.ts";
+import {
+	claimComposition,
+	composeAnswer,
+	compositionContext,
+} from "./doc-compose.ts";
 import {
 	buildDocWorkingState,
 	type DocContinuityEvidence,
@@ -712,7 +716,7 @@ async function claimDocTurn(
 		now,
 		...turn
 	} = claimed;
-	const composition = workbench.safeParse(turn.context).data;
+	const composition = compositionContext.safeParse(turn.context).data;
 	if (composition) {
 		const packet =
 			runner.writer && model && !has_question_files
@@ -2210,7 +2214,7 @@ export async function finishDocTurn(
 	if ((kind === "cancelled") !== Boolean(turn.cancel_requested)) return 404;
 	const { provider, run_with, continuity } = turn.claim_state;
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
-	const composition = workbench.safeParse(turn.context).data;
+	const composition = compositionContext.safeParse(turn.context).data;
 	const home = isHomeDocTurn(turn.context);
 	if (
 		home &&

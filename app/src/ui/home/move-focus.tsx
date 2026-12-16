@@ -1,5 +1,6 @@
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { NewRecord } from "../../../../shared/doc-writing.ts";
 import type { HomeDocNotice } from "../../../../shared/home.ts";
 import type { HomeDocNoteTarget } from "../../../../shared/home-doc-note.ts";
 import { openMountedDoc, setDocFocus } from "../doc-companion.ts";
@@ -17,7 +18,7 @@ import { askDocQuestion, askDocSuggestion, askDocSuggestionLabel, objectiveDocSc
 import { wholeDollars } from "./briefing.ts";
 import type { CardObjective } from "./card-triage.ts";
 import { DocSpark } from "./doc-spark.tsx";
-import { ComposerModes, useComposer } from "./email-composer.tsx";
+import { ComposerModes, NewEmail, NewEmailAction, useComposer } from "./email-composer.tsx";
 import { type HomeNoteIntent, homeDocChatHref } from "./home-doc-note.ts";
 import { object } from "./inbox.tsx";
 import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
@@ -46,6 +47,41 @@ function scopeFrom(href: string | undefined): DocRecordScope | undefined {
     if (id) return { kind, id };
   }
   return undefined;
+}
+
+export function emailRecord(move: QueueMove): NewRecord | undefined {
+  if (move.kind === "vendor") {
+    const { target } = move.suggestion;
+    if (target.kind === "vendor_meeting") return { kind: "vendor", id: target.vendor_id };
+    return;
+  }
+  if (move.kind === "quiet") return { kind: move.quiet.subject_type, id: move.quiet.party_id };
+  if (move.kind === "decision") return { kind: "deal", id: move.work.decision.deal_id };
+  if (move.kind === "prep") return { kind: "deal", id: move.prep.deal_id };
+  if (move.kind === "date") return { kind: "deal", id: move.date.dealId };
+  return linkedRecord(move);
+}
+
+function linkedRecord(move: QueueMove): NewRecord | undefined {
+  const item = move.kind === "item" ? move.item : null;
+  const records = new Map<string, NewRecord>();
+  function include(kind: NewRecord["kind"], id?: string | null) {
+    if (id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) records.set(kind + id, { kind, id });
+  }
+  include("deal", item?.deal_id);
+  include("vendor", item?.vendor_party_id);
+  const target = item?.partnerAsk?.target;
+  if (target && (target.kind === "deal" || target.kind === "lead" || target.kind === "vendor"))
+    include(target.kind, target.id);
+  const href = move.kind === "warm_reply" ? move.openHref : item?.open_url;
+  if (href?.startsWith("/") && !href.startsWith("//")) {
+    const { pathname, searchParams } = new URL(href, location.origin);
+    if (pathname === "/vendors") include("vendor", searchParams.get("record"));
+    if (pathname === "/leads") include("lead", searchParams.get("lead"));
+    if (pathname.startsWith("/leads/")) include("lead", pathname.slice(7));
+    if (pathname === "/deals") for (const id of searchParams.getAll("deal")) include("deal", id);
+  }
+  if (records.size === 1) return records.values().next().value;
 }
 
 export function watchScope(move: QueueMove | undefined): string | undefined {
@@ -517,9 +553,8 @@ export function MoveFocus({
     host.className = "home-focus-lead";
     return host;
   });
-  const metadata = phone ? [] : record.facts.filter(({ label }) => label === "Due" || label === "Stage");
-  const facts = phone ? record.facts : record.facts.filter((fact) => !metadata.includes(fact));
   const composer = useComposer();
+  const { metadata, facts } = moveFacts(record, phone, !!composer?.writing);
   const writing =
     objective && objective.kind !== "draft" && objective.emailId && composer?.available && composer.mode === "Email";
   const titleText = writing ? "Reply by email" : filing ? "Where should I file this email?" : move.title;
@@ -651,7 +686,9 @@ export function MoveFocus({
   return (
     <div className="home-focus-host" data-filing={filing || undefined} ref={anchor}>
       {createPortal(
-        weeklyReview ? (
+        composer?.writing ? (
+          <NewEmail />
+        ) : weeklyReview ? (
           <WeeklyReview {...weeklyReview} />
         ) : (
           <>
@@ -661,7 +698,8 @@ export function MoveFocus({
         ),
         details,
       )}
-      {!weeklyReview &&
+      {!composer?.writing &&
+        !weeklyReview &&
         createPortal(
           <>
             {!reply && watch}
@@ -675,30 +713,8 @@ export function MoveFocus({
         )}
       {createPortal(
         <>
-          {(fee !== undefined || metadata.length > 0) && (
-            <dl className="home-focus-meta">
-              {fee !== undefined && (
-                <div>
-                  <dt>Est. fee</dt>
-                  <dd>{wholeDollars.format(fee)}</dd>
-                </div>
-              )}
-              {metadata.map(({ label, value, tone }) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd data-tone={tone}>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {take && (
-            <p className="home-doc-take">
-              <DocSpark />
-              <span>
-                <strong>Doc's take:</strong> {take}
-              </span>
-            </p>
-          )}
+          <NewEmailAction />
+          {!composer?.writing && <MoveSummary metadata={metadata} fee={fee} take={take} />}
         </>,
         lead,
       )}
@@ -709,5 +725,50 @@ export function MoveFocus({
 
 function MoveActions({ children }: { children: ReactNode }) {
   const host = useComposer();
-  return host?.available && host.mode === "Email" ? null : children;
+  return host?.writing || (host?.available && host.mode === "Email") ? null : children;
+}
+
+function MoveSummary({
+  metadata,
+  fee,
+  take,
+}: {
+  metadata: MoveRecord["facts"];
+  fee: number | undefined;
+  take: string | null | undefined;
+}) {
+  return (
+    <>
+      {(fee !== undefined || metadata.length > 0) && (
+        <dl className="home-focus-meta">
+          {fee !== undefined && (
+            <div>
+              <dt>Est. fee</dt>
+              <dd>{wholeDollars.format(fee)}</dd>
+            </div>
+          )}
+          {metadata.map(({ label, value, tone }) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd data-tone={tone}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {take && (
+        <p className="home-doc-take">
+          <DocSpark />
+          <span>
+            <strong>Doc's take:</strong> {take}
+          </span>
+        </p>
+      )}
+    </>
+  );
+}
+
+function moveFacts(record: MoveRecord, phone: boolean, writing: boolean) {
+  const metadata = phone ? [] : record.facts.filter(({ label }) => label === "Due" || label === "Stage");
+  const facts = writing ? [] : phone ? record.facts : record.facts.filter((fact) => !metadata.includes(fact));
+  return { metadata, facts };
 }

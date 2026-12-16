@@ -78,6 +78,11 @@ function dealTopic(skill: unknown, workflow: unknown) {
 export async function taskGuidance(tx: Tx, context: unknown) {
 	if (!isArguments(context) || !isUuid(context.id)) return;
 	const { kind, id, skill, workflow } = context;
+	if (isArguments(context.email_workbench)) {
+		if (kind === "deal") return readTaskGuidance(tx, "deal_follow_up", id);
+		if (kind === "lead") return readTaskGuidance(tx, "prospecting");
+		if (kind === "vendor") return readTaskGuidance(tx, "vendor_relationships");
+	}
 	if (kind === "lead" && skill === "lead_outreach")
 		return readTaskGuidance(tx, "prospecting");
 	if (kind === "vendor" && skill === "vendor_outreach")

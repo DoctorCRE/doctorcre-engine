@@ -1884,18 +1884,20 @@ function registerClaimSource(state: DocClaimState, record: ClaimSource) {
 
 export async function compositionSources(
 	db: Transaction<DB>,
-	mail: NonNullable<Awaited<ReturnType<typeof readDocMail>>>,
-	deals: string[],
+	input:
+		| {
+				mail: NonNullable<Awaited<ReturnType<typeof readDocMail>>>;
+				deals: string[];
+		  }
+		| { record: Source | VendorSource },
 	guidance: Awaited<ReturnType<typeof claimGuidance>>,
 ) {
 	const { packet, digest, observed_knowledge } = guidance;
-	const id = mail.record.ref.id;
 	const state: DocClaimState = {
 		reads: 1,
 		knowledge_reads: 1,
 		sources: {},
-		reply_email: id,
-		exact_mail: { [id]: { deal_id: mail.deal_id } },
+
 		guidance_digest: digest,
 		observed_knowledge,
 		guidance_revisions: [
@@ -1903,17 +1905,32 @@ export async function compositionSources(
 			...(packet.task_guidance?.guidance ?? []),
 		].map(({ item_id, version }) => ({ item_id, version })),
 	};
-	registerClaimSource(state, mail.record);
-	const [deal] = deals;
-	if (deal) {
-		const record = await readDocRecordPick(db, { kind: "deal", id: deal });
-		if (!record) return;
-		state.record_reads = [registerClaimSource(state, record).source];
-		state.reads++;
+	const task = packet.task_guidance;
+	if ("record" in input) {
+		state.record_reads = [registerClaimSource(state, input.record).source];
+	} else {
+		const { mail, deals } = input;
+		const id = mail.record.ref.id;
+		state.reply_email = id;
+		state.exact_mail = { [id]: { deal_id: mail.deal_id } };
+		registerClaimSource(state, mail.record);
+		const [deal] = deals;
+		if (deal) {
+			const record = await readDocRecordPick(db, { kind: "deal", id: deal });
+			if (!record) return;
+			state.record_reads = [registerClaimSource(state, record).source];
+			state.reads++;
+		}
 	}
+	const deal =
+		"mail" in input
+			? input.deals[0]
+			: input.record.ref.kind === "deal"
+				? input.record.ref.id
+				: undefined;
 	const book = await readDocKnowledge(
 		db,
-		{ topic: "email_reply", ...(deal && { deal_id: deal }) },
+		{ topic: task?.topic ?? "email_reply", ...(deal && { deal_id: deal }) },
 		{ kind: "playbook" },
 		(record) => registerClaimSource(state, record),
 	);

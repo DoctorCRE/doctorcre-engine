@@ -596,8 +596,10 @@ test("email rewrites require both capabilities, a ready Mac and a separate recei
 	const id = body.idempotency_key;
 	for (const instruction of [body.instruction + "a", " ", "\ud800", "\0"])
 		assert.equal((await request(route, { ...body, instruction })).status, 400);
+	const saved = { kind: "doc_email", draft_id: randomUUID(), version: 1 };
+	assert.equal((await request(route, { ...body, target: saved })).status, 404);
 	for (const target of [
-		{ kind: "doc_email", draft_id: randomUUID(), version: 1 },
+		{ ...saved, recipients: [] },
 		{
 			kind: "daily",
 			enrollment_id: randomUUID(),
