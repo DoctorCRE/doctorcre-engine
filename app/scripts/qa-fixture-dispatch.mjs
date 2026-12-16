@@ -183,6 +183,13 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       '/api/engine/home/drop-reasons': { category: url.searchParams.get('category'), reasons: [] },
       '/api/engine/doc/deal-decisions': { decisions: [], withdrawn: [], handled: [] },
       '/api/engine/doc/handled': { day: url.searchParams.get('day') ?? businessDay(), count: 0, items: [] },
+      '/api/engine/doc/work': {
+        items: [],
+        strip: { working_count: 0, waiting_count: 0, waiting_since: null, failed_count: 0, failed_items: [] },
+      },
+      '/api/engine/doc/work/ranked': { items: [], unavailable_sources: [] },
+      '/api/engine/doc/work/ready': { items: [] },
+      '/api/engine/doc/work/pause-offers': { offers: [] },
       '/api/engine/calendar/critical-dates': { schema_version: 'calendar-critical-dates.v1', critical_dates: [] },
       '/api/engine/weekly-reviews': { items: [] },
       '/api/engine/calendar/meetings': { ok: true, schema_version: 'calendar-meetings.v1', meetings: [] },

@@ -9,12 +9,14 @@ import {
 	docWorkApproveVerb,
 	docWorkPauseOffers,
 } from "./doc-preference-learning.ts";
+import { readRankedHome } from "./doc-rank.ts";
 import {
 	approveDocWork,
 	listReadyDocWork,
 	rejectDocWork,
 } from "./doc-work-decisions.ts";
-import { nextTransaction } from "./next-connection.ts";
+import { homeNotes, objective } from "./home-doc-notes.ts";
+import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
 import { SaveRefusal } from "./save.ts";
@@ -42,6 +44,30 @@ async function readWork<T>(
 const workId = z.uuid().toLowerCase();
 
 export const docWorkDecisionRoutes = new Hono<NextSaveEnv>()
+	.get("/work/ranked", (c) =>
+		readWork(c, (ownerDb) => {
+			const reader = c.env.DATABASE?.connectionString;
+			const partner = c.get("stamp").user;
+			if (!reader)
+				throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+			if (!partner)
+				throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+			return nextPartnerRead(reader, partner, async (db, id) => {
+				if (!id)
+					throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
+				const at = new Date().toISOString();
+				const { notes } = await homeNotes(ownerDb, at);
+				return readRankedHome(
+					db,
+					id,
+					partner,
+					at,
+					new Set(notes.cleared.map(objective)),
+					ownerDb,
+				);
+			});
+		}),
+	)
 	.get("/work/ready", (c) => readWork(c, listReadyDocWork))
 	.get("/work/pause-offers", (c) => readWork(c, docWorkPauseOffers))
 	.post("/work/:id/approve", (c) =>

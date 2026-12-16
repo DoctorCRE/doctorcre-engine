@@ -3112,17 +3112,19 @@ export function registerDocTools(
 				const cleared = ownerDb
 					? new Set((await homeNotes(ownerDb, at)).notes.cleared.map(objective))
 					: undefined;
-				const { items, total } = await readDocAttention(
+				const { items, total, unavailable_sources } = await readDocAttention(
 					db,
 					partnerId,
 					partner,
 					at,
 					cleared,
+					ownerDb,
 				);
 				// The queue can change independently of any one cited record.
 				incomplete();
 				return {
 					total,
+					unavailable_sources,
 					items: items.map(({ record, ...facts }) => ({
 						...remember(record),
 						...facts,
