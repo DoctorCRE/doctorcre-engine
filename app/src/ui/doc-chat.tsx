@@ -21,6 +21,7 @@ import {
   type DocConversationList,
   type DocTurn,
   type DraftText,
+  docMeetingHref,
 } from "../../../shared/doc.ts";
 import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
@@ -131,6 +132,7 @@ const filingRef = recordRef.extend({ kind: z.literal("filing_review") });
 const attentionRef = recordRef.extend({ kind: z.literal("attention_item") });
 const vendorRef = recordRef.extend({ kind: z.literal("vendor") });
 const corporateVendorRef = recordRef.extend({ kind: z.literal("corporate_vendor") });
+const meetingRef = recordRef.extend({ kind: z.literal("meeting") });
 const documentRef = recordRef.extend({ kind: z.literal("document") });
 const radarItemRef = recordRef.extend({ kind: z.literal("territory_radar_item") });
 const knowledgeRef = recordRef.extend({ kind: z.enum(["knowledge", "knowledge_source"]) });
@@ -241,6 +243,7 @@ const source = z.object({
     vendorRef,
     corporateVendorRef,
     documentRef,
+    meetingRef,
     ontologyRef,
   ]),
   label: z.string(),
@@ -1149,6 +1152,7 @@ const sourceIcon = {
   vendor: icons.person,
   corporate_vendor: icons.person,
   document: icons.paperclip,
+  meeting: icons.clock,
   email: icons.mail,
   reply_draft: icons.mail,
   knowledge: icons.deal,
@@ -1637,7 +1641,13 @@ function sourceLabel(item: AnswerSource, matches: AnswerSource[] | null) {
 
 const radarSourceUrl = z.url({ protocol: /^https?$/ });
 
+const meetingDay = z.iso.date();
+
 function sourceHref({ ref, href }: AnswerSource) {
+  if (ref.kind === "meeting") {
+    const day = meetingDay.safeParse(new URLSearchParams(href.split("?")[1]).get("day")).data;
+    return day && href === docMeetingHref(day) ? href : undefined;
+  }
   if (ref.kind === "territory_radar_item")
     return /^https?:\/\//i.test(href) ? radarSourceUrl.safeParse(href).data : undefined;
   if (ref.kind === "corporate_vendor") return href === `/vendors?corporate=${ref.id}` ? href : undefined;
@@ -1802,6 +1812,7 @@ function Sources({
             ) : path ? (
               <a
                 href={path}
+                style={ref.kind === "meeting" ? { minBlockSize: 44, minInlineSize: 44 } : undefined}
                 {...(ref.kind === "territory_radar_item" && { target: "_blank", rel: "noopener noreferrer" })}
               >
                 {chip}

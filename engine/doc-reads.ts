@@ -2,7 +2,10 @@ import { type Expression, type NotNull, sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import type { Workspace } from "../shared/deals.ts";
+import { type DocMeetingSource, docMeetingHref } from "../shared/doc.ts";
 import { isoMillis, Refusal } from "./answer.ts";
+import type { Meeting } from "./calendar/meetings.ts";
+import { readCalendarMeetings } from "./calendar/range.ts";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
 import { readNextCalendarDates } from "./deals/calendar.ts";
@@ -21,6 +24,7 @@ import type { RecordSkill } from "./doc-skill-results.ts";
 import { containing, docText } from "./doc-text.ts";
 import { checkInWording } from "./home-steps.ts";
 import { nextInvoiceEntries } from "./invoices.ts";
+import { hashedUuid } from "./lead-management/campaigns.ts";
 import {
 	briefOpportunity,
 	readOutreachResearch,
@@ -486,6 +490,88 @@ export async function readDocCriticalDates(
 				citation: recordSource("deal", row.deal_id, row.deal_name),
 			})),
 	};
+}
+
+const meetingDay = new Intl.DateTimeFormat("fr-CA", {
+	timeZone: "America/Chicago",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+});
+
+const meetingTitle = (title: string) => title.replace(/\s+/g, " ");
+
+export function docMeetingId({
+	key,
+	start,
+	title,
+}: Pick<Meeting, "key" | "start" | "title">) {
+	return hashedUuid(
+		key
+			? ["meeting", key]
+			: ["meeting", start, meetingTitle(title).toLowerCase()],
+	);
+}
+
+export async function readDocCalendarMeetings(
+	db: Transaction<DB>,
+	viewer: string,
+	range: { from: string; to: string },
+) {
+	const calendar = await readCalendarMeetings(
+		db,
+		viewer,
+		range,
+		new Date().toISOString(),
+	);
+	if (calendar instanceof Refusal) return { status: "unavailable", items: [] };
+	type Item = Pick<
+		(typeof calendar.meetings)[number]["items"][number],
+		| "title"
+		| "start"
+		| "end"
+		| "all_day"
+		| "location"
+		| "context_label"
+		| "open_url"
+	> & {
+		owners: string[];
+		citation: DocMeetingSource;
+	};
+	const meetings = new Map<string, Item>();
+	const calendars = calendar.meetings.map(({ items, partner, ...status }) => {
+		for (const meeting of items) {
+			const id = docMeetingId(meeting);
+			const known = meetings.get(id);
+			if (known) {
+				if (!known.owners.includes(partner)) known.owners.push(partner);
+				continue;
+			}
+			const { start, end, all_day, location, context_label, open_url } =
+				meeting;
+			const title = meetingTitle(meeting.title);
+			meetings.set(id, {
+				title,
+				start,
+				end,
+				all_day,
+				location,
+				context_label,
+				open_url,
+				owners: [partner],
+				citation: {
+					ref: { kind: "meeting", id },
+					label: title,
+					href: docMeetingHref(meetingDay.format(new Date(start))),
+				},
+			});
+		}
+		return { partner, ...status };
+	});
+	const items = [...meetings.values()].sort(
+		(a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title),
+	);
+	return { calendars, items };
 }
 
 async function bookPartySources(db: Transaction<DB>, ids: string[]) {

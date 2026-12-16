@@ -963,6 +963,7 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			"search_lead_reservoir",
 			"list_deals",
 			"list_critical_dates",
+			"list_calendar_meetings",
 			"list_leases_ending",
 			"list_lease_decisions",
 			"list_weekly_opportunities",

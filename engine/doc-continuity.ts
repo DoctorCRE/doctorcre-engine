@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { comparisonContext } from "./doc-reads.ts";
+import { meetingsFromSnapshot } from "./calendar/meetings.ts";
+import { comparisonContext, docMeetingId } from "./doc-reads.ts";
 import { variantAxes } from "./email-templates/template.ts";
 import type { DB } from "./next-database.d.ts";
 import { UUID } from "./uuid.ts";
@@ -76,6 +77,7 @@ const accountableKind = z.enum([
 	"reply_draft",
 	"doc_email_draft",
 	"territory_radar_item",
+	"meeting",
 ]);
 const observation = ref.extend({ version: number.optional() });
 const observations = z.array(observation);
@@ -280,6 +282,36 @@ function requestedSources(sources: DocObservation[]) {
 	return sql`jsonb_to_recordset(${JSON.stringify(sources)}::jsonb) as wanted(kind text, id uuid, version int)`;
 }
 
+async function visibleMeetingSources(
+	tx: Transaction<DB>,
+	owner: string,
+	sources: DocObservation[],
+) {
+	const wanted = new Set(
+		sources.filter(({ kind }) => kind === "meeting").map(observationKey),
+	);
+	if (!wanted.size) return [];
+	const { rows } = await sql<{ snapshot: unknown }>`
+		select a.snapshot from calendar_agenda a
+		join app_user u on u.id = a.user_id and u.is_account_partner
+		where exists (select from app_user viewer where viewer.id = ${owner}::uuid and viewer.is_account_partner)
+	`.execute(tx);
+	const now = new Date();
+	return rows.flatMap(({ snapshot }) =>
+		(
+			meetingsFromSnapshot(snapshot, now, {
+				fromMs: Number.NEGATIVE_INFINITY,
+				untilMs: Number.POSITIVE_INFINITY,
+				reviews: false,
+			})?.items ?? []
+		)
+			.map((meeting) =>
+				docSourceKey({ kind: "meeting", id: docMeetingId(meeting) }),
+			)
+			.filter((key) => wanted.has(key)),
+	);
+}
+
 export async function visibleDocSources(
 	tx: Transaction<DB>,
 	owner: string,
@@ -293,11 +325,12 @@ export async function visibleDocSources(
 	}>`
 		select wanted.* from ${requestedSources(sources)} where ${accessibleSources(owner)}
 	`.execute(tx);
-	return new Set(
-		rows.map(({ version, ...source }) =>
+	return new Set([
+		...rows.map(({ version, ...source }) =>
 			observationKey(version === null ? source : { ...source, version }),
 		),
-	);
+		...(await visibleMeetingSources(tx, owner, sources)),
+	]);
 }
 
 export function hasDocSource(visible: Set<string>, source: DocObservation) {

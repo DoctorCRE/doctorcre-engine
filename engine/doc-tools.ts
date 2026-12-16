@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { WORKSPACES } from "../shared/deals.ts";
+import type { DocMeetingSource } from "../shared/doc.ts";
 import { storedSelfNote } from "./activity/filing-evidence.ts";
 import {
 	documentClauseContext,
@@ -99,6 +100,7 @@ import {
 	findDocRecords,
 	readCatchUpDeal,
 	readDealDiscrepancies,
+	readDocCalendarMeetings,
 	readDocCriticalDates,
 	readDocDealBoard,
 	readDocLeases,
@@ -194,6 +196,10 @@ const datedPage = pageInput
 	.refine(({ from, to }) => from >= "0001-01-01" && from <= to, {
 		message: "Use an inclusive date range with from on or before to",
 	});
+const meetingPage = datedPage.refine(
+	({ from, to }) => Date.parse(to) - Date.parse(from) < 42 * 86_400_000,
+	{ message: "Use a date range of up to 42 days" },
+);
 const leasePage = pageInput
 	.extend({ from: day.optional(), to: day.optional() })
 	.refine(({ from, to }) => !from || !to || from <= to, {
@@ -475,6 +481,7 @@ type RadarSource = {
 	href: string;
 };
 type ClaimSource =
+	| DocMeetingSource
 	| RadarSource
 	| Source
 	| AttentionSource
@@ -574,6 +581,10 @@ function assertSourceLinks(texts: (string | null)[], state: DocClaimState) {
 
 function isRadarSource(record: ClaimSource): record is RadarSource {
 	return record.ref.kind === "territory_radar_item";
+}
+
+function isMeetingSource(record: ClaimSource): record is DocMeetingSource {
+	return record.ref.kind === "meeting";
 }
 
 function isMailSource(record: ClaimSource): record is MailSource {
@@ -2313,7 +2324,7 @@ export function registerDocTools(
 		return read(run, { optional, pool: "knowledge_reads" });
 	}
 
-	function readPage<T extends { citation: Source }>(
+	function readPage<T extends { citation: Source | DocMeetingSource }>(
 		{ limit = 20, offset = 0 }: z.infer<typeof pageInput>,
 		load: (db: Transaction<DB>) => Promise<{ items: T[] }>,
 	) {
@@ -2991,6 +3002,7 @@ export function registerDocTools(
 					record &&
 					(isKnowledgeEvidence(record) ||
 						isRadarSource(record) ||
+						isMeetingSource(record) ||
 						isDocumentSource(record) ||
 						isAttentionSource(record) ||
 						isMailSource(record) ||
@@ -3346,6 +3358,17 @@ export function registerDocTools(
 		},
 		(input) =>
 			readPage(input, (db) => readDocCriticalDates(db, partnerId, input)),
+	);
+	server.registerTool(
+		"list_calendar_meetings",
+		{
+			description:
+				"List the synced Outlook meetings visible in Calendar for a Central time day or week. Use inclusive from and to dates (YYYY-MM-DD, up to 42 days), with up to 25 results per page. Cite the meeting sources and report any calendar gaps.",
+			inputSchema: meetingPage,
+			annotations: readOnlyAnnotations,
+		},
+		(input) =>
+			readPage(input, (db) => readDocCalendarMeetings(db, partnerId, input)),
 	);
 	server.registerTool(
 		"list_leases_ending",

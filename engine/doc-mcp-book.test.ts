@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import type { NextCalendarCriticalDates } from "../shared/calendar.ts";
+import type {
+	CalendarMeetings,
+	NextCalendarCriticalDates,
+} from "../shared/calendar.ts";
 import type { NextDealBoard } from "../shared/deals.ts";
 import type { InvoiceTracker } from "../shared/invoices.ts";
 import type { OpportunityWeek } from "../shared/opportunities.ts";
@@ -41,8 +44,33 @@ const reservoir = randomUUID();
 const privateDraft = randomUUID();
 const signal = "Example practice registered a new location";
 
+const solo = {
+	title: "Example standalone meeting",
+	start: "2030-02-02T01:00:00Z",
+	end: "2030-02-02T02:00:00Z",
+	key: "1111111111111111",
+};
+const dealMeeting = {
+	title: "Example lease meeting",
+	start: "2030-02-04T16:00:00Z",
+	end: "2030-02-04T17:00:00Z",
+	attendees: [{ email: "calendar-contact@example.test" }],
+};
+const leadMeeting = {
+	title: "Example lead meeting",
+	start: "2030-02-05T16:00:00Z",
+	end: "2030-02-05T17:00:00Z",
+	attendees: [{ email: "calendar-lead@example.test" }],
+};
+
 before(async () => {
 	await setup();
+	const snapshot = (items: unknown[]) =>
+		JSON.stringify({
+			schema: "carr-calendar-agenda.v1",
+			observed_at: "2030-02-01T12:00:00Z",
+			items,
+		});
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into deal_party (deal_id, party_id, role) values ('${sameNameDeal}', '${client}', 'client');
 		insert into critical_date (id, deal_id, kind, due_on, source) values
@@ -79,6 +107,12 @@ before(async () => {
 			values ('${candidate}', 'nppes-weekly', 'registry_update', current_date - 1, '${signal}', 'https://registry.example.test/notice');
 		insert into lead_contact_draft (id, party_id, owner_user_id, subject, body, scheduled_for, time_zone)
 			values ('${privateDraft}', '${duplicate}', '${other}', 'Example private draft', 'Example private text', now(), 'America/Chicago');
+		insert into party_email (party_id, address, label)
+			values ('${listingAgent}', 'calendar-contact@example.test', 'work'),
+				('${lead}', 'calendar-lead@example.test', 'work');
+		insert into calendar_agenda (user_id, observed_at, snapshot) values
+			('${owner}', '2030-02-01T12:00:00Z', '${snapshot([solo, { ...leadMeeting, title: "Example  lead meeting" }])}'),
+			('${other}', '2030-02-01T12:00:00Z', '${snapshot([solo, dealMeeting, leadMeeting])}');
 		commit;`);
 });
 after(cleanup);
@@ -92,6 +126,7 @@ const route = async <T>(slug: string, path: string) => {
 			DEALS_READ_SCHEMA: "next",
 			DIRECTORY_READ_SCHEMA: "next",
 			INVOICES_READ_SCHEMA: "next",
+			HOME_INBOX_READ_SCHEMA: "next",
 			RELATIONSHIPS_READ_SCHEMA: "next",
 			TEST_SESSION: {
 				fetch: async () =>
@@ -108,7 +143,7 @@ const route = async <T>(slug: string, path: string) => {
 
 type Cited = {
 	source: string;
-	ref: { kind: "deal" | "client" | "lead"; id: string };
+	ref: { kind: "deal" | "client" | "lead" | "meeting"; id: string };
 	label: string;
 	href: string;
 };
@@ -129,7 +164,7 @@ async function cite(request: ReturnType<typeof send>, items: Cited[]) {
 	assert.ok(items.length);
 	for (const { source, ref, href } of items) {
 		assert.equal(source, `${ref.kind}:${ref.id}`);
-		assert.match(href, /^\/(deals|clients|leads)[?/]/);
+		assert.match(href, /^\/(deals|clients|leads|calendar)[?/]/);
 	}
 	const answer = await tool(request, "validate_answer", {
 		kind: "answer",
@@ -178,6 +213,82 @@ test("Doc deal board pages the App's open and closed deals without private mail"
 	assert.equal(next.next_offset, null);
 	await cite(request, [...result.items, ...next.items]);
 	assert.ok(!JSON.stringify([result, next]).includes(foreignMail));
+});
+
+test("Doc cites the standalone meeting on its Central calendar day", async () => {
+	const { request, result } = await read("list_calendar_meetings", {
+		from: "2030-02-01",
+		to: "2030-02-01",
+	});
+	assert.equal(result.total, 1);
+	assert.equal(result.next_offset, null);
+	assert.partialDeepStrictEqual(result.items, [
+		{
+			label: solo.title,
+			start: "2030-02-02T01:00:00.000Z",
+			owners: ["dell", "joe"],
+			context_label: null,
+			open_url: null,
+			ref: { kind: "meeting" },
+			href: "/calendar?view=list&day=2030-02-01&kind=meeting",
+		},
+	]);
+	await cite(request, result.items);
+	for (const args of [
+		{ from: "2030-02-01", to: "2030-03-15" },
+		{ from: "2030-02-02", to: "2030-02-01" },
+		{ from: "2030-02-01", to: "2030-02-02", limit: 26 },
+	])
+		await tool(request, "list_calendar_meetings", args, true);
+});
+
+test("Doc pages a week of the same meetings both partners see in Calendar", async () => {
+	const range = { from: "2030-02-01", to: "2030-02-07" };
+	const screen = await route<CalendarMeetings>(
+		"joe",
+		`calendar/meetings?${new URLSearchParams(range)}`,
+	);
+	assert.deepEqual(
+		screen.meetings.map(({ partner, items }) => [
+			partner,
+			items.map(({ title }) => title),
+		]),
+		[
+			["dell", [solo.title, dealMeeting.title, leadMeeting.title]],
+			["joe", [solo.title, "Example  lead meeting"]],
+		],
+	);
+	const { request, result } = await read("list_calendar_meetings", {
+		...range,
+		limit: 1,
+	});
+	assert.equal(result.total, 3);
+	assert.equal(result.next_offset, 1);
+	assert.equal(result.items[0]?.label, solo.title);
+	const next = await tool(request, "list_calendar_meetings", {
+		...range,
+		offset: result.next_offset,
+	});
+	assert.equal(next.next_offset, null);
+	assert.partialDeepStrictEqual(next.items, [
+		{
+			label: dealMeeting.title,
+			owners: ["dell"],
+			open_url: `/deals?deal=${deal}`,
+			ref: { kind: "meeting" },
+			href: "/calendar?view=list&day=2030-02-04&kind=meeting",
+		},
+		{
+			label: leadMeeting.title,
+			owners: ["dell", "joe"],
+			context_label: "Example Juniper",
+			ref: { kind: "meeting" },
+			href: "/calendar?view=list&day=2030-02-05&kind=meeting",
+		},
+	]);
+	await cite(request, [...result.items, ...next.items]);
+	const otherRead = await read("list_calendar_meetings", range, other);
+	assert.deepEqual(otherRead.result.items, [...result.items, ...next.items]);
 });
 
 test("Doc critical dates match the App within an inclusive range", async () => {
