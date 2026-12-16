@@ -201,12 +201,17 @@ type VendorDetails = VendorContact & {
 };
 
 // Introductions can use the same verified endpoints and dated service coverage.
-export function focusVendorContacts(owner: string, now: Date) {
+export function focusVendorContacts(
+	owner: string,
+	now: Date,
+	{ minLevel }: { minLevel?: number } = {},
+) {
 	const day = focusDay(now);
 	return sql<VendorDetails>`with ${focusContactSets(day)},
 		vendor_contacts as (
 			select distinct on (coalesce(firm_id, vendor_id)) * from (${vendorContacts(day, now)}) contacts
 			where contacts.owner_user_id = ${owner}::uuid and contacts.owner_user_id = ${agendaReader}
+				${minLevel === undefined ? sql`` : sql`and contacts.relationship_level >= ${minLevel}`}
 			order by coalesce(firm_id, vendor_id), (vendor_kind = 'company') desc, preference, vendor_id, contact_id
 		)
 		${vendorDetails(day)}`;
