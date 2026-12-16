@@ -318,7 +318,14 @@ jobs:
             app/out/worker.tsbuildinfo
           key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
           restore-keys: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-
-      - run: npm run check:static
+      - name: Check App sources against the migration base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [[ -n "$BASE_SHA" ]]; then
+            git cat-file -e "$BASE_SHA^{commit}" || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          fi
+          npm run check:static
       - run: npm run check:unit
       - run: npm run build
       - run: npm run artifact:verify
