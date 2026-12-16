@@ -14482,7 +14482,7 @@ alter table document_extraction_projection enable row level security;
 revoke all on document_extraction_projection from public, engine_reader, engine;
 grant select, insert on document_extraction_projection to engine;
 
--- Mail capture projects its own attempt on a current filed PDF from this partner's mailbox.
+-- A filed PDF with any email link stays mailbox-scoped for mail capture.
 drop policy if exists mail_capture_projects on document_extraction_projection;
 create policy mail_capture_projects on document_extraction_projection for insert to engine with check (
 	current_setting('engine.job', true) = 'mail_capture'
@@ -14495,9 +14495,10 @@ create policy mail_capture_projects on document_extraction_projection for insert
 			and e.changed_for_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
 			and d.content_type = 'application/pdf'
 			and not exists (select from document successor where successor.supersedes_id = d.id)
-			and exists (
-				select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
-				where ed.document_id = d.id and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid)
+			and (not exists (select from email_document ed where ed.document_id = d.id)
+				or exists (
+					select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+					where ed.document_id = d.id and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid))
 			and case e.method
 				when 'pdf_text' then e.model is null and document_extraction_projection.source_id is null
 					and e.status = case when document_extraction_projection.coverage in ('complete', 'partial', 'unknown')
@@ -14512,7 +14513,6 @@ create policy mail_capture_projects on document_extraction_projection for insert
 			end)
 );
 
--- Partners read every shared filed PDF. A job reads only through its own partner's mailbox.
 drop policy if exists current_pdf_projection on document_extraction_projection;
 create policy current_pdf_projection on document_extraction_projection for select to engine using (
 	exists (
@@ -14522,9 +14522,11 @@ create policy current_pdf_projection on document_extraction_projection for selec
 			and d.content_type = 'application/pdf'
 			and not exists (select from document successor where successor.supersedes_id = d.id)
 			and (knowledge_partner() is not null
-				or current_setting('engine.job', true) = 'mail_capture' and exists (
-					select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
-					where ed.document_id = d.id and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid)))
+				or current_setting('engine.job', true) = 'mail_capture' and (
+					not exists (select from email_document ed where ed.document_id = d.id)
+					or exists (
+						select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+						where ed.document_id = d.id and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid))))
 );
 
 -- The owner bypasses row security, so the view repeats the partner and current filed PDF checks.

@@ -32,7 +32,7 @@ CONFIG = SimpleNamespace(owner="joe", account=ACCOUNT, partner_cc=PARTNER, accou
 
 class Engine:
     def __init__(self, **routes):
-        self.routes = routes
+        self.routes = {"/jobs/document-extractions/pending": {"documents": []}, **routes}
         self.calls = []
 
     def __call__(self, method, path, payload=None):
@@ -108,6 +108,23 @@ class SnapshotTests(unittest.TestCase):
 
 
 class IntakeTests(unittest.TestCase):
+    def test_pending_pdf_read_failure_still_captures_links_and_agenda(self):
+        for status in (503, 404):
+            with self.subTest(status=status):
+                door = Engine(**{
+                    "/jobs/leads/sources": {"senders": []},
+                    "/jobs/invoice-emails/senders": {"senders": []},
+                    "/jobs/document-extractions/pending": lambda _: Reply(status),
+                    "/jobs/filed-emails?limit=200": {"emails": [], "next_cursor": "next"},
+                    "/jobs/calendar/agenda": {},
+                })
+                state = {}
+                snapshot = SimpleNamespace(messages=[], sent=[], events=[], attachments=[], meta={})
+                self.assertEqual(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail), status == 404)
+                self.assertEqual("high_water" in state, status == 404)
+                self.assertEqual(state["engine_links_cursor"], "next")
+                self.assertEqual(door.calls[-1][:2], ("PUT", "/jobs/calendar/agenda"))
+
     def test_failed_calendar_decode_keeps_saved_agenda_and_watermark(self):
         previous = {"items": [{"title": "Existing visit"}]}
         saved = [previous]

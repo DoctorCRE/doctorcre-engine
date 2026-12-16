@@ -1527,7 +1527,53 @@ test("imported page text or fact receipts alone read neutral while a file with n
 	await refusal(read(word.path), 404, "not_found");
 });
 
-test("projections stay inside the mailbox, the deal and real role grants", async () => {
+test("pending extraction lists the oldest 25 current deal PDFs shared or in the job's mailbox", async () => {
+	const pending = (caller = job) =>
+		save(caller, "document-extractions/pending", {}, "GET");
+	await refusal(pending({ ...job, job: "old_system" }), 403, "unknown_job");
+
+	const { deal, document } = await dealWithFile();
+	const mailed = randomUUID();
+	const replaced = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, created_at) values
+			('${mailed}', '${deal}', 'Mail.pdf', 'example/${mailed}', 'application/pdf', repeat('a', 64), 42, 'lease', '2000-01-01'),
+			('${replaced}', '${deal}', 'Old.pdf', 'example/${replaced}', 'application/pdf', repeat('a', 64), 42, 'lease', '2000-01-01'),
+			(gen_random_uuid(), '${deal}', 'Other.txt', 'example/text', 'text/plain', repeat('a', 64), 42, 'lease', '2000-01-01'),
+			(gen_random_uuid(), null, 'Other.pdf', 'example/unfiled', 'application/pdf', repeat('a', 64), 42, null, '2000-01-01');
+		insert into email_document (email_activity_id, document_id)
+			select email_activity_id, '${mailed}' from email_document where document_id = '${document}';
+		${successor(deal, replaced)}
+		commit;`);
+	const uploads = Array.from({ length: 26 }, () => randomUUID()).sort();
+	await db.query("begin; set local engine.job = 'old_system'");
+	await db.query(
+		`insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, created_at)
+		 select id, $1, 'Upload.pdf', 'example/' || id, 'application/pdf', repeat('a', 64), 42, 'lease', '2001-01-01'
+		 from unnest($2::uuid[]) as files(id)`,
+		[deal, uploads.toReversed()],
+	);
+	await db.query("commit");
+	const batch = (ids: string[]) => [
+		200,
+		{
+			documents: ids
+				.slice(0, 25)
+				.map((document_id) => ({ deal_id: deal, document_id, sha256: hash })),
+		},
+	];
+	assert.deepEqual(await pending(), batch([mailed, ...uploads]));
+	assert.deepEqual(await pending({ ...job, for_user: "dell" }), batch(uploads));
+	await extracted(
+		extract(
+			`deals/${deal}/documents/${uploads[0]}`,
+			marked(lease_pages, "complete"),
+		),
+	);
+	assert.deepEqual(await pending(), batch([mailed, ...uploads.slice(1)]));
+});
+
+test("projections respect mail links, shared uploads, the deal and real role grants", async () => {
 	const { deal, document, path } = await dealWithFile();
 	const text = await extracted(extract(path, marked(lease_pages, "complete")));
 	const other = await dealWithFile();
@@ -1558,19 +1604,31 @@ test("projections stay inside the mailbox, the deal and real role grants", async
 		404,
 		"not_found",
 	);
-	const unrelated = randomUUID();
+	const upload = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
-		values ('${unrelated}', '${deal}', 'Example upload.pdf', 'example/${unrelated}', 'application/pdf', repeat('a', 64), 42, 'lease');
+		values ('${upload}', '${deal}', 'Example upload.pdf', 'example/${upload}', 'application/pdf', repeat('a', 64), 42, 'lease');
 		commit;`);
-	await refusal(
-		extract(
-			`deals/${deal}/documents/${unrelated}`,
-			marked(lease_pages, "complete"),
-		),
-		404,
-		"not_found",
+	const uploadedPath = `deals/${deal}/documents/${upload}`;
+	const uploaded = await extracted(
+		extract(uploadedPath, marked(lease_pages, "complete")),
 	);
+	assert.partialDeepStrictEqual(uploaded, {
+		candidate: { document_type: "lease", savable: true },
+	});
+	for (const user of ["joe", "dell"]) {
+		const [status, result] = await save(
+			{ user },
+			`${uploadedPath}/lease-candidate`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 200);
+		assert.partialDeepStrictEqual(result, {
+			extraction_id: uploaded.extraction_id,
+			candidate: { document_type: "lease", savable: true },
+		});
+	}
 	const replayed = marked(lease_pages, "complete", { extractor_version: "v2" });
 	await extracted(extract(path, replayed));
 	for (const user of ["joe", "dell"])
@@ -1671,6 +1729,16 @@ test("projections stay inside the mailbox, the deal and real role grants", async
 		[],
 	);
 	await assert.rejects(asEngine({ user: joe }, view), /permission denied/);
+
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from email_mailbox where activity_id in (
+			select email_activity_id from email_document where document_id = '${second.document}');
+		commit;`);
+	assert.equal(await asEngine(owned, visible), 0);
+	await assert.rejects(
+		asEngine(owned, child(projected.extraction_id)),
+		/row-level security/,
+	);
 });
 
 test("the projection migration installs twice on populated old data and matches the fresh schema", async (t) => {
@@ -1723,6 +1791,7 @@ test("the projection migration installs twice on populated old data and matches 
 		);
 	const before = (await history()).rows;
 	const migration = await readSchema("add-document-extraction-projection.sql");
+	const access = await readSchema("add-uploaded-pdf-extraction-rls.sql");
 	const install = async () => {
 		await prior.db.query(migration);
 		await promisify(execFile)("psql", [
@@ -1736,7 +1805,14 @@ test("the projection migration installs twice on populated old data and matches 
 			),
 			prior.connectionString,
 		]);
-		assert.deepEqual(await catalog(prior.db), fresh);
+		for (const run of [1, 2]) {
+			await prior.db.query(access);
+			assert.deepEqual(
+				await catalog(prior.db),
+				fresh,
+				`uploaded PDF policies on run ${run}`,
+			);
+		}
 	};
 	await install();
 	await install();
