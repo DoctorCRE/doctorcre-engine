@@ -439,6 +439,41 @@ type FirstReplyProps = {
   openDraft: (id: string, unsaved?: DraftText) => Promise<void>;
 };
 
+export function EmailDraftFields({
+  text,
+  disabled,
+  onChange,
+  onSelect,
+}: {
+  text: DraftText;
+  disabled: boolean;
+  onChange: (field: keyof DraftText, value: string) => void;
+  onSelect?: (field: HTMLTextAreaElement) => void;
+}) {
+  return (
+    <>
+      <label>
+        Subject
+        <input
+          value={text.subject}
+          disabled={disabled}
+          onChange={(event) => onChange("subject", event.currentTarget.value)}
+        />
+      </label>
+      <label>
+        Message
+        <textarea
+          rows={5}
+          value={text.body}
+          disabled={disabled}
+          onSelect={onSelect && ((event) => onSelect(event.currentTarget))}
+          onChange={(event) => onChange("body", event.currentTarget.value)}
+        />
+      </label>
+    </>
+  );
+}
+
 export function FirstReply(props: FirstReplyProps) {
   const host = useComposer();
   const { email, request } = props;
@@ -600,30 +635,12 @@ function ReplyEditor({
         </p>
         <blockquote>{offer.ask}</blockquote>
         {proposal && (
-          <>
-            <label>
-              Subject
-              <input
-                value={proposal.text.subject}
-                disabled={saving}
-                onChange={(e) =>
-                  update({ ...proposal, text: { subject: e.currentTarget.value, body: proposal.text.body } })
-                }
-              />
-            </label>
-            <label>
-              Message
-              <textarea
-                rows={5}
-                value={proposal.text.body}
-                disabled={saving}
-                onSelect={(e) => editor.select(e.currentTarget)}
-                onChange={(e) =>
-                  update({ ...proposal, text: { subject: proposal.text.subject, body: e.currentTarget.value } })
-                }
-              />
-            </label>
-          </>
+          <EmailDraftFields
+            text={proposal.text}
+            disabled={saving}
+            onSelect={editor.select}
+            onChange={(field, value) => update({ ...proposal, text: { ...proposal.text, [field]: value } })}
+          />
         )}
       </section>
       {editor.composer}

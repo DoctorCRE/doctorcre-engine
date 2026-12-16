@@ -1,0 +1,222 @@
+import { z } from "zod";
+import { undoRequest } from "../../../../shared/capture.ts";
+import { request } from "./dashboard-read.ts";
+
+const path = "/api/engine/doc/work";
+const uuid = z.uuid();
+const day = z.iso.date();
+const proposal = z.object({
+  id: uuid,
+  kind: z.string(),
+  what: z.string().nullable(),
+  due_on: day.nullable(),
+  evidence: z.string(),
+  to_phase: z.string().nullable(),
+  to_stage: z.string().nullable(),
+});
+const draft = z.object({ id: uuid, subject: z.string(), body: z.string() });
+const ready = z.object({
+  id: uuid,
+  kind: z.string(),
+  title: z.string(),
+  why_now: z.string(),
+  version: z.string(),
+  proposals: z.array(proposal),
+  drafts: z.array(draft),
+});
+const count = z.int().nonnegative();
+const workStatus = z.object({
+  strip: z.object({
+    working_count: count,
+    waiting_count: count,
+    failed_count: count,
+    failed_items: z.array(z.object({ id: uuid, title: z.string().nullable(), kind: z.string() })),
+  }),
+});
+const editText = z
+  .string()
+  .min(1)
+  .refine((value) => !value.includes("\0"));
+export const docWorkApprovalFields = z.object({
+  version: editText,
+  step_edits: z
+    .array(z.object({ proposal_id: uuid, what: editText.optional(), due_on: day.nullable().optional() }))
+    .max(3),
+  draft_edits: z
+    .array(z.object({ draft_id: uuid, subject: editText.max(998).optional(), body: editText.optional() }))
+    .max(2),
+});
+type DocWorkApproveRequest = z.infer<typeof docWorkApprovalFields> & { idempotency_key: string };
+export const docWorkRejectReason = z.enum(["already_handled", "not_needed", "wrong_record", "too_early", "other"]);
+export type DocWorkRejectReason = z.infer<typeof docWorkRejectReason>;
+type DocWorkRejectRequest = {
+  idempotency_key: string;
+  version: string;
+  reason: DocWorkRejectReason;
+  note: string | null;
+};
+const pauseOffers = z.object({ offers: z.array(z.object({ job_kind: z.string() })) });
+const workUndo = z.object({ next_step_id: uuid, change_id: z.int().positive() });
+const approved = z.object({
+  state: z.literal("approved"),
+  work_id: uuid,
+  can_undo: z.boolean(),
+  undo: z.array(workUndo),
+});
+const rejected = z.object({ state: z.literal("rejected"), work_id: uuid });
+const retried = z.object({ state: z.literal("queued"), id: uuid });
+const undone = z.object({ status: z.literal("cancelled"), next_step_id: uuid });
+const conflict = z.object({ error: z.literal("changed") });
+export type ReadyDocWork = z.infer<typeof ready>;
+
+const rankedRow = z.object({
+  kind: z.enum(["doc_work", "deal", "follow_up", "email", "critical_date", "meeting_prep"]),
+  record: z.object({
+    ref: z.object({ id: z.string() }),
+    label: z.string(),
+    href: z.string().regex(/^\/(?![\\/])/u),
+  }),
+  rank_reason: z.string(),
+});
+const rankedHome = z.object({ items: z.array(rankedRow), unavailable_sources: z.array(z.string()) });
+export type RankedRow = z.infer<typeof rankedRow>;
+
+type RankedDeskSnapshot = {
+  supported: boolean;
+  ranked: readonly RankedRow[];
+  ready: readonly ReadyDocWork[];
+};
+
+export async function readRankedDesk(signal: AbortSignal, previous?: RankedDeskSnapshot) {
+  const [rank, ready] = await Promise.allSettled([
+    readDocWork("/ranked", signal).then((data) => (data === null ? null : rankedHome.parse(data))),
+    readReadyDocWork(signal),
+  ]);
+  const ranked = rank.status === "fulfilled" ? rank.value : null;
+  const retained = rank.status === "rejected" ? previous : undefined;
+  return {
+    supported: ranked !== null || retained?.supported === true,
+    ranked: ranked?.items ?? retained?.ranked ?? [],
+    ready: ready.status === "fulfilled" ? ready.value : (previous?.ready ?? []),
+    unavailable: [
+      ...(rank.status === "rejected" ? ["Home ranking"] : []),
+      ...(ranked?.unavailable_sources ?? []).map(
+        (source) =>
+          ({
+            home: "Home moves",
+            doc_work: "Doc work",
+            critical_dates: "Critical dates",
+            meeting_preps: "Meeting prep",
+            deals: "Deal attention",
+          })[source] ?? "A ranking source",
+      ),
+      ...(ready.status === "rejected" ? ["Doc work"] : []),
+    ],
+  };
+}
+
+async function readDocWork(pathSuffix: string, signal: AbortSignal) {
+  const response = await request(path + pathSuffix, { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw Error("Doc work unavailable.");
+  const data: unknown = await response.json();
+  return data;
+}
+
+async function readReadyDocWork(signal: AbortSignal) {
+  const data = await readDocWork("/ready", signal);
+  return data === null ? [] : z.object({ items: z.array(ready) }).parse(data).items;
+}
+
+export async function readDocStrip(signal: AbortSignal) {
+  const [work, offers] = await Promise.allSettled([
+    readDocWork("", signal).then((data) => (data === null ? null : workStatus.parse(data).strip)),
+    readDocWork("/pause-offers", signal).then((data) => (data === null ? [] : pauseOffers.parse(data).offers)),
+  ]);
+  return {
+    status: work.status === "fulfilled" ? work.value : null,
+    offers: offers.status === "fulfilled" ? offers.value : [],
+    unavailable: work.status === "rejected" || offers.status === "rejected",
+  };
+}
+
+async function post(route: string, body: object) {
+  try {
+    const response = await request(route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data: unknown = await response.json();
+    return { status: response.status, ok: response.ok, data };
+  } catch (cause) {
+    throw Error("Doc couldn’t confirm the request. Try again.", { cause });
+  }
+}
+
+type Decision = { action: "approve"; body: DocWorkApproveRequest } | { action: "reject"; body: DocWorkRejectRequest };
+
+export async function decideDocWork(id: string, { action, body }: Decision) {
+  const result = await post(`${path}/${id}/${action}`, body);
+  if (result.status === 409 && conflict.safeParse(result.data).success) return { state: "changed" } as const;
+  const receipt = (action === "approve" ? approved : rejected).safeParse(result.data);
+  if (result.ok && receipt.success && receipt.data.work_id === id) return receipt.data;
+  throw Error("Doc couldn’t confirm the decision. Your edits are still here.");
+}
+
+export async function queueFailedDocWork(id: string, idempotency_key: string) {
+  const result = await post(`${path}/${id}/retry`, { idempotency_key });
+  const receipt = retried.safeParse(result.data).data;
+  if (result.ok && receipt?.id === id) return;
+  if (result.status === 404) throw Error("This work is no longer available to retry.");
+  throw Error("Doc couldn’t confirm the retry. Try again.");
+}
+
+export type DocWorkUndo = z.infer<typeof workUndo> & { idempotency_key: string };
+
+export async function undoDocWork(entry: DocWorkUndo) {
+  const undo = undoRequest(entry);
+  if (!undo) return false;
+  const result = await post(`/api/engine/${undo.path}`, { ...undo.body, idempotency_key: entry.idempotency_key });
+  return result.ok && undone.safeParse(result.data).data?.next_step_id === entry.next_step_id;
+}
+
+export type WorkEdits = {
+  steps: ReadonlyMap<string, { what?: string; due_on?: string }>;
+  drafts: ReadonlyMap<string, { subject?: string; body?: string }>;
+};
+
+export function approvalEdits(work: ReadyDocWork, edits: WorkEdits) {
+  return {
+    step_edits: work.proposals.flatMap(({ id, what, due_on }) => {
+      const edit = edits.steps.get(id);
+      const wording = edit?.what?.trim();
+      const due = edit?.due_on === "" ? null : edit?.due_on;
+      if ((wording === undefined || wording === what) && (due === undefined || due === due_on)) return [];
+      return [
+        {
+          proposal_id: id,
+          ...(wording !== undefined && wording !== what && { what: wording }),
+          ...(due !== undefined && due !== due_on && { due_on: due }),
+        },
+      ];
+    }),
+    draft_edits: work.drafts.flatMap(({ id, subject, body }) => {
+      const edit = edits.drafts.get(id);
+      const editedSubject = edit?.subject?.trim();
+      const editedBody = edit?.body?.trim();
+      if (
+        (editedSubject === undefined || editedSubject === subject) &&
+        (editedBody === undefined || editedBody === body)
+      )
+        return [];
+      return [
+        {
+          draft_id: id,
+          ...(editedSubject !== undefined && editedSubject !== subject && { subject: editedSubject }),
+          ...(editedBody !== undefined && editedBody !== body && { body: editedBody }),
+        },
+      ];
+    }),
+  } satisfies Pick<DocWorkApproveRequest, "step_edits" | "draft_edits">;
+}

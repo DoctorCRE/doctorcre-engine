@@ -12,6 +12,7 @@ import {
 } from "../../../../shared/home.ts";
 import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
+import type { RankedRow, ReadyDocWork } from "./doc-work-client.ts";
 import { parseHomeDocNotes, parseHomeDocNotice } from "./home-doc-note.ts";
 import {
   type AutomaticResolution,
@@ -29,6 +30,7 @@ import {
   parseEngineDashboardCard,
   validHomeStakeAmounts,
 } from "./inbox.tsx";
+import type { QueueMove } from "./move-queue.ts";
 
 const dashboardTiles: readonly HomeTileName[] = ["reminders", "inbox", "waiting"];
 type DashboardCard = Record<string, unknown> & HomeDashboardCard;
@@ -58,6 +60,61 @@ export async function request(path: string, init: RequestInit): Promise<Response
     ...init,
     signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init.signal ? [init.signal] : [])]),
   });
+}
+
+type DeskRow =
+  | { id: string; kind: "move"; move: QueueMove; rank?: RankedRow }
+  | { id: string; kind: "doc_work"; work: ReadyDocWork | undefined; rank: RankedRow }
+  | { id: string; kind: "source"; rank: RankedRow };
+
+function moveRankIds(move: QueueMove): string[] {
+  switch (move.kind) {
+    case "item":
+      return [move.item.source_id, move.item.item_id, ...(move.item.merged_source_ids ?? [])];
+    case "date":
+      return [move.date.id];
+    case "prep":
+      return [move.prep.meeting_id];
+    case "decision":
+      return move.work.decision.covered.map(({ id }) => id);
+    default:
+      return [];
+  }
+}
+
+export function rankedDeskRows(
+  moves: readonly QueueMove[],
+  ready: readonly ReadyDocWork[],
+  ranking: readonly RankedRow[],
+): DeskRow[] {
+  const details = new Map(ready.map((work) => [work.id, work]));
+  const bySource = new Map<string, QueueMove>();
+  for (const move of moves)
+    for (const source of moveRankIds(move)) if (!bySource.has(source)) bySource.set(source, move);
+  const placed = new Set<string>();
+  const rows: DeskRow[] = [];
+  for (const rank of ranking) {
+    const source = rank.record.ref.id;
+    if (rank.kind === "doc_work") {
+      rows.push({ id: `doc-work:${source}`, kind: "doc_work", work: details.get(source), rank });
+      continue;
+    }
+    const move = bySource.get(source);
+    const id = move?.id ?? `rank:${rank.kind}:${source}`;
+    if (placed.has(id)) continue;
+    placed.add(id);
+    rows.push(move ? { id, kind: "move", move, rank } : { id, kind: "source", rank });
+  }
+  return [
+    ...rows,
+    ...moves.flatMap((move) => (placed.has(move.id) ? [] : [{ id: move.id, kind: "move" as const, move }])),
+  ];
+}
+
+export function deskRowMatches(row: DeskRow, filter: string) {
+  if (filter === "all") return true;
+  if (row.kind === "move") return row.move.filter === filter;
+  return filter === (row.rank.kind === "email" ? "email" : "tasks");
 }
 
 export function saveHomeStepItem(

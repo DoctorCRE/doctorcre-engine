@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import { transformSync } from "esbuild";
+import { homeReminder } from "../../../test/fixtures/home-reminder.ts";
+import type { RankedRow, ReadyDocWork } from "./doc-work-client.ts";
+
+const ui = new URL("../", import.meta.url).href;
+const hook = registerHooks({
+  load(url, context, next) {
+    if (!url.startsWith(ui) || !url.endsWith(".tsx")) return next(url, context);
+    const source = transformSync(readFileSync(new URL(url), "utf8"), { loader: "tsx", jsx: "automatic" }).code;
+    return { format: "module", source, shortCircuit: true };
+  },
+});
+const { approvalEdits } = await import("./doc-work-client.ts");
+const { deskRowMatches, rankedDeskRows } = await import("./dashboard-read.ts");
+const { parseEngineDashboardCard } = await import("./inbox.tsx");
+const { queueMoves } = await import("./move-queue.ts");
+test.after(() => hook.deregister());
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const step = (n: number) =>
+  parseEngineDashboardCard(
+    {
+      ...homeReminder,
+      card_id: `next_action:${id(n)}`,
+      item_id: `next_action:${id(n)}`,
+      source_id: id(n),
+      action_id: id(n),
+      merged_source_ids: [id(n)],
+    },
+    {},
+  );
+const work = {
+  id: id(3),
+  kind: "deal_quiet",
+  title: "Review follow-up",
+  why_now: "Reply due",
+  version: "first",
+  proposals: [
+    {
+      id: id(4),
+      kind: "next_step",
+      what: "Send plans",
+      due_on: "2026-12-18",
+      evidence: "Asked for plans",
+      to_phase: null,
+      to_stage: null,
+    },
+  ],
+  drafts: [{ id: id(5), subject: "Plans", body: "Here are the plans." }],
+} satisfies ReadyDocWork;
+const rank = (kind: RankedRow["kind"], n: number, rank_reason: string): RankedRow => ({
+  kind,
+  record: { ref: { id: id(n) }, label: "Sample", href: "/" },
+  rank_reason,
+});
+
+test("Home keeps the Engine order, even when a Doc work item has a later local queue position", () => {
+  const moves = queueMoves(
+    { reminders: [step(1), step(2), step(6)], inbox: [], waiting: [] },
+    [],
+    [],
+    [],
+    "2026-12-16",
+    "partner",
+    [],
+  );
+  const ranking = [
+    rank("follow_up", 2, "Partner ask"),
+    rank("doc_work", 3, "Estimated fee $10,000"),
+    rank("follow_up", 1, "Waiting since 2026-12-12"),
+  ];
+  const rows = rankedDeskRows(moves, [work], ranking);
+  assert.deepEqual(
+    rows.map(({ id }) => id),
+    [`next_action:${id(2)}`, `doc-work:${id(3)}`, `next_action:${id(1)}`, `next_action:${id(6)}`],
+  );
+  const doc = rows.find(({ kind }) => kind === "doc_work");
+  assert.ok(doc?.kind === "doc_work");
+  assert.equal(doc.work, work);
+  assert.equal(doc.rank.rank_reason, "Estimated fee $10,000");
+  assert.ok(deskRowMatches(doc, "tasks"));
+  assert.ok(!deskRowMatches(doc, "email"));
+});
+
+test("approval sends only changed fields, including an explicitly removed due date", () => {
+  assert.deepEqual(
+    approvalEdits(work, {
+      steps: new Map([
+        [id(4), { what: " Send plans ", due_on: "" }],
+        [id(9), { what: "A removed proposal" }],
+      ]),
+      drafts: new Map([[id(5), { body: " Here are the new plans. " }]]),
+    }),
+    {
+      step_edits: [{ proposal_id: id(4), due_on: null }],
+      draft_edits: [{ draft_id: id(5), body: "Here are the new plans." }],
+    },
+  );
+});
