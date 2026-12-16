@@ -1,5 +1,5 @@
 import { type Context, Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	type DocWorkClaimPayload,
@@ -8,6 +8,7 @@ import {
 	type DocWorkRetryRequest,
 	type DocWorkState,
 	type DocWorkStripStatus,
+	docWorkClaimMediaType,
 	docWorkClaimPayload,
 	docWorkDraft,
 	docWorkFinishPayload,
@@ -180,6 +181,129 @@ async function takeOldest(tx: Tx, owner: string) {
 	return claim ?? { claim: null };
 }
 
+function ownedActivity(owner: string, sharedCall: RawBuilder<unknown>) {
+	return sql`case a.kind
+		when 'email' then exists (select from email_mailbox where activity_id = a.id and user_id = ${owner})
+		when 'call' then coalesce(a.call_owner_user_id, a.changed_for_user_id, a.changed_by_user_id) = ${owner}
+			or (${sharedCall} and (
+				exists (select from deal where id = link.deal_id and owner_user_id = ${owner})
+				or exists (select from client where party_id = link.party_id and owner_user_id = ${owner})
+			))
+		else ${owner}::uuid in (a.changed_for_user_id, a.changed_by_user_id) end`;
+}
+
+const draftableEmail = (owner: string) => sql`
+	not ${storedSelfNote(sql.ref("e.activity_id"))}
+	and not exists (select from (${contactHolds}) h where h.address = coalesce((
+		select er.address from email_recipient er
+		where er.activity_id = e.activity_id and er.kind = 'to'
+			and exists (select from party_email pe where pe.party_id = ${owner} and pe.address = e.sender)
+			and not ${partnerAddress("er.address")}
+		order by er.position limit 1
+	), e.sender))`;
+
+async function readClaimContext(
+	tx: Tx,
+	owner: string,
+	{ kind, record_kind, record_id }: DocWorkClaimPayload["event"],
+) {
+	const activityId = ["activity", "email"].includes(record_kind)
+		? record_id
+		: null;
+	const sharedCall = sql`${kind === "call_finished"} and a.id = ${activityId}::uuid`;
+	const {
+		rows: [row],
+	} = await sql<{ context: DocWorkClaimPayload["context"] }>`
+		with source_activity as (
+			select (array_agg(link.deal_id order by (d.owner_user_id = ${owner}) desc, link.deal_id)
+					filter (where link.deal_id is not null))[1] as deal_id,
+				case when count(link.party_id) = 1 then (array_agg(link.party_id) filter (where link.party_id is not null))[1] end as party_id,
+				case when count(link.property_id) = 1 then (array_agg(link.property_id) filter (where link.property_id is not null))[1] end as property_id
+			from activity a join activity_about link on link.activity_id = a.id
+			left join deal d on d.id = link.deal_id
+			where a.id = ${activityId} and ${ownedActivity(owner, sharedCall)}
+		), source as (
+			select coalesce(direct.id, cd.deal_id, f.deal_id, u.deal_id, a.deal_id) as deal_id,
+				coalesce(p.id, i.party_id, c.promoted_party_id, request.party_id, lease.party_id, a.party_id) as party_id,
+				coalesce(lease.property_id, a.property_id) as property_id,
+				cd.id as critical_date_id, cd.kind as critical_date_kind, cd.due_on as critical_date_due_on,
+				coalesce(c.name, i.practice_name) as practice_name, i.name as inquiry_name
+			from source_activity a
+			left join deal direct on ${record_kind} = 'deal' and direct.id = ${record_id}
+			left join critical_date cd on ${record_kind} = 'critical_date' and cd.id = ${record_id}
+			left join lease_version version on version.id = cd.lease_version_id
+			left join lease on lease.id = version.lease_id
+			left join document f on ${record_kind} = 'document' and f.id = ${record_id}
+			left join portal_upload u on ${record_kind} = 'portal_upload' and u.id = ${record_id}
+			left join portal_document_request request on request.id = u.request_id
+			left join party p on ${record_kind} = 'party' and p.id = ${record_id}
+			left join marketing_inquiry i on ${record_kind} = 'marketing_inquiry' and i.id = ${record_id}
+			left join candidate c on ${record_kind} = 'candidate' and c.id = ${record_id}
+		), holding as (
+			select s.*, d.id as resolved_deal_id, d.name as deal_name, state.phase as deal_phase,
+				p.id as resolved_party_id, p.name as party_name, property.id as resolved_property_id,
+				coalesce(property.name, property.address) as property_name
+			from source s
+			left join lateral (
+				select (array_agg(l.deal_id))[1] as deal_id, (array_agg(l.property_id))[1] as property_id
+				from lease_ending l join deal_state state on state.deal_id = l.deal_id
+				where ${kind === "development_match" && record_kind === "party"} and l.party_id = s.party_id
+					and state.cohort = 'closed_won' having count(*) = 1
+			) matched_lease on true
+			left join deal d on d.id = coalesce(s.deal_id, matched_lease.deal_id, (
+				select (array_agg(distinct dp.deal_id))[1] from deal_party dp join deal owned on owned.id = dp.deal_id
+				where dp.party_id = s.party_id and owned.owner_user_id = ${owner} having count(distinct dp.deal_id) = 1
+			))
+			left join deal_state state on state.deal_id = d.id
+			left join party p on p.id = coalesce(s.party_id, (
+				select (array_agg(dp.party_id))[1] from deal_party dp where dp.deal_id = d.id and dp.role in ('client_contact', 'client')
+				group by dp.role having count(*) = 1 order by (dp.role = 'client_contact') desc limit 1
+			))
+			left join property on property.id = coalesce(s.property_id, matched_lease.property_id, (
+				select (array_agg(dp.property_id))[1] from deal_property dp where dp.deal_id = d.id having count(*) = 1
+			))
+		), linked as (
+			select a.id, a.kind, a.happened_at, link.deal_id, link.party_id, link.property_id
+			from holding h join activity_about link on link.deal_id = h.resolved_deal_id
+				or link.party_id = h.resolved_party_id or link.activity_id = ${activityId}
+			join activity a on a.id = link.activity_id
+			where ${ownedActivity(owner, sharedCall)}
+		), collector as (
+			select name, last_ok_at from lead_radar_source s
+			where ${record_kind} = 'lead_radar_source' and ${collectorRecordId(sql`'lead_radar_source'`, sql.ref("s.id"))} = ${record_id}
+			union all
+			select name, last_ok_at from territory_radar_source s
+			where ${record_kind} = 'territory_radar_source' and ${collectorRecordId(sql`'territory_radar_source'`, sql.ref("s.id"))} = ${record_id}
+		)
+		select jsonb_strip_nulls(jsonb_build_object(
+			'deal_id', h.resolved_deal_id, 'deal_name', h.deal_name, 'deal_phase', h.deal_phase,
+			'party_id', h.resolved_party_id, 'party_name', h.party_name,
+			'property_id', h.resolved_property_id, 'property_name', h.property_name,
+			'critical_date_id', h.critical_date_id, 'critical_date_kind', h.critical_date_kind,
+			'critical_date_due_on', h.critical_date_due_on,
+			'latest_activity_id', a.id, 'latest_activity_target', case when a.id is not null then jsonb_build_object(
+				'deal_id', a.deal_id, 'party_id', a.party_id, 'property_id', a.property_id) end,
+			'latest_email_activity_id', e.id, 'latest_email_subject', e.subject,
+			'latest_email_from', e.sender, 'latest_email_at', e.happened_at,
+			'collector_name', c.name, 'collector_last_ok_at', c.last_ok_at,
+			'practice_name', h.practice_name, 'inquiry_name', h.inquiry_name
+		)) as context
+		from holding h left join collector c on true
+		left join lateral (
+			select * from linked order by (id is not distinct from ${activityId}::uuid) desc,
+				happened_at desc, id desc, deal_id, party_id, property_id limit 1
+		) a on true
+		left join lateral (
+			select a.id, e.subject, e.sender, a.happened_at from activity a join email e on e.activity_id = a.id
+			join email_mailbox m on (m.activity_id, m.user_id) = (e.activity_id, ${owner}::uuid)
+			where a.id in (select id from linked where kind = 'email' union select ${activityId}::uuid)
+				and ${draftableEmail(owner)}
+			order by a.happened_at desc, a.id desc limit 1
+		) e on true
+	`.execute(tx);
+	return row?.context ?? {};
+}
+
 export async function claimDocWork(
 	tx: Tx,
 	owner: string,
@@ -208,6 +332,7 @@ export async function claimDocWork(
 	`.execute(tx);
 	return docWorkClaimPayload.parse({
 		...claim,
+		context: await readClaimContext(tx, owner, claim.event),
 		brief: brief ?? null,
 		signals: await recentWorkSignals(tx, claim.event.kind),
 		preferences,
@@ -307,17 +432,14 @@ async function propose(
 		left join deal_state d on d.deal_id = link.deal_id
 		where a.id = ${p.activity_id} and (
 			link.deal_id = ${p.deal_id ?? null} or link.party_id = ${p.party_id ?? null} or link.property_id = ${p.property_id ?? null}
-		) and case a.kind
-			when 'email' then exists (select from email_mailbox where activity_id = a.id and user_id = ${owner})
-			when 'call' then coalesce(a.call_owner_user_id, a.changed_for_user_id, a.changed_by_user_id) = ${owner}
-				or exists (
-					select from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
-					where w.id = ${work} and w.owner_user_id = ${owner}
-						and e.kind = 'call_finished' and e.record_kind = 'activity' and e.record_id = a.id
-						and (exists (select from deal where id = link.deal_id and owner_user_id = w.owner_user_id)
-							or exists (select from client where party_id = link.party_id and owner_user_id = w.owner_user_id))
-				)
-			else ${owner}::uuid in (a.changed_for_user_id, a.changed_by_user_id) end
+		) and ${ownedActivity(
+			owner,
+			sql`exists (
+			select from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+			where w.id = ${work} and w.owner_user_id = ${owner}
+				and e.kind = 'call_finished' and e.record_kind = 'activity' and e.record_id = a.id
+		)`,
+		)}
 		limit 1
 	`.execute(tx);
 	if (!source) return false;
@@ -355,15 +477,7 @@ async function draftReply(
 		insert into reply_draft (email_activity_id, owner_user_id, proposed_by_job, doc_work_id, evidence, subject, body)
 		select e.activity_id, m.user_id, 'doc_work', ${work}, ${d.evidence}, ${d.subject}, ${d.body}
 		from email e join email_mailbox m using (activity_id)
-		where e.activity_id = ${d.email_activity_id} and m.user_id = ${owner}
-			and not ${storedSelfNote(sql.ref("e.activity_id"))}
-			and not exists (select from (${contactHolds}) h where h.address = coalesce((
-				select er.address from email_recipient er
-				where er.activity_id = e.activity_id and er.kind = 'to'
-					and exists (select from party_email pe where pe.party_id = m.user_id and pe.address = e.sender)
-					and not ${partnerAddress("er.address")}
-				order by er.position limit 1
-			), e.sender))
+		where e.activity_id = ${d.email_activity_id} and m.user_id = ${owner} and ${draftableEmail(owner)}
 		on conflict do nothing returning id
 	`.execute(tx);
 	if (!draft) return false;
@@ -603,6 +717,7 @@ async function authorizeDocLink<T>(
 	c: Context<WriterEnv>,
 	shape: z.ZodType<T>,
 	run: (tx: Tx, owner: string, body: T) => Promise<unknown>,
+	contentType = "application/json",
 ) {
 	c.header("Cache-Control", "no-store");
 	const credential = docLinkCredential(c);
@@ -614,7 +729,9 @@ async function authorizeDocLink<T>(
 	const result = await withDocLink(connection, credential, (tx, owner) =>
 		run(tx, owner, body.data),
 	);
-	return result ? c.json(result) : c.json({ error: "unauthorized" }, 401);
+	return result
+		? c.json(result, 200, { "Content-Type": contentType })
+		: c.json({ error: "unauthorized" }, 401);
 }
 
 const claimRequest = z.strictObject({
@@ -635,11 +752,21 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 		console.warn("Doc background work unavailable", failureKind(error));
 		return c.json({ error: "doc_link_unavailable" }, 503);
 	})
-	.post("/claim", (c) =>
-		authorizeDocLink(c, claimRequest, (tx, owner, r) =>
-			claimDocWork(tx, owner, r.runner, r.paused),
-		),
-	)
+	.post("/claim", (c) => {
+		const withContext = c.req.header("Accept") === docWorkClaimMediaType;
+		return authorizeDocLink(
+			c,
+			claimRequest,
+			async (tx, owner, r) => {
+				const claim = await claimDocWork(tx, owner, r.runner, r.paused);
+				if (withContext || !("claim_id" in claim)) return claim;
+				// Older installed links reject extra keys in the claim.
+				const { context: _context, ...legacy } = claim;
+				return legacy;
+			},
+			withContext ? docWorkClaimMediaType : undefined,
+		);
+	})
 	.post("/renew", (c) =>
 		authorizeDocLink(c, renewRequest, (tx, owner, r) =>
 			renewDocWork(tx, owner, r.claim_id, r.spent_cents),

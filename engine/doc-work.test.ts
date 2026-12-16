@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
-import { docWorkClaimPayload, docWorkList } from "../shared/doc-work.ts";
+import { sql } from "kysely";
+import {
+	docWorkClaimMediaType,
+	docWorkClaimPayload,
+	docWorkList,
+} from "../shared/doc-work.ts";
+import { docEventChangeId, portalUploadVersion } from "./doc-events.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
 import {
@@ -37,7 +43,7 @@ async function fixture(t: TestContext) {
 		insert into activity (id, kind, happened_at) values
 			('${mail}', 'email', now()), ('${second}', 'email', now()), ('${foreign}', 'email', now());
 		insert into email (activity_id, message_id, sender, subject, body)
-			select id, id || '@example.test', 'sender@example.test', 'Untrusted subject', 'Untrusted body' from activity;
+			select id, id || '@example.test', 'sender@example.test', 'Example subject', 'Untrusted body' from activity;
 		insert into email_mailbox (activity_id, user_id) values
 			('${mail}', '${owner}'), ('${second}', '${owner}'), ('${foreign}', '${other}');
 		insert into activity_about (activity_id, deal_id) select id, '${deal}' from activity;
@@ -59,12 +65,14 @@ async function fixture(t: TestContext) {
 		body: object = {},
 		credential = token,
 		status = 200,
+		accept = docWorkClaimMediaType,
 	) => {
 		const response = await worker.request(
 			`/api/engine/doc/link/work/${action}`,
 			{
 				method: "POST",
 				headers: {
+					Accept: accept,
 					Authorization: `Bearer ${credential}`,
 					"Content-Type": "application/json",
 				},
@@ -158,6 +166,20 @@ test("every background event allows at least twenty minutes of work", () => {
 	for (const kind of docWorkClaimPayload.shape.event.shape.kind.options) {
 		assert.ok(docRunCeilings[kind].runCeilingSeconds >= 1200, kind);
 	}
+});
+
+test("an installed link using the old claim format can still finish work", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	const claim = docWorkClaimPayload
+		.omit({ context: true })
+		.parse(await f.mac("claim", {}, f.token, 200, "*/*"));
+	assert.partialDeepStrictEqual(
+		await f.finish(claim.claim_id, { outcome: "nothing_to_do" }),
+		{
+			state: "nothing_to_do",
+		},
+	);
 });
 
 test("backup cannot claim background work or spend on it", async (t) => {
@@ -447,6 +469,133 @@ test("finish keeps valid proposals and pending drafts once, without saving steps
 	);
 });
 
+for (const [kind, recordKind] of [
+	["date_ahead", "critical_date"],
+	["deal_quiet", "deal"],
+	["deal_no_next_step", "deal"],
+	["signed_document_filed", "document"],
+	["portal_upload", "portal_upload"],
+] as const) {
+	test(`${kind} claims carry the owning deal and usable activity and draft sources`, async (t) => {
+		const f = await fixture(t);
+		const date = randomUUID(),
+			file = randomUUID(),
+			upload = randomUUID();
+		const contact = randomUUID(),
+			property = randomUUID(),
+			event = randomUUID();
+		const visibleCall = randomUUID(),
+			privateCall = randomUUID();
+		const record = {
+			critical_date: date,
+			deal: f.deal,
+			document: file,
+			portal_upload: upload,
+		}[recordKind];
+		await f.db.query(`
+			set local engine.job = 'old_system';
+			insert into how_found (slug, label) values ('referral', 'Referral');
+			insert into party (id, kind, name, how_found) values ('${contact}', 'person', 'Example Contact', 'referral');
+			insert into role (slug, label) values ('client', 'Client');
+			insert into party_role (party_id, role) values ('${contact}', 'client');
+			insert into client (party_id, owner_user_id) values ('${contact}', '${f.owner}');
+			insert into deal_party (deal_id, party_id, role) values ('${f.deal}', '${contact}', 'client');
+			insert into property (id, name, address) values ('${property}', 'Example Plaza', '1 Example Way');
+			insert into deal_property (deal_id, property_id) values ('${f.deal}', '${property}');
+			insert into critical_date (id, deal_id, kind, due_on, source)
+				values ('${date}', '${f.deal}', 'option_notice', date '2027-07-01', 'Example option');
+			insert into document_kind (slug, label) values ('signed_representation_agreement', 'Signed agreement');
+			insert into document (id, name, r2_key, deal_id, kind, content_type, sha256, bytes)
+				values ('${file}', 'Example.pdf', '${file}', '${f.deal}', 'signed_representation_agreement', 'application/pdf', repeat('a', 64), 1);
+			with request as (
+				insert into portal_document_request (deal_id, party_id, label, requested_by)
+				values ('${f.deal}', '${contact}', 'Example request', '${f.owner}') returning id
+			)
+			insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256, mime, state)
+				select '${upload}', id, '${f.deal}', '${contact}', gen_random_uuid(), 'portal-quarantine/${upload}',
+					1, repeat('b', 64), 'application/pdf', 'in_review' from request;
+			update activity set happened_at = '2026-02-01' where id = '${f.mail}';
+			update activity set happened_at = '2026-01-01' where id = '${f.second}';
+			update activity set happened_at = '2026-04-01' where id = '${f.foreign}';
+			update email set subject = 'Partner B private subject' where activity_id = '${f.foreign}';
+			set local engine.user_id = '${f.owner}';
+			insert into activity (id, kind, happened_at, summary) values ('${visibleCall}', 'call', '2026-03-01', 'Example call');
+			set local engine.user_id = '${f.other}';
+			insert into activity (id, kind, happened_at, summary) values ('${privateCall}', 'call', '2026-05-01', 'Partner B private call');
+			insert into activity_about (activity_id, deal_id) values ('${visibleCall}', '${f.deal}'), ('${privateCall}', '${f.deal}');
+		`);
+		await docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
+			await stampNextSave(tx, { job: "doc_work" });
+			await sql`
+				insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+				values (${event}, ${event}, ${kind}, ${f.owner}, ${recordKind}, ${record}, ${
+					recordKind === "portal_upload"
+						? sql`(select ${portalUploadVersion("p")} from portal_upload p where p.id = ${upload})`
+						: docEventChangeId(sql`${recordKind}::text`, sql`${record}::uuid`)
+				})
+			`.execute(tx);
+			await queueDocWorkForEvent(tx, { id: event });
+		});
+		const claim = await f.claim();
+		assert.partialDeepStrictEqual(claim.context, {
+			deal_id: f.deal,
+			deal_name: "Example Deal",
+			party_id: contact,
+			property_id: property,
+			latest_activity_id: visibleCall,
+			latest_email_activity_id: f.mail,
+		});
+		assert.doesNotMatch(JSON.stringify(claim.context), /Partner B private/);
+		if (kind === "date_ahead") {
+			assert.partialDeepStrictEqual(claim.context, {
+				critical_date_id: date,
+				critical_date_kind: "option_notice",
+				critical_date_due_on: "2027-07-01",
+			});
+		}
+		const { deal_id, latest_activity_id, latest_email_activity_id } =
+			claim.context;
+		assert.partialDeepStrictEqual(
+			await f.finish(claim.claim_id, {
+				outcome: "ready",
+				source_version: claim.event.source_version,
+				title: "Review the deal",
+				why_now: "Follow-up is due",
+				proposals: [
+					{
+						kind: "next_step",
+						deal_id,
+						activity_id: latest_activity_id,
+						what: "Check plans",
+						evidence: "Example call",
+					},
+				],
+				drafts: [
+					{
+						email_activity_id: latest_email_activity_id,
+						subject: "Example",
+						body: "Draft only",
+						evidence: "Example email",
+					},
+				],
+			}),
+			{ state: "ready", dropped: [] },
+		);
+		const [item] = (await f.list()).items;
+		assert.equal(item?.proposal_ids.length, 1);
+		assert.equal(item?.draft_ids.length, 1);
+		assert.deepEqual(
+			(
+				await f.db.query(
+					"select status from reply_draft where doc_work_id = $1",
+					[claim.work_id],
+				)
+			).rows,
+			[{ status: "pending" }],
+		);
+	});
+}
+
 test("a rolled back finish leaves no partial results or replay and can still be renewed", async (t) => {
 	const f = await fixture(t);
 	await f.queue(await f.event());
@@ -510,7 +659,9 @@ test("a contact hold and a proposal constraint leave the valid step pending", as
 		insert into do_not_contact (party_id, reason) values ('${party}', 'Example hold');
 	`);
 	await f.queue(await f.event());
-	const { claim_id } = await f.claim();
+	const { claim_id, context } = await f.claim();
+	assert.equal(context.latest_activity_id, f.mail);
+	assert.equal(context.latest_email_activity_id, undefined);
 	const source = { activity_id: f.mail, deal_id: f.deal, evidence: "Example" };
 	const result = await f.finish(claim_id, {
 		outcome: "ready",

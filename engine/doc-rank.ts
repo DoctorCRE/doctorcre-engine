@@ -10,7 +10,10 @@ import { attempt } from "./calendar/snapshot.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
 import { readHomeAttentionInbox, readHomeInbox } from "./home-inbox.ts";
-import { authorizedProposalRoutes } from "./home-inbox-review.ts";
+import {
+	authorizedProposalRoutes,
+	readApprovedReplyWork,
+} from "./home-inbox-review.ts";
 import {
 	datedPartnerSteps,
 	dealStepUrl,
@@ -106,6 +109,7 @@ async function homeWithoutCalendar(
 	partnerId: string,
 	at: string,
 	cleared: ReadonlySet<string> = new Set(),
+	approvedWork?: readonly string[],
 ) {
 	const home = await readHomeInbox(
 		db,
@@ -115,6 +119,7 @@ async function homeWithoutCalendar(
 		undefined,
 		true,
 		cleared,
+		approvedWork,
 	);
 	const attention = await readReleasedAttention(db, partnerId, at);
 	const leads = await leadReminders(db, partnerId, at, cleared);
@@ -547,10 +552,13 @@ export async function readRankedHome(
 	if (!meetings) unavailable_sources.push("meeting_preps");
 	const home = await attempt(db, async () => {
 		const readInbox = meetings ? readHomeAttentionInbox : homeWithoutCalendar;
+		const approvedWork = await attempt(ownerDb, () =>
+			readApprovedReplyWork(ownerDb, partnerId),
+		);
 		return homeMoves(
 			db,
 			partnerId,
-			await readInbox(db, partnerId, at, cleared),
+			await readInbox(db, partnerId, at, cleared, approvedWork ?? []),
 			at,
 		);
 	});
