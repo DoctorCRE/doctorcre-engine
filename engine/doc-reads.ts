@@ -579,7 +579,16 @@ export async function readDocOpportunityWeek(
 		items: rows.flatMap(({ row, section, party, href }) => {
 			const citation = sources.get(party);
 			return citation
-				? [{ ...row, section, citation: { ...citation, href } }]
+				? [
+						{
+							...row,
+							section,
+							citation: {
+								...citation,
+								href: citation.ref.kind === "client" ? citation.href : href,
+							},
+						},
+					]
 				: [];
 		}),
 	};

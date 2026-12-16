@@ -90,6 +90,7 @@ const route = async <T>(slug: string, path: string) => {
 		{
 			...env(),
 			DEALS_READ_SCHEMA: "next",
+			DIRECTORY_READ_SCHEMA: "next",
 			INVOICES_READ_SCHEMA: "next",
 			RELATIONSHIPS_READ_SCHEMA: "next",
 			TEST_SESSION: {
@@ -255,6 +256,46 @@ test("Doc weekly opportunities match owned App rows and exclude the other partne
 		);
 		await cite(request, result.items);
 	}
+});
+
+test("Doc cites a weekly reply from a client with the client record link", async () => {
+	const reply = randomUUID();
+	await db.query(`begin; set local engine.job = 'lead_outreach';
+		with sequence as (
+			insert into lead_sequence (slug, name, play_category)
+			values ('example-client-reply', 'Example Reply Sequence', 'expansion') returning id
+		)
+		insert into lead_sequence_enrollment (id, sequence_id, party_id, owner_user_id,
+			recipient_email, batch_id, status, stopped_at)
+		select '${reply}', id, '${client}', '${owner}', 'reply@example.test',
+			gen_random_uuid(), 'stopped_reply', now() - interval '1 day' from sequence;
+		commit;`);
+	const week = await route<OpportunityWeek>("joe", "opportunities/week");
+	assert.ok(
+		week.replies.some(({ id }) => id === reply),
+		JSON.stringify(week),
+	);
+	const { request, result } = await read("list_weekly_opportunities", {});
+	const row = result.items.find(
+		({ id, section }: { id?: string; section: string }) =>
+			section === "replies" && id === reply,
+	);
+	assert.ok(row);
+	assert.equal(row.href, `/clients?record=${client}`);
+	const answer = await tool(request, "validate_answer", {
+		kind: "answer",
+		text: "The client replied this week.",
+		sources: [row.source],
+	});
+	assert.partialDeepStrictEqual(answer.sources, [
+		{ ref: { kind: "client", id: client }, href: row.href },
+	]);
+	const target = new URL(answer.sources[0].href, "https://app.example.test");
+	const detail = await route<{ record: { party_id: string } }>(
+		"joe",
+		`clients/${target.searchParams.get("record")}`,
+	);
+	assert.equal(detail.record.party_id, client);
 });
 
 test("Doc reads the App opportunity brief only with a practice source from its claim", async () => {
