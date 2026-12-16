@@ -693,6 +693,7 @@ function homeReviewGroups(
 		at,
 		released,
 		requireMailbox,
+		urgentDealContext,
 	}: {
 		dashboard?: boolean;
 		emailActivityIds?: string[] | undefined;
@@ -700,6 +701,7 @@ function homeReviewGroups(
 		at?: string | undefined;
 		released?: readonly ReleasedAttentionItem[] | undefined;
 		requireMailbox?: boolean | undefined;
+		urgentDealContext?: boolean | undefined;
 	} = {},
 ) {
 	const mailGroups =
@@ -726,6 +728,23 @@ function homeReviewGroups(
 			requireMailbox,
 		)}),
 		suggestion_groups as (${suggestionRows(dashboard)}),
+		${
+			urgentDealContext
+				? sql`mail_filings as materialized (
+			select f.activity_id, case when count(*) = 1 and bool_and(state.cohort = 'open' and not state.parked)
+				then bool_or(d.needs_attention) end as flagged
+			from (
+				select activity_id from visible_suggestions where activity_kind = 'email' and status = 'pending'
+				union select email_activity_id from draft_groups
+			) mail
+			join activity_about f using (activity_id)
+			left join deal_state state on state.deal_id = f.deal_id
+			left join deal d on d.id = f.deal_id
+			where f.deal_id is not null
+			group by f.activity_id
+		),`
+				: sql``
+		}
 		draft_cards as (
 			select d.*, greatest(d.draft_change_id, s.suggestion_change_id)::text as source_change_id,
 				s.suggestions, s.filing_members, s.member_ids, s.pending_member_ids, s.due_on, coalesce(s.late_target, false) as late_target
@@ -784,36 +803,33 @@ function replyDisplayDeal(
 	});
 }
 
-function dealMailMembers(
-	draft: boolean,
-	draftDeal: RawBuilder<HomeDisplayDeal | null>,
-) {
+function dealMailMembers(draft: boolean) {
 	const ref = cardDeal("member");
-	const memberDeal = homeDisplayDeal({
-		explicit: ref("deal_id"),
-		building: ref("property_id"),
-		source: ref("activity_id"),
-		party: ref("party_id"),
-	});
 	return sql`(
-		select jsonb_agg(jsonb_build_object('id', evidence.id, 'flagged', d.needs_attention))
-		from (
-			select ref.id, ref.deal ->> 'id' as deal_id
-			from (
-				select ${ref("id")} as id, ${memberDeal} as deal
-				from jsonb_array_elements(coalesce(card.suggestions, '[]') || coalesce(card.filing_members, '[]')) member
-				where member ->> 'activity_kind' = 'email'
-					and member ->> 'activity_id' is not null
-			) ref
+		with members as (
+			select ${ref("id")} as id, ${ref("activity_id")} as activity_id
+			from jsonb_array_elements(coalesce(card.suggestions, '[]') || coalesce(card.filing_members, '[]')) member
+			where member ->> 'activity_kind' = 'email' and member ->> 'activity_id' is not null
 			${
 				draft
-					? sql`union select card.id, ${draftDeal} ->> 'id'
+					? sql`union select card.id, card.email_activity_id
 				where card.status in ('pending', 'approved', 'failed')`
 					: sql`
-				union select r.id, ${replyDisplayDeal(sql.ref("r.email_activity_id"))} ->> 'id'
+				union select r.id, r.email_activity_id
 				from reply_draft r where r.id = (card.fallback_reply_draft ->> 'id')::uuid and r.status in ('approved', 'failed')`
 			}
-		) evidence join deal d on d.id = evidence.deal_id::uuid
+		), deal_flags as materialized (
+			select mail.activity_id,
+				case when filed.activity_id is not null then filed.flagged
+					else (select d.needs_attention from deal d
+						where d.id = (${replyDisplayDeal(sql.ref("mail.activity_id"))} ->> 'id')::uuid)
+				end as flagged
+			from (select distinct activity_id from members) mail
+			left join mail_filings filed using (activity_id)
+		)
+		select jsonb_agg(jsonb_build_object('id', members.id, 'flagged', deal_flags.flagged))
+		from members join deal_flags using (activity_id)
+		where deal_flags.flagged is not null
 	)`;
 }
 
@@ -830,7 +846,7 @@ function draftCards(
 				urgencyAt
 					? sql`
 				${homeVendorParty(draftParty, mailDay(urgencyAt))} as vendor_party_id,
-				${dealMailMembers(true, displayDeal)} as deal_mail_members,`
+				${dealMailMembers(true)} as deal_mail_members,`
 					: sql``
 			}
 			${draftParty} as reference_party_id,
@@ -861,7 +877,7 @@ function suggestionCards(
 				urgencyAt
 					? sql`
 				${homeVendorParty(target("party_id"), mailDay(urgencyAt))} as vendor_party_id,
-				${dealMailMembers(false, displayDeal)} as deal_mail_members,`
+				${dealMailMembers(false)} as deal_mail_members,`
 					: sql``
 			}
 			${target("party_id")} as reference_party_id,
@@ -1422,6 +1438,7 @@ export async function readHomeReviewCards(
 	const emailActivityIds =
 		scope?.kind === "email_sources" ? scope.activityIds : undefined;
 	const draftId = scope?.kind === "reply_draft" ? scope.id : undefined;
+	const urgencyAt = dashboard && !scope ? at : undefined;
 	const groups = homeReviewGroups(userId, {
 		dashboard,
 		emailActivityIds,
@@ -1429,8 +1446,8 @@ export async function readHomeReviewCards(
 		at,
 		released,
 		requireMailbox,
+		urgentDealContext: urgencyAt !== undefined,
 	});
-	const urgencyAt = dashboard && !scope ? at : undefined;
 	const bySuggestion =
 		scope?.kind === "suggestion"
 			? sql<boolean>`${scope.id}::uuid = any(pending_member_ids)`

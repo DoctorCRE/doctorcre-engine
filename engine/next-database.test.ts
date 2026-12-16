@@ -11190,6 +11190,26 @@ for (const [snapshot, id] of [
 		}));
 }
 
+test("Home vendor focus migration times out on a conflicting app_user writer", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	await copy.db.query("drop table next.home_vendor_focus");
+	const migration = await readSchema("add-home-vendor-focus.sql");
+	const migrator = new pg.Client({ connectionString: copy.connectionString });
+	await migrator.connect();
+	try {
+		await copy.db.query(
+			"begin; lock table next.app_user in row exclusive mode",
+		);
+		await migrator.query("set statement_timeout = '3s'");
+		await assert.rejects(migrator.query(migration), { code: "55P03" });
+	} finally {
+		await migrator.end();
+		await copy.db.query("rollback");
+	}
+});
+
 test("Home vendor focus installs the same private choice table on upgrade and replay", async (t) => {
 	const copy = copyTest();
 	await copy.setup();

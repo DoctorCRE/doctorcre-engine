@@ -10,6 +10,7 @@ import type {
 	Meeting,
 	VendorFocusRead,
 } from "../shared/vendor-focus.ts";
+import { docRoutes } from "./doc.ts";
 import { homeVendorFocus, readVendorFocus } from "./home-vendor-focus.ts";
 import type { DB } from "./next-database.d.ts";
 import { doorTest } from "./test-door.ts";
@@ -442,6 +443,110 @@ test("missing agenda leaves intro and progress available, and a reopen removes s
 	} finally {
 		await door.db.query("grant select on party_link to engine");
 	}
+});
+
+test("a quiet vendor note clears meeting suggestions and handoffs for the same firm", async () => {
+	await seed(vendors(5));
+	await agenda();
+	await seed(`
+		insert into party_role (party_id, role, owner_user_id, created_at, relationship_level)
+			values ('${id(11)}', 'vendor', '${owner}', '2026-06-01T12:00Z', 2);
+	`);
+	const before = await get();
+	assert(before.active && "items" in before.meetings);
+	const meeting = before.meetings.items.find(
+		({ target }) => target.vendor_id === id(10),
+	);
+	assert(meeting);
+	assert.equal((await draft(meeting.target)).status, 200);
+	const routes = docRoutes();
+	const signedIn = new Hono<
+		typeof routes extends Hono<infer Env> ? Env : never
+	>()
+		.use("*", async (c, next) => {
+			c.set("partner", { slug: "joe", display: "Example Partner" });
+			await next();
+		})
+		.route("/", routes);
+	const note = await signedIn.request(
+		"/home-notes",
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				action: "leave",
+				question: "Please hold outreach to this firm.",
+				target: {
+					kind: "quiet",
+					subject_type: "vendor",
+					party_id: id(11),
+					subject_id: id(11),
+					due_on: "2026-08-30",
+					last_contact_on: null,
+				},
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString: door.writerUrl } },
+	);
+	assert.equal(note.status, 202, await note.text());
+	const after = await get();
+	assert(after.active && "items" in after.meetings);
+	assert.deepEqual(
+		[
+			after.meetings.items.some(({ target }) => target.vendor_id === id(10)),
+			after.meetings.items.length,
+			(await draft(meeting.target)).status,
+			(
+				await save({ ...pick("exit"), action: "skip", target: meeting.target })
+			)[0],
+		],
+		[false, 3, 409, 409],
+	);
+});
+
+test("a represented secondary client on GET supports every intro handoff", async () => {
+	await seed(vendors(3));
+	await seed(`
+		insert into role (slug, label, category_of) values ('lender', 'Lender', 'vendor');
+		delete from party_role where role in ('architect', 'contractor');
+		insert into party_role (party_id, role) values
+			('${id(10)}', 'lender'), ('${id(13)}', 'lender'), ('${id(16)}', 'lender');
+		insert into role (slug, label) values ('client', 'Client'), ('client_contact', 'Client contact');
+		insert into how_found (slug, label) values ('example', 'Example');
+		insert into party (id, kind, name, how_found) values
+			('${id(100)}', 'person', 'Example Secondary Client', 'example'),
+			('${id(103)}', 'company', 'Example Client Practice', 'example');
+		insert into party_email (party_id, address, label) values ('${id(100)}', 'client@example.test', 'work');
+		insert into party_role (party_id, role) values ('${id(100)}', 'client'), ('${id(103)}', 'client');
+		insert into client (party_id, owner_user_id) values ('${id(100)}', '${owner}'), ('${id(103)}', '${owner}');
+		insert into market (id, name) values ('${id(101)}', 'Example Market');
+		insert into market_county (market_id, county_fips) values ('${id(101)}', '01001');
+		insert into territory_piece (territory_id, market_id) values ('${id(4)}', '${id(101)}');
+		insert into deal_kind (slug, label) values ('purchase', 'Purchase');
+		insert into phase (slug, label) values ('Research', 'Research');
+		insert into deal (id, name, kind, owner_user_id, market_id)
+			values ('${id(102)}', 'Example Purchase', 'purchase', '${owner}', '${id(101)}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${id(102)}', '${id(103)}', 'client'), ('${id(102)}', '${id(100)}', 'client_contact');
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(102)}', 'Research', '2026-08-01');
+	`);
+	const listing = await get();
+	assert(listing.active && "items" in listing.intros);
+	const targets = listing.intros.items
+		.map(({ target }) => target)
+		.filter(({ peer }) => peer.kind === "client" && peer.id === id(100));
+	assert.equal(targets.length, 3);
+	const statuses: number[] = [];
+	for (const [i, action] of (
+		["skip", "not_fit", "introduced"] as const
+	).entries()) {
+		const target = targets[i];
+		assert(target);
+		statuses.push((await draft(target)).status);
+		statuses.push((await save({ ...pick("exit"), action, target }))[0]);
+	}
+	assert.deepEqual(statuses, [200, 200, 200, 200, 200, 200]);
 });
 
 test("intro choices serialize for a pair, reject reversed stale drafts, and stay excluded after a merge", async (t) => {

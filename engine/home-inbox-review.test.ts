@@ -3083,6 +3083,59 @@ test("A reply draft takes deal context only from its own email, and doubt there 
 	assert.equal(vendorDraft.task_category, "Vendor Nurture");
 });
 
+test("v6 urgency uses the mail member's filing or displayed deal instead of filing candidates", async () => {
+	const unfiled = id(1520);
+	const filed = id(1521);
+	const displayed = id(1522);
+	const flaggedCandidate = id(1530);
+	const routineCandidate = id(1531);
+	const correction = id(1532);
+	const displayedStep = id(1533);
+	const drafts = [id(1540), id(1541), id(1542)];
+	await db.query(`begin;
+		set local engine.user_id = '${partner}';
+		update deal set needs_attention = true where id = '${suggestedDeal}';
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at)
+			select id, 'email', '2026-01-14' from unnest(array['${unfiled}', '${filed}', '${displayed}']::uuid[]) id;
+		insert into email (activity_id, message_id, sender, subject, body)
+			select id, '<' || id || '@example.test>', 'pat@example.test', 'Example filing', 'Review the example.'
+			from activity where id between '${unfiled}' and '${displayed}';
+		insert into email_mailbox (activity_id, user_id)
+			select activity_id, '${partner}' from email where activity_id between '${unfiled}' and '${displayed}';
+		insert into activity_about (activity_id, deal_id) values ('${filed}', '${deal}');
+		insert into activity_about (activity_id, party_id) values ('${unfiled}', '${knownContact}'), ('${displayed}', '${knownContact}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, created_at) values
+			('${flaggedCandidate}', 'file_to_deal', '${unfiled}', 'email', 'Review the example.', 'old_system', '${suggestedDeal}', '2026-01-14T14:00Z'),
+			('${routineCandidate}', 'file_to_deal', '${unfiled}', 'email', 'Review the example.', 'old_system', '${deal}', '2026-01-14T14:00Z'),
+			('${correction}', 'file_to_deal', '${filed}', 'email', 'Review the example.', 'old_system', '${suggestedDeal}', '2026-01-14T14:00Z');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id) values
+			('${id(1534)}', 'next_step', '${filed}', 'email', 'Review the example.', 'old_system', '${deal}', 'Check the plan', '${partner}'),
+			('${displayedStep}', 'next_step', '${displayed}', 'email', 'Review the example.', 'old_system', '${suggestedDeal}', 'Check the terms', '${partner}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			select draft, activity, '${partner}', 'old_system', 'Example reply', 'Example reply.', 'Review the example.'
+			from unnest(array['${drafts.join("','")}']::uuid[], array['${unfiled}', '${filed}', '${displayed}']::uuid[]) as refs(draft, activity);
+		commit;`);
+	const cards = (await dashboard("partner_a", "home-inbox.v6")).inbox ?? [];
+	const [ambiguous, routine, clear] = drafts.map((id) => {
+		const card = cards.find((item) => item.reply_draft_id === id);
+		assert(card, `Missing mail member ${id}`);
+		return card;
+	});
+	assert(ambiguous && routine && clear);
+	assert.equal(ambiguous.display_deal, undefined);
+	assert.partialDeepStrictEqual(routine.display_deal, { id: deal });
+	assert.partialDeepStrictEqual(clear.display_deal, { id: suggestedDeal });
+	assert.deepEqual(
+		[ambiguous.urgent_mail_ids, routine.urgent_mail_ids],
+		[undefined, undefined],
+	);
+	assert(
+		Array.isArray(clear.urgent_mail_ids) &&
+			clear.urgent_mail_ids.includes(displayedStep),
+	);
+});
+
 test("v6 urgency follows the exact active deal mail member and keeps decision coverage IDs", async () => {
 	const urgent = id(1510),
 		flagged = id(1511),

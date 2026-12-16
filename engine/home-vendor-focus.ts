@@ -51,8 +51,9 @@ type FocusEntry = {
 	intros_after?: string | undefined;
 };
 type ActiveRead = Extract<VendorFocusRead, { active: true }>;
+type Clearance = Target | { kind: "quiet"; party_id: string };
 type DocProjection = {
-	cleared: Target[];
+	cleared: Clearance[];
 	directions: ActiveRead["directions"];
 	notices: { kind: Target["kind"]; notice: HomeDocNotice }[];
 };
@@ -180,7 +181,9 @@ async function progress(tx: Tx, owner: string, day: string) {
 
 async function docProjection(tx: Tx, now: string): Promise<DocProjection> {
 	const { notes, notices } = await homeNotes(tx, now);
-	const cleared = notes.cleared.flatMap((reference) => {
+	const cleared = notes.cleared.flatMap<Clearance>((reference) => {
+		if (reference.kind === "quiet" && reference.subject_type === "vendor")
+			return [{ kind: "quiet", party_id: reference.party_id }];
 		const target = vendorFocusTarget.safeParse(reference).data;
 		return target ? [target] : [];
 	});
@@ -205,6 +208,30 @@ async function docProjection(tx: Tx, now: string): Promise<DocProjection> {
 			return target ? [{ kind: target.kind, notice: doc_note }] : [];
 		}),
 	};
+}
+
+async function meetingExclusions(
+	tx: Tx,
+	day: string,
+	choices: string[],
+	cleared: Clearance[],
+) {
+	const quiet = cleared.flatMap((target) =>
+		target.kind === "quiet" ? [target.party_id] : [],
+	);
+	if (!quiet.length) return choices;
+	const { rows } = await sql<{ id: string }>`
+		with cleared as (
+			select distinct coalesce(m.survivor_id, q.id) as id
+			from unnest(${quiet}::uuid[]) q(id) left join merged_party m on m.id = q.id
+		)
+		select id from cleared
+		union
+		select min(pc.company_id::text)::uuid from cleared c
+		join party_company pc on pc.person_id = c.id and ${affiliationOn(sql`${day}::date`)}
+		group by c.id having count(distinct pc.company_id) = 1
+	`.execute(tx);
+	return [...choices, ...rows.map(({ id }) => id)];
 }
 
 export async function readVendorFocus(
@@ -232,7 +259,12 @@ export async function readVendorFocus(
 					...(input.meetings_after !== undefined && {
 						after: input.meetings_after,
 					}),
-					excludedVendorIds: excluded.meetings,
+					excludedVendorIds: await meetingExclusions(
+						tx,
+						day,
+						excluded.meetings,
+						notes.cleared,
+					),
 					cleared: notes.cleared.filter(
 						(target) => target.kind === "vendor_meeting",
 					),
@@ -297,7 +329,14 @@ async function accessible(tx: Tx, owner: string, target: Target, day: string) {
 						: sql`exists (
 						select from deal d join deal_party dp on dp.deal_id = d.id
 						where d.id = ${target.peer.deal_id}::uuid and d.owner_user_id = ${owner}::uuid
-							and dp.party_id = ${target.peer.id}::uuid and dp.role = 'client'
+							and dp.party_id = ${target.peer.id}::uuid and (
+								dp.role = 'client' or (dp.role = 'client_contact' and exists (
+									select from party p join client cl on cl.party_id = p.id
+									join party_role pr on pr.party_id = p.id and pr.role = 'client'
+									where p.id = dp.party_id and p.kind = 'person' and cl.status <> 'paused'
+										and (cl.owner_user_id is null or cl.owner_user_id = ${owner}::uuid)
+								))
+							)
 					)`
 				})`
 			}
@@ -316,15 +355,22 @@ async function currentDraft(
 	now: Date,
 	excluded: ReturnType<typeof exclusions>,
 ): Promise<FocusDraft> {
-	await accessible(tx, owner, target, focusDay(now));
+	const day = focusDay(now);
+	await accessible(tx, owner, target, day);
+	const { cleared } = await docProjection(tx, now.toISOString());
 	const result =
 		target.kind === "vendor_meeting"
-			? await resolveFocusMeeting(tx, owner, now, target, excluded.meetings)
+			? await resolveFocusMeeting(
+					tx,
+					owner,
+					now,
+					target,
+					await meetingExclusions(tx, day, excluded.meetings, cleared),
+				)
 			: await resolveFocusIntroduction(tx, owner, now, target, excluded.intros);
 	if (result.state === "unavailable") reject(503, "database_unavailable");
 	if (result.state !== "ready") reject(409, "version_conflict");
 	const hash = sortedHash(result.item.target);
-	const { cleared } = await docProjection(tx, now.toISOString());
 	if (cleared.some((item) => sortedHash(item) === hash))
 		reject(409, "version_conflict");
 	return result.draft;
