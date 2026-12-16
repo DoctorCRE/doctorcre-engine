@@ -254,6 +254,60 @@ test("a represented business and distinct secondary client each get one row, and
 	assert.deepEqual((await page()).items, []);
 });
 
+const firmAndPerson =
+	lender +
+	practice +
+	`insert into party (id,kind,name,how_found) values ('${id(70)}','company','Practice','example');
+	insert into party_company (person_id,company_id) values ('${id(90)}','${id(70)}');` +
+	profile(70) +
+	deal(92, 70) +
+	`insert into deal_party (deal_id,party_id,role) values ('${id(92)}','${id(90)}','client_contact');`;
+
+test("a person and their firm share one introduction across deals and only the winner can draft", async (t) => {
+	const { seed, page, draft } = await scenario(t);
+	await seed(firmAndPerson);
+	const tied = (await page()).items;
+	assert.deepEqual(
+		tied.map((i) => i.target.peer.id),
+		[id(70)],
+	);
+	const firm = tied[0];
+	assert.ok(firm);
+	assert.equal((await draft(firm.target)).state, "ready");
+	await seed(match);
+	const ranked = (await page()).items;
+	assert.deepEqual(
+		ranked.map((i) => i.target.peer),
+		[
+			{
+				kind: "client",
+				id: id(90),
+				contact_id: id(90),
+				deal_id: id(91),
+				todo: "financing_prework",
+			},
+		],
+	);
+	assert.deepEqual(await draft(firm.target), { state: "changed" });
+});
+
+test("private exclusions follow the selected contact and firm in either direction", async (t) => {
+	const { seed, first, page, draft } = await scenario(t);
+	await seed(firmAndPerson + match);
+	const excluded = async (record: number, key: string) => {
+		const { target } = await first();
+		assert.equal(target.peer.id, id(record));
+		const excludedPairs = new Set([key]);
+		assert.deepEqual((await page({ excludedPairs })).items, []);
+		assert.deepEqual(await draft(target, excludedPairs), { state: "changed" });
+	};
+	await excluded(90, introPairKey(id(70), id(10)));
+	await excluded(90, introPairKey(id(70), id(11)));
+	await seed(`insert into deal_phase_change (deal_id,phase,happened_at)
+		values ('${id(91)}','closed','2026-12-10');`);
+	await excluded(70, introPairKey(id(10), id(90)));
+});
+
 test("service and territory joins deduplicate before the cursor and subtract private pairs on every handoff", async (t) => {
 	const { seed, page, list, draft } = await scenario(t);
 	await seed(
@@ -305,6 +359,34 @@ test("service and territory joins deduplicate before the cursor and subtract pri
 	assert.deepEqual(
 		await page({ excludedPairs: new Set([introPairKey(id(99), id(40))]) }),
 		await page({ excludedPairs }),
+	);
+});
+
+test("a level-zero firm yields to its eligible person vendor for introductions", async (t) => {
+	const { seed, page, draft } = await scenario(t);
+	await seed(
+		practice +
+			vendor(10, "lender", 0) +
+			`
+		insert into party_role (party_id,role,owner_user_id,relationship_level)
+			values ('${id(11)}','vendor','${owner}',2);
+		insert into party_role (party_id,role) values ('${id(11)}','lender');
+		insert into party_territory (party_id,territory_id) values ('${id(11)}','${territory}');`,
+	);
+	const { items } = await page();
+	assert.deepEqual(
+		items.map((item) => item.target.vendor_id),
+		[id(11)],
+	);
+	const [item] = items;
+	assert.ok(item);
+	assert.equal((await draft(item.target)).state, "ready");
+	await seed(
+		`update party_role set relationship_level=1 where party_id='${id(10)}' and role='vendor';`,
+	);
+	assert.deepEqual(
+		(await page()).items.map((item) => item.target.vendor_id),
+		[id(10)],
 	);
 });
 
@@ -432,6 +514,24 @@ for (const [reason, change] of [
 		await omit(target);
 	});
 }
+
+test("removing a deal participant keeps the team connected even after a merge", async (t) => {
+	const { seed, save, first, omit } = await scenario(t);
+	await seed(pair + person(90) + profile(90) + deal(91, 90, "closed"));
+	const { target } = await first();
+	await seed(`insert into deal_party (deal_id,party_id,role) values
+		('${id(91)}','${id(21)}','agent'), ('${id(91)}','${id(30)}','vendor');`);
+	await omit(target);
+	const [status, result] = await save(
+		{ user: "joe" },
+		`deals/${id(91)}/parties/remove`,
+		{ idempotency_key: randomUUID(), party_id: id(21), role: "agent" },
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	await omit(target);
+	await seed(`${person(25)}select merge_party('${id(21)}','${id(25)}');`);
+	await omit(target);
+});
 
 test("only a validated pending review in the viewer's own mailbox withholds a pair", async (t) => {
 	const { seed, read, page, first, omit, save } = await scenario(t);
