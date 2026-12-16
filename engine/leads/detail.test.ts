@@ -259,7 +259,13 @@ test("opening a promoted lead shows sourced practice details without verifying c
 			"segment":"Tenant","lease_estimate_confidence":"medium","row":{"practice_address":"1 Example Way",
 			"website_url":"https://practice.example.test","unrelated":"ignored"}}',
 			'Example Practice', 'Example', '2030-01-01', 'Example estimate'),
-			('${uuid(3)}', 'example', 'email', '{"address":"office@example.test"}', 'Example Office', 'Example', null, null)
+			('${uuid(3)}', 'example', 'email', '{"address":"office@example.test"}', 'Example Office', 'Example', null, null),
+			('${uuid(4)}', 'example', 'street', '{"address":"contact@example.test","row":{"practice_address":"2 Example Way"}}',
+				'Example Street', 'Example', null, null),
+			('${uuid(5)}', 'example', 'website', '{"website_url":"https://bad host","pool":{"website":"http://nested.example.test"}}',
+				'Example Website', 'Example', null, null),
+			('${uuid(6)}', 'example', 'invalid', '{"website_url":"javascript:void(0)","website":"bare junk","row":{"website_url":"https://"}}',
+				'Example Invalid', 'Example', null, null)
 	`);
 	const open = async (id: string) => {
 		const caller = { user: "joe" };
@@ -306,6 +312,32 @@ test("opening a promoted lead shows sourced practice details without verifying c
 	const emailOnly = await open(uuid(3));
 	assert.ok(isArguments(emailOnly.research));
 	assert.deepEqual(emailOnly.research.evidence, []);
+	await t.test(
+		"an email in address leaves the nested street visible",
+		async () => {
+			const { research } = await open(uuid(4));
+			assert.partialDeepStrictEqual(research, {
+				evidence: [{ value: { address: "2 Example Way" } }],
+			});
+		},
+	);
+	await t.test(
+		"a malformed website leaves the next valid URL visible",
+		async () => {
+			const { research } = await open(uuid(5));
+			assert.partialDeepStrictEqual(research, {
+				evidence: [{ value: { website: "http://nested.example.test" } }],
+			});
+		},
+	);
+	await t.test(
+		"non-HTTP and malformed websites produce no finding",
+		async () => {
+			const { research } = await open(uuid(6));
+			assert.ok(isArguments(research));
+			assert.deepEqual(research.evidence, []);
+		},
+	);
 });
 
 test("Lead detail returns the older shared note by ID alongside the latest note", async (t) => {
