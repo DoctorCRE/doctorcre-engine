@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import type { SourceHealth, SourceReading } from "../shared/source-health.ts";
 import { isoMillis } from "./answer.ts";
+import { leadRadarSourceStatus } from "./lead-management/ingest.ts";
 import type { DB } from "./next-database.d.ts";
 
 type Stamp = string | null;
@@ -27,23 +28,25 @@ export function freshness(
 	};
 }
 
-// No items in a successful collection is current. A healthy source cannot mask a
-// missed check on another enabled feed. Manual imports have no expected run.
 const radar = sql`
 	with feeds as (
-		select 'lead' as radar, last_ok_at, last_status,
+		select 'lead' as radar, last_ok_at, ${leadRadarSourceStatus} as last_status,
 			case cadence when 'daily' then interval '1 day' when 'weekly' then interval '7 days'
 				when 'quarterly' then interval '3 months' end as cadence
-		from lead_radar_source where enabled and cadence <> 'manual'
+		from lead_radar_source source where enabled and cadence <> 'manual'
 		union all
 		select 'territory', last_ok_at, last_status, interval '7 days' from territory_radar_source where enabled
 	)
 	select radar, case
-		when bool_or(last_status = 'failed' or last_ok_at + cadence < now()) then 'behind'
+		when bool_or(last_status in ('failed', 'returned_nothing') or last_ok_at + cadence < now()) then 'behind'
 		when bool_or(last_ok_at is null or last_ok_at > now() or last_status is distinct from 'ok') then 'unknown'
 		else 'current' end as status,
 		${isoMillis(sql`max(last_ok_at)`)} as last_success_at,
-		${isoMillis(sql`min(last_ok_at + cadence) filter (where last_ok_at + cadence < now())`)} as oldest_unresolved_at
+		${isoMillis(sql`min(last_ok_at + cadence) filter (where last_ok_at + cadence < now())`)} as oldest_unresolved_at,
+		array_remove(array[
+			case when bool_or(last_status = 'failed') then 'failed' end,
+			case when bool_or(last_status = 'returned_nothing') then 'returned_nothing' end
+		], null) as outcomes
 	from feeds group by radar limit 2
 `;
 
@@ -51,6 +54,7 @@ export async function readSourceHealth(
 	db: Transaction<DB>,
 	outlook: { id: string; mail: Stamp; calendar: Stamp },
 	doc: Stamp,
+	includeLeadOutcomes: boolean,
 ): Promise<SourceHealth> {
 	const {
 		rows: [signals],
@@ -62,6 +66,7 @@ export async function readSourceHealth(
 		extracted: Stamp;
 		unread: Stamp;
 		radars: { lead?: SourceReading; territory?: SourceReading } | null;
+		lead_outcomes: SourceReading["outcomes"] | null;
 	}>`
 		with pdf as (
 			select d.created_at, max(e.extracted_at) filter (where e.status = 'produced') as extracted
@@ -81,7 +86,8 @@ export async function readSourceHealth(
 				and scheduled_at < now() - interval '15 minutes')`)} as unpublished,
 			${isoMillis(sql`(select max(extracted) from pdf)`)} as extracted,
 			${isoMillis(sql`(select min(created_at) from pdf where extracted is null)`)} as unread,
-			(select jsonb_object_agg(radar, to_jsonb(feeds) - 'radar') from feeds) as radars
+			(select jsonb_object_agg(radar, to_jsonb(feeds) - 'radar' - 'outcomes') from feeds) as radars,
+			(select outcomes from feeds where radar = 'lead') as lead_outcomes
 	`.execute(db);
 	if (!signals) throw Error("Missing source readings");
 	const now = Date.now();
@@ -96,7 +102,12 @@ export async function readSourceHealth(
 			doc: freshness(now, doc, 30_000),
 			calls: event(signals.calls),
 			nightly: freshness(now, signals.nightly, 36 * hour),
-			lead_radar: signals.radars?.lead ?? event(null),
+			lead_radar: {
+				...(signals.radars?.lead ?? event(null)),
+				...(includeLeadOutcomes && signals.lead_outcomes?.length
+					? { outcomes: signals.lead_outcomes }
+					: {}),
+			},
 			territory_radar: signals.radars?.territory ?? event(null),
 			documents: freshness(
 				now,

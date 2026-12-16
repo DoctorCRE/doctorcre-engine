@@ -97,14 +97,17 @@ const leadRadarItemSchema = z
 		},
 	);
 
-export const leadRadarIngestSchema = z.strictObject({
-	schema_version: z.literal(LEAD_RADAR_INGEST_VERSION),
-	run_key: z.uuidv4(),
-	source_id: text,
-	started_at: timestamp,
-	finished_at: timestamp,
-	items: z.array(leadRadarItemSchema).max(LEAD_RADAR_BATCH_LIMIT),
-});
+export const leadRadarIngestSchema = z
+	.strictObject({
+		schema_version: z.literal(LEAD_RADAR_INGEST_VERSION),
+		run_key: z.uuidv4(),
+		source_id: text,
+		started_at: timestamp,
+		finished_at: timestamp,
+		status: z.literal("failed").optional(),
+		items: z.array(leadRadarItemSchema).max(LEAD_RADAR_BATCH_LIMIT),
+	})
+	.refine(({ status, items }) => status !== "failed" || items.length === 0);
 
 export type LeadRadarIngest = z.input<typeof leadRadarIngestSchema>;
 

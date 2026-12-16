@@ -1,7 +1,12 @@
 import { useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import { SOURCE_KEYS, type SourceHealth } from "../../../shared/source-health.ts";
+import {
+  LEAD_SOURCE_OUTCOMES,
+  SOURCE_HEALTH_V2,
+  SOURCE_KEYS,
+  type SourceHealth,
+} from "../../../shared/source-health.ts";
 
 type Sources = SourceHealth["sources"];
 const stamp = z.iso.datetime().nullable();
@@ -13,10 +18,15 @@ const sourceHealth = z.strictObject({
       status: z.enum(["current", "behind", "unknown"]),
       last_success_at: stamp,
       oldest_unresolved_at: stamp,
+      outcomes: z.array(z.enum(LEAD_SOURCE_OUTCOMES)).optional(),
     }),
   ),
 }) satisfies z.ZodType<SourceHealth>;
 const labels = { current: "Current", behind: "Behind", unknown: "Unknown" };
+const outcomeMessages = {
+  failed: "A Lead Radar source failed.",
+  returned_nothing: "A Lead Radar source returned nothing.",
+};
 const sources: Record<keyof Sources, [string, string, string]> = {
   mail: [
     "Outlook mail",
@@ -46,7 +56,7 @@ const sources: Record<keyof Sources, [string, string, string]> = {
   lead_radar: [
     "Lead radar",
     "Latest scheduled feed read",
-    "Check delayed feeds in Leads. Retry only the affected collector.",
+    "Check source health in Leads. Retry only the affected collector.",
   ],
   territory_radar: [
     "Territory radar",
@@ -87,7 +97,9 @@ function Health({ request }: { request: typeof fetch }) {
   async function check() {
     dispatch("checking");
     try {
-      const response = await request("/api/engine/job-runs/sources", { cache: "no-store" });
+      const response = await request(`/api/engine/job-runs/sources?contract=${SOURCE_HEALTH_V2}`, {
+        cache: "no-store",
+      });
       if (!response.ok) throw Error();
       dispatch(sourceHealth.parse(await response.json()));
     } catch {
@@ -117,7 +129,7 @@ function Health({ request }: { request: typeof fetch }) {
         <>
           {SOURCE_KEYS.map((key) => {
             const [name, measure, recover] = sources[key];
-            const { status, last_success_at: last, oldest_unresolved_at: oldest } = report.sources[key];
+            const { status, last_success_at: last, oldest_unresolved_at: oldest, outcomes } = report.sources[key];
             return (
               <div className="setting-row" key={key}>
                 <div className="setting-text">
@@ -129,6 +141,11 @@ function Health({ request }: { request: typeof fetch }) {
                     {last ? `${when.format(new Date(last))} · ${age(last, report.checked_at)}` : "No reading"}
                   </span>
                   {oldest && <span className="setting-hint">Oldest unresolved · {when.format(new Date(oldest))}</span>}
+                  {outcomes?.map((outcome) => (
+                    <span className="setting-hint" key={outcome}>
+                      {outcomeMessages[outcome]}
+                    </span>
+                  ))}
                   {status !== "current" && <span className="setting-hint">{recover}</span>}
                 </div>
               </div>
