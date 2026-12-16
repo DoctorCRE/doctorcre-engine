@@ -4,6 +4,7 @@ import type { DraftText } from "../../../../shared/doc.ts";
 import type { HomeContact } from "../../../../shared/home.ts";
 import { DraftSteering } from "../draft-steering.tsx";
 import { createLeadClient } from "../lead-management/client.ts";
+import { useEmailEditor } from "./email-composer.tsx";
 import type { QueueMove } from "./move-queue.ts";
 
 export type PaneEdits = {
@@ -145,6 +146,18 @@ export function DraftFields({
     if (!(await review.refresh())) setNotice("Current suggestion unavailable. Your draft is still here.");
     setChecking(false);
   }
+  const writing = useEmailEditor(
+    review
+      ? null
+      : {
+          target: editor,
+          text,
+          basis: JSON.stringify([source, email, cc]),
+          disabled: checking,
+          apply: ({ subject, body }) => update({ subject, body }, text),
+          undo: undo && (() => update(undo)),
+        },
+  );
   const actions = (
     <div className="home-outreach-actions">
       <button type="button" className="v2-btn v2-btn--secondary" onClick={copy}>
@@ -205,18 +218,22 @@ export function DraftFields({
         <textarea
           className="v2-field"
           rows={9}
+          onSelect={(event) => writing.select(event.currentTarget)}
           value={body}
           onChange={(event) => update({ ...text, body: event.currentTarget.value })}
         />
       </label>
-      <DraftSteering
-        target={editor}
-        liveVersion={undefined}
-        owner={editor}
-        text={text}
-        apply={(next) => update(next, text)}
-        undo={undo && (() => update(undo))}
-      />
+      {writing.composer}
+      {!writing.bound && (
+        <DraftSteering
+          target={editor}
+          liveVersion={undefined}
+          owner={editor}
+          text={text}
+          apply={(next) => update(next, text)}
+          undo={undo && (() => update(undo))}
+        />
+      )}
       {!review && actions}
     </section>
   );

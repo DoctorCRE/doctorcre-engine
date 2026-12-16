@@ -21,6 +21,7 @@ export function step<Fields extends Record<string, unknown> = Record<never, neve
   title: string,
   fields?: Fields,
 ): Omit<Card, keyof Fields> & Fields;
+export function dashboardOf(items: Card[]): Record<string, unknown>;
 export function dashboard(
   t: TestContext,
   width: number,

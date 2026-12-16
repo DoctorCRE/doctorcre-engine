@@ -32,6 +32,7 @@ import {
 } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { type DropCategory, dropCategoryForKey, reasonlessDrop } from "./drop-reasons.ts";
+import { useComposer, useEmailEditor } from "./email-composer.tsx";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote, formatReplyQuote } from "./email-quote.ts";
 import { emailMainPoint } from "./email-signature.ts";
 import type { EmailThread } from "./email-thread.ts";
@@ -94,7 +95,8 @@ type State =
   | { phase: "conflict"; review: Review; message: string }
   | { phase: "step-conflict"; review: Review; id: string }
   | { phase: "proposal-refused"; review: Review; message: string; id: string; filing: FilingReasonRefusal | null }
-  | { phase: "refused" | "done"; message: string };
+  | { phase: "refused"; message: string; review?: Review }
+  | { phase: "done"; message: string };
 const stepConflictMessage = (proposal: Suggestion) =>
   proposal.leadStep
     ? "The lead’s next step changed before you saved. Review the current next step before accepting again."
@@ -707,8 +709,16 @@ export function ReviewCard<Item extends ReviewItem>({
   const draftId = engineDraftId ?? legacyDraftId;
   const edits = item.engine_marks ? drafts.engine : drafts.legacy;
   const [draftEdits, setDraftEdits] = useState(() => (draftId ? edits.read(draftId) : undefined));
-  const [previous, setPrevious] = useState<DraftEdit>();
+  const memory = useComposer()?.memory;
+  const [previous, setPrevious] = useState<DraftEdit | undefined>(memory?.previous);
   function updateDraftEdits(edit: DraftEdit | null, undo?: DraftEdit) {
+    if (memory) {
+      memory.previous = undo;
+      if (staleEdit) {
+        delete memory.source;
+        delete memory.stale;
+      }
+    }
     setPrevious(undo);
     if (!draftId) return;
     if (decisionBasis && edit) drafts.decisionReplies.add(draftId);
@@ -736,6 +746,7 @@ export function ReviewCard<Item extends ReviewItem>({
   } | null>(null);
   const [message, setMessage] = useState("");
   const [replyQuote, setReplyQuote] = useState<EmailQuoteSelection | null>(null);
+  const [more, setMore] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleZone, setScheduleZone] = useState<string | undefined>(undefined);
   const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -946,6 +957,63 @@ export function ReviewCard<Item extends ReviewItem>({
       state.phase === "editing" ||
       state.phase === "proposal-refused" ||
       state.phase === "step-conflict");
+  const writing = useEmailEditor(
+    memory &&
+      showReply &&
+      !editingProposal &&
+      !readOnly &&
+      canSaveDraft &&
+      savedDraft &&
+      engineDraftId &&
+      draft &&
+      !staleEdit &&
+      savedDraft.draftVersion !== undefined
+      ? {
+          target: { kind: "reply", draft_id: engineDraftId, version: savedDraft.draftVersion },
+          text: draft,
+          basis: JSON.stringify([
+            liveVersion,
+            savedDraft.reference.source_version,
+            answeredId,
+            savedDraft.recipients,
+            savedDraft.addresses,
+            recipientChanges,
+            savedDraft.attachments,
+            thread,
+          ]),
+          disabled: !editable,
+          apply: ({ subject, body, rewrite_id }) =>
+            updateDraftEdits(
+              {
+                subject,
+                body,
+                baseVersion: savedDraft.reference.source_version,
+                provenance: readDraftProvenance(rewrite_id),
+              },
+              draftEdits ?? {
+                subject: draft.subject,
+                body: draft.body,
+                baseVersion: savedDraft.reference.source_version,
+                provenance: unchangedDraft,
+              },
+            ),
+          undo:
+            previous && previous.baseVersion === savedDraft.reference.source_version
+              ? () => updateDraftEdits(previous)
+              : undefined,
+          async refresh(signal) {
+            if (!client) return;
+            try {
+              const current = await client.load(anchor.current, signal);
+              if (!signal.aborted) setState({ phase: "ready", review: current });
+            } catch (error) {
+              if (!signal.aborted) triage?.refresh();
+              throw error;
+            }
+          },
+        }
+      : null,
+  );
   async function refreshCallStep() {
     if (!client || lock.current || (triage && !triage.canSave())) return;
     lock.current = true;
@@ -1104,6 +1172,7 @@ export function ReviewCard<Item extends ReviewItem>({
           next.body !== request.args.body
         )
           throw Object.assign(Error("The saved draft changed again."), { payload: { error: "version_conflict" } });
+        if (memory) delete memory.source;
         updateDraftEdits(
           null,
           previous && { ...previous, provenance: manualDraft, baseVersion: next.reference.source_version },
@@ -1225,16 +1294,23 @@ export function ReviewCard<Item extends ReviewItem>({
       setMessage("");
       if (failure.kind === "uncertain") setState({ phase: "uncertain", review: detail, request, filingLabel });
       else if (failure.kind === "conflict") setState({ phase: "conflict", review: detail, message: failure.message });
-      else setState({ phase: "refused", message: failure.message });
+      else
+        setState({
+          phase: "refused",
+          message: failure.message,
+          ...(writing.bound && request.verb === "edit-email-draft" && { review: detail }),
+        });
     } finally {
       lock.current = false;
       busy?.(false);
     }
   }
+  const draftBlocked = Boolean(staleEdit) || writing.blocked;
+  const missingEvidence = Boolean(evidence && !evidence.activityId);
   function choose(op: Operation, dropReason?: string, scheduledFor?: string) {
     if (!review || !editable || lock.current || !form.current) return;
-    if (writesDraftText(op.verb) && staleEdit) return;
-    if (op.verb === "submit-email-draft" && evidence && !evidence.activityId) return;
+    if (writesDraftText(op.verb) && draftBlocked) return;
+    if (op.verb === "submit-email-draft" && missingEvidence) return;
     if (op.verb !== "dismiss-email-proposal" && !form.current.reportValidity()) return;
     let input: Record<string, unknown> = {};
     if (writesDraftText(op.verb) && draft)
@@ -1788,6 +1864,7 @@ export function ReviewCard<Item extends ReviewItem>({
       {client && state.phase === "loading" && <p role="status">Loading current evidence…</p>}
       {(state.phase === "refused" || state.phase === "done") && <p role="status">{state.message}</p>}
       {state.phase === "proposal-refused" && !state.filing && <p role="alert">{state.message}</p>}
+      {writing.composer}
       {savedDraft && reviewAlerts}
       {savedDraft && reviewStatus}
       {!savedDraft && supportingDetails}
@@ -2001,6 +2078,7 @@ export function ReviewCard<Item extends ReviewItem>({
                       Message
                       <textarea
                         ref={draftBody}
+                        onSelect={(event) => writing.select(event.currentTarget)}
                         aria-label="Message"
                         value={draft.body}
                         disabled={item.engine_marks ? !canEditDraft : !review.operations.length}
@@ -2011,6 +2089,7 @@ export function ReviewCard<Item extends ReviewItem>({
                       />
                     </label>
                     {editingDraft &&
+                      !writing.bound &&
                       editable &&
                       canSaveDraft &&
                       engineDraftId &&
@@ -2037,7 +2116,7 @@ export function ReviewCard<Item extends ReviewItem>({
                         />
                       )}
                     {editingDraft && (
-                      <div>
+                      <div className={writing.active ? "home-email-unsaved" : undefined}>
                         <p role="status">Unsaved edits</p>
                         <button
                           type="button"
@@ -2090,6 +2169,7 @@ export function ReviewCard<Item extends ReviewItem>({
                   </div>
                 )}
                 {engineReply &&
+                  !writing.bound &&
                   editable &&
                   !draftEdits &&
                   canSaveDraft &&
@@ -2123,85 +2203,102 @@ export function ReviewCard<Item extends ReviewItem>({
               </>
             )}
           </fieldset>
-          <div className="inbox-actions">
-            {!readOnly && evidence && canEditDraft && !editingDraft && !staleEdit && draft && (
-              <button type="button" disabled={!editable} onClick={() => beginDraftEdit(draft)}>
-                Edit
-              </button>
-            )}
-            {!readOnly &&
-              delivery?.outcome === "failed" &&
-              delivery.retry_eligible &&
-              delivery.attempt_id &&
-              savedDraft?.managedSender?.ready && (
-                <button
-                  type="button"
-                  disabled={!editable || Boolean(evidence && !evidence.activityId)}
-                  onClick={sendAgain}
-                >
-                  Send again
+          {writing.actions(
+            <div className="inbox-actions">
+              {!readOnly && evidence && canEditDraft && !editingDraft && !staleEdit && draft && (
+                <button type="button" disabled={!editable} onClick={() => beginDraftEdit(draft)}>
+                  Edit
                 </button>
               )}
-            {(!triage || (showReply && !editingProposal)) &&
-              replyActions?.map((op) => {
-                if (triage && op.verb === "dismiss-email-proposal" && (triage.objectives.length < 2 || editing))
-                  return null;
-                const startDraftEdit =
-                  item.engine_marks && op.verb === "edit-email-draft" && !editingDraft && !staleEdit;
-                return (
+              {!readOnly &&
+                delivery?.outcome === "failed" &&
+                delivery.retry_eligible &&
+                delivery.attempt_id &&
+                savedDraft?.managedSender?.ready && (
                   <button
                     type="button"
-                    key={op.verb}
-                    className={op.verb === "submit-email-draft" ? "inbox-primary v2-btn v2-btn--primary" : undefined}
-                    disabled={
-                      !editable ||
-                      Boolean(staleEdit && writesDraftText(op.verb)) ||
-                      (op.verb === "submit-email-draft" && Boolean(evidence && !evidence.activityId))
-                    }
-                    onClick={(event) => {
-                      if (startDraftEdit && draft) beginDraftEdit(draft);
-                      else if (embedded && op.verb === "dismiss-email-proposal") choose(op, reasonlessDrop);
-                      else if (item.engine_marks && op.verb === "dismiss-email-proposal")
-                        setDrop({
-                          id: item.item_id,
-                          title: "draft",
-                          category: dropCategoryForKey("reply_draft"),
-                          opener: event.currentTarget,
-                          confirm: (reason) => choose(op, reason),
-                        });
-                      else choose(op);
-                    }}
+                    disabled={!editable || Boolean(evidence && !evidence.activityId)}
+                    onClick={sendAgain}
                   >
-                    {startDraftEdit
-                      ? "Edit"
-                      : item.engine_marks && op.verb === "dismiss-email-proposal"
-                        ? embedded
-                          ? "Skip draft"
-                          : "Drop"
-                        : item.engine_marks && op.verb === "submit-email-draft"
-                          ? "Send reply"
-                          : labels[op.verb]}
+                    Send again
                   </button>
-                );
-              })}
-            {showReply &&
-              !editingProposal &&
-              engineReply &&
-              !readOnly &&
-              savedDraft?.draftId &&
-              savedDraft.managedSender?.ready &&
-              (!savedDraft.schedule || savedDraft.schedule.kind === "none") &&
-              operations?.some((op) => op.verb === "submit-email-draft") && (
-                <button
-                  type="button"
-                  aria-expanded={scheduleOpen}
-                  disabled={!editable || Boolean(staleEdit) || Boolean(evidence && !evidence.activityId)}
-                  onClick={() => setScheduleOpen((open) => !open)}
-                >
-                  Send later
-                </button>
-              )}
-          </div>
+                )}
+              {(!triage || (showReply && !editingProposal)) &&
+                replyActions?.map((op) => {
+                  if (triage && op.verb === "dismiss-email-proposal" && (triage.objectives.length < 2 || editing))
+                    return null;
+                  const startDraftEdit =
+                    item.engine_marks && op.verb === "edit-email-draft" && !editingDraft && !staleEdit;
+                  return (
+                    <button
+                      type="button"
+                      key={op.verb}
+                      className={op.verb === "submit-email-draft" ? "inbox-primary v2-btn v2-btn--primary" : undefined}
+                      disabled={
+                        !editable ||
+                        (draftBlocked && !startDraftEdit && writesDraftText(op.verb)) ||
+                        (op.verb === "submit-email-draft" && missingEvidence)
+                      }
+                      onClick={(event) => {
+                        if (startDraftEdit && draft) beginDraftEdit(draft);
+                        else if (embedded && op.verb === "dismiss-email-proposal") choose(op, reasonlessDrop);
+                        else if (item.engine_marks && op.verb === "dismiss-email-proposal")
+                          setDrop({
+                            id: item.item_id,
+                            title: "draft",
+                            category: dropCategoryForKey("reply_draft"),
+                            opener: event.currentTarget,
+                            confirm: (reason) => choose(op, reason),
+                          });
+                        else choose(op);
+                      }}
+                    >
+                      {startDraftEdit
+                        ? "Edit"
+                        : item.engine_marks && op.verb === "dismiss-email-proposal"
+                          ? embedded
+                            ? "Skip draft"
+                            : "Drop"
+                          : item.engine_marks && op.verb === "submit-email-draft"
+                            ? "Send reply"
+                            : labels[op.verb]}
+                    </button>
+                  );
+                })}
+              {showReply &&
+                !editingProposal &&
+                engineReply &&
+                !readOnly &&
+                savedDraft?.draftId &&
+                savedDraft.managedSender?.ready &&
+                (!savedDraft.schedule || savedDraft.schedule.kind === "none") &&
+                operations?.some((op) => op.verb === "submit-email-draft") && (
+                  <div className="home-send-later">
+                    {writing.bound && (
+                      <button
+                        className="v2-btn v2-btn--quiet"
+                        type="button"
+                        aria-expanded={more}
+                        onClick={() => setMore(!more)}
+                      >
+                        More
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-expanded={scheduleOpen}
+                      disabled={!editable || draftBlocked || missingEvidence}
+                      onClick={() => {
+                        setMore(false);
+                        setScheduleOpen((open) => !open);
+                      }}
+                    >
+                      Send later
+                    </button>
+                  </div>
+                )}
+            </div>,
+          )}
           {showReply &&
             !editingProposal &&
             scheduleOpen &&
@@ -2212,7 +2309,7 @@ export function ReviewCard<Item extends ReviewItem>({
             operations?.find((op) => op.verb === "submit-email-draft") && (
               <SendLaterPicker
                 draftId={savedDraft.draftId}
-                disabled={!editable || waiting || Boolean(staleEdit) || Boolean(evidence && !evidence.activityId)}
+                disabled={!editable || waiting || draftBlocked || missingEvidence}
                 request={scheduleRequest}
                 primaryApprove={false}
                 onClose={() => setScheduleOpen(false)}

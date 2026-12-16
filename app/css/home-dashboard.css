@@ -636,7 +636,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-focus-host > .v2-pane .home-ask-doc-box { min-block-size: 32px; padding: 3px var(--space-1) 3px 10px; }
 .home-focus-host > .v2-pane .home-ask-doc-box input { min-block-size: 24px; padding: 0; }
 .home-focus-host > .v2-pane .home-ask-doc-box > .v2-btn { min-block-size: 24px; padding-inline: var(--space-2); }
-.home-focus-host > .v2-pane .home-ask-doc[data-home-note] .home-ask-doc-box > .v2-btn { min-block-size: 28px; }
+.home-focus-host > .v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot) .home-ask-doc-box > .v2-btn { min-block-size: 28px; }
 @media (max-width: 680px), (max-width: 1450px) and (pointer: coarse) {
   .home-ask-doc[data-home-note] .home-ask-doc-box { flex-wrap: wrap; }
   .home-ask-doc[data-home-note] .home-ask-doc-box > input { flex: 1 0 100%; }
@@ -940,30 +940,30 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-filing-rows button > :last-child { flex-shrink: 0; max-inline-size: 44%; }
 }
 
-.home-focus:has(.home-focus-host[data-filing], .v2-pane .home-ask-doc[data-home-note]) { overflow: hidden; }
-.home-focus:has(.home-focus-host[data-filing], .v2-pane .home-ask-doc[data-home-note]) > div,
-.home-focus .home-move-detail:has(.home-focus-host[data-filing], .v2-pane .home-ask-doc[data-home-note]),
-.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])),
-.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])) > .v2-pane,
-.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])) > .v2-pane > .v2-pane-body {
+.home-focus:has(.home-focus-host[data-filing], .v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot)) { overflow: hidden; }
+.home-focus:has(.home-focus-host[data-filing], .v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot)) > div,
+.home-focus .home-move-detail:has(.home-focus-host[data-filing], .v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot)),
+.home-focus-host:is([data-filing], :has(.v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot))),
+.home-focus-host:is([data-filing], :has(.v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot))) > .v2-pane,
+.home-focus-host:is([data-filing], :has(.v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot))) > .v2-pane > .v2-pane-body {
   flex: 1 1 0;
   min-block-size: 0;
 }
-.home-focus-host:is([data-filing], :has(.v2-pane .home-ask-doc[data-home-note])) > .v2-pane > .v2-pane-body { overflow: auto; }
+.home-focus-host:is([data-filing], :has(.v2-pane :is(.home-ask-doc[data-home-note], .home-email-slot))) > .v2-pane > .v2-pane-body { overflow: auto; }
 .home-focus-host[data-filing] .home-ask-doc-host { flex: none; }
-.home-focus-host > dialog.v2-sheet[open]:has(.home-ask-doc[data-home-note]) {
+.home-focus-host > dialog.v2-sheet[open]:has(.home-ask-doc[data-home-note], .home-email-slot) {
   display: flex;
   flex-direction: column;
   inset-block-end: var(--home-note-keyboard-inset, 0px);
   max-block-size: calc(100dvh - var(--home-note-keyboard-inset, 0px) - 48px);
   overflow: hidden;
 }
-.home-focus-host > dialog.v2-sheet:has(.home-ask-doc[data-home-note]) > .v2-pane-body {
+.home-focus-host > dialog.v2-sheet:has(.home-ask-doc[data-home-note], .home-email-slot) > .v2-pane-body {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow: auto;
 }
-.home-focus-host > dialog.v2-sheet:has(.home-ask-doc[data-home-note]) > :not(.v2-pane-body) { flex: none; }
+.home-focus-host > dialog.v2-sheet:has(.home-ask-doc[data-home-note], .home-email-slot) > :not(.v2-pane-body) { flex: none; }
 
 .home-focus-host[data-filing] .home-embedded-review { margin-block-start: var(--space-2); }
 .home-focus-host[data-filing] .home-objective-picker { display: flex; flex-wrap: nowrap; }
@@ -1081,4 +1081,87 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   [data-vendor-focus] dialog .v2-pane-band { flex-wrap: wrap; gap: var(--space-1); }
   [data-vendor-focus] dialog .v2-pane-band [aria-label="Back"] { order: -1; }
   [data-vendor-focus] dialog .v2-pane-band .v2-btn:last-child { margin-inline-start: auto; }
+}
+
+.home-email-modes, .home-email-tools, .home-email-progress, .home-email-unsaved, .home-email-slot .inbox-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.home-email-unsaved { gap: var(--space-3); }
+.home-email-unsaved p { margin: 0; }
+.home-email-modes { margin: 0 0 var(--space-1); border: 0; padding: 0; min-inline-size: 0; }
+.home-email-modes > span, .home-email-selection {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-small);
+  color: var(--fg-2);
+}
+.home-email-modes > span { margin-inline-start: auto; }
+.home-email-modes > button { flex: none; }
+.home-email-modes > button[aria-pressed="true"] { background: var(--fill); box-shadow: inset 0 0 0 1px var(--ring); }
+.home-email-modes + .home-ask-doc .home-ask-doc-source { display: none; }
+.home-email-modes + .home-ask-doc .home-ask-doc-suggestion { grid-column: 1 / -1; }
+.home-email-slot { container-type: inline-size; }
+.home-email { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.home-email textarea {
+  flex: 1;
+  min-inline-size: 0;
+  background: transparent;
+  border: 0;
+  color: var(--fg-1);
+  font: inherit;
+  padding: var(--space-1);
+  resize: none;
+}
+.home-email .home-ask-doc-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
+.home-email textarea:focus-visible { outline: none; }
+.home-email p { margin: 0; color: var(--danger-ink); }
+.home-email-tools, .home-email-slot .inbox-actions { flex-wrap: wrap; }
+.home-email-slot .inbox-actions {
+  margin: var(--space-1) 0 0;
+  inline-size: 100%;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line-1);
+}
+.home-email-slot .inbox-actions .inbox-primary { order: 1; }
+.home-send-later { display: contents; }
+.home-email-slot .home-send-later { display: block; position: relative; margin-inline-start: auto; }
+.home-send-later > .v2-btn { display: none; }
+.home-email-tools .v2-btn, .home-email-modes .v2-btn { padding-inline: var(--space-2); font-size: var(--font-size-small); }
+.home-focus-host .home-email-slot button, .home-focus-host .home-email-modes button { min-block-size: 28px; }
+.home-focus-host:has(.home-email-slot) .home-embedded-review label { margin-block: var(--space-2); font-size: var(--font-size-body); }
+.home-focus-host:has(.home-email-slot) .home-embedded-review form > fieldset { margin: 0; }
+.home-focus-host:has(.home-email-slot) .home-embedded-review textarea { field-sizing: content; min-block-size: 5lh; }
+@container (width < 420px) {
+  .home-send-later:has(> .v2-btn) { display: block; position: relative; }
+  .home-send-later > .v2-btn { display: inline-flex; }
+  .home-send-later > button[aria-expanded="false"] + button { display: none; }
+  .home-send-later > button[aria-expanded="true"] + button {
+    position: absolute;
+    inset-block-end: 100%;
+    inset-inline-end: 0;
+    white-space: nowrap;
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-folio);
+  }
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .home-focus-host :is(.home-email-slot, .home-email-modes) button { min-block-size: 44px; min-inline-size: 44px; }
+  .home-focus-host .home-ask-doc-host:has(.home-email-slot) { padding: var(--space-2) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom)); }
+}
+@media (max-height: 720px) and (min-width: 760px) and (pointer: fine) {
+  .home-focus-host:has(.home-email-slot) .v2-pane-band { padding-block: 0; }
+  .home-focus-host:has(.home-email-slot) .v2-pane-title { font-size: var(--font-size-title); }
+  .home-focus-host:has(.home-email-slot) .home-embedded-review .home-reply-label { padding-block: 0; }
+  .home-focus-host:has(.home-email-slot) .home-embedded-review label:has(> input, > textarea) {
+    grid-template-columns: 68px minmax(0, 1fr);
+    align-items: baseline;
+    margin-block: var(--space-1);
+  }
+  .home-focus-host:has(.home-email-slot) .home-embedded-review textarea { min-block-size: 3lh; }
+  .home-focus-host:has(.home-email-slot) .v2-pane-body { padding-block-start: 0; }
+  .home-focus-host:has(.home-email-slot) .home-email textarea { block-size: 32px; }
 }
