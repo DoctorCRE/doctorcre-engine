@@ -8,6 +8,8 @@ import {
 	voiceReceipt as receipt,
 	voiceCandidates,
 } from "../shared/doc-voice.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { claimDocWork, finishDocJudgment } from "./doc-queue.ts";
 import { voiceMail } from "./doc-voice.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
@@ -157,6 +159,46 @@ async function fixture(t: TestContext, upgrade: boolean) {
 		dell: await client("dell"),
 		viewer: await client("joe", true),
 	};
+}
+
+for (const [label, history] of [
+	["clean text", ""],
+	["quoted line", "> Can we meet?"],
+	["reply attribution", "On Monday, Example wrote:\nCan we meet?"],
+	["original message", "-----Original Message-----\nCan we meet?"],
+	["forwarded message", "Begin forwarded message:\nCan we meet?"],
+	["Outlook headers", "From: Example\r\nSent: Monday\r\nCan we meet?"],
+] as const) {
+	test(`voice preview after a completed mail split with ${label}`, async (t) => {
+		const { db, connectionString, joe } = await fixture(t, false);
+		const reply = "Thursday works if a > b.";
+		const authored = history ? [reply, history] : [reply];
+		await db.query("begin; set local engine.job = 'old_system'");
+		await db.query("update email set body=$1 where activity_id=$2", [
+			authored.join("\n\n"),
+			unsplit,
+		]);
+		await db.query(`set local engine.job='mail_capture'; set local engine.user_id='${owner}';
+			select queue_email_split('${unsplit}'); commit`);
+		const work = await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			claimDocWork(tx, owner, "mac_with_split"),
+		);
+		assert.ok(work && work.kind === "email_split");
+		assert.equal(work.activity_id, unsplit);
+		const status = await docLinkOwnerTransaction(
+			connectionString,
+			owner,
+			(tx) =>
+				finishDocJudgment(tx, owner, work.claim_id, {
+					kind: "answered",
+					result: { authored },
+				}),
+		);
+		assert.equal(status, 204);
+		assert.deepEqual(await joe("/preview", { activity_id: unsplit }), {
+			authored: history ? null : reply,
+		});
+	});
 }
 
 for (const upgrade of [false, true]) {
