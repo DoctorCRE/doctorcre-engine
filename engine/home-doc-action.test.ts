@@ -203,6 +203,56 @@ test("one exact step edit keeps owner and dates, one requested passage reaches t
 	);
 });
 
+test("step dates must match their own due and hold clauses", async (t) => {
+	const f = await fixture(t);
+	const b = await f.bind(await f.target("step"));
+	const question = "Change the due date to Friday and hold until Monday";
+	const friday = "2026-12-18";
+	const monday = "2026-12-21";
+	for (const dates of [
+		{ due_on: monday, hold_until: friday },
+		{ due_on: monday },
+		{ hold_until: friday },
+	]) {
+		await assert.rejects(
+			f.act(b, question, { kind: "step", ...dates }),
+			SaveRefusal,
+		);
+	}
+	await f.act(b, question, {
+		kind: "step",
+		due_on: friday,
+		hold_until: monday,
+	});
+	assert.deepEqual(
+		(await f.db.query("select due_on::text,hold_until::text from next_step"))
+			.rows,
+		[{ due_on: friday, hold_until: monday }],
+	);
+});
+
+test("a shared deal note refuses private or Doc-only wording", async (t) => {
+	const f = await fixture(t);
+	const b = await f.bind(await f.target("update"));
+	for (const text of [
+		"Plans confirmed. The following is only for Doc: preliminary pricing was too high.",
+		"Plans confirmed, but keep the initial price private.",
+		"Plans confirmed (Doc-only: preliminary pricing was too high).",
+	]) {
+		for (const passage of [text, `"${text}"`]) {
+			await assert.rejects(
+				f.act(b, `Add a deal note: ${passage}`, { kind: "note", text }),
+				SaveRefusal,
+				passage,
+			);
+		}
+	}
+	assert.equal(
+		(await f.db.query("select id from activity where kind='note'")).rowCount,
+		0,
+	);
+});
+
 test("quiet vendor and date defer privately, update snoozes, vendor step changes only its due date", async (t) => {
 	const f = await fixture(t);
 	const quiet = {
@@ -269,6 +319,25 @@ test("quiet vendor and date defer privately, update snoozes, vendor step changes
 		).rows,
 		[{ owner_party_id: f.owner, what: "Call vendor", due_on: "2026-12-19" }],
 	);
+});
+
+test("deferring a lone filing leaves a later filing in the same thread in the inbox", async (t) => {
+	const f = await fixture(t);
+	const first = await f.mail();
+	const b = await f.bind(await f.review(first.proposal));
+	const effect = await f.act(b, `Defer until ${until}`, {
+		kind: "defer",
+		until,
+	});
+	const second = await f.mail(first.thread, false, 11);
+	const target = await f.review(second.proposal);
+	assert.match(target.base_version, /:inbox$/);
+	assert.equal((await f.bind(target)).activity_id, second.id);
+	assert.equal((await f.db.query("select * from home_mark")).rowCount, 0);
+	assert.deepEqual(effect.target, b.target);
+	assert.equal(effect.version, b.version);
+	assert.equal(effect.result_id, first.proposal);
+	assert.equal(effect.returns_at, until);
 });
 
 test("a filing survives regrouping, dismissal leaves sibling routing, draft and evidence intact", async (t) => {
