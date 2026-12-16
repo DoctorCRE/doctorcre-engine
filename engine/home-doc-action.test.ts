@@ -455,6 +455,35 @@ test("a closed deal refuses a note even with the original step binding", async (
 	);
 });
 
+test("extra spaces in a close request still block the step hold", async (t) => {
+	const f = await fixture(t);
+	const target = await f.target("step");
+	await assert.rejects(
+		f.act(
+			await f.bind(target),
+			"Close  the deal and hold the step until Friday.",
+			{ kind: "step", hold_until: "2026-12-18" },
+		),
+		(e: unknown) => e instanceof SaveRefusal && e.refusal.status === 422,
+	);
+	assert.deepEqual(await f.target("step"), target);
+});
+
+test("a deal note can describe the construction schedule", async (t) => {
+	const f = await fixture(t);
+	const text = "The construction schedule is confirmed.";
+	const note = await f.act(
+		await f.bind(await f.target("update")),
+		`Add a deal note: ${text}`,
+		{ kind: "note", text },
+	);
+	const { rows } = await f.db.query(
+		"select a.id,a.summary from activity a join activity_about l on l.activity_id=a.id where l.deal_id=$1 and a.kind='note'",
+		[f.deal],
+	);
+	assert.deepEqual(rows, [{ id: note.result_id, summary: text }]);
+});
+
 test("only a direct instruction can change the partner's exact copy", async (t) => {
 	const f = await fixture(t);
 	const target = await f.target("step"),
@@ -470,6 +499,7 @@ test("only a direct instruction can change the partner's exact copy", async (t) 
 		"File to the deal",
 		"Text Alex",
 		"Schedule a call",
+		"Schedule the reply for tomorrow",
 		"Publish the listing",
 		"Delete the step",
 		"Reassign the owner",
