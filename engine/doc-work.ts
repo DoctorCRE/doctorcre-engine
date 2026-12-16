@@ -2,7 +2,6 @@ import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
-	type DocEventKind,
 	type DocWorkClaimPayload,
 	type DocWorkFinishPayload,
 	type DocWorkItem,
@@ -23,6 +22,7 @@ import { partnerAddress } from "./deals/attention.ts";
 import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
+import { recentWorkSignals } from "./doc-preference-learning.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -38,17 +38,29 @@ const finishVerb = "doc-work-finish";
 
 // The Engine can update only doc_event.job_id. Reconstruct a retry's version at
 // claim time from the same change history that supplied the event's change ID.
-function sourceVersion(atClaim = false) {
+export function sourceVersion(atClaim = false) {
 	return sql`coalesce((
 		select c.id::text from change c
-		where c.table_name = e.record_kind
-			and c.record = jsonb_build_object(case e.record_kind when 'email' then 'activity_id' else 'id' end, e.record_id)
+		where (
+			(c.table_name = case e.record_kind when 'email' then 'activity' else e.record_kind end
+				and c.record = jsonb_build_object('id', e.record_id))
+			or (e.record_kind in ('activity', 'email') and c.table_name = 'email'
+				and c.record = jsonb_build_object('activity_id', e.record_id))
+		)
 			${atClaim ? sql`and c.changed_at <= coalesce(uuid_extract_timestamp(w.claim_id), w.finished_at, now())` : sql``}
 		order by c.id desc limit 1
 	), e.source_version)`;
 }
 
 const claimedVersion = sql`case when w.attempts > 0 then ${sourceVersion(true)} else e.source_version end`;
+
+// A concurrent source write can commit after finish with an earlier audit timestamp.
+export const finishedVersion = sql`coalesce((
+	select r.answer->>'source_version' from save_receipt r
+	where r.knowledge_user_id = w.owner_user_id and r.verb = ${finishVerb}
+		and r.answer->>'work_id' = w.id::text and r.answer->>'state' = 'ready'
+	limit 1
+), ${claimedVersion})`;
 
 const eventFacts = sql`
 	select e.id as event_id, e.owner_user_id, e.kind, e.record_kind, e.record_id, e.source_version,
@@ -181,7 +193,7 @@ export async function claimDocWork(
 	return docWorkClaimPayload.parse({
 		...claim,
 		brief: brief ?? null,
-		signals: await recentSignals(tx, owner, claim.event.kind),
+		signals: await recentWorkSignals(tx, claim.event.kind),
 		preferences,
 		guidance: await readDocStandingGuidance(tx),
 		tool_policy: {
@@ -191,18 +203,6 @@ export async function claimDocWork(
 			save: false,
 		},
 	});
-}
-
-async function recentSignals(tx: Tx, owner: string, kind: DocEventKind) {
-	const { rows: signals } = await sql<DocWorkClaimPayload["signals"][number]>`
-		select s.signal, s.source_action_id, to_jsonb(s.observed_at) as observed_at, w.reject_reason, w.reject_note
-		from doc_preference_signal s
-		left join doc_work w on w.owner_user_id = s.user_id and w.state = 'rejected'
-			and w.id = case when s.signal = 'rejected_work' then split_part(s.source_action_id, '/', 2)::uuid end
-		where s.user_id = ${owner} and s.job_kind = ${kind}
-		order by s.observed_at desc, s.source_action_id limit 10
-	`.execute(tx);
-	return signals;
 }
 
 type LiveClaim = {
@@ -435,7 +435,12 @@ async function finishAttempt(
 			await endAttempt(tx, work_id, state, { title, why_now });
 		}
 	}
-	return { work_id, state, dropped };
+	return {
+		work_id,
+		state,
+		dropped,
+		...(state === "ready" && { source_version: payload.source_version }),
+	};
 }
 
 export async function finishDocWork(

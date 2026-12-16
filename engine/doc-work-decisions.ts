@@ -1,0 +1,356 @@
+import { sql, type Transaction } from "kysely";
+import type {
+	DocEventKind,
+	DocWorkApproveRequest,
+	DocWorkRejectRequest,
+} from "../shared/doc-work.ts";
+import { lockEmail } from "./activity/next-record.ts";
+import { Refusal } from "./answer.ts";
+import { recordWorkSignal } from "./doc-preference-learning.ts";
+import { finishedVersion, sourceVersion } from "./doc-work.ts";
+import type { DB } from "./next-database.d.ts";
+import { ACTING_USER } from "./next-save.ts";
+import { decideProposal } from "./proposals.ts";
+import { changePendingDraft } from "./reply-drafts.ts";
+import { SaveRefusal, sortedHash } from "./save.ts";
+
+type Tx = Transaction<DB>;
+type Target = { id: string; version: string };
+type Proposal = {
+	id: string;
+	kind: string;
+	activity_kind: string | null;
+	activity_id: string;
+	deal_id: string | null;
+	party_id: string | null;
+	property_id: string | null;
+	evidence: string;
+	what: string | null;
+	due_on: string | null;
+	next_step_id: string | null;
+	from_phase: string | null;
+	to_phase: string | null;
+	from_stage: string | null;
+	to_stage: string | null;
+	how_found: string | null;
+	strength: string | null;
+	owner_party_id: string | null;
+	reason: string | null;
+	routing_revision: string;
+};
+type Draft = {
+	id: string;
+	owner_user_id: string;
+	revision: number;
+	status: "pending";
+	subject: string;
+	body: string;
+	email_activity_id: string;
+};
+type ReadyWork = {
+	id: string;
+	kind: DocEventKind;
+	record_kind: string;
+	record_id: string;
+	title: string;
+	why_now: string;
+	finished_at: string;
+	source_version: string;
+	source_current: boolean;
+	all_parts_owned: boolean;
+	proposals: Proposal[];
+	drafts: Draft[];
+};
+
+function readyWork(tx: Tx, id?: string) {
+	return sql<ReadyWork>`
+		select w.id, e.kind, e.record_kind, e.record_id, w.title, w.why_now,
+			to_jsonb(w.finished_at) as finished_at, ${finishedVersion} as source_version,
+			${sourceVersion()} = ${finishedVersion} as source_current,
+			not exists (select from proposal p where p.doc_work_id = w.id and p.status = 'pending'
+				and p.ball_user_id is distinct from w.owner_user_id)
+			and not exists (select from reply_draft d where d.doc_work_id = w.id and d.status = 'pending'
+				and d.owner_user_id <> w.owner_user_id) as all_parts_owned,
+			coalesce((
+				select jsonb_agg(to_jsonb(p) order by p.id) from (
+					select id, kind, activity_kind, activity_id, deal_id, party_id, property_id, evidence, what, due_on, next_step_id,
+						from_phase, to_phase, from_stage, to_stage, how_found, strength, owner_party_id, reason, routing_revision::text
+					from proposal where doc_work_id = w.id and ball_user_id = w.owner_user_id and status = 'pending'
+				) p
+			), '[]'::jsonb) as proposals,
+			coalesce((
+				select jsonb_agg(to_jsonb(d) order by d.id) from (
+					select id, owner_user_id, revision, status, subject, body, email_activity_id
+					from reply_draft where doc_work_id = w.id and owner_user_id = w.owner_user_id and status = 'pending'
+				) d
+			), '[]'::jsonb) as drafts
+		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+		where w.owner_user_id = knowledge_partner() and w.state = 'ready'
+			${id ? sql`and w.id = ${id}` : sql``}
+		order by w.created_at, w.id
+	`.execute(tx);
+}
+
+function present({
+	source_current: _sourceCurrent,
+	all_parts_owned: _owned,
+	...item
+}: ReadyWork) {
+	return { ...item, version: sortedHash(item) };
+}
+
+export async function listReadyDocWork(tx: Tx) {
+	return { items: (await readyWork(tx)).rows.map(present) };
+}
+
+function changed(): never {
+	throw new SaveRefusal(
+		new Refusal(409, "version_conflict", { error: "changed" }),
+	);
+}
+
+function notYours(): never {
+	throw new SaveRefusal(new Refusal(404, "not_found", { error: "not_yours" }));
+}
+
+async function lockWork(tx: Tx, id: string) {
+	const {
+		rows: [work],
+	} = await sql<{ record_kind: string; record_id: string }>`
+		select e.record_kind, e.record_id
+		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+		where w.id = ${id} and w.owner_user_id = knowledge_partner() and w.state = 'ready'
+		for update of w
+	`.execute(tx);
+	if (work) return work;
+	const visible = await tx
+		.selectFrom("doc_work")
+		.select("id")
+		.where("id", "=", id)
+		.where("owner_user_id", "=", ACTING_USER)
+		.executeTakeFirst();
+	if (visible) return changed();
+	return notYours();
+}
+
+async function lockParts(tx: Tx, id: string, sourceEmail: string | null) {
+	// Proposal decisions and mail filings share the email locks ahead of proposal rows.
+	const { rows } = await sql<{ message: string }>`
+		select distinct coalesce(e.message_id, e.activity_id::text) as message
+		from email e
+		where e.activity_id = ${sourceEmail} or e.activity_id in (
+			select p.activity_id from proposal p where p.doc_work_id = ${id} and p.ball_user_id = knowledge_partner()
+		) order by message limit 4
+	`.execute(tx);
+	for (const { message } of rows) await lockEmail(tx, message);
+	await tx
+		.selectFrom("proposal")
+		.select("id")
+		.where("doc_work_id", "=", id)
+		.where("ball_user_id", "=", ACTING_USER)
+		.orderBy("id")
+		.forUpdate()
+		.execute();
+	await tx
+		.selectFrom("reply_draft")
+		.select("id")
+		.where("doc_work_id", "=", id)
+		.where("owner_user_id", "=", ACTING_USER)
+		.orderBy("id")
+		.forUpdate()
+		.execute();
+}
+
+const sourceKeys = {
+	activity: "id",
+	critical_date: "id",
+	deal: "id",
+	document: "id",
+	email: "activity_id",
+	marketing_inquiry: "id",
+} as const;
+
+async function lockSource(tx: Tx, table: string, id: string) {
+	if (!Object.hasOwn(sourceKeys, table)) return;
+	const key = sourceKeys[table as keyof typeof sourceKeys];
+	await sql`select from ${sql.table(table)} where ${sql.ref(key)} = ${id} limit 1 for no key update`.execute(
+		tx,
+	);
+}
+
+async function decisionWork(tx: Tx, target: Target) {
+	const { record_kind, record_id } = await lockWork(tx, target.id);
+	const activitySource = record_kind === "activity" || record_kind === "email";
+	await lockParts(tx, target.id, activitySource ? record_id : null);
+	for (const table of activitySource ? ["activity", "email"] : [record_kind])
+		await lockSource(tx, table, record_id);
+	const {
+		rows: [work],
+	} = await readyWork(tx, target.id);
+	if (
+		!work?.all_parts_owned ||
+		!work.source_current ||
+		present(work).version !== target.version
+	)
+		return changed();
+	return work;
+}
+
+function editsById<T>(
+	items: T[],
+	id: (item: T) => string,
+	owned: { id: string }[],
+) {
+	const edits = new Map(items.map((item) => [id(item), item]));
+	if (
+		edits.size !== items.length ||
+		[...edits.keys()].some((key) => !owned.some((part) => part.id === key))
+	)
+		throw new SaveRefusal(new Refusal(422, "invalid_field_value"));
+	return edits;
+}
+
+async function settle(tx: Tx, id: string, request?: DocWorkRejectRequest) {
+	return tx
+		.updateTable("doc_work")
+		.set({
+			state: request ? "rejected" : "approved",
+			decided_at: sql<string>`now()`,
+			decided_by_user_id: ACTING_USER,
+			reject_reason: request?.reason ?? null,
+			reject_note: request?.note ?? null,
+		})
+		.where("id", "=", id)
+		.where("owner_user_id", "=", ACTING_USER)
+		.where("state", "=", "ready")
+		.returning(["id as work_id", "state", "decided_at"])
+		.executeTakeFirstOrThrow();
+}
+
+async function applyWorkProposal(
+	tx: Tx,
+	proposal: Proposal,
+	edit: DocWorkApproveRequest["step_edits"][number] | undefined,
+	idempotency_key: string,
+) {
+	const { what, due_on } = edit ?? {};
+	const saved = await decideProposal(
+		tx,
+		{
+			idempotency_key,
+			proposal_id: proposal.id,
+			decision: "accept",
+			...(edit && {
+				edits: {
+					...(what !== undefined && { what }),
+					...(due_on !== undefined && { due_on }),
+				},
+			}),
+		},
+		{ docWork: true },
+	).catch((error: unknown) => {
+		if (
+			error instanceof SaveRefusal &&
+			["version_conflict", "already_decided", "not_found"].includes(
+				error.refusal.error,
+			)
+		)
+			return changed();
+		throw error;
+	});
+	if (saved.receipt.status !== "accepted") return changed();
+	return {
+		...saved,
+		edited: [
+			...(what !== undefined && what !== proposal.what ? ["step wording"] : []),
+			...(due_on !== undefined && due_on !== proposal.due_on
+				? ["step due date"]
+				: []),
+		],
+	};
+}
+
+async function editWorkDrafts(
+	tx: Tx,
+	drafts: Draft[],
+	edits: DocWorkApproveRequest["draft_edits"],
+) {
+	const byId = editsById(edits, (edit) => edit.draft_id, drafts);
+	const edited = new Set<string>();
+	for (const draft of drafts) {
+		const edit = byId.get(draft.id);
+		const subject = edit?.subject ?? draft.subject;
+		const body = edit?.body ?? draft.body;
+		if (subject === draft.subject && body === draft.body) continue;
+		await changePendingDraft(tx, draft, {
+			version: draft.revision,
+			subject,
+			body,
+		});
+		if (subject !== draft.subject) edited.add("draft subject");
+		if (body !== draft.body) edited.add("draft body");
+	}
+	return [...edited];
+}
+
+export async function approveDocWork(
+	tx: Tx,
+	request: DocWorkApproveRequest & { id: string },
+) {
+	const work = await decisionWork(tx, request);
+	const stepEdits = editsById(
+		request.step_edits,
+		(edit) => edit.proposal_id,
+		work.proposals,
+	);
+	const applied = [];
+	for (const proposal of work.proposals)
+		applied.push(
+			await applyWorkProposal(
+				tx,
+				proposal,
+				stepEdits.get(proposal.id),
+				request.idempotency_key,
+			),
+		);
+	const draftEdits = await editWorkDrafts(tx, work.drafts, request.draft_edits);
+	const edited = new Set([
+		...applied.flatMap((result) => result.edited),
+		...draftEdits,
+	]);
+	const decision = await settle(tx, work.id);
+	if (edited.size)
+		await recordWorkSignal(tx, "edited_before_approve", work.id, work.kind);
+	const undo = applied.flatMap((result) => result.undo ?? []);
+	const can_undo =
+		!draftEdits.length && undo.length > 0 && undo.length === applied.length;
+	return {
+		...decision,
+		proposals: applied.map((result) => result.receipt),
+		can_undo,
+		undo: can_undo ? undo : [],
+		...(edited.size && { edit_summary: `Changed ${[...edited].join(", ")}` }),
+	};
+}
+
+export async function rejectDocWork(
+	tx: Tx,
+	request: DocWorkRejectRequest & { id: string },
+) {
+	const work = await decisionWork(tx, request);
+	await tx
+		.updateTable("proposal")
+		.set({ status: "dismissed", dismiss_reason: request.reason })
+		.where("doc_work_id", "=", work.id)
+		.where("ball_user_id", "=", ACTING_USER)
+		.where("status", "=", "pending")
+		.execute();
+	for (const draft of work.drafts)
+		await changePendingDraft(tx, draft, {
+			version: draft.revision,
+			reason: request.reason,
+		});
+	const decision = await settle(tx, work.id, request);
+	await recordWorkSignal(tx, "rejected_work", work.id, work.kind);
+	return decision;
+}

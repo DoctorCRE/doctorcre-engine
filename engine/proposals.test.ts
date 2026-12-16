@@ -3136,3 +3136,75 @@ test("neither an untyped task nor a stored chase can be accepted from a self not
 		assert.deepEqual([status, refusal.reason], [409, "mail_source_changed"]);
 	}
 });
+
+test("a Doc work approval applies its proposal without settling the same thread's other suggestion", async () => {
+	const [work, event, mail, chosen, separate, client] = Array.from(
+		{ length: 6 },
+		() => randomUUID(),
+	);
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Doc Client', 'inbound');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into activity (id, kind, happened_at) values ('${mail}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${mail}', 'doc-proposal@example.test', 'sender@example.test', 'Example', 'Example');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${USER}');
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${client}');
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			values ('${event}', 'doc-proposal-example', 'email_unanswered', '${USER}', 'email', '${mail}',
+				(select max(id)::text from change where table_name = 'email' and record = jsonb_build_object('activity_id', '${mail}'::uuid)));
+		insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents, title, why_now, finished_at)
+			values ('${work}', '${event}', '${USER}', 'ready', 60, 0, 'Review work', 'Example reason', now());
+		select set_config('engine.job', 'doc_work', true), set_config('engine.user_id', '${USER}', true);
+		insert into proposal (id, kind, activity_id, activity_kind, party_id, owner_party_id, ball_user_id, evidence, what, proposed_by_job, doc_work_id)
+			values
+			('${chosen}', 'next_step', '${mail}', 'email', '${client}', '${USER}', '${USER}', 'Example', 'Check the sample plan', 'doc_work', '${work}'),
+			('${separate}', 'next_step', '${mail}', 'email', '${client}', '${USER}', '${USER}', 'Example', 'Confirm the sample date', 'doc_work', null);
+	`);
+	const [readStatus, ready] = await save(
+		{ user: "partner_a" },
+		"doc/work/ready",
+		{},
+		"GET",
+	);
+	assert.equal(readStatus, 200);
+	assert.ok(Array.isArray(ready.items));
+	const item = ready.items.find((row) => row.id === work);
+	assert.ok(item);
+	const [status, receipt] = await save(
+		{ user: "partner_a" },
+		`doc/work/${work}/approve`,
+		{
+			version: item.version,
+			idempotency_key: randomUUID(),
+		},
+	);
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.deepEqual(
+		(
+			await db.query(
+				"select status from proposal where id = any($1::uuid[]) order by id = $2 desc",
+				[[chosen, separate], chosen],
+			)
+		).rows,
+		[{ status: "accepted" }, { status: "pending" }],
+	);
+	assert.equal(receipt.can_undo, true);
+	assert.ok(Array.isArray(receipt.undo));
+	const undo = receipt.undo[0];
+	assert.equal(undo.next_step_id, chosen);
+	assert.ok(undo.change_id > 0);
+	const [undone, ended] = await save(
+		{ user: "partner_a" },
+		`next-steps/${chosen}/end`,
+		{
+			idempotency_key: randomUUID(),
+			resolution: "cancelled",
+			base_version: undo.change_id,
+			reason: "Undone from Doc work",
+		},
+	);
+	assert.equal(undone, 200, JSON.stringify(ended));
+	assert.equal(ended.status, "cancelled");
+});

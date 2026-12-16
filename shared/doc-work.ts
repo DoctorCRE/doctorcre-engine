@@ -7,6 +7,15 @@ const text = z
 	.refine((value) => !value.includes("\0"));
 const time = z.iso.datetime({ offset: true });
 const count = z.int().nonnegative();
+export const docWorkLegacySignals = [
+	"drop_reply",
+	"drop_reply_too_short",
+	"drop_step",
+	"drop_proposal",
+	"drop_mark",
+	"daily_skip",
+	"undo_mail_link",
+] as const;
 
 const docWorkState = z.enum([
 	"queued",
@@ -102,11 +111,16 @@ export const docWorkClaimPayload = z.strictObject({
 	signals: z
 		.array(
 			z.strictObject({
-				signal: z.enum(["rejected_work", "edited_before_approve"]),
+				signal: z.enum([
+					"rejected_work",
+					"edited_before_approve",
+					...docWorkLegacySignals,
+				]),
 				source_action_id: text,
 				observed_at: time,
 				reject_reason: text.nullable(),
 				reject_note: text.nullable(),
+				edit_summary: text.nullable().optional(),
 			}),
 		)
 		.max(10),
@@ -185,3 +199,40 @@ export const docWorkRetryRequest = z.strictObject({
 	idempotency_key: z.uuid(),
 });
 export type DocWorkRetryRequest = z.infer<typeof docWorkRetryRequest>;
+
+const workDecision = docWorkRetryRequest.extend({ version: text });
+const stepEdit = z
+	.strictObject({
+		proposal_id: z.uuid().toLowerCase(),
+		what: text.optional(),
+		due_on: z.iso.date().nullable().optional(),
+	})
+	.refine((edit) => edit.what !== undefined || edit.due_on !== undefined);
+const draftEdit = z
+	.strictObject({
+		draft_id: z.uuid().toLowerCase(),
+		subject: text.max(998).optional(),
+		body: text.optional(),
+	})
+	.refine((edit) => edit.subject !== undefined || edit.body !== undefined);
+export const docWorkApproveRequest = workDecision.extend({
+	step_edits: z.array(stepEdit).max(3).default([]),
+	draft_edits: z.array(draftEdit).max(2).default([]),
+});
+export type DocWorkApproveRequest = z.infer<typeof docWorkApproveRequest>;
+export const docWorkRejectRequest = workDecision.extend({
+	reason: z.enum([
+		"already_handled",
+		"not_needed",
+		"wrong_record",
+		"too_early",
+		"other",
+	]),
+	note: z
+		.string()
+		.trim()
+		.refine((value) => !value.includes("\0"))
+		.nullish()
+		.transform((value) => value || null),
+});
+export type DocWorkRejectRequest = z.infer<typeof docWorkRejectRequest>;
