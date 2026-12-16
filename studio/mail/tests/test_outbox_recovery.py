@@ -44,6 +44,28 @@ class OutboxRecoveryTests(unittest.TestCase):
         door.routes[endpoint + "/binding"] = lambda body: receipt(body, binding_id=body["binding_id"])
         return door
 
+    def test_failed_preflight_defers_before_legacy_claim_and_ledger(self):
+        draft = self.draft | {"sha256": text_digest(self.draft)}
+        door = self.door(drafts=[draft])
+        sends = []
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertTrue(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW,
+                                  preflight=lambda: False))
+            self.assertFalse((root / "ledger.jsonl").exists())
+            self.assertFalse(list(root.glob("outbox/claims/*.json")))
+            sweep(CONFIG, root, door, list, sends.append, lambda _: True, lambda: NOW, preflight=lambda: True)
+        self.assertEqual(sends, [draft])
+
+    def test_failed_preflight_defers_before_managed_claim_and_preparation(self):
+        door = self.release_door()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertTrue(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW,
+                                  managed=self.fail, preflight=lambda: False))
+            self.assertFalse(list(root.glob("outbox/managed/*.json")))
+        self.assertFalse(any(method == "POST" for method, _, _ in door.calls))
+
     def test_legacy_send_replay_with_an_old_sent_copy_does_not_press_again(self):
         draft = self.draft | {"sha256": text_digest(self.draft)}
         door = self.door(drafts=[draft])

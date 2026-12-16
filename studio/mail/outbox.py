@@ -177,7 +177,7 @@ def record_receipt(door, path, receipt):
     return True
 
 
-def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, unconfirmed):
+def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, unconfirmed, preflight=None):
     validate(config, draft)
     ident = draft_key(draft)
     draft_id = draft["draft_id"]
@@ -218,6 +218,8 @@ def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, 
         return True
     if possible_prior_send(config, draft, sent(), at):
         raise JobError("reply_possible_match_in_sent")
+    if preflight is not None and not preflight():
+        return True
     save(claim, {"key": ident, "version": draft["version"], "at": at})
     row = {"key": ident, "kind": "send", "state": "pressing", "fingerprint": print_,
            "at": int(at), "sent_item_id": None}
@@ -241,7 +243,7 @@ class Prepared(NamedTuple):
 SavedTransport = Callable[[dict, list[Path]], ContextManager[Prepared]]
 
 
-def dispatch_release(config, root, door, row, transport: SavedTransport, allowed, sent, now):
+def dispatch_release(config, root, door, row, transport: SavedTransport, allowed, sent, now, preflight=None):
     ident, version = valid_uuid(row["draft_id"]), row["version"]
     if type(version) is not int or version < 1:
         raise ValueError("invalid_release_version")
@@ -259,6 +261,8 @@ def dispatch_release(config, root, door, row, transport: SavedTransport, allowed
             or (root / "outbox" / "claims" / (ident + ".json")).exists()
             or any(entry["key"] == path.stem for entry in read_presses(root))):
         raise JobError("earlier_reply_delivery_uncertain")
+    if preflight is not None and not preflight():
+        return True
     claim = door("POST", endpoint + "/claim", {"idempotency_key": str(uuid4()), "version": version})
     if claim.error == "draft_changed":
         return False
@@ -356,7 +360,7 @@ def stage_documents(config, door, endpoint, version, claim, attachments, directo
     return paths
 
 
-def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreach=None):
+def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreach=None, preflight=None):
     if not ADDRESS.fullmatch(config.partner_cc) or config.partner_cc == config.account:
         raise ValueError("partner_copy_required")
     folder = root / "outbox"
@@ -405,7 +409,7 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreac
                         continue
                     try:
                         unresolved |= check_legacy(config, draft, root, door, presses, observe, press, allowed,
-                                                   clock(), unconfirmed)
+                                                   clock(), unconfirmed, preflight)
                     except (JobError, ValueError) as error:
                         print(f"outlook-outbox draft deferred {error if isinstance(error, JobError) else type(error).__name__}",
                               flush=True)
@@ -425,12 +429,12 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreac
                 if row["draft_id"] in blocked:
                     continue
                 try:
-                    retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock)
+                    retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock, preflight)
                 except (JobError, ValueError, OSError):
                     retry = True
         if outreach is not None:
             try:
-                retry |= sweep_lead_outreach(config, root, outreach, observe, press, allowed, clock)
+                retry |= sweep_lead_outreach(config, root, outreach, observe, press, allowed, clock, preflight)
             except (JobError, ValueError, OSError) as error:
                 print(f"outlook-outbox lead outreach deferred {error if isinstance(error, JobError) else type(error).__name__}",
                       flush=True)

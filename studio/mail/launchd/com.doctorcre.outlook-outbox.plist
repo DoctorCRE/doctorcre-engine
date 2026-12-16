@@ -4,8 +4,13 @@
 <dict>
 	<key>Label</key>
 	<string>com.doctorcre.outlook-outbox</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>com.doctorcre.outlook-outbox</string>
+	</array>
 	<key>ProgramArguments</key>
 	<array>
+		<string>{{OUTBOX_APP}}/Contents/MacOS/DoctorCREOutbox</string>
 		<string>{{PYTHON}}</string>
 		<string>-B</string>
 		<string>-m</string>

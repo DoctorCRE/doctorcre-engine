@@ -1,4 +1,5 @@
 import json
+import plistlib
 import sqlite3
 import unittest
 from contextlib import contextmanager
@@ -6,8 +7,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from studio.mail import outlook
 from studio.mail.agenda import agenda
 from studio.mail.engine import Reply
 from studio.mail.intake import capture
@@ -40,6 +42,28 @@ class Engine:
 
 
 class OutlookStartup(unittest.TestCase):
+    def test_automation_preflight_reads_outlook_offline_status_with_a_short_timeout(self):
+        run = Mock()
+        self.assertTrue(outlook.outlook_automation_ready(run))
+        script = 'tell application "Microsoft Outlook" to return working offline'
+        run.assert_called_once_with(["/usr/bin/osascript", "-e", script],
+                                    check=True, capture_output=True, timeout=10)
+
+    def test_launch_agent_uses_the_outbox_app_identity(self):
+        launchd = Path(__file__).parents[1] / "launchd"
+        label = "com.doctorcre.outlook-outbox"
+        agent = plistlib.loads((launchd / f"{label}.plist").read_bytes())
+        info = plistlib.loads((launchd / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], label)
+        self.assertEqual(info["CFBundleExecutable"], "DoctorCREOutbox")
+        self.assertIs(info["LSUIElement"], True)
+        self.assertEqual(info["NSAppleEventsUsageDescription"],
+                         "DoctorCRE Outbox sends approved emails through Microsoft Outlook.")
+        self.assertEqual(agent["AssociatedBundleIdentifiers"], [label])
+        self.assertEqual(agent["ProgramArguments"],
+                         ["{{OUTBOX_APP}}/Contents/MacOS/DoctorCREOutbox", "{{PYTHON}}", "-B", "-m",
+                          "studio.mail", "--config", "{{CONFIG}}", "outbox"])
+
     def test_already_running(self):
         ensure_outlook(lambda: True, self.fail, self.fail)
 
