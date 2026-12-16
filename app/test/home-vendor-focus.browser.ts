@@ -107,7 +107,7 @@ async function open(
     empty?: boolean;
     outreach?: boolean;
     noMarketing?: boolean;
-    missing?: boolean;
+    missing?: Promise<void>;
     prior?: VendorFocusRead["disposition"];
   } = {},
 ) {
@@ -299,11 +299,14 @@ async function open(
     else state.meetings.shift();
     return r.fulfill({ status: 202, json: { turn_id: id(91), conversation_id: id(92) } });
   });
-  await p.route("**/api/engine/home/vendor-focus**", (r) => {
+  await p.route("**/api/engine/home/vendor-focus**", async (r) => {
     const request = r.request(),
       url = new URL(request.url()),
       params = url.searchParams;
-    if (options.missing) return r.fulfill({ status: 404 });
+    if (options.missing) {
+      await options.missing;
+      return r.fulfill({ status: 404 });
+    }
     if (url.pathname.endsWith("/draft")) {
       if (state.held) return r.fulfill({ status: 409 });
       const target = JSON.parse(params.get("target") ?? "{}");
@@ -652,12 +655,18 @@ test("direct links, Cover and read-only Home leave the private queue alone", asy
     await p.close();
   }
 });
-test("an older Engine leaves ordinary moves available", async (t) => {
-  const { p } = await open(t, { missing: true });
-  await p.getByText(/Two for Tuesdays unavailable/).waitFor();
-  await button(p, /Follow up 50/)
-    .first()
-    .waitFor();
+test("a late Tuesday refusal leaves ordinary moves available and in place", async (t) => {
+  for (const width of [390, 1440]) {
+    const missing = Promise.withResolvers<void>();
+    const { p } = await open(t, { width, missing: missing.promise });
+    const move = button(p, /Follow up 50/).first();
+    const before = await move.boundingBox();
+    assert.ok(before);
+    missing.resolve();
+    await p.getByText(/Two for Tuesdays unavailable/).waitFor();
+    assert.equal((await move.boundingBox())?.y, before.y);
+    await p.close();
+  }
 });
 test("Start Two for Tuesdays shares the briefing row on desktop and phone", async (t) => {
   for (const width of [1440, 390]) {
