@@ -1,11 +1,16 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
+from studio.mail import outlook
+from studio.mail import __main__ as runtime
 from studio.mail.engine import JobError, Reply
 from studio.mail.lead_outreach import DAY, in_send_window, lead_outreach_door, sweep_lead_outreach
 from studio.mail.outbox import sweep
@@ -64,6 +69,74 @@ class LeadOutreachTests(unittest.TestCase):
 
     def run_sweep(self, engine, sent, press=None, allowed=lambda _: True, at=NOW):
         return sweep_lead_outreach(CONFIG, self.root, engine, lambda: sent, press or self.press, allowed, lambda: at)
+
+    def test_automation_failure_leaves_later_leads_eligible(self):
+        private = f"{DOCTOR} Your lease window {BODY}"
+        engine = Engine(**{DUE: due()})
+        for error, code in (
+            (subprocess.CalledProcessError(1, "osascript", stderr=private + " (-1743)"), "denied"),
+            (subprocess.TimeoutExpired("osascript", 10, stderr=private), "timeout"),
+            (subprocess.CalledProcessError(1, "osascript", stderr=private), "unavailable"),
+            (OSError(private), "unavailable"),
+        ):
+            with self.subTest(error=type(error).__name__), redirect_stdout(StringIO()) as log:
+                run = Mock(side_effect=error)
+                sweep_lead_outreach(CONFIG, self.root, engine, list, self.fail, lambda _: True, lambda: NOW,
+                                    preflight=lambda: outlook.outlook_automation_ready(run))
+                self.assertEqual(log.getvalue().strip(), f"outlook-outbox outlook_automation_{code}")
+                self.assertFalse(list(self.root.glob("lead-outreach/*.json")))
+                self.assertEqual(engine.posted(), [])
+        engine.routes[DUE] = due(id=NEXT_SEND, subject="Next lead")
+        self.run_sweep(engine, [])
+        self.assertEqual([draft["subject"] for draft in self.presses], ["Next lead"])
+
+    def test_live_outbox_checks_automation_before_lead_dispatch(self):
+        config = SimpleNamespace(**vars(CONFIG), send_state=self.root, credentials=None, binding={})
+        door = Engine(**{"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-draft-releases": {"releases": []}})
+        outreach = Engine(**{DUE: due()})
+        with patch.multiple(runtime, run_live=lambda _, sweep: sweep(), now=lambda: NOW,
+                            lead_outreach_door=lambda *_: outreach, policy=lambda *_: True,
+                            press_outlook=self.fail, outlook_automation_ready=lambda: False), \
+                patch.object(runtime, "snapshot") as snapshot:
+            snapshot.return_value.__enter__.return_value = (SimpleNamespace(sent=[]), None)
+            runtime.run_outbox(config, door)
+        self.assertEqual(outreach.calls, [("GET", DUE, None)])
+        self.assertFalse(list(self.root.glob("lead-outreach/*.json")))
+
+    def test_denied_press_releases_lead_without_a_failure_receipt(self):
+        engine = Engine(**{DUE: due(), RECEIPT: {}})
+        path = self.root / "lead-outreach" / f"{SEND}.json"
+
+        def denied(draft):
+            self.assertTrue(path.is_file())
+            raise subprocess.CalledProcessError(1, "osascript", stderr=f"{draft} (-1743)".encode())
+
+        with redirect_stdout(StringIO()) as log:
+            self.run_sweep(engine, [], press=denied)
+        self.assertEqual(log.getvalue().strip(), "outlook-outbox lead outreach outlook_automation_denied")
+        self.assertFalse(path.exists())
+        self.assertEqual(engine.posted(), [])
+        self.run_sweep(engine, [])
+        self.assertEqual(len(self.presses), 1)
+
+    def test_uncertain_press_waits_for_sent_without_pressing_twice(self):
+        for error, reason in (
+            (subprocess.TimeoutExpired("osascript", 120, stderr=BODY), "press timed out"),
+            (subprocess.CalledProcessError(1, "osascript", stderr=BODY), "outlook_automation_unavailable"),
+        ):
+            with self.subTest(reason=reason), TemporaryDirectory() as directory, redirect_stdout(StringIO()) as log:
+                self.root = Path(directory)
+                engine = Engine(**{DUE: due(), RECEIPT: {}})
+                self.run_sweep(engine, [], press=Mock(side_effect=error))
+                self.assertEqual(log.getvalue().strip(),
+                                 f"outlook-outbox lead outreach {reason}; awaiting sent reconciliation")
+                self.assertTrue((self.root / "lead-outreach" / f"{SEND}.json").is_file())
+                self.run_sweep(engine, [], press=self.fail, at=NOW + timedelta(hours=1))
+                self.assertEqual(engine.posted(), [])
+                self.run_sweep(engine, [sent_item()], press=self.fail, at=NOW + timedelta(hours=1))
+                self.assertEqual(engine.posted()[0]["status"], "sent")
 
     def test_presses_once_then_reports_the_sent_item(self):
         engine = Engine(**{DUE: due(scheduled_for=NOW.isoformat()), RECEIPT: {}})
