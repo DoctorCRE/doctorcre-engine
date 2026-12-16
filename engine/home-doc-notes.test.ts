@@ -364,6 +364,77 @@ test("only one leave, reply or competing live continuation reserves the next pos
 	);
 });
 
+async function chatsWithHomeHistory() {
+	const note = await accepted((await step()).command);
+	await answer(clarification);
+	const send = client();
+	const follow = await send("/turns", 202, {
+		question: "Show the options.",
+		idempotency_key: randomUUID(),
+		conversation_id: note.conversation_id,
+	});
+	await answer({ kind: "answer", text: "Try Friday.", sources: [] });
+	const fork = await send(
+		`/conversations/${note.conversation_id}/turns/${follow.turn.id}/edit`,
+		202,
+		{ question: "What about Monday?", idempotency_key: randomUUID() },
+	);
+	const ordinary = await send("/turns", 202, {
+		question: "List open deals.",
+		idempotency_key: randomUUID(),
+	});
+	return { note, fork, ordinary };
+}
+
+test("read-only chat lists omit Home notes and forks retaining their history", async () => {
+	const { note, ordinary } = await chatsWithHomeHistory();
+	const list = z.object({ conversations: z.array(z.object({ id: z.uuid() })) });
+	const { conversations } = list.parse(await read("/conversations", "viewer"));
+	assert.deepEqual(conversations, [{ id: ordinary.conversation_id }]);
+	const cursor = `/conversations?before=${note.conversation_id}`;
+	assert.equal((await request(cursor, undefined, "viewer")).status, 404);
+});
+
+test("read-only chat detail hides Home history and still opens ordinary chats", async () => {
+	const { note, fork, ordinary } = await chatsWithHomeHistory();
+	for (const { conversation_id } of [note, fork]) {
+		const path = `/conversations/${conversation_id}`;
+		assert.match(JSON.stringify(await read(path)), /Which day works/);
+		assert.equal((await request(path, undefined, "viewer")).status, 404);
+	}
+	assert.match(
+		JSON.stringify(
+			await read(`/conversations/${ordinary.conversation_id}`, "viewer"),
+		),
+		/List open deals/,
+	);
+});
+
+test("a reply to a live clarification keeps the Ask Doc exchange without Home authority", async () => {
+	const { conversation_id } = await accepted((await step()).command);
+	await answer(clarification);
+	assert.equal((await live(conversation_id)).status, 202);
+	const when = {
+		kind: "clarification",
+		text: "What time?",
+		sources: [],
+		proposal: null,
+	};
+	await answer(when);
+	await client()("/turns", 202, {
+		conversation_id,
+		idempotency_key: randomUUID(),
+		question: "At three.",
+	});
+	const next = await claim(await issue(owner));
+	assert.equal(next.conversation_id, conversation_id);
+	assert.equal(next.turn.question, "At three.");
+	assert.deepEqual(next.history, [
+		{ question: "Explain the options.", answer: when },
+	]);
+	assert.equal(next.turn.context, null);
+});
+
 test("archive preserves a question and a failed live continuation restores it without sharing its history", async () => {
 	const { command } = await step();
 	const note = await accepted(command);
