@@ -1,0 +1,187 @@
+import { z } from "zod";
+
+const text = z
+	.string()
+	.trim()
+	.min(1)
+	.refine((value) => !value.includes("\0"));
+const time = z.iso.datetime({ offset: true });
+const count = z.int().nonnegative();
+
+const docWorkState = z.enum([
+	"queued",
+	"working",
+	"ready",
+	"approved",
+	"rejected",
+	"nothing_to_do",
+	"expired",
+	"failed",
+]);
+export type DocWorkState = z.infer<typeof docWorkState>;
+const docEventKind = z.enum([
+	"date_ahead",
+	"development_match",
+	"deal_no_next_step",
+	"deal_quiet",
+	"email_unanswered",
+	"signed_document_filed",
+	"call_finished",
+	"portal_upload",
+	"website_inquiry",
+	"collector_failed",
+	"weekly_practice_list",
+]);
+export type DocEventKind = z.infer<typeof docEventKind>;
+
+const eventFacts = z.strictObject({
+	event_id: z.uuid(),
+	kind: docEventKind,
+	record_kind: text,
+	record_id: z.uuid(),
+	source_version: text,
+	detected_at: time,
+	expires_at: time.nullable(),
+});
+const docWorkItem = eventFacts.extend({
+	id: z.uuid(),
+	state: docWorkState,
+	created_at: time,
+	attempts: count,
+	title: text.nullable(),
+	why_now: text.nullable(),
+	failure: text.nullable(),
+	finished_at: time.nullable(),
+	proposal_ids: z.array(z.uuid()).max(3),
+	draft_ids: z.array(z.uuid()).max(2),
+});
+export type DocWorkItem = z.infer<typeof docWorkItem>;
+const docWorkStripStatus = z.strictObject({
+	working_count: count,
+	waiting_count: count,
+	waiting_since: time.nullable(),
+	failed_count: count,
+	failed_items: z.array(docWorkItem),
+});
+export type DocWorkStripStatus = z.infer<typeof docWorkStripStatus>;
+export const docWorkList = z.strictObject({
+	items: z.array(docWorkItem),
+	strip: docWorkStripStatus,
+});
+
+export const docWorkClaimPayload = z.strictObject({
+	work_id: z.uuid(),
+	claim_id: z.uuid(),
+	claim_until: time,
+	run_ceiling_seconds: z.int().positive(),
+	spend_ceiling_cents: count,
+	event: eventFacts,
+	brief: z
+		.strictObject({
+			id: z.uuid(),
+			on_date: z.iso.date(),
+			body: z.record(z.string(), z.json()),
+			sources: z.array(
+				z.strictObject({
+					section: text,
+					records: z.array(z.strictObject({ kind: text, id: text })),
+				}),
+			),
+			built_at: time,
+		})
+		.nullable(),
+	preferences: z.array(
+		z.strictObject({
+			key: text,
+			label: text,
+			scope: z.enum(["personal", "team"]),
+			value: text,
+			value_label: text,
+		}),
+	),
+	signals: z
+		.array(
+			z.strictObject({
+				signal: z.enum(["rejected_work", "edited_before_approve"]),
+				source_action_id: text,
+				observed_at: time,
+				reject_reason: text.nullable(),
+				reject_note: text.nullable(),
+			}),
+		)
+		.max(10),
+	guidance: z.array(
+		z.strictObject({
+			item_id: z.uuid(),
+			version: z.int(),
+			kind: text,
+			title: text,
+			notes: z.string(),
+		}),
+	),
+	tool_policy: z.strictObject({
+		book: z.literal("read_only"),
+		proposals: z.literal("confirm_first"),
+		send: z.literal(false),
+		save: z.literal(false),
+	}),
+});
+export type DocWorkClaimPayload = z.infer<typeof docWorkClaimPayload>;
+
+export const docWorkProposal = z.strictObject({
+	kind: z.enum([
+		"next_step",
+		"next_step_done",
+		"phase_move",
+		"log_call",
+		"new_lead",
+		"lead_stage_move",
+	]),
+	activity_id: z.uuid(),
+	evidence: text,
+	deal_id: z.uuid().optional(),
+	party_id: z.uuid().optional(),
+	property_id: z.uuid().optional(),
+	what: text.optional(),
+	due_on: z.iso.date().optional(),
+	next_step_id: z.uuid().optional(),
+	to_phase: text.optional(),
+	how_found: text.optional(),
+	from_stage: text.optional(),
+	to_stage: text.optional(),
+	strength: z.enum(["strong", "weak"]).optional(),
+	reason: text.optional(),
+});
+export const docWorkDraft = z.strictObject({
+	email_activity_id: z.uuid(),
+	subject: text.max(998),
+	body: text,
+	evidence: text,
+});
+
+// Parse each child separately so one invalid suggestion cannot discard its siblings.
+export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
+	z.strictObject({
+		outcome: z.literal("ready"),
+		source_version: text,
+		title: text,
+		why_now: text,
+		proposals: z.array(z.unknown()).default([]),
+		drafts: z.array(z.unknown()).default([]),
+	}),
+	z.strictObject({
+		outcome: z.literal("nothing_to_do"),
+		source_version: text,
+		reason: text.optional(),
+	}),
+	z.strictObject({
+		outcome: z.literal("failed"),
+		source_version: text,
+		failure: text,
+	}),
+]);
+export type DocWorkFinishPayload = z.infer<typeof docWorkFinishPayload>;
+export const docWorkRetryRequest = z.strictObject({
+	idempotency_key: z.uuid(),
+});
+export type DocWorkRetryRequest = z.infer<typeof docWorkRetryRequest>;
