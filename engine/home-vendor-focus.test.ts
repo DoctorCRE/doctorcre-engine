@@ -823,7 +823,8 @@ async function noteFixtures(count = 3) {
 	const snapshot = JSON.stringify({
 		schema: "carr-calendar-agenda.v1",
 		observed_at: at.toISOString(),
-		window_start: new Date(+at - 86400000).toISOString(),
+		// The suggested slot is part of the meeting version. Keep it beyond the defer.
+		window_start: new Date(+at + 3_600_000).toISOString(),
 		window_end: new Date(+at + 14 * 86400000).toISOString(),
 		items: [],
 		warnings: [],
@@ -1128,13 +1129,13 @@ test("a meeting note defers to the requested instant across equivalent offsets",
 		answer: { kind: "answer", action: { kind: "defer", until } },
 	});
 	const visible = async () =>
-		(await focusItems()).meetings.some(
+		(await focusItems()).meetings.find(
 			({ target }) => target.vendor_id === selected.target.vendor_id,
-		);
+		)?.target;
 	t.mock.timers.setTime(Date.parse(until) - 1);
-	assert.equal(await visible(), false);
+	assert.equal(await visible(), undefined);
 	t.mock.timers.setTime(Date.parse(until));
-	assert.equal(await visible(), true);
+	assert.deepEqual(await visible(), selected.target);
 });
 
 test("an intro note cannot send mail, save a shared note, or permanently dismiss the pair", async (t) => {

@@ -451,6 +451,11 @@ for (const kind of ["chat", "mail"] as const) {
 				);
 		}
 		const queued = kind === "chat" ? await askDoc() : null;
+		// Mocked clearTimeout can't cancel real idle timers on shared pool clients.
+		t.mock.property(process, "env", {
+			...process.env,
+			TEST_CONNECTION_POOL: "0",
+		});
 		t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
 		t.mock.method(backends.claude, "signIn", async () => "ready");
 		t.mock.method(backends.claude, "run", async () => ({
