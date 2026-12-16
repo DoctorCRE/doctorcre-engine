@@ -23,6 +23,9 @@ before(async () => {
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
 		insert into role (slug, label) values ('client', 'Client');
+		insert into phase values ('touring', 'Touring');
+		insert into deal_kind values ('lease', 'Lease');
+		insert into document_kind values ('lease', 'Lease');
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Alex Example'), ('${dell}', 'person', 'Blair Example');
 		insert into party (id, kind, name, how_found)
@@ -50,6 +53,158 @@ before(async () => {
 		commit;`);
 });
 after(cleanup);
+
+async function openAppDeal(name: string) {
+	const [status, created] = await save(owner, "deals", {
+		...key(),
+		name,
+		client_id: client,
+		owner: owner.user,
+		phase: "touring",
+		kind: "lease",
+	});
+	assert.equal(status, 201, JSON.stringify(created));
+	assert.ok(typeof created.deal_id === "string");
+	return created.deal_id;
+}
+
+async function fileDealEmail(deal: string, evidence: string) {
+	const activity_id = randomUUID();
+	await db.query("begin; set local engine.job = 'old_system'");
+	await db.query(
+		"insert into activity (id, kind, happened_at) values ($1, 'email', '2026-12-02T16:00Z')",
+		[activity_id],
+	);
+	await db.query(
+		`insert into email (activity_id, sender, subject, body, message_id)
+			values ($1, 'sender@example.test', 'Example deal email', $2, $3)`,
+		[activity_id, evidence, `<${activity_id}@example.test>`],
+	);
+	await db.query(`insert into email_mailbox (activity_id, user_id) values ('${activity_id}', '${joe}');
+		insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${deal}');
+		commit;`);
+	return activity_id;
+}
+
+test("record an offer against a new building toured on an App-created deal", async () => {
+	const deal = await openAppDeal("Example Offer Deal");
+	const [status, plan] = await save(partner, `deals/${deal}/tours`, {
+		...key(),
+		planned_on: fields.planned_on,
+		stops: [{ address: "90 Example Way" }],
+	});
+	assert.equal(status, 201, JSON.stringify(plan));
+	assert.ok(Array.isArray(plan.stops));
+	const property_id = plan.stops[0].property_id;
+	const evidence = "The client has sent an offer.";
+	const activity_id = await fileDealEmail(deal, evidence);
+	const [offered, offer] = await save(
+		{ job: "mail_capture", for_user: owner.user },
+		`/jobs/deals/${deal}/auto-offers`,
+		{
+			...key(),
+			activity_id,
+			evidence,
+			property_id,
+			from_party_id: client,
+			from_role: "client",
+		},
+	);
+	assert.equal(offered, 200, JSON.stringify(offer));
+	assert.equal(offer.status, "saved");
+});
+
+test("record a lease for an existing building added twice and keep its link when the stops are removed", async () => {
+	const deal = await openAppDeal("Example Lease Deal");
+	const dealPath = `deals/${deal}`;
+	const tours = `${dealPath}/tours`;
+	const [created, plan] = await save(partner, tours, {
+		...key(),
+		...fields,
+		stops: [...fields.stops, { property_id: property.toUpperCase() }],
+	});
+	assert.equal(created, 201, JSON.stringify(plan));
+	const document = randomUUID();
+	const activity = await fileDealEmail(deal, "Attached is the signed lease.");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
+		values ('${document}', '${deal}', 'Example lease.pdf', 'example/${document}', 'application/pdf', repeat('a', 64), 42, 'lease');
+		insert into email_document (email_activity_id, document_id) values ('${activity}', '${document}');
+		commit;`);
+	const [extracted, extraction] = await save(
+		{ job: "mail_capture", for_user: owner.user },
+		`${dealPath}/documents/${document}/extractions`,
+		{
+			...key(),
+			method: "pdf_text",
+			extractor_version: "pdf-v1",
+			model: null,
+			text_format_version: "pages-v1",
+			pages: [
+				[
+					"LEASE AGREEMENT",
+					"Execution Date: December 2, 2026",
+					"Commencement Date: January 1, 2027",
+					"Expiration Date: December 31, 2029",
+					"LANDLORD: Example Owner",
+					"By: /s/ Example Owner",
+					"TENANT: Example Clinic",
+					"By: /s/ Example Tenant",
+				].join("\n"),
+			],
+		},
+	);
+	assert.equal(extracted, 201, JSON.stringify(extraction));
+	assert.partialDeepStrictEqual(extraction, { candidate: { executed: true } });
+	const [leased, lease] = await save(owner, `${dealPath}/leases`, {
+		...key(),
+		base_version: null,
+		document_id: document,
+		property_id: property,
+		suite_ids: [],
+		terms: {
+			executed_on: "2026-12-02",
+			commencement_on: "2027-01-01",
+			expiration_on: "2029-12-31",
+		},
+		options: [],
+	});
+	assert.equal(leased, 201, JSON.stringify(lease));
+
+	const [edited, revised] = await save(owner, `${tours}/${plan.id}`, {
+		...key(),
+		planned_on: fields.planned_on,
+		revision: plan.revision,
+		stops: [{ address: "91 Example Way" }],
+	});
+	assert.equal(edited, 200, JSON.stringify(revised));
+	assert.ok(Array.isArray(revised.stops));
+	assert.equal(revised.stops.length, 1);
+	assert.equal(revised.stops[0].address, "91 Example Way");
+	const page = await request(
+		owner,
+		dealPath,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(page.status, 200);
+	assert.partialDeepStrictEqual(await page.json(), {
+		properties: [{ id: property }, { id: revised.stops[0].property_id }],
+	});
+	const { rows } = await db.query(
+		`select link.action, link.changed_by_user_id, exists (
+			select from change stop where stop.table_name = 'tour_stop' and stop.action = 'insert'
+				and stop.record = jsonb_build_object('tour_plan_id', $3::uuid, 'position', 1)
+				and stop.saved_in = link.saved_in
+		) as saved_with_stop
+		from change link where link.table_name = 'deal_property'
+			and link.record = jsonb_build_object('deal_id', $1::uuid, 'property_id', $2::uuid)`,
+		[deal, property, plan.id],
+	);
+	assert.deepEqual(rows, [
+		{ action: "insert", changed_by_user_id: dell, saved_with_stop: true },
+	]);
+});
 
 test("both partners see the deal's planned tours and its past tours newest first, and jobs cannot list them", async () => {
 	for (const caller of [owner, partner]) {
