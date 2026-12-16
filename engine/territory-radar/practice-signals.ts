@@ -23,9 +23,13 @@ const counties = {
 const practice =
 	/\b(?:medical|clinics?|dental|dentistry|health ?care|practice|urgent care|orthodontics|optometry|pediatrics|therapy|veterinary)\b/i;
 const siteAction =
-	/\b(?:relocat(?:e[sd]?|ing|ion)|groundbreaking|(?:broke|breaks?|breaking) ground|construction|site plan|rezon(?:e|ing)|building permit|certificate of need|CON)\b/i;
+	/\b(?:groundbreaking|(?:broke|breaks?|breaking) ground|construction|site plan|rezon(?:e|ing)|building permit|certificate of need|CON)\b/i;
+const relocation =
+	/\b(?:relocat(?:e[sd]?|ing|ion) (?:(?:of|to|a|an|its|their|the|new|larger|medical|dental) )*(?:practice|office|clinic|location|facility|headquarters|site)|(?:practice|office|clinic|facility|headquarters) relocation)\b/i;
+const plannedSite =
+	/\b(?:new|second|additional) (?:location|office|clinic|building|facility|campus|site|center|hospital)\b/i;
 const physicalSite =
-	/\b(?:(?:open(?:s|ed|ing)?|expand(?:s|ed|ing)?|adds?|builds?) (?:of )?(?:(?:a|an|its|their|the|another|new|first|second|third|additional|larger|medical|dental|healthcare|outpatient|urgent care) )*|(?:new|second|additional) )(?:location|office|clinic|building|facility|campus|site|center|hospital)\b|\b(?:facility|office|clinic|building|campus|hospital) (?:expansion|opening)\b/i;
+	/\b(?:open(?:s|ed|ing)?|expand(?:s|ed|ing)?|adds?|builds?) (?:of )?(?:(?:a|an|its|their|the|another|new|first|second|third|additional|larger|medical|dental|healthcare|outpatient|urgent care) )*(?:location|office|clinic|building|facility|campus|site|center|hospital)\b(?! (?:hours|schedule|staff(?:ing)?|providers?|doctors?|services?)\b)|\b(?:facility|office|clinic|building|campus|hospital) (?:expansion|opening)\b/i;
 const realEstate =
 	/\b(?:leas(?:e[sd]?|ing)|purchas(?:e[sd]?|ing)|acquir(?:e[sd]?|ing)|bought) (?:[\w,-]+ ){0,5}(?:space|property|building|facility|office)\b/i;
 const serviceChange =
@@ -36,11 +40,12 @@ function localOpening(item: RadarIngestItem) {
 	if (
 		item.confidence === "rumor" ||
 		item.stage === "withdrawn" ||
-		serviceChange.test(text) ||
 		!(
 			siteAction.test(text) ||
+			relocation.test(text) ||
 			physicalSite.test(text) ||
-			realEstate.test(text)
+			realEstate.test(text) ||
+			(plannedSite.test(text) && !serviceChange.test(text))
 		) ||
 		(item.category !== "medical" && !practice.test(text)) ||
 		!/^https?:\/\//.test(item.source_url) ||
@@ -96,9 +101,10 @@ export const matchingPracticeNames = sql`
 	select names.city, names.county_fips from (${practiceNames}) names
 	where strpos(' ' || ${words("i.title")} || ' ', ' ' || ${words("names.name")} || ' ') > 0
 		and (
-			select count(distinct token) >= 2 or max(length(token)) >= 6
+			select count(distinct token) >= 2 and bool_or(token <> all(${[...generic]}::text[]))
 			from unnest(string_to_array(${words("names.name")}, ' ')) token
-			where length(token) >= 3 and token <> all(${[...generic]}::text[]) and token ~ '[[:alpha:]]'
+			where length(token) >= 3 and token ~ '[[:alpha:]]'
+				and token not in ('the', 'and', 'for', 'llc', 'inc', 'pllc', 'llp', 'ltd', 'corp')
 		)
 `;
 

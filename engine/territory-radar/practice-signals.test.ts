@@ -14,7 +14,7 @@ test("only distinctive local names link, including unreviewed practices and curr
 		set engine.user_id = '${f.avery}';
 		insert into candidate (source, source_key, source_row, name, qualification)
 		select 'example', name, '{"county":"Escambia","city":"Pensacola","state":"FL"}', name, 'Example'
-		from unnest(array['Dental','Clinic','Bay','Care','Emerald Coast Dental','Examplecare','Little Finch','Example Health']) name;
+		from unnest(array['Dental','Clinic','Bay','Care','Emerald Coast Dental','Examplecare','Examplecare Dental','Little Finch','Example Health']) name;
 		insert into candidate (source, source_key, source_row, name, qualification, status, reason)
 		values ('example','held','{}','Example Suppressed','Example','suppressed','Held');
 		update party set city = 'Dothan' where id = '${f.seaside}';
@@ -31,11 +31,12 @@ test("only distinctive local names link, including unreviewed practices and curr
 	const title = "Little Finch opens a new medical clinic";
 	const batch = openingBatch(
 		{ ...local, title },
-		{ ...local, title: "Examplecare expands its medical office" },
+		{ ...local, title: "Examplecare Dental expands its medical office" },
 		{
 			title: "Sound Harbor Orthodontics relocates its dental office",
 			category: "office",
 		},
+		{ ...local, title: "Examplecare expands its medical office" },
 		{ title: "Pine Bluff Pediatrics opens a clinic" },
 		{ title: "Seaside Smiles opens a clinic" },
 		{
@@ -87,8 +88,8 @@ test("only distinctive local names link, including unreviewed practices and curr
 	assert.deepEqual(rows, [
 		{ source_key: "Little Finch", summary: title },
 		{
-			source_key: "Examplecare",
-			summary: "Examplecare expands its medical office",
+			source_key: "Examplecare Dental",
+			summary: "Examplecare Dental expands its medical office",
 		},
 		{
 			source_key: "harbor",
@@ -103,20 +104,31 @@ test("site changes require a physical project, a distinctive practice and local 
 		set engine.job = 'lead_radar';
 		insert into candidate (source, source_key, source_row, name, qualification)
 		select 'example', name, '{"county":"Santa Rosa"}', name, 'Example'
-		from unnest(array['Silver Finch Dental', 'Optometry', 'Physical Therapy', 'Family Medicine']) name;
+		from unnest(array['Silver Finch Dental', 'Optometry', 'Gastroenterology', 'Anesthesiology LLC', 'Physical Therapy', 'Family Medicine']) name;
 		insert into candidate (source, source_key, source_row, name, qualification)
 		values ('example','unknown','{}','Silver Sparrow Dental','Example');`);
 	const projects = [
-		"Silver Finch Dental opens a second clinic",
-		"Silver Finch Dental expands its dental office",
-		"Silver Finch Dental files a site plan for a clinic",
-		"Silver Finch Dental leased commercial space",
+		{
+			title: "Silver Finch Dental opens a second clinic",
+			summary: "The new site offers expanded evening hours.",
+		},
+		{ title: "Harbor Light Pediatric Dentistry relocates its clinic" },
+		{ title: "Silver Finch Dental expands its dental office" },
+		{ title: "Silver Finch Dental files a site plan for a clinic" },
+		{ title: "Silver Finch Dental leased commercial space" },
 	];
 	const batch = openingBatch(
-		...projects.map((title) => ({ title })),
+		...projects,
+		{
+			title:
+				"Harbor Light Pediatric Dentistry relocates its billing team to remote work",
+		},
+		{ title: "Gastroenterology opens a clinic" },
+		{ title: "Anesthesiology LLC opens a clinic" },
 		{ title: "Silver Finch Dental expands evening hours at its clinic" },
 		{ title: "Silver Finch Dental expands weekend services at its clinic" },
 		{ title: "Silver Finch Dental expands staffing at its clinic" },
+		{ title: "Silver Finch Dental expands its clinic schedule" },
 		{ title: "Silver Finch Dental adds providers at its new clinic" },
 		{ title: "Optometry opens a clinic" },
 		{ title: "Physical Therapy opens a clinic" },
@@ -139,6 +151,6 @@ test("site changes require a physical project, a distinctive practice and local 
 		where s.source_id = 'territory-radar' order by s.source_url`);
 	assert.deepEqual(
 		rows.map((row) => row.summary),
-		projects,
+		projects.map(({ title }) => title),
 	);
 });
