@@ -179,6 +179,7 @@ before(async () => {
 				where relnamespace = 'next'::regnamespace and relkind = 'r' and starts_with(relname, 'portal_')
 			) || ' cascade';
 		end $$;
+		drop table next.deal_presentation_crop, next.deal_presentation_revision, next.presentation_approved_brand;
 		revoke update (disabled_at, password_hash, changed_at) on next.deal_client_website from engine;
 		drop view next.deal_client_website_published_contents;
 		drop table next.deal_client_website_photo_approval, next.deal_client_website_property,

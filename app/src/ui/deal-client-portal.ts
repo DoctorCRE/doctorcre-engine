@@ -7,6 +7,7 @@ import { toursSection } from "./client-portal/tours.ts";
 import { websiteParitySection } from "./client-portal/website-parity.ts";
 import { dom } from "./dom.ts";
 import { reportAppFailure } from "./failure-report.ts";
+import "./presentation/draft.ts";
 
 export {
   type DocumentView,
@@ -43,6 +44,7 @@ function shortlistHref(deal: string, search = "") {
 export function clientPortalHtml(view: ClientPortalView): string {
   const publish = [
     clientWebsiteHtml(view),
+    `<deal-presentation-draft data-deal="${esc(view.deal)}"></deal-presentation-draft>`,
     websiteParitySection(view),
     sharingSection(view),
     slotHtml("dealPortalWebsiteSkill"),
@@ -79,6 +81,7 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
       "div",
       { class: "deal-client-portal-pane", ...managed },
       site,
+      el("deal-presentation-draft", subject),
       el("deal-client-portal-website-parity", { ...subject, "data-has-website": source ? "true" : "false" }),
       el("deal-client-portal-sharing", subject),
       slot("dealPortalWebsiteSkill"),

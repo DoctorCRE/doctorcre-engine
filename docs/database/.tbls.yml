@@ -70,11 +70,14 @@ viewpoints:
       - next.deal_party
       - next.deal_phase_change
       - next.deal_plan_date
+      - next.deal_presentation_crop
+      - next.deal_presentation_revision
       - next.deal_state
       - next.deal_town_history
       - next.deal_town_history_agent
       - next.deal_reason
       - next.phase
+      - next.presentation_approved_brand
       - next.stage
       - next.typical_length
   - id: knowledge
@@ -388,6 +391,7 @@ viewpoints:
       - next.portal_message
       - next.portal_message_notice
       - next.portal_message_seen
+      - next.portal_presentation_release
       - next.portal_preview_grant
       - next.portal_property_reaction
       - next.portal_release
