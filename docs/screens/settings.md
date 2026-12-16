@@ -30,6 +30,16 @@ On a phone the column fills the width inside the side gutters, the section links
 
 When Doc suggests shorter drafts, the card appears below Draft length with three dated examples visible only to the signed-in partner. **Use** sets Draft length to **Short**. **Undo** restores the previous choice and stays available across reloads until the partner undoes or changes the setting. **Dismiss** closes the suggestion and leaves Draft length as it was.
 
+### Writing voice
+
+Search your sent email and open a candidate in private review. If its wording is unavailable, verify it in Sent. Start with 12 client and 12 vendor examples across the four purposes when available. Skip generated, bulk, automatic, forwarded and uncertain messages. Write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words.
+
+Choose the audience and purpose, confirm that you sent and wrote the email, then review the exact sample under **Only me**. Check which model will process a draft before using a personal example. A Mac can call a remote model.
+
+Both partners can read **House**. The designated partner can preview and approve an **Email example** or **Email profile**. For an **Email example**, write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words. For an **Email profile**, describe the email style in your own words. To replace an item, withdraw it and approve the new text. Each example can be withdrawn from its own destination.
+
+Under **Conversational voice**, write de-identified guidance with a shared source. Save a draft and open its exact revision in Knowledge to submit and publish it. To withdraw existing guidance, prepare a withdrawal, then submit and retire that revision in Knowledge.
+
 ## Source activity
 
 Under App status, an Engine partner can choose Check sources to read a private snapshot. Check again requests a fresh snapshot. Neither action runs a job or changes Settings. Each row shows the latest successful observation when recorded, its age when checked and a recovery step when attention is needed. The public Status page has no source readings.

@@ -53,6 +53,23 @@ test("both Doc runners use a warm, concise conversational voice", () => {
 	}
 });
 
+test("Doc uses only the current conversational guidance on fresh and resumed turns", () => {
+	for (const prompt of [docPrompt, macDocPrompt, docOpinionPrompt]) {
+		assert.match(prompt, /Only the current turn's standing_guidance is active/);
+		assert.match(prompt, /even on resume/);
+		assert.match(
+			prompt,
+			/If it is missing or empty, apply no prior standing guidance/,
+		);
+		assert.match(prompt, /rhythm, warmth and directness/);
+		assert.match(prompt, /Keep Doc's identity, evidence and uncertainty/);
+		assert.match(
+			prompt,
+			/Omit greetings, email sign-offs and personal experience/,
+		);
+	}
+});
+
 test("both Doc runners cut filler from answers and proposals while preserving facts and source text", () => {
 	for (const prompt of [docPrompt, macDocPrompt]) {
 		assert.match(prompt, /Use the fewest possible words in answers/);
@@ -325,7 +342,7 @@ test("Doc retries unavailable ontology reads and explains when the records canno
 });
 
 test("Mac sessions with definitions in the system role require a fresh prompt", () => {
-	assert.equal(docLinkPromptBoundary, "9");
+	assert.equal(docLinkPromptBoundary, "10");
 });
 
 for (const readOnly of [false, true]) {
