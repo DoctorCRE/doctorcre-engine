@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
+import { z } from "zod";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
@@ -69,10 +70,14 @@ async function load(db: Database, entries: unknown) {
 	await db.query("insert into corporate_vendor_input values ($1)", [
 		JSON.stringify(entries),
 	]);
-	const results = (await db.query(copy)) as unknown as {
-		command: string;
-		rows: Record<string, string>[];
-	}[];
+	const results = z
+		.array(
+			z.object({
+				command: z.string(),
+				rows: z.array(z.record(z.string(), z.string())),
+			}),
+		)
+		.parse(await db.query(copy));
 	const summary = results.find(
 		(result) => result.command === "SELECT" && result.rows[0]?.entries,
 	);

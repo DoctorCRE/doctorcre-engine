@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import type { DealBuildout } from "../../shared/buildout.ts";
+import { z } from "zod";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, save } = doorTest();
@@ -90,7 +90,26 @@ test("reads the deal's current bids, leased area and parties without changing a 
 	const before = await changes();
 	const [status, body] = await read(`buildout/${deal}`);
 	assert.equal(status, 200, JSON.stringify(body));
-	const buildout = body as unknown as DealBuildout;
+	const buildout = z
+		.looseObject({
+			bids: z.array(
+				z.object({
+					file: z.object({ id: z.string() }),
+					total_cents: z.number().nullable(),
+					open_trades: z.array(z.string()),
+					contractor: z.string().nullable(),
+				}),
+			),
+			drafts: z.array(
+				z.object({
+					kind: z.string(),
+					to: z.string(),
+					emails: z.array(z.string()),
+				}),
+			),
+			proof: z.array(z.object({ files: z.array(z.unknown()) })),
+		})
+		.parse(body);
 	assert.deepEqual(
 		buildout.bids.map(({ file, total_cents, open_trades, contractor }) => [
 			file.id,

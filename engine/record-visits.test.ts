@@ -7,6 +7,7 @@ import { runMorningDigest } from "./morning-digest.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
 import {
+	type AcknowledgeVisitInput,
 	type AcknowledgeVisitResult,
 	acknowledgeRecordVisit,
 	type RecordKind,
@@ -77,7 +78,7 @@ async function ackVisit(
 	partnerSlug: string,
 	kind: RecordKind,
 	recordId: string,
-	input: { snapshot_receipt: string; snapshot_change_id?: string | number },
+	input: AcknowledgeVisitInput,
 ): Promise<AcknowledgeVisitResult> {
 	return nextTransaction(writerUrl, "save", async (tx) => {
 		await stampNextSave(tx, { user: partnerSlug });
@@ -903,13 +904,13 @@ test("out-of-order and replayed acknowledgments never move the watermark backwar
 	assert.deepEqual(missingReceiptBody.fields, ["snapshot_receipt"]);
 
 	// Direct helper also refuses missing snapshot_receipt.
+	const missingReceipt = {
+		snapshot_receipt: mid.snapshot_receipt,
+		snapshot_change_id: mid.snapshot_change_id,
+	};
+	Reflect.deleteProperty(missingReceipt, "snapshot_receipt");
 	await assert.rejects(
-		ackVisit(partnerA.slug, "deal", orderDeal, {
-			snapshot_change_id: mid.snapshot_change_id,
-		} as unknown as {
-			snapshot_receipt: string;
-			snapshot_change_id?: string | number;
-		}),
+		ackVisit(partnerA.slug, "deal", orderDeal, missingReceipt),
 		(error: unknown) =>
 			error instanceof SaveRefusal &&
 			error.refusal.status === 400 &&
