@@ -1,0 +1,422 @@
+import { sql, type Transaction } from "kysely";
+import type {
+	AttentionTier,
+	ReleasedAttentionItem,
+} from "./attention-sweeps.ts";
+import { readStoredAgenda } from "./calendar/next-agenda.ts";
+import { attempt } from "./calendar/snapshot.ts";
+import { criticalDateLabel } from "./deals/checklist.ts";
+import { readFlaggedBoardDeals } from "./deals/next-board.ts";
+import { readHomeAttentionInbox } from "./home-inbox.ts";
+import { authorizedProposalRoutes } from "./home-inbox-review.ts";
+import { dealStepUrl } from "./home-steps.ts";
+import { readAgendaPreps } from "./home-today.ts";
+import type { DB } from "./next-database.d.ts";
+import { activityDay, daysUntil } from "./plain-activity.ts";
+
+export type AttentionSource = {
+	ref: { kind: "attention_item"; id: string };
+	label: string;
+	href: string;
+};
+
+type Tx = Transaction<DB>;
+type Candidate = {
+	created_at: string;
+	estimated_fee?: number | null;
+	start_at?: string;
+	urgent?: "Partner ask" | "Blocked deal" | "Reply needs attention" | undefined;
+	date_id?: string | undefined;
+	record: AttentionSource;
+	kind:
+		| "deal"
+		| "follow_up"
+		| "email"
+		| "doc_work"
+		| "critical_date"
+		| "meeting_prep";
+	tier: AttentionTier | null;
+	ball_user_id: string | null;
+	ball_display_name: string | null;
+	due_on: string | null;
+	record_name?: string;
+	activity_id?: string;
+	attention?: { reason: string; since: string };
+};
+
+function attentionSource(
+	id: string,
+	label: string,
+	href: string,
+): AttentionSource {
+	return { ref: { kind: "attention_item", id }, label, href };
+}
+
+type HomeCard = Awaited<
+	ReturnType<typeof readHomeAttentionInbox>
+>["cards"][number];
+
+function moveLink(card: HomeCard, review: boolean, ask: boolean) {
+	if (review || ask) return `/inbox/card/${encodeURIComponent(card.item_id)}`;
+	if (card.action_id && card.deal_id)
+		return dealStepUrl(card.deal_id, card.action_id);
+	return card.open_url;
+}
+
+function releaseRank(item?: ReleasedAttentionItem) {
+	const tier = item?.tier ?? null;
+	if (item?.source_kind === "partner_ask")
+		return { tier, urgent: "Partner ask" } as const;
+	if (tier === 1 && item?.source_kind === "reply_draft")
+		return { tier, urgent: "Reply needs attention" } as const;
+	return { tier };
+}
+
+function moveTarget(card: HomeCard, released?: ReleasedAttentionItem) {
+	const review = "proposal_id" in card || "reply_draft_id" in card;
+	// Proposal asks use the exact review card to enforce the mailbox check.
+	if (review && "partner_ask" in card) return null;
+	const href = moveLink(card, review, released?.source_kind === "partner_ask");
+	if (!href) return null;
+	const email =
+		review &&
+		"source_activity" in card &&
+		card.source_activity?.kind === "email"
+			? card.source_activity.id
+			: null;
+	const date_id =
+		"checklist_item_ref" in card
+			? card.checklist_item_ref?.match(
+					/^(?:critical-date|contract-date-warning):([^:]+)/,
+				)?.[1]
+			: undefined;
+	return {
+		record: attentionSource(card.source_id, card.title, href),
+		kind: email
+			? "email"
+			: released?.source_kind === "home_update"
+				? "deal"
+				: "follow_up",
+		date_id,
+		...(email && { activity_id: email }),
+	} as const;
+}
+
+async function homeMoves(
+	db: Tx,
+	partnerId: string,
+	at: string,
+	cleared?: ReadonlySet<string>,
+): Promise<Candidate[]> {
+	const { cards, attention } = await readHomeAttentionInbox(
+		db,
+		partnerId,
+		at,
+		cleared,
+	);
+	const byItem = new Map(attention.map((item) => [item.item_id, item]));
+	for (const item of attention)
+		if (item.proposal_id) byItem.set(`suggestion:${item.proposal_id}`, item);
+
+	const releasedProposalIds = attention
+		.map((item) => item.proposal_id)
+		.filter((id) => id !== null);
+	const workflows = await db
+		.selectFrom("proposal as p")
+		.innerJoin(
+			authorizedProposalRoutes.as("route"),
+			"route.proposal_id",
+			"p.id",
+		)
+		.innerJoin("deal as d", "d.id", "p.deal_id")
+		.leftJoin("commission as fee", "fee.deal_id", "p.deal_id")
+		.select([
+			"p.created_at",
+			sql<number | null>`fee.expected::float8`.as("estimated_fee"),
+			"p.id",
+			"p.what",
+			"p.due_on",
+			"d.name as record_name",
+			"route.ball_user_id",
+			"route.ball_display_name",
+		])
+		.where("p.kind", "=", "workflow_step")
+		.where("route.ball_user_id", "=", partnerId)
+		.where(sql<boolean>`p.id = any(${releasedProposalIds}::uuid[])`)
+		.execute();
+
+	const steps = await db
+		.selectFrom("next_step")
+		.select(["id", "created_at"])
+		.where("owner_party_id", "=", partnerId)
+		.where(
+			sql<boolean>`id = any(${cards.flatMap((card) => card.action_id ?? [])}::uuid[])`,
+		)
+		.execute();
+	const created = new Map(steps.map((step) => [step.id, step.created_at]));
+	const items = cards.flatMap<Candidate>((card) => {
+		if (card.section !== "inbox") return [];
+		const completion =
+			"completion_review" in card ? card.completion_review : null;
+		const released = byItem.get(
+			completion ? `suggestion:${completion.proposal_id}` : card.item_id,
+		);
+		if (
+			(!released && !card.action_id) ||
+			(released?.source_kind === "home_update" && !released.unseen)
+		)
+			return [];
+		const target = moveTarget(card, released);
+		if (!target) return [];
+		const priority =
+			card.merged_source_ids
+				.map((id) => byItem.get(`suggestion:${id}`))
+				.find((item) => item?.tier === 1) ?? released;
+		return [
+			{
+				...target,
+				...releaseRank(priority),
+				created_at:
+					(card.action_id && created.get(card.action_id)) ||
+					released?.created_at ||
+					card.activity_at,
+				estimated_fee: card.estimated_fee ?? null,
+				ball_user_id: "ball_user_id" in card ? card.ball_user_id : partnerId,
+				ball_display_name:
+					"ball_display_name" in card ? card.ball_display_name : null,
+				due_on: card.due_on,
+				...(card.context_label && { record_name: card.context_label }),
+			},
+		];
+	});
+	return [
+		...items,
+		...workflows.map(({ id, what, ...facts }) => {
+			const itemId = `suggestion:${id}`;
+			return {
+				record: attentionSource(
+					id,
+					what ?? "Review suggestion",
+					`/inbox/card/${encodeURIComponent(itemId)}?exact=1`,
+				),
+				kind: "follow_up",
+				...releaseRank(byItem.get(itemId)),
+				...facts,
+			} satisfies Candidate;
+		}),
+	];
+}
+
+async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
+	const deals = await readFlaggedBoardDeals(
+		db,
+		{ workspace: "all", account: null },
+		partner,
+	);
+	return deals.map(({ id, name, attention }) => ({
+		record: attentionSource(id, name, `/deals?deal=${id}`),
+		kind: "deal",
+		tier: attention.reason === "No next step" ? 1 : null,
+		created_at: attention.since,
+		ball_user_id: null,
+		ball_display_name: null,
+		due_on: null,
+		attention,
+	}));
+}
+
+async function readyWork(db: Tx, partnerId: string): Promise<Candidate[]> {
+	const work = await db
+		.selectFrom("doc_work as w")
+		.innerJoin("doc_event as e", (join) =>
+			join
+				.onRef("e.id", "=", "w.event_id")
+				.onRef("e.owner_user_id", "=", "w.owner_user_id"),
+		)
+		.leftJoin("commission as fee", (join) =>
+			join
+				.on("e.record_kind", "=", "deal")
+				.onRef("fee.deal_id", "=", "e.record_id"),
+		)
+		.select([
+			"w.id",
+			"w.title",
+			"w.created_at",
+			sql<number | null>`fee.expected::float8`.as("estimated_fee"),
+		])
+		.where("w.owner_user_id", "=", partnerId)
+		.where("w.state", "=", "ready")
+		.execute();
+	return work.map(({ id, title, ...facts }) => ({
+		record: attentionSource(id, title ?? "Review Doc work", "/"),
+		kind: "doc_work",
+		ball_user_id: partnerId,
+		ball_display_name: null,
+		tier: null,
+		due_on: null,
+		...facts,
+	}));
+}
+
+async function confirmedDates(db: Tx, partnerId: string): Promise<Candidate[]> {
+	const dates = await db
+		.selectFrom("critical_date as cd")
+		.innerJoin("deal as d", "d.id", "cd.deal_id")
+		.select([
+			"cd.id",
+			"cd.kind",
+			"cd.due_on",
+			"cd.created_at",
+			"cd.deal_id",
+			"d.name",
+		])
+		.where("d.owner_user_id", "=", partnerId)
+		.where("cd.status", "=", "open")
+		.execute();
+	return dates.map(({ id, kind, name, deal_id, due_on, created_at }) => ({
+		record: attentionSource(
+			id,
+			criticalDateLabel(kind),
+			`/deals?deal=${deal_id}`,
+		),
+		kind: "critical_date",
+		record_name: name,
+		ball_user_id: partnerId,
+		ball_display_name: null,
+		tier: null,
+		due_on,
+		created_at,
+	}));
+}
+
+async function meetingPreps(
+	db: Tx,
+	partnerId: string,
+	at: string,
+): Promise<Candidate[]> {
+	const agenda = await readStoredAgenda(db, partnerId);
+	if (!agenda) return [];
+	const { briefs } = await readAgendaPreps(db, partnerId, agenda, at);
+	return briefs.map(
+		({ meeting_id, subject, start_at, deal_id, deal_name }) => ({
+			record: attentionSource(meeting_id, subject, `/deals?deal=${deal_id}`),
+			kind: "meeting_prep",
+			record_name: deal_name,
+			ball_user_id: partnerId,
+			ball_display_name: null,
+			tier: null,
+			due_on: activityDay(start_at),
+			created_at: agenda.observed_at,
+			start_at,
+		}),
+	);
+}
+
+function priority(item: Candidate, days: number | null) {
+	if (
+		(item.kind === "critical_date" || item.date_id) &&
+		days !== null &&
+		days >= 0 &&
+		days <= 3
+	)
+		return [
+			1,
+			0,
+			days === 0
+				? "Confirmed date today"
+				: `Confirmed date in ${days} ${days === 1 ? "day" : "days"}`,
+		] as const;
+	if (item.tier === 1) return [1, 0, item.urgent ?? "Blocked deal"] as const;
+	if (days !== null && days < 0)
+		return [
+			2,
+			days,
+			`${-days} ${days === -1 ? "day" : "days"} overdue`,
+		] as const;
+	if (days === 0)
+		return [
+			3,
+			item.start_at ? Date.parse(item.start_at) : Infinity,
+			"Due today",
+		] as const;
+	if (item.estimated_fee)
+		return [
+			4,
+			-item.estimated_fee,
+			`Estimated fee $${item.estimated_fee.toLocaleString("en-US")}`,
+		] as const;
+	return [5, 0, `Waiting since ${activityDay(item.created_at)}`] as const;
+}
+
+function rank(item: Candidate, today: string) {
+	const days = item.due_on ? daysUntil(today, item.due_on) : null;
+	const [bucket, order, rank_reason] = priority(item, days);
+	const { created_at, urgent, date_id, ...facts } = item;
+	return {
+		bucket,
+		order,
+		age: Date.parse(created_at),
+		row: {
+			...facts,
+			tier: bucket === 1 ? (1 as const) : item.tier,
+			days_late: days !== null && days < 0 ? -days : null,
+			rank_reason,
+		},
+	};
+}
+
+type Ranked = ReturnType<typeof rank>;
+function compare(a: Ranked, b: Ranked) {
+	return (
+		a.bucket - b.bucket ||
+		a.order - b.order ||
+		a.age - b.age ||
+		a.row.record.ref.id.localeCompare(b.row.record.ref.id)
+	);
+}
+
+export async function readRankedHome(
+	db: Tx,
+	partnerId: string,
+	partner: string,
+	at: string,
+	cleared?: ReadonlySet<string>,
+	ownerDb: Tx = db,
+) {
+	const unavailable_sources: string[] = [];
+	async function source(
+		tx: Tx,
+		name: string,
+		load: () => Promise<Candidate[]>,
+	) {
+		const rows = await attempt(tx, load);
+		if (!rows) unavailable_sources.push(name);
+		return rows ?? [];
+	}
+	const moves = await source(db, "home", () =>
+		homeMoves(db, partnerId, at, cleared),
+	);
+	const work = await source(ownerDb, "doc_work", () =>
+		readyWork(ownerDb, partnerId),
+	);
+	const dates = await source(db, "critical_dates", () =>
+		confirmedDates(db, partnerId),
+	);
+	const meetings = await source(db, "meeting_preps", () =>
+		meetingPreps(db, partnerId, at),
+	);
+	const deals = await source(db, "deals", () => flaggedDeals(db, partner));
+	const confirmed = new Set(dates.map((date) => date.record.ref.id));
+	const today = activityDay(at);
+	const items = [
+		...moves.filter((move) => !move.date_id || !confirmed.has(move.date_id)),
+		...work,
+		...dates,
+		...meetings,
+		...deals,
+	]
+		.map((item) => rank(item, today))
+		.sort(compare)
+		.map(({ row }) => row);
+	return { items, unavailable_sources };
+}

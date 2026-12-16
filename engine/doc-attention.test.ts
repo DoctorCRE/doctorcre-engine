@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { readDocAttention } from "./doc-attention.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { readRankedHome } from "./doc-rank.ts";
+import { nextPartnerRead } from "./next-connection.ts";
 import {
 	claim,
 	cleanup,
+	connectionString,
 	db,
 	deal,
+	dealWithoutRoles,
 	foreignMail,
 	issue,
 	mail,
@@ -211,6 +217,7 @@ test("Doc counts a handed-off workflow suggestion once for the recipient", async
 	assert.partialDeepStrictEqual(handedOff[0], {
 		kind: "follow_up",
 		tier: 1,
+		rank_reason: "Partner ask",
 		ball_user_id: other,
 		ball_display_name: "Example Two",
 		href: `/inbox/card/suggestion%3A${suggestion}?exact=1`,
@@ -246,3 +253,43 @@ for (const linked of [true, false]) {
 		);
 	});
 }
+
+test("Doc takes Home's first 20 and reports missing work access without losing other sources", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const at = "2026-01-03T17:00:00Z";
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into next_step (deal_id, what, owner_party_id) values ('${dealWithoutRoles}', 'Check terms', '${owner}');
+		insert into commission (deal_id, expected) values ('${deal}', 10000);
+		with events as (
+			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			select 'review-' || n, 'deal_quiet', '${owner}', 'deal', '${deal}', '1' from generate_series(1, 21) n returning id
+		)
+		insert into doc_work (event_id, owner_user_id, state, title, why_now, finished_at, run_ceiling_seconds, spend_ceiling_cents)
+		select id, '${owner}', 'ready', 'Review work', 'Ready for review', now(), 120, 10 from events;
+		commit;
+	`);
+	await nextPartnerRead(connectionString, "joe", async (tx) => {
+		const remaining = await docLinkOwnerTransaction(
+			connectionString,
+			owner,
+			async (ownerDb) => {
+				const args = [tx, owner, "joe", at, undefined, ownerDb] as const;
+				const home = await readRankedHome(...args);
+				const doc = await readDocAttention(...args);
+				assert.deepEqual(doc.unavailable_sources, []);
+				assert.equal(home.items[0]?.kind, "doc_work");
+				assert.deepEqual(doc.items, home.items.slice(0, 20));
+				assert.equal(doc.total, home.items.length);
+				assert.ok(doc.total > 20);
+				return home.items.filter((item) => item.kind !== "doc_work");
+			},
+		);
+		const legacy = await readDocAttention(tx, owner, "joe", at);
+		assert.deepEqual(legacy.unavailable_sources, ["doc_work"]);
+		assert.ok(legacy.items.some((item) => item.record.label === "Check terms"));
+		assert.deepEqual(legacy.items, remaining);
+	});
+});
