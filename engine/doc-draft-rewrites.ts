@@ -27,7 +27,11 @@ import {
 	validCopy,
 	writingOutcome,
 } from "./doc-rewrite-prompt.ts";
-import { mandatoryTemplate, writingBasis } from "./doc-writing.ts";
+import {
+	emailTemplate,
+	mandatoryTemplate,
+	writingBasis,
+} from "./doc-writing.ts";
 import { dailyRewriteRestriction } from "./lead-management/daily-outreach.ts";
 import { DocNotices, recordDocWorkReady } from "./live/doc-notices.ts";
 import type { LivePublishEnv } from "./live/publish.ts";
@@ -66,7 +70,7 @@ const emailTarget = z.discriminatedUnion("kind", [
 		turn_id: z.guid().lowercase(),
 	}),
 	z.strictObject({
-		kind: z.literal("reply"),
+		kind: z.enum(["reply", "doc_email"]),
 		draft_id: z.guid().lowercase(),
 		version: z.int32().positive(),
 	}),
@@ -495,6 +499,13 @@ export async function finishRewrite(
 		result &&
 		"body" in result &&
 		(!validCopy(result, current.writing.facts) ||
+			(current.ref &&
+				(await emailTemplate(
+					tx,
+					current.ref,
+					result,
+					current.writing.instruction,
+				))) ||
 			(current.sourceId &&
 				(await mandatoryTemplate(
 					tx,

@@ -5,6 +5,7 @@ import type {
 	ComposeTarget,
 	EmailRewrite,
 	Facts,
+	NewRecord,
 	Reader,
 	Writing,
 } from "../shared/doc-writing.ts";
@@ -12,6 +13,8 @@ import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import { heldEmails } from "./contact-holds.ts";
 import { partnerAddress } from "./deals/attention.ts";
+import { checkDocEmailDestination, draftRow } from "./doc-email.ts";
+import { emailRecord, targetRef } from "./doc-email-draft.ts";
 import {
 	checkMandatoryActionRules,
 	checkMandatoryProposalTemplate,
@@ -285,6 +288,15 @@ async function linkedFacts(tx: Tx, owner: string, id: string, ask: string) {
 		owner,
 	);
 	if (!record || !("critical_dates" in record)) return missing;
+	return { ids, ...dealFacts(record, ask) };
+}
+function dealFacts(
+	record: Extract<
+		NonNullable<Awaited<ReturnType<typeof readDocRecord>>>,
+		{ critical_dates: unknown }
+	>,
+	ask: string,
+) {
 	const phase = record.phase;
 	const allowed: string[] = [];
 	if (phase && /\b(?:stage|phase)\b/i.test(ask)) allowed.push(phase);
@@ -305,7 +317,6 @@ async function linkedFacts(tx: Tx, owner: string, id: string, ask: string) {
 	for (const date of dates)
 		allowed.push(`${date.kind.replaceAll("_", " ")} ${date.due_on}`);
 	return {
-		ids,
 		phase,
 		dates,
 		allowed,
@@ -409,6 +420,8 @@ export async function writingBasis(
 	input: DraftText & { instruction: string },
 	claim = false,
 ) {
+	if (target.kind === "doc_email")
+		return polishEmail(tx, owner, target, input, claim);
 	const actor = await tx
 		.selectFrom("party")
 		.select("name")
@@ -453,6 +466,7 @@ export async function writingBasis(
 	});
 	return {
 		writing,
+		ref: undefined,
 		sourceId: reply?.sourceId,
 		clarify: reply?.clarify ?? false,
 		stamp: { basis, scope: reply ? "saved" : "local" },
@@ -506,7 +520,7 @@ export async function workbenchMail(tx: Tx, owner: string, id: string) {
 export async function firstReply(
 	tx: Tx,
 	owner: string,
-	target: ComposeTarget,
+	target: Extract<ComposeTarget, { kind: "email" }>,
 	instruction: string,
 	claim = false,
 ) {
@@ -591,4 +605,172 @@ async function draftLength(tx: Tx): Promise<Writing["draft_length"]> {
 		(p) => p.key === "draft_length",
 	)?.value;
 	return value === "short" || value === "detailed" ? value : "standard";
+}
+
+export function emailTemplate(
+	tx: Tx,
+	ref: NewRecord,
+	copy: DraftText,
+	instruction: string,
+) {
+	return checkMandatoryProposalTemplate(
+		tx,
+		{
+			kind: "new_email",
+			target: { ref },
+			subject: copy.subject,
+			body: copy.body,
+		},
+		ref,
+		undefined,
+		instruction,
+	);
+}
+
+export async function newEmail(
+	tx: Tx,
+	owner: string,
+	ref: NewRecord,
+	recipient: string,
+	instruction: string,
+	claim = false,
+) {
+	const record = await emailRecord(tx, owner, ref);
+	if (!record) return missing;
+	const { source, contacts, cc, deal, revision } = record;
+	const selected = contacts.filter((c) => c.address === recipient);
+	const [reader] = selected;
+	if (!reader || !cc) return changed;
+	const actor = await tx
+		.selectFrom("party")
+		.select("name")
+		.where("id", "=", owner)
+		.executeTakeFirstOrThrow();
+	const { ask, required } = outboundEdits(instruction);
+	const details = deal ? dealFacts(deal, ask) : undefined;
+	const context = { ...ref, email_workbench: { recipient } };
+	const guidance = await claimGuidance(tx, context);
+	const rules = await checkMandatoryActionRules(
+		tx,
+		{ kind: "new_email", target: { ref } },
+		context,
+		{},
+	);
+	const audience: Reader["role"] =
+		ref.kind !== "deal"
+			? ref.kind
+			: reader.role === "client_contact" || reader.role === "client"
+				? "client"
+				: "other";
+	const readers = await readersFor(tx, [cc], null);
+	readers.unshift({ name: reader.name, role: audience });
+	const { ids, style } = await styleFor(
+		tx,
+		owner,
+		{
+			audience,
+			purpose: "first",
+			address: recipient,
+			source: ref.id,
+			conversation: null,
+			depth: 0,
+		},
+		claim,
+	);
+	const facts: Facts = {
+		sender: actor.name,
+		readers,
+		thread: [],
+		incomplete: false,
+		allowed: details?.allowed ?? [],
+		required,
+		attachments: [],
+		signoff: actor.name,
+	};
+	const length = await draftLength(tx);
+	const writing: ComposeClaim["writing"] = {
+		mode: "new",
+		current: null,
+		instruction,
+		draft_length: length,
+		facts,
+		style,
+	};
+	const basis = sortedHash({
+		owner,
+		ref,
+		selected,
+		cc,
+		revision,
+		details,
+		facts,
+		guidance: guidance.digest,
+		rules,
+		length,
+		styleIds: ids,
+	});
+	const clarify =
+		!!details?.ambiguous ||
+		!!rules.length ||
+		["review", "ambiguous", "stale", "narrow"].includes(
+			guidance.packet.task_guidance?.status ?? "",
+		);
+	return { source, guidance, basis, writing, clarify };
+}
+
+async function polishEmail(
+	tx: Tx,
+	owner: string,
+	target: Extract<EmailRewrite["target"], { kind: "doc_email" }>,
+	input: DraftText & { instruction: string },
+	claim: boolean,
+) {
+	const draft = await draftRow(tx, target.draft_id);
+	if (!draft) return missing;
+	const [recipient] = draft.recipients;
+	if (
+		!recipient ||
+		draft.recipients.length !== 1 ||
+		(await checkDocEmailDestination(tx, draft, draft.recipients))
+	)
+		return changed;
+	const ref = targetRef.parse({ kind: draft.target_kind, id: draft.target_id });
+	const { instruction, ...copy } = input;
+	const current = await newEmail(tx, owner, ref, recipient, instruction, claim);
+	if (current instanceof Refusal) return current;
+	const attachments = await tx
+		.selectFrom("document")
+		.select(["id", "name", "version", "sha256"])
+		.where(sql<boolean>`id=any(${draft.document_ids}::uuid[])`)
+		.limit(draft.document_ids.length)
+		.orderBy("id")
+		.execute();
+	if (attachments.length !== draft.document_ids.length) return changed;
+	const facts = {
+		...current.writing.facts,
+		attachments: attachments.map((d) => d.name),
+		signoff: closing(copy.body, current.writing.facts.sender),
+	};
+	const writing = {
+		...current.writing,
+		current: copy,
+		mode: "rewrite" as const,
+		facts,
+	};
+	const template = await emailTemplate(tx, ref, copy, instruction);
+	return {
+		writing,
+		ref,
+		sourceId: undefined,
+		clarify: current.clarify || !!template,
+		stamp: {
+			scope: "saved",
+			basis: sortedHash({
+				target,
+				basis: current.basis,
+				attachments,
+				template,
+			}),
+		},
+	};
 }

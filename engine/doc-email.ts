@@ -22,6 +22,7 @@ import {
 import {
 	createDocEmailDraft,
 	docEmailValues,
+	emailRecord,
 	targetRef,
 	uuid,
 } from "./doc-email-draft.ts";
@@ -367,14 +368,17 @@ export async function checkDocEmailDestination(
 ) {
 	const {
 		rows: [destination],
-	} = await sql<{ live: boolean; known: boolean }>`
+	} = await sql<{ live: boolean; known: boolean; workbench: boolean }>`
 		select doc_email_destination(d) as live,
+			exists(select from doc_turn t where t.id = d.id and t.context ? 'email_workbench') as workbench,
 			doc_email_known_recipients(d, ${recipients}::text[]) is true as known
 		from doc_email_draft d where id = ${draft.id}
 	`.execute(tx);
 	if (!destination?.live) return { reason: "destination_unavailable" };
 	if (!destination.known)
 		return { reason: "recipient_blocked", hold_reason: null };
+	if (destination.workbench)
+		return checkWorkbenchRecipients(tx, draft, recipients);
 	if (draft.target_kind === "deal") {
 		const comments = await projectClauseEmailDraftComments(tx, draft.id);
 		if (comments && isClauseCommentsUnavailable(comments))
@@ -405,6 +409,24 @@ export async function checkDocEmailDestination(
 	return held
 		? { reason: "recipient_blocked", hold_reason: held.reason }
 		: null;
+}
+
+async function checkWorkbenchRecipients(
+	tx: Transaction<DB>,
+	draft: DocEmailDraft,
+	recipients: string[],
+) {
+	const ref = targetRef.parse({ kind: draft.target_kind, id: draft.target_id });
+	const record = await emailRecord(tx, draft.owner_user_id, ref);
+	if (!record) return { reason: "destination_unavailable" };
+	if (
+		!record.cc ||
+		recipients.some(
+			(address) => !record.contacts.some((c) => c.address === address),
+		)
+	)
+		return { reason: "recipient_blocked", hold_reason: null };
+	return null;
 }
 
 function recipientHolds(draft: DocEmailDraft, recipients: string[]) {

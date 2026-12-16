@@ -2,6 +2,7 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { Compose, Question } from "../shared/doc-writing.ts";
 import { Refusal } from "./answer.ts";
+import { docEmailValues, targetRef } from "./doc-email-draft.ts";
 import { emailDeals } from "./doc-knowledge-gates.ts";
 import { docEvidenceAccess, replyTarget } from "./doc-reply-evidence.ts";
 import {
@@ -11,7 +12,12 @@ import {
 	validCopy,
 } from "./doc-rewrite-prompt.ts";
 import type { compositionSources, DocClaimState } from "./doc-tools.ts";
-import { firstReply, mandatoryTemplate, replySource } from "./doc-writing.ts";
+import {
+	firstReply,
+	mandatoryTemplate,
+	newEmail,
+	replySource,
+} from "./doc-writing.ts";
 import { lockReplyReviewConversation } from "./home-email-thread.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -23,15 +29,23 @@ const target = z.strictObject({
 	id: z.guid().lowercase(),
 	workflow: z.literal("email_reply"),
 });
+const recipient = docEmailValues.shape.recipients.element;
+const record = targetRef.strict();
 export const compose = z.strictObject({
 	idempotency_key: z.guid().lowercase(),
-	target,
+	target: z.union([target, record.extend({ recipient })]),
 	instruction: emailInput.shape.instruction,
 }) satisfies z.ZodType<Compose>;
 export const workbench = target.extend({
 	email_workbench: z.strictObject({ basis: z.string() }),
 });
-type Context = z.infer<typeof workbench>;
+export const compositionContext = z.union([
+	workbench,
+	record.extend({
+		email_workbench: z.strictObject({ basis: z.string(), recipient }),
+	}),
+]);
+type Context = z.infer<typeof compositionContext>;
 const missing = new Refusal(404, "not_found");
 const changed = new Refusal(409, "draft_changed");
 
@@ -84,11 +98,20 @@ function clarification(need: Question["need"]) {
 	};
 }
 
-export async function prepareReply(
+export async function prepareComposition(
 	tx: Tx,
 	owner: string,
 	{ target, instruction }: Compose,
 ) {
+	if (target.kind !== "email") {
+		const { recipient, ...ref } = target;
+		const current = await newEmail(tx, owner, ref, recipient, instruction);
+		if (current instanceof Refusal) throw new SaveRefusal(current);
+		return {
+			context: { ...ref, email_workbench: { basis: current.basis, recipient } },
+			answer: current.clarify ? clarification("context") : null,
+		};
+	}
 	await lockReplyReviewConversation(tx, target.id);
 	const current = await firstReply(tx, owner, target, instruction);
 	if (current instanceof Refusal) throw new SaveRefusal(current);
@@ -99,17 +122,32 @@ export async function prepareReply(
 	};
 }
 
-async function resolveReply(
+async function resolveComposition(
 	tx: Tx,
 	owner: string,
 	context: Context,
 	instruction: string,
 	claim = false,
 ) {
-	const { email_workbench, ...target } = context;
-	const current = await firstReply(tx, owner, target, instruction, claim);
+	const current =
+		context.kind === "email"
+			? await firstReply(
+					tx,
+					owner,
+					{ kind: "email", id: context.id, workflow: context.workflow },
+					instruction,
+					claim,
+				)
+			: await newEmail(
+					tx,
+					owner,
+					{ kind: context.kind, id: context.id },
+					context.email_workbench.recipient,
+					instruction,
+					claim,
+				);
 	if (current instanceof Refusal) return current;
-	if (current.clarify || current.basis !== email_workbench.basis)
+	if (current.clarify || current.basis !== context.email_workbench.basis)
 		return changed;
 	return current;
 }
@@ -123,12 +161,19 @@ export function claimComposition(
 ) {
 	return nextTransaction(writer, "job", async (tx) => {
 		await setNextReadViewer(tx, owner);
-		const current = await resolveReply(tx, owner, context, instruction, true);
+		const current = await resolveComposition(
+			tx,
+			owner,
+			context,
+			instruction,
+			true,
+		);
 		if (current instanceof Refusal) return current;
 		const state = await register(
 			tx,
-			current.mail,
-			current.deals.ids,
+			"mail" in current
+				? { mail: current.mail, deals: current.deals.ids }
+				: { record: current.source },
 			current.guidance,
 		);
 		if (!state) return changed;
@@ -146,11 +191,24 @@ export async function composeAnswer(
 ) {
 	const answer = z.union([question, rewriteText]).safeParse(value).data;
 	if (!answer) return;
-	await lockReplyReviewConversation(tx, context.id);
-	const current = await resolveReply(tx, owner, context, instruction);
+	if (context.kind === "email")
+		await lockReplyReviewConversation(tx, context.id);
+	const current = await resolveComposition(tx, owner, context, instruction);
 	if (current instanceof Refusal) return current;
 	if ("need" in answer) return clarification(answer.need);
 	if (!validCopy(answer, current.writing.facts)) return;
+	if (context.kind !== "email")
+		return {
+			kind: "answer",
+			text: "Review the new email.",
+			sources: Object.keys(state.sources),
+			proposal: {
+				kind: "new_email",
+				source: context.kind + ":" + context.id,
+				recipients: [context.email_workbench.recipient],
+				...answer,
+			},
+		};
 	const evidence = Object.values(state.sources).map((source) => ({
 		...source.ref,
 		...(source.ref.kind === "knowledge" &&
@@ -184,7 +242,7 @@ export async function checkReplyEdits(
 		.safeParse(edits).data;
 	if (!copy) throw new SaveRefusal(new Refusal(400, "invalid_field_value"));
 	await lockReplyReviewConversation(tx, context.id);
-	const current = await resolveReply(tx, owner, context, instruction);
+	const current = await resolveComposition(tx, owner, context, instruction);
 	if (current instanceof Refusal) throw new SaveRefusal(current);
 	if (
 		!validCopy(copy, current.writing.facts) ||
@@ -218,7 +276,7 @@ export async function proposalBasis(
 		return missing;
 	if (turn.confirmation_key) return changed;
 	if (!(await docEvidenceAccess(tx, owner, turn)).safe) return missing;
-	const current = await resolveReply(tx, owner, context, turn.question);
+	const current = await resolveComposition(tx, owner, context, turn.question);
 	if (current instanceof Refusal) return current;
 	const { email_workbench: _stamp, ...source } = context;
 	const revised = await firstReply(tx, owner, source, input.instruction, claim);
@@ -239,6 +297,7 @@ export async function proposalBasis(
 		current: copy,
 	};
 	return {
+		ref: undefined,
 		sourceId: context.id,
 		writing,
 		clarify: revised.clarify,

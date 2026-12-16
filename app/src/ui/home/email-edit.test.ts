@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { emailRequest, emailStatus, instructionFor, selectedPassage, withinPassage } from "./email-edit.ts";
+import {
+  composition,
+  emailRequest,
+  emailStatus,
+  instructionFor,
+  selectedPassage,
+  withinPassage,
+} from "./email-edit.ts";
 
 // App CI installs dependencies only under app/, including the parser's Zod dependency.
 const zod = import.meta.resolve("zod");
@@ -86,4 +93,23 @@ test("polish names the unconfirmed turn explicitly", () => {
   };
   assert.ok(emailRequest.safeParse(value).success);
   assert.ok(!emailRequest.safeParse({ ...value, target: { ...value.target, editor_id: id } }).success);
+});
+
+test("a new email requires one explicit record and address, polish uses the saved draft version", () => {
+  const id = crypto.randomUUID();
+  const base = { idempotency_key: id, instruction: "Ask about Thursday" };
+  for (const kind of ["deal", "lead", "vendor"]) {
+    const target = { kind, id, recipient: "reader@example.test" };
+    assert.ok(composition.safeParse({ ...base, target }).success);
+    for (const change of [{ recipient: undefined }, { recipient: "" }, { editor_id: id }, { workflow: "email_reply" }])
+      assert.ok(!composition.safeParse({ ...base, target: { ...target, ...change } }).success);
+  }
+  const request = {
+    ...base,
+    subject: "Plan",
+    body: "Thursday?",
+    target: { kind: "doc_email", draft_id: id, version: 1 },
+  };
+  assert.ok(emailRequest.safeParse(request).success);
+  assert.ok(!emailRequest.safeParse({ ...request, recipients: ["other@example.test"] }).success);
 });

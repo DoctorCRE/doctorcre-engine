@@ -1172,3 +1172,47 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-focus-host:has(.home-email-slot) .home-embedded-review .home-first-reply textarea { min-block-size: calc(3lh + 2 * var(--space-3)); }
 .home-first-reply label { display: grid; gap: var(--space-1); }
 .home-first-reply :is(input, textarea) { min-inline-size: 0; inline-size: 100%; box-sizing: border-box; }
+
+.home-focus-host .home-write-email {
+  float: inline-end;
+  min-block-size: 28px;
+  font-size: var(--font-size-small);
+  color: var(--accent-ink);
+}
+.home-new-email {
+  clear: both;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  padding-block: var(--space-2);
+}
+.home-new-email :is(fieldset, .doc-chat__email-field, .doc-chat__email) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.home-new-email :is(input, textarea, select) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: var(--space-2);
+  background: var(--fill);
+  color: var(--fg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-2);
+  font: inherit;
+}
+.home-new-email :is(h3,p,ul) { margin-block: 0; }
+.home-new-email .doc-chat__email-field textarea { min-block-size: 6lh; }
+.home-new-email .doc-chat__waiting-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.home-new-email .doc-chat__email-copies li { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.home-new-email .doc-chat__email-outcome svg { inline-size: 1em; block-size: 1em; }
+@media (min-width: 760px) and (pointer: fine) {
+  .home-new-email .doc-chat__email-field { grid-template-columns: 68px minmax(0, 1fr); align-items: baseline; }
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .home-focus-host .home-write-email, .home-new-email :is(input, select, button) { min-block-size: 44px; }
+}

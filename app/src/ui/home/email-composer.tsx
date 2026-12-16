@@ -1,21 +1,34 @@
-import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AttributedDraft, DraftText } from "../../../../shared/doc.ts";
-import type { EmailRewrite } from "../../../../shared/doc-writing.ts";
+import type { Destinations, EmailRewrite, NewRecord } from "../../../../shared/doc-writing.ts";
+import {
+  DocRequestFailed,
+  docEmailDraft,
+  type EmailDraft,
+  EmailDraftCard,
+  type EmailFetch,
+  type PolishProps,
+  readDraftJson,
+} from "../doc-email-card.tsx";
 import type { DocLinkRequest } from "../doc-link.ts";
 import { UnconfirmedRewrite, WritingChanged } from "../draft-steering.ts";
-import type { DraftEdit } from "./draft-edits.ts";
+import type { DraftEdit, TextDraft } from "./draft-edits.ts";
 import {
   composition,
   instructionFor,
   type Passage,
   type ReplyOffer,
+  readDestinations,
+  reopenEmail,
   replyOffer,
   requestEmail,
+  type SavedTurn,
+  savedTurn,
   saveReply,
   selectedPassage,
   withinPassage,
-  writeReply,
+  writeEmail,
 } from "./email-edit.ts";
 
 type Mode = "Ask" | "Leave note" | "Email";
@@ -29,7 +42,13 @@ export type EmailMemory = {
   source?: string;
   proposal?: ProposalCopy;
 };
+type BoundEmail = { record: NewRecord; request: DocLinkRequest; actor: string; key: string };
 type Host = {
+  bound: BoundEmail | undefined;
+  writing: boolean;
+  toggle: () => void;
+  saved: SavedTurn | undefined;
+  save: (receipt: SavedTurn) => void;
   memory: EmailMemory;
   mode: Mode;
   choose(mode: Mode): void;
@@ -40,7 +59,28 @@ type Host = {
 };
 const Context = createContext<Host | null>(null);
 
-export function EmailHost({ memory, children }: { memory: EmailMemory | undefined; children: ReactNode }) {
+export function EmailHost({
+  memory,
+  children,
+  bound,
+}: {
+  memory: EmailMemory | undefined;
+  children: ReactNode;
+  bound?: BoundEmail | undefined;
+}) {
+  const [saved, setSaved] = useState(() =>
+    bound && history.state?.homeEmail?.key === bound.key
+      ? savedTurn.safeParse(history.state.homeEmail).data
+      : undefined,
+  );
+  const [writing, open] = useState(!!saved);
+  function save(receipt: SavedTurn) {
+    setSaved(receipt);
+    history.replaceState({ ...history.state, homeEmail: { key: bound?.key, ...receipt } }, "");
+  }
+  function toggle() {
+    open(!writing);
+  }
   const [mode, setMode] = useState<Mode>(memory?.mode ?? "Ask");
   useLayoutEffect(() => setMode(memory?.mode ?? "Ask"), [memory]);
   const [available, register] = useState(false);
@@ -49,7 +89,9 @@ export function EmailHost({ memory, children }: { memory: EmailMemory | undefine
     if (memory) memory.mode = next;
     setMode(next);
   };
-  const host = memory ? { memory, mode, choose, available, register, slot, mount } : null;
+  const host = memory
+    ? { bound, writing, toggle, saved, save, memory, mode, choose, available, register, slot, mount }
+    : null;
   return <Context value={host}>{children}</Context>;
 }
 
@@ -474,7 +516,7 @@ function ReplyEditor({
     setWaiting(true);
     setMessage("");
     try {
-      const result = await writeReply(request, command, controller.signal, () => {
+      const result = await writeEmail(request, command, controller.signal, () => {
         if (!pending.current) setMessage("Couldn’t confirm cancellation. Any reply stays private.");
       });
       if (controller.signal.aborted) return;
@@ -483,6 +525,7 @@ function ReplyEditor({
         setMessage(result.text);
         return;
       }
+      if (result.kind !== "reply") return;
       memory.submitted = instruction;
       memory.brief = "";
       setInstruction("");
@@ -656,5 +699,243 @@ function ReplyEditor({
         slot,
       )}
     </>
+  );
+}
+
+export function NewEmailAction() {
+  const host = useComposer();
+  if (!host?.bound) return null;
+  return (
+    <button type="button" className="v2-btn v2-btn--quiet home-write-email" onClick={host.toggle}>
+      {host.writing ? "Back to move" : host.saved ? "Saved draft" : "Write email"}
+    </button>
+  );
+}
+
+export function NewEmail() {
+  const host = useComposer();
+  if (!host?.writing || !host.bound) return null;
+  return (
+    <div className="home-new-email">
+      {host.saved ? (
+        <SavedEmail bound={host.bound} receipt={host.saved} />
+      ) : (
+        <ComposeEmail bound={host.bound} save={host.save} />
+      )}
+    </div>
+  );
+}
+
+function ComposeEmail({ bound: { request, record }, save }: { bound: BoundEmail; save: (receipt: SavedTurn) => void }) {
+  const [offer, setOffer] = useState<Destinations | null>();
+  const [chosen, choose] = useState("");
+  const [brief, edit] = useState("");
+  const [message, notice] = useState("");
+  const [waiting, wait] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const key = useRef<string | null>(null);
+  const { kind, id } = record;
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readDestinations(request, { kind, id }, signal).then(
+      (value) => {
+        if (!signal.aborted) setOffer(value);
+      },
+      () => {
+        if (!signal.aborted) setOffer(null);
+      },
+    );
+    return () => {
+      controller.abort();
+      pending.current?.abort();
+    };
+  }, [request, kind, id]);
+  if (offer === undefined) return <p role="status">Checking recipients…</p>;
+  if (!offer?.recipients.length || !offer.cc)
+    return <p role="status">Recipient or partner CC unavailable or on hold.</p>;
+  const recipient = offer.recipients.length === 1 ? offer.recipients[0]?.address : chosen;
+  function cancel() {
+    pending.current?.abort();
+    pending.current = null;
+    key.current = null;
+    wait(false);
+    notice("");
+  }
+  async function submit() {
+    if (pending.current) return;
+    const command = composition.safeParse({
+      target: { kind, id, recipient },
+      idempotency_key: key.current ?? crypto.randomUUID(),
+      instruction: brief,
+    }).data;
+    if (!command) return;
+    key.current = command.idempotency_key;
+    const controller = new AbortController();
+    pending.current = controller;
+    wait(true);
+    notice("");
+    try {
+      const result = await writeEmail(request, command, controller.signal, () =>
+        notice("Couldn’t confirm cancellation. Any saved draft stays private."),
+      );
+      if (controller.signal.aborted) return;
+      key.current = null;
+      if (result.kind === "new") save({ turnId: result.turnId, conversation_id: result.conversation_id });
+      else if (result.kind === "clarification") notice(result.text);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        notice(
+          error instanceof WritingChanged
+            ? "Recipient or record changed. Reopen Write email to review."
+            : "Couldn’t reach Doc. Try again.",
+        );
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        wait(false);
+      }
+    }
+  }
+  return (
+    <form
+      className="home-first-reply"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <label>
+        To
+        <select
+          aria-label="Recipient"
+          value={recipient}
+          disabled={waiting}
+          onChange={(e) => {
+            cancel();
+            choose(e.currentTarget.value);
+          }}
+        >
+          {offer.recipients.length > 1 && <option value="">Choose a recipient</option>}
+          {offer.recipients.map(({ name, address }) => (
+            <option key={address} value={address}>
+              {name} · {address}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p>CC {offer.cc}</p>
+      <label>
+        Email instructions
+        <textarea
+          rows={3}
+          value={brief}
+          onChange={(e) => {
+            cancel();
+            edit(e.currentTarget.value);
+          }}
+        />
+      </label>
+      {message && <p role="status">{message}</p>}
+      {[...brief].length > 4000 && <p role="alert">Use up to 4,000 characters.</p>}
+      <div className="home-email-tools">
+        {waiting ? (
+          <>
+            <span role="status">Writing email…</span>
+            <button type="button" className="v2-btn v2-btn--quiet" onClick={cancel}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button
+            type="submit"
+            className="v2-btn v2-btn--primary"
+            disabled={!recipient || !brief.trim() || [...brief].length > 4000}
+          >
+            Create draft
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function savedRequest(request: DocLinkRequest): EmailFetch {
+  return async (path, schema, { signal, body }) => {
+    const response = await request(path.startsWith("/api/") ? path : "/api/engine/doc" + path, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      cache: "no-store",
+      ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    if (!response.ok) throw new DocRequestFailed(response.status, readDraftJson(await response.text()));
+    return schema.parse(await response.json());
+  };
+}
+function SavedEmail({ bound: { actor, request, record }, receipt }: { bound: BoundEmail; receipt: SavedTurn }) {
+  const [current, setCurrent] = useState<{
+    draft: EmailDraft;
+    storage: (field: string, id: string) => TextDraft;
+  } | null>();
+  const { kind, id } = record;
+  const docFetch = useMemo(() => savedRequest(request), [request]);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load() {
+      await reopenEmail(request, receipt, { kind, id }, signal);
+      const draft = await docFetch("/email-drafts/" + receipt.turnId, docEmailDraft, { signal });
+      if (
+        draft.unavailable ||
+        draft.id !== receipt.turnId ||
+        draft.conversation_id !== receipt.conversation_id ||
+        draft.target_id !== id ||
+        draft.target_kind !== kind
+      )
+        throw Error("Draft unavailable");
+      const { privateTextDraft } = await import(new URL("./private-session.js", import.meta.url).href);
+      if (!signal.aborted)
+        setCurrent({ draft, storage: (field, name) => privateTextDraft(window, actor, field, name) });
+    }
+    void load().catch(() => {
+      if (!signal.aborted) setCurrent(null);
+    });
+    return () => controller.abort();
+  }, [request, actor, docFetch, receipt, kind, id]);
+  if (!current)
+    return (
+      <p role="status">
+        {current === null ? "This draft is unavailable. Check the private conversation." : "Loading draft…"}
+      </p>
+    );
+  return (
+    <EmailDraftCard
+      draft={current.draft}
+      storage={current.storage}
+      disabled={false}
+      docFetch={docFetch}
+      polish={PolishEmail}
+    />
+  );
+}
+function PolishEmail({ id, version, text, disabled, apply, undo, block, refresh }: PolishProps) {
+  const [memory] = useState<EmailMemory>({});
+  const [stale, review] = useState(false);
+  return (
+    <EmailComposer
+      memory={memory}
+      block={block}
+      review={review}
+      stale={stale}
+      selection={undefined}
+      editor={{
+        target: { kind: "doc_email", draft_id: id, version },
+        basis: JSON.stringify([id, version]),
+        refresh,
+        text,
+        disabled,
+        apply,
+        undo,
+      }}
+    />
   );
 }

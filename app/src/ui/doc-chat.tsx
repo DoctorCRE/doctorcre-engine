@@ -7,7 +7,6 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -20,7 +19,6 @@ import {
   type DocConversationDetail,
   type DocConversationList,
   type DocTurn,
-  type DraftText,
   docMeetingHref,
 } from "../../../shared/doc.ts";
 import type { DocumentExtraction } from "../../../shared/documents.ts";
@@ -71,6 +69,20 @@ import {
 } from "./doc-companion";
 import { DocDebrief, debriefProposal, debriefReceipt, reviewedBroker } from "./doc-debrief";
 import {
+  DocRequestFailed,
+  type DraftTextWithProvenance,
+  docEmailDraft,
+  type EmailDraft,
+  EmailDraftCard,
+  emailDestination,
+  emailField,
+  emailFieldLabels,
+  emailRecipients,
+  emailValues,
+  readDraftJson,
+  reportDocReadFailure,
+} from "./doc-email-card.tsx";
+import {
   type DocChoice,
   type DocLink,
   docChoices,
@@ -97,14 +109,7 @@ import {
 import { DocVisuals, docVisuals } from "./doc-visuals";
 import { DocWatches } from "./doc-watches.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
-import {
-  type DraftProvenance,
-  editDraftBody,
-  manualDraft,
-  readDraftProvenance,
-  rebaseDraftProvenance,
-  serializeDraftProvenance,
-} from "./home/draft-edits.ts";
+import { editDraftBody, readDraftProvenance, serializeDraftProvenance } from "./home/draft-edits.ts";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { homeNoteBody, submitHomeNote } from "./home/home-doc-note.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
@@ -114,7 +119,6 @@ import { words } from "./knowledge-values";
 import { createLeadClient, type EnrollmentPreview, useLeadMutation, useLeadRead } from "./lead-management/client";
 import { mountLiveRefresh } from "./live-channel";
 import { vendorOutreachSession } from "./vendor-relationship.ts";
-import { refreshWhileVisible } from "./visible-refresh";
 
 // The app's Content Security Policy blocks dynamic code evaluation.
 z.config({ jitless: true });
@@ -184,7 +188,7 @@ type RecordSkillSession =
   | z.infer<typeof vendorOutreachSession>
   | z.infer<typeof dealSkillSession>;
 type VendorOutreachSession = z.infer<typeof vendorOutreachSession>;
-const emailField = z.enum(["recipients", "subject", "body"]);
+
 const emailRevisionContext = emailSkill.and(
   z.object({
     email_revision: z.object({
@@ -320,7 +324,7 @@ const planDateFields = z.object({
   source: z.string(),
   note: z.string().nullish(),
 });
-const emailValues = replyFields.extend({ recipients: z.array(z.string()) });
+
 const savePlan = z.object({
   kind: z.literal("save_plan"),
   lines: z
@@ -533,31 +537,6 @@ const proposalDraft = z.object({
   ]),
   idempotency_key: z.guid().optional(),
 });
-const emailCopy = z.object({
-  recipient: z.string(),
-  draft_id: z.guid(),
-  version: draftVersion,
-  attempt_id: z.guid().nullable(),
-  outcome: z.enum(["confirmed_sent", "pending", "failed"]),
-  email_activity_id: z.guid().nullish(),
-  // eslint-disable-next-line no-restricted-syntax -- The Engine flag only permits a manual retry of a proven-unsent copy.
-  retry_eligible: z.boolean(),
-  refusal_reason: z.string().nullish(),
-  review_required_at: z.string().nullish(),
-  failure_reason: z.string().nullish(),
-});
-const docEmailDraft = emailValues.extend({
-  unavailable: z.literal(true).optional(),
-  id: z.guid(),
-  conversation_id: z.guid(),
-  target_kind: z.enum(["deal", "lead", "vendor"]),
-  target_id: z.guid(),
-  version: draftVersion,
-  approved: z.boolean(),
-  cc: z.string().nullish(),
-  copies: z.array(emailCopy),
-});
-const emailRetryReceipt = emailCopy.pick({ draft_id: true, version: true }).extend({ attempt_id: z.guid() });
 const artifactFields = {
   deal_id: z.guid(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -668,6 +647,7 @@ const chatTurn = z
         unavailableEmailQuote,
         emailQuoteAsk,
         recordContext,
+        vendorRef.strict(),
         draftContext,
         skillContext,
         emailSkill,
@@ -1205,31 +1185,6 @@ function recordHref(href: string) {
 
 class ConversationUnavailable extends Error {}
 class InvalidDocResponse extends Error {}
-
-class DocRequestFailed extends Error {
-  readonly status: number;
-  readonly payload: unknown;
-  readonly retryAfterMs: number;
-
-  constructor(status: number, payload: unknown, retryAfter = "") {
-    super(`Doc request failed with status ${status}`);
-    this.status = status;
-    this.payload = payload;
-    this.retryAfterMs = /^\d+$/.test(retryAfter)
-      ? Number(retryAfter) * 1_000
-      : Math.max(0, Date.parse(retryAfter) - Date.now()) || 0;
-  }
-}
-
-function reportDocReadFailure(operation: string, error: unknown, signal?: AbortSignal) {
-  if (
-    signal?.aborted ||
-    (error instanceof Error && error.name === "AbortError") ||
-    (error instanceof Error && "status" in error && (error.status === 401 || error.status === 403))
-  )
-    return;
-  console.warn("Doc read failed", { operation, name: error instanceof Error ? error.name : undefined });
-}
 
 function liveReadDelay(error: unknown): number | undefined {
   if (error instanceof DocRequestFailed) {
@@ -2574,579 +2529,8 @@ function conflictCode(error: unknown) {
   }
 }
 
-type EmailDraft = z.infer<typeof docEmailDraft>;
-type EmailValues = z.infer<typeof emailValues>;
-type EmailField = z.infer<typeof emailField>;
 type EmailRevision = z.infer<typeof emailRevisionContext>;
 type EmailRevisionSelection = { context: EmailRevision; stale: boolean };
-type EmailInputs = Record<EmailField, string>;
-type DraftTextWithProvenance = DraftText & { provenance: DraftProvenance };
-type EmailEdits = { provenance: DraftProvenance; version: number; values: Partial<EmailInputs> };
-const emailCommand = z.object({ idempotency_key: z.guid(), version: draftVersion });
-const pendingEmailAction = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("approval"),
-    body: emailCommand.extend({ ...attribution, ...emailValues.shape, cc: z.string().min(1) }),
-  }),
-  z.object({
-    kind: z.literal("retry"),
-    copyId: z.guid(),
-    body: emailCommand.extend({ attempt_id: z.guid(), previous_attempt_id: z.guid() }),
-  }),
-]);
-type PendingEmailAction = z.infer<typeof pendingEmailAction>;
-type EmailAction =
-  | {
-      kind: "edit";
-      body: z.infer<typeof emailCommand> & Partial<EmailValues> & ReturnType<typeof serializeDraftProvenance>;
-      revise: boolean;
-    }
-  | PendingEmailAction;
-type EmailNotice =
-  | { kind: "message" | "stale"; text: string }
-  | { kind: "recipient_blocked"; holdReason: string | null }
-  | { kind: "uncertain"; text: string; action: EmailAction };
-
-const emailFieldLabels = { recipients: "To", subject: "Subject", body: "Body" };
-const emailOutcomes = {
-  confirmed_sent: { label: "Confirmed sent", icon: icons.check },
-  pending: { label: "Pending", icon: icons.clock },
-  failed: { label: "Failed", icon: icons.remove },
-};
-const emailRefusal = docRefusal.extend({ reason: z.string().optional(), hold_reason: z.string().nullish() });
-const emailCheckLabel = { edit: "Check edits", approval: "Check approval" };
-const emailDestination = {
-  client: "/clients?record=",
-  deal: "/deals?deal=",
-  lead: "/leads?lead=",
-  vendor: "/vendors?record=",
-};
-const recipientBlocked = "This recipient is blocked from receiving email.";
-const emailFailureReasons = new Map([
-  ["recipient_blocked", recipientBlocked],
-  ["destination_unavailable", "The record this email belongs to is no longer available."],
-]);
-
-function unconfirmedEmailAction(action: EmailAction): EmailNotice {
-  return { kind: "uncertain", text: "Doc couldn’t confirm what happened. Check the same request again.", action };
-}
-
-function readPendingEmailAction(storage: TextDraft) {
-  return pendingEmailAction.safeParse(readDraftJson(storage.read())).data;
-}
-
-function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraft) {
-  if (!draft.approved) {
-    const action = readPendingEmailAction(storage(draft.id));
-    return action?.kind === "approval" ? action : undefined;
-  }
-  for (const copy of draft.copies) {
-    if (copy.outcome !== "failed" || copy.review_required_at) continue;
-    const action = readPendingEmailAction(storage(copy.draft_id));
-    if (
-      action?.kind === "retry" &&
-      action.copyId === copy.draft_id &&
-      action.body.previous_attempt_id === copy.attempt_id
-    ) {
-      return action;
-    }
-  }
-}
-
-function emailWriteNotice(error: unknown, action: EmailAction): EmailNotice {
-  if (error instanceof DocRequestFailed) {
-    const refusal = emailRefusal.safeParse(error.payload).data;
-    if (refusal?.error === "guidance_changed") {
-      return { kind: "message", text: "The guidance for this email changed. Ask Doc for a fresh draft." };
-    }
-    if (refusal?.reason === "recipient_blocked" || refusal?.error === "recipient_blocked") {
-      return { kind: "recipient_blocked", holdReason: refusal.hold_reason ?? null };
-    }
-    if (refusal?.reason === "destination_unavailable" || error.status === 404) {
-      return { kind: "message", text: "This email draft or its destination is no longer available." };
-    }
-    if (error.status === 409) {
-      return { kind: "stale", text: "This email draft changed. Load the latest draft and review your edits." };
-    }
-    if (error.status === 400 || error.status === 422) {
-      return {
-        kind: "message",
-        text:
-          action.kind === "retry"
-            ? "This copy couldn’t be retried. Open the chat again to check its status."
-            : "Check the To addresses, the subject length and the body, then try again.",
-      };
-    }
-  }
-  return unconfirmedEmailAction(action);
-}
-
-function emailRecipients(value: string) {
-  return value
-    .split(/[\s,;]+/u)
-    .filter(Boolean)
-    .map((address) => address.toLowerCase());
-}
-
-function EmailDraftCard({
-  draft,
-  vendorOutreach,
-  targetLabel,
-  disabled,
-  storage,
-  onRevise,
-  onOutreachRefused,
-}: {
-  draft: EmailDraft;
-  vendorOutreach: VendorOutreachSession | undefined;
-  targetLabel: string | undefined;
-  storage: (field: "doc-email-action", id: string) => TextDraft;
-  disabled: boolean;
-  onRevise: ((draft: EmailDraft) => void) | undefined;
-  onOutreachRefused: () => void;
-}) {
-  const primary = usePrimaryClass();
-  const actionStorage = useCallback((id: string) => storage("doc-email-action", id), [storage]);
-  const [updated, setUpdated] = useState<EmailDraft>();
-  const [notice, setNotice] = useState<EmailNotice | undefined>(() => {
-    const recovered = recoverEmailAction(draft, actionStorage);
-    return recovered && unconfirmedEmailAction(recovered);
-  });
-  const [edits, setEdits] = useState<EmailEdits | undefined>(() => {
-    const approval = notice?.kind === "uncertain" && notice.action.kind === "approval" ? notice.action.body : undefined;
-    return (
-      approval && {
-        version: approval.version,
-        provenance: readDraftProvenance(approval.rewrite_id),
-        values: { recipients: approval.recipients.join(", "), subject: approval.subject, body: approval.body },
-      }
-    );
-  });
-  const [busy, setBusy] = useState(false);
-  const [previous, setPrevious] = useState<{ text: DraftTextWithProvenance; applied: DraftTextWithProvenance }>();
-  const request = useRef<AbortController>(null);
-  const fieldId = useId();
-  const card = updated && updated.version >= draft.version ? updated : draft;
-  const path = `/email-drafts/${card.id}`;
-  const destination = emailDestination[card.target_kind] + card.target_id;
-  const pending = card.copies.some(({ outcome, review_required_at }) => outcome === "pending" && !review_required_at);
-  const inputs = { recipients: card.recipients.join(", "), subject: card.subject, body: card.body, ...edits?.values };
-  const provenance = edits?.provenance ?? manualDraft;
-  const text = useMemo(
-    () => ({ subject: inputs.subject, body: inputs.body, provenance }),
-    [inputs.subject, inputs.body, provenance],
-  );
-  const undo =
-    previous?.applied.subject === text.subject && previous.applied.body === text.body ? previous.text : undefined;
-  const locked = disabled || busy || notice?.kind === "uncertain" || notice?.kind === "stale";
-  const chooseVendorRecipients = card.target_kind === "vendor" && !card.approved;
-  const eligibleContacts = vendorOutreach?.eligible_contacts ?? [];
-  const draftRecipients = emailRecipients(inputs.recipients);
-  const selectedRecipients = chooseVendorRecipients
-    ? draftRecipients.filter((recipient) => eligibleContacts.some(({ email }) => email === recipient))
-    : draftRecipients;
-  const recipientsEligible = selectedRecipients.length > 0;
-  const version = edits?.version ?? card.version;
-
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => {
-    if (card.approved) actionStorage(card.id).write("");
-    for (const copy of card.copies) {
-      const slot = actionStorage(copy.draft_id);
-      const action = readPendingEmailAction(slot);
-      if (
-        action?.kind === "retry" &&
-        (copy.outcome !== "failed" || copy.review_required_at || copy.attempt_id !== action.body.previous_attempt_id)
-      ) {
-        slot.write("");
-      }
-    }
-  }, [card, actionStorage]);
-  useEffect(() => {
-    if (!pending || busy || notice?.kind === "uncertain") return;
-    return refreshWhileVisible(
-      async (signal) => {
-        try {
-          const current = await docFetch(path, docEmailDraft, { signal, boundRead: true });
-          if (!signal.aborted && !request.current) setUpdated(current);
-        } catch (error) {
-          reportDocReadFailure("refresh pending email", error, signal);
-        }
-      },
-      { immediate: false, delay: (visibleMs) => (visibleMs < 60_000 ? 5_000 : 30_000) },
-    );
-  }, [path, pending, busy, notice?.kind]);
-
-  function change(field: EmailField, value: string) {
-    setPrevious(undefined);
-    setEdits((previous) => {
-      const provenance = previous?.provenance ?? manualDraft;
-      return {
-        version: previous?.version ?? card.version,
-        provenance: field === "body" ? editDraftBody(provenance) : provenance,
-        values: { ...previous?.values, [field]: value },
-      };
-    });
-    setNotice(undefined);
-  }
-
-  async function work(task: (signal: AbortSignal) => Promise<void>) {
-    if (disabled || request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    try {
-      await task(controller.signal);
-    } finally {
-      request.current = null;
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
-
-  function applyRewrite(next: DraftTextWithProvenance, restore?: DraftTextWithProvenance) {
-    setPrevious(restore && { text: restore, applied: next });
-    setEdits({
-      version,
-      provenance: next.provenance,
-      values: { ...edits?.values, subject: next.subject, body: next.body },
-    });
-    setNotice(undefined);
-  }
-
-  function submit(action: EmailAction) {
-    void work(async (signal) => {
-      setNotice(undefined);
-      const slot =
-        action.kind === "edit" ? undefined : actionStorage(action.kind === "retry" ? action.copyId : card.id);
-      slot?.write(JSON.stringify(action));
-      try {
-        if (action.kind === "retry") {
-          const receipt = await docFetch(`/api/engine/reply-drafts/${action.copyId}/retry`, emailRetryReceipt, {
-            body: action.body,
-            signal,
-          });
-          setUpdated({
-            ...card,
-            copies: card.copies.map((copy) =>
-              copy.draft_id === receipt.draft_id
-                ? {
-                    ...copy,
-                    ...receipt,
-                    outcome: "pending",
-                    // eslint-disable-next-line no-restricted-syntax -- The successor stays ineligible until the Engine reports a fresh failure.
-                    retry_eligible: false,
-                    refusal_reason: null,
-                    failure_reason: null,
-                  }
-                : copy,
-            ),
-          });
-        } else {
-          const saved = await docFetch(`${path}/${action.kind}`, docEmailDraft, { body: action.body, signal });
-          setUpdated(saved);
-          setPrevious(undefined);
-          setEdits(undefined);
-          if (action.kind === "edit") {
-            if (action.revise && !saved.approved) onRevise?.(saved);
-            else setNotice({ kind: "message", text: "Draft saved." });
-            return;
-          }
-        }
-      } catch (error) {
-        if (!signal.aborted) {
-          const next = emailWriteNotice(error, action);
-          if (next.kind !== "uncertain") slot?.write("");
-          setNotice(next);
-          if (
-            card.target_kind === "vendor" &&
-            action.kind !== "edit" &&
-            (next.kind === "recipient_blocked" || (error instanceof DocRequestFailed && error.status === 409))
-          ) {
-            onOutreachRefused();
-          }
-        }
-        return;
-      }
-      slot?.write("");
-      try {
-        const current = await docFetch(path, docEmailDraft, { signal, boundRead: true });
-        if (!signal.aborted) setUpdated(current);
-      } catch (error) {
-        reportDocReadFailure("read email after reconciliation", error, signal);
-      }
-    });
-  }
-
-  function save(kind: "edit" | "approval", revise = false) {
-    if (locked || card.approved || (chooseVendorRecipients && !recipientsEligible)) return;
-    const recipients = selectedRecipients;
-    if (!recipients.length || !inputs.subject.trim() || !inputs.body.trim()) {
-      setNotice({ kind: "message", text: "Enter at least one To address, a subject and an email body." });
-      return;
-    }
-    const command = { idempotency_key: crypto.randomUUID(), version, ...serializeDraftProvenance(provenance) };
-    if (kind === "approval") {
-      if (!card.cc) return;
-      submit({ kind, body: { ...command, recipients, subject: inputs.subject, body: inputs.body, cc: card.cc } });
-    } else if (edits) {
-      submit({
-        kind,
-        revise,
-        body: {
-          ...command,
-          ...(edits.values.recipients !== undefined && { recipients }),
-          ...(edits.values.subject !== undefined && { subject: inputs.subject }),
-          ...(edits.values.body !== undefined && { body: inputs.body }),
-        },
-      });
-    } else if (revise) {
-      onRevise?.(card);
-    }
-  }
-
-  function loadLatest() {
-    void work(async (signal) => {
-      try {
-        const current = await docFetch(path, docEmailDraft, { signal });
-        setUpdated(current);
-        setPrevious(undefined);
-        setEdits(
-          (previous) =>
-            previous && {
-              ...previous,
-              version: current.version,
-              provenance: rebaseDraftProvenance(previous.provenance),
-            },
-        );
-        setNotice({
-          kind: "message",
-          text:
-            current.approved && edits
-              ? "This draft was already approved. Your unsaved edits are shown below."
-              : "Latest email draft loaded. Review it before continuing.",
-        });
-      } catch {
-        if (!signal.aborted)
-          setNotice({ kind: "stale", text: "The latest draft couldn’t be loaded. Your edits are still here." });
-      }
-    });
-  }
-
-  const check = notice?.kind === "uncertain" ? notice.action : undefined;
-  const reviewedCc = check?.kind === "approval" ? check.body.cc : card.cc;
-  const noticeText =
-    notice?.kind === "recipient_blocked"
-      ? notice.holdReason || vendorOutreach?.hold_reason || recipientBlocked
-      : notice?.text;
-  function emailInput(field: EmailField) {
-    const id = `${fieldId}-${field}`;
-    const props = {
-      id,
-      value: inputs[field],
-      readOnly: card.approved,
-      onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-        change(field, event.currentTarget.value),
-    };
-    return (
-      <div className="doc-chat__email-field">
-        <label htmlFor={id}>{emailFieldLabels[field]}</label>
-        {field === "body" ? <textarea {...props} /> : <input {...props} />}
-      </div>
-    );
-  }
-
-  return (
-    <section className="v2-decision-card doc-chat__proposal doc-chat__email" aria-label="Email draft">
-      <h3>Email draft</h3>
-      <p className="doc-chat__proposal-for">
-        Email from your CARR mailbox · saved to{" "}
-        <a className="doc-chat__action" href={destination}>
-          {targetLabel ?? `the ${card.target_kind}`}
-        </a>{" "}
-        when sent
-      </p>
-      {chooseVendorRecipients && (
-        <fieldset disabled={locked} className="doc-chat__vendor-recipients">
-          <legend>To</legend>
-          {eligibleContacts.map(({ contact_id, email, name }) => (
-            <label key={`${contact_id}:${email}`}>
-              <input
-                type="checkbox"
-                checked={selectedRecipients.includes(email)}
-                onChange={(event) => {
-                  const checked = event.currentTarget.checked;
-                  const addresses = eligibleContacts
-                    .map((contact) => contact.email)
-                    .filter((address) => (address === email ? checked : selectedRecipients.includes(address)));
-                  change("recipients", [...new Set(addresses)].join(", "));
-                }}
-              />
-              <span>
-                <span>{name}</span>
-                <small>{email}</small>
-              </span>
-            </label>
-          ))}
-          {!notice && !recipientsEligible && (
-            <p role="status">
-              {vendorOutreach?.hold_reason ??
-                (eligibleContacts.length ? "Choose an eligible contact." : "No eligible contacts are available.")}
-            </p>
-          )}
-        </fieldset>
-      )}
-      <fieldset disabled={!card.approved && locked}>
-        {!chooseVendorRecipients && emailInput("recipients")}
-        {!card.approved && (
-          <div className="doc-chat__email-field">
-            <label htmlFor={`${fieldId}-cc`}>Cc</label>
-            <input
-              id={`${fieldId}-cc`}
-              value={reviewedCc ?? ""}
-              placeholder="Partner work address unavailable"
-              readOnly
-            />
-          </div>
-        )}
-        {emailInput("subject")}
-        {emailInput("body")}
-      </fieldset>
-      {!card.approved && (
-        <DraftSteering
-          target={{ kind: "doc_email", draft_id: card.id, version }}
-          liveVersion={String(card.version)}
-          owner={edits ?? card}
-          text={text}
-          disabled={locked || version !== card.version}
-          apply={({ subject, body, rewrite_id }) =>
-            applyRewrite({ subject, body, provenance: readDraftProvenance(rewrite_id) }, text)
-          }
-          undo={undo && (() => applyRewrite(undo))}
-        />
-      )}
-      {noticeText && <p role="alert">{noticeText}</p>}
-      {notice?.kind === "stale" && (
-        <div className="doc-chat__waiting-actions">
-          <button type="button" className="v2-btn v2-btn--secondary" disabled={busy || disabled} onClick={loadLatest}>
-            Load latest draft
-          </button>
-        </div>
-      )}
-      {!card.approved && (
-        <div className="doc-chat__waiting-actions">
-          {onRevise && (
-            <button
-              type="button"
-              className="v2-btn v2-btn--secondary"
-              onClick={() => save("edit", true)}
-              disabled={locked || (chooseVendorRecipients && !recipientsEligible)}
-            >
-              Ask Doc to revise
-            </button>
-          )}
-          {edits && !check && (
-            <button
-              type="button"
-              className="v2-btn v2-btn--secondary"
-              onClick={() => save("edit")}
-              disabled={locked || (chooseVendorRecipients && !recipientsEligible)}
-            >
-              Save draft
-            </button>
-          )}
-          {check && check.kind !== "retry" ? (
-            <button
-              type="button"
-              className="v2-btn v2-btn--secondary"
-              onClick={() => submit(check)}
-              disabled={busy || disabled}
-            >
-              {emailCheckLabel[check.kind]}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={primary}
-              onClick={() => save("approval")}
-              disabled={!reviewedCc || locked || (chooseVendorRecipients && !recipientsEligible)}
-            >
-              Approve and send
-            </button>
-          )}
-        </div>
-      )}
-      {card.copies.length > 0 && (
-        <ul className="doc-chat__email-copies" aria-label="Send outcomes">
-          {card.copies.map((copy) => {
-            const { label, icon } = copy.review_required_at
-              ? { label: "Needs review", icon: icons.clock }
-              : emailOutcomes[copy.outcome];
-            const previous = copy.attempt_id;
-            const filedEmail = copy.email_activity_id;
-            const filedLink = filedEmail
-              ? `${destination}${card.target_kind === "deal" ? "&tab=activity" : ""}&email=${filedEmail}`
-              : destination;
-            const failure = copy.failure_reason || copy.refusal_reason;
-            const reason = failure && (emailFailureReasons.get(failure) ?? failure);
-            const replay =
-              !copy.review_required_at &&
-              copy.outcome === "failed" &&
-              check?.kind === "retry" &&
-              check.copyId === copy.draft_id
-                ? check
-                : undefined;
-            return (
-              <li key={copy.draft_id}>
-                <span>{copy.recipient}</span>
-                {copy.outcome === "confirmed_sent" ? (
-                  <a className="doc-chat__email-outcome doc-chat__action" data-outcome={copy.outcome} href={filedLink}>
-                    <Icon path={icon} /> {label}
-                  </a>
-                ) : (
-                  <span className="doc-chat__email-outcome" data-outcome={copy.outcome}>
-                    <Icon path={icon} /> {label}
-                  </span>
-                )}
-                {copy.outcome === "failed" && reason && <small>{reason}</small>}
-                {replay ? (
-                  <button
-                    type="button"
-                    className="v2-btn v2-btn--secondary"
-                    disabled={busy || disabled}
-                    onClick={() => submit(replay)}
-                  >
-                    Check retry
-                  </button>
-                ) : !copy.review_required_at && copy.outcome === "failed" && copy.retry_eligible && previous ? (
-                  <button
-                    type="button"
-                    className="v2-btn v2-btn--secondary"
-                    disabled={locked}
-                    onClick={() =>
-                      submit({
-                        kind: "retry",
-                        copyId: copy.draft_id,
-                        body: {
-                          idempotency_key: crypto.randomUUID(),
-                          version: copy.version,
-                          previous_attempt_id: previous,
-                          attempt_id: crypto.randomUUID(),
-                        },
-                      })
-                    }
-                  >
-                    Retry
-                  </button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 function draftConflict(error: unknown) {
   const code = conflictCode(error);
   if (code === "version_conflict") return "changed";
@@ -3662,6 +3046,7 @@ function TurnEmailCard({
   onRevise: (draft: EmailDraft, context: z.infer<typeof emailSkill>) => void;
   onOutreachRefused: () => void;
 }) {
+  const primary = usePrimaryClass();
   const [readback, setReadback] = useState<EmailDraft | "failed">();
   const draft = turn.email_draft ?? (readback === "failed" ? undefined : readback);
   const saved = planEmailLine(turn.confirmation)?.result;
@@ -3713,6 +3098,8 @@ function TurnEmailCard({
   const { label, revision } = turnEmailTarget(turn, draft);
   return (
     <EmailDraftCard
+      docFetch={docFetch}
+      primary={primary}
       draft={draft}
       storage={storage}
       targetLabel={label}
@@ -3752,16 +3139,6 @@ const templateFormat = {
   xlsx: { label: "Excel", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
 };
 const destinationDeal = z.object({ deal_id: z.guid(), name: z.string().min(1) });
-
-function readDraftJson(value: string): unknown {
-  if (!value) return undefined;
-  try {
-    return JSON.parse(value);
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
-}
 
 const localMode = z.enum(["local_only", "both"]);
 const localStart = z.object({ operation_id: z.guid() });
@@ -6010,6 +5387,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                     }),
                   }
                 : latest.context &&
+                  (latest.context.kind !== "vendor" || "skill" in latest.context) &&
                   !("unavailable" in latest.context) &&
                   (!("skill" in latest.context) ||
                     "email_revision" in latest.context ||

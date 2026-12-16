@@ -1,6 +1,13 @@
 import { z } from "zod";
 import type { DraftText } from "../../../../shared/doc.ts";
-import type { Compose, ConfirmReply, EmailRewrite, EmailStatus } from "../../../../shared/doc-writing.ts";
+import type {
+  Compose,
+  ConfirmReply,
+  Destinations,
+  EmailRewrite,
+  EmailStatus,
+  NewRecord,
+} from "../../../../shared/doc-writing.ts";
 import type { DocLinkRequest } from "../doc-link.ts";
 import { pollRewrite, WritingChanged, wait } from "../draft-steering.ts";
 
@@ -16,7 +23,7 @@ export const emailRequest = draft.extend({
   target: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("proposal"), turn_id: id }),
     z.strictObject({ kind: z.literal("local"), editor_id: id }),
-    z.strictObject({ kind: z.literal("reply"), draft_id: id, version: z.int32().positive() }),
+    z.strictObject({ kind: z.enum(["reply", "doc_email"]), draft_id: id, version: z.int32().positive() }),
   ]),
   instruction: copy(8000).refine((value) => [...value].length <= 4000),
 }) satisfies z.ZodType<EmailRewrite>;
@@ -81,12 +88,21 @@ const reserved = z.object({ conversation_id: id, turn });
 const proposal = draft
   .extend({ kind: z.literal("reply_draft"), target: z.object({ ref: z.object({ kind: z.literal("email"), id }) }) })
   .strip();
+const record = z.strictObject({ kind: z.enum(["deal", "lead", "vendor"]), id });
+const newProposal = z.object({
+  kind: z.literal("new_email"),
+  target: z.object({ ref: record }),
+  recipients: z.array(z.string()),
+});
 const result = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("clarification"), text: copy(500), proposal: z.null() }),
-  z.object({ kind: z.literal("answer"), proposal }),
+  z.object({ kind: z.literal("answer"), proposal: z.union([proposal, newProposal]) }),
 ]);
 export const composition = emailRequest.pick({ instruction: true, idempotency_key: true }).extend({
-  target: z.strictObject({ kind: z.literal("email"), workflow: z.literal("email_reply"), id }),
+  target: z.union([
+    z.strictObject({ kind: z.literal("email"), workflow: z.literal("email_reply"), id }),
+    record.extend({ recipient: z.email() }),
+  ]),
 }) satisfies z.ZodType<Compose>;
 
 export async function replyOffer(request: DocLinkRequest, email: string, signal: AbortSignal) {
@@ -104,7 +120,41 @@ async function data(response: Response) {
   if (!response.ok) throw Error("Doc couldn’t complete this request. Try again.");
   return response.json();
 }
-export async function writeReply(
+const destinations = z.object({
+  cc: z.string().nullable(),
+  recipients: z.array(z.object({ name: copy(998), address: z.email() })),
+}) satisfies z.ZodType<Destinations>;
+export async function readDestinations(request: DocLinkRequest, { kind, id }: NewRecord, signal: AbortSignal) {
+  return destinations.parse(
+    await data(
+      await request(doc + "/email-compositions/" + kind + "/" + id + "/recipients", { signal, cache: "no-store" }),
+    ),
+  );
+}
+export const savedTurn = z.object({ conversation_id: id, turnId: id });
+export type SavedTurn = z.infer<typeof savedTurn>;
+async function readTurn(request: DocLinkRequest, { conversation_id, turnId }: SavedTurn, signal: AbortSignal) {
+  const detail = z
+    .object({ turns: z.array(turn) })
+    .parse(await data(await request(doc + "/conversations/" + conversation_id, { signal, cache: "no-store" })));
+  const next = detail.turns.find((t) => t.id === turnId);
+  if (!next) throw new WritingChanged("Review the current email and try again.");
+  return next;
+}
+export async function reopenEmail(request: DocLinkRequest, receipt: SavedTurn, record: NewRecord, signal: AbortSignal) {
+  const current = await readTurn(request, receipt, signal);
+  const answer = result.safeParse(current.answer).data;
+  if (
+    current.state !== "answered" ||
+    current.evidence_unavailable ||
+    answer?.kind !== "answer" ||
+    answer.proposal.kind !== "new_email" ||
+    answer.proposal.target.ref.id !== record.id ||
+    answer.proposal.target.ref.kind !== record.kind
+  )
+    throw new WritingChanged("This draft is unavailable.");
+}
+export async function writeEmail(
   request: DocLinkRequest,
   command: Compose,
   signal: AbortSignal,
@@ -132,22 +182,26 @@ export async function writeReply(
       if (current.state === "failed" || current.state === "cancelled")
         throw new WritingChanged("Review the current email and try again.");
       await wait(active);
-      const detail = z
-        .object({ turns: z.array(turn) })
-        .parse(
-          await data(
-            await request(doc + "/conversations/" + receipt.conversation_id, { signal: active, cache: "no-store" }),
-          ),
-        );
-      const next = detail.turns.find((t) => t.id === turnId);
-      if (!next) throw new WritingChanged("Review the current email and try again.");
-      current = next;
+      current = await readTurn(request, { conversation_id: receipt.conversation_id, turnId }, active);
     }
     signal.throwIfAborted();
     const answer = result.safeParse(current.answer).data;
     if (!answer || current.confirmation || current.evidence_unavailable)
       throw new WritingChanged("Review the current email and try again.");
     if (answer.kind === "clarification") return answer;
+    if (answer.proposal.kind === "new_email") {
+      const { target, recipients } = answer.proposal;
+      if (
+        command.target.kind === "email" ||
+        command.target.kind !== target.ref.kind ||
+        target.ref.id !== command.target.id ||
+        recipients.length !== 1 ||
+        recipients[0] !== command.target.recipient
+      )
+        throw new WritingChanged("Review the recipient and try again.");
+      return { kind: "new" as const, turnId, conversation_id: receipt.conversation_id };
+    }
+    if (command.target.kind !== "email") throw new WritingChanged("Review the current email and try again.");
     const { subject, body, target } = answer.proposal;
     if (target.ref.id !== command.target.id) throw new WritingChanged("Review the current email and try again.");
     return { kind: "reply" as const, turnId, subject, body };
