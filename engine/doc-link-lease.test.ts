@@ -7,6 +7,7 @@ import { type CompiledQuery, PostgresDriver } from "kysely";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import { claimDocLink, completeDocLink } from "./doc-link-routes.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { readDocRecord } from "./doc-reads.ts";
 import { connectLiveMac } from "./live/mac.ts";
 import { channelTest } from "./live/test-channel.ts";
@@ -16,7 +17,6 @@ import {
 	backupEnv,
 	chatTurn,
 	claim,
-	client,
 	complete,
 	connectionString,
 	db,
@@ -25,7 +25,6 @@ import {
 	issue,
 	owner,
 	poll,
-	question,
 	queueMailJudgment,
 	reply,
 	tick,
@@ -36,8 +35,284 @@ const mac = new Hono()
 	.post("/api/engine/doc/link/claim", claimDocLink)
 	.post("/api/engine/doc/link/result", completeDocLink);
 
+function lanePoll(credential: string, lane: "chat" | "mail" | "any") {
+	return mac.request(
+		"/api/engine/doc/link/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				"Doc-Link-Readiness": "ready",
+				"Doc-Link-Work": "judgment",
+				"Doc-Link-Lane": lane,
+			},
+		},
+		backupEnv,
+	);
+}
+
+for (const lane of ["chat", "mail"] as const) {
+	const other = lane === "chat" ? "mail" : "chat";
+	test(`a working ${lane} claim leaves ${other} available for the same partner`, async () => {
+		const credential = await issue(owner);
+		await askDoc();
+		await queueMailJudgment();
+		const first = await lanePoll(credential, lane);
+		assert.equal(first.status, 200);
+		assert.partialDeepStrictEqual(await first.json(), { lane });
+		const second = await lanePoll(credential, "any");
+		assert.equal(second.status, 200);
+		const work = await second.json<object>();
+		assert.partialDeepStrictEqual(work, {
+			lane: other,
+			kind: other === "chat" ? "turn" : "email_summary",
+		});
+		if (other === "mail") {
+			assert.ok(!("tools" in work));
+			assert.ok(!("brief" in work));
+		}
+		await askDoc();
+		await queueMailJudgment();
+		for (const busy of [lane, other] as const) {
+			const retry = await lanePoll(credential, busy);
+			assert.equal(retry.status, 204);
+			assert.ok(Number(retry.headers.get("Retry-After")) > 0);
+		}
+	});
+
+	const table = lane === "chat" ? "doc_turn" : "doc_judgment_job";
+	const seconds = lane === "chat" ? 600 : 180;
+	test(`a ${lane} claim that expires at the ceiling cannot be taken again`, async () => {
+		const credential = await issue(owner);
+		if (lane === "chat") await askDoc();
+		else await queueMailJudgment();
+		const work = await (await lanePoll(credential, lane)).json<{
+			claim_id: string;
+		}>();
+		const renewed = await complete(credential, {
+			kind: "renew",
+			lane,
+			claim_id: work.claim_id,
+		});
+		assert.equal(renewed.status, 200);
+		await db.query(
+			`update ${table} set claim_id = uuidv7(-make_interval(secs => $1))`,
+			[seconds + 1],
+		);
+		await db.query(
+			`update ${table} set claim_until = uuid_extract_timestamp(claim_id) + make_interval(secs => $1)`,
+			[seconds],
+		);
+		assert.equal((await lanePoll(credential, lane)).status, 204);
+		assert.deepEqual((await db.query(`select state from ${table}`)).rows, [
+			{ state: "failed" },
+		]);
+	});
+
+	for (const limit of ["time", "spend"]) {
+		test(`${lane} renews after 45 seconds and fails at its ${limit} ceiling`, async () => {
+			const credential = await issue(owner);
+			if (lane === "chat") await askDoc();
+			else await queueMailJudgment();
+			const result = await lanePoll(credential, lane);
+			const work = await result.json<{
+				claim_id: string;
+				run_ceiling_seconds: number;
+			}>();
+			assert.equal(work.run_ceiling_seconds, seconds);
+			const age = async (claim: string, elapsed: number) => {
+				const {
+					rows: [row],
+				} = await db.query(
+					`update ${table} set claim_id = uuidv7(-make_interval(secs => $2)),
+					claim_until = clock_timestamp() + interval '5 seconds'
+					where claim_id = $1 returning claim_id, claim_until`,
+					[claim, elapsed],
+				);
+				return row;
+			};
+			const current = await age(work.claim_id, 55);
+			const renew = { kind: "renew", lane, claim_id: current.claim_id };
+			for (const stale of [
+				{ ...renew, lane: other },
+				{ ...renew, claim_id: work.claim_id },
+			]) {
+				assert.deepEqual(await (await complete(credential, stale)).json(), {
+					error: "claim_lost",
+				});
+			}
+			const renewed = await complete(credential, renew);
+			assert.equal(renewed.status, 200);
+			assert.ok(
+				Date.parse(
+					(await renewed.json<{ claim_until: string }>()).claim_until,
+				) -
+					current.claim_until.getTime() >
+					50_000,
+			);
+			const near = await age(current.claim_id, seconds - 15);
+			const capped = await complete(credential, {
+				...renew,
+				claim_id: near.claim_id,
+			});
+			assert.ok(
+				Date.parse((await capped.json<{ claim_until: string }>()).claim_until) -
+					near.claim_until.getTime() <=
+					10_000,
+			);
+			const last = limit === "time" ? await age(near.claim_id, seconds) : near;
+			const refusal = await complete(credential, {
+				...renew,
+				claim_id: last.claim_id,
+				spent_cents: limit === "spend" ? 25 : 0,
+			});
+			assert.equal(refusal.status, 409);
+			assert.deepEqual(await refusal.json(), {
+				error: "ceiling_reached",
+				reason: "ceiling",
+			});
+			assert.deepEqual(
+				(
+					await db.query(
+						`select state, claim_id, claim_until, ${lane === "chat" ? "answer" : "result"} as output from ${table}`,
+					)
+				).rows,
+				[{ state: "failed", claim_id: null, claim_until: null, output: null }],
+			);
+		});
+	}
+}
+
+function macSocket() {
+	const events = new EventTarget();
+	return Object.assign(events, {
+		readyState: WebSocket.OPEN,
+		close() {
+			this.readyState = WebSocket.CLOSED;
+		},
+		send(frame: string) {
+			if (frame === "ping")
+				events.dispatchEvent(new MessageEvent("message", { data: "pong" }));
+		},
+	});
+}
+
+for (const first of ["mail", "chat"] as const) {
+	test(`Mac runs both lanes with ${first} first and drops the refused answer`, async (t) => {
+		t.mock.timers.enable({
+			apis: ["Date", "setInterval", "setTimeout"],
+			now: 0,
+		});
+		const stop = new AbortController();
+		const socket = macSocket();
+		const finish = Promise.withResolvers<void>();
+		const tasks = new Map<string, Parameters<typeof backends.claude.run>[2]>();
+		const claims = [first, first === "chat" ? "mail" : "chat"];
+		const renewals: string[] = [];
+		const outputs: string[] = [];
+		t.mock.method(backends.claude, "signIn", async () => "ready");
+		const runModel: typeof backends.claude.run = async (
+			_binary,
+			timeout,
+			task,
+		) => {
+			if (task.input === '{"readiness":true}')
+				return { kind: "answered", answer: { ready: true } };
+			const lane = task.chat ? "chat" : "mail";
+			tasks.set(lane, task);
+			assert.ok(timeout > 45_000);
+			await Promise.race([
+				finish.promise,
+				new Promise<void>((resolve) =>
+					task.signal?.addEventListener("abort", () => resolve(), {
+						once: true,
+					}),
+				),
+			]);
+			return { kind: "answered", answer: { text: "Example answer" } };
+		};
+		t.mock.method(backends.claude, "run", runModel);
+		const run = runDocLink(
+			{ engine, credential: "a".repeat(43), claude: "/synthetic/claude" },
+			{
+				now: Date.now,
+				wait: async () => assert.fail("unexpected retry"),
+				live: { signal: stop.signal, connect: () => socket },
+				async fetch(url, init) {
+					const request = new Request(url, init);
+					if (request.url.endsWith("/claim")) {
+						const lane = claims.shift();
+						if (!lane) return new Response(null, { status: 204 });
+						const lease = {
+							claim_id: randomUUID(),
+							claim_until: new Date(60_000).toISOString(),
+							lane,
+							run_ceiling_seconds: lane === "chat" ? 600 : 180,
+						};
+						return Response.json(
+							lane === "chat"
+								? {
+										...lease,
+										kind: "turn",
+										turn: { question: "Review?", context: null },
+										preference_details: [],
+										history: [],
+									}
+								: {
+										...lease,
+										kind: "email_summary",
+										activity_id: randomUUID(),
+										subject: "Visit",
+										body: "Thursday",
+									},
+						);
+					}
+					if (request.url.endsWith("/progress"))
+						return Response.json({ cancel: false });
+					const body = await request.json<{ kind: string; lane: string }>();
+					if (body.kind === "renew") {
+						renewals.push(body.lane);
+						if (Date.now() >= 70_000 && body.lane === first)
+							return Response.json(
+								{ error: first === "mail" ? "claim_lost" : "ceiling_reached" },
+								{ status: 409 },
+							);
+						return Response.json({
+							claim_until: new Date(Date.now() + 60_000).toISOString(),
+						});
+					}
+					outputs.push(body.kind);
+					return new Response(null, { status: 204 });
+				},
+			},
+		);
+		t.after(async () => {
+			finish.resolve();
+			stop.abort();
+			await run;
+		});
+		socket.dispatchEvent(new Event("open"));
+		await setImmediate();
+		assert.equal(tasks.size, 2);
+		assert.equal(tasks.get("chat")?.allowTools, true);
+		assert.ok(tasks.get("chat")?.chat);
+		assert.equal(tasks.get("mail")?.allowTools, false);
+		assert.equal(tasks.get("mail")?.chat, undefined);
+		for (let i = 0; i < 7; i++) {
+			t.mock.timers.tick(10_000);
+			await setImmediate();
+			assert.deepEqual(renewals.splice(0).sort(), ["chat", "mail"]);
+		}
+		assert.equal(tasks.get(first)?.signal?.aborted, true);
+		finish.resolve();
+		await setImmediate();
+		assert.deepEqual(outputs, [first === "mail" ? "answered" : "judgment"]);
+	});
+}
+
 for (const kind of ["chat", "mail"] as const) {
-	test(`a connected Mac claims a queued turn after an earlier ${kind} lease expires`, async (t) => {
+	test(`a connected Mac claims queued work after an earlier ${kind} lease expires`, async (t) => {
 		const credential = await issue(owner);
 		let expireLease: () => Promise<unknown>;
 		if (kind === "chat") {
@@ -62,10 +337,7 @@ for (const kind of ["chat", "mail"] as const) {
 					[job.id],
 				);
 		}
-		const queued = await client()("/turns", 202, {
-			...question,
-			idempotency_key: randomUUID(),
-		});
+		const queued = kind === "chat" ? await askDoc() : null;
 		t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
 		t.mock.method(backends.claude, "signIn", async () => "ready");
 		t.mock.method(backends.claude, "run", async () => ({
@@ -73,17 +345,7 @@ for (const kind of ["chat", "mail"] as const) {
 			answer: { ready: true },
 		}));
 		const stop = new AbortController();
-		const events = new EventTarget();
-		const socket = Object.assign(events, {
-			readyState: WebSocket.OPEN,
-			close() {
-				this.readyState = WebSocket.CLOSED;
-			},
-			send(frame: string) {
-				if (frame === "ping")
-					events.dispatchEvent(new MessageEvent("message", { data: "pong" }));
-			},
-		});
+		const socket = macSocket();
 		const first = Promise.withResolvers<Response>();
 		const second = Promise.withResolvers<Response>();
 		let claims = 0;
@@ -120,11 +382,16 @@ for (const kind of ["chat", "mail"] as const) {
 		assert.equal(claims, 2, "The lease timer wakes the idle Mac");
 		const claimed = await second.promise;
 		assert.equal(claimed.status, 200);
-		assert.partialDeepStrictEqual(await claimed.json(), {
-			kind: "turn",
-			mode: "fresh",
-			turn: { id: queued.turn.id },
-		});
+		assert.partialDeepStrictEqual(
+			await claimed.json(),
+			!queued
+				? { kind: "email_summary" }
+				: {
+						kind: "turn",
+						mode: "fresh",
+						turn: { id: queued.turn.id },
+					},
+		);
 	});
 }
 

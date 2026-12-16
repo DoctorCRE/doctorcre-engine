@@ -50,6 +50,8 @@ import {
 	finishDocJudgment,
 	finishDocTurn,
 	lockDocQueue,
+	renewableMacClaim,
+	renewDocClaim,
 	retryDocTurnFresh,
 	saveDocProgress,
 	startDocTurn,
@@ -73,6 +75,13 @@ import { isUuid } from "./uuid.ts";
 type DocLinkEnv = PartnerSessionEnv & WriterEnv;
 
 const noStore = { "Cache-Control": "no-store" };
+const renewal = z.strictObject({
+	kind: z.literal("renew"),
+	claim_id: z.uuid(),
+	lane: z.enum(["chat", "mail"]),
+	job: z.enum(["draft_rewrite", "lead_child"]).optional(),
+	spent_cents: z.int().nonnegative().default(0),
+});
 const freshRetry = z.strictObject({
 	claim_id: z.string(),
 	kind: z.literal("retry_fresh"),
@@ -286,6 +295,17 @@ export async function readDocLinkAttachment(
 
 export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 	return withMac(c, async (tx, owner) => {
+		const lane = c.req.header("Doc-Link-Lane");
+		if (
+			lane !== undefined &&
+			lane !== "any" &&
+			lane !== "chat" &&
+			lane !== "mail"
+		)
+			return Response.json(
+				{ error: "invalid_lane" },
+				{ status: 400, headers: noStore },
+			);
 		const header = c.req.header("Doc-Link-Readiness");
 		const legacy = docLinkReadiness.find((value) => value === header);
 		const readinessByKind = c.req.header("Doc-Link-Work-Readiness");
@@ -399,8 +419,13 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 						mail: mailRunWith,
 					}
 				: undefined,
+			lane,
 		);
-		if ("work" in work) return Response.json(work.work, { headers: noStore });
+		if ("work" in work)
+			return Response.json(
+				lane ? await renewableMacClaim(tx, owner, work.work) : work.work,
+				{ headers: noStore },
+			);
 		return new Response(null, {
 			status: 204,
 			headers:
@@ -446,6 +471,17 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 			return new Response(null, { status: 400, headers: noStore });
 
 		const { claim_id, kind } = body;
+		if (kind === "renew") {
+			const request = renewal.safeParse(body).data;
+			if (!request || (request.lane === "mail" && request.job))
+				return new Response(null, { status: 400, headers: noStore });
+			await recordDocPoll(tx, owner);
+			const result = await renewDocClaim(tx, owner, request);
+			return Response.json(result, {
+				status: "error" in result ? 409 : 200,
+				headers: noStore,
+			});
+		}
 		const fields = Object.keys(body).length;
 		if (kind === "cancelled" && fields === 2)
 			return new Response(null, {

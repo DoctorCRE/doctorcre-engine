@@ -802,15 +802,115 @@ function linkBackend(
 	};
 }
 
+const leaseFields = z.looseObject({
+	lane: z.enum(["chat", "mail"]).optional(),
+	run_ceiling_seconds: z.int().positive().optional(),
+});
+const renewalReply = z.object({
+	claim_until: z.iso.datetime({ offset: true }),
+});
+type MacClaim = z.infer<typeof claimSchema>;
+
+function watchLease(
+	config: Config,
+	runtime: LinkRuntime,
+	claim: MacClaim,
+	seconds: number | undefined,
+) {
+	const { now, fetch } = runtime;
+	const controller = new AbortController();
+	const signal = runtime.live
+		? AbortSignal.any([runtime.live.signal, controller.signal])
+		: controller.signal;
+	let expires = Date.parse(claim.claim_until);
+	const deadline = seconds
+		? expires - 60_000 + seconds * 1000
+		: expires - 15_000;
+	const job =
+		claim.kind === "draft_rewrite" || claim.kind === "lead_child"
+			? claim.kind
+			: undefined;
+	const lane = claim.kind === "turn" || job ? "chat" : "mail";
+	let pending: Promise<void> | undefined;
+	let expiry: ReturnType<typeof setTimeout>;
+	function arm() {
+		clearTimeout(expiry);
+		expiry = setTimeout(
+			() => {
+				controller.abort();
+				if (seconds && now() >= deadline) pulse();
+			},
+			Math.max(0, Math.min(expires, deadline) - now()),
+		);
+	}
+	async function renew() {
+		const response = await postDocLink(
+			config,
+			"result",
+			{
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					kind: "renew",
+					claim_id: claim.claim_id,
+					lane,
+					job,
+				}),
+			},
+			fetch,
+		);
+		if (!response || response.status >= 500) return;
+		if (!response.ok) {
+			controller.abort();
+			return;
+		}
+		const reply = renewalReply.safeParse(
+			await response.json().catch(() => null),
+		).data;
+		if (!reply || signal.aborted) return;
+		expires = Date.parse(reply.claim_until);
+		arm();
+	}
+	function pulse() {
+		if (!pending)
+			pending = renew().finally(() => {
+				pending = undefined;
+			});
+	}
+	if (seconds) arm();
+	const timer = seconds
+		? setInterval(() => {
+				if (!signal.aborted) pulse();
+			}, 10_000)
+		: undefined;
+	return {
+		signal,
+		remainingTime: () =>
+			signal.aborted || now() >= expires ? 0 : deadline - now(),
+		async canSubmit() {
+			await pending;
+			return (
+				!signal.aborted && now() < expires && (!seconds || now() < deadline)
+			);
+		},
+		async stop() {
+			clearInterval(timer);
+			await pending;
+			clearTimeout(expiry);
+		},
+	};
+}
+
+type Lease = ReturnType<typeof watchLease>;
+
 async function runLeadChild(
 	config: Config,
 	runtime: LinkRuntime,
 	driver: ReturnType<typeof linkBackend>,
 	claim: z.infer<typeof childClaim>,
+	lease: Lease,
 ) {
-	const { fetch, now, wait } = runtime;
-	const expires = Date.parse(claim.claim_until);
-	const timeout = () => Math.min(45_000, expires - 15_000 - now());
+	const { fetch, wait } = runtime;
+	const { remainingTime: timeout, signal } = lease;
 	let outcome: z.infer<typeof childOutcome> = { kind: "failed" };
 	if (
 		driver.checks.chat.status === "ready" &&
@@ -821,6 +921,7 @@ async function runLeadChild(
 	) {
 		const result = await driver.run(timeout(), {
 			allowTools: false,
+			signal,
 			prompt: childJobPrompt,
 			input: childJobInput(claim),
 			...(claim.run_with && {
@@ -832,7 +933,7 @@ async function runLeadChild(
 		if (result.kind === "answered")
 			outcome = childOutcome.safeParse(result.answer).data ?? outcome;
 	}
-	while (now() < expires) {
+	while (await lease.canSubmit()) {
 		const saved = await postDocLink(
 			config,
 			"result",
@@ -1183,7 +1284,7 @@ function liveDocLink(
 
 export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	const fileLocal = localFilingWork(config, runtime);
-	const { fetch, now, wait } = runtime;
+	const { fetch, wait } = runtime;
 	const signal = runtime.live?.signal;
 	let refreshing = false;
 	const drivers = configuredBackends(config).map((registration) =>
@@ -1196,6 +1297,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			? drivers.find(({ name }) => name === config.default_backend)
 			: drivers[0];
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
+	const runningLanes = new Map<DocWorkKind, Promise<unknown>>();
 	const runningChildren = new Set<Promise<void>>();
 	let reportedProviders: DocProviderReport[] = [];
 	async function refresh() {
@@ -1217,11 +1319,17 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			live?.publishReadiness();
 		}
 	}
-	const claimOne = async (): Promise<ClaimResult> => {
+	const pollWork = async () => {
+		const lane = runningLanes.has("mail")
+			? "chat"
+			: runningLanes.has("chat")
+				? "mail"
+				: "any";
 		const mail = mailDriver.report();
 		const providers = drivers.map((driver) => driver.report());
 		const headers = new Headers({
 			"Content-Type": "application/json",
+			"Doc-Link-Lane": lane,
 			"Doc-Link-Protocol": String(docLinkProtocolVersion),
 			"Doc-Link-Backend": mailDriver.name,
 			"Doc-Link-Work-Readiness": JSON.stringify({
@@ -1265,46 +1373,85 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			},
 			fetch,
 		);
+		if (response?.ok) reportedProviders = providers;
+		return response;
+	};
+
+	async function idle(response: Response): Promise<ClaimResult> {
+		const filing = await fileLocal();
+		if (filing === "more" || filing === "retry") return filing;
+		const seconds = response.headers.get("Retry-After");
+		const retryAfter = Number(seconds);
+		return seconds &&
+			/^\d+$/.test(seconds) &&
+			retryAfter > 0 &&
+			retryAfter <= 60
+			? { retryAfter }
+			: "empty";
+	}
+
+	async function dispatch(): Promise<ClaimResult> {
+		if (runningLanes.size === 2) return "empty";
+		const response = await pollWork();
 		if (signal?.aborted) return "empty";
 		if (response?.status === 401) return "unauthorized";
-		if (response?.ok) reportedProviders = providers;
-		if (response?.status === 204) {
-			const filing = await fileLocal();
-			if (filing === "more" || filing === "retry") return filing;
-			const seconds = response.headers.get("Retry-After");
-			const retryAfter = Number(seconds);
-			return seconds &&
-				/^\d+$/.test(seconds) &&
-				retryAfter > 0 &&
-				retryAfter <= 60
-				? { retryAfter }
-				: "empty";
-		}
+		if (response?.status === 204) return idle(response);
 		if (response?.status !== 200) return "retry";
-
-		const claim = claimSchema.safeParse(
+		const fields = leaseFields.safeParse(
 			await response.json().catch(() => undefined),
 		).data;
+		if (!fields) return "retry";
+		const { lane: claimedLane, run_ceiling_seconds, ...payload } = fields;
+		const claim = claimSchema.safeParse(payload).data;
 		if (signal?.aborted) return "empty";
 		if (!claim) return "retry";
 		if (claim.kind === "lead_child") {
-			const driver = claim.run_with
-				? drivers.find(({ name }) => name === claim.run_with?.provider)
-				: mailDriver;
-			if (driver && runningChildren.size < 2) {
-				const running = runLeadChild(config, runtime, driver, claim)
-					.catch(() => {
-						console.error("Doc lead job could not run.");
-					})
-					.finally(() => {
-						const atCapacity = runningChildren.size === 2;
-						runningChildren.delete(running);
-						if (atCapacity) live?.requestDrain();
-					});
-				runningChildren.add(running);
-			}
+			startChild(claim, run_ceiling_seconds);
 			return "more";
 		}
+		const lease = watchLease(config, runtime, claim, run_ceiling_seconds);
+		const result = claimOne(claim, lease).finally(lease.stop);
+		if (!live || !claimedLane) return result;
+		const running = result
+			.catch(() => {
+				console.error("Doc link could not run the claim.");
+			})
+			.finally(() => {
+				runningLanes.delete(claimedLane);
+				live.requestDrain();
+			});
+		runningLanes.set(claimedLane, running);
+		return "more";
+	}
+
+	function startChild(
+		claim: z.infer<typeof childClaim>,
+		run_ceiling_seconds: number | undefined,
+	) {
+		const driver = claim.run_with
+			? drivers.find(({ name }) => name === claim.run_with?.provider)
+			: mailDriver;
+		if (driver && runningChildren.size < 2) {
+			const lease = watchLease(config, runtime, claim, run_ceiling_seconds);
+			const running = runLeadChild(config, runtime, driver, claim, lease)
+				.finally(lease.stop)
+				.catch(() => {
+					console.error("Doc lead job could not run.");
+				})
+				.finally(() => {
+					const atCapacity = runningChildren.size === 2;
+					runningChildren.delete(running);
+					if (atCapacity) live?.requestDrain();
+				});
+			runningChildren.add(running);
+		}
+	}
+
+	const claimOne = async (
+		claim: Exclude<MacClaim, { kind: "lead_child" }>,
+		lease: Lease,
+	): Promise<ClaimResult> => {
+		const { remainingTime, signal } = lease;
 		const chat = claim.kind === "turn";
 		const home = chat && isHomeDocTurn(claim.turn.context);
 		const rewrite = claim.kind === "draft_rewrite";
@@ -1324,7 +1471,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			(await driver.canIsolate()) &&
 			(driver.name !== "codex" ||
 				(await hasIsolatedCodexModel(runWith?.model, runtime.codexCatalog)));
-		if (signal?.aborted) return "empty";
+		if (signal.aborted) return "empty";
 		const verified = await driver.verifyPlan(
 			home ? "home_notes" : rewrite ? claim.kind : kind,
 		);
@@ -1333,60 +1480,47 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			(isolated && !(home ? await canRunHome() : await driver.canIsolate()))
 		)
 			return "more";
-		if (signal?.aborted) return "empty";
+		if (signal.aborted) return "empty";
 		const local = chat && !home && !claim.read_only;
 		const diagrams = local
 			? await claimDiagrams(runtime.diagrams, claim.claim_id)
 			: undefined;
-		if (signal?.aborted) return "empty";
-		const expires = Date.parse(claim.claim_until);
-		const startedAt = now();
-		const timeout = Math.min(45_000, expires - 15_000 - startedAt);
-		if (!(timeout > 0)) return "more";
-		const remainingTime = () => startedAt + timeout - now();
-
-		const heartbeat = setInterval(async () => {
-			if (!isolated || (await driver.canIsolate()))
-				void postDocLink(config, "claim", {}, fetch);
-			if (local) void fileLocal(claim.claim_id);
-		}, 10_000);
+		if (signal.aborted) return "empty";
+		if (remainingTime() <= 0) return "more";
 		if (rewrite && "writing" in claim) {
-			try {
-				const outcome = verified
-					? await writeEmail(claim.writing, async (task) => {
-							if (
-								signal?.aborted ||
-								!(await driver.canIsolate()) ||
-								remainingTime() <= 0
-							)
-								return;
-							const result = await driver.run(remainingTime(), {
-								...task,
-								remainingTime,
-								model: claim.run_with.model,
-								effort: claim.run_with.effort,
-							});
-							return result.kind === "answered" ? result.answer : undefined;
-						})
-					: { kind: "failed" };
-				if (now() >= expires || signal?.aborted) return "more";
-				const result = await postDocLink(
-					config,
-					"result",
-					{
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							kind: claim.kind,
-							claim_id: claim.claim_id,
-							outcome,
-						}),
-					},
-					fetch,
-				);
-				return result?.status === 401 ? "unauthorized" : "more";
-			} finally {
-				clearInterval(heartbeat);
-			}
+			const outcome = verified
+				? await writeEmail(claim.writing, async (task) => {
+						if (
+							signal.aborted ||
+							!(await driver.canIsolate()) ||
+							remainingTime() <= 0
+						)
+							return;
+						const result = await driver.run(remainingTime(), {
+							...task,
+							signal,
+							remainingTime,
+							model: claim.run_with.model,
+							effort: claim.run_with.effort,
+						});
+						return result.kind === "answered" ? result.answer : undefined;
+					})
+				: { kind: "failed" };
+			if (!(await lease.canSubmit())) return "more";
+			const result = await postDocLink(
+				config,
+				"result",
+				{
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						kind: claim.kind,
+						claim_id: claim.claim_id,
+						outcome,
+					}),
+				},
+				fetch,
+			);
+			return result?.status === 401 ? "unauthorized" : "more";
 		}
 		let turnInput = home
 			? homeDocRunInput(claim.turn, claim.calendar)
@@ -1404,11 +1538,6 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					allowTools: false,
 					remainingTime,
 					...(runtime.codexCatalog && { codexCatalog: runtime.codexCatalog }),
-					...(progress && {
-						signal: signal
-							? AbortSignal.any([signal, progress.signal])
-							: progress.signal,
-					}),
 				}
 			: chat
 				? {
@@ -1423,14 +1552,14 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 							claim.read_only,
 						),
 						remainingTime,
-						...(progress && {
-							signal: progress.signal,
-							onProgress: progress.onProgress,
-						}),
+						...(progress && { onProgress: progress.onProgress }),
 					}
 				: rewrite
 					? rewriteTask(claim)
 					: { ...judgmentTask(claim), allowTools: allowMailTools };
+		task.signal = progress
+			? AbortSignal.any([signal, progress.signal])
+			: signal;
 		if (chat && !home && claim.mode === "fresh")
 			task.nativeSession = { mode: claim.ephemeral ? "ephemeral" : "fresh" };
 		if (chat && !home && (claim.mode === "resume" || claim.mode === "fork"))
@@ -1438,7 +1567,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		let released = false;
 		let startRequested = false;
 		const canRelease = () =>
-			!signal?.aborted && !progress?.signal.aborted && remainingTime() > 0;
+			!signal.aborted && !progress?.signal.aborted && remainingTime() > 0;
 		const requestStart = async () => {
 			if (!canRelease()) return false;
 			startRequested = true;
@@ -1475,9 +1604,15 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				return driver.checks[kind].status === "signed_out"
 					? { kind: "signed_out" }
 					: { kind: "startup_failed" };
-			const remaining = chat ? remainingTime() : timeout;
+			const remaining = remainingTime();
 			return remaining > 0 ? driver.run(remaining, task) : { kind: "failed" };
 		};
+		const filingTimer =
+			local && runtime.localWriter
+				? setInterval(() => {
+						if (!signal.aborted) void fileLocal(claim.claim_id);
+					}, 10_000)
+				: undefined;
 		try {
 			if (home && !(await requestStart())) return "more";
 			let outcome = await execute();
@@ -1567,7 +1702,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						outcome = { kind: "failed" };
 					}
 				}
-				if (now() >= expires) break;
+				if (!(await lease.canSubmit())) break;
 				const cancelled = progress?.signal.aborted;
 				const { kind } = outcome;
 				const attribution = runWith ? { provider: runWith.provider } : {};
@@ -1661,7 +1796,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				await wait();
 			}
 		} finally {
-			clearInterval(heartbeat);
+			clearInterval(filingTimer);
 			await progress?.stop();
 		}
 		return "more";
@@ -1672,7 +1807,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		liveDocLink(config, runtime.live, {
 			fetch,
 			refresh,
-			claim: claimOne,
+			claim: dispatch,
 			readiness: () => {
 				const ready: DocLiveReady = drivers
 					.filter((driver) => driver.checks.chat.status === "ready")
@@ -1686,10 +1821,10 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	else {
 		for (; ; await wait()) {
 			await refresh();
-			if ((await claimOne()) === "unauthorized") break;
+			if ((await dispatch()) === "unauthorized") break;
 		}
 	}
-	await Promise.all(runningChildren);
+	await Promise.all([...runningChildren, ...runningLanes.values()]);
 }
 
 export async function readDocLinkConfigFile(path: string) {
