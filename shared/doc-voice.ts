@@ -1,19 +1,22 @@
 import { z } from "zod";
+import {
+	isVoiceText,
+	type Voice,
+	type VoiceChange,
+	voiceAudiences,
+	voicePurposes,
+	voiceQueryLimit,
+	voiceSampleLimit,
+} from "./doc-voice-wire.ts";
+
+export type { Voice, VoiceChange } from "./doc-voice-wire.ts";
 
 const id = z.guid().lowercase();
-const audience = z.enum(["client", "vendor", "lead", "internal", "other"]);
-const purpose = z.enum(["first", "reply", "follow_up", "correction"]);
+const audience = z.enum(voiceAudiences);
+const purpose = z.enum(voicePurposes);
 const text = (limit: number) =>
-	z
-		.string()
-		.regex(/\S/)
-		.refine(
-			(value) =>
-				value.isWellFormed() &&
-				!value.includes("\0") &&
-				[...value].length <= limit,
-		);
-const sample = text(1200);
+	z.string().refine((value) => isVoiceText(value, limit));
+const sample = text(voiceSampleLimit);
 const example = z.strictObject({ audience, purpose, sample });
 const sharedExample = example.extend({ kind: z.literal("example") });
 const profile = z.strictObject({ kind: z.literal("profile"), sample });
@@ -28,7 +31,7 @@ export const voice = z.strictObject({
 			profile.extend({ id }),
 		]),
 	),
-});
+}) satisfies z.ZodType<Voice>;
 
 export const voiceChange = z.discriminatedUnion("action", [
 	example.extend({
@@ -48,9 +51,9 @@ export const voiceChange = z.discriminatedUnion("action", [
 		scope: z.enum(["personal", "house"]),
 		id,
 	}),
-]);
+]) satisfies z.ZodType<VoiceChange>;
 
-export const voiceQuery = z.strictObject({ query: text(120) });
+export const voiceQuery = z.strictObject({ query: text(voiceQueryLimit) });
 export const voiceSource = z.strictObject({ activity_id: id });
 export const voiceCandidates = z.strictObject({
 	items: z
@@ -64,17 +67,3 @@ export const voiceCandidates = z.strictObject({
 });
 export const voicePreview = z.strictObject({ authored: z.string().nullable() });
 export const voiceReceipt = z.strictObject({ id });
-
-/** @public */
-export type Id = z.infer<typeof id>;
-/** @public */
-export type Audience = z.infer<typeof audience>;
-/** @public */
-export type Purpose = z.infer<typeof purpose>;
-/** @public */
-export type Example = z.infer<typeof example>;
-/** @public */
-export type House = z.infer<typeof house>;
-/** @public */
-export type Voice = z.infer<typeof voice>;
-export type VoiceChange = z.infer<typeof voiceChange>;

@@ -2,6 +2,7 @@ import { Fragment, type Ref, useCallback, useEffect, useRef, useState } from "re
 import { z } from "zod";
 import type { DocActionPreference, DocPreferences } from "../../../shared/doc.ts";
 import type { DocLinkRequest } from "./doc-link";
+import { DocVoiceSettings } from "./doc-voice-settings";
 
 const path = "/api/engine/doc/preferences";
 const preference = z.object({
@@ -330,7 +331,7 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
           Retry
         </button>
       )}
-      <p role="status" tabIndex={-1} ref={status}>
+      <p role="status" aria-label="Doc preferences status" tabIndex={-1} ref={status}>
         {view.kind === "loading"
           ? "Loading Doc preferences…"
           : view.kind === "error"
@@ -339,6 +340,7 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
               ? "Saving…"
               : notice}
       </p>
+      <DocVoiceSettings request={request} />
     </section>
   );
 }

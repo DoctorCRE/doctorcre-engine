@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect, type Page } from "@playwright/test";
+import type { Voice, VoiceChange } from "../../shared/doc-voice-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.mjs";
@@ -533,7 +534,7 @@ function docPreferences(page: Page) {
     use: section.getByRole("button", { name: "Use", exact: true }),
     dismiss: section.getByRole("button", { name: "Dismiss", exact: true }),
     undo: section.getByRole("button", { name: "Undo", exact: true }),
-    status: section.getByRole("status"),
+    status: section.getByRole("status", { name: "Doc preferences status" }),
   };
 }
 
@@ -840,4 +841,250 @@ test("Home does not fetch or display the Doc suggestion", async (t) => {
   await expect(page.getByRole("heading", { name: homeReminder.title, exact: true })).toBeVisible();
   await expect(page.getByText("Use shorter drafts?", { exact: true })).toHaveCount(0);
   assert.ok(!requests.includes(suggestionPath));
+});
+
+const voicePath = "/api/engine/doc/voice";
+const mail = {
+  joe: { activity_id: chatId, subject: "Fixture client reply", happened_at: at },
+  dell: { activity_id: jobId, subject: "Fixture vendor follow-up", happened_at: at },
+};
+const rawSource = "Source-only fixture wording";
+const ownSample = "Could you check the spare shelves?\nFriday works for us.";
+const otherSample = "Can you confirm the sample order?";
+const houseSample = "Tell me if the replacement fits.\nWe can adjust the order.";
+const profileSample = "Use a direct question and a warm close.";
+
+test("Writing voice keeps private review and House approval separate across partners and reloads", async (t) => {
+  let actor: keyof typeof mail = "joe";
+  let curator: keyof typeof mail | null = "joe";
+  const personal: Record<keyof typeof mail, Array<Voice["personal"][number]>> = { joe: [], dell: [] };
+  let house: Voice["house"] = [];
+  const writes: VoiceChange[] = [];
+  const page = await settingsFixture(
+    t,
+    1440,
+    async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === voicePath && request.method === "GET") {
+        return Response.json({ curator: actor === curator, personal: personal[actor], house } satisfies Voice);
+      }
+      if (path === `${voicePath}/candidates`) {
+        assert.deepEqual(await request.json(), { query: "Fixture" });
+        return Response.json({ items: [mail[actor]] });
+      }
+      if (path === `${voicePath}/preview`) {
+        assert.deepEqual(await request.json(), { activity_id: mail[actor].activity_id });
+        return Response.json({ authored: actor === "joe" ? rawSource : null });
+      }
+      if (path !== voicePath) return new Response(null, { status: 404 });
+      const change: VoiceChange = await request.json();
+      const id = crypto.randomUUID();
+      writes.push(change);
+      switch (change.action) {
+        case "select": {
+          const { activity_id, audience, purpose, sample } = change;
+          personal[actor].push({ id, activity_id, audience, purpose, sample });
+          break;
+        }
+        case "approve":
+          assert.equal(actor, curator);
+          house.push({ id, ...change.reviewed });
+          break;
+        case "withdraw":
+          if (change.scope === "personal") personal[actor] = personal[actor].filter(({ id }) => id !== change.id);
+          else {
+            assert.equal(actor, curator);
+            house = house.filter(({ id }) => id !== change.id);
+          }
+      }
+      return Response.json({ id });
+    },
+    () => actor,
+  );
+
+  const panel = page.getByRole("region", { name: "Writing voice", exact: true });
+  const own = panel.getByRole("region", { name: "Only me", exact: true });
+  const shared = panel.getByRole("region", { name: "House", exact: true });
+  async function pickSource(subject: string) {
+    await own.getByLabel("Search your sent email").fill("Fixture");
+    await own.getByRole("button", { name: "Search", exact: true }).click();
+    await own.getByRole("button", { name: new RegExp(subject) }).click();
+  }
+  async function reviewSample(sample: string, audience: string, purpose: string) {
+    await own.getByLabel("Audience", { exact: true }).selectOption(audience);
+    await own.getByLabel("Purpose", { exact: true }).selectOption(purpose);
+    const text = own.getByLabel("Reviewed personal sample");
+    await text.fill(sample);
+    const review = own.getByRole("button", { name: "Preview personal example" });
+    await expect(review).toBeDisabled();
+    await own.getByLabel(/I sent and wrote this email/).check();
+    await text.fill("a".repeat(1201));
+    await expect(review).toBeDisabled();
+    await text.fill(sample);
+    await review.click();
+    await expect(own.getByRole("region", { name: "Preview · Only me" }).locator("p").last()).toHaveJSProperty(
+      "textContent",
+      sample,
+    );
+  }
+
+  await pickSource(mail.joe.subject);
+  await expect(own.getByText(rawSource)).toBeVisible();
+  await expect(shared.getByText(rawSource)).toHaveCount(0);
+  await reviewSample(ownSample, "client", "reply");
+  assert.equal(writes.length, 0);
+  await own.getByRole("button", { name: "Save to Only me" }).click();
+  await expect(own.getByText("Personal example saved.")).toBeVisible();
+  await expect(own.getByText(rawSource)).toHaveCount(0);
+  assert.deepEqual(writes[0], {
+    action: "select",
+    idempotency_key: writes[0]?.idempotency_key,
+    activity_id: chatId,
+    sent_by_me: true,
+    audience: "client",
+    purpose: "reply",
+    sample: ownSample,
+  });
+
+  const derivative = shared.getByLabel("Reviewed House text");
+  await expect(derivative).toHaveValue("");
+  await shared.getByLabel("House item").selectOption("example");
+  await shared.getByLabel("Audience", { exact: true }).selectOption("client");
+  await shared.getByLabel("Purpose", { exact: true }).selectOption("reply");
+  await derivative.fill(houseSample);
+  await shared.getByRole("button", { name: "Preview House text" }).click();
+  const housePreview = shared.getByRole("region", { name: "Preview · House" });
+  await expect(housePreview.locator("p").last()).toHaveJSProperty("textContent", houseSample);
+  assert.equal(writes.length, 1);
+  await housePreview.getByRole("button", { name: "Approve House example" }).click();
+  await expect(shared.getByText("House example approved.")).toBeVisible();
+  assert.deepEqual(writes[1], {
+    action: "approve",
+    idempotency_key: writes[1]?.idempotency_key,
+    reviewed: { kind: "example", audience: "client", purpose: "reply", sample: houseSample },
+  });
+
+  async function publishProfile(sample: string) {
+    await shared.getByLabel("House item").selectOption("profile");
+    await expect(derivative).toHaveValue("");
+    await derivative.fill(sample);
+    await shared.getByRole("button", { name: "Preview House text" }).click();
+    await expect(housePreview.locator("p").last()).toHaveJSProperty("textContent", sample);
+    await housePreview.getByRole("button", { name: "Approve House profile" }).click();
+    await expect(shared.getByText("House profile approved.")).toBeVisible();
+  }
+  await publishProfile(profileSample);
+  await page.reload();
+  await expect(own.getByText(/Could you check the spare shelves/)).toBeVisible();
+  await expect(shared.getByText(profileSample)).toBeVisible();
+  await expect(shared.getByLabel("House item").locator("option[value=profile]")).toHaveCount(0);
+  await shared.getByRole("button", { name: "Withdraw House profile" }).click();
+  await expect(shared.getByText(profileSample)).toHaveCount(0);
+  await publishProfile("Use a short first sentence.");
+  actor = "dell";
+  await page.reload();
+  await expect(shared.getByText("Use a short first sentence.")).toBeVisible();
+  await expect(own.getByText(/Could you check the spare shelves/)).toHaveCount(0);
+
+  actor = "joe";
+  await page.reload();
+  await expect(own.getByText(/Could you check the spare shelves/)).toBeVisible();
+  await own.getByRole("button", { name: "Withdraw personal example" }).click();
+  await expect(own.getByText("No personal examples.")).toBeVisible();
+  await expect(shared.getByText(/Tell me if the replacement fits/)).toBeVisible();
+  await shared.getByRole("button", { name: "Withdraw House example" }).click();
+  await expect(shared.getByText(/Tell me if the replacement fits/)).toHaveCount(0);
+
+  actor = "dell";
+  await page.reload();
+  await expect(shared.getByText("Use a short first sentence.")).toBeVisible();
+  await expect(shared.getByLabel("Reviewed House text")).toHaveCount(0);
+  await expect(shared.getByRole("button", { name: /Withdraw House/ })).toHaveCount(0);
+  await pickSource(mail.dell.subject);
+  await expect(own.getByText(/Verify the wording in Sent/)).toBeVisible();
+  await expect(own.getByText(mail.joe.subject)).toHaveCount(0);
+  await reviewSample(otherSample, "vendor", "follow_up");
+  await own.getByRole("button", { name: "Save to Only me" }).click();
+  await expect(own.getByText(otherSample)).toBeVisible();
+
+  curator = null;
+  actor = "joe";
+  await page.reload();
+  await expect(shared.getByText("Use a short first sentence.")).toBeVisible();
+  await expect(own.getByText("No personal examples.")).toBeVisible();
+  await expect(own.getByLabel("Search your sent email")).toBeVisible();
+  await expect(shared.getByLabel("Reviewed House text")).toHaveCount(0);
+  await expect(shared.getByRole("button", { name: /Withdraw House/ })).toHaveCount(0);
+  await expect(panel.getByText(otherSample)).toHaveCount(0);
+});
+
+test("Settings opens the exact sourced conversational guidance drafts in Knowledge", async (t) => {
+  const knowledge = "/api/engine/knowledge";
+  const revision = { title: "Answer in short paragraphs", notes: "Lead with a clear finding." };
+  const source = { locator: "Example writing handbook", observed_on: "2026-11-27" };
+  const item = { item_id: jobId, version: 1 };
+  const fields = { revision, scopes: [], topics: ["doc_behavior"], sources: [source] };
+  const calls: string[] = [];
+  const page = await settingsFixture(t, 390, async (request) => {
+    const url = new URL(request.url);
+    if (url.pathname === voicePath) return Response.json({ curator: false, personal: [], house: [] });
+    if (url.pathname === knowledge) {
+      assert.equal(url.searchParams.get("topic"), "doc_behavior");
+      assert.equal(url.searchParams.get("kind"), "procedure");
+      return Response.json({
+        revisions: [
+          {
+            ...item,
+            ...revision,
+            current: true,
+            private: false,
+            status: "approved",
+            scopes: [],
+            topics: [{ topic: "doc_behavior" }],
+            sources: [source],
+          },
+        ],
+      });
+    }
+    if (url.pathname !== `${knowledge}/drafts` && url.pathname !== `${knowledge}/${jobId}/revisions`) {
+      return new Response(null, { status: 404 });
+    }
+    const { idempotency_key, ...body } = await request.json();
+    assert.ok(idempotency_key);
+    calls.push(url.pathname);
+    if (url.pathname.endsWith("/drafts")) {
+      assert.deepEqual(body, { kind: "procedure", ...fields, sources: [{ locator: source.locator }] });
+      return Response.json({ item_id: runId, version: 1 }, { status: 201 });
+    }
+    assert.deepEqual(body, { version: 1, ...fields });
+    return Response.json({ item_id: jobId, version: 2 }, { status: 201 });
+  });
+  const guidance = page.getByRole("region", { name: "Conversational voice" });
+  await guidance.getByLabel("Guidance title").fill(revision.title);
+  await guidance.getByLabel("Guidance", { exact: true }).fill(revision.notes);
+  await guidance.getByLabel("Shared source").fill(source.locator);
+  await guidance.getByRole("button", { name: "Save guidance draft" }).click();
+  await expect(guidance.getByRole("link", { name: "Review guidance draft" })).toHaveAttribute(
+    "href",
+    `/knowledge?item=${runId}&version=1`,
+  );
+  await guidance.getByRole("button", { name: "Prepare withdrawal" }).click();
+  await expect(guidance.getByRole("link", { name: "Review withdrawal draft" })).toHaveAttribute(
+    "href",
+    `/knowledge?item=${jobId}&version=2`,
+  );
+  assert.deepEqual(calls, [`${knowledge}/drafts`, `${knowledge}/${jobId}/revisions`]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+});
+
+test("a voice access refusal preserves the signed-in Settings screen", async (t) => {
+  const page = await settingsFixture(t, 390, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === preferencesPath) return draftPreferences("standard");
+    if (path === voicePath) return Response.json({ error: "forbidden" }, { status: 403 });
+    return new Response(null, { status: 404 });
+  });
+  const panel = page.getByRole("region", { name: "Writing voice", exact: true });
+  await expect(panel.getByText("Writing voice is unavailable.")).toBeVisible();
+  await expect(docPreferences(page).length).toHaveValue("standard");
 });

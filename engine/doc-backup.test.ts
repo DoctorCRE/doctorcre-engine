@@ -9,6 +9,10 @@ import {
 	documentTemplateArtifact,
 	templateMime,
 } from "./doc-file-templates.ts";
+import {
+	knowledgeDraftProposal,
+	saveKnowledgeDraftConfirmation,
+} from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { openXmlPackage, openXmlPart } from "./doc-workbook.ts";
@@ -22,6 +26,7 @@ import {
 	client,
 	complete,
 	connectionString,
+	continuityClaim,
 	db,
 	docClientRequest,
 	exampleLead,
@@ -36,6 +41,7 @@ import {
 	queueMailJudgment,
 	refusal,
 	reply,
+	replyEmail,
 	sharedDeal,
 	tick,
 	waitForBlockedTransaction,
@@ -529,6 +535,174 @@ test("backup answers an unready partner's turn using Doc's read tools", async (t
 	fetch.mock.mockImplementationOnce(async () => modelReply([find], "tool_use"));
 	await tick();
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
+});
+
+test("fresh and continued Doc turns use current standing voice guidance only", async (t) => {
+	const legacy = {
+		title: "Use a gentle opening",
+		notes: "Start with a soft lead.",
+	};
+	const current = {
+		title: "State the outcome",
+		notes: "Start with the outcome in one sentence.",
+	};
+	const asOwner = <T>(run: Parameters<typeof docLinkOwnerTransaction<T>>[2]) =>
+		docLinkOwnerTransaction(connectionString, owner, run);
+	const checkIn = (
+		item_id: string,
+		version: number,
+		status: "approved" | "retired",
+		age = 0,
+	) =>
+		asOwner(async (tx) => {
+			await sql`select decide_knowledge_revision(${item_id}::uuid, ${version}, 'draft', 'proposed')`.execute(
+				tx,
+			);
+			await sql`select decide_knowledge_revision(${item_id}::uuid, ${version}, 'proposed', ${status},
+				knowledge_business_day(), knowledge_business_day() - ${age}::int)`.execute(
+				tx,
+			);
+		});
+	const save = async (
+		revision: typeof legacy,
+		scopes: { deal_id: string }[] = [],
+		age = 0,
+	) => {
+		const draft = knowledgeDraftProposal.parse({
+			kind: "knowledge_draft",
+			knowledge_kind: "procedure",
+			revision,
+			scopes,
+			topics: ["doc_behavior"],
+			sources: [{ locator: "Synthetic writing guide" }],
+		});
+		const { item_id, version } = await asOwner((tx) =>
+			saveKnowledgeDraftConfirmation(tx, draft, "save_draft", undefined),
+		);
+		await checkIn(item_id, version, "approved", age);
+		return { item_id, version, kind: "procedure", ...revision };
+	};
+	const revise = async (
+		item_id: string,
+		revision: typeof legacy,
+		status: "approved" | "retired",
+	) => {
+		const { version } = await asOwner(async (tx) => {
+			const {
+				rows: [saved],
+			} = await sql<{ version: number }>`
+				insert into knowledge_revision (item_id, title, notes)
+				values (${item_id}::uuid, ${revision.title}, ${revision.notes}) returning version
+			`.execute(tx);
+			assert.ok(saved);
+			await sql`insert into knowledge_source (item_id, version, locator)
+				values (${item_id}::uuid, ${saved.version}, 'Synthetic writing guide')`.execute(
+				tx,
+			);
+			await sql`insert into knowledge_revision_topic (item_id, version, topic)
+				values (${item_id}::uuid, ${saved.version}, 'doc_behavior')`.execute(
+				tx,
+			);
+			return saved;
+		});
+		await checkIn(item_id, version, status);
+		return { item_id, version, kind: "procedure", ...revision };
+	};
+	const retire = (item_id: string) =>
+		revise(
+			item_id,
+			{
+				title: "Retired voice guidance",
+				notes: "Withdrawn from current answers.",
+			},
+			"retired",
+		);
+	await save(
+		{ title: "Stale style", notes: "Stale synthetic notes." },
+		[],
+		365,
+	);
+	await save({ title: "Scoped style", notes: "Scoped synthetic notes." }, [
+		{ deal_id: (await sharedDeal("Synthetic Scope Deal")).ref.id },
+	]);
+	const revoked = await save({
+		title: "Revoked style",
+		notes: "Revoked synthetic notes.",
+	});
+	await retire(revoked.item_id);
+	const first = await save(legacy);
+	let live = first.item_id;
+	t.after(async () => {
+		if (live) await retire(live);
+	});
+	const privateSample = "Synthetic example reserved for the signed-in sender.";
+	for (const partner of [owner, other]) {
+		const activity = await replyEmail(null, partner);
+		await docLinkOwnerTransaction(connectionString, partner, (tx) =>
+			sql`insert into doc_voice_private (activity_id, audience, purpose, sample)
+				values (${activity}::uuid, 'client', 'reply', ${privateSample})`.execute(
+				tx,
+			),
+		);
+	}
+	const native_session_id = randomUUID();
+	const credential = await issue(owner);
+	const macChat = await askDoc();
+	const backupChat = await askDoc("dell");
+	const model = t.mock.method(globalThis, "fetch", async () => reply());
+	async function queue(conversation_id: string, partner: string) {
+		await client(partner)("/turns", 202, {
+			conversation_id,
+			question: "Give the synthetic status.",
+			idempotency_key: randomUUID(),
+		});
+	}
+	async function check(expected: object[], mode: string) {
+		const work = await continuityClaim(credential);
+		assert.equal(work.mode, mode);
+		assert.deepEqual(work.standing_guidance ?? [], expected);
+		assert.ok(!JSON.stringify(work).includes(privateSample));
+		if (work.mode === "resume")
+			assert.equal(work.native_session_id, native_session_id);
+		assert.equal(
+			(await complete(credential, { claim_id: work.claim_id, kind: "started" }))
+				.status,
+			204,
+		);
+		const settled = await complete(credential, {
+			claim_id: work.claim_id,
+			kind: "answered",
+			provider: "claude",
+			answer: refusal,
+			native_session_id,
+		});
+		assert.equal(settled.status, 204, await settled.text());
+
+		const index = model.mock.callCount();
+		await tick();
+		assert.ok(model.mock.callCount() > index);
+		const input = backupRequest(model.mock.calls[index]?.arguments[1]);
+		assert.ok(!JSON.stringify(input).includes(privateSample));
+		assert.ok(
+			JSON.stringify(input.system).includes(
+				"Only the current turn's standing_guidance is active",
+			),
+		);
+		assert.deepEqual(
+			JSON.parse(input.messages[0].content).standing_guidance ?? [],
+			expected,
+		);
+	}
+	await check([first], "fresh");
+	const second = await revise(first.item_id, current, "approved");
+	await queue(macChat.conversation_id, "joe");
+	await queue(backupChat.conversation_id, "dell");
+	await check([second], "resume");
+	await retire(second.item_id);
+	live = "";
+	await queue(macChat.conversation_id, "joe");
+	await queue(backupChat.conversation_id, "dell");
+	await check([], "resume");
 });
 
 for (const skill of ["client_website", "compare_lois"] as const) {

@@ -256,3 +256,69 @@ test("another partner's private playbook neither leaks nor changes the packet", 
 		"the owning partner still reads their own playbook",
 	);
 });
+
+test("both partners get the exact sourced prose guidance until day 365", async (t) => {
+	const { as, db, owner, other } = await fixture(t);
+	const revision = {
+		title: "Lead with the answer",
+		notes: "Use short paragraphs and a warm, direct tone.",
+	};
+	const { item_id, version } = await as(owner, (tx) =>
+		saveKnowledgeDraftConfirmation(
+			tx,
+			knowledgeDraftProposal.parse({
+				kind: "knowledge_draft",
+				knowledge_kind: "procedure",
+				revision,
+				topics: ["doc_behavior"],
+				scopes: [],
+				sources: [{ locator: "Synthetic style handbook" }],
+			}),
+			"approve_live",
+			undefined,
+		),
+	);
+	const {
+		rows: [stored],
+	} = await db.query(
+		`select i.private_to_user_id, r.measure, r.unit, r.amount, r.upper_amount,
+			r.denominator, r.denominator_unit, r.age_band, r.vendor_party_id, r.loan_program, r.expires_on,
+			exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)) as scoped
+			from knowledge_item i join knowledge_revision r on r.item_id = i.id
+			where (r.item_id, r.version) = ($1, $2)`,
+		[item_id, version],
+	);
+	assert.deepEqual(stored, {
+		private_to_user_id: null,
+		measure: null,
+		unit: null,
+		amount: null,
+		upper_amount: null,
+		denominator: null,
+		denominator_unit: null,
+		age_band: null,
+		vendor_party_id: null,
+		loan_program: null,
+		expires_on: null,
+		scoped: false,
+	});
+	const expected = [{ item_id, version, kind: "procedure", ...revision }];
+	for (const age of [364, 365]) {
+		const { rows } = await db.query<{ day: string }>(
+			`select (last_checked_on + $3::int)::text as day
+			 from knowledge_revision where (item_id, version) = ($1, $2)`,
+			[item_id, version, age],
+		);
+		const day = rows[0]?.day;
+		assert.match(day ?? "", /^\d{4}-\d{2}-\d{2}$/);
+		await db.query(`create or replace function knowledge_business_day()
+			returns date language sql stable as $$ select date '${day}' $$`);
+		for (const user of [owner, other]) {
+			const { packet } = await as(user, (tx) => claimGuidance(tx, null));
+			assert.deepEqual(
+				packet.standing_guidance ?? [],
+				age === 364 ? expected : [],
+			);
+		}
+	}
+});

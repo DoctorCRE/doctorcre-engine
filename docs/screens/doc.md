@@ -120,7 +120,9 @@ Use **Ask Doc to rewrite** on a reply proposal or a saved email draft. Review an
 
 After you shorten three different drafts in 30 days, Doc can offer **Use shorter drafts?** A later request for more detail that you keep, a longer edit or a reply dropped as too short starts the count over. Only **Use** changes Draft length. **Undo** restores your previous choice unless you have saved a newer one. Dismissal and Undo close this suggestion permanently.
 
-Only you can see your examples. Shared guidance still requires a sourced Knowledge draft and approval of the exact version.
+## Conversational voice
+
+Doc applies current, approved conversational guidance to the rhythm, warmth and directness of its answers. It keeps its own identity, evidence and uncertainty. Withdrawn or outdated guidance stops applying even when you resume an existing chat. Personal email examples stay in Writing voice and are never supplied to chat. [Writing voice in Settings](settings.md#writing-voice)
 
 ## Approve and send
 
