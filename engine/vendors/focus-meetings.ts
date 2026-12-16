@@ -60,6 +60,9 @@ function focusContactSets(day: string) {
 			select person_id, min(company_id::text)::uuid as company_id from affiliations
 			group by person_id having count(distinct company_id) = 1
 		),
+		firm_members as (
+			select company_id, array_agg(person_id) as person_ids from unambiguous_firm group by company_id
+		),
 		holds as materialized (
 			${contactHolds}
 			union all select h.party_id, e.address::text
@@ -77,6 +80,8 @@ const preferredAddress = sql`(
 		and not exists (select from holds h where h.address = e.address)
 	order by preference, e.address collate "C" limit 1
 )`;
+
+const vendorPartyIds = sql`(array[p.id, c.id, c.firm_id] || members.person_ids)`;
 
 function contactTouch(owner: RawBuilder<unknown>, now: Date) {
 	const on = chicagoDay(sql.ref("a.happened_at"));
@@ -96,7 +101,7 @@ function contactTouch(owner: RawBuilder<unknown>, now: Date) {
 			and a.changed_by_job is distinct from 'lead_outreach'
 			and a.kind in ('email', 'call', 'meeting')
 			and a.id = any(array(select link.activity_id from activity_about link
-				where link.party_id in (p.id, c.id, c.firm_id)))
+				where link.party_id = any(${vendorPartyIds})))
 			and case when a.kind = 'email' then exists (
 				select from email_mailbox m where m.activity_id = a.id and m.user_id = ${owner}
 			) else true end`;
@@ -152,6 +157,7 @@ function vendorContacts(day: string, now: Date) {
 	return sql`
 		select p.id as vendor_id, p.name as vendor_name, p.kind as vendor_kind,
 			c.firm_id, c.id as contact_id, c.name as contact_name,
+			${vendorPartyIds} as party_ids,
 			address.id as address_id, address.address, address.preference,
 			${chicagoDay(sql.ref("pr.created_at"))}::text as created_on,
 			pr.owner_user_id, pr.is_target as want_to_meet, pr.relationship_level, pr.changed_at::text as role_revision,
@@ -163,12 +169,11 @@ function vendorContacts(day: string, now: Date) {
 			touch.latest, touch.owner_touch, touch.owner_met
 		${meetingCandidateSource(focusContacts)}
 		join lateral ${preferredAddress} address on true
+		left join firm_members members on members.company_id = c.firm_id
 		cross join lateral (
 			with participant_addresses as (
 				select e.address from party_email e where ${uniqueAddressOwner(sql.ref("e.address"), sql.ref("e.party_id"))}
-					and (e.party_id = c.id or exists (
-						select from unambiguous_firm a where a.person_id = e.party_id and a.company_id = c.firm_id
-					))
+					and (e.party_id = c.id or e.party_id = any(members.person_ids))
 			), touches as materialized (${contactTouch(sql.ref("pr.owner_user_id"), now)})
 			select (select to_jsonb(t) - 'owned' from touches t order by happened_at desc, id desc limit 1) as latest,
 				(select to_jsonb(t) - 'owned' from touches t where owned order by happened_at desc, id desc limit 1) as owner_touch,
@@ -309,12 +314,8 @@ function meetingCandidates(
 			order by dp.party_id, dp.deal_id
 		),
 		due as (
-			select v.*, opportunity.deal_id as opportunity_id, coalesce(v.owner_touch ->> 'on', v.created_on)::date as anchor
+			select v.*, coalesce(v.owner_touch ->> 'on', v.created_on)::date as anchor
 			from contacts v
-			left join lateral (
-				select deal_id from opportunities o where o.party_id in (v.vendor_id, v.contact_id)
-				order by deal_id limit 1
-			) opportunity on true
 			where not exists (select from excluded x where x.id in (v.vendor_id, v.firm_id))
 				and not exists (select from visits b where (b.user_id = ${owner}::uuid or b.joint)
 					and b.vendor_id in (v.vendor_id, v.contact_id, v.firm_id))
@@ -323,15 +324,24 @@ function meetingCandidates(
 				and (coalesce((v.owner_touch ->> 'on')::date, v.created_on::date) <= ${day}::date - ${DEFAULT_CADENCE.vendor_days}::int
 					or (v.want_to_meet and not v.owner_met
 						and (v.owner_touch is null or (v.owner_touch ->> 'on')::date <= ${day}::date - 30)))
+		), firms as (
+			select distinct on (coalesce(firm_id, vendor_id)) * from due
+			order by coalesce(firm_id, vendor_id), (vendor_kind = 'company') desc,
+				preference, contact_id, address collate "C"
 		), ranked as (
-			select v.*, case when upcoming.fact is not null then 2 when recent.fact is not null then 1 else 0 end as collision,
+			select v.*, opportunity.deal_id as opportunity_id,
+				case when upcoming.fact is not null then 2 when recent.fact is not null then 1 else 0 end as collision,
 				coalesce(upcoming.fact, recent.fact) as collision_evidence,
 				case when ${peer}::uuid is null then jsonb_build_object('kind','unavailable')
 					when upcoming.fact is not null then jsonb_build_object('kind','upcoming','day',upcoming.day)
 					when recent.fact is not null then jsonb_build_object('kind','met','day',recent.day) end as other,
-				1 - v.want_to_meet::int as want_rank, (v.opportunity_id is null)::int as opportunity_rank,
+				1 - v.want_to_meet::int as want_rank, (opportunity.deal_id is null)::int as opportunity_rank,
 				coalesce(3 - v.relationship_level, 4) as level_rank
-			from due v
+			from firms v
+			left join lateral (
+				select deal_id from opportunities o where o.party_id = any(v.party_ids)
+				order by deal_id limit 1
+			) opportunity on true
 			left join lateral (
 				select jsonb_build_object('occurrence', b.occurrence, 'start', b.starts_at,
 					'end', b.ends_at, 'revision', b.revision) as fact,
@@ -344,18 +354,13 @@ function meetingCandidates(
 					${metOn} as day
 				from activity a join activity_about link on link.activity_id = a.id
 				where upcoming.fact is null and a.kind = 'meeting'
-					and link.party_id in (v.vendor_id, v.contact_id)
+					and link.party_id = any(v.party_ids)
 					and a.happened_at <= ${now}::timestamptz and ${metOn} >= ${day}::date - 29
 					and coalesce(a.calendar_review_user_id, a.changed_by_user_id) = ${peer}::uuid
 				order by a.happened_at desc, a.id desc limit 1
 			) recent on true
-		), firms as (
-			select distinct on (coalesce(firm_id, vendor_id)) *
-			from ranked
-			order by coalesce(firm_id, vendor_id), (vendor_kind = 'company') desc,
-				collision, want_rank, opportunity_rank, level_rank, anchor, vendor_id, preference, contact_id
 		), vendor_contacts as (
-			select * from firms ${onlyTarget}
+			select * from ranked ${onlyTarget}
 			${
 				target
 					? sql``
