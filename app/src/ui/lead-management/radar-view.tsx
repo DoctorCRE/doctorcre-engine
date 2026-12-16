@@ -20,6 +20,7 @@ const sourceDetails = new Map([
 const sourceStatus = new Map([
   ["ok", "Up to date"],
   ["failed", "Last run failed"],
+  ["returned_nothing", "Returned nothing"],
   ["skipped", "Last run skipped"],
 ]);
 

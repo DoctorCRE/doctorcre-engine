@@ -7,7 +7,18 @@ import {
 } from "../../shared/lead-management.ts";
 import { leadRadarClient } from "./engine-client.ts";
 import { runEnrichContacts } from "./enrich-contact.ts";
-import { runCostarImport, runDailyOutreach } from "./runtime.ts";
+import {
+	runCostarImport,
+	runDailyOutreach,
+	runNppesWeekly,
+	runWeekly,
+} from "./runtime.ts";
+
+const engineEnv = {
+	ENGINE_ORIGIN: "https://engine.example.test",
+	ENGINE_ACCESS_CLIENT_ID: "example",
+	ENGINE_ACCESS_CLIENT_SECRET: "example",
+};
 
 test("Studio posts at most 250 captures per request and retries the same batch", async () => {
 	const posted = await importCaptures(501, true);
@@ -35,6 +46,78 @@ test("Studio posts one empty batch when the source has no captures", async () =>
 	const [batch, ...extra] = await importCaptures(0);
 	assert.deepEqual(batch?.items, []);
 	assert.deepEqual(extra, []);
+});
+
+test("a throwing NPPES collector reports failure through the Lead Radar job", async () => {
+	const reports: Record<string, unknown>[] = [];
+	await assert.rejects(
+		runNppesWeekly({
+			env: engineEnv,
+			now: () => start,
+			sleep: async () => {},
+			fetcher: async (url, init) => {
+				if (new URL(String(url)).hostname === "download.cms.gov")
+					throw Error("Synthetic exception detail");
+				assert.equal(
+					String(url),
+					"https://engine.example.test/jobs/lead-radar/ingest",
+				);
+				assert.equal(init?.method, "POST");
+				assert.equal(new Headers(init.headers).get("Engine-Job"), "lead_radar");
+				reports.push(JSON.parse(String(init.body)));
+				return Response.json({});
+			},
+		}),
+		/Synthetic exception detail/,
+	);
+	assert.equal(reports.length, 1);
+	assert.ok(reports[0]);
+	const { run_key, ...report } = reports[0];
+	assert.equal(typeof run_key, "string");
+	assert.match(run_key, /^[a-f0-9-]{36}$/);
+	assert.deepEqual(report, {
+		schema_version: "lead-radar-ingest.v1",
+		source_id: "nppes-weekly",
+		started_at: new Date(start).toISOString(),
+		finished_at: new Date(start).toISOString(),
+		status: "failed",
+		items: [],
+	});
+});
+
+test("the weekly run still collects and reports other sources when a failure report is refused", async () => {
+	const collected: string[] = [];
+	const reported: string[] = [];
+	await assert.rejects(
+		runWeekly({
+			env: engineEnv,
+			now: () => start,
+			sleep: async () => {},
+			fetcher: async (input, init) => {
+				const { hostname, pathname } = new URL(String(input));
+				if (hostname === "download.cms.gov" || hostname === "data.cms.gov") {
+					collected.push(hostname);
+					throw Error("Synthetic collector error");
+				}
+				if (pathname === "/jobs/lead-radar/sources")
+					return Response.json({ sources: [] });
+				if (pathname === "/jobs/lead-radar/email-checks/pending")
+					return Response.json({ emails: [] });
+				assert.equal(pathname, "/jobs/lead-radar/ingest");
+				const report = leadRadarIngestSchema.parse(
+					JSON.parse(String(init?.body)),
+				);
+				assert.equal(report.status, "failed");
+				reported.push(report.source_id);
+				return report.source_id === "nppes-weekly"
+					? new Response(null, { status: 403 })
+					: Response.json({});
+			},
+		}),
+		/Lead Radar jobs failed/,
+	);
+	assert.deepEqual(collected, ["download.cms.gov", "data.cms.gov"]);
+	assert.deepEqual(reported, ["nppes-weekly", "pecos-quarterly"]);
 });
 
 test("the daily run drafts each partner's outreach batch and logs only counts", async () => {

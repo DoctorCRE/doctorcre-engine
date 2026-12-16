@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { sql } from "kysely";
 import {
@@ -7,9 +8,11 @@ import {
 	type LeadRadarIngest,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
+import type { SourceHealth } from "../../shared/source-health.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
 import { ingestLeadRadar } from "./ingest.ts";
 import { leadManagementJobs } from "./jobs.ts";
 
@@ -667,4 +670,118 @@ test("large batches match candidates without reading the reservoir per capture",
 			`Read ${work.candidate_reads} candidate rows`,
 		);
 	});
+});
+
+async function radarScenario(t: TestContext) {
+	const fixture = doorTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const partner = randomUUID();
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true);
+		update lead_radar_source set last_status = 'ok', last_ok_at = now() - interval '1 hour' where enabled;
+		commit;`);
+	const item = {
+		source_key: "example-row",
+		source_row: {},
+		name: "Example Clinic",
+		qualification: "Example capture",
+		estimated_lease_on: null,
+		lease_estimate_source: null,
+		signals: [],
+	};
+	const now = Date.now();
+	const minutesBefore = (minutes: number) =>
+		new Date(now - minutes * 60_000).toISOString();
+	const batch = (source_id: string, minutesAgo: number, items = [item]) => ({
+		schema_version: LEAD_RADAR_INGEST_VERSION,
+		run_key: randomUUID(),
+		source_id,
+		started_at: minutesBefore(minutesAgo + 1),
+		finished_at: minutesBefore(minutesAgo),
+		items,
+	});
+	const post = (report: object, job = "lead_radar") =>
+		fixture.save({ job }, "lead-radar/ingest", report);
+	const read = async <T>(endpoint: string) => {
+		const response = await fixture.request({ user: "joe" }, endpoint, {
+			method: "GET",
+		});
+		assert.equal(response.status, 200, await response.clone().text());
+		return response.json<T>();
+	};
+	return {
+		batch,
+		post,
+		leadStatus: async (id: string) => {
+			const { sources } = await read<{
+				sources: { id: string; last_status: string; last_ok_at: string }[];
+			}>("lead-management/sources");
+			const source = sources.find((source) => source.id === id);
+			assert.ok(source);
+			return source;
+		},
+		health: async (contract = "?contract=source-health.v2") =>
+			(await read<SourceHealth>(`job-runs/sources${contract}`)).sources
+				.lead_radar,
+	};
+}
+
+test("a reported Lead Radar failure is visible until a newer successful run", async (t) => {
+	const { batch, post, leadStatus, health } = await radarScenario(t);
+	const source = "nppes-weekly";
+	const earlier = batch(source, 12);
+	assert.equal((await post(earlier))[0], 200);
+	const failed = { ...batch(source, 8, []), status: "failed" };
+	assert.equal((await post(failed, "mail_capture"))[0], 403);
+	assert.equal(
+		(await post({ ...failed, reason: "Synthetic error detail" }))[0],
+		400,
+	);
+	assert.equal((await post({ ...failed, items: earlier.items }))[0], 400);
+	const [status, receipt] = await post(failed);
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.partialDeepStrictEqual(await leadStatus(source), {
+		last_status: "failed",
+		last_ok_at: earlier.finished_at,
+	});
+	assert.deepEqual((await health()).outcomes, ["failed"]);
+	assert.equal((await post(batch(source, 10)))[0], 200);
+	assert.equal((await leadStatus(source)).last_status, "failed");
+	assert.equal((await post(batch(source, 5)))[0], 200);
+	assert.equal((await post(failed))[1].replayed, true);
+	assert.equal((await leadStatus(source)).last_status, "ok");
+	assert.equal((await health()).status, "current");
+});
+
+test("an empty Lead Radar check shows returned nothing after prior writes from that source", async (t) => {
+	const { batch, post, leadStatus, health } = await radarScenario(t);
+	const source = "sunbiz-fl-daily";
+	assert.equal((await post(batch("nppes-weekly", 13)))[0], 200);
+	assert.equal((await post(batch(source, 12, [])))[0], 200);
+	assert.equal((await leadStatus(source)).last_status, "ok");
+	assert.equal((await post(batch(source, 10)))[0], 200);
+	assert.equal((await post(batch(source, 8, [])))[0], 200);
+	assert.equal((await leadStatus(source)).last_status, "returned_nothing");
+	assert.partialDeepStrictEqual(await health(), {
+		status: "behind",
+		outcomes: ["returned_nothing"],
+	});
+	assert.equal(
+		(await post({ ...batch("nppes-weekly", 7, []), status: "failed" }))[0],
+		200,
+	);
+	assert.deepEqual((await health()).outcomes, ["failed", "returned_nothing"]);
+	assert.deepEqual(Object.keys(await health("")).sort(), [
+		"last_success_at",
+		"oldest_unresolved_at",
+		"status",
+	]);
+	assert.equal((await post(batch(source, 5)))[0], 200);
+	assert.equal((await leadStatus(source)).last_status, "ok");
+	assert.deepEqual((await health()).outcomes, ["failed"]);
+	assert.equal((await post(batch("nppes-weekly", 4)))[0], 200);
+	assert.equal((await health()).status, "current");
 });

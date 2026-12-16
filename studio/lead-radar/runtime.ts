@@ -42,6 +42,14 @@ type Runtime = {
 	sleep?: (ms: number) => Promise<void>;
 };
 
+type SourceCollection = {
+	engine: LeadRadarClient;
+	fetcher: typeof fetch;
+	now: () => number;
+	started: number;
+	ingest: (items: LeadRadarItem[]) => ReturnType<typeof ingestAll>;
+};
+
 async function cmsBody(fetcher: typeof fetch, address: string) {
 	const response = await fetcher(cmsUrl(address), {
 		redirect: "manual",
@@ -81,20 +89,51 @@ async function ingestAll(
 	return receipts;
 }
 
-export async function runNppesWeekly({
-	env,
-	fetcher = fetch,
-	now = Date.now,
-	sleep = setTimeout,
-}: Runtime) {
-	const started_at = new Date(now()).toISOString();
+async function runSource<T>(
+	{ env, fetcher = fetch, now = Date.now, sleep = setTimeout }: Runtime,
+	source_id: string,
+	collect: (context: SourceCollection) => Promise<T>,
+) {
 	const engine = leadRadarClient(env, fetcher, sleep);
-	const index = new TextDecoder().decode(
-		await cmsBody(fetcher, NPPES_INDEX_URL),
+	const started = now();
+	const started_at = new Date(started).toISOString();
+	const ingest = (items: LeadRadarItem[]) =>
+		ingestAll(engine, source_id, items, started_at, now);
+	try {
+		return await collect({ engine, fetcher, now, started, ingest });
+	} catch (collectorError) {
+		try {
+			await engine.ingest({
+				schema_version: LEAD_RADAR_INGEST_VERSION,
+				run_key: randomUUID(),
+				source_id,
+				started_at,
+				finished_at: new Date(now()).toISOString(),
+				status: "failed",
+				items: [],
+			});
+		} catch (reportError) {
+			throw new AggregateError(
+				[collectorError, reportError],
+				"Lead Radar failure report failed",
+			);
+		}
+		throw collectorError;
+	}
+}
+
+export function runNppesWeekly(runtime: Runtime) {
+	return runSource(
+		runtime,
+		NPPES_SOURCE_ID,
+		async ({ fetcher, now, ingest }) => {
+			const index = new TextDecoder().decode(
+				await cmsBody(fetcher, NPPES_INDEX_URL),
+			);
+			const file = selectWeeklyFile(index, now());
+			return ingest(readNppesZip(await cmsBody(fetcher, file.url), file));
+		},
 	);
-	const file = selectWeeklyFile(index, now());
-	const items = readNppesZip(await cmsBody(fetcher, file.url), file);
-	return ingestAll(engine, NPPES_SOURCE_ID, items, started_at, now);
 }
 
 export async function runCostarImport({
@@ -170,43 +209,31 @@ export async function runVerifyEmails({
 	};
 }
 
-async function collectPecos({
-	env,
-	fetcher = fetch,
-	now = Date.now,
-	sleep = setTimeout,
-}: Runtime) {
-	const engine = leadRadarClient(env, fetcher, sleep);
-	const startedAt = new Date(now()).toISOString();
-	return runPecosQuarterly({
-		fetcher,
-		lastOkAt: await engine.lastOkAt(PECOS_SOURCE_ID),
-		ingest: (items) =>
-			ingestAll(engine, PECOS_SOURCE_ID, items, startedAt, now),
-	});
+function collectPecos(runtime: Runtime) {
+	return runSource(
+		runtime,
+		PECOS_SOURCE_ID,
+		async ({ engine, fetcher, ingest }) =>
+			runPecosQuarterly({
+				fetcher,
+				lastOkAt: await engine.lastOkAt(PECOS_SOURCE_ID),
+				ingest,
+			}),
+	);
 }
 
-async function collectSunbiz({
-	env,
-	fetcher = fetch,
-	now = Date.now,
-	sleep = setTimeout,
-}: Runtime) {
-	const engine = leadRadarClient(env, fetcher, sleep);
-	const startedAt = now();
-	return runSunbizDaily({
-		env,
-		now: startedAt,
-		lastOkAt: await engine.lastOkAt(SUNBIZ_SOURCE_ID),
-		ingest: (items) =>
-			ingestAll(
-				engine,
-				SUNBIZ_SOURCE_ID,
-				items,
-				new Date(startedAt).toISOString(),
-				now,
-			),
-	});
+function collectSunbiz(runtime: Runtime) {
+	return runSource(
+		runtime,
+		SUNBIZ_SOURCE_ID,
+		async ({ engine, started, ingest }) =>
+			runSunbizDaily({
+				env: runtime.env,
+				now: started,
+				lastOkAt: await engine.lastOkAt(SUNBIZ_SOURCE_ID),
+				ingest,
+			}),
+	);
 }
 
 async function collectContacts({
@@ -256,15 +283,19 @@ async function runScheduled(jobs: Record<string, () => Promise<unknown>>) {
 		throw new AggregateError(failures, "Lead Radar jobs failed");
 }
 
+export function runWeekly(runtime: Runtime) {
+	return runScheduled({
+		nppes: () => runNppesWeekly(runtime),
+		pecos: () => collectPecos(runtime),
+		email_checks: () => runVerifyEmails(runtime),
+	});
+}
+
 async function main() {
 	const [command, file] = process.argv.slice(2);
 	const env = process.env;
 	if (command === "weekly") {
-		await runScheduled({
-			nppes: () => runNppesWeekly({ env }),
-			pecos: () => collectPecos({ env }),
-			email_checks: () => runVerifyEmails({ env }),
-		});
+		await runWeekly({ env });
 	} else if (command === "daily") {
 		await runScheduled({
 			sunbiz: () => collectSunbiz({ env }),
