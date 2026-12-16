@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { webcrypto, createHash } from "node:crypto";
 import { JSDOM } from "jsdom";
-import { openDom } from "./jsdom-harness.mjs";
+import { openDom } from "./jsdom-harness.ts";
 import { animationsSettled, chromium, settles } from "./browser-harness.mjs";
 import { controlFloor } from "./control-floor.ts";
 

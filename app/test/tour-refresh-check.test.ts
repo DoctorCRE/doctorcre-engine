@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import type { JSDOM } from "jsdom";
+import { openDom } from "./jsdom-harness.ts";
 import { buildToursAppScript } from "./tours-app-loader.ts";
 
 type TourDetail = { id: string; name: string; stops: unknown[] };
@@ -10,16 +10,6 @@ function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
   return value;
 }
-
-type JsdomHarnessModule = {
-  openDom: (html: string, options: ConstructorParameters<typeof JSDOM>[1]) => JSDOM;
-};
-function isJsdomHarnessModule(value: unknown): value is JsdomHarnessModule {
-  return typeof value === "object" && value !== null && "openDom" in value && typeof value.openDom === "function";
-}
-const jsdomHarnessModule: unknown = await import(import.meta.resolve("./jsdom-harness.mjs"));
-if (!isJsdomHarnessModule(jsdomHarnessModule)) throw new Error("Missing expected exports from ./jsdom-harness.mjs");
-const { openDom } = jsdomHarnessModule;
 
 const tourHtml = readFileSync(new URL("../tours/route-editor.html", import.meta.url), "utf8");
 const tourScript = await buildToursAppScript();

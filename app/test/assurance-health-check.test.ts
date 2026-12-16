@@ -3,15 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-type AssuranceHealthModule = {
-  missingProjection: () => Projection;
-  NOW: number;
-  projection: (state?: string) => Projection;
-  scope: Scope;
-};
-const assuranceHealthModule: unknown = await import(import.meta.resolve("./fixtures/assurance-health.mjs"));
-// The legacy assurance-health.mjs module has no types for these exports.
-const { missingProjection, NOW, projection, scope } = assuranceHealthModule as AssuranceHealthModule;
+import { missingProjection, NOW, projection, scope } from "./fixtures/assurance-health.ts";
 
 type LiveClientModule = {
   createLiveClient: (options: {
@@ -37,26 +29,7 @@ type Scope = { workflow_key: string; workflow_version: number; work_request_id?:
 type DisplayEvidence = { state: string; age: string; fresh: boolean };
 type Health = { state: string; green: boolean; scope: Scope; reason: string; evidence: DisplayEvidence[] };
 type AssuranceClient = { readAssuranceHealth: (args: unknown) => Promise<unknown> };
-type EvidenceRow = {
-  observed_at?: string;
-  expires_at?: string;
-  readback_at?: string;
-  evidence_digest?: string | undefined;
-  scope: Scope;
-};
-type Projection = {
-  scope: Scope;
-  green: boolean;
-  workflow_truth: { available: boolean; source: string; state: string; enabled: boolean; admissible_modes: string[] };
-  impact: { withdrawn_stages: string[]; scope_limited_to: Scope };
-  recovery: { required_evidence: string[] };
-  failing_layers: string[];
-  indeterminate_layers: string[];
-  missing_layers: string[];
-  unbindable_layers: string[];
-  capability_stage_attributable_to_findings: string;
-  evidence: Record<"artifact_assessment" | "controller_assessment" | "activation_readback", EvidenceRow>;
-};
+type Projection = ReturnType<typeof projection>;
 
 test("the live client sends only exact read keys, validates before fetching, and preserves scope", async () => {
   const calls: { path: string; init: { body: string; credentials: string } }[] = [];
@@ -237,7 +210,7 @@ test("observation, expiry and both readbacks require explicit offsets and valid 
 test("explicit-offset evidence has device-independent freshness; local-time evidence is refused in every timezone", () => {
   const script = `
     import { assuranceHealthState } from './js/assurance-health-model.js';
-    import { projection, scope, NOW } from './test/fixtures/assurance-health.mjs';
+    import { projection, scope, NOW } from './test/fixtures/assurance-health.ts';
     const local = projection('healthy');
     local.evidence.artifact_assessment.observed_at = '2026-10-01T14:55:00';
     local.evidence.artifact_assessment.expires_at = '2026-10-01T15:10:00';

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import type { ConstructorOptions, JSDOM } from "jsdom";
 import { clientTileGroupOf } from "../../shared/directory.ts";
 import { BUSINESS_TIME_ZONE } from "../js/business-date.js";
 import { TOUCH_LAYOUT } from "../js/touch-layout.js";
@@ -13,6 +12,7 @@ import { icon } from "../src/ui/primitives/icons.ts";
 import { linkedRecordNodes } from "../src/ui/record-links.ts";
 import { relationshipMark } from "../src/ui/relationship-shapes.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { openDom } from "./jsdom-harness.ts";
 
 type Dataset = "clients" | "vendors";
 type Query = {
@@ -190,7 +190,6 @@ function isRenderers(value: unknown): value is Renderers {
   );
 }
 
-type Harness = { openDom(html: string, options: ConstructorOptions): JSDOM };
 type ActivityModule = {
   activityCopy: (data?: unknown) => unknown;
   vendorActivity: (record: unknown, summary: unknown) => unknown;
@@ -200,9 +199,6 @@ type RefreshModule = { updatedLabel(value: unknown, timeZone?: string): string }
 type CorrespondenceModule = { renderEvidence(view?: unknown): string };
 type SessionModule = { privateSession(): unknown };
 
-function isHarness(value: unknown): value is Harness {
-  return isRecord(value) && typeof value.openDom === "function";
-}
 function isActivityModule(value: unknown): value is ActivityModule {
   return isRecord(value) && typeof value.activityCopy === "function" && typeof value.vendorActivity === "function";
 }
@@ -219,14 +215,12 @@ function isSessionModule(value: unknown): value is SessionModule {
   return isRecord(value) && typeof value.privateSession === "function";
 }
 
-const harness: unknown = await import(import.meta.resolve("./jsdom-harness.mjs"));
 const activityModule: unknown = await import(import.meta.resolve("../js/record-activity-model.js"));
 const visual: unknown = await import(import.meta.resolve("../js/visual-system.js"));
 const refresh: unknown = await import(import.meta.resolve("../js/auto-refresh.mjs"));
 const correspondence: unknown = await import(import.meta.resolve("../js/correspondence.js"));
 const session: unknown = await import(import.meta.resolve("../js/private-session.js"));
 if (
-  !isHarness(harness) ||
   !isActivityModule(activityModule) ||
   !isVisualModule(visual) ||
   !isRefreshModule(refresh) ||
@@ -235,7 +229,6 @@ if (
 ) {
   throw new Error("Missing directory renderer dependencies");
 }
-const { openDom } = harness;
 const { activityCopy, vendorActivity } = activityModule;
 const { phoneLabel } = visual;
 const { updatedLabel } = refresh;

@@ -40,7 +40,7 @@ const falseAbsenceSource = modelSource.replace(
 );
 assert.notEqual(falseAbsenceSource, modelSource, "Fixture must inject an unvalidated device-absence claim");
 
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 const snapshot = await proofAssetSnapshot();
 async function fixture(t: TestContext, mode?: string) {

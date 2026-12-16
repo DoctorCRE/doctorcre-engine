@@ -14,7 +14,7 @@ import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.mjs";
-import { assertProofDeadlineCleanup } from "./proof-browser-harness.mjs";
+import { assertProofDeadlineCleanup } from "./proof-browser-harness.ts";
 
 type Receipt = {
   service: string;

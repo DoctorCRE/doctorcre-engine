@@ -4,7 +4,7 @@ import type { Browser, LaunchOptions } from "playwright";
 import { z } from "zod";
 import { type startFixture, startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 import { required } from "./test-values.ts";
 
 const assets = await proofAssetSnapshot();

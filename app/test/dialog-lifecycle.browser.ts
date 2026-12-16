@@ -1,27 +1,11 @@
 import assert from "node:assert/strict";
+import { stripTypeScriptTypes } from "node:module";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { Page } from "playwright";
+import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
-
-const {
-  componentDocument,
-}: {
-  componentDocument(
-    page: Page,
-    origin: string,
-    options: { html?: string; owner?: string; dispose?(page: Page): Promise<void> },
-  ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
-const {
-  loadFixtureAssets,
-}: {
-  loadFixtureAssets(options: {
-    root: string;
-    manifest: Map<string, string>;
-  }): ReturnType<typeof import("../scripts/fixture-app-assets.mjs").appAssetSnapshot>;
-} = await import(new URL("../scripts/fixture-assets.mjs", import.meta.url).href);
 
 type Mount = { ready: Promise<unknown>; dispose(): void };
 type Tour = { id: string; name: string; status: string; stops: unknown[] };
@@ -196,12 +180,12 @@ for (const width of [390, 1440]) {
     const page = await open(t, width);
     const assets = await loadFixtureAssets({
       root: fileURLToPath(new URL("../", import.meta.url)),
-      manifest: new Map([["/test/fixtures/tour-day.synthetic.mjs", "test/fixtures/tour-day.synthetic.mjs"]]),
+      manifest: new Map([["/test/fixtures/tour-day.synthetic.ts", "test/fixtures/tour-day.synthetic.ts"]]),
     });
-    const asset = assets.get("/test/fixtures/tour-day.synthetic.mjs");
+    const asset = assets.get("/test/fixtures/tour-day.synthetic.ts");
     if (!asset) throw Error("Missing tour day fixture asset");
-    await page.route("**/test/fixtures/tour-day.synthetic.mjs", (route) =>
-      route.fulfill({ body: asset.body, contentType: asset.contentType }),
+    await page.route("**/test/fixtures/tour-day.synthetic.ts", (route) =>
+      route.fulfill({ body: stripTypeScriptTypes(asset.body.toString()), contentType: "application/javascript" }),
     );
     await page.evaluate(async () => {
       type TourDetail = { id: string; stops: [{ property_id: string }, ...unknown[]] };
@@ -217,7 +201,7 @@ for (const width of [390, 1440]) {
           mapFactory(): { dispatch(): void; update(): void; navigationLinks(): unknown[]; destroy(): void };
         }): Mount;
       } = await import(String("/tours/day.js"));
-      const { detail }: { detail: TourDetail } = await import(String("/test/fixtures/tour-day.synthetic.mjs"));
+      const { detail }: { detail: TourDetail } = await import(String("/test/fixtures/tour-day.synthetic.ts"));
       const html = await (await fetch("/tours/day.html")).text();
       document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
       history.replaceState(null, "", `?tour=${detail.id}`);

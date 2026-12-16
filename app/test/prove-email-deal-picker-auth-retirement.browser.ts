@@ -116,7 +116,7 @@ test("CLI rejects deployed module with failed behavioral assertions", async () =
 
 for (const mode of ["late launch", "stalled evaluation"])
   test(`proof deadline cleans up ${mode}`, async (t) => {
-    const { assertProofDeadlineCleanup } = await import("./proof-browser-harness.mjs");
+    const { assertProofDeadlineCleanup } = await import("./proof-browser-harness.ts");
     const f = await fixture("valid");
     await assertProofDeadlineCleanup(t, {
       entry: "scripts/prove-email-deal-picker-auth-retirement.ts",

@@ -195,7 +195,7 @@ test('fixture refuses helper fetch and variable browser release navigation but a
   ]) });
   t.after(() => server.close());
   const origin = server.origin;
-  const { read } = await import('./fixtures/unmarked-network-helper.mjs');
+  const { read } = await import('./fixtures/unmarked-network-helper.ts');
   await assert.rejects(read(origin + '/app-release'));
   assert.equal((await fetch(origin + '/app-release')).status, 403);
   assert.equal((await fetch(origin + '/app-release?probe=1')).status, 403);

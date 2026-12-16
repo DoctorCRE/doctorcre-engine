@@ -300,4 +300,4 @@ export async function pausedClock(page, time) {
   }
 }
 
-export { componentDocument } from './component-document.mjs';
+export { componentDocument } from './component-document.ts';

@@ -1,19 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { z } from "zod";
+import { ANSWER, CONVERSATION, JOE_ASK } from "./doc-request-fixture.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 const deepLinkModule: unknown = await import(new URL("../js/notifications-model.js", import.meta.url).href);
 const navigation: unknown = await import(new URL("../js/navigation.js", import.meta.url).href);
 const routeModule: unknown = await import(new URL("../js/routes.js", import.meta.url).href);
-const ids: unknown = await import(new URL("./doc-request-fixture.mjs", import.meta.url).href);
-const { CONVERSATION, JOE_ASK, ANSWER } = z
-  .object({
-    CONVERSATION: z.string(),
-    JOE_ASK: z.string(),
-    ANSWER: z.string(),
-  })
-  .parse(ids);
 
 type DeepLinkModule = { deepLinkView(path: string): { href: string | null; routed: boolean } };
 function isDeepLinkModule(value: unknown): value is DeepLinkModule {

@@ -5,7 +5,7 @@ import test from "node:test";
 import { z } from "zod";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
 
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 const snapshot = await proofAssetSnapshot();
 const entry = snapshot.get("/js/ui-answers.generated.js")?.body.toString();

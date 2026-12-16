@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { handleDoctorcreRequest } from '../src/worker.js';
-import { evidence, origin, dealPages, startDealFixture, useDealroomAcceptanceArtifact } from './dealroom-acceptance-fixture.mjs';
+import { evidence, origin, dealPages, startDealFixture, useDealroomAcceptanceArtifact } from './dealroom-acceptance-fixture.ts';
 
 useDealroomAcceptanceArtifact();
 

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type { JSDOM } from "jsdom";
 import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
+import { openDom } from "./jsdom-harness.ts";
 
 type Payment = { base_version: number | null; commission_id: string; received_on: string; idempotency_key: string };
 type InvoiceClient = {
@@ -37,15 +38,6 @@ if (!isInvoiceTrackerModule(invoiceTrackerModule))
   throw new Error("Missing expected exports from ../js/invoice-tracker.js");
 const { mountInvoiceTracker } = invoiceTrackerModule;
 
-type JsdomHarnessModule = {
-  openDom: (html: string, options: ConstructorParameters<typeof JSDOM>[1]) => JSDOM;
-};
-function isJsdomHarnessModule(value: unknown): value is JsdomHarnessModule {
-  return typeof value === "object" && value !== null && "openDom" in value && typeof value.openDom === "function";
-}
-const jsdomHarnessModule: unknown = await import(import.meta.resolve("./jsdom-harness.mjs"));
-if (!isJsdomHarnessModule(jsdomHarnessModule)) throw new Error("Missing expected exports from ./jsdom-harness.mjs");
-const { openDom } = jsdomHarnessModule;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function setup() {
   const dom = openDom(await readFile(new URL("../invoices.html", import.meta.url), "utf8"), {

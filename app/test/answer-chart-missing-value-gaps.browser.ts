@@ -2,13 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
+import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
-
-const {
-  componentDocument,
-}: {
-  componentDocument(page: Page, origin: string): Promise<Page>;
-} = await import(new URL("./component-document.mjs", import.meta.url).href);
 
 const {
   assertChartGaps,

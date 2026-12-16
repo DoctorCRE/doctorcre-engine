@@ -6,31 +6,10 @@ import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
+import { checkedResponses, producerIdentity, recordings } from "./fixtures/email-source-disclosure.ts";
 
-type Recording =
-  | { verb: "preview-email-next-step"; response: { proposal_digest?: string } }
-  | { verb: "list-email-proposals"; response: { proposals: { status?: string; id: string }[] } };
-
-const {
-  checkedResponses,
-  producerIdentity,
-  recordings,
-}: {
-  checkedResponses(records?: Record<string, Recording>): Promise<Record<string, unknown>>;
-  producerIdentity: { revision: string; files: { "email-proposals.js": string } };
-  recordings(): Record<string, Recording>;
-} = await import(new URL("./fixtures/email-source-disclosure.mjs", import.meta.url).href);
-
-const {
-  componentDocument,
-}: {
-  componentDocument(
-    page: Page,
-    origin: string,
-    options: { html?: string; owner?: string; dispose?(page: Page): Promise<void> },
-  ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
 const {
   observe,
 }: {

@@ -143,7 +143,7 @@ test('the standalone missing-unsubscribe negative fixture exits with a test fail
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   await assert.rejects(
-    promisify(execFile)(process.execPath, ['--test', fileURLToPath(new URL('./fixtures/missing-unsubscribe.mjs', import.meta.url))], { timeout: 30_000, env }),
+    promisify(execFile)(process.execPath, ['--test', fileURLToPath(new URL('./fixtures/missing-unsubscribe.ts', import.meta.url))], { timeout: 30_000, env }),
     error => error.code === 1 && /missing-unsubscribe fixture.*doctorcre-session-invalidated/s.test(error.stdout),
   );
 });

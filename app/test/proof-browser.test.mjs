@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { ownedBrowserProcesses } from './proof-browser-harness.mjs';
+import { ownedBrowserProcesses } from './proof-browser-harness.ts';
 import { launchProofBrowser } from '../scripts/app-release-reader.mjs';
 import { chromium } from '../scripts/proof-browser.mjs';
 

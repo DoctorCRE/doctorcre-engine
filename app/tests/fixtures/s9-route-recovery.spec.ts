@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { detail, tourId } from "../../test/fixtures/tour-day.synthetic.mjs";
+import { detail, tourId } from "../../test/fixtures/tour-day.synthetic.ts";
 import { routeLeads } from "../../test/leads-browser-fixture.mjs";
 import { id, workspace } from "../../test/leads-workspace-fixture.mjs";
 

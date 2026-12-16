@@ -2,7 +2,7 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { scenario } from './browser-scenario.mjs';
+import { scenario } from './browser-scenario.ts';
 import worker from '../src/worker.js';
 import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, snapshot, dashboard, mailSource, mailThread, mailCard, mailSuggestions, dealChoice, vendorChoice, draftCard, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 

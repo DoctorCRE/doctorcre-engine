@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
-import { scope, NOW, projection } from './fixtures/assurance-health.mjs';
+import { scope, NOW, projection } from './fixtures/assurance-health.ts';
 import { writeSnapshot } from '../js/status-model.js';
 
 async function openStatus(t, { width = 390, height = 1024, theme = 'dark', now = NOW, answer = projection(), refused = false, query = true } = {}) {

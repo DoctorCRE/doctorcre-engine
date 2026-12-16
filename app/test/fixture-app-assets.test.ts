@@ -8,7 +8,7 @@ import { artifactInputFingerprint, buildArtifact } from "../scripts/artifact.mjs
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { cloneCommittedApp } from "./committed-app-fixture.ts";
-import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
+import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const CACHE_ROOT = join(ROOT, "node_modules", ".cache", "app-asset-snapshot");

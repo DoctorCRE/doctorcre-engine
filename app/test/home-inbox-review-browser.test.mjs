@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import axe from 'axe-core';
 import { expect } from '@playwright/test';
 import { animationsSettled } from './browser-harness.mjs';
-import { scenario } from './browser-scenario.mjs';
+import { scenario } from './browser-scenario.ts';
 import worker from '../src/worker.js';
 import { answerMoveQuestion } from "./home-columns-fixture.ts";
 import { docSocket } from "./doc-chat-fixture.ts";
