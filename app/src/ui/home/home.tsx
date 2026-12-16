@@ -1131,6 +1131,7 @@ function Inbox({
     );
   }
   const [reviewing, setReviewing] = useState<InboxItem | null>(null);
+  const [openedDraftId, setOpenedDraftId] = useState<string | null>(null);
   const filingDismiss = useRef<() => void>(null);
   const [canDeclineFiling, setCanDeclineFiling] = useState(false);
   type Selection = { card: string; id: string } | null;
@@ -1256,6 +1257,7 @@ function Inbox({
     return fresh.isError ? undefined : fresh.data;
   }
   async function reconcileReview(item: InboxItem, request: ReviewRequest): Promise<InboxItem | null> {
+    setOpenedDraftId(null);
     const resolved = resolvedReview(item, request);
     if (!resolved) {
       const fresh = await refreshSavedReview();
@@ -1967,7 +1969,21 @@ function Inbox({
       showNotice(message(error), true);
     }
   }
-  const items = query.data?.items ?? EMPTY_ITEMS;
+  const dashboardItems = query.data?.items ?? EMPTY_ITEMS;
+  // Until the next attention sweep the same conversation can still show only the incoming suggestion.
+  const heldReply =
+    openedDraftId &&
+    reviewing &&
+    draftReference(reviewing)?.id === openedDraftId &&
+    !dashboardItems.some((row) => draftReference(row)?.id === openedDraftId)
+      ? reviewing
+      : null;
+  if (openedDraftId && !heldReply) setOpenedDraftId(null);
+  const items = useMemo(
+    () =>
+      heldReply ? [...dashboardItems.filter((row) => cardKey(row) !== cardKey(heldReply)), heldReply] : dashboardItems,
+    [dashboardItems, heldReply],
+  );
   const today = day(new Date(query.dataUpdatedAt || Date.now()));
   const pinnedTile = reviewing && tileOf(reviewing);
   const tiles = useMemo(() => {
@@ -2644,15 +2660,7 @@ function Inbox({
               if (review.state !== "active") throw Error("Draft unavailable");
               const current = review.item;
               const card = cardKey(current);
-              // The dashboard can omit the saved reply until the next attention sweep.
-              cache.setQueryData<InboxSnapshot>(
-                queryKey,
-                (snapshot) =>
-                  snapshot && {
-                    ...snapshot,
-                    items: [...snapshot.items.filter((row) => cardKey(row) !== card), current],
-                  },
-              );
+              setOpenedDraftId(id);
               pickObjective({ card, id });
               setMoveId(card);
               setReviewing(current);

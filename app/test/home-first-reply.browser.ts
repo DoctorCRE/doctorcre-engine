@@ -131,6 +131,30 @@ test("the dashboard takes over an opened reply and can retire it", async (t) => 
   await expect(page.getByRole("button", { name: draftCard().title })).toHaveCount(0);
 });
 
+test("a late draft read leaves the newly selected move open", async (t) => {
+  const { page, fixture, pane, button } = await open(t, 1440, 900, "light", id(20));
+  const task = step(7, "Review another plan");
+  fixture.state.items = [mailCard, task];
+  await refreshOnReturn(page);
+  const other = page.getByRole("button", { name: task.title });
+  await expect(other).toBeVisible();
+  const pending = Promise.withResolvers<Route>();
+  await page.route("**/mcp", (route) =>
+    route.request().postDataJSON().params.name === "read-engine-home-card" ? pending.resolve(route) : route.fallback(),
+  );
+  await button("Open draft").click();
+  const route = await pending.promise;
+  await other.click();
+  const finished = page.waitForEvent("requestfinished", (request) => request === route.request());
+  await route.fallback();
+  await finished;
+  const updated = { ...task, title: "Review the updated plan" };
+  fixture.state.items = [mailCard, updated];
+  await page.getByRole("button", { name: "Refresh Home" }).click();
+  await expect(pane.getByText(updated.title, { exact: true })).toBeVisible();
+  await expect(button("Send reply")).toHaveCount(0);
+});
+
 test("cancel during reservation cancels the received turn without showing its answer", async (t) => {
   const { page, button, pane } = await open(t, 390, 844, "dark");
   const pending = Promise.withResolvers<Route>();
