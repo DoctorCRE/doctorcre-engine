@@ -32,13 +32,12 @@ const run = async (): Promise<string[]> => {
 type Draft = [
 	n: number,
 	activity: number,
-	status: string,
+	status: "pending" | "dismissed" | "failed" | "approved_to_send",
 	decider?: number | null,
 	reason?: string | null,
-	owner?: string,
+	owner?: "partner_one" | "partner_two",
 	attachments?: string,
 ];
-// biome-ignore format: one old draft per line
 const drafts: Draft[] = [
 	[70, 40, "pending"],
 	[71, 41, "dismissed", 1, "Example answered by phone"],
@@ -50,25 +49,52 @@ const drafts: Draft[] = [
 	[78, 47, "dismissed", 3, "Example expired"],
 	[80, 49, "pending"],
 	[81, 50, "pending"],
-	[82, 53, "failed", 1, "aborted_before_dispatch", "partner_one", '[{"path": "/example/plan.pdf", "sha256": "example", "size": 1}]'],
+	[
+		82,
+		53,
+		"failed",
+		1,
+		"aborted_before_dispatch",
+		"partner_one",
+		'[{"path": "/example/plan.pdf", "sha256": "example", "size": 1}]',
+	],
 ];
-// biome-ignore format: one column group per line
-const oldDraft = ([n, activity, status, decider, reason, owner = "partner_one", attachments = "[]"]: Draft) =>
+const oldDraft = ([
+	n,
+	activity,
+	status,
+	decider,
+	reason,
+	owner = "partner_one",
+	attachments = "[]",
+]: Draft) =>
 	`('${id(n)}', 'reply_draft', '${id(activity)}', 'Example asks to tour', '${owner}', 0.9, '${status}', '${id(3)}', '2024-01-01 15:00',
   ${decider ? `'${id(decider)}', '2024-01-02'` : "null, null"}, ${status === "dismissed" ? `'${reason}'` : "null"}, 'Re: Example tour', 'Example drafted reply',
-  ${["pending", "dismissed"].includes(status) ? "null, null" : `'{"subject": "Re: Example tour", "body": "Example approved reply", "sha256": "example",
-   "to": ["Doctor@Example.com"], "cc": ["partner.two@example.com"], "attachments": ${attachments}}', '2024-01-02'`},
+  ${
+		["pending", "dismissed"].includes(status)
+			? "null, null"
+			: `'{"subject": "Re: Example tour", "body": "Example approved reply", "sha256": "example",
+   "to": ["Doctor@Example.com"], "cc": ["partner.two@example.com"], "attachments": ${attachments}}', '2024-01-02'`
+	},
   ${status === "failed" ? `'{"status": "failed", "reason": "${reason}"}', '2024-01-03'` : "null, null"})`;
 // Old rows of one email share its Message-ID; a copied email keeps one row's id.
-// biome-ignore format: one old row per pair
 const messages: [activity: number, email: number | null][] = [
-	[40, 40], [41, 42], [43, null], [44, 44], [45, 45], [46, null], [47, 47], [49, 48], [50, 48], [51, 40], [53, 40],
+	[40, 40],
+	[41, 42],
+	[43, null],
+	[44, 44],
+	[45, 45],
+	[46, null],
+	[47, 47],
+	[49, 48],
+	[50, 48],
+	[51, 40],
+	[53, 40],
 ];
 const EMAILS = [40, 42, 44, 45, 47, 48].map(id).join("', '");
 
 before(async () => {
 	await setup();
-	// biome-ignore format: one fixture row per line
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  create table public.email (id uuid primary key, mailbox_account text not null, message_id text);
  alter table public.activity add column email_id uuid references public.email;
@@ -95,30 +121,34 @@ after(cleanup);
 
 test("copies each reply draft with its decision and failed try, and on a rerun adds what arrived and lists what changed", async () => {
 	const report = await run();
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select id, email_activity_id, owner_user_id, status, subject, body, decided_at::text, dismiss_reason, to_address, cc_address,
-  failure_reason, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at::text from reply_draft order by id`), [
-		"#70 #40 #01 pending Re: Example tour Example drafted reply - - - - - - old_system - 2024-01-01 15:00:00+00",
-		"#71 #42 #01 dismissed Re: Example tour Example drafted reply 2024-01-02 00:00:00+00 Example answered by phone - - - #01 - - 2024-01-02 00:00:00+00",
-		"#72 #44 #01 failed Re: Example tour Example approved reply 2024-01-02 00:00:00+00 - doctor@example.com partner.two@example.com aborted_before_dispatch - old_system #01 2024-01-03 00:00:00+00",
-		"#73 #45 #01 failed Re: Example tour Example approved reply 2024-01-02 00:00:00+00 - doctor@example.com partner.two@example.com unconfirmed_after_3 - old_system #01 2024-01-03 00:00:00+00",
-		"#78 #47 #01 dismissed Re: Example tour Example drafted reply 2024-01-02 00:00:00+00 Example expired - - - - old_system - 2024-01-02 00:00:00+00",
-	]);
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job, changed_for_user_id,
-  changed_at::text from change where table_name = 'reply_draft' order by record ->> 'id', change.id`), [
-		"#70 insert pending - old_system - 2024-01-01 15:00:00+00",
-		"#71 insert pending - old_system - 2024-01-01 15:00:00+00",
-		"#71 update dismissed #01 - - 2024-01-02 00:00:00+00",
-		"#72 insert pending - old_system - 2024-01-01 15:00:00+00",
-		"#72 update approved #01 - - 2024-01-02 00:00:00+00",
-		"#72 update failed - old_system #01 2024-01-03 00:00:00+00",
-		"#73 insert pending - old_system - 2024-01-01 15:00:00+00",
-		"#73 update approved #01 - - 2024-01-02 00:00:00+00",
-		"#73 update failed - old_system #01 2024-01-03 00:00:00+00",
-		"#78 insert pending - old_system - 2024-01-01 15:00:00+00",
-		"#78 update dismissed - old_system - 2024-01-02 00:00:00+00",
-	]);
+	assert.deepEqual(
+		await rows(`select id, email_activity_id, owner_user_id, status, subject, body, decided_at::text, dismiss_reason, to_address, cc_address,
+  failure_reason, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at::text from reply_draft order by id`),
+		[
+			"#70 #40 #01 pending Re: Example tour Example drafted reply - - - - - - old_system - 2024-01-01 15:00:00+00",
+			"#71 #42 #01 dismissed Re: Example tour Example drafted reply 2024-01-02 00:00:00+00 Example answered by phone - - - #01 - - 2024-01-02 00:00:00+00",
+			"#72 #44 #01 failed Re: Example tour Example approved reply 2024-01-02 00:00:00+00 - doctor@example.com partner.two@example.com aborted_before_dispatch - old_system #01 2024-01-03 00:00:00+00",
+			"#73 #45 #01 failed Re: Example tour Example approved reply 2024-01-02 00:00:00+00 - doctor@example.com partner.two@example.com unconfirmed_after_3 - old_system #01 2024-01-03 00:00:00+00",
+			"#78 #47 #01 dismissed Re: Example tour Example drafted reply 2024-01-02 00:00:00+00 Example expired - - - - old_system - 2024-01-02 00:00:00+00",
+		],
+	);
+	assert.deepEqual(
+		await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job, changed_for_user_id,
+  changed_at::text from change where table_name = 'reply_draft' order by record ->> 'id', change.id`),
+		[
+			"#70 insert pending - old_system - 2024-01-01 15:00:00+00",
+			"#71 insert pending - old_system - 2024-01-01 15:00:00+00",
+			"#71 update dismissed #01 - - 2024-01-02 00:00:00+00",
+			"#72 insert pending - old_system - 2024-01-01 15:00:00+00",
+			"#72 update approved #01 - - 2024-01-02 00:00:00+00",
+			"#72 update failed - old_system #01 2024-01-03 00:00:00+00",
+			"#73 insert pending - old_system - 2024-01-01 15:00:00+00",
+			"#73 update approved #01 - - 2024-01-02 00:00:00+00",
+			"#73 update failed - old_system #01 2024-01-03 00:00:00+00",
+			"#78 insert pending - old_system - 2024-01-01 15:00:00+00",
+			"#78 update dismissed - old_system - 2024-01-02 00:00:00+00",
+		],
+	);
 	assert.deepEqual(report, [
 		"#70 deferred_until 2024-02-01 00:00:00+00 snooze_waits_for_home_marks",
 		"#74 status approved_to_send status_not_copied",

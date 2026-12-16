@@ -29,14 +29,23 @@ const run = async (): Promise<string[]> => {
 };
 
 // Action n of a meeting: its head, decided at its current revision by the decider, and dispatched under key 200 + n.
-const head = (n: number, state: string, decider = 1, meeting = 50) =>
+const head = (
+	n: number,
+	state: "proposed" | "delegated" | "accepted" | "declined" | "executed",
+	decider = 1,
+	meeting = 50,
+) =>
 	state === "proposed"
 		? `('${id(meeting)}', ${n}, 'proposed', 1, null, null, null, null, null, null)`
 		: `('${id(meeting)}', ${n}, '${state}', 1, 1, '${id(decider)}', '2024-01-10', ${state === "declined" ? "null, null, null" : `'${state === "delegated" ? "delegate" : "execute"}', '${id(state === "delegated" ? 2 : decider)}', '${id(200 + n)}'`})`;
 const revision = (n: number, command: object | null, meeting = 50, at = n) =>
 	`('${id(100 + n)}', '${id(meeting)}', ${n}, 1, 'Example summary ${n}', ${command ? `'${JSON.stringify(command)}'` : "null"},
   'tentative_discussion', 'participant', '${id(1)}', '2024-01-01 15:00'::timestamptz + interval '${at} minutes')`;
-const request = (n: number, decision = "accept", actor = 1) =>
+const request = (
+	n: number,
+	decision: "accept" | "decline" = "accept",
+	actor = 1,
+) =>
 	`('${id(300 + n)}', '${JSON.stringify({ meeting_id: id(50), action_number: n, decision, base_revision: 1, disposition: null, assignee_slug: null, actor_id: id(actor) })}')`;
 const step = (description: string, ref = id(30), owner?: string) => ({
 	verb: "set-next-action",
@@ -45,7 +54,6 @@ const step = (description: string, ref = id(30), owner?: string) => ({
 
 before(async () => {
 	await setup();
-	// biome-ignore format: one fixture row per line
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into public.actor (id, slug, kind, display_name) values ('${id(1)}', 'partner_one', 'human', 'Example User'),
   ('${id(2)}', 'partner_two', 'human', 'Example Other'), ('${id(3)}', 'claude', 'automation', 'Example Agent');
@@ -78,29 +86,111 @@ before(async () => {
   summary text not null, command jsonb, basis text not null, source text not null, proposed_by_actor uuid not null, created_at timestamptz not null);
  create table ops.meeting_action_decision_request (idempotency_key uuid primary key, request jsonb not null);
  insert into ops.meeting_action values ${[
-		head(1, "proposed"), head(2, "delegated"), head(3, "accepted"), head(4, "declined"), head(5, "executed"),
-		head(6, "proposed"), head(7, "proposed"), head(8, "proposed"), head(9, "proposed", 1, 51), head(10, "proposed"),
-		head(11, "declined", 2), head(12, "proposed"), head(13, "proposed"), head(14, "proposed"), head(15, "proposed"), head(16, "proposed"), head(17, "proposed"), head(18, "proposed"), head(19, "proposed"),
-		head(20, "proposed"), head(21, "proposed"), head(22, "accepted"), head(23, "proposed"), head(24, "proposed"),
-	].join(", ")};
+		head(1, "proposed"),
+		head(2, "delegated"),
+		head(3, "accepted"),
+		head(4, "declined"),
+		head(5, "executed"),
+		head(6, "proposed"),
+		head(7, "proposed"),
+		head(8, "proposed"),
+		head(9, "proposed", 1, 51),
+		head(10, "proposed"),
+		head(11, "declined", 2),
+		head(12, "proposed"),
+		head(13, "proposed"),
+		head(14, "proposed"),
+		head(15, "proposed"),
+		head(16, "proposed"),
+		head(17, "proposed"),
+		head(18, "proposed"),
+		head(19, "proposed"),
+		head(20, "proposed"),
+		head(21, "proposed"),
+		head(22, "accepted"),
+		head(23, "proposed"),
+		head(24, "proposed"),
+ ].join(", ")};
  insert into ops.meeting_action_revision values ${[
 		revision(1, step("Example first")),
-		revision(2, { verb: "set-next-step", args: { deal: id(30), text: "Example made", next_date: null, base_version: 1 } }),
-		revision(3, step("Example dispatched")), revision(4, step("Example declined")), revision(5, step("Example instructed")),
-		revision(6, null), revision(7, { verb: "update-deal", args: { ref: id(30) } }), revision(8, step("Example elsewhere", id(31))),
-		revision(9, step("Example uncopied meeting"), 51), revision(10, step("Example prospect", id(21))),
-		revision(11, step("Example other decider")), revision(12, step("Example other owner", id(30), "partner_two")),
-		revision(13, { verb: "set-next-step", args: { deal: id(30), text: "\tExample step text\n", description: "Example ignored", due_on: "2024-05-01", base_version: 1 } }),
-		revision(14, { verb: "set-next-action", args: { ref: id(30), text: "Example wrong argument" } }), revision(15, step("Example taken id")),
-		revision(16, { verb: "set-next-step", args: { deal: id(30), text: 42, base_version: 1 } }),
-		revision(17, { verb: "set-next-step", args: { deal: id(30), text: "Example numeric date", next_date: 20240201, base_version: 1 } }),
-		revision(18, { verb: "set-next-action", args: { ref: id(30), description: "Example local date", due_on: "02/03/2024" } }),
-		revision(19, { verb: "set-next-step", args: { deal: id(30), text: "Example unversioned" } }),
-		revision(20, { verb: "set-next-action", args: { ref: id(30), description: "Example conditional", expected_action: null } }),
-		revision(21, { verb: "set-next-step", args: { deal: id(30), text: "\u00a0\ufeff", base_version: 1 } }),
-		revision(22, step("Example malformed receipt")), revision(23, step("Example held history")),
-		revision(24, { verb: "set-next-step", args: { deal: id(30), text: "Example stale", base_version: 2 } }),
-	].join(",\n  ")};
+		revision(2, {
+			verb: "set-next-step",
+			args: {
+				deal: id(30),
+				text: "Example made",
+				next_date: null,
+				base_version: 1,
+			},
+		}),
+		revision(3, step("Example dispatched")),
+		revision(4, step("Example declined")),
+		revision(5, step("Example instructed")),
+		revision(6, null),
+		revision(7, { verb: "update-deal", args: { ref: id(30) } }),
+		revision(8, step("Example elsewhere", id(31))),
+		revision(9, step("Example uncopied meeting"), 51),
+		revision(10, step("Example prospect", id(21))),
+		revision(11, step("Example other decider")),
+		revision(12, step("Example other owner", id(30), "partner_two")),
+		revision(13, {
+			verb: "set-next-step",
+			args: {
+				deal: id(30),
+				text: "\tExample step text\n",
+				description: "Example ignored",
+				due_on: "2024-05-01",
+				base_version: 1,
+			},
+		}),
+		revision(14, {
+			verb: "set-next-action",
+			args: { ref: id(30), text: "Example wrong argument" },
+		}),
+		revision(15, step("Example taken id")),
+		revision(16, {
+			verb: "set-next-step",
+			args: { deal: id(30), text: 42, base_version: 1 },
+		}),
+		revision(17, {
+			verb: "set-next-step",
+			args: {
+				deal: id(30),
+				text: "Example numeric date",
+				next_date: 20240201,
+				base_version: 1,
+			},
+		}),
+		revision(18, {
+			verb: "set-next-action",
+			args: {
+				ref: id(30),
+				description: "Example local date",
+				due_on: "02/03/2024",
+			},
+		}),
+		revision(19, {
+			verb: "set-next-step",
+			args: { deal: id(30), text: "Example unversioned" },
+		}),
+		revision(20, {
+			verb: "set-next-action",
+			args: {
+				ref: id(30),
+				description: "Example conditional",
+				expected_action: null,
+			},
+		}),
+		revision(21, {
+			verb: "set-next-step",
+			args: { deal: id(30), text: "\u00a0\ufeff", base_version: 1 },
+		}),
+		revision(22, step("Example malformed receipt")),
+		revision(23, step("Example held history")),
+		revision(24, {
+			verb: "set-next-step",
+			args: { deal: id(30), text: "Example stale", base_version: 2 },
+		}),
+ ].join(",\n  ")};
  insert into ops.meeting_action_revision values ('${id(130)}', '${id(50)}', 1, 2, 'Example summary revised', '${JSON.stringify(step("Example revised", id(30), "partner_one"))}',
   'explicit_instruction', 'processing', '${id(3)}', '2024-01-02');
  update ops.meeting_action set current_revision = 2 where action_number = 1;
@@ -116,35 +206,41 @@ after(cleanup);
 
 test("copies each meeting suggestion with its decision and revisions, keeps the step an accepted one made, and lists the rest", async () => {
 	const report = await run();
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select id, kind, activity_id, activity_kind, evidence, proposed_by_job, status, decided_by_user_id, decided_at::text,
-  deal_id, what, owner_party_id, due_on::text, changed_by_user_id, changed_by_job, created_at::text from proposal order by id`), [
-		"#90 next_step #60 meeting Example summary 2 old_system accepted #1 2024-01-10 00:00:00+00 #30 Example made - - #1 - 2024-01-01 15:02:00+00",
-		"#101 next_step #60 meeting Example summary revised old_system pending - - #30 Example revised #1 2024-02-01 - old_system 2024-01-02 00:00:00+00",
-		"#104 next_step #60 meeting Example summary 4 old_system dismissed #1 2024-01-10 00:00:00+00 #30 Example declined - 2024-02-01 #1 - 2024-01-01 15:04:00+00",
-		"#113 next_step #60 meeting Example summary 13 old_system pending - - #30 Example step text - - - old_system 2024-01-01 15:13:00+00",
-	]);
+	assert.deepEqual(
+		await rows(`select id, kind, activity_id, activity_kind, evidence, proposed_by_job, status, decided_by_user_id, decided_at::text,
+  deal_id, what, owner_party_id, due_on::text, changed_by_user_id, changed_by_job, created_at::text from proposal order by id`),
+		[
+			"#90 next_step #60 meeting Example summary 2 old_system accepted #1 2024-01-10 00:00:00+00 #30 Example made - - #1 - 2024-01-01 15:02:00+00",
+			"#101 next_step #60 meeting Example summary revised old_system pending - - #30 Example revised #1 2024-02-01 - old_system 2024-01-02 00:00:00+00",
+			"#104 next_step #60 meeting Example summary 4 old_system dismissed #1 2024-01-10 00:00:00+00 #30 Example declined - 2024-02-01 #1 - 2024-01-01 15:04:00+00",
+			"#113 next_step #60 meeting Example summary 13 old_system pending - - #30 Example step text - - - old_system 2024-01-01 15:13:00+00",
+		],
+	);
 	assert.deepEqual(await rows("select id from next_step"), ["#90"]);
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job, changed_at::text
-  from change where table_name = 'proposal' order by record ->> 'id', changed_at`), [
-		"#90 insert pending - old_system 2024-01-01 15:02:00+00",
-		"#90 update accepted #1 - 2024-01-10 00:00:00+00",
-		"#101 insert pending - old_system 2024-01-02 00:00:00+00",
-		"#104 insert pending - old_system 2024-01-01 15:04:00+00",
-		"#104 update dismissed #1 - 2024-01-10 00:00:00+00",
-		"#113 insert pending - old_system 2024-01-01 15:13:00+00",
-	]);
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select id, record ->> 'id' as proposal, source_event #>> '{old_value,evidence}' as before, source_event #>> '{new_value,evidence}' as after,
+	assert.deepEqual(
+		await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job, changed_at::text
+  from change where table_name = 'proposal' order by record ->> 'id', changed_at`),
+		[
+			"#90 insert pending - old_system 2024-01-01 15:02:00+00",
+			"#90 update accepted #1 - 2024-01-10 00:00:00+00",
+			"#101 insert pending - old_system 2024-01-02 00:00:00+00",
+			"#104 insert pending - old_system 2024-01-01 15:04:00+00",
+			"#104 update dismissed #1 - 2024-01-10 00:00:00+00",
+			"#113 insert pending - old_system 2024-01-01 15:13:00+00",
+		],
+	);
+	assert.deepEqual(
+		await rows(`select id, record ->> 'id' as proposal, source_event #>> '{old_value,evidence}' as before, source_event #>> '{new_value,evidence}' as after,
   source_event #>> '{command,args,description}' as what, source_event ->> 'basis' as basis, changed_by_user_id, changed_by_job, changed_at::text
-  from imported_change where table_name = 'proposal' and id <> '${id(123)}' order by record ->> 'id', changed_at`), [
-		"#102 #90 - Example summary 2 - tentative_discussion #1 - 2024-01-01 15:02:00+00",
-		"#101 #101 - Example summary 1 Example first tentative_discussion #1 - 2024-01-01 15:01:00+00",
-		"#130 #101 Example summary 1 Example summary revised Example revised explicit_instruction - agent 2024-01-02 00:00:00+00",
-		"#104 #104 - Example summary 4 Example declined tentative_discussion #1 - 2024-01-01 15:04:00+00",
-		"#113 #113 - Example summary 13 Example ignored tentative_discussion #1 - 2024-01-01 15:13:00+00",
-	]);
+  from imported_change where table_name = 'proposal' and id <> '${id(123)}' order by record ->> 'id', changed_at`),
+		[
+			"#102 #90 - Example summary 2 - tentative_discussion #1 - 2024-01-01 15:02:00+00",
+			"#101 #101 - Example summary 1 Example first tentative_discussion #1 - 2024-01-01 15:01:00+00",
+			"#130 #101 Example summary 1 Example summary revised Example revised explicit_instruction - agent 2024-01-02 00:00:00+00",
+			"#104 #104 - Example summary 4 Example declined tentative_discussion #1 - 2024-01-01 15:04:00+00",
+			"#113 #113 - Example summary 13 Example ignored tentative_discussion #1 - 2024-01-01 15:13:00+00",
+		],
+	);
 	assert.deepEqual(report, [
 		"#102 assignee_actor #2 delegation_has_no_place",
 		"#103 operation_key #91 next_step_not_copied",
