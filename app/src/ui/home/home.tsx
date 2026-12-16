@@ -168,9 +168,23 @@ type NoteAttempt = {
   intent: HomeNoteIntent;
   body: string;
   move: QueueMove | null;
+  watch: WatchForNote | null;
+  draftKey: string;
+  label: string;
   selection: string;
   objective: string | undefined;
 };
+type RefusedNote = { label: string; text: string };
+
+function noteAuthority(target: HomeDocTarget | null | undefined, move: QueueMove | null) {
+  if (target?.kind === "step") return "Doc can update this step. Sending still needs approval.";
+  if (!move || !target || target.kind === "watch" || (target.kind === "quiet" && target.subject_type !== "lead"))
+    return;
+  const affected =
+    move.kind === "decision" ? (move.work.decision.deal_name ?? move.record) : (paneHeader(move) ?? move.contact?.name);
+  if (affected) return `Doc can save an explicit note to ${affected}. Sending still needs approval.`;
+}
+
 type Undo = { items: readonly InboxItem[] } & (
   | { mark: MarkUndo }
   | { action: Action | "reopen"; until?: string; receipt?: TaskReceipt }
@@ -1275,6 +1289,7 @@ function Inbox({
   const [notice, setNotice] = useState("");
   const [noticeAlert, setNoticeAlert] = useState(false);
   const [noteAttempt, setNoteAttempt] = useState<NoteAttempt>();
+  const [refusedNotes, setRefusedNotes] = useState(() => new Map<string, RefusedNote>());
   const [savedNote, setSavedNote] = useState<string>();
   const [watchNote, setWatchNote] = useState<WatchForNote | null>(null);
   const showNotice = useCallback((text: string, alert = false) => {
@@ -1295,13 +1310,31 @@ function Inbox({
       }
       setNoteAttempt(undefined);
       if (result.state === "refused") {
+        if ("question" in attempt.intent) {
+          const draft = { label: attempt.label, text: attempt.intent.question };
+          setRefusedNotes((notes) => new Map(notes).set(attempt.draftKey, draft));
+        }
         showNotice(
           result.stale ? "This card changed. Your note was kept." : "Doc couldn't take the note. Your text was kept.",
           true,
         );
-        if (result.stale) await query.refetch();
+        if (result.stale) {
+          const watch = attempt.watch;
+          if (watch) {
+            const [, fresh] = await Promise.all([query.refetch(), watch.refresh()]);
+            setWatchNote((selected) => (selected?.id === watch.id ? fresh : selected));
+          } else {
+            await query.refetch();
+          }
+        }
         return;
       }
+      setRefusedNotes((notes) => {
+        if (!notes.has(attempt.draftKey)) return notes;
+        const remaining = new Map(notes);
+        remaining.delete(attempt.draftKey);
+        return remaining;
+      });
       await announceAcceptedNote(attempt, homeDocChatHref(result.receipt));
     } finally {
       endSave("note");
@@ -2836,8 +2869,14 @@ function Inbox({
     );
   }
   const row = (item: InboxItem) => renderRow(item);
+  const refusedNoteDetails = Array.from(refusedNotes, ([key, { label, text }]) => (
+    <details key={key} className="home-refused-note">
+      <summary>Unsent note for {label}</summary>
+      <p>{text}</p>
+    </details>
+  ));
   const noticeBanner =
-    notice || noteAttempt ? (
+    notice || noteAttempt || (phone && refusedNotes.size > 0) ? (
       <div className="inbox-notice" role={noticeAlert ? "alert" : "status"}>
         {notice && <p>{notice}</p>}
         {savedNote && (
@@ -2858,6 +2897,7 @@ function Inbox({
             Check outcome
           </button>
         )}
+        {phone && refusedNoteDetails}
         {failures.map(
           (result) =>
             !result.ok && (
@@ -3068,9 +3108,14 @@ function Inbox({
     if (followUp && opener) selectMove(followUp, opener, true);
   }
 
-  function moveDetails(move: HomeMove, activeItem: InboxItem | null, facts: RecordDetail["facts"]) {
+  function moveDetails(
+    move: HomeMove,
+    activeItem: InboxItem | null,
+    facts: RecordDetail["facts"],
+    objective: CardObjective | undefined,
+  ) {
     const item = move.kind === "item" ? move.item : null;
-    const direction = directionFor(moveNoteTarget(move));
+    const direction = objective?.kind !== "suggestion" && directionFor(moveNoteTarget(move, objective));
     return (
       <>
         {phone && noticeBanner}
@@ -3125,20 +3170,19 @@ function Inbox({
             version: watchNote.version,
           };
     if (!target && !notice) return;
-    const affected =
-      move?.kind === "decision"
-        ? (move.work.decision.deal_name ?? move.record)
-        : move && (paneHeader(move) ?? move.contact?.name);
-    const authority =
-      target?.kind === "step"
-        ? "Doc can update this step. Sending still needs approval."
-        : affected && target && target.kind !== "watch" && (target.kind !== "quiet" || target.subject_type === "lead")
-          ? `Doc can save an explicit note to ${affected}. Sending still needs approval.`
-          : undefined;
+    const draftKey = JSON.stringify([
+      objective?.kind ?? move?.kind ?? "watch",
+      objective?.id ?? move?.id ?? watchNote?.id,
+    ]);
+    const unresolved = noteAttempt?.draftKey === draftKey;
+    const draft =
+      unresolved && "question" in noteAttempt.intent ? noteAttempt.intent.question : refusedNotes.get(draftKey)?.text;
     return {
       target: target ?? undefined,
       notice,
-      authority,
+      authority: noteAuthority(target, move),
+      draft,
+      unresolved,
       disabled: openingLocked || outreach.busy || !docLinkRequest || !online || !!noteAttempt,
       saving: saving.has("note"),
       submit(intent) {
@@ -3147,6 +3191,9 @@ function Inbox({
           intent,
           body: homeNoteBody(intent),
           move,
+          watch: move ? null : watchNote,
+          draftKey,
+          label: objective?.label ?? move?.title ?? watchNote?.title ?? "Doc",
           objective: objective?.id,
           selection: noteSelection.current,
         });
@@ -3155,6 +3202,8 @@ function Inbox({
   }
 
   function renderWatchNote(watch: WatchForNote) {
+    const note = noteControls(null);
+    const direction = directionFor(note?.target);
     return (
       <ReviewMovePane
         key={watch.id}
@@ -3172,13 +3221,18 @@ function Inbox({
             request={docLinkRequest}
             prompt="Ask Doc about this watch…"
             readOnly={readOnly}
-            note={noteControls(null)}
+            note={note}
             focus
           />
         }
       >
         {phone && noticeBanner}
         <p>{watch.summary}</p>
+        {direction && (
+          <p>
+            <strong>Your direction</strong> · {direction}
+          </p>
+        )}
       </ReviewMovePane>
     );
   }
@@ -3298,7 +3352,7 @@ function Inbox({
         })}
         actions={activeItem && renderRow(activeItem, { actionsOnly: true })}
       >
-        {moveDetails(move, activeItem, record.facts)}
+        {moveDetails(move, activeItem, record.facts, docObjective)}
       </MoveFocus>
     );
   }
@@ -3504,6 +3558,11 @@ function Inbox({
                 decisions={workbench.decisions}
                 withdrawn={decisionRead?.withdrawn}
               />
+            )}
+            {!phone && refusedNotes.size > 0 && (
+              <section className="home-handled" aria-label="Unsent notes for Doc">
+                {refusedNoteDetails}
+              </section>
             )}
             <DocHandled
               notes={decisionRead?.handled}

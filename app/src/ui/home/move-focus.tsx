@@ -68,6 +68,8 @@ export type MoveNote = {
   target?: HomeDocTarget | undefined;
   notice?: HomeDocNotice | undefined;
   authority?: string | undefined;
+  draft?: string | undefined;
+  unresolved: boolean;
   disabled: boolean;
   saving: boolean;
   submit(intent: HomeNoteIntent): void;
@@ -97,7 +99,8 @@ function useConversationOpener(label: string) {
 
 function NoticeDoc({ note, notice, label }: { note: MoveNote; notice: HomeDocNotice; label: string }) {
   const { conversation_id, turn_id, state } = notice;
-  const [question, setQuestion] = useState("");
+  const [edited, setQuestion] = useState<string>();
+  const question = edited ?? note.draft ?? "";
   const field = useRef<HTMLInputElement>(null);
   const { openConversation, error } = useConversationOpener(label);
   const questionNotice = state === "question";
@@ -121,7 +124,7 @@ function NoticeDoc({ note, notice, label }: { note: MoveNote; notice: HomeDocNot
               aria-label="Reply to Doc"
               placeholder="Reply to Doc…"
               value={question}
-              readOnly={note.saving}
+              readOnly={note.saving || note.unresolved}
               maxLength={4000}
               onChange={(event) => setQuestion(event.currentTarget.value)}
             />
@@ -193,7 +196,7 @@ type MoveDocProps = {
   focus?: boolean;
 };
 
-function useAskQuestion({ request, scope, askKey, label }: MoveDocProps, title: string, text: string) {
+function useAskQuestion({ request, scope, askKey, label, move }: MoveDocProps, title: string, text: string) {
   const { live, error, setError, openConversation } = useConversationOpener(label);
   const [waiting, setWaiting] = useState(false);
   const [conversations, setConversations] = useState(() => new Map<string, string>());
@@ -231,7 +234,8 @@ function useAskQuestion({ request, scope, askKey, label }: MoveDocProps, title: 
     }
   }
 
-  return { ask, conversation, waiting, error, setError };
+  const prepLink = move?.kind === "prep" && !waiting ? conversation : undefined;
+  return { ask, conversation, waiting, error, setError, prepLink };
 }
 
 function askLabel(conversation: string | undefined, waiting: boolean, canLeave: boolean) {
@@ -243,15 +247,15 @@ function askLabel(conversation: string | undefined, waiting: boolean, canLeave: 
 export function MoveDoc(props: MoveDocProps) {
   const { move, label, scope, prompt, readOnly, note, focus, title = move?.title ?? label } = props;
   const suggestion = move ? askDocSuggestion(move) : "";
-  const [question, setQuestion] = useState(move?.kind === "quiet" ? suggestion : "");
-  const [typed, setTyped] = useState(false);
+  const [edit, setEdit] = useState<{ question: string; typed: boolean }>();
   const field = useRef<HTMLInputElement>(null);
+  const question = edit?.question ?? note?.draft ?? (move?.kind === "quiet" ? suggestion : "");
+  const typed = edit?.typed ?? Boolean(note?.draft);
   const text = question.trim();
-  const { ask, conversation, waiting, error, setError } = useAskQuestion(props, title, text);
+  const { ask, conversation, waiting, error, setError, prepLink } = useAskQuestion(props, title, text);
   const disabled = waiting || readOnly || note?.disabled;
   const leaveTarget = note?.target;
   const showSuggestion = move && !readOnly && !question && !prompt;
-  const prepLink = move?.kind === "prep" && !waiting ? conversation : undefined;
   useLayoutEffect(() => {
     if (focus) field.current?.focus();
   }, [focus]);
@@ -274,8 +278,7 @@ export function MoveDoc(props: MoveDocProps) {
           suggestion={suggestion}
           label={askDocSuggestionLabel(move)}
           choose={() => {
-            setQuestion(suggestion);
-            setTyped(false);
+            setEdit({ question: suggestion, typed: false });
             field.current?.focus();
           }}
         />
@@ -288,11 +291,10 @@ export function MoveDoc(props: MoveDocProps) {
           placeholder={prompt ?? `Ask Doc about ${move?.record ?? "this move"}`}
           value={question}
           disabled={readOnly}
-          readOnly={waiting || note?.saving}
+          readOnly={waiting || note?.saving || note?.unresolved}
           maxLength={scope ? 4000 : Math.max(1, 4000 - title.length - 2)}
           onChange={(event) => {
-            setQuestion(event.currentTarget.value);
-            setTyped(true);
+            setEdit({ question: event.currentTarget.value, typed: true });
             setError("");
           }}
         />

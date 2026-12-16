@@ -5758,7 +5758,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const visible = panel?.visible ?? true;
   const popout = !panel && params.get("popout") === "1";
   const [windowNotice, setWindowNotice] = useState("");
-  const [offeredQuestion, setOfferedQuestion] = useState("");
+  const [offeredQuestion, setOfferedQuestion] = useState<{ text: string; label: string } | null>(null);
 
   const [id, setId] = useState(initialId);
   const [recent, setRecent] = useState<Conversation[]>([]);
@@ -6111,10 +6111,17 @@ function DocChat({ panel }: { panel?: DocPanel }) {
         setTitle(detail?.conversation.title ?? "");
         const draft = storage("doc-question", chatId ?? composerId);
         const savedQuestion = draft.read();
+        const replyDraft = homeReplyDraft(chatId, savedQuestion, launch);
         const { question, offered, consume } =
-          homeReplyDraft(chatId, savedQuestion, launch) ??
-          startingQuestion(start, url.hash, chatId, savedQuestion, launch);
-        setOfferedQuestion(offered);
+          replyDraft ?? startingQuestion(start, url.hash, chatId, savedQuestion, launch);
+        setOfferedQuestion(
+          offered
+            ? {
+                text: offered,
+                label: replyDraft ? "Restore previous chat draft" : "Replace draft with suggested question",
+              }
+            : null,
+        );
         if (consume) {
           if (question !== savedQuestion) draft.write(question);
           history.replaceState(history.state, "", location.pathname + location.search);
@@ -7659,11 +7666,11 @@ function DocChat({ panel }: { panel?: DocPanel }) {
               type="button"
               className="v2-btn v2-btn--quiet"
               onClick={() => {
-                writeQuestion(offeredQuestion);
-                setOfferedQuestion("");
+                writeQuestion(offeredQuestion.text);
+                setOfferedQuestion(null);
               }}
             >
-              {launch?.send === false ? "Restore previous chat draft" : "Replace draft with suggested question"}
+              {offeredQuestion.label}
             </button>
           )}
           <form

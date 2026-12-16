@@ -219,21 +219,25 @@ test('A late Doc notice leaves the selected card and its draft alone', async t =
   }
 });
 
-test('A standalone watch closes its protected editor before Home takes the note', async t => {
-  const { page, open, state } = await dashboard(t, 390, 'light');
-  await page.route('**/auth/session', route => route.fulfill(partnerSession));
-  const idOfWatch = id(915);
-  const doc_notes = { cleared: [], directions: [] };
+async function watchForNote(page) {
   const choice = {
     kind: 'thread', key: `thread:${id(916)}`, title: 'Sample test fit watch',
     source: 'Example Studio', scope: [id(916)], href: `/doc-chats?email=${id(916)}`,
   };
   const item = {
-    choice, id: idOfWatch, version: 2, state: 'ready', summary: 'The drawing arrived.',
+    choice, id: id(915), version: 2, state: 'ready', summary: 'The drawing arrived.',
     draft: 'Thanks for the drawing.', note: null, stale: false, checked: null,
     snoozed: null, docOnly: false, history: [],
   };
   await page.route('**/api/engine/doc/watches*', route => route.fulfill({ json: { choices: [choice], items: [item] } }));
+  return item;
+}
+
+test('A standalone watch closes its protected editor before Home takes the note', async t => {
+  const { page, open, state } = await dashboard(t, 390, 'light');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const item = await watchForNote(page);
+  const doc_notes = { cleared: [], directions: [] };
   await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
     route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
   const sent = [];
@@ -261,8 +265,99 @@ test('A standalone watch closes its protected editor before Home takes the note'
   await page.getByRole('button', { name: 'Leave note & clear' }).click();
   await expect(page.getByText('Note left for Doc', { exact: true })).toBeVisible();
   await expect(highlight).toHaveCount(0);
-  assert.deepEqual(sent.map(({ target }) => target), [{ kind: 'watch', id: idOfWatch, version: 2 }]);
+  assert.deepEqual(sent.map(({ target }) => target), [{ kind: 'watch', id: item.id, version: 2 }]);
 });
+
+test('Home shows the exact private direction on a standalone watch', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const watch = await watchForNote(page);
+  const text = 'Wait for the stamped drawing before following up.';
+  const doc_notes = { cleared: [], directions: [
+    { target: { kind: 'watch', id: watch.id, version: 1 }, text: 'Obsolete watch direction.', conversation_id: id(919) },
+    { target: { kind: 'watch', id: watch.id, version: 2 }, text, conversation_id: id(920) },
+  ] };
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+  await open('/?mode=live');
+  await page.locator('.home-ribbon-watch .watch-launch').click();
+  await page.getByRole('dialog', { name: 'Doc watches' }).getByRole('button', { name: 'Leave note', exact: true }).click();
+  const host = page.locator('.home-focus-host');
+  await expect(host.getByText(text, { exact: false })).toBeVisible();
+  await expect(host.getByText('Obsolete watch direction.', { exact: false })).toHaveCount(0);
+});
+
+test('A refused watch note keeps its text and resubmits only against the reviewed revision', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  await page.route('**/auth/session', route => route.fulfill(partnerSession));
+  const watch = await watchForNote(page);
+  const doc_notes = { cleared: [], directions: [] };
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+  const sent = [];
+  await page.route('**/api/engine/doc/home-notes', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    if (body.target.version !== watch.version)
+      return route.fulfill({ status: 409, json: { error: 'version_conflict' } });
+    doc_notes.cleared.push(body.target);
+    return route.fulfill({ status: 202, json: { conversation_id: id(917), turn_id: id(918) } });
+  });
+  await open('/?mode=live');
+  await page.locator('.home-ribbon-watch .watch-launch').click();
+  await page.getByRole('dialog', { name: 'Doc watches' }).getByRole('button', { name: 'Leave note', exact: true }).click();
+  const host = page.locator('.home-focus-host');
+  await expect(host.getByText(watch.summary, { exact: true })).toBeVisible();
+  const input = host.getByRole('textbox', { name: 'Ask Doc' });
+  const leave = host.getByRole('button', { name: 'Leave note & clear' });
+  const text = 'Pause this watch until Friday.';
+  await input.fill(text);
+  watch.version = 3;
+  watch.summary = 'The stamped drawing arrived.';
+  await leave.click();
+  await expect(page.getByText('This card changed. Your note was kept.', { exact: true })).toBeVisible();
+  await expect(host.getByText(watch.summary, { exact: true })).toBeVisible();
+  await expect(input).toHaveValue(text);
+  assert.equal(sent.length, 1);
+  await leave.click();
+  await expect(page.getByText('Note left for Doc', { exact: true })).toBeVisible();
+  assert.deepEqual(sent.map(({ target, question }) => [target, question]), [
+    [{ kind: 'watch', id: watch.id, version: 2 }, text],
+    [{ kind: 'watch', id: watch.id, version: 3 }, text],
+  ]);
+  assert.notEqual(sent[0].idempotency_key, sent[1].idempotency_key);
+});
+
+for (const member of ['draft', 'filing']) {
+  test(`Home shows the exact private direction on the selected ${member}`, async t => {
+    const { page, open, state } = await dashboard(t, 1440, 'light');
+    await page.route('**/auth/session', route => route.fulfill(partnerSession));
+    const first = { proposal_id: id(921), activity_id: id(923), subject: 'First test-fit message',
+      activity_kind: 'email', kind: 'file_to_deal', display_group: 'both', routing_revision: 'first-r1', filing_choices: [dealChoice] };
+    const second = { ...first, proposal_id: id(922), activity_id: id(924), subject: 'Second test-fit message', routing_revision: 'second-r1' };
+    const item = { ...draftCard(), filing_members: [first, second] };
+    state.items = [item];
+    state.proposals = Object.fromEntries([first, second].map(row => [row.proposal_id, {
+      kind: row.kind, filing_choices: row.filing_choices, routing_revision: row.routing_revision,
+      source_activity: { kind: 'email', id: row.activity_id, subject: row.subject, happened_at: now.toISOString() },
+    }]));
+    const anchor = { item_id: item.item_id, base_version: item.base_version };
+    const draft = { kind: 'reply_draft', ...anchor, id: state.draft.draft_id, version: state.draft.version };
+    const filing = { kind: 'proposal', ...anchor, proposal_id: second.proposal_id,
+      activity_id: second.activity_id, routing_revision: second.routing_revision };
+    const text = 'Keep the revised test fit private.';
+    const doc_notes = { cleared: [], directions: [{ target: member === 'draft' ? draft : filing, text, conversation_id: id(925) }] };
+    await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+      route.fulfill({ json: { ...dashboardOf(state.items), doc_notes } }));
+    await open('/?mode=live');
+    const host = page.locator('.home-focus-host');
+    const picker = host.getByRole('combobox', { name: 'Decision', exact: true });
+    await picker.selectOption(member === 'draft' ? draft.id : second.proposal_id);
+    await expect(host.getByText(text, { exact: false })).toBeVisible();
+    await picker.selectOption(first.proposal_id);
+    await expect(host.getByText(text, { exact: false })).toHaveCount(0);
+  });
+}
 
 test('Leaving a note on the second filing preserves its sibling and saved reply', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');

@@ -365,28 +365,49 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("Home checks an unknown note outcome by replaying the original request and keeps a refused note", async (t) => {
-  const card = step(305, "Check the test fit");
-  const sends: string[] = [];
-  const remote: HomeFixture = {
-    cards: [card],
-    dates: [],
-    docNotes: { cleared: [], directions: [] },
-    leaveNote: async (body) => {
-      sends.push(body);
-      return sends.length === 1 ? null : { status: 409, json: { error: "version_conflict" } };
-    },
-  };
-  const page = await openHome(t, remote.cards, remote);
-  const field = page.getByRole("textbox", { name: "Ask Doc" });
-  await field.fill("Hold for the architect.");
-  await page.getByRole("button", { name: "Leave note & clear" }).click();
-  await page.getByRole("button", { name: "Check outcome" }).click();
-  await page.getByText("This card changed. Your note was kept.", { exact: true }).waitFor();
-  assert.equal(await field.inputValue(), "Hold for the architect.");
-  assert.equal(sends.length, 2);
-  assert.equal(sends[0], sends[1]);
-});
+for (const removed of [false, true]) {
+  test(`Home recovers a refused note after switching cards (source removed: ${removed})`, async (t) => {
+    const first = step(305, "Check the test fit");
+    const second = step(306, "Review the later plan");
+    const text = "Hold for the architect.";
+    const sends: string[] = [];
+    const remote: HomeFixture = {
+      cards: [first, second],
+      dates: [],
+      docNotes: { cleared: [], directions: [] },
+      leaveNote: async (body) => {
+        sends.push(body);
+        if (sends.length === 1) return null;
+        remote.cards = removed
+          ? [second]
+          : [{ ...first, title: "Check the revised test fit", base_version: "2:0:inbox", action_version: 2 }, second];
+        return { status: 409, json: { error: "version_conflict" } };
+      },
+    };
+    const page = await openHome(t, remote.cards, remote);
+    const field = page.getByRole("textbox", { name: "Ask Doc" });
+    await field.fill(text);
+    await page.getByRole("button", { name: "Leave note & clear" }).click();
+    const check = page.getByRole("button", { name: "Check outcome" });
+    await check.waitFor();
+    await move(page, "Review the later plan").click();
+    await field.fill("Hold for the surveyor.");
+    await check.click();
+    await page.getByText("This card changed. Your note was kept.", { exact: true }).waitFor();
+    await pane(page, "Review the later plan").waitFor();
+    assert.equal(await field.inputValue(), "Hold for the surveyor.");
+    if (removed) {
+      await move(page, "Check the test fit").waitFor({ state: "detached" });
+      await page.getByText("Unsent note for Check the test fit", { exact: true }).click();
+      await page.getByText(text, { exact: true }).waitFor();
+    } else {
+      await move(page, "Check the revised test fit").click();
+      assert.equal(await field.inputValue(), text);
+    }
+    assert.equal(sends.length, 2);
+    assert.equal(sends[0], sends[1]);
+  });
+}
 
 test("Leaving the last phone card closes the sheet and focuses Your Moves", async (t) => {
   const row = step(311, "Confirm the final drawing");
@@ -435,10 +456,14 @@ test("Checking a late receipt leaves the newer selection open even if Ask Doc ca
     },
   });
   await page.route("**/css/doc-chats.css", (route) => route.abort());
-  await page.getByRole("textbox", { name: "Ask Doc" }).fill("Wait for revised plans.");
+  const earlier = pane(page, "Confirm the earlier plan").getByRole("textbox", { name: "Ask Doc" });
+  await earlier.fill("Wait for revised plans on Friday.");
   await page.getByRole("button", { name: "Leave note & clear" }).click();
   const check = page.getByRole("button", { name: "Check outcome" });
   await check.waitFor();
+  await earlier.press("ControlOrMeta+A");
+  await earlier.press("M");
+  assert.equal(await earlier.inputValue(), "Wait for revised plans on Friday.");
   await move(page, "Review the later plan").click();
   const newer = pane(page, "Review the later plan").getByRole("textbox", { name: "Ask Doc" });
   await newer.fill("Should we ask for dimensions?");

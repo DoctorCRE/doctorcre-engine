@@ -658,6 +658,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   pointer-events: none;
 }
 .home-status :is(button, a) { pointer-events: auto; }
+.home-refused-note { overflow-wrap: anywhere; }
+.home-refused-note summary { align-content: center; min-block-size: var(--touch); cursor: pointer; }
 .home-status > :is(.inbox-notice, .inbox-empty, .home-read-status) {
   position: static;
   margin: 0;

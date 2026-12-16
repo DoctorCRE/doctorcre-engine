@@ -62,7 +62,11 @@ const watchItem = z.object({
   history: z.array(z.object({ at: z.string(), state: watchState })),
 }) satisfies z.ZodType<Omit<LegacyWatchItem, "choice"> & { choice: WatchChoice | null }>;
 type WatchItem = z.infer<typeof watchItem>;
-export type WatchForNote = Pick<WatchItem, "id" | "version" | "summary"> & { title: string; href: string };
+export type WatchForNote = Pick<WatchItem, "id" | "version" | "summary"> & {
+  title: string;
+  href: string;
+  refresh(): Promise<WatchForNote | null>;
+};
 
 const path = "/api/engine/doc/watches";
 const decisionPath = "/api/engine/doc/deal-decisions/watch";
@@ -606,17 +610,33 @@ export function DocWatches({
     }
     return false;
   };
+  function watchForNote(item: WatchItem): WatchForNote | null {
+    if (!item.choice || !eligible(item)) return null;
+    const { id, version, summary, choice } = item;
+    return {
+      id,
+      version,
+      summary,
+      title: choice.title,
+      href: choice.href,
+      async refresh() {
+        const fresh = await refetch();
+        const current = fresh.data?.items.find((watch) => watch.id === id && !watch.docOnly);
+        return !fresh.isError && current ? watchForNote(current) : null;
+      },
+    };
+  }
   function noteAction(item: WatchItem) {
-    if (!leaveNote || !eligible(item)) return;
+    if (!leaveNote) return;
+    const watch = watchForNote(item);
+    if (!watch) return;
     return (
       <button
         className="v2-btn v2-btn--quiet"
         type="button"
         disabled={busy}
         onClick={() => {
-          if (!item.choice || !launcher.current || !close()) return;
-          const { id, version, summary, choice } = item;
-          leaveNote({ id, version, summary, title: choice.title, href: choice.href }, launcher.current);
+          if (launcher.current && close()) leaveNote(watch, launcher.current);
         }}
       >
         Leave note
