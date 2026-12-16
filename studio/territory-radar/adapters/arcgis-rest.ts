@@ -56,6 +56,20 @@ const pageSchema = z.object({
 	features: z.array(z.object({ attributes: recordSchema })),
 });
 
+const arcgisErrorSchema = z.object({
+	error: z.object({ code: z.number(), message: z.string() }),
+});
+
+class ArcgisRequestError extends Error {
+	readonly kind: "timeout" | "http_error";
+
+	constructor(code: number, message: string) {
+		super(`ArcGIS error ${code}`);
+		this.kind =
+			code === 504 || /timed?\s*out/i.test(message) ? "timeout" : "http_error";
+	}
+}
+
 type Feature = z.infer<typeof recordSchema>;
 type ArcgisSource = SourceFor<"arcgis-rest">;
 
@@ -149,9 +163,16 @@ async function readPage(
 		resultOffset: String(offset),
 		resultRecordCount: String(size),
 	});
-	const { features } = pageSchema.parse(
-		await fetchRadarJson(url, http, 60_000),
-	);
+	const cadastral = source.id === "floridagio-cadastral";
+	const body = await fetchRadarJson(url, http, cadastral ? 30_000 : 60_000);
+	if (cadastral) {
+		const result = arcgisErrorSchema.safeParse(body);
+		if (result.success) {
+			const { code, message } = result.data.error;
+			throw new ArcgisRequestError(code, message);
+		}
+	}
+	const { features } = pageSchema.parse(body);
 	return features.map(({ attributes }) => attributes);
 }
 
@@ -181,22 +202,39 @@ async function cadastralSales(
 		timeZone: "America/Chicago",
 	}).format(new Date(startedAt));
 	const signals: RadarSignal[] = [];
+	const pagesPerCounty = 2;
+	let truncated = false;
+	let readAnyPage = false;
+	let lastError: unknown;
 	for (const county of counties) {
 		const filter = `CO_NO = ${county} AND SALE_YR1 = ${year}`;
-		for (let offset = 0; ; offset += size) {
-			const rows = await readPage(source, http, filter, offset, size);
-			const sales = rows.filter((row) => uses.has(Number(row.DOR_UC)));
-			signals.push(
-				...sales
-					.slice(0, cap_records - signals.length)
-					.map((row) => signalFor(row, source)),
+		try {
+			for (let page = 0; page < pagesPerCounty; page++) {
+				const rows = await readPage(source, http, filter, page * size, size);
+				readAnyPage = true;
+				const sales = rows.filter((row) => uses.has(Number(row.DOR_UC)));
+				signals.push(
+					...sales
+						.slice(0, cap_records - signals.length)
+						.map((row) => signalFor(row, source)),
+				);
+				if (signals.length === cap_records)
+					return { signals, error_kind: "truncated" as const };
+				if (rows.length < size) break;
+				if (page + 1 === pagesPerCounty) truncated = true;
+			}
+		} catch (error) {
+			console.warn(
+				"territory-radar: cadastral county skipped",
+				county,
+				error instanceof Error && "kind" in error ? error.kind : "invalid page",
 			);
-			if (signals.length === cap_records)
-				return { signals, error_kind: "truncated" as const };
-			if (rows.length < size) break;
+			lastError = error;
+			truncated = true;
 		}
 	}
-	return { signals, error_kind: null };
+	if (!readAnyPage) throw lastError;
+	return { signals, error_kind: truncated ? ("truncated" as const) : null };
 }
 
 export function readArcgisSource(
@@ -248,5 +286,8 @@ export function readArcgisSource(
 			error_kind: truncated ? "truncated" : null,
 			signals,
 		};
+	}).catch((error: unknown): Awaited<ReturnType<typeof readSource>> => {
+		if (!(error instanceof ArcgisRequestError)) throw error;
+		return { status: "failed", error_kind: error.kind, signals: [] };
 	});
 }
