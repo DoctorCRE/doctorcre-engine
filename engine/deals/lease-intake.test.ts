@@ -1906,7 +1906,59 @@ test("a new lease proposes accepted terms only where the PDF is silent", async (
 	});
 });
 
-test("a new lease takes concessions from the offer and an amendment keeps the lease's concessions", async () => {
+test("a projected commencement leaves the offer date out until the lease supplies a fixed date", async () => {
+	const { deal, document, path } = await dealWithFile();
+	await acceptedLeaseOffer(deal);
+	const pages = lease_pages.map((page) =>
+		page.replace("Commencement Date:", "Projected Commencement Date:"),
+	);
+	await accepted(extract(path, pdf(pages)));
+	assert.partialDeepStrictEqual((await read(path))[1], {
+		candidate: {
+			executed: true,
+			terms: {
+				commencement_on: { status: "missing" },
+				commencement_estimate_on: { value: "2027-01-01" },
+			},
+		},
+		proposed: { terms: { commencement_on: null, term_months: "96" } },
+	});
+	const endpoint = `deals/${deal}/leases`;
+	await refusal(
+		save(
+			partner,
+			endpoint,
+			saveBody(document, {
+				terms: { ...terms(), commencement_on: "2027-03-01" },
+			}),
+		),
+		422,
+		"invalid_field_value",
+		{ fields: ["terms.commencement_on"] },
+	);
+	await accepted(
+		extract(
+			path,
+			pdf([...pages, "Commencement Date: 2027-02-01"], {
+				extractor_version: "pdf-v2",
+			}),
+		),
+	);
+	assert.partialDeepStrictEqual((await read(path))[1], {
+		proposed: { terms: { commencement_on: "2027-02-01" } },
+	});
+	await accepted(
+		save(
+			partner,
+			endpoint,
+			saveBody(document, {
+				terms: { ...terms(), commencement_on: "2027-02-01" },
+			}),
+		),
+	);
+});
+
+test("a base lease correction and an amendment keep the original concessions after a later offer", async () => {
 	const { deal, document, path } = await dealWithFile();
 	await acceptedLeaseOffer(deal);
 	await accepted(extract(path, pdf()));
@@ -1923,12 +1975,15 @@ test("a new lease takes concessions from the offer and an amendment keeps the le
 		},
 	});
 	await offerFor(deal, 2);
+	await accepted(
+		save(partner, endpoint, saveBody(document, { base_version: 1 })),
+	);
 	const amendment = await filedLeaseEvidence(
 		deal,
 		supplementalPage("FIRST AMENDMENT TO LEASE", ["Suite: 210"]),
 	);
 	await accepted(
-		save(partner, endpoint, saveBody(amendment.document, { base_version: 1 })),
+		save(partner, endpoint, saveBody(amendment.document, { base_version: 2 })),
 	);
 	const concessions = {
 		ti_per_sf: "42.75",
@@ -1944,6 +1999,7 @@ test("a new lease takes concessions from the offer and an amendment keeps the le
 		[
 			{ version: 1, ...concessions },
 			{ version: 2, ...concessions },
+			{ version: 3, ...concessions },
 		],
 	);
 });

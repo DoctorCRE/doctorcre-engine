@@ -355,7 +355,11 @@ function proposedValues(
 		picked(candidate.terms[key], defaults?.terms[key]);
 	const terms = {
 		executed_on: term("executed_on"),
-		commencement_on: commencement ?? term("commencement_on"),
+		commencement_on:
+			commencement ??
+			(candidate.terms.commencement_estimate_on.status === "missing"
+				? term("commencement_on")
+				: found(candidate.terms.commencement_on)),
 		expiration_on: term("expiration_on"),
 		rent_starts_on: term("rent_starts_on"),
 		rent_days_after_delivery: term("rent_days_after_delivery"),

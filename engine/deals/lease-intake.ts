@@ -652,9 +652,7 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 			offer_id,
 			document_id,
 			changed_at: stampedAt,
-			...(supplemental
-				? current?.additional_terms
-				: property.negotiated?.additional_terms),
+			...(current?.additional_terms ?? property.negotiated?.additional_terms),
 			...terms,
 		})
 		.returning("id")
