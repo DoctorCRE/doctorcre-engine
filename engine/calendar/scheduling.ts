@@ -1,4 +1,6 @@
-import type { Meeting, meetingsFromSnapshot } from "./meetings.ts";
+import type { MeetingSlot } from "../../shared/vendor-focus.ts";
+import { isInstant } from "../calendar-date.ts";
+import { type Meeting, meetingsFromSnapshot } from "./meetings.ts";
 
 type Section = NonNullable<ReturnType<typeof meetingsFromSnapshot>>;
 type Shown = Extract<Section, { sources: unknown }>;
@@ -43,7 +45,11 @@ function complete(snapshot: object, section: Shown, now: number) {
 	);
 }
 
-function openings(meetings: readonly Meeting[], from: number, to: number) {
+function openings(
+	meetings: readonly Pick<Meeting, "start" | "end">[],
+	from: number,
+	to: number,
+) {
 	const found: { start: string; end: string }[] = [];
 	const gap = (start: number, end: number) => {
 		if (end - start >= MINIMUM_MS)
@@ -89,4 +95,79 @@ export function scheduling(snapshot: unknown, section: Section, now: Date) {
 			? "partial"
 			: "ready";
 	return { ...context, state, items };
+}
+
+const CENTRAL = "America/Chicago";
+const centralDate = new Intl.DateTimeFormat("en-CA", { timeZone: CENTRAL });
+const centralTime = new Intl.DateTimeFormat("en-US", {
+	timeZone: CENTRAL,
+	hourCycle: "h23",
+	hour: "2-digit",
+	minute: "2-digit",
+	weekday: "short",
+});
+
+export const focusDay = (now: Date | number) => centralDate.format(now);
+
+export function focusAgenda(snapshot: unknown, now: Date) {
+	if (typeof snapshot !== "object" || !snapshot) return null;
+	const section = meetingsFromSnapshot(snapshot, now, {
+		fromMs: now.getTime(),
+		untilMs: Number.POSITIVE_INFINITY,
+		reviews: false,
+	});
+	return section &&
+		"sources" in section &&
+		complete(snapshot, section, now.getTime())
+		? section
+		: null;
+}
+
+function focusMeal(time: number): MeetingSlot["meal"] | null {
+	const parts = centralTime.formatToParts(time);
+	const day = parts.find(({ type }) => type === "weekday")?.value;
+	if (day !== "Wed" && day !== "Thu") return null;
+	const minutes =
+		Number(parts.find(({ type }) => type === "hour")?.value) * 60 +
+		Number(parts.find(({ type }) => type === "minute")?.value);
+	if (minutes >= 510 && minutes < 630) return "coffee";
+	if (minutes >= 690 && minutes < 810) return "lunch";
+	return null;
+}
+
+export function focusMeetingSlot(
+	snapshot: unknown,
+	now: Date,
+	tourDays: readonly string[],
+): MeetingSlot | null {
+	if (
+		typeof snapshot !== "object" ||
+		!snapshot ||
+		!("window_start" in snapshot) ||
+		!("window_end" in snapshot) ||
+		!isInstant(snapshot.window_start) ||
+		!isInstant(snapshot.window_end)
+	)
+		return null;
+	const section = focusAgenda(snapshot, now);
+	if (!section) return null;
+	const first = Math.max(now.getTime() + 1, Date.parse(snapshot.window_start));
+	const last = Math.min(
+		now.getTime() + 8 * DAY_MS,
+		Date.parse(snapshot.window_end),
+	);
+	if (!(last > first)) return null;
+	const stopDay = iso(Date.parse(focusDay(now)) + 7 * DAY_MS).slice(0, 10);
+	for (const { start, end } of openings(section.items, first, last)) {
+		const until = Date.parse(end);
+		let time = Math.ceil(Date.parse(start) / MINIMUM_MS) * MINIMUM_MS;
+		for (; time + MINIMUM_MS <= until; time += MINIMUM_MS) {
+			const day = focusDay(time);
+			if (day >= stopDay) return null;
+			if (tourDays.includes(day)) continue;
+			const meal = focusMeal(time);
+			if (meal) return { start: iso(time), end: iso(time + MINIMUM_MS), meal };
+		}
+	}
+	return null;
 }
