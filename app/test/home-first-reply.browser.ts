@@ -121,7 +121,7 @@ for (const existing of [false, true]) {
   test(`Edit keeps the second revision open for a ${existing ? "sweep-held" : "new"} first reply`, async (t) => {
     const { page, fixture, pane, button } = await open(t);
     const { state } = fixture;
-    const card = { ...draftCard(), card_id: mailCard.card_id, suggestions: mailCard.suggestions };
+    const card = { ...mailCard, ...draftCard(), card_id: "conversation:2" };
     await page.route("**" + doc + "/turns/" + turn.id + "/confirmation", (route) => {
       if (!existing) {
         state.items = [card];
