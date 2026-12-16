@@ -32,6 +32,7 @@ type Evidence = {
 	url: string;
 	audience: Audience;
 };
+type BrainEvidence = Evidence & { version: number };
 type Offer = { label: string; copy: string };
 type Draft = MarketingPlan["drafts"][number];
 
@@ -60,9 +61,13 @@ function normalized(value: string) {
 		.trim();
 }
 
-async function readBrainEvidence(db: Transaction<DB>, week: string) {
+export async function readBrainEvidence(
+	db: Transaction<DB>,
+	week: string,
+	items?: string[],
+) {
 	const { rows } = await sql<
-		Evidence & { kind: "evidence" | "story" | "voice" }
+		BrainEvidence & { kind: "evidence" | "story" | "voice" }
 	>`
 		with revisions as (
 			select r.item_id, r.version, r.title, r.notes,
@@ -71,6 +76,7 @@ async function readBrainEvidence(db: Transaction<DB>, week: string) {
 			from knowledge_item i
 			cross join lateral live_knowledge_revision(i.id) r
 			where i.private_to_user_id is null
+				and ${items ? sql`i.id = any(${items}::uuid[])` : sql`true`}
 				and exists (select from knowledge_revision_topic t where t.item_id = i.id
 					and t.topic in ('case_study', 'marketing_voice', 'marketing_claims',
 						'client_education', 'lease_terms', 'site_selection', 'purchase_and_ground_up'))
@@ -80,7 +86,7 @@ async function readBrainEvidence(db: Transaction<DB>, week: string) {
 				and exists (select from live_knowledge_revision(i.id, greatest(knowledge_business_day(), ${week}::date + 6)) later
 					where later.version = r.version)
 		)
-		select r.item_id as key, r.title, r.notes as claim, source.url,
+		select r.item_id as key, r.version, r.title, r.notes as claim, source.url,
 			case when 'lease_terms' = any(r.topics) then 'renewal'
 				when 'purchase_and_ground_up' = any(r.topics) then 'ownership' else 'development' end as audience,
 			case when 'case_study' = any(r.topics) then 'story'
@@ -106,6 +112,24 @@ async function readBrainEvidence(db: Transaction<DB>, week: string) {
 		companyVoice: rows.some(({ kind }) => kind === "voice"),
 		deferred: rows.filter(({ kind }) => kind === "story").length,
 	};
+}
+
+export function resolvePlanSources(
+	evidence: BrainEvidence[],
+	sources: Draft["sources"],
+) {
+	const keys = new Map(
+		evidence
+			.toReversed()
+			.map((item) => [JSON.stringify([item.title, sourceUrl(item.url)]), item]),
+	);
+	const items = new Set<BrainEvidence>();
+	for (const { title, url } of sources) {
+		const item = keys.get(JSON.stringify([title, url]));
+		if (!item) return;
+		items.add(item);
+	}
+	return [...items];
 }
 
 async function readRadarEvidence(

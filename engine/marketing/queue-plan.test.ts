@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { marketingPlan } from "../../shared/marketing-plan.ts";
 import { doorTest } from "../test-door.ts";
 
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, save } = doorTest();
 const id = (n: number) =>
 	`31980000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 let week: string;
@@ -89,16 +90,20 @@ before(async () => {
 			('${id(1)}', 'person', 'Example Partner A'),
 			('${id(2)}', 'person', 'Example Partner B'),
 			('${id(3)}', 'company', 'Example Company'),
+			('${id(12)}', 'person', 'Example Staff Member'),
+			('${id(13)}', 'company', 'Example Test Client'),
 			('${id(7)}', 'company', 'Example Lender');
 		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
 		insert into party_role (party_id, role) values ('${id(7)}', 'vendor');
 		insert into vendor_loan_program (party_id, loan_program) values ('${id(7)}', 'Example Loan');
 		insert into app_user (id, slug, is_account_partner) values
-			('${id(1)}', 'joe', true), ('${id(2)}', 'dell', true);
+			('${id(1)}', 'joe', true), ('${id(2)}', 'dell', true),
+			('${id(12)}', 'sample_staff', false);
 		insert into social_account (id, platform, owner_party_id, handle) values
 			('${id(4)}', 'linkedin', '${id(1)}', 'example-joe'),
 			('${id(5)}', 'linkedin', '${id(2)}', 'example-dell'),
-			('${id(6)}', 'facebook', '${id(3)}', 'example-company');
+			('${id(6)}', 'facebook', '${id(3)}', 'example-company'),
+			('${id(14)}', 'x', '${id(1)}', 'sample_field_notes');
 		insert into document (id, name, content_type, r2_key)
 			values ('${id(8)}', 'Example private terms', 'application/pdf', 'example-terms.pdf');
 		insert into territory_radar_run (id, run_key, collector_version, started_at, finished_at, request_hash, items_received)
@@ -148,10 +153,10 @@ before(async () => {
 
 after(cleanup);
 
-const read = (user = "joe", voice?: string) =>
+const read = (user = "joe", voice?: string, requestedWeek = week) =>
 	request(
 		{ user },
-		`marketing/queue/plan?${new URLSearchParams({ week, ...(voice && { voice }) })}`,
+		`marketing/queue/plan?${new URLSearchParams({ week: requestedWeek, ...(voice && { voice }) })}`,
 		{ method: "GET" },
 	);
 
@@ -190,6 +195,7 @@ test("plans leave recently used evidence out and avoid a full social format", as
 });
 
 test("the week has review drafts by audience with claims, offers and source evidence", async () => {
+	const before = await db.query("select count(*)::int as posts from post");
 	const { drafts } = await plan();
 	assert.deepEqual(
 		drafts.map(({ format }) => format),
@@ -213,6 +219,252 @@ test("the week has review drafts by audience with claims, offers and source evid
 	assert.equal(drafts[1]?.offer.label, "Own-versus-lease model");
 	assert.equal(drafts[1]?.recipient_scope, "event_organizer");
 	assert.equal(drafts[2]?.offer.label, "Read the source");
-	const { rows } = await db.query("select count(*)::int as posts from post");
-	assert.equal(rows[0]?.posts, 3);
+	const after = await db.query("select count(*)::int as posts from post");
+	assert.deepEqual(after.rows, before.rows);
+});
+
+const planPath = "marketing/queue/plan";
+const queueDraft = (payload: object, user = "joe") =>
+	save({ user }, planPath, { idempotency_key: randomUUID(), ...payload });
+
+function planWeek(offsetDays: number) {
+	const date = new Date(`${week}T00:00:00Z`);
+	date.setUTCDate(date.getUTCDate() + offsetDays);
+	return date.toISOString().slice(0, 10);
+}
+
+async function socialDraft(requestedWeek: string) {
+	const response = await read("joe", undefined, requestedWeek);
+	assert.equal(response.status, 200);
+	const draft = marketingPlan
+		.parse(await response.json())
+		.drafts.find(({ format }) => format === "post");
+	assert.ok(draft);
+	const { audience, angle, format, social_account_id, body, sources } = draft;
+	return { audience, angle, format, social_account_id, body, sources };
+}
+
+const approve = (postId: string) =>
+	save({ user: "joe" }, `marketing/posts/${postId}/approval`, {
+		idempotency_key: randomUUID(),
+		text_version: 1,
+	});
+
+async function reviseEvidence(
+	number: number,
+	version: number,
+	title: string,
+	topic: string,
+	decision: "approved" | "retired",
+) {
+	await db.query(`
+		insert into knowledge_revision (item_id, title, notes)
+			values ('${id(number)}', '${title}', 'Corrected public evidence for partners.');
+		insert into knowledge_revision_topic (item_id, version, topic) values ('${id(number)}', ${version}, '${topic}');
+		insert into knowledge_source (item_id, version, locator)
+			values ('${id(number)}', ${version}, 'https://records.example.test/evidence/${number}');
+		select decide_knowledge_revision('${id(number)}', ${version}, 'draft', 'proposed');
+		select decide_knowledge_revision('${id(number)}', ${version}, 'proposed', '${decision}', knowledge_business_day(), knowledge_business_day())
+	`);
+}
+
+test("queueing requires an approved company voice for a company account", async () => {
+	const requestedWeek = planWeek(14);
+	const draft = await socialDraft(requestedWeek);
+	const response = await read("joe", "company", requestedWeek);
+	assert.equal(response.status, 422);
+	const [status, body] = await queueDraft({
+		week: requestedWeek,
+		draft: { ...draft, social_account_id: id(6) },
+	});
+	assert.equal(status, 422);
+	assert.equal(body.error, "voice_not_approved");
+});
+
+test("queueing a weekly social draft preserves its lease citation and requires approval", async () => {
+	const requestedWeek = planWeek(7);
+	const draft = await socialDraft(requestedWeek);
+	const payloads = [randomUUID(), randomUUID()].map((idempotency_key) => ({
+		week: requestedWeek,
+		draft,
+		idempotency_key,
+	}));
+	const answers = await Promise.all(
+		payloads.map((payload) => queueDraft(payload)),
+	);
+	assert.deepEqual(answers.map(([status]) => status).sort(), [201, 409]);
+	const winner = answers.findIndex(([status]) => status === 201);
+	const postId = answers[winner]?.[1].post_id;
+	assert.equal(typeof postId, "string");
+	assert.equal(
+		answers.find(([status]) => status === 409)?.[1].error,
+		"post_exists",
+	);
+	const [replayStatus, replay] = await queueDraft(
+		payloads[winner] ?? assert.fail("Missing saved request"),
+	);
+	assert.equal(replayStatus, 200);
+	assert.equal(replay.replayed, true);
+	assert.equal(replay.post_id, postId);
+	const queue = await request(
+		{ user: "joe" },
+		`marketing/queue?week=${requestedWeek}`,
+		{ method: "GET" },
+	);
+	assert.equal(queue.status, 200);
+	assert.partialDeepStrictEqual(await queue.json(), {
+		posts: [
+			{
+				id: postId,
+				format: "text",
+				status: "drafted",
+				approval_mode: "explicit_required",
+				approved_latest: false,
+				published_at: null,
+				text: { body: draft.body, version: 1 },
+				idea: {
+					sources: [{ item_id: id(20), spike_key: null, title: renewal }],
+				},
+			},
+		],
+	});
+	const count = await db.query(
+		"select count(*)::int as posts from post where social_account_id = $1 and scheduled_at >= ($2::date)::timestamp at time zone 'America/Chicago'",
+		[draft.social_account_id, requestedWeek],
+	);
+	assert.deepEqual(count.rows, [{ posts: 1 }]);
+	const [approvalStatus, approved] = await approve(String(postId));
+	assert.equal(approvalStatus, 200);
+	assert.equal(approved.status, "scheduled");
+	const [cancelStatus] = await save(
+		{ user: "joe" },
+		`marketing/posts/${postId}/cancellation`,
+		{
+			idempotency_key: randomUUID(),
+			reason: "Example fixture completed",
+		},
+	);
+	assert.equal(cancelStatus, 200);
+});
+
+test("review refuses a queued draft after its cited evidence retires", async () => {
+	const title = "Example notice checklist before renewing";
+	const voice = "Example approved company voice";
+	await db.query("select set_config('engine.user_id', $1, false)", [id(1)]);
+	await addEvidence(29, voice, "marketing_voice");
+	try {
+		await addEvidence(28, title, "lease_terms");
+		const requestedWeek = planWeek(21);
+		const response = await read("joe", "company", requestedWeek);
+		assert.equal(response.status, 200);
+		const { drafts } = marketingPlan.parse(await response.json());
+		const draft = drafts.find(({ format }) => format === "post");
+		assert.ok(draft);
+		assert.ok(draft.sources.some((source) => source.title === title));
+		const { audience, angle, format, social_account_id, body, sources } = draft;
+		const [status, result] = await queueDraft({
+			week: requestedWeek,
+			draft: { audience, angle, format, social_account_id, body, sources },
+		});
+		assert.equal(status, 201);
+		const postId = String(result.post_id);
+		await reviseEvidence(28, 2, title, "lease_terms", "retired");
+		const [reviewStatus, refusal] = await approve(postId);
+		assert.equal(reviewStatus, 409);
+		assert.equal(refusal.error, "guidance_changed");
+	} finally {
+		await reviseEvidence(29, 2, voice, "marketing_voice", "retired");
+		await db.query("reset engine.user_id");
+	}
+});
+
+test("review refuses a queued draft when a newer revision of its citation is approved", async () => {
+	const title = "Example lease notice detail";
+	const requestedWeek = planWeek(42);
+	await db.query("select set_config('engine.user_id', $1, false)", [id(1)]);
+	await addEvidence(34, title, "lease_terms");
+	try {
+		const planned = await socialDraft(requestedWeek);
+		const sources = planned.sources.filter((source) => source.title === title);
+		assert.equal(sources.length, 1);
+		const draft = { ...planned, angle: title, sources };
+		const [status, result] = await queueDraft({ week: requestedWeek, draft });
+		assert.equal(status, 201);
+		await reviseEvidence(34, 2, title, "lease_terms", "approved");
+		const postId = String(result.post_id);
+		const [reviewStatus, refusal] = await approve(postId);
+		assert.equal(reviewStatus, 409);
+		assert.equal(refusal.error, "guidance_changed");
+		const saved = await db.query("select status from post where id = $1", [
+			postId,
+		]);
+		assert.deepEqual(saved.rows, [{ status: "drafted" }]);
+	} finally {
+		await reviseEvidence(34, 3, title, "lease_terms", "retired");
+		await db.query("reset engine.user_id");
+	}
+});
+
+test("queueing checks the partner, account, format, dates and post text", async () => {
+	const requestedWeek = planWeek(35);
+	const draft = { ...(await socialDraft(week)), social_account_id: id(4) };
+	const response = await request({ user: "joe" }, planPath, {
+		method: "POST",
+		headers: { Cookie: "" },
+		body: JSON.stringify({
+			week: requestedWeek,
+			draft,
+			idempotency_key: randomUUID(),
+		}),
+	});
+	assert.equal(response.status, 401);
+	for (const [status, error, payload, user] of [
+		[403, "not_your_account", { draft }, "sample_staff"],
+		[
+			403,
+			"not_your_account",
+			{ draft: { ...draft, social_account_id: id(5) } },
+			"joe",
+		],
+		[
+			400,
+			"invalid_plan_draft",
+			{ draft: { ...draft, format: "reader_brief" } },
+			"joe",
+		],
+		[
+			400,
+			"invalid_plan_draft",
+			{ draft: { ...draft, social_account_id: null } },
+			"joe",
+		],
+		[422, "no_plan_slot", { week: planWeek(-7), draft }, "joe"],
+		[
+			422,
+			"identifier_found",
+			{
+				draft: { ...draft, body: "Call Example Test Client before renewing." },
+			},
+			"joe",
+		],
+		[
+			422,
+			"brand_firewall",
+			{ draft: { ...draft, body: "See @sample_field_notes." } },
+			"joe",
+		],
+		[
+			422,
+			"platform_rules",
+			{ draft: { ...draft, body: "Long draft. ".repeat(300) } },
+			"joe",
+		],
+	] as const) {
+		const [actualStatus, result] = await queueDraft(
+			{ week: requestedWeek, ...payload },
+			user,
+		);
+		assert.equal(actualStatus, status, error);
+		assert.equal(result.error, error);
+	}
 });
