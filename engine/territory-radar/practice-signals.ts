@@ -22,24 +22,34 @@ const counties = {
 
 const practice =
 	/\b(?:medical|clinics?|dental|dentistry|health ?care|practice|urgent care|orthodontics|optometry|pediatrics|therapy|veterinary)\b/i;
-const opening =
-	/\b(?:open(?:s|ed|ing)?(?! (?:registration|enrollment|house|to the public for))|expands?|expanding|expansion|relocat(?:e[sd]?|ing|ion)|adds? (?:an? |a second |another |a new )?location|new (?:clinic|office|practice|location)|coming to|breaks? ground|groundbreaking)\b/i;
+const siteAction =
+	/\b(?:relocat(?:e[sd]?|ing|ion)|groundbreaking|(?:broke|breaks?|breaking) ground|construction|site plan|rezon(?:e|ing)|building permit|certificate of need|CON)\b/i;
+const physicalSite =
+	/\b(?:(?:open(?:s|ed|ing)?|expand(?:s|ed|ing)?|adds?|builds?) (?:of )?(?:(?:a|an|its|their|the|another|new|first|second|third|additional|larger|medical|dental|healthcare|outpatient|urgent care) )*|(?:new|second|additional) )(?:location|office|clinic|building|facility|campus|site|center|hospital)\b|\b(?:facility|office|clinic|building|campus|hospital) (?:expansion|opening)\b/i;
+const realEstate =
+	/\b(?:leas(?:e[sd]?|ing)|purchas(?:e[sd]?|ing)|acquir(?:e[sd]?|ing)|bought) (?:[\w,-]+ ){0,5}(?:space|property|building|facility|office)\b/i;
+const serviceChange =
+	/\b(?:(?:expand(?:s|ed|ing)?|adds?|extend(?:s|ed|ing)?) (?:\w+ ){0,4}(?:hours|schedule|staff(?:ing)?|providers?|doctors?|services?)|(?:evening|weekend|extended) hours|hires?)\b/i;
 
 function localOpening(item: RadarIngestItem) {
-	const text = `${item.title} ${item.summary}`;
+	const text = `${item.title} ${item.summary}`.replace(/\s+/g, " ");
 	if (
 		item.confidence === "rumor" ||
 		item.stage === "withdrawn" ||
-		!opening.test(text) ||
+		serviceChange.test(text) ||
+		!(
+			siteAction.test(text) ||
+			physicalSite.test(text) ||
+			realEstate.test(text)
+		) ||
 		(item.category !== "medical" && !practice.test(text)) ||
 		!/^https?:\/\//.test(item.source_url) ||
 		!URL.canParse(item.source_url)
 	)
 		return false;
-	const location =
-		` ${item.jurisdiction} ${item.location_text ?? ""} ${item.title} `
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, " ");
+	const location = ` ${item.jurisdiction} ${item.location_text ?? ""} ${text} `
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ");
 	const [fips] = counties[item.corridor];
 	return (
 		!Object.values(counties).some(
@@ -50,6 +60,12 @@ function localOpening(item: RadarIngestItem) {
 						(value) => value?.trim().toLowerCase() === name,
 					)),
 		) &&
+		!Object.keys(counties).some(
+			(corridor) =>
+				corridor !== item.corridor &&
+				corridor.includes("-") &&
+				location.includes(` ${corridor.replaceAll("-", " ")} `),
+		) &&
 		!corridorPlaces.some(
 			({ corridor, place }) =>
 				corridor !== item.corridor && location.includes(` ${place} `),
@@ -57,43 +73,118 @@ function localOpening(item: RadarIngestItem) {
 	);
 }
 
-const generic =
-	`the and of for at dr dental dentist dentistry clinic medical health healthcare care associates practice center partners group llc inc pa pc pllc bay gulf coast emerald`.split(
-		" ",
-	);
+const generic = new Set(
+	`the and of for at dr dental dentist dentistry clinic medical health healthcare care
+	associates practice center partners group llc inc pa pc pllc bay gulf coast emerald
+	optometry chiropractic podiatry veterinary pediatrics dermatology orthodontics cardiology
+	ophthalmology radiology oncology therapy psychiatry psychology audiology pharmacy surgery
+	urology neurology endodontics periodontics prosthodontics primary urgent family medicine
+	internal physical behavioral oral`.split(/\s+/),
+);
 
 const words = (column: string) =>
 	sql`trim(regexp_replace(lower(${sql.ref(column)}), '[^[:alnum:]]+', ' ', 'g'))`;
 
+const practiceNames = sql`
+	select c.name, null as city, null as county_fips
+	union all select p.name, p.city, p.county_fips from party p where p.id = c.promoted_party_id
+	union all select firm.name, firm.city, firm.county_fips from party_company pc join party firm on firm.id = pc.company_id
+		where pc.person_id = c.promoted_party_id and pc.ended_on is null`;
+
 // Keep the same title check when an item changes after the original link.
 export const matchingPracticeNames = sql`
-	select names.city, names.county_fips from (
-		select c.name, null as city, null as county_fips
-		union all select p.name, p.city, p.county_fips from party p where p.id = c.promoted_party_id
-		union all select firm.name, firm.city, firm.county_fips from party_company pc join party firm on firm.id = pc.company_id
-			where pc.person_id = c.promoted_party_id and pc.ended_on is null
-	) names
+	select names.city, names.county_fips from (${practiceNames}) names
 	where strpos(' ' || ${words("i.title")} || ' ', ' ' || ${words("names.name")} || ' ') > 0
-		and exists (
-			select from unnest(string_to_array(${words("names.name")}, ' ')) token
-			where length(token) >= 3 and token <> all(${generic}::text[]) and token ~ '[[:alpha:]]'
-			having count(distinct token) >= 2 or max(length(token)) >= 6
+		and (
+			select count(distinct token) >= 2 or max(length(token)) >= 6
+			from unnest(string_to_array(${words("names.name")}, ' ')) token
+			where length(token) >= 3 and token <> all(${[...generic]}::text[]) and token ~ '[[:alpha:]]'
 		)
 `;
+
+type CandidateEntry = { id: string; name: string };
+
+function tokens(value: string) {
+	return value
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter(Boolean);
+}
+
+function rarestToken(parts: string[], frequency: Map<string, number>) {
+	let key: string | undefined;
+	let fewest = Infinity;
+	for (const part of parts) {
+		const count = frequency.get(part);
+		if (!count) return;
+		if (
+			count < fewest &&
+			part.length >= 3 &&
+			!generic.has(part) &&
+			/\p{L}/u.test(part)
+		) {
+			key = part;
+			fewest = count;
+		}
+	}
+	return key;
+}
+
+async function candidateIndex(tx: Transaction<DB>, titles: string[][]) {
+	const frequency = new Map<string, number>();
+	for (const title of titles) {
+		for (const token of new Set(title))
+			frequency.set(token, (frequency.get(token) ?? 0) + 1);
+	}
+	const { rows } = await sql<CandidateEntry>`
+		select c.id, names.name
+		from candidate c cross join lateral (${practiceNames}) names
+		where c.status in ('unreviewed', 'promoted')
+			and not exists (select from active_do_not_contact h where h.party_id = c.promoted_party_id)
+	`.execute(tx);
+
+	const index = new Map<string, CandidateEntry[]>();
+	for (const { id, name } of rows) {
+		const parts = tokens(name);
+		const key = rarestToken(parts, frequency);
+		if (!key) continue;
+		const entries = index.get(key) ?? [];
+		entries.push({ id, name: ` ${parts.join(" ")} ` });
+		index.set(key, entries);
+	}
+	return index;
+}
 
 export async function linkPracticeRadarSignals(
 	tx: Transaction<DB>,
 	savedItems: RadarIngestItem[],
 ) {
-	const openings = savedItems.filter(localOpening).map((item) => {
-		const [fips, county] = counties[item.corridor];
-		return { fingerprint: item.fingerprint, fips, county };
-	});
+	const openings = savedItems.filter(localOpening);
 	if (!openings.length) return;
+	const titles = openings.map((item) => tokens(item.title));
+	const index = await candidateIndex(tx, titles);
+	const links = openings.flatMap(({ fingerprint, corridor }, n) => {
+		const [fips, county] = counties[corridor];
+		const title = titles[n] ?? [];
+		const phrase = ` ${title.join(" ")} `;
+		const ids = new Set<string>();
+		for (const token of new Set(title)) {
+			for (const entry of index.get(token) ?? []) {
+				if (phrase.includes(entry.name)) ids.add(entry.id);
+			}
+		}
+		return [...ids].map((candidate_id) => ({
+			fingerprint,
+			fips,
+			county,
+			candidate_id,
+		}));
+	});
+	if (!links.length) return;
 	await sql`
 		with openings as materialized (
-			select i.*, place.fips, place.county
-			from jsonb_to_recordset(${JSON.stringify(openings)}::jsonb) place(fingerprint text, fips text, county text)
+			select i.*, place.fips, place.county, place.candidate_id
+			from jsonb_to_recordset(${JSON.stringify(links)}::jsonb) place(fingerprint text, fips text, county text, candidate_id uuid)
 			join territory_radar_item i using (fingerprint)
 			where ${activeRadar}
 		)
@@ -101,12 +192,18 @@ export async function linkPracticeRadarSignals(
 		select c.id, 'territory-radar', 'practice_location_added', (i.detected_at at time zone 'America/Chicago')::date,
 			i.title, i.source_url, jsonb_build_object('radar_item_id', i.id::text, 'fingerprint', i.fingerprint,
 				'corridor', i.corridor, 'stage', i.stage)
-		from candidate c
+		from openings i
+		join candidate c on c.id = i.candidate_id
 		left join party p on p.id = c.promoted_party_id
-		cross join openings i
+		cross join lateral (select candidate_field(c.source_row, array['market_id']) as market_id,
+			lower(candidate_field(c.source_row, array['corridor'])) as corridor) geo
 		cross join lateral (${matchingPracticeNames}) matched
 		where c.status in ('unreviewed', 'promoted')
 			and not exists (select from active_do_not_contact h where h.party_id = p.id)
+			and coalesce(c.county, c.city, p.county_fips, p.city, matched.county_fips, matched.city,
+				geo.market_id, geo.corridor) is not null
+			and (geo.corridor is null or replace(geo.corridor, ' ', '-') = i.corridor)
+			and (geo.market_id is null or lower(geo.market_id) = i.market_id::text)
 			and (c.state is null or c.state = case left(i.fips,2) when '12' then 'FL' else 'AL' end)
 			and (c.county is null or lower(c.county) in (i.county, i.fips))
 			and (p.county_fips is null or p.county_fips = i.fips)

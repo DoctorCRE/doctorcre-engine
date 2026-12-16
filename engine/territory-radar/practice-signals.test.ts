@@ -31,7 +31,7 @@ test("only distinctive local names link, including unreviewed practices and curr
 	const title = "Little Finch opens a new medical clinic";
 	const batch = openingBatch(
 		{ ...local, title },
-		{ ...local, title: "Examplecare expands its medical practice" },
+		{ ...local, title: "Examplecare expands its medical office" },
 		{
 			title: "Sound Harbor Orthodontics relocates its dental office",
 			category: "office",
@@ -88,11 +88,57 @@ test("only distinctive local names link, including unreviewed practices and curr
 		{ source_key: "Little Finch", summary: title },
 		{
 			source_key: "Examplecare",
-			summary: "Examplecare expands its medical practice",
+			summary: "Examplecare expands its medical office",
 		},
 		{
 			source_key: "harbor",
 			summary: "Sound Harbor Orthodontics relocates its dental office",
 		},
 	]);
+});
+
+test("site changes require a physical project, a distinctive practice and local evidence", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		set engine.job = 'lead_radar';
+		insert into candidate (source, source_key, source_row, name, qualification)
+		select 'example', name, '{"county":"Santa Rosa"}', name, 'Example'
+		from unnest(array['Silver Finch Dental', 'Optometry', 'Physical Therapy', 'Family Medicine']) name;
+		insert into candidate (source, source_key, source_row, name, qualification)
+		values ('example','unknown','{}','Silver Sparrow Dental','Example');`);
+	const projects = [
+		"Silver Finch Dental opens a second clinic",
+		"Silver Finch Dental expands its dental office",
+		"Silver Finch Dental files a site plan for a clinic",
+		"Silver Finch Dental leased commercial space",
+	];
+	const batch = openingBatch(
+		...projects.map((title) => ({ title })),
+		{ title: "Silver Finch Dental expands evening hours at its clinic" },
+		{ title: "Silver Finch Dental expands weekend services at its clinic" },
+		{ title: "Silver Finch Dental expands staffing at its clinic" },
+		{ title: "Silver Finch Dental adds providers at its new clinic" },
+		{ title: "Optometry opens a clinic" },
+		{ title: "Physical Therapy opens a clinic" },
+		{ title: "Family Medicine opens a clinic" },
+		{
+			title: "Silver Finch Dental opens another clinic",
+			summary: "The new office will be in Dothan.",
+		},
+		{
+			title: "Silver Finch Dental opens another clinic",
+			summary: "The clinic is in Leon County.",
+		},
+		{ title: "Silver Sparrow Dental opens a clinic" },
+	);
+	await nextTransaction(db.connectionString, "save", (tx) =>
+		saveRadarBatch(tx, batch, "c".repeat(64)),
+	);
+	const { rows } = await db.db.query(`
+		select s.summary from candidate_signal s
+		where s.source_id = 'territory-radar' order by s.source_url`);
+	assert.deepEqual(
+		rows.map((row) => row.summary),
+		projects,
+	);
 });

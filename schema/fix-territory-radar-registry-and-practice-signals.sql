@@ -61,7 +61,22 @@ insert into lead_radar_source (id, name, adapter, enabled, cadence) values
 	('territory-radar', 'Territory Radar', 'territory-radar', false, 'manual')
 on conflict (id) do nothing;
 
-alter table candidate_signal
-	drop constraint if exists candidate_signal_candidate_id_source_id_signal_kind_signal__key;
+do $$
+declare
+	rec record;
+begin
+	for rec in
+		select c.conname from pg_constraint c
+		where c.conrelid = 'next.candidate_signal'::regclass and c.contype = 'u'
+			and array(
+				select a.attname::text
+				from unnest(c.conkey) with ordinality as k(attnum, position)
+				join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum
+				order by k.position
+			) = array['candidate_id', 'source_id', 'signal_kind', 'signal_date']
+	loop
+		execute format('alter table next.candidate_signal drop constraint %I', rec.conname);
+	end loop;
+end $$;
 
 commit;

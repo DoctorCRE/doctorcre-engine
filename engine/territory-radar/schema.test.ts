@@ -181,6 +181,13 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 			]);
 		// The pinned pre-Radar schema predates the lead tables used by the registry repair.
 		if (schema !== undefined) apply("add-lead-management.sql");
+		else
+			await prior.db.query(`alter table candidate_signal add unique nulls not distinct
+			(candidate_id, source_id, signal_kind, signal_date)`);
+		const legacy = await prior.db.query(`
+			select format('alter table next.candidate_signal rename constraint %I to "old daily key"', conname) as rename
+			from pg_constraint where conrelid = 'next.candidate_signal'::regclass and contype = 'u'`);
+		await prior.db.query(legacy.rows[0].rename);
 		const repair = "fix-territory-radar-registry-and-practice-signals.sql";
 		apply(repair);
 		const seeded = await sourceRows(prior.db);
@@ -192,6 +199,16 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 		);
 		apply(repair);
 		assert.deepEqual(await sourceRows(prior.db), seeded);
+		await prior.db.query(`set engine.job = 'territory_radar';
+			insert into candidate (source, source_key, source_row, name, qualification)
+			values ('example', 'two-sites', '{}', 'Example Finch Dental', 'Example')`);
+		const sites = await prior.db.query(`
+			insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, payload)
+			select id, 'territory-radar', 'practice_location_added', '2026-12-15', 'Example clinic',
+				jsonb_build_object('radar_item_id', site)
+			from candidate cross join unnest(array['first','second','second']) site
+			where source_key = 'two-sites' on conflict do nothing`);
+		assert.equal(sites.rowCount, 2);
 
 		await prior.db.query(triumph);
 		const updated = await sourceRows(prior.db);
