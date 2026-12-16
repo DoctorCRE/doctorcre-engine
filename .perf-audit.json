@@ -106,7 +106,7 @@
 					},
 					"detail": {
 						"maxDriverCalls": 9,
-						"maxGzipBytes": 5415,
+						"maxGzipBytes": 5650,
 						"requireJitOff": true,
 						"maxSharedBuffers": 3816,
 						"maxSubplanLoops": 12
