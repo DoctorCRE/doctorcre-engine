@@ -7,7 +7,7 @@ import { createLeadClient } from "../lead-management/client.ts";
 import type { QueueMove } from "./move-queue.ts";
 
 export type PaneEdits = {
-  draft?: { source: string; text: DraftText; undo: DraftText | undefined };
+  draft?: { source: string; text: Partial<DraftText>; undo: DraftText | undefined };
   question?: { key: string; question: string; typed: boolean };
 };
 export const EditContext = createContext<PaneEdits | null>(null);
@@ -70,17 +70,17 @@ export function OutreachDraft({ move, actor }: { move: QueueMove; actor: Partner
 export function DraftFields({
   recipients,
   initial,
-  recheck,
+  review,
 }: {
   recipients: readonly Pick<HomeContact, "name" | "email">[];
   initial: DraftText;
-  recheck?: () => Promise<boolean>;
+  review?: { source: string; recheck: () => Promise<boolean>; refresh: () => Promise<boolean> };
 }) {
   const [editor] = useState(() => ({ kind: "local" as const, editor_id: crypto.randomUUID() }));
   const edits = useContext(EditContext);
-  const source = JSON.stringify([recipients, initial]);
+  const source = review?.source ?? JSON.stringify([recipients, initial]);
   const previous = edits?.draft?.source === source ? edits.draft : undefined;
-  const [text, setText] = useState(previous?.text ?? initial);
+  const [text, setText] = useState({ ...initial, ...previous?.text });
   const [undo, setUndo] = useState<DraftText | undefined>(previous?.undo);
   const [cc, setCc] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -106,21 +106,27 @@ export function DraftFields({
     cc &&
     `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}&cc=${encodeURIComponent(cc)}`;
   async function openMail() {
-    if (!recheck || !handoff.current) return;
+    if (!review || !handoff.current) return;
     const link = handoff.current;
     const reviewed = link.href;
     setChecking(true);
     try {
-      if ((await recheck()) && link.isConnected && link.href === reviewed) link.click();
-      else setNotice("Review current facts before opening Mail.");
+      if ((await review.recheck()) && link.isConnected && link.href === reviewed) link.click();
+      else setNotice("This draft changed. Mail stayed closed.");
     } catch {
-      setNotice("Couldn’t verify this draft. Review current facts before opening Mail.");
+      setNotice("Couldn’t verify this draft. Mail stayed closed.");
     } finally {
       setChecking(false);
     }
   }
   function update(next: DraftText, previous?: DraftText) {
-    if (edits) edits.draft = { source, text: next, undo: previous };
+    if (edits) {
+      const changed = {
+        ...(next.subject !== initial.subject && { subject: next.subject }),
+        ...(next.body !== initial.body && { body: next.body }),
+      };
+      edits.draft = { source, text: changed, undo: previous };
+    }
     setText(next);
     setUndo(previous);
     setNotice("");
@@ -133,18 +139,59 @@ export function DraftFields({
       setNotice("Couldn’t copy. Select the draft and copy it manually.");
     }
   }
+  async function refresh() {
+    if (!review) return;
+    setChecking(true);
+    if (!(await review.refresh())) setNotice("Current suggestion unavailable. Your draft is still here.");
+    setChecking(false);
+  }
+  const actions = (
+    <div className="home-outreach-actions">
+      <button type="button" className="v2-btn v2-btn--secondary" onClick={copy}>
+        Copy draft
+      </button>
+      {href && review ? (
+        <>
+          <button
+            className="v2-btn v2-btn--primary"
+            type="button"
+            disabled={checking || !subject.trim() || !body.trim()}
+            onClick={openMail}
+          >
+            Open in Mail
+          </button>
+          <a hidden ref={handoff} href={href}>
+            Open reviewed draft
+          </a>
+        </>
+      ) : (
+        href && (
+          <a className="v2-btn v2-btn--primary" href={href}>
+            Open in Mail
+          </a>
+        )
+      )}
+      {review && (
+        <button type="button" className="v2-btn v2-btn--quiet" disabled={checking} onClick={refresh}>
+          Review current facts
+        </button>
+      )}
+      <span role="status">{notice}</span>
+    </div>
+  );
   return (
     <section
       className="home-outreach"
       data-dirty={subject !== initial.subject || body !== initial.body || undefined}
       aria-label="Draft email"
     >
-      {!recheck && <h3>Draft email</h3>}
+      {!review && <h3>Draft email</h3>}
       <div>
         To · {recipients.map(({ name, email }) => name + " · " + (email ?? "Add email on record")).join(", ")}
-        {recheck && <div>Cc · {cc ?? "Partner address unavailable"}</div>}
+        {review && <div>Cc · {cc ?? "Partner address unavailable"}</div>}
       </div>
       {recipients.length === 2 && <strong>Both recipients will see each other's address</strong>}
+      {review && actions}
       <label>
         Subject
         <input
@@ -170,33 +217,7 @@ export function DraftFields({
         apply={(next) => update(next, text)}
         undo={undo && (() => update(undo))}
       />
-      <div className="home-outreach-actions">
-        <button type="button" className="v2-btn v2-btn--secondary" onClick={copy}>
-          Copy draft
-        </button>
-        {href && recheck ? (
-          <>
-            <button
-              className="v2-btn v2-btn--primary"
-              type="button"
-              disabled={checking || !subject.trim() || !body.trim()}
-              onClick={openMail}
-            >
-              Open in Mail
-            </button>
-            <a hidden ref={handoff} href={href}>
-              Open reviewed draft
-            </a>
-          </>
-        ) : (
-          href && (
-            <a className="v2-btn v2-btn--primary" href={href}>
-              Open in Mail
-            </a>
-          )
-        )}
-        <span role="status">{notice}</span>
-      </div>
+      {!review && actions}
     </section>
   );
 }

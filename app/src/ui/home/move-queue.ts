@@ -9,7 +9,6 @@ import type {
 } from "../../../../shared/home.ts";
 import { homeOutreachContact } from "../../../../shared/home.ts";
 import type { HomeDocNoteTarget } from "../../../../shared/home-doc-note.ts";
-import type { FocusIntro, FocusMeeting } from "../../../../shared/vendor-focus.ts";
 import { centralToday, centralWallTime } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
@@ -22,6 +21,7 @@ import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
 import { isRecord } from "./record.ts";
 import { cardKey, lateDays, tileOf } from "./sections.tsx";
+import type { FocusIntro, FocusMeeting } from "./vendor-focus.tsx";
 
 export type MoveFilter = "all" | "email" | "tasks";
 

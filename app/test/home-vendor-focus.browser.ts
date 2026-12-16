@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
-import type { Choice, FocusIntro, FocusMeeting, VendorFocusRead } from "../../shared/vendor-focus.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import type { Choice, FocusIntro, FocusMeeting, VendorFocusRead } from "../src/ui/home/vendor-focus.tsx";
 import { chromium, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
@@ -481,7 +481,7 @@ test("both kinds of intro use one joint draft, recheck holds, and a note advance
     await p.locator("body").evaluate((el) => el.removeAttribute("data-mail"));
     await button(p, "Open in Mail").click();
     if (state.held) {
-      await p.getByText(/Review current facts/).waitFor();
+      await p.getByText(/Mail stayed closed/).waitFor();
       assert.equal(await p.locator("body").getAttribute("data-mail"), null);
       await button(p, "Not a fit").click();
     } else {

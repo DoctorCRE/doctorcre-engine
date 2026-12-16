@@ -3076,7 +3076,7 @@ function Inbox({
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
     if (move.id !== chosenId) edits.current = {};
-    if (active && move.id !== chosenId) focus.setReview(undefined);
+    if (active) focus.setReview(undefined);
     setWatchNote(null);
     if (move.kind === "item" && move.filingObjective) pickObjective(null);
     focusDetails.current = keyboard && !phone;
@@ -3506,6 +3506,19 @@ function Inbox({
     }
     setSheetBand(band ?? null);
   });
+  const recovery = focus.checkOutcome && (
+    <div className="vendor-error">
+      Choice unconfirmed
+      <button
+        className="v2-btn v2-btn--secondary"
+        type="button"
+        disabled={focus.saving || !online}
+        onClick={focus.checkOutcome}
+      >
+        Check outcome
+      </button>
+    </div>
+  );
   const inboxError = query.isError && !query.data && (
     <div className="inbox-empty" role="alert">
       <h2>{home ? "Reminders and Inbox unavailable" : "Inbox unavailable"}</h2>
@@ -3703,7 +3716,7 @@ function Inbox({
               <button
                 className="v2-btn v2-btn--secondary vendor-start"
                 type="button"
-                disabled={openingLocked || outreach.busy || !!outreach.edit || focus.saving}
+                disabled={openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice}
                 onClick={() => void focus.load("manual")}
               >
                 Start {tuesday.title}
@@ -3721,19 +3734,7 @@ function Inbox({
                 </button>
               </div>
             )}
-            {focus.checkOutcome && (
-              <div className="vendor-error">
-                Choice unconfirmed
-                <button
-                  className="v2-btn v2-btn--secondary"
-                  type="button"
-                  disabled={focus.saving || !online}
-                  onClick={focus.checkOutcome}
-                >
-                  Check outcome
-                </button>
-              </div>
-            )}
+            {sheetBand && focus.uncertain ? createPortal(recovery, sheetBand) : recovery}
             {projection && writable ? (
               <VendorQueue
                 actor={writable}

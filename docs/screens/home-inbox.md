@@ -56,9 +56,9 @@ Mark done advances to the next lead in the current filter after the Engine confi
 
 ## Two for Tuesdays
 
-On Tuesday mornings from 8 until noon Central, a partner opening their own Desk starts with vendor work. **Start Two for Tuesdays** also works on other days. A direct link, an edit in progress, Cover and read-only visits keep their place. **All Home** returns to the ordinary queue, with an envelope count for urgent deal mail. **Wrap Two for Tuesdays** returns there and announces the day's totals. Either choice keeps Home from automatically reopening the sprint that day. If the save is uncertain, **Check outcome** checks the same choice.
+On Tuesday mornings from 8 until noon Central, a partner opening their own Desk starts with vendor work. **Start Two for Tuesdays** also works on other days. A direct link, an edit in progress, Cover and read-only visits keep their place. **All Home** returns to the ordinary queue, with an envelope count for urgent deal mail. **Wrap Two for Tuesdays** returns there and announces the day's totals. Either choice keeps Home from automatically reopening the sprint that day. If the save is uncertain, use **Check outcome** before restarting. On a phone, an unconfirmed item also offers **Check outcome** in the open sheet.
 
-The workbench opens one meeting, introduction or follow-up at a time. **+ More vendors** extends the list. A meeting is a solo visit. A warm introduction shares both addresses. Opening Mail leaves the draft in review so the partner can report the outcome, even if Outlook has already captured the message. Marketing reviews open in Marketing. The optional two-hour timer runs only in this tab and leaves the work open when time runs out.
+The workbench opens one meeting, introduction or follow-up at a time. **+ More vendors** extends the list. A meeting is a solo visit. A warm introduction shares both addresses. If Mail cannot verify the draft, **Review current facts** refreshes the suggestion. Drafting it again keeps the fields you edited. Opening Mail leaves the draft in review so the partner can report the outcome, even if Outlook has already captured the message. Marketing reviews open in Marketing. The optional two-hour timer runs only in this tab and leaves the work open when time runs out.
 
 ## Schedule
 

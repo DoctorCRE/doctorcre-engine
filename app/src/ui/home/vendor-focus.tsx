@@ -2,16 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import type { HomeDocNotice } from "../../../../shared/home.ts";
-import {
-  type Choice,
-  type FocusDraft,
-  type FocusIntro,
-  type FocusMeeting,
-  type FocusPage,
-  type VendorFocusRead,
-  vendorFocusChoice,
-  vendorFocusTarget,
-} from "../../../../shared/vendor-focus.ts";
+import type { HomeDocTarget, Intro, Meeting } from "../../../../shared/home-doc-note.ts";
 import { centralWallTime } from "../central-time.ts";
 import type { DocLinkRequest } from "../doc-link.ts";
 import { reportAppFailure } from "../failure-report.ts";
@@ -22,18 +13,41 @@ import { type HomeMove, moveNoteTarget, type QueueMove } from "./move-queue.ts";
 import { DraftFields } from "./outreach-draft.tsx";
 import { tileOf } from "./sections.tsx";
 
+export type VendorFocusRead = z.infer<typeof readSchema>;
 type Active = Extract<VendorFocusRead, { active: true }>;
+type FocusPage<T> = z.infer<ReturnType<typeof page<T>>>;
+type PageItem<T> = T extends { items: (infer Row)[] } ? Row : never;
+export type FocusMeeting = PageItem<Active["meetings"]>;
+export type FocusIntro = PageItem<Active["intros"]>;
 type Suggestion = FocusMeeting | FocusIntro;
+type FocusDraft = z.infer<typeof draftSchema>;
 type VendorMove = Extract<HomeMove, { kind: "vendor" }>;
-type ItemChoice = Extract<Choice, { target: unknown }>;
-type Intent<T = ItemChoice> = T extends ItemChoice ? Pick<T, "action" | "target"> : never;
+type Intent =
+  | { action: "skip"; target: Meeting | Intro }
+  | { action: "invited"; target: Meeting }
+  | { action: "introduced" | "not_fit"; target: Intro }
+  | { action: "followed_up"; target: Extract<HomeDocTarget, { kind: "quiet" }> & { subject_type: "vendor" } };
+type Disposition = z.infer<typeof dispositionSchema>;
+type ItemChoice = Pick<Disposition, "idempotency_key" | "day"> & Intent;
+export type Choice = Disposition | ItemChoice;
 const base = "/api/engine/home/vendor-focus";
 const title = "Two for Tuesdays";
 const person = z.object({ id: z.string(), name: z.string(), contact_id: z.string(), contact_name: z.string() });
 const source_links = z.array(z.object({ href: z.string().regex(/^\/(?:deals|vendors)\?/), label: z.string() }));
 const location = z.object({ id: z.string(), name: z.string() });
 const service = z.object({ slug: z.string(), label: z.string() });
-const [meeting, intro] = vendorFocusTarget.options;
+const endpoint = { vendor_id: z.uuid(), contact_id: z.uuid(), version: z.string().regex(/^[a-f0-9]{64}$/) };
+const meeting = z.strictObject({ kind: z.literal("vendor_meeting"), ...endpoint }) satisfies z.ZodType<Meeting>;
+const peer = { id: z.uuid(), contact_id: z.uuid() };
+const intro = z.strictObject({
+  kind: z.literal("vendor_intro"),
+  ...endpoint,
+  peer: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("client"), ...peer, deal_id: z.uuid(), todo: z.string().min(1) }),
+    z.strictObject({ kind: z.literal("vendor"), ...peer }),
+  ]),
+}) satisfies z.ZodType<Intro>;
+const vendorFocusTarget = z.discriminatedUnion("kind", [meeting, intro]);
 const page = <T,>(item: z.ZodType<T>) =>
   z.union([
     z.object({ items: z.array(item), next: z.string().nullable() }),
@@ -91,13 +105,13 @@ const readSchema = z.discriminatedUnion("active", [
     directions: z.array(z.object({ target: vendorFocusTarget, text: z.string(), conversation_id: z.string() })),
     notifications: z.object({ meetings: notices, intros: notices }),
   }),
-]) satisfies z.ZodType<VendorFocusRead>;
+]);
 const recipient = z.object({ contact_id: z.string(), name: z.string(), email: z.email() });
 const draftSchema = z.object({
   to: z.union([z.tuple([recipient]), z.tuple([recipient, recipient])]),
   subject: z.string(),
   body: z.string(),
-}) satisfies z.ZodType<FocusDraft>;
+});
 
 function automatic(now: Date) {
   const wall = centralWallTime(now);
@@ -262,7 +276,12 @@ async function post(choice: Choice) {
 
 const timerKey = "doctorcre:vendor-timer";
 const pendingKey = "doctorcre:vendor-choice";
-const pendingSchema = z.object({ actor: z.string(), choice: vendorFocusChoice.options[0] });
+const dispositionSchema = z.strictObject({
+  idempotency_key: z.uuid(),
+  day: z.iso.date(),
+  action: z.enum(["exit", "wrap"]),
+});
+const pendingSchema = z.object({ actor: z.string(), choice: dispositionSchema });
 const timerSchema = z.object({ actor: z.string(), day: z.string(), end: z.number() });
 function stored<T>(key: string, schema: z.ZodType<T>) {
   try {
@@ -394,14 +413,14 @@ export function useVendorFocus({ actor, now, updated, blocked, direct, announce,
         switchView();
       }
       setVisit({ read: fresh, depth });
+      return fresh;
     } catch {
       if (!current.signal.aborted) setError("Two for Tuesdays unavailable.");
     }
   }
   const inWindow = actor && !read && automatic(new Date(instant));
   const dueToLeave = !!read && (read.day !== day || remoteExit);
-  const dueToEnter =
-    !read && !direct && left !== day && pendingChoice?.day !== day && inWindow && revision !== lastRead.current;
+  const dueToEnter = !read && !direct && left !== day && !pendingChoice && inWindow && revision !== lastRead.current;
   useEffect(() => {
     if (!actor || blocked || (!dueToEnter && !dueToLeave)) return;
     function idle() {
@@ -423,7 +442,7 @@ export function useVendorFocus({ actor, now, updated, blocked, direct, announce,
     if (read) void load("refresh");
     else if (dueToEnter && safe()) void load("auto");
   });
-  async function disposition(choice: Extract<Choice, { action: "wrap" | "exit" }>) {
+  async function disposition(choice: Disposition) {
     if (!actor) return;
     const attempt = { actor, choice };
     setPending(attempt);
@@ -518,6 +537,7 @@ export function useVendorFocus({ actor, now, updated, blocked, direct, announce,
     load,
     error,
     checkOutcome,
+    pendingChoice,
     minutes,
     toggleTimer() {
       if (!actor) return;
@@ -853,7 +873,18 @@ function VendorObjective({
           <DraftFields
             recipients={review.draft.to}
             initial={review.draft}
-            recheck={async () => JSON.stringify(await getDraft(suggestion)) === JSON.stringify(review.draft)}
+            review={{
+              source: JSON.stringify([review.day, move.id]),
+              recheck: async () => JSON.stringify(await getDraft(suggestion)) === JSON.stringify(review.draft),
+              refresh: async () => {
+                const fresh = await focus.load("refresh");
+                if (!fresh || !mounted.current) return false;
+                const rows = [...items(fresh.meetings), ...items(fresh.intros)];
+                if (!rows.some((row) => identity(row) === move.id)) return false;
+                focus.setReview(undefined);
+                return true;
+              },
+            }}
           />
         ) : (
           <>
