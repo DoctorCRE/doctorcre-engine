@@ -226,6 +226,90 @@ function recorded(
 	`;
 }
 
+function personalContact(firm: number) {
+	const person = id(firm - 1);
+	return `
+		insert into party (id, kind, name) values ('${person}', 'person', 'Alex Example');
+		insert into party_company (person_id, company_id) values ('${person}', '${id(firm)}');
+		insert into party_email (party_id, address, label) values ('${person}', 'alex@example.test', 'personal');
+	`;
+}
+
+test("an owner invitation to one contact makes the firm no longer due through a coworker", async (t) => {
+	const { seed, agenda, list } = await scenario(t);
+	await seed(vendor(510) + personalContact(510));
+	await agenda(owner, snapshot(now));
+	const first = await list();
+	assert.ok("items" in first);
+	assert.equal(first.items[0]?.target.contact_id, id(511));
+	await seed(
+		`insert into activity (id, kind, happened_at) values ('${id(515)}', 'email', '2026-12-14T16:00:00Z');
+		insert into activity_about (activity_id, party_id) values ('${id(515)}', '${id(511)}');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${id(515)}', '<invite@example.test>', 'host@example.test', 'Example invitation', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values ('${id(515)}', '${owner}');
+		insert into email_recipient (activity_id, position, address, kind) values
+			('${id(515)}', 0, 'pat510@example.test', 'to');`,
+		peer,
+	);
+	assert.deepEqual(await list(), { items: [], next: null });
+});
+
+test("an owner meeting with a coworker invalidates the preferred contact's draft", async (t) => {
+	const { seed, agenda, list, draft } = await scenario(t);
+	await seed(vendor(510) + personalContact(510));
+	await seed(
+		`insert into do_not_contact (party_id, reason) values ('${id(509)}', 'Example hold')`,
+	);
+	await agenda(owner, snapshot(now));
+	const first = await list();
+	assert.ok("items" in first);
+	const [row] = first.items;
+	assert.equal(row?.target.contact_id, id(511));
+	assert.equal((await draft(row.target)).state, "ready");
+	await seed(recorded(515, 509, "meeting", "2026-12-14T16:00:00Z"));
+	assert.deepEqual(await draft(row.target), { state: "changed" });
+});
+
+test("peer meetings keep the primary work recipient and show the latest firm collision", async (t) => {
+	const { seed, agenda, list, draft } = await scenario(t);
+	await seed(vendor(510) + personalContact(510));
+	await seed(recorded(515, 511, "meeting", "2026-12-14T16:00:00Z"), peer);
+	await agenda(owner, snapshot(now));
+	await agenda(peer, snapshot(now));
+	const first = await list();
+	assert.ok("items" in first);
+	const [row] = first.items;
+	assert.equal(row?.target.contact_id, id(511));
+	assert.deepEqual(row.other, { kind: "met", day: "2026-12-14" });
+	await seed(recorded(516, 509, "meeting", "2026-12-15T13:00:00Z"), peer);
+	assert.deepEqual(await draft(row.target), { state: "changed" });
+	const next = await list();
+	assert.ok("items" in next);
+	const [updated] = next.items;
+	assert.equal(updated?.target.contact_id, id(511));
+	assert.deepEqual(updated.other, { kind: "met", day: "2026-12-15" });
+});
+
+test("a coworker on an active deal gives the firm priority and keeps the primary work recipient", async (t) => {
+	const { seed, agenda, list } = await scenario(t);
+	await seed(vendor(510, { level: "1" }) + personalContact(510) + vendor(520));
+	await seed(`
+		insert into deal (id, name, owner_user_id) values ('${id(515)}', 'Example Deal', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values ('${id(515)}', '${id(509)}', 'vendor');
+	`);
+	await agenda(owner, snapshot(now));
+	const result = await list();
+	assert.ok("items" in result);
+	assert.deepEqual(
+		result.items.map((row) => [row.target.contact_id, row.why.reason]),
+		[
+			[id(511), "opportunity"],
+			[id(521), "due"],
+		],
+	);
+});
+
 test("focus ranks complete eligible firms before paging and preserves directory rank", async (t) => {
 	const { seed, agenda, list, read } = await scenario(t);
 	await seed(
