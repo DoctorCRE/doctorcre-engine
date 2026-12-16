@@ -118,7 +118,9 @@ test("Territory Radar migration commits once, rolls back on repeat, and with lat
 				delete from next.job where slug in ('territory_radar', 'territory_radar_mail');
 			`);
 		} else {
-			await loadNextSection(prior.connectionString, schema);
+			await loadNextSection(prior.connectionString, schema, {
+				includePortal: false,
+			});
 		}
 		assert.deepEqual((await radarSchema(prior.db)).tables, []);
 		assert.deepEqual(await jobRows(prior.db), []);

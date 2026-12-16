@@ -5794,7 +5794,7 @@ create table doc_skill_session (
 		references party_role (party_id, role) on delete cascade deferrable initially immediate,
 	constraint doc_skill_session_record check (
 		num_nonnulls(deal_id, lead_id, vendor_id) = 1 and (
-			(skill in ('client_website', 'requirement_email', 'compare_lois', 'catch_me_up') and deal_id is not null)
+			(skill in ('client_website', 'requirement_email', 'compare_lois', 'catch_me_up', 'presentation') and deal_id is not null)
 			or (skill = 'lead_outreach' and lead_id is not null)
 			or (skill = 'vendor_outreach' and vendor_id is not null)
 		)
@@ -16171,3 +16171,38 @@ create policy doc_memory_note_remove on doc_memory_note for delete to engine
 revoke all on doc_memory_note from public, engine_reader;
 grant select, delete on doc_memory_note to engine;
 grant insert (note) on doc_memory_note to engine;
+
+create table presentation_approved_brand (
+	id uuid primary key default gen_random_uuid(),
+	profile jsonb not null check (jsonb_typeof(profile) = 'object'),
+	approved_by uuid not null references app_user
+);
+revoke all on presentation_approved_brand from public, engine_reader;
+grant select on presentation_approved_brand to engine;
+
+create table deal_presentation_revision (
+	deal_id uuid not null references deal,
+	revision integer not null check (revision > 0),
+	presentation jsonb not null check (jsonb_typeof(presentation) = 'object'),
+	approved_brand_id uuid generated always as ((presentation #>> '{brand,brandId}')::uuid) stored
+		references presentation_approved_brand,
+	saved_by uuid not null references app_user,
+	primary key (deal_id, revision)
+);
+revoke all on deal_presentation_revision from public, engine_reader;
+grant select, insert on deal_presentation_revision to engine;
+
+create table deal_presentation_crop (
+	id uuid primary key default gen_random_uuid(),
+	deal_id uuid not null references deal,
+	document_id uuid not null,
+	metadata jsonb not null check (jsonb_typeof(metadata) = 'object'),
+	sha256 text generated always as (metadata ->> 'sha256') stored not null
+		check (sha256 ~ '^[0-9a-f]{64}$'),
+	created_by uuid not null references app_user,
+	foreign key (document_id, deal_id) references document (id, deal_id),
+	check (document_id::text is not distinct from metadata ->> 'documentId'),
+	unique (deal_id, document_id, metadata)
+);
+revoke all on deal_presentation_crop from public, engine_reader;
+grant select, insert on deal_presentation_crop to engine;

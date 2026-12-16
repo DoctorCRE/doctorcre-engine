@@ -122,6 +122,23 @@ flowchart LR
   center --- n1
 ```
 
+### Portal presentation release
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Portal presentation release"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Portal release"]
+  center --- n1
+```
+
 ### Portal preview grant
 
 ```mermaid
@@ -175,8 +192,10 @@ flowchart LR
   center --- n0
   n1["Deals (area)"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Portal presentation release"]
   center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
 ```
 
 ### Portal session
@@ -324,6 +343,8 @@ flowchart LR
 | [portal_message_notice](next.portal_message_notice.md) (`message_id`)                                           | [portal_message](next.portal_message.md) (`id`)                                           |
 | [portal_message_seen](next.portal_message_seen.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                               |
 | [portal_message_seen](next.portal_message_seen.md) (`party_id`)                                                 | [party](next.party.md) (`id`)                                                             |
+| [portal_presentation_release](next.portal_presentation_release.md) (`deal_id`, `draft_revision`)                | [deal_presentation_revision](next.deal_presentation_revision.md) (`deal_id`, `revision`)  |
+| [portal_presentation_release](next.portal_presentation_release.md) (`release_id`, `deal_id`, `kind`)            | [portal_release](next.portal_release.md) (`id`, `deal_id`, `kind`)                        |
 | [portal_preview_grant](next.portal_preview_grant.md) (`partner_user_id`)                                        | [app_user](next.app_user.md) (`id`)                                                       |
 | [portal_preview_grant](next.portal_preview_grant.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                                               |
 | [portal_preview_grant](next.portal_preview_grant.md) (`party_id`)                                               | [portal_contact](next.portal_contact.md) (`party_id`)                                     |
@@ -353,7 +374,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Client websites](viewpoint-website.md) (3) · [Deals](viewpoint-deals.md) (8) · [Documents](viewpoint-documents.md) (1) · [People](viewpoint-people.md) (10) · [Property](viewpoint-property.md) (1) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6)
+[Activity](viewpoint-activity.md) (2) · [Client websites](viewpoint-website.md) (3) · [Deals](viewpoint-deals.md) (9) · [Documents](viewpoint-documents.md) (1) · [People](viewpoint-people.md) (10) · [Property](viewpoint-property.md) (1) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6)
 
 ## Tables
 
@@ -363,6 +384,7 @@ Numbers count foreign keys between the two areas.
 - [Portal message](next.portal_message.md)
 - [Portal message notice](next.portal_message_notice.md)
 - [Portal message seen](next.portal_message_seen.md)
+- [Portal presentation release](next.portal_presentation_release.md)
 - [Portal preview grant](next.portal_preview_grant.md)
 - [Portal property reaction](next.portal_property_reaction.md)
 - [Portal release](next.portal_release.md)
