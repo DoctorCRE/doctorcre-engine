@@ -128,13 +128,12 @@ const overdueInvoice = sql`
 	having min(p.due_on) is not null
 `;
 
+type Attention = { reason: string; since: string } | null;
+
 const firstAttention = (
 	active: Expression<boolean>,
 	...reasons: Expression<unknown>[]
-) => sql<{
-	reason: string;
-	since: string;
-} | null>`case when ${active} then (
+) => sql<Attention>`case when ${active} then (
 	select jsonb_build_object('reason', hit.reason, 'since', hit.since)
 	from (select ${today} as today) days
 	cross join lateral (${sql.join(reasons, sql` union all `)}) hit
@@ -229,14 +228,14 @@ const workflowReasons = ({
 		`;
 };
 
-export const attentionFrom = (inputs: AttentionInputs = {}) =>
-	firstAttention(activeOpenDeal, workflowReasons(inputs), overdueInvoice);
+export const attentionFrom = (inputs: AttentionInputs = {}) => sql<Attention>`
+	coalesce(
+		${firstAttention(activeOpenDeal, workflowReasons(inputs), overdueInvoice)},
+		${firstAttention(sql<boolean>`state.cohort = 'closed_won'`, overdueInvoice)}
+	)
+`;
 
 export const dealAttention = attentionFrom();
-export const closedInvoiceAttention = firstAttention(
-	sql<boolean>`state.cohort = 'closed_won'`,
-	overdueInvoice,
-);
 
 export const filingAttention = firstAttention(
 	sql<boolean>`d.parking_reason is null`,

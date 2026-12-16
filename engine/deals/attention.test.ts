@@ -517,6 +517,28 @@ test("only overdue unpaid invoices need attention, after all six open-deal reaso
 	assert.equal((await seen(quiet)).attention?.reason, "Quiet 14d");
 });
 
+test("a closed-won deal shows its overdue invoice until payment, ignoring late steps and undated invoices", async () => {
+	const won = await deal("Example invoiced installments");
+	const sent = addDays(today, -10);
+	const due = addDays(today, -1);
+	await step(won, due);
+	await job(`insert into commission (deal_id) values ('${won}');
+		insert into commission_payment (deal_id, amount, invoiced_on, due_on) values
+			('${won}', 20, '${sent}', '${due}'),
+			('${won}', 30, '${sent}', null);`);
+
+	const overdue = await seen(won);
+	assert.equal(overdue.onBoard, false);
+	assert.deepEqual(overdue.attention, {
+		reason: "Invoice overdue",
+		since: today,
+	});
+
+	await job(`update commission_payment set received_on = '${today}'
+		where deal_id = '${won}' and due_on is not null;`);
+	assert.equal((await seen(won)).attention, null);
+});
+
 test("a hand-set flag is not the deal's attention", async () => {
 	const flagged = await deal("Example flagged");
 	await step(flagged, addDays(today, 7));

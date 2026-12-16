@@ -7,12 +7,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit } from "../request-shape.ts";
 import { isUuid } from "../uuid.ts";
-import {
-	activeOpenDeal,
-	closedInvoiceAttention,
-	dealAttention,
-	quietHolds,
-} from "./attention.ts";
+import { activeOpenDeal, dealAttention, quietHolds } from "./attention.ts";
 import { selectDealState } from "./next-board.ts";
 import { hasForecastDate, planFactsOf, planForRead } from "./plan-read.ts";
 
@@ -65,7 +60,7 @@ async function evaluateDeals(
 			eb
 				.case()
 				.when("owner.is_account_partner", "=", true)
-				.then(eb.fn.coalesce(dealAttention, closedInvoiceAttention))
+				.then(dealAttention)
 				.end()
 				.as("attention"),
 			eb
