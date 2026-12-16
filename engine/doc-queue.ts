@@ -2,6 +2,14 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { HomeDocBinding } from "../shared/home-doc-note.ts";
 import {
+	type About,
+	decideAutomaticFiling,
+	eligibleMailLinks,
+	hasFiledFacts,
+	storedSelfNote,
+} from "./activity/filing-evidence.ts";
+import {
+	askWhereToFile,
 	filingDestination,
 	saveFilingJudgment,
 } from "./activity/filing-judgment.ts";
@@ -10,6 +18,7 @@ import {
 	saveIntroductions,
 	validateIntroductions,
 } from "./activity/introduction-judgment.ts";
+import { linkActivity, lockEmail } from "./activity/next-record.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
@@ -91,6 +100,11 @@ import {
 	comparisonContext,
 } from "./doc-reads.ts";
 import { hasReplyBasis } from "./doc-reply-evidence.ts";
+import {
+	type DocLane,
+	docRunCeilings,
+	reachedDocCeiling,
+} from "./doc-run-ceilings.ts";
 import { recordSkill } from "./doc-skill-results.ts";
 import {
 	type DocSkillUpdateKind,
@@ -114,6 +128,7 @@ import {
 import type { LiveChannelBinding } from "./live/session.ts";
 import { backupGraceMinutes } from "./live/timers.ts";
 import type { DB } from "./next-database.d.ts";
+import { ACTING_USER } from "./next-save.ts";
 import { readDocPublication } from "./ontology/connections.ts";
 import { SaveRefusal } from "./save.ts";
 import { isArguments } from "./save-door.ts";
@@ -139,6 +154,10 @@ const homeBinding = sql<HomeDocBinding | null>`context -> 'home_note'`;
 const homeNow = sql<string>`to_jsonb(statement_timestamp()) #>> '{}'`;
 const cancelRequested = sql<boolean>`claim_state @> '{"cancel_requested":true}'::jsonb`;
 const leaseEnd = sql<string>`clock_timestamp() + interval '60 seconds'`;
+// UUIDv7 preserves the database start time across renewals without counting time in the queue.
+const claimStart = sql`uuid_extract_timestamp(claim_id)`;
+const runDeadline = (lane: DocWorkKind) =>
+	sql`${claimStart} + make_interval(secs => ${docRunCeilings[lane].runCeilingSeconds})`;
 const claimUntilText = sql<string>`to_jsonb(claim_until) #>> '{}'`.as(
 	"claim_until",
 );
@@ -637,13 +656,12 @@ async function claimDocTurn(
 	opinionContext?: JsonObject,
 ) {
 	const { mac } = runner;
-	const claim_id = crypto.randomUUID();
 	const comparison = comparisonContext.safeParse(opinionContext).data;
 	const claimed = await tx
 		.updateTable("doc_turn")
 		.set({
 			state: "working",
-			claim_id,
+			claim_id: sql<string>`uuidv7()`,
 			claim_until: leaseEnd,
 			claim_state: {
 				...initialClaim,
@@ -670,12 +688,14 @@ async function claimDocTurn(
 				'asked_on', (created_at at time zone 'America/Chicago')::date,
 				'today', (now() at time zone 'America/Chicago')::date
 			)`.as("calendar"),
+			sql<string>`claim_id`.as("claim_id"),
 			claimUntilText,
 		])
 		.executeTakeFirst();
 	if (!claimed) return null;
 	const {
 		conversation_id,
+		claim_id,
 		claim_until,
 		has_question_files,
 		owner_user_id,
@@ -1081,6 +1101,7 @@ async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
 		.updateTable("doc_turn")
 		.set({
 			state: sql`case when ${cancelRequested} then 'cancelled'
+				when claim_until = ${runDeadline("chat")} then 'failed'
 				when ${unreleased} and not has_question_files
 				then 'queued' else 'failed' end`,
 			...clearClaim,
@@ -1110,7 +1131,9 @@ type WorkRouting = {
 	mail: DocChoice | null;
 };
 
+type LaneRequest = Exclude<DocLane, "background"> | "any";
 type ClaimOptions = {
+	lane?: LaneRequest | undefined;
 	readiness?: DocWorkReadiness;
 	routing?: WorkRouting | undefined;
 	acceptsQuestionFiles?: boolean;
@@ -1134,6 +1157,7 @@ async function claimWork(
 	owner: string,
 	runner: MacRunner | "backup" | "backup_mail",
 	{
+		lane,
 		readiness,
 		routing,
 		acceptsQuestionFiles = false,
@@ -1222,6 +1246,12 @@ async function claimWork(
 		where owner_user_id = ${owner} and state in ('queued', 'working')
 	`
 		: sql``;
+	const requested =
+		lane === "mail"
+			? sql`queue = 'mail'`
+			: lane === "chat"
+				? sql`queue <> 'mail'`
+				: sql`true`;
 	while (true) {
 		// A chat still working after settlement may have expired before this statement.
 		const {
@@ -1246,12 +1276,14 @@ async function claimWork(
 			), expired_rewrites as (
 				${expireRewrites(tx, owner)}
 			), blocked as (
-				select max(claim_until) as until from pending
-				where claim_until > statement_timestamp() or (queue = 'turn' and state = 'working')
+				select queue = 'mail' as mail, max(claim_until) as until from pending
+				where (${requested}) and (claim_until > statement_timestamp() or (queue = 'turn' and state = 'working'))
+				group by (queue = 'mail')
 			), candidate as (
 				select queue, id, state, claim_id, claim_until::text from pending
 				where eligible and (queue <> 'mail' or kind = any(${kinds}::text[]))
-				  and (select until from blocked) is null
+				  and (${requested})
+				  and not exists (select from blocked where ${lane === undefined}::boolean or mail = (queue = 'mail'))
 				order by queue <> 'turn', queue = 'mail', created_at, id
 				limit 1
 			)
@@ -1262,7 +1294,8 @@ async function claimWork(
 					when isfinite(until)
 					then least(60, ceil(extract(epoch from until - statement_timestamp())))::int
 				end
-			from blocked where until is not null
+			from (select min(until) as until from blocked) busy
+			where until is not null and not exists (select from candidate)
 		`.execute(tx);
 		if (!candidate) return { retryAfter: null };
 		if (candidate.queue === null) return { retryAfter: candidate.retry_after };
@@ -1319,6 +1352,13 @@ async function claimWork(
 			continue;
 		}
 
+		if (candidate.state === "working") {
+			const failed = await failJudgment(
+				tx,
+				stillEligible(sql`claim_until = ${runDeadline("mail")}`),
+			);
+			if (failed) continue;
+		}
 		const {
 			rows: [job],
 		} = await sql<
@@ -1347,7 +1387,7 @@ async function claimWork(
 			payload &&
 			subject !== null &&
 			(kind === "email_filing") === Boolean(destinations.length);
-		const claim_id = crypto.randomUUID();
+
 		const claimed = await tx
 			.updateTable("doc_judgment_job")
 			.where(stillEligible(eligible(mailQueuedAt, "mail")))
@@ -1355,13 +1395,13 @@ async function claimWork(
 				valid
 					? {
 							state: "working",
-							claim_id,
+							claim_id: sql<string>`uuidv7()`,
 							claim_until: leaseEnd,
 							claim_source_hash: job.claim_source_hash,
 						}
 					: { state: "failed", ...clearJudgmentClaim },
 			)
-			.returning(claimUntilText)
+			.returning([sql<string>`claim_id`.as("claim_id"), claimUntilText])
 			.executeTakeFirst();
 		if (!valid || !claimed) continue;
 		recordDocClaim(tx, "mail", candidate.id, claimed.claim_until);
@@ -1369,7 +1409,6 @@ async function claimWork(
 			activity_id,
 			subject,
 			body,
-			claim_id,
 			...claimed,
 			...payload,
 			...(routing?.mail && { run_with: routing.mail }),
@@ -1385,12 +1424,14 @@ export async function claimMacDocWork(
 	boundary: string | undefined,
 	reader?: string,
 	routing?: WorkRouting,
+	lane?: LaneRequest,
 ) {
 	const ordinary = await claimWork(
 		tx,
 		owner,
 		macRunner(asked),
 		{
+			lane,
 			readiness,
 			routing,
 			acceptsQuestionFiles: asked.has("question_files"),
@@ -1411,7 +1452,12 @@ export async function claimMacDocWork(
 			: undefined,
 	);
 	if (!("retryAfter" in ordinary)) return { work: ordinary };
-	if (!reader || !asked.has("lead_children") || readiness.chat !== "ready")
+	if (
+		(lane !== undefined && lane !== "any") ||
+		!reader ||
+		!asked.has("lead_children") ||
+		readiness.chat !== "ready"
+	)
 		return ordinary;
 	const {
 		rows: [storage],
@@ -1423,6 +1469,130 @@ export async function claimMacDocWork(
 	};
 	const child = await claimChildJob(tx, owner, reader, model || undefined);
 	return child ? { work: child } : ordinary;
+}
+
+export async function renewableMacClaim(
+	tx: Transaction<DB>,
+	owner: string,
+	work: { kind: string; claim_id: string },
+) {
+	const { kind } = work;
+	const isolatedJob = kind === "draft_rewrite" || kind === "lead_child";
+	const lane = kind === "turn" || isolatedJob ? "chat" : "mail";
+	// The rewrite and child queues issue random IDs. Stamp them before the claim leaves this transaction.
+	const stamp = isolatedJob
+		? await tx
+				.updateTable(
+					kind === "draft_rewrite" ? "doc_draft_rewrite" : "doc_child_job",
+				)
+				.set({ claim_id: sql<string>`uuidv7()` })
+				.where("owner_user_id", "=", owner)
+				.where("claim_id", "=", work.claim_id)
+				.returning("claim_id")
+				.executeTakeFirstOrThrow()
+		: undefined;
+	return {
+		...work,
+		...stamp,
+		...(kind !== "lead_child" && { lane }),
+		run_ceiling_seconds: docRunCeilings[lane].runCeilingSeconds,
+	};
+}
+
+const claimTables = {
+	chat: "doc_turn",
+	mail: "doc_judgment_job",
+	draft_rewrite: "doc_draft_rewrite",
+	lead_child: "doc_child_job",
+} as const;
+
+export async function renewDocClaim(
+	tx: Transaction<DB>,
+	owner: string,
+	queue: keyof typeof claimTables,
+	claim_id: string,
+	spent_cents: number,
+) {
+	const lane = queue === "mail" ? "mail" : "chat";
+	const table = claimTables[queue];
+	const lost = { error: "claim_lost" } as const;
+	await lockDocQueue(tx, owner);
+	const deadline = runDeadline(lane);
+	const row = await tx
+		.selectFrom(table)
+		.select([
+			"id",
+			sql<number>`extract(epoch from clock_timestamp() - ${claimStart})::float8`.as(
+				"elapsed",
+			),
+			unexpired.as("active"),
+			sql<boolean>`claim_until = ${deadline}`.as("capped"),
+		])
+		.where("owner_user_id", "=", owner)
+		.where("state", "=", "working")
+		.where("claim_id", "=", claim_id)
+		.where(sql<boolean>`${claimStart} is not null`)
+		.forUpdate()
+		.executeTakeFirst();
+	if (!row || (!row.active && !row.capped)) return lost;
+	if (reachedDocCeiling(lane, row.elapsed, spent_cents)) {
+		if (table === "doc_turn") {
+			const turn = await tx
+				.selectFrom("doc_turn")
+				.select([
+					"conversation_id",
+					sql<DocTurnClaimState>`claim_state`.as("claim"),
+				])
+				.where("id", "=", row.id)
+				.executeTakeFirstOrThrow();
+			await discardDocReuse(tx, owner, turn.claim);
+			await tx
+				.updateTable("doc_turn")
+				.set({ state: "failed", ...clearClaim })
+				.where("id", "=", row.id)
+				.execute();
+			recordDocTurnChange(tx, row.id, "failed");
+			await promoteWaiting(tx, owner, [turn.conversation_id]);
+		} else if (table === "doc_child_job") {
+			const child = await tx
+				.updateTable(table)
+				.set({
+					state: "failed",
+					claim_until: null,
+					working_slot: null,
+					queue_slot: null,
+				})
+				.where("id", "=", row.id)
+				.returning("parent_turn_id")
+				.executeTakeFirstOrThrow();
+			recordDocTurnChange(tx, child.parent_turn_id);
+		} else if (table === "doc_judgment_job") {
+			await failJudgment(tx, sql<boolean>`claim_id = ${claim_id}`);
+		} else {
+			await tx
+				.updateTable(table)
+				.set({ state: "failed", claim_id: null, claim_until: null })
+				.where("id", "=", row.id)
+				.execute();
+		}
+		return { error: "ceiling_reached", reason: "ceiling" } as const;
+	}
+	const renewed = await tx
+		.updateTable(table)
+		.set({ claim_until: sql<string>`least(${leaseEnd}, ${deadline})` })
+		.where("id", "=", row.id)
+		.where(unexpired)
+		.returning(claimUntilText)
+		.executeTakeFirst();
+	if (!renewed) return lost;
+	if (table !== "doc_draft_rewrite")
+		recordDocClaim(
+			tx,
+			table === "doc_child_job" ? "child" : lane === "mail" ? "mail" : "turn",
+			row.id,
+			renewed.claim_until,
+		);
+	return renewed;
 }
 
 const judgmentOutcome = z.discriminatedUnion("kind", [
@@ -1534,6 +1704,82 @@ export function completeJudgment(
 		.set({ state, ...clearJudgmentClaim, result });
 }
 
+async function failJudgment(
+	tx: Transaction<DB>,
+	eligible: RawBuilder<boolean>,
+) {
+	const failed = await completeJudgment(tx, "failed", null)
+		.where("state", "=", "working")
+		.where(eligible)
+		.returning([
+			"id",
+			"kind",
+			"activity_id",
+			sql<
+				string | null
+			>`(select e.message_id from email e where e.activity_id = doc_judgment_job.activity_id)`.as(
+				"message_id",
+			),
+		])
+		.executeTakeFirst();
+	if (failed?.kind === "email_filing") {
+		await fileWithoutJudgment(tx, failed);
+		// The next claim in this poll needs the partner's access.
+		await sql`select set_config('engine.job', '', true)`.execute(tx);
+	}
+	return failed;
+}
+
+async function fileWithoutJudgment(
+	tx: Transaction<DB>,
+	job: { id: string; activity_id: string; message_id: string | null },
+) {
+	const source = job.activity_id;
+	await lockEmail(tx, job.message_id ?? source);
+	const sourceId = sql.val(source);
+	const {
+		rows: [mail],
+	} = await sql<{ vendor_filed: boolean; destinations: About[] }>`
+		select ${hasFiledFacts(sourceId)} as vendor_filed,
+			(select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('deal_id', deal_id, 'party_id', vendor_id)))
+				from doc_judgment_destination where job_id = ${job.id}) as destinations
+		from activity where id = ${source} and not exists (
+			select from lead_email_source where activity_id = ${source}
+		)
+		and not ${storedSelfNote(sourceId, ACTING_USER)}
+		and not ${hasFiledFacts(sourceId, true)} and not exists (
+			select from proposal settled where settled.activity_id = ${source}
+				and settled.kind in ('file_to_deal', 'possible_new_deal')
+				and settled.status in ('accepted', 'dismissed')
+		)
+	`.execute(tx);
+	if (!mail) return;
+	let { destinations } = mail;
+	await sql`select set_config('engine.job', 'mail_capture', true)`.execute(tx);
+	if (destinations.some((d) => "deal_id" in d)) {
+		const decision = await decideAutomaticFiling(tx, source, null);
+		if (decision.outcome === "file")
+			await linkActivity(
+				tx,
+				source,
+				[{ deal_id: decision.dealId }],
+				"judgment",
+			);
+		if (decision.outcome !== "review")
+			destinations = destinations.filter((d) => "party_id" in d);
+	}
+	if (mail.vendor_filed) return;
+	const offers = await eligibleMailLinks(tx, source, destinations, true);
+	if (!offers.length) return;
+	const deal = offers.some((d) => "deal_id" in d);
+	const vendor = offers.some((d) => "party_id" in d);
+	await askWhereToFile(
+		tx,
+		source,
+		deal && vendor ? "both" : vendor ? "vendor" : "deal",
+	);
+}
+
 export async function saveDocJudgment(
 	tx: Transaction<DB>,
 	owner: string,
@@ -1544,6 +1790,13 @@ export async function saveDocJudgment(
 		rows: [storage],
 	} = await judgmentStorage.execute(tx);
 	if (!storage?.installed) return 404;
+	if (outcome.kind === "failed") {
+		const failed = await failJudgment(
+			tx,
+			sql<boolean>`owner_user_id = ${owner} and claim_id = ${claim_id} and ${unexpired}`,
+		);
+		return failed ? 204 : 404;
+	}
 	const {
 		rows: [job],
 	} = await sql<
