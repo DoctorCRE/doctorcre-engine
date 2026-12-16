@@ -4,6 +4,7 @@ import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
@@ -2995,4 +2996,245 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 	} finally {
 		await cleanup();
 	}
+});
+
+async function backgroundLink(t: TestContext) {
+	t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 0 });
+	const socket = Object.assign(new EventTarget(), {
+		readyState: WebSocket.OPEN,
+		close() {},
+		send(message: string) {
+			if (message === "ping")
+				socket.dispatchEvent(new MessageEvent("message", { data: "pong" }));
+		},
+	});
+	const stop = new AbortController();
+	const context = {
+		title: "Field Notes · Example Practice",
+		why_now: "• Visit 1\n• Ask about the new office",
+		event: {
+			event_id: randomUUID(),
+			kind: "weekly_practice_list",
+			record_kind: "candidate",
+			record_id: randomUUID(),
+			source_version: "example-version",
+			detected_at: new Date(0).toISOString(),
+			expires_at: null,
+		},
+		brief: null,
+		signals: [],
+		preferences: [],
+		guidance: [],
+		tool_policy: {
+			book: "read_only",
+			proposals: "confirm_first",
+			send: false,
+			save: false,
+		},
+	};
+	const tasks: Parameters<typeof backends.claude.run>[2][] = [];
+	const renewals: unknown[] = [];
+	const finishes: unknown[] = [];
+	const results: string[] = [];
+	const jobs = [firstClaim];
+	const model = Promise.withResolvers<LinkOutcome>();
+	let chat = false;
+	let lost = false;
+	let polls = 0;
+	t.mock.method(backends.claude, "signIn", async () => "ready");
+	const runModel: typeof backends.claude.run = async (_, timeout, task) => {
+		if (task.input === '{"readiness":true}')
+			return { kind: "answered", answer: { ready: true } };
+		if (task.chat) {
+			assert.equal(await task.beforePrompt?.(), true);
+			return { kind: "answered", answer: { text: "Example" } };
+		}
+		tasks.push(task);
+		assert.equal(timeout, 1_200_000);
+		if (tasks.length > 1)
+			return { kind: "answered", answer: { outcome: "nothing_to_do" } };
+		task.signal?.addEventListener(
+			"abort",
+			() => model.resolve({ kind: "failed" }),
+			{ once: true },
+		);
+		return model.promise;
+	};
+	t.mock.method(backends.claude, "run", runModel);
+	const run = runDocLink(
+		{ engine: testEngine, claude, credential: testCredential },
+		{
+			now: Date.now,
+			wait: async () => assert.fail("Unexpected retry"),
+			live: { signal: stop.signal, connect: () => socket },
+			async fetch(url, init) {
+				const req = new Request(url, init);
+				const path = new URL(req.url).pathname;
+				const claim_until = new Date(Date.now() + 60_000).toISOString();
+				assert.equal(
+					req.headers.get("Authorization"),
+					`Bearer ${testCredential}`,
+				);
+				if (path === `${linkPath}/work/claim`) {
+					polls++;
+					const claim_id = jobs.shift();
+					return Response.json(
+						claim_id
+							? {
+									...context,
+									claim_id,
+									claim_until,
+									work_id: randomUUID(),
+									run_ceiling_seconds: 1200,
+									spend_ceiling_cents: 25,
+								}
+							: { claim: null },
+					);
+				}
+				if (path === `${linkPath}/work/renew`) {
+					renewals.push(await req.json());
+					return Response.json(
+						lost ? { error: "claim_lost" } : { claim_until },
+					);
+				}
+				if (path === `${linkPath}/work/finish`) {
+					finishes.push(await req.json());
+					return Response.json({ state: "ready" });
+				}
+				if (path === `${linkPath}/claim`) {
+					if (!chat) return status(204);
+					chat = false;
+					return claimed(
+						"Check the calendar",
+						randomUUID(),
+						Date.now() + 60_000,
+					);
+				}
+				if (path === `${linkPath}/progress`)
+					return Response.json({ cancel: false });
+				assert.equal(path, `${linkPath}/result`);
+				results.push((await req.json<{ kind: string }>()).kind);
+				return status(204);
+			},
+		},
+	);
+	t.after(async () => {
+		stop.abort();
+		model.resolve({ kind: "failed" });
+		await run;
+	});
+	socket.dispatchEvent(new Event("open"));
+	await setImmediate();
+	const task = tasks[0];
+	assert.ok(task, "ready Mac claimed the queued background item");
+	assert.equal(task.allowTools, false);
+	assert.equal(task.chat, undefined);
+	assert.deepEqual(JSON.parse(task.input), context);
+	return {
+		model,
+		task,
+		jobs,
+		finishes,
+		results,
+		renewals,
+		context,
+		polls: () => polls,
+		lose: () => {
+			lost = true;
+		},
+		ask: () => {
+			chat = true;
+			socket.dispatchEvent(
+				new MessageEvent("message", {
+					data: JSON.stringify({ type: "notice", topic: "doc_work" }),
+				}),
+			);
+		},
+		async tick() {
+			t.mock.timers.tick(10_000);
+			await setImmediate();
+		},
+	};
+}
+
+test("a Mac renews weekly Field Notes past ten minutes while Ask Doc completes independently", async (t) => {
+	const link = await backgroundLink(t);
+	link.ask();
+	await setImmediate();
+	assert.deepEqual(link.results, ["started", "answered"]);
+	for (let i = 0; i < 61; i++) {
+		link.task.onProgress?.(`part ${i}`);
+		await link.tick();
+	}
+	assert.equal(link.polls(), 1);
+	assert.equal(link.renewals.length, 61);
+	assert.deepEqual(link.renewals[0], { claim_id: firstClaim, spent_cents: 0 });
+	assert.deepEqual(link.finishes, []);
+	const { title, why_now, event } = link.context;
+	const answer = {
+		outcome: "ready",
+		title,
+		why_now,
+		proposals: [],
+		drafts: [],
+	};
+	link.model.resolve({ kind: "answered", answer });
+	await setImmediate();
+	assert.deepEqual(link.finishes, [
+		{ ...answer, source_version: event.source_version, claim_id: firstClaim },
+	]);
+});
+
+test("a Mac reports a background runner error and takes the next job", async (t) => {
+	const link = await backgroundLink(t);
+	const second = randomUUID();
+	link.jobs.push(second);
+	link.model.reject(new Error("private diagnostic"));
+	await setImmediate();
+	assert.deepEqual(link.finishes, [
+		{
+			claim_id: firstClaim,
+			source_version: "example-version",
+			outcome: "failed",
+			failure: "runner_error",
+		},
+		{
+			claim_id: second,
+			source_version: "example-version",
+			outcome: "nothing_to_do",
+		},
+	]);
+});
+
+test("a Mac discards background output when renewal loses the claim", async (t) => {
+	const link = await backgroundLink(t);
+	link.lose();
+	await link.tick();
+	assert.equal(link.task.signal?.aborted, true);
+	assert.deepEqual(link.finishes, []);
+});
+
+test("a Mac stops stalled background work even when lease renewals succeed", async (t) => {
+	const link = await backgroundLink(t);
+	for (let i = 0; i < 6; i++) await link.tick();
+	assert.equal(link.task.signal?.aborted, true);
+	assert.deepEqual(link.finishes, [
+		{
+			claim_id: firstClaim,
+			source_version: "example-version",
+			outcome: "failed",
+			failure: "stalled",
+		},
+	]);
+});
+
+test("a Mac discards late work at the background safety ceiling even with progress", async (t) => {
+	const link = await backgroundLink(t);
+	for (let i = 0; i < 120; i++) {
+		assert.equal(link.task.signal?.aborted, false);
+		link.task.onProgress?.(`part ${i}`);
+		await link.tick();
+	}
+	assert.equal(link.task.signal?.aborted, true);
+	assert.deepEqual(link.finishes, []);
 });

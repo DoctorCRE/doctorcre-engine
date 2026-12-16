@@ -354,6 +354,8 @@ for (const first of ["mail", "chat"] as const) {
 				live: { signal: stop.signal, connect: () => socket },
 				async fetch(url, init) {
 					const request = new Request(url, init);
+					if (request.url.endsWith("/work/claim"))
+						return Response.json({ claim: null });
 					if (request.url.endsWith("/claim")) {
 						const lane = claims.shift();
 						if (!lane) return new Response(null, { status: 204 });
@@ -475,6 +477,8 @@ for (const kind of ["chat", "mail"] as const) {
 					assert.fail("An accepted claim should not need an HTTP retry"),
 				fetch: async (url, init) => {
 					const request = new Request(url, init);
+					if (request.url.endsWith("/work/claim"))
+						return Response.json({ claim: null });
 					const call = request.url.endsWith("/claim") ? ++claims : 0;
 					const response = await mac.request(request, undefined, backupEnv);
 					if (call === 1) first.resolve(response.clone());

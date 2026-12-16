@@ -101,6 +101,7 @@ function start(
 		fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
 			const request = new Request(url, init);
 			const path = new URL(request.url).pathname;
+			if (path.endsWith("/work/claim")) return Response.json({ claim: null });
 			if (path.startsWith("/api/engine/doc/link/partner-pings/")) {
 				assert.equal(request.method, "GET");
 				pings.push(request);
