@@ -74,3 +74,15 @@ export function followUpBindings(connectionString: string) {
 		DATABASE: { connectionString },
 	};
 }
+
+// Recreate the retired queue input for the outside sender's remaining contract tests.
+export async function seedLegacyFollowUps(db: Client) {
+	await db.query(`
+ insert into doc_judgment_job as j(owner_user_id,activity_id,idempotency_key,kind,follow_up_deal_id)
+ select e.owner_user_id,m.activity_id,gen_random_uuid(),'follow_up_draft',e.record_id
+ from doc_event e join email_mailbox m on m.activity_id=split_part(e.occurrence_key,':',3)::uuid and m.user_id=e.owner_user_id
+ where e.kind='deal_quiet' order by e.created_at,e.occurrence_key
+ on conflict(owner_user_id,activity_id) where kind='follow_up_draft'
+ do update set state='queued',result=null where j.state='answered' and j.result='{}'::jsonb
+ `);
+}

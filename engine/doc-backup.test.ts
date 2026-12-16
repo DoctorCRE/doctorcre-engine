@@ -61,6 +61,7 @@ import {
 	openAiReply,
 	quietDeal,
 	quietEmail,
+	seedLegacyFollowUps,
 } from "./test-follow-up.ts";
 
 function dealToolCalls(ref: { id: string }, query: string) {
@@ -1819,6 +1820,7 @@ test("the Worker scheduled entry dispatches prepaid follow-ups independently of 
 			await sql`set local engine.job = 'attention_alerts'`.execute(tx);
 			await sweepDealAttentionAlerts(tx);
 		});
+		await seedLegacyFollowUps(db);
 		assert.equal((await poll(credential, "ready", "judgment")).status, 204);
 		await worker.scheduled(controller, {
 			...claude,

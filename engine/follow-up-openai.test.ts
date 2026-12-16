@@ -25,6 +25,7 @@ import {
 	openAiReply,
 	quietDeal,
 	quietEmail,
+	seedLegacyFollowUps,
 } from "./test-follow-up.ts";
 
 async function fixture(t: TestContext) {
@@ -49,6 +50,7 @@ async function fixture(t: TestContext) {
 			},
 		);
 		assert.equal(status, 200, JSON.stringify(body));
+		await seedLegacyFollowUps(door.db);
 	};
 	const tick = () =>
 		dispatchDocBackup({

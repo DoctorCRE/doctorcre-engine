@@ -24,6 +24,7 @@ import {
 	openAiReply,
 	quietDeal,
 	quietEmail,
+	seedLegacyFollowUps,
 } from "./test-follow-up.ts";
 
 const { db, setup, cleanup, save, writerUrl } = doorTest();
@@ -2950,6 +2951,7 @@ test("a prepaid follow-up preserves the existing pending draft for its exact sou
 		)[0],
 		200,
 	);
+	await seedLegacyFollowUps(door.db);
 	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
 	await dispatchDocBackup(followUpBindings(door.connectionString));
 	assert.equal(fetch.mock.callCount(), 1);
@@ -2983,6 +2985,7 @@ test("a newer prepaid follow-up records its own draft when the conversation alre
 			{ idempotency_key: randomUUID() },
 		);
 		assert.equal(status, 200);
+		await seedLegacyFollowUps(door.db);
 		const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
 		try {
 			await dispatchDocBackup(followUpBindings(door.connectionString));
