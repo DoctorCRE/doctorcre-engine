@@ -522,23 +522,85 @@ test("dragging files over the pane shows where to drop; text and links do not", 
   await until(() => !overlay(), "the overlay goes");
 });
 
-test("pasting files into the pane queues them, but not while typing", async (t) => {
+test("pasting files while Documents shows queues them from any focus, but not while typing or in a dialog", async (t) => {
   const { filings, request } = engine();
   const view = await open(t, request);
+  const page = view.dom.window.document;
   const paste = (target: Element, files: File[]) => {
     const event = new view.dom.window.Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "clipboardData", { value: { files } });
     target.dispatchEvent(event);
+    return event;
   };
+  const tab = page.createElement("button");
+  tab.id = "tab-documents";
+  page.body.prepend(tab);
   const textarea = view.pane.querySelector("textarea");
-  const button = view.pane.querySelector("button");
-  assert.ok(textarea && button);
-  paste(textarea, [pdf("Typed.pdf")]);
+  assert.ok(textarea);
+  assert.equal(paste(textarea, [pdf("Typed.pdf")]).defaultPrevented, false);
+  const editor = page.createElement("div");
+  editor.setAttribute("contenteditable", "");
+  editor.append(page.createElement("p"));
+  view.pane.append(editor);
+  assert.equal(paste(editor.firstElementChild ?? editor, [pdf("Edited.pdf")]).defaultPrevented, false);
+  const dialog = page.createElement("dialog");
+  dialog.setAttribute("open", "");
+  page.body.append(dialog);
+  assert.equal(paste(page.body, [pdf("Behind dialog.pdf")]).defaultPrevented, false);
+  dialog.remove();
+  view.pane.hidden = true;
+  assert.equal(paste(page.body, [pdf("Other tab.pdf")]).defaultPrevented, false);
   await settle();
   assert.equal(view.rows().length, 0);
-  paste(button, [pdf("Pasted.pdf")]);
-  await until(() => filings.length === 1, "pasted file filed");
-  assert.equal(filings[0]?.name, "Pasted.pdf");
+  view.pane.hidden = false;
+  assert.equal(paste(tab, [pdf("From tab.pdf")]).defaultPrevented, true);
+  assert.equal(paste(page.body, [pdf("From page.pdf")]).defaultPrevented, true);
+  assert.equal(paste(page.body, []).defaultPrevented, false, "a paste without files is left alone");
+  await until(() => filings.length === 2, "pasted files filed");
+  assert.deepEqual(
+    byName(filings).map(({ name }) => name),
+    ["From page.pdf", "From tab.pdf"],
+  );
+});
+
+test("closing or reloading the tab warns only while files are uploading or waiting", async (t) => {
+  const engine = heldEngine();
+  const view = await open(t, engine.request, [lease]);
+  const unload = () => {
+    const event = new view.dom.window.Event("beforeunload", { cancelable: true });
+    view.dom.window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(unload(), false);
+  await drop(view, [pdf("Slow.pdf"), pdf("Example Lease v2.pdf")]);
+  await until(() => engine.open.length === 1, "uploading");
+  assert.equal(unload(), true);
+  engine.open[0]?.respond(Response.json({ sha256: "a".repeat(64) }, { status: 201 }));
+  await until(() => engine.open.length === 1 && engine.open[0]?.init.method === "POST", "filing");
+  engine.open[0]?.respond(filed({ name: "Slow.pdf" }));
+  await until(() => view.statusOf("Slow.pdf") === "Added", "first file added");
+  assert.equal(view.panel.hasUnsavedChanges(), true, "the newer lease waits for a choice");
+  assert.equal(unload(), true);
+  view.click("Cancel Example Lease v2.pdf");
+  await until(() => !view.panel.hasUnsavedChanges(), "settled");
+  assert.equal(unload(), false);
+  await drop(view, [pdf("Late.pdf")]);
+  await until(() => engine.open.length === 1, "uploading again");
+  view.panel.dispose();
+  assert.equal(unload(), false, "a closed deal page no longer holds the tab");
+});
+
+test("a cloud-only file downloaded and dropped again uploads without clearing the failed row", async (t) => {
+  const { filings, request } = engine();
+  const view = await open(t, request);
+  const stamp = { type: "application/pdf", lastModified: 1_700_000_000_000 };
+  const cloud = new File(["%PDF synthetic plan"], "Cloud plan.pdf", stamp);
+  Object.defineProperty(cloud, "arrayBuffer", { value: async () => new ArrayBuffer(0) });
+  await drop(view, [cloud]);
+  await until(() => view.phases()[0] === "failed", "cloud-only refused");
+  await drop(view, [new File(["%PDF synthetic plan"], "Cloud plan.pdf", stamp)]);
+  await until(() => filings.length === 1, "downloaded copy filed");
+  assert.deepEqual(view.phases(), ["failed", "added"]);
 });
 
 test("leaving warns only while files are uploading or waiting, and cancels them", async (t) => {

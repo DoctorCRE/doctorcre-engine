@@ -183,7 +183,10 @@ export function createUploadQueue(options: UploadQueueOptions) {
     add(files: PickedFile[], kind: DocumentKind | "") {
       const added: UploadItem[] = [];
       for (const picked of files) {
-        const known = [...snapshot.items, ...added].filter((item) => item.state.phase !== "cancelled");
+        // A failed file may come back fixed, such as a cloud-only file now downloaded.
+        const known = [...snapshot.items, ...added].filter(
+          (item) => item.state.phase !== "cancelled" && item.state.phase !== "failed",
+        );
         const refusal = options.refusal(picked.file);
         const item: UploadItem = {
           ...picked,

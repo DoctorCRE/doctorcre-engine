@@ -400,9 +400,12 @@ export function DealDocumentUpload({ queue, dropTarget }: { queue: UploadQueue; 
       event.preventDefault();
       void droppedFiles(event.dataTransfer).then((files) => queue.add(files, kind));
     }
+    const page = dropTarget.ownerDocument;
+    // Paste goes to whatever has focus, often the tab button or the page body, so the whole page listens.
     function paste(event: ClipboardEvent) {
       const files = event.clipboardData?.files;
-      if (!files?.length || (event.target instanceof Element && event.target.matches(typingFields))) return;
+      if (!files?.length || dropTarget.hidden || page.querySelector("dialog[open]")) return;
+      if (event.target instanceof Element && event.target.closest(typingFields)) return;
       event.preventDefault();
       queue.add(pickedFiles(files), kind);
     }
@@ -410,13 +413,13 @@ export function DealDocumentUpload({ queue, dropTarget }: { queue: UploadQueue; 
     dropTarget.addEventListener("dragover", over);
     dropTarget.addEventListener("dragleave", leave);
     dropTarget.addEventListener("drop", drop);
-    dropTarget.addEventListener("paste", paste);
+    page.addEventListener("paste", paste);
     return () => {
       dropTarget.removeEventListener("dragenter", enter);
       dropTarget.removeEventListener("dragover", over);
       dropTarget.removeEventListener("dragleave", leave);
       dropTarget.removeEventListener("drop", drop);
-      dropTarget.removeEventListener("paste", paste);
+      page.removeEventListener("paste", paste);
     };
   }, [dropTarget, queue, kind]);
 

@@ -66,6 +66,13 @@ export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumen
     );
   }
   update(props.documents);
+  const view = element.ownerDocument.defaultView;
+  function warnBeforeUnload(event: BeforeUnloadEvent) {
+    if (!queue.pending()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  }
+  view?.addEventListener("beforeunload", warnBeforeUnload);
   return {
     update,
     hasUnsavedChanges: queue.pending,
@@ -77,6 +84,7 @@ export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumen
       return true;
     },
     dispose() {
+      view?.removeEventListener("beforeunload", warnBeforeUnload);
       controller.abort();
       root.unmount();
     },
