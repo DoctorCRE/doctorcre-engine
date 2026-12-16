@@ -275,7 +275,7 @@ export async function animationsSettled(page) {
 // never cancels that tick. On a starved runner the tick lands after the page
 // has armed a zero-delay timer and runs it with the clock "paused". The init
 // script below, registered after Playwright's own, cancels the tick so the
-// replayed log alone decides whether time moves. test-harness.test.mjs fails
+// replayed log alone decides whether time moves. test-harness.browser.ts fails
 // if a Playwright upgrade renames these internals.
 const pausedContexts = new WeakSet();
 
