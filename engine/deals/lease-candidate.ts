@@ -430,6 +430,12 @@ export function leaseDateTerm(term: string) {
 	if (
 		/^(?:base )?rent (?:(?:shall |will )?(?:begin|start|commence)s? on|(?:start|commencement)(?: date)? is)$/.test(
 			term,
+		) ||
+		/^(?:tenant )?(?:shall |will )?(?:commence|begin|start) paying (?:base )?rent on$/.test(
+			term,
+		) ||
+		/^(?:base )?rent (?:is |shall be |will be )?payable (?:on|from|(?:beginning|commencing)(?: on)?)$/.test(
+			term,
 		)
 	)
 		return "rent_starts_on";

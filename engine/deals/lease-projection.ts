@@ -274,6 +274,37 @@ function fixedCitation(field: FieldValue, pages: readonly string[]) {
 	}
 }
 
+// A lease has one date per term and one notice per numbered option.
+// Unnumbered notices and other deal deadlines can occur more than once.
+function leaseTermKey({ kind, source }: DocumentDate) {
+	switch (kind) {
+		case "lease_commencement":
+		case "rent_start":
+		case "lease_end":
+		case "loi_expiry":
+			return kind;
+		case "option_notice": {
+			const number = /\boption (\d+)\b/i.exec(source)?.[1];
+			return number ? Number(number) : undefined;
+		}
+	}
+}
+
+function agreedLeaseDates(
+	dates: DocumentDate[],
+	disputed: Set<DocumentDate["kind"] | number>,
+) {
+	const groups = Map.groupBy(dates, leaseTermKey);
+	const agreed = groups.get(undefined) ?? [];
+	for (const [term, group] of groups) {
+		if (term === undefined || disputed.has(term)) continue;
+		const [first] = group;
+		if (first && group.every((date) => date.due_on === first.due_on))
+			agreed.push(first);
+	}
+	return agreed;
+}
+
 export function documentDates(
 	candidate: LeaseCandidate,
 	pages: readonly string[],
@@ -296,11 +327,14 @@ export function documentDates(
 	const loi = type === "loi";
 	if (!loi && type !== "lease" && !versionsExistingLease(type ?? "")) return [];
 	const dates = documentDeadlines(pages, loi);
+	const disputed = new Set<DocumentDate["kind"] | number>();
 	const add = (
 		kind: DocumentDate["kind"],
 		field: FieldValue,
 		source: string,
+		key: DocumentDate["kind"] | number = kind,
 	) => {
+		if (field.status === "contradictory") disputed.add(key);
 		const due_on = fixedCitation(field, pages);
 		if (due_on) dates.push({ kind, due_on, source });
 	};
@@ -312,8 +346,13 @@ export function documentDates(
 		loi ? "LOI expiration" : "Lease expiration",
 	);
 	for (const option of options)
-		add("option_notice", option.notice_on, `Option ${option.number} notice`);
-	return dates;
+		add(
+			"option_notice",
+			option.notice_on,
+			`Option ${option.number} notice`,
+			option.number,
+		);
+	return agreedLeaseDates(dates, disputed);
 }
 
 type SavedLease = Omit<LeaseValues, "options"> & {

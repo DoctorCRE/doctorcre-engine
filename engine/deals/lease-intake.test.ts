@@ -2674,3 +2674,109 @@ test("filed LOI and lease sentences distinguish expiry, commencement, rent and o
 		);
 	}
 });
+
+test("a lease sentence cannot override a different expiration in the same PDF", async () => {
+	const { path, deal } = await dealWithFile();
+	const sentence = "The lease expires on June 30, 2035";
+	const pages = [`LEASE\nExpiration Date: 2035-05-31\n${sentence}`];
+	const { extraction_id } = await extracted(
+		extract(path, marked(pages, "complete")),
+	);
+	const ends = () =>
+		rows(
+			"select due_on::text from critical_date where deal_id = $1 and kind = 'lease_end'",
+			[deal],
+		);
+	assert.deepEqual(await ends(), []);
+	await accepted(
+		extract(
+			path,
+			pinned(extraction_id, {
+				readings: [
+					{
+						field: "expiration_on",
+						value: "2035-06-30",
+						method: "structured_extraction",
+						...quoted(0, sentence, pages),
+					},
+				],
+			}),
+		),
+	);
+	assert.equal(
+		review((await read(path))[1]).candidate.terms.expiration_on?.status,
+		"contradictory",
+	);
+	assert.deepEqual(await ends(), []);
+});
+
+test("lease date disagreements affect only the disputed term or numbered option", async () => {
+	const { path, deal } = await dealWithFile();
+	const pages = [
+		[
+			"LEASE",
+			"Commencement Date: 2030-05-01",
+			"The lease commences on June 1, 2030.",
+			"Rent starts on July 1, 2030. Rent shall begin on August 1, 2030.",
+			"Option 1 Notice Date: 2035-01-01",
+			"Option 1 notice is due by February 1, 2035.",
+			"Option 2 Notice Date: 2040-01-01",
+			"Expiration Date: 2035-05-31",
+			"The lease expires on May 31, 2035.",
+		].join("\n"),
+	];
+	await accepted(extract(path, marked(pages, "complete")));
+	assert.deepEqual(
+		await rows(
+			"select kind, due_on::text from critical_date where deal_id = $1 order by due_on",
+			[deal],
+		),
+		[
+			{ kind: "lease_end", due_on: "2035-05-31" },
+			{ kind: "option_notice", due_on: "2040-01-01" },
+		],
+	);
+});
+
+test("an explicit obligation to start paying rent grounds a structured rent start", async () => {
+	for (const sentence of [
+		"Tenant shall commence paying Base Rent on July 1, 2030",
+		"Base Rent shall commence on July 1, 2030",
+		"Rent shall be payable beginning July 1, 2030",
+		"The rent start date is July 1, 2030",
+	]) {
+		const { path, deal } = await dealWithFile();
+		const pages = [`LEASE\n${sentence}`];
+		const { extraction_id } = await extracted(
+			extract(path, marked(pages, "complete")),
+		);
+		await accepted(
+			extract(
+				path,
+				pinned(extraction_id, {
+					readings: [
+						{
+							field: "rent_starts_on",
+							value: "2030-07-01",
+							method: "structured_extraction",
+							...quoted(0, sentence, pages),
+						},
+					],
+				}),
+			),
+		);
+		assert.deepEqual(
+			await rows(
+				"select kind, due_on::text from critical_date where deal_id = $1",
+				[deal],
+			),
+			[{ kind: "rent_start", due_on: "2030-07-01" }],
+			sentence,
+		);
+		assert.equal(
+			review((await read(path))[1]).candidate.terms.rent_starts_on?.status,
+			"found",
+			sentence,
+		);
+	}
+});
