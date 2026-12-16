@@ -152,9 +152,8 @@ function providers(owner: string, now: Date, day: string) {
 			exists (select from party_role vr where vr.party_id = any(v.party_ids) and vr.role = 'vendor'
 				and vr.rivalry_note ~ '\\S') as rivalry,
 			v.services
-		from (${focusVendorContacts(owner, now)}) v
-		join party_role pr on pr.party_id = v.vendor_id and pr.role = 'vendor'
-		where v.relationship_level >= 1`;
+		from (${focusVendorContacts(owner, now, { minLevel: 1 })}) v
+		join party_role pr on pr.party_id = v.vendor_id and pr.role = 'vendor'`;
 }
 
 const clientMatches = sql`
@@ -234,6 +233,10 @@ export function introPairKey(a: string, b: string) {
 	return a < b ? `${a}:${b}` : `${b}:${a}`;
 }
 
+function recipientId(endpoint: Endpoint) {
+	return endpoint.firm_id ?? endpoint.id;
+}
+
 async function eligible(
 	db: Transaction<DB>,
 	owner: string,
@@ -247,9 +250,9 @@ async function eligible(
 		const [first, second] = key.split(":");
 		return { first, second };
 	});
-	const exact = target
-		? sql`and least(m.vendor_id, m.peer_id) = least(${target.vendor_id}::uuid, ${target.peer.id}::uuid)
-		and greatest(m.vendor_id, m.peer_id) = greatest(${target.vendor_id}::uuid, ${target.peer.id}::uuid)`
+	const reviewedPair = target
+		? sql`and ((${target.vendor_id}::uuid = any(endpoint.a) and ${target.peer.id}::uuid = any(endpoint.b))
+			or (${target.vendor_id}::uuid = any(endpoint.b) and ${target.peer.id}::uuid = any(endpoint.a)))`
 		: sql``;
 	const { rows } = await sql<Match>`
 		with needs as materialized (
@@ -270,10 +273,15 @@ async function eligible(
 			select unnest(ids) as id from vendors union select unnest(ids) from clients
 		), teams as (
 			select array_agg(distinct party_id) as members from (
-				select deal_id, party_id from deal_party where party_id in (select id from involved)
+				select deal_id, party_id from deal_party
 				union all
-				select deal_id, party_id from imported_deal_party where party_id in (select id from involved)
-			) participants group by deal_id having count(distinct party_id) > 1
+				select deal_id, party_id from imported_deal_party
+				union all
+				select (c.record->>'deal_id')::uuid, coalesce(m.survivor_id, (c.record->>'party_id')::uuid)
+				from change c left join merged_party m on m.id = (c.record->>'party_id')::uuid
+				where c.table_name = 'deal_party' and c.action = 'delete'
+			) participants where party_id in (select id from involved)
+			group by deal_id having count(distinct party_id) > 1
 		)
 		select m.*, d.name as deal_name, to_jsonb(v) as vendor, coalesce(to_jsonb(c), to_jsonb(p)) as peer,
 			p.level as peer_level, p.recent as peer_recent
@@ -281,10 +289,13 @@ async function eligible(
 		left join clients c on c.id = m.peer_id and c.deal_id = m.deal_id
 		left join vendors p on p.id = m.peer_id and m.deal_id is null
 		left join deal d on d.id = m.deal_id
-		cross join lateral (select v.ids as a, coalesce(c.ids, p.ids) as b) endpoint
-		where not (endpoint.a && endpoint.b) ${exact}
+		cross join lateral (select v.ids as a, coalesce(c.ids, p.ids) as b,
+			array[v.id, v.contact_id, v.firm_id] as vendor_ids,
+			array[m.peer_id, coalesce(c.contact_id, p.contact_id), coalesce(c.firm_id, p.firm_id)] as peer_ids) endpoint
+		where not (endpoint.a && endpoint.b) ${reviewedPair}
 			and not exists (select from excluded x where
-				(x.first = m.vendor_id and x.second = m.peer_id) or (x.second = m.vendor_id and x.first = m.peer_id))
+				(x.first = any(endpoint.vendor_ids) and x.second = any(endpoint.peer_ids)) or
+				(x.second = any(endpoint.vendor_ids) and x.first = any(endpoint.peer_ids)))
 			and not exists (select from introduction i where i.confirmed and (
 				(i.vendor_id = any(endpoint.a) and i.introduced_party_id = any(endpoint.b)) or
 				(i.vendor_id = any(endpoint.b) and i.introduced_party_id = any(endpoint.a))))
@@ -295,7 +306,7 @@ async function eligible(
 		db,
 	);
 	const grouped = Map.groupBy(rows, (m) =>
-		introPairKey(m.vendor.id, m.peer.id),
+		introPairKey(recipientId(m.vendor), recipientId(m.peer)),
 	);
 	const pending = await pendingIntroductionPairs(
 		db,
@@ -303,7 +314,10 @@ async function eligible(
 			const first = new Set<string>();
 			const second = new Set<string>();
 			for (const { vendor, peer } of matches) {
-				const [a, b] = vendor.id < peer.id ? [vendor, peer] : [peer, vendor];
+				const [a, b] =
+					recipientId(vendor) < recipientId(peer)
+						? [vendor, peer]
+						: [peer, vendor];
 				for (const id of a.ids) first.add(id);
 				for (const id of b.ids) second.add(id);
 			}
@@ -311,7 +325,7 @@ async function eligible(
 		}),
 	);
 	for (const key of pending) grouped.delete(key);
-	return grouped;
+	return [...grouped.values()].flatMap((matches) => best(matches, day));
 }
 
 type ScoreFacts = { level: number; matched: boolean; recent: boolean } & (
@@ -459,12 +473,11 @@ export async function readFocusIntroductions(
 	const after =
 		options.after === undefined ? null : parseAfter(options.after, day);
 	if (after === undefined) return { unavailable: true };
-	const groups = await attempt(db, () =>
+	const winners = await attempt(db, () =>
 		eligible(db, owner, now, options.excludedPairs ?? new Set()),
 	);
-	if (!groups) return { unavailable: true };
-	const ranked = [...groups.values()]
-		.flatMap((rows) => best(rows, day))
+	if (!winners) return { unavailable: true };
+	const ranked = winners
 		.filter((candidate) => !after || compare(candidate.rank, after) > 0)
 		.sort((a, b) => compare(a.rank, b.rank));
 	const page = ranked.slice(0, 3);
@@ -510,13 +523,13 @@ export async function resolveFocusIntroduction(
 	target: Intro,
 	excludedPairs: ReadonlySet<string> = new Set(),
 ): Promise<Resolution> {
-	const groups = await attempt(db, () =>
+	const winners = await attempt(db, () =>
 		eligible(db, owner, now, excludedPairs, target),
 	);
-	if (!groups) return { state: "unavailable" };
-	const [winner] = best(
-		groups.get(introPairKey(target.vendor_id, target.peer.id)) ?? [],
-		focusDay(now),
+	if (!winners) return { state: "unavailable" };
+	const winner = winners.find(
+		({ row }) =>
+			row.vendor.id === target.vendor_id && row.peer.id === target.peer.id,
 	);
 	if (!winner) return { state: "changed" };
 	const item = itemFor(winner.row, owner);
