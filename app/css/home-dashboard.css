@@ -962,3 +962,22 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-focus-host[data-filing] .home-drop-chips button:not(:first-of-type, :last-of-type) { display: none; }
   .home-filing-directory { gap: var(--space-1); }
 }
+
+@media (min-width: 1024px) {
+  .home-focus {
+    padding-inline: var(--space-3);
+    background-color: var(--bg-well);
+  }
+  .home-focus-host > .v2-pane,
+  .home-focus-host > .v2-pane :is(.v2-pane-actions, .home-filing-sharing) {
+    background-color: var(--bg-folio);
+  }
+  .home-focus-host > .v2-pane {
+    border-radius: var(--radius-3);
+    box-shadow: var(--shadow-folio);
+  }
+}
+
+@media (min-width: 1024px) and (height > 800px) {
+  .home-focus { padding-block: var(--space-1); }
+}
