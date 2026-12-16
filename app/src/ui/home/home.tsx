@@ -3511,6 +3511,18 @@ function Inbox({
     }
     setSheetBand(band ?? null);
   });
+  const vendorError = focus.error && (
+    <div role="status" className="vendor-error">
+      {focus.error}
+      <button
+        type="button"
+        className="v2-btn v2-btn--quiet"
+        onClick={() => void focus.load(active ? "refresh" : "manual")}
+      >
+        Retry
+      </button>
+    </div>
+  );
   const recovery = focus.checkOutcome && (
     <div className="vendor-error">
       Choice unconfirmed
@@ -3717,18 +3729,7 @@ function Inbox({
           {active && <VendorBand focus={focus} urgent={urgent} />}
           {active && sheetBand && createPortal(<AllHome focus={focus} urgent={urgent} />, sheetBand)}
           <section className="home-queue" aria-label="Your Moves">
-            {focus.error && (
-              <div role="status" className="vendor-error">
-                {focus.error}
-                <button
-                  type="button"
-                  className="v2-btn v2-btn--quiet"
-                  onClick={() => void focus.load(active ? "refresh" : "manual")}
-                >
-                  Retry
-                </button>
-              </div>
-            )}
+            {active && vendorError}
             {sheetBand && focus.uncertain ? createPortal(recovery, sheetBand) : recovery}
             {projection && writable ? (
               <VendorQueue
@@ -3753,18 +3754,19 @@ function Inbox({
                 {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
                 {settled && (
                   <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows}>
-                    {writable && !active && (
-                      <button
-                        className="v2-btn v2-btn--secondary vendor-start"
-                        type="button"
-                        disabled={
-                          openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice
-                        }
-                        onClick={() => void focus.load("manual")}
-                      >
-                        Start {tuesday.title}
-                      </button>
-                    )}
+                    {vendorError ||
+                      (writable && !active && (
+                        <button
+                          className="v2-btn v2-btn--secondary vendor-start"
+                          type="button"
+                          disabled={
+                            openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice
+                          }
+                          onClick={() => void focus.load("manual")}
+                        >
+                          Start {tuesday.title}
+                        </button>
+                      ))}
                   </DocsRead>
                 )}
                 {settled && !readStatus && (decisionRead === null || workbench.stale) && (
