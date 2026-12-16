@@ -30,22 +30,23 @@ const run = async (): Promise<string[]> => {
 	}
 };
 
-const resolution = (status: string, actor = 1, ref?: number) =>
+type CandidateStatus = "pending" | "confirmed" | "skipped";
+const resolution = (status: CandidateStatus, actor = 1, ref?: number) =>
 	status === "pending"
 		? "'pending', null, null, null"
 		: `'${status}', '${id(actor)}', ${ref ? `'${id(ref)}'` : "null"}, '2024-01-10'`;
 const capture = (
 	n: number,
-	kind: string,
+	kind: "next_step" | "phase_move" | "new_deal" | "meeting_record" | "activity",
 	payload: object,
-	status = "pending",
+	status: CandidateStatus = "pending",
 	ref?: number,
 	session = 60,
 ) =>
 	`('${id(n)}', '${id(session)}', 'key-${n}', 'batch', ${n}, '${kind}', '${JSON.stringify(payload)}', 'Example quote', 0.9, ${resolution(status, 1, ref)}, '2024-01-01 15:01')`;
 const postCall = (
 	n: number,
-	status = "pending",
+	status: CandidateStatus = "pending",
 	ref?: number,
 	assignee = "partner_one",
 	actor = 1,
@@ -55,7 +56,6 @@ const postCall = (
 
 before(async () => {
 	await setup();
-	// biome-ignore format: one fixture row per line
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into public.actor (id, slug, kind, display_name) values ('${id(1)}', 'partner_one', 'human', 'Example User'),
   ('${id(2)}', 'partner_two', 'human', 'Example Other'), ('${id(3)}', 'quill-joe-mac', 'automation', 'Example Recorder'),
@@ -93,19 +93,73 @@ before(async () => {
  insert into public.capture_candidate (id, session_id, idempotency_key, batch_hash, item_index, kind, payload, evidence_quote, confidence,
   status, resolved_by, resulting_ref, resolved_at, created_at) values
   ${[
-		capture(80, "next_step", { deal: id(30), text: " Example step ", next_date: null }, "skipped"),
-		capture(81, "next_step", { deal: id(30), text: "Example taken", next_date: "2024-02-01" }, "confirmed", 92),
-		capture(82, "phase_move", { deal: id(30), field: "phase", value: "negotiation", base_event_id: id(50), started_on: "2024-01-02" }),
-		capture(83, "phase_move", { deal: id(30), field: "phase", value: "negotiation" }),
-		capture(84, "next_step", { deal: id(31), text: "Example elsewhere", next_date: null }),
+		capture(
+			80,
+			"next_step",
+			{ deal: id(30), text: " Example step ", next_date: null },
+			"skipped",
+		),
+		capture(
+			81,
+			"next_step",
+			{ deal: id(30), text: "Example taken", next_date: "2024-02-01" },
+			"confirmed",
+			92,
+		),
+		capture(82, "phase_move", {
+			deal: id(30),
+			field: "phase",
+			value: "negotiation",
+			base_event_id: id(50),
+			started_on: "2024-01-02",
+		}),
+		capture(83, "phase_move", {
+			deal: id(30),
+			field: "phase",
+			value: "negotiation",
+		}),
+		capture(84, "next_step", {
+			deal: id(31),
+			text: "Example elsewhere",
+			next_date: null,
+		}),
 		capture(85, "new_deal", { name: "Example new" }),
 		capture(86, "meeting_record", { ref: id(30), summary: "Example" }),
-		capture(87, "next_step", { deal: id(30), text: "Example twice", next_date: null }),
-		capture(88, "next_step", { deal: id(30), text: "Example twice", next_date: null }),
-		capture(95, "activity", { ref: id(20), kind: "note", summary: "Example client call" }),
-		capture(97, "activity", { ref: id(30), kind: "note", summary: "Example deal call" }, "pending", undefined, 61),
-		capture(98, "activity", { ref: id(30), kind: "note", summary: "Example other call", occurred_at: "2024-01-01T14:00:00Z" }),
-		capture(99, "activity", { ref: id(30), kind: "note", summary: "Example skipped call" }, "skipped"),
+		capture(87, "next_step", {
+			deal: id(30),
+			text: "Example twice",
+			next_date: null,
+		}),
+		capture(88, "next_step", {
+			deal: id(30),
+			text: "Example twice",
+			next_date: null,
+		}),
+		capture(95, "activity", {
+			ref: id(20),
+			kind: "note",
+			summary: "Example client call",
+		}),
+		capture(
+			97,
+			"activity",
+			{ ref: id(30), kind: "note", summary: "Example deal call" },
+			"pending",
+			undefined,
+			61,
+		),
+		capture(98, "activity", {
+			ref: id(30),
+			kind: "note",
+			summary: "Example other call",
+			occurred_at: "2024-01-01T14:00:00Z",
+		}),
+		capture(
+			99,
+			"activity",
+			{ ref: id(30), kind: "note", summary: "Example skipped call" },
+			"skipped",
+		),
 		capture(96, "next_step", { deal: id(32), text: "Example unrelated step" }),
 	].join(",\n  ")};
  update public.capture_candidate set resolution_note = 'Example note' where id = '${id(80)}';
@@ -169,14 +223,16 @@ test("proposal_due_source rejects invalid provenance and accepts dated next step
 
 test("copies each call suggestion with its decision, keeps the next step an accepted one made, and on a rerun adds what arrived and lists what changed", async (t) => {
 	const report = await run();
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select id, kind, activity_id, activity_kind, evidence, proposed_by_job, status, decided_by_user_id, decided_at::text,
-  deal_id, what, owner_party_id, due_on::text, from_phase, to_phase, changed_by_user_id, changed_by_job, changed_at::text from proposal where kind <> 'log_call' order by id`), [
-		"#71 next_step #60 call Example quote old_system pending - - #30 Example action 71 #01 2024-02-01 - - - old_system 2024-01-01 15:01:00+00",
-		"#80 next_step #60 call Example quote old_system dismissed #01 2024-01-10 00:00:00+00 #30 Example step - - - - #01 - 2024-01-10 00:00:00+00",
-		"#82 phase_move #60 call Example quote old_system pending - - #30 - - - loi negotiation - old_system 2024-01-01 15:01:00+00",
-		"#90 next_step #60 call Example quote old_system accepted #01 2024-01-10 00:00:00+00 #30 Example action 72 #01 2024-02-01 - - #01 - 2024-01-10 00:00:00+00",
-	]);
+	assert.deepEqual(
+		await rows(`select id, kind, activity_id, activity_kind, evidence, proposed_by_job, status, decided_by_user_id, decided_at::text,
+  deal_id, what, owner_party_id, due_on::text, from_phase, to_phase, changed_by_user_id, changed_by_job, changed_at::text from proposal where kind <> 'log_call' order by id`),
+		[
+			"#71 next_step #60 call Example quote old_system pending - - #30 Example action 71 #01 2024-02-01 - - - old_system 2024-01-01 15:01:00+00",
+			"#80 next_step #60 call Example quote old_system dismissed #01 2024-01-10 00:00:00+00 #30 Example step - - - - #01 - 2024-01-10 00:00:00+00",
+			"#82 phase_move #60 call Example quote old_system pending - - #30 - - - loi negotiation - old_system 2024-01-01 15:01:00+00",
+			"#90 next_step #60 call Example quote old_system accepted #01 2024-01-10 00:00:00+00 #30 Example action 72 #01 2024-02-01 - - #01 - 2024-01-10 00:00:00+00",
+		],
+	);
 	assert.deepEqual(
 		await rows(`select id, kind, status, activity_id, deal_id, party_id, what, evidence, changed_for_user_id
 			from proposal where kind = 'log_call' order by id`),
@@ -202,18 +258,20 @@ test("copies each call suggestion with its decision, keeps the next step an acce
 		),
 		["#71 -", "#82 #01"],
 	);
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job,
-  changed_at::text from change where table_name = 'proposal' order by record ->> 'id', changed_at`), [
-		"#71 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#80 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#80 update dismissed #01 - 2024-01-10 00:00:00+00",
-		"#82 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#90 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#90 update accepted #01 - 2024-01-10 00:00:00+00",
-		"#97 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#98 insert pending - old_system 2024-01-01 15:01:00+00",
-	]);
+	assert.deepEqual(
+		await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job,
+  changed_at::text from change where table_name = 'proposal' order by record ->> 'id', changed_at`),
+		[
+			"#71 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#80 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#80 update dismissed #01 - 2024-01-10 00:00:00+00",
+			"#82 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#90 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#90 update accepted #01 - 2024-01-10 00:00:00+00",
+			"#97 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#98 insert pending - old_system 2024-01-01 15:01:00+00",
+		],
+	);
 	assert.deepEqual(report, [
 		"#73 resulting_ref #90 next_step_shared",
 		"#74 assignee_slug partner_two assignee_not_a_user",
@@ -263,12 +321,16 @@ test("copies each call suggestion with its decision, keeps the next step an acce
 	assert.ok(later.includes("#82 proposal #82 existing_proposal_conflicts"));
 	assert.ok(later.includes("#72 proposal #90 existing_proposal_conflicts"));
 	assert.ok(later.includes("#89 phase unmapped phase_before_call_unknown"));
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select id, status, what, due_on::text from proposal where id not in ('${id(80)}', '${id(90)}') and kind <> 'log_call' order by id`), [
-		"#71 pending Example action 71 2024-02-01",
-		"#82 pending - -",
-		"#93 accepted Example taken 2024-02-01",
-	]);
+	assert.deepEqual(
+		await rows(
+			`select id, status, what, due_on::text from proposal where id not in ('${id(80)}', '${id(90)}') and kind <> 'log_call' order by id`,
+		),
+		[
+			"#71 pending Example action 71 2024-02-01",
+			"#82 pending - -",
+			"#93 accepted Example taken 2024-02-01",
+		],
+	);
 	assert.deepEqual(
 		await rows(`select created_at::text from proposal where id = '${id(90)}'`),
 		["2024-01-01 15:01:00+00"],

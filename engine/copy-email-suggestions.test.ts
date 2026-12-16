@@ -32,8 +32,8 @@ const step = (
 	n: number,
 	deal: number | null,
 	activity: number,
-	status = "pending",
-	owner = "partner_one",
+	status: "pending" | "dismissed" | "confirmed" = "pending",
+	owner: "partner_one" | "partner_two" = "partner_one",
 	resolver = 1,
 ) =>
 	`('${id(n)}', 'next_step', ${deal ? `'${id(deal)}'` : "null"}, '${id(activity)}', 'Example quote ${n}', ' Example step ${n} ', '2024-02-01',
@@ -41,7 +41,6 @@ const step = (
 
 before(async () => {
 	await setup();
-	// biome-ignore format: one fixture row per line
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  create table public.email_lead_exclusion (mailbox_owner text not null, message_hash text not null, recorded_at timestamptz not null default now(),
   primary key (mailbox_owner, message_hash));
@@ -118,29 +117,33 @@ after(cleanup);
 
 test("copies each email next step with its decision and email, lists what waits, and on a rerun adds what was fixed and lists what changed", async () => {
 	const report = await run();
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select id, kind, activity_id, activity_kind, evidence, proposed_by_job, status, decided_by_user_id, decided_at::text,
-  deal_id, party_id, what, owner_party_id, due_on::text, changed_by_user_id, changed_by_job, changed_at::text from proposal order by id`), [
-		"#71 next_step #60 email Example quote 71 old_system pending - - #30 - Example step 71 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
-		"#72 next_step #61 email Example quote 72 old_system dismissed #01 2024-01-10 00:00:00+00 - #12 Example step 72 #01 2024-02-01 #01 - 2024-01-10 00:00:00+00",
-		"#79 file_to_deal #60 email Example quote old_system pending - - #30 - - - - - old_system 2024-01-01 15:01:00+00",
-		"#80 next_step #60 email Example quote 80 old_system pending - - #30 - Example step 80 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
-		"#81 next_step #66 email Example quote 81 old_system pending - - #30 - Example step 81 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
-		"#82 next_step #68 email Example quote 82 old_system pending - - - #12 Example step 82 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
-		"#83 possible_new_deal #60 email Example quote old_system pending - - - - - - - - old_system 2024-01-01 15:01:00+00",
-	]);
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job,
-  changed_at::text from change where table_name = 'proposal' order by record ->> 'id', changed_at`), [
-		"#71 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#72 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#72 update dismissed #01 - 2024-01-10 00:00:00+00",
-		"#79 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#80 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#81 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#82 insert pending - old_system 2024-01-01 15:01:00+00",
-		"#83 insert pending - old_system 2024-01-01 15:01:00+00",
-	]);
+	assert.deepEqual(
+		await rows(`select id, kind, activity_id, activity_kind, evidence, proposed_by_job, status, decided_by_user_id, decided_at::text,
+  deal_id, party_id, what, owner_party_id, due_on::text, changed_by_user_id, changed_by_job, changed_at::text from proposal order by id`),
+		[
+			"#71 next_step #60 email Example quote 71 old_system pending - - #30 - Example step 71 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
+			"#72 next_step #61 email Example quote 72 old_system dismissed #01 2024-01-10 00:00:00+00 - #12 Example step 72 #01 2024-02-01 #01 - 2024-01-10 00:00:00+00",
+			"#79 file_to_deal #60 email Example quote old_system pending - - #30 - - - - - old_system 2024-01-01 15:01:00+00",
+			"#80 next_step #60 email Example quote 80 old_system pending - - #30 - Example step 80 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
+			"#81 next_step #66 email Example quote 81 old_system pending - - #30 - Example step 81 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
+			"#82 next_step #68 email Example quote 82 old_system pending - - - #12 Example step 82 #01 2024-02-01 - old_system 2024-01-01 15:01:00+00",
+			"#83 possible_new_deal #60 email Example quote old_system pending - - - - - - - - old_system 2024-01-01 15:01:00+00",
+		],
+	);
+	assert.deepEqual(
+		await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job,
+  changed_at::text from change where table_name = 'proposal' order by record ->> 'id', changed_at`),
+		[
+			"#71 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#72 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#72 update dismissed #01 - 2024-01-10 00:00:00+00",
+			"#79 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#80 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#81 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#82 insert pending - old_system 2024-01-01 15:01:00+00",
+			"#83 insert pending - old_system 2024-01-01 15:01:00+00",
+		],
+	);
 	assert.deepEqual(
 		await rows(
 			`select id, changed_for_user_id from proposal where kind <> 'next_step' order by id`,
@@ -183,13 +186,17 @@ test("copies each email next step with its decision and email, lists what waits,
 	const later = await run();
 	assert.ok(later.includes("#71 proposal #71 existing_proposal_conflicts"));
 	assert.ok(!later.some((r) => r.startsWith("#75 ")));
-	// biome-ignore format: one row per line
-	assert.deepEqual(await rows("select id, status, deal_id, what from proposal where kind = 'next_step' order by id"), [
-		"#71 pending #30 Example step 71",
-		"#72 dismissed - Example step 72",
-		"#75 pending #30 Example step 75",
-		"#80 pending #30 Example step 80",
-		"#81 pending #30 Example step 81",
-		"#82 pending - Example step 82",
-	]);
+	assert.deepEqual(
+		await rows(
+			"select id, status, deal_id, what from proposal where kind = 'next_step' order by id",
+		),
+		[
+			"#71 pending #30 Example step 71",
+			"#72 dismissed - Example step 72",
+			"#75 pending #30 Example step 75",
+			"#80 pending #30 Example step 80",
+			"#81 pending #30 Example step 81",
+			"#82 pending - Example step 82",
+		],
+	);
 });
