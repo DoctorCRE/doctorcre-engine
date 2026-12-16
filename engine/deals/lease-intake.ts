@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import {
+	jsonArrayFrom,
+	jsonBuildObject,
+	jsonObjectFrom,
+} from "kysely/helpers/postgres";
 import { z } from "zod";
 import { versionsExistingLease } from "../../shared/lease-review.ts";
 import { answerNextRead, Refusal, refuse } from "../answer.ts";
@@ -202,6 +206,16 @@ async function dealProperties(tx: Tx, deal: string): Promise<ReviewProperty[]> {
 				eb
 					.selectFrom("offer as o")
 					.select(["o.id", "o.round"])
+					.select(({ cast }) =>
+						jsonBuildObject({
+							ti_per_sf: cast<string | null>("o.ti_per_sf", "text"),
+							free_rent_months: cast<string | null>(
+								"o.free_rent_months",
+								"text",
+							),
+							escalation_pct: cast<string | null>("o.escalation_pct", "text"),
+						}).as("additional_terms"),
+					)
 					.select(
 						sql<NegotiatedTerms["terms"]>`jsonb_build_object(
 					'rent_per_sf_yr', o.rent_per_sf_yr::text, 'nnn_per_sf_yr', o.nnn_per_sf_yr::text,
@@ -638,7 +652,9 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 			offer_id,
 			document_id,
 			changed_at: stampedAt,
-			...(supplemental && current?.additional_terms),
+			...(supplemental
+				? current?.additional_terms
+				: property.negotiated?.additional_terms),
 			...terms,
 		})
 		.returning("id")

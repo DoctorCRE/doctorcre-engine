@@ -1846,6 +1846,108 @@ function supplementalPage(title: string, lines: string[]) {
 	].join("\n");
 }
 
+async function acceptedLeaseOffer(deal: string) {
+	const id = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status,
+			rent_per_sf_yr, nnn_per_sf_yr, term_months, commencement_on, ti_per_sf, free_rent_months, escalation_pct)
+		values ('${id}', '${deal}', '${property}', 1, '${tenant}', 'client', now(), 'accepted',
+			30, 5.25, 96, '2027-03-01', 42.75, 2.5, 3.25);
+		commit;`);
+	return id;
+}
+
+test("a new lease proposes accepted terms only where the PDF is silent", async () => {
+	const { deal, path } = await dealWithFile();
+	const id = await acceptedLeaseOffer(deal);
+	const page = supplementalPage("LEASE AGREEMENT", ["Suite: 210"]);
+	await accepted(extract(path, pdf([page])));
+	const [, review] = await read(path);
+	const terms = {
+		rent_per_sf_yr: "30.00",
+		nnn_per_sf_yr: "5.25",
+		term_months: "96",
+		commencement_on: "2027-03-01",
+	};
+	assert.deepEqual(review.negotiated, {
+		id,
+		round: 1,
+		terms: { ...terms, commencement_days_after_delivery: null },
+	});
+	assert.partialDeepStrictEqual(review, {
+		candidate: { terms: { rent_per_sf_yr: { status: "missing" } } },
+		proposed: { terms },
+		review_issues: [],
+	});
+
+	const conflict = await filedLeaseEvidence(
+		deal,
+		[
+			page,
+			"Commencement Date: 2027-04-01",
+			"Term: 10 years",
+			"Base Rent: $32 per square foot per year",
+			"Base Rent: $34 per square foot per year",
+			"Operating Expenses: $4.50 per square foot per year",
+		].join("\n"),
+	);
+	assert.partialDeepStrictEqual((await read(conflict.path))[1], {
+		candidate: { terms: { rent_per_sf_yr: { status: "contradictory" } } },
+		proposed: {
+			terms: {
+				commencement_on: "2027-04-01",
+				term_months: "120",
+				rent_per_sf_yr: null,
+				nnn_per_sf_yr: "4.50",
+			},
+		},
+		review_issues: ["negotiated_terms_changed"],
+	});
+});
+
+test("a new lease takes concessions from the offer and an amendment keeps the lease's concessions", async () => {
+	const { deal, document, path } = await dealWithFile();
+	await acceptedLeaseOffer(deal);
+	await accepted(extract(path, pdf()));
+	const endpoint = `deals/${deal}/leases`;
+	const lease = await accepted(save(partner, endpoint, saveBody(document)));
+	const replacement = await filedLeaseEvidence(
+		deal,
+		supplementalPage("LEASE AGREEMENT", ["Suite: 210"]),
+	);
+	assert.partialDeepStrictEqual((await read(replacement.path))[1], {
+		commencement_locked: "2027-01-01",
+		proposed: {
+			terms: { commencement_on: "2027-01-01", rent_per_sf_yr: "30.00" },
+		},
+	});
+	await offerFor(deal, 2);
+	const amendment = await filedLeaseEvidence(
+		deal,
+		supplementalPage("FIRST AMENDMENT TO LEASE", ["Suite: 210"]),
+	);
+	await accepted(
+		save(partner, endpoint, saveBody(amendment.document, { base_version: 1 })),
+	);
+	const concessions = {
+		ti_per_sf: "42.75",
+		free_rent_months: "2.5",
+		escalation_pct: "3.25",
+	};
+	assert.deepEqual(
+		await rows(
+			`select version, ti_per_sf, free_rent_months, escalation_pct from lease_version
+			where lease_id = $1 order by version`,
+			[lease.lease_id],
+		),
+		[
+			{ version: 1, ...concessions },
+			{ version: 2, ...concessions },
+		],
+	);
+});
+
 test("a signed amendment compares to saved and negotiated terms and versions only the matching suite lease", async () => {
 	const a = await dealWithFile();
 	const b = await dealWithFile();
