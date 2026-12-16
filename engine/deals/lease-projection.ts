@@ -170,6 +170,10 @@ export type NegotiatedTerms = {
 	terms: Partial<LeaseValues["terms"]> & {
 		commencement_days_after_delivery: string | null;
 	};
+	additional_terms: Pick<
+		SavedLease["additional_terms"],
+		"ti_per_sf" | "free_rent_months" | "escalation_pct"
+	>;
 };
 
 export type ReviewProperty = DealLeaseProperty & {
@@ -340,17 +344,22 @@ function proposedOption(
 function proposedValues(
 	candidate: LeaseCandidate,
 	prior: SavedLease | undefined,
+	negotiated: NegotiatedTerms | null,
 	commencement: string | null,
 	issues: Set<string>,
 ): LeaseValues {
 	const defaults = versionsExistingLease(candidate.document_type)
 		? prior
-		: undefined;
+		: negotiated && { terms: negotiated.terms, options: [] };
 	const term = (key: keyof LeaseValues["terms"]) =>
 		picked(candidate.terms[key], defaults?.terms[key]);
 	const terms = {
 		executed_on: term("executed_on"),
-		commencement_on: commencement ?? term("commencement_on"),
+		commencement_on:
+			commencement ??
+			(candidate.terms.commencement_estimate_on.status === "missing"
+				? term("commencement_on")
+				: found(candidate.terms.commencement_on)),
 		expiration_on: term("expiration_on"),
 		rent_starts_on: term("rent_starts_on"),
 		rent_days_after_delivery: term("rent_days_after_delivery"),
@@ -443,6 +452,7 @@ function reconcileLease(
 	const proposed = proposedValues(
 		candidate,
 		matchingPrior,
+		negotiated,
 		commencement_locked,
 		issues,
 	);
@@ -471,7 +481,11 @@ function reconcileLease(
 		candidate,
 		target,
 		prior,
-		negotiated,
+		negotiated: negotiated && {
+			id: negotiated.id,
+			round: negotiated.round,
+			terms: negotiated.terms,
+		},
 		proposed,
 		commencement_locked,
 		review_issues: [...issues],
