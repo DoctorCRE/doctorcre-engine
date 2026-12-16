@@ -954,10 +954,12 @@ async function backgroundResult(
 		failure,
 	});
 	const stalled = new AbortController();
+	// Codex exec --json can stay silent throughout a reasoning step.
+	const stallAfter = driver.name === "codex" ? 300_000 : leaseWindow;
 	let silence: ReturnType<typeof setTimeout> | undefined;
 	function progress() {
 		clearTimeout(silence);
-		silence = setTimeout(() => stalled.abort(), leaseWindow);
+		silence = setTimeout(() => stalled.abort(), stallAfter);
 	}
 	progress();
 	try {
@@ -991,8 +993,16 @@ async function backgroundResult(
 		const answer = docWorkFinishPayload.safeParse({
 			...result.answer,
 			source_version,
-		});
-		return answer.data ?? failed("invalid_result");
+		}).data;
+		if (!answer) return failed("invalid_result");
+		if (
+			answer.outcome === "ready" &&
+			claim.event.kind === "weekly_practice_list"
+		) {
+			answer.title = claim.title ?? answer.title;
+			answer.why_now = claim.why_now ?? answer.why_now;
+		}
+		return answer;
 	} catch {
 		return failed(stalled.signal.aborted ? "stalled" : "runner_error");
 	} finally {

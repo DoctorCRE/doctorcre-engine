@@ -7,7 +7,11 @@ import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
-import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
+import {
+	backends,
+	type LinkOutcome,
+	type ModelTask,
+} from "../scripts/doc-link-backends.ts";
 import {
 	docLinkProtocolVersion,
 	docLinkUpdateRequiredReason,
@@ -2998,7 +3002,10 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 	}
 });
 
-async function backgroundLink(t: TestContext) {
+async function backgroundLink(
+	t: TestContext,
+	provider: "claude" | "codex" = "claude",
+) {
 	t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 0 });
 	const socket = Object.assign(new EventTarget(), {
 		readyState: WebSocket.OPEN,
@@ -3032,7 +3039,7 @@ async function backgroundLink(t: TestContext) {
 			save: false,
 		},
 	};
-	const tasks: Parameters<typeof backends.claude.run>[2][] = [];
+	const started = Promise.withResolvers<ModelTask>();
 	const renewals: unknown[] = [];
 	const finishes: unknown[] = [];
 	const results: string[] = [];
@@ -3041,7 +3048,13 @@ async function backgroundLink(t: TestContext) {
 	let chat = false;
 	let lost = false;
 	let polls = 0;
-	t.mock.method(backends.claude, "signIn", async () => "ready");
+	const codexHome =
+		provider === "codex"
+			? await mkdtempDisposable(join(tmpdir(), "doc-link-"))
+			: undefined;
+	t.mock.method(backends[provider], "signIn", async () => "ready");
+	if (codexHome) t.mock.method(backends.codex, "models", async () => []);
+	let runs = 0;
 	const runModel: typeof backends.claude.run = async (_, timeout, task) => {
 		if (task.input === '{"readiness":true}')
 			return { kind: "answered", answer: { ready: true } };
@@ -3049,10 +3062,10 @@ async function backgroundLink(t: TestContext) {
 			assert.equal(await task.beforePrompt?.(), true);
 			return { kind: "answered", answer: { text: "Example" } };
 		}
-		tasks.push(task);
 		assert.equal(timeout, 1_200_000);
-		if (tasks.length > 1)
+		if (++runs > 1)
 			return { kind: "answered", answer: { outcome: "nothing_to_do" } };
+		started.resolve(task);
 		task.signal?.addEventListener(
 			"abort",
 			() => model.resolve({ kind: "failed" }),
@@ -3060,9 +3073,15 @@ async function backgroundLink(t: TestContext) {
 		);
 		return model.promise;
 	};
-	t.mock.method(backends.claude, "run", runModel);
+	t.mock.method(backends[provider], "run", runModel);
 	const run = runDocLink(
-		{ engine: testEngine, claude, credential: testCredential },
+		{
+			engine: testEngine,
+			credential: testCredential,
+			default_backend: provider,
+			backends: [{ backend: provider, binary: codexHome ? codex : claude }],
+			codex_home: codexHome?.path,
+		},
 		{
 			now: Date.now,
 			wait: async () => assert.fail("Unexpected retry"),
@@ -3122,11 +3141,10 @@ async function backgroundLink(t: TestContext) {
 		stop.abort();
 		model.resolve({ kind: "failed" });
 		await run;
+		await codexHome?.remove();
 	});
 	socket.dispatchEvent(new Event("open"));
-	await setImmediate();
-	const task = tasks[0];
-	assert.ok(task, "ready Mac claimed the queued background item");
+	const task = await started.promise;
 	assert.equal(task.allowTools, false);
 	assert.equal(task.chat, undefined);
 	assert.deepEqual(JSON.parse(task.input), context);
@@ -3182,6 +3200,69 @@ test("a Mac renews weekly Field Notes past ten minutes while Ask Doc completes i
 	await setImmediate();
 	assert.deepEqual(link.finishes, [
 		{ ...answer, source_version: event.source_version, claim_id: firstClaim },
+	]);
+});
+
+test("weekly walk-in Field Notes survive a model rewrite verbatim", async (t) => {
+	const link = await backgroundLink(t);
+	const { title, why_now, event } = link.context;
+	link.model.resolve({
+		kind: "answered",
+		answer: {
+			outcome: "ready",
+			title: "Rewritten visit",
+			why_now: "A shorter summary",
+		},
+	});
+	await setImmediate();
+	assert.deepEqual(link.finishes, [
+		{
+			claim_id: firstClaim,
+			source_version: event.source_version,
+			outcome: "ready",
+			title,
+			why_now,
+			proposals: [],
+			drafts: [],
+		},
+	]);
+});
+
+test("Codex can reason silently for 90 seconds and finish background work", async (t) => {
+	const link = await backgroundLink(t, "codex");
+	for (let i = 0; i < 9; i++) await link.tick();
+	assert.equal(link.task.signal?.aborted, false);
+	assert.equal(link.renewals.length, 9);
+	const { title, why_now, event } = link.context;
+	const answer = {
+		outcome: "ready",
+		title,
+		why_now,
+		drafts: [],
+		proposals: [],
+	};
+	link.model.resolve({ kind: "answered", answer });
+	await setImmediate();
+	assert.deepEqual(link.finishes, [
+		{ ...answer, source_version: event.source_version, claim_id: firstClaim },
+	]);
+});
+
+test("Codex stalls after five minutes without activity since its last progress", async (t) => {
+	const link = await backgroundLink(t, "codex");
+	for (let i = 0; i < 9; i++) await link.tick();
+	link.task.onProgress?.("");
+	for (let i = 0; i < 29; i++) await link.tick();
+	assert.equal(link.task.signal?.aborted, false);
+	await link.tick();
+	assert.equal(link.task.signal?.aborted, true);
+	assert.deepEqual(link.finishes, [
+		{
+			claim_id: firstClaim,
+			source_version: link.context.event.source_version,
+			outcome: "failed",
+			failure: "stalled",
+		},
 	]);
 });
 
