@@ -11,7 +11,7 @@ import { orderedDayStops, safePhone, boundClientId } from "../tours/day.js";
 import { createDayRecorder } from "../tours/day-recorder.js";
 import { JSDOM } from "jsdom";
 import { mountAcceptedItinerary } from "../tours/itinerary-map.js";
-import { route, receipt as mapReceipt } from "./fixtures/tour-map.synthetic.mjs";
+import { route, receipt as mapReceipt } from "./fixtures/tour-map.synthetic.ts";
 
 const base = () => ({ id: "note-1", scope: "synthetic-scope", tour_id: "tour-1", client_id: "client-1", property_id: "property-1", route_version_id: "route-1", route_stop_id: "stop-1", status: "local", audio: new Blob(["synthetic-audio"]), captured_at: "2026-10-01T12:00:00Z" });
 function memory(rows = [base()]) {

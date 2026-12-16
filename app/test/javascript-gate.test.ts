@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { unexpectedJavaScript } from "../scripts/check-javascript.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 
@@ -35,20 +36,88 @@ for (const path of [
   test(`rejects ${path}`, () => assert.deepEqual(unexpectedJavaScript([path], allowed), [path]));
 }
 
+function repository(t: TestContext) {
+  const root = temporaryDirectory("javascript-gate-", t);
+  const cwd = join(root, "app");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+  git("init", "-q");
+  mkdirSync(join(cwd, "scripts"), { recursive: true });
+  const script = "scripts/check-javascript.ts";
+  copyFileSync(new URL("../scripts/check-javascript.ts", import.meta.url), join(cwd, script));
+  function write(path: string, source: string) {
+    writeFileSync(join(cwd, path), source);
+    return createHash("sha256").update(source).digest("hex");
+  }
+  for (const config of ["node.generated", "browser.generated", "worker"]) {
+    write(`tsconfig.${config}.json`, JSON.stringify({ files: [script] }));
+  }
+  function manifest(legacyJavaScript: string[], legacyTypeScript: Record<string, string>) {
+    write(
+      "scripts/typescript-migration.json",
+      JSON.stringify({ vendorExceptions, legacyJavaScript, legacyTypeScript }),
+    );
+  }
+  function commit() {
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "Fixture");
+  }
+  function base() {
+    commit();
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+  }
+  const run = () => spawnSync(process.execPath, [script], { cwd, encoding: "utf8" });
+  return { cwd, git, write, manifest, base, commit, run };
+}
+
+test("adding JavaScript to the manifest cannot exempt a new file", (t) => {
+  const { write, manifest, base, commit, run } = repository(t);
+  manifest([], {});
+  base();
+  write("new.mjs", "export {};");
+  manifest(["new.mjs"], {});
+  commit();
+  const result = run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /new\.mjs/);
+});
+
+test("replacing a frozen hash cannot exempt a TypeScript edit", (t) => {
+  const { write, manifest, base, commit, run } = repository(t);
+  manifest([], { "old.ts": write("old.ts", "export const value = 1;") });
+  base();
+  manifest([], { "old.ts": write("old.ts", "export const value = 2;") });
+  commit();
+  const result = run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /old\.ts/);
+});
+
+test("removing legacy JavaScript and admitting frozen TypeScript to strict coverage passes", (t) => {
+  const { cwd, write, manifest, base, run } = repository(t);
+  write("old.mjs", "export {};");
+  manifest(["old.mjs"], { "old.ts": write("old.ts", "export {};") });
+  base();
+  unlinkSync(join(cwd, "old.mjs"));
+  write("tsconfig.node.generated.json", JSON.stringify({ files: ["scripts/check-javascript.ts", "old.ts"] }));
+  manifest([], {});
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("CLI catches untracked and tracked JavaScript without historical git objects", (t) => {
-  const directory = temporaryDirectory("javascript-gate-", t);
-  execFileSync("git", ["init", "-q", directory]);
-  const script = new URL("../scripts/check-javascript.ts", import.meta.url);
-  assert.equal(spawnSync(process.execPath, [script.pathname], { cwd: directory }).status, 0);
-  writeFileSync(join(directory, "new.mjs"), "export {};");
+  const { git, write, manifest, run } = repository(t);
+  write("old.mjs", "export {};");
+  manifest(["old.mjs"], { "old.ts": write("old.ts", "export {};") });
+  assert.equal(run().status, 0);
+  write("new.mjs", "export {};");
   for (const tracked of [false, true]) {
-    if (tracked) execFileSync("git", ["add", "new.mjs"], { cwd: directory });
-    const result = spawnSync(process.execPath, [script.pathname], { cwd: directory, encoding: "utf8" });
+    if (tracked) git("add", "app/new.mjs");
+    const result = run();
     assert.equal(result.status, 1);
     assert.match(result.stderr, /new\.mjs/);
   }
-  writeFileSync(join(directory, "new.ts"), "export const value = 1;");
-  const typed = spawnSync(process.execPath, [script.pathname], { cwd: directory, encoding: "utf8" });
+  write("new.ts", "export const value = 1;");
+  const typed = run();
   assert.equal(typed.status, 1);
   assert.match(typed.stderr, /new\.ts must join a strict tsconfig/);
 });

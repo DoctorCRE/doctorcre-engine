@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { mountAcceptedItinerary, acceptedRouteFromDetail, normalizedProviderBounds } from "../tours/itinerary-map.js";
-import { route, receipt } from "./fixtures/tour-map.synthetic.mjs";
+import { route, receipt } from "./fixtures/tour-map.synthetic.ts";
 
 function provider() {
   const maps = [], markers = [];

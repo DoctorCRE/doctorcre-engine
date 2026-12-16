@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { docEvaluationSet, unsupportedDocPages } from "./fixtures/doc-context-evaluations.ts";
 
 type DocRecord = {
   id: string;
@@ -58,65 +59,6 @@ const docContextModelModule: unknown = await import(import.meta.resolve("../js/d
 if (!isDocContextModelModule(docContextModelModule))
   throw new Error("Missing expected exports from ../js/doc-context-model.js");
 const { createDocContext, normalizeDocRead, docAnswer, DOC_CONTEXT_TTL_MS, docPage } = docContextModelModule;
-
-type DocEvaluation = {
-  page: string;
-  method: string;
-  args: unknown[];
-  payload: unknown;
-  kind: string;
-  recordId: string;
-  recordName: string;
-  question: string;
-  answer: unknown;
-  prompt: string;
-};
-function isDocEvaluation(item: unknown): item is DocEvaluation {
-  return (
-    typeof item === "object" &&
-    item !== null &&
-    "page" in item &&
-    typeof item.page === "string" &&
-    "method" in item &&
-    typeof item.method === "string" &&
-    "args" in item &&
-    Array.isArray(item.args) &&
-    "payload" in item &&
-    "kind" in item &&
-    typeof item.kind === "string" &&
-    "recordId" in item &&
-    typeof item.recordId === "string" &&
-    "recordName" in item &&
-    typeof item.recordName === "string" &&
-    "question" in item &&
-    typeof item.question === "string" &&
-    "answer" in item &&
-    "prompt" in item &&
-    typeof item.prompt === "string"
-  );
-}
-type DocContextEvaluationsModule = {
-  docEvaluationSet: DocEvaluation[];
-  unsupportedDocPages: string[];
-};
-function isDocContextEvaluationsModule(value: unknown): value is DocContextEvaluationsModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "docEvaluationSet" in value &&
-    Array.isArray(value.docEvaluationSet) &&
-    value.docEvaluationSet.every(isDocEvaluation) &&
-    "unsupportedDocPages" in value &&
-    Array.isArray(value.unsupportedDocPages) &&
-    value.unsupportedDocPages.every((page: unknown) => typeof page === "string")
-  );
-}
-const docContextEvaluationsModule: unknown = await import(
-  import.meta.resolve("./fixtures/doc-context-evaluations.mjs")
-);
-if (!isDocContextEvaluationsModule(docContextEvaluationsModule))
-  throw new Error("Missing expected exports from ./fixtures/doc-context-evaluations.mjs");
-const { docEvaluationSet, unsupportedDocPages } = docContextEvaluationsModule;
 
 type DocContextModule = {
   currentDocFocus: (context: DocContext) => {
