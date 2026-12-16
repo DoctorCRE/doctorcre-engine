@@ -2,6 +2,14 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { HomeDocBinding } from "../shared/home-doc-note.ts";
 import {
+	type About,
+	decideAutomaticFiling,
+	eligibleMailLinks,
+	hasFiledFacts,
+	storedSelfNote,
+} from "./activity/filing-evidence.ts";
+import {
+	askWhereToFile,
 	filingDestination,
 	saveFilingJudgment,
 } from "./activity/filing-judgment.ts";
@@ -10,6 +18,7 @@ import {
 	saveIntroductions,
 	validateIntroductions,
 } from "./activity/introduction-judgment.ts";
+import { linkActivity, lockEmail } from "./activity/next-record.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
@@ -119,6 +128,7 @@ import {
 import type { LiveChannelBinding } from "./live/session.ts";
 import { backupGraceMinutes } from "./live/timers.ts";
 import type { DB } from "./next-database.d.ts";
+import { ACTING_USER } from "./next-save.ts";
 import { readDocPublication } from "./ontology/connections.ts";
 import { SaveRefusal } from "./save.ts";
 import { isArguments } from "./save-door.ts";
@@ -1343,7 +1353,7 @@ async function claimWork(
 		}
 
 		if (candidate.state === "working") {
-			const failed = await failCappedJudgment(
+			const failed = await failJudgment(
 				tx,
 				stillEligible(sql`claim_until = ${runDeadline("mail")}`),
 			);
@@ -1557,7 +1567,7 @@ export async function renewDocClaim(
 				.executeTakeFirstOrThrow();
 			recordDocTurnChange(tx, child.parent_turn_id);
 		} else if (table === "doc_judgment_job") {
-			await failCappedJudgment(tx, sql<boolean>`id = ${row.id}`);
+			await failJudgment(tx, sql<boolean>`claim_id = ${claim_id}`);
 		} else {
 			await tx
 				.updateTable(table)
@@ -1694,27 +1704,80 @@ export function completeJudgment(
 		.set({ state, ...clearJudgmentClaim, result });
 }
 
-async function failCappedJudgment(
+async function failJudgment(
 	tx: Transaction<DB>,
 	eligible: RawBuilder<boolean>,
 ) {
 	const failed = await completeJudgment(tx, "failed", null)
+		.where("state", "=", "working")
 		.where(eligible)
-		.returning(["id", "kind"])
+		.returning([
+			"id",
+			"kind",
+			"activity_id",
+			sql<
+				string | null
+			>`(select e.message_id from email e where e.activity_id = doc_judgment_job.activity_id)`.as(
+				"message_id",
+			),
+		])
 		.executeTakeFirst();
 	if (failed?.kind === "email_filing") {
-		const {
-			rows: [job],
-		} = await sql<Parameters<typeof saveFilingJudgment>[1]>`
-			select j.id, e.message_id, e.authored, e.history, ${judgmentInput}
-			from doc_judgment_job j join email e using (activity_id)
-			where j.id = ${failed.id}
-		`.execute(tx);
-		if (job) await saveFilingJudgment(tx, job, []);
-		// Filing stamps mail_capture. The next claim in this poll needs the partner's access.
+		await fileWithoutJudgment(tx, failed);
+		// The next claim in this poll needs the partner's access.
 		await sql`select set_config('engine.job', '', true)`.execute(tx);
 	}
 	return failed;
+}
+
+async function fileWithoutJudgment(
+	tx: Transaction<DB>,
+	job: { id: string; activity_id: string; message_id: string | null },
+) {
+	const source = job.activity_id;
+	await lockEmail(tx, job.message_id ?? source);
+	const sourceId = sql.val(source);
+	const {
+		rows: [mail],
+	} = await sql<{ vendor_filed: boolean; destinations: About[] }>`
+		select ${hasFiledFacts(sourceId)} as vendor_filed,
+			(select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('deal_id', deal_id, 'party_id', vendor_id)))
+				from doc_judgment_destination where job_id = ${job.id}) as destinations
+		from activity where id = ${source} and not exists (
+			select from lead_email_source where activity_id = ${source}
+		)
+		and not ${storedSelfNote(sourceId, ACTING_USER)}
+		and not ${hasFiledFacts(sourceId, true)} and not exists (
+			select from proposal settled where settled.activity_id = ${source}
+				and settled.kind in ('file_to_deal', 'possible_new_deal')
+				and settled.status in ('accepted', 'dismissed')
+		)
+	`.execute(tx);
+	if (!mail) return;
+	let { destinations } = mail;
+	await sql`select set_config('engine.job', 'mail_capture', true)`.execute(tx);
+	if (destinations.some((d) => "deal_id" in d)) {
+		const decision = await decideAutomaticFiling(tx, source, null);
+		if (decision.outcome === "file")
+			await linkActivity(
+				tx,
+				source,
+				[{ deal_id: decision.dealId }],
+				"judgment",
+			);
+		if (decision.outcome !== "review")
+			destinations = destinations.filter((d) => "party_id" in d);
+	}
+	if (mail.vendor_filed) return;
+	const offers = await eligibleMailLinks(tx, source, destinations, true);
+	if (!offers.length) return;
+	const deal = offers.some((d) => "deal_id" in d);
+	const vendor = offers.some((d) => "party_id" in d);
+	await askWhereToFile(
+		tx,
+		source,
+		deal && vendor ? "both" : vendor ? "vendor" : "deal",
+	);
 }
 
 export async function saveDocJudgment(
@@ -1727,6 +1790,13 @@ export async function saveDocJudgment(
 		rows: [storage],
 	} = await judgmentStorage.execute(tx);
 	if (!storage?.installed) return 404;
+	if (outcome.kind === "failed") {
+		const failed = await failJudgment(
+			tx,
+			sql<boolean>`owner_user_id = ${owner} and claim_id = ${claim_id} and ${unexpired}`,
+		);
+		return failed ? 204 : 404;
+	}
 	const {
 		rows: [job],
 	} = await sql<
