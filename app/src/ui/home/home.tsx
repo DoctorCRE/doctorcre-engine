@@ -2639,11 +2639,20 @@ function Inbox({
             unsaved: recoverable.get(draftReference(reviewing)?.id ?? ""),
             async openDraft(id, unsaved) {
               if (unsaved) recoverable.set(id, unsaved);
-              const fresh = await query.refetch();
+              const review = await client.linkedReview.read(`reply_draft:${id}`);
               if (!mounted.current || selection !== noteSelection.current) return;
-              const current = fresh.data?.items.find((row) => draftReference(row)?.id === id);
-              if (!current || fresh.isError) throw Error("Draft unavailable");
+              if (review.state !== "active") throw Error("Draft unavailable");
+              const current = review.item;
               const card = cardKey(current);
+              // The dashboard can omit the saved reply until the next attention sweep.
+              cache.setQueryData<InboxSnapshot>(
+                queryKey,
+                (snapshot) =>
+                  snapshot && {
+                    ...snapshot,
+                    items: [...snapshot.items.filter((row) => cardKey(row) !== card), current],
+                  },
+              );
               pickObjective({ card, id });
               setMoveId(card);
               setReviewing(current);

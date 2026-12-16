@@ -35,7 +35,7 @@ export type Facts = {
 };
 export type Writing = (
 	| { mode: "rewrite"; current: DraftText }
-	| { mode: "reply"; current: null }
+	| { mode: "reply" | "new"; current: null }
 ) & {
 	instruction: string;
 	draft_length: "short" | "standard" | "detailed";
@@ -68,7 +68,7 @@ export type Compose = {
 export type Reserved = { conversation_id: string; turn: DocTurn };
 export type ComposeClaim = Omit<WritingClaim, "kind" | "writing"> & {
 	kind: "turn";
-	writing: Extract<Writing, { mode: "reply" }>;
+	writing: Exclude<Writing, { mode: "rewrite" }>;
 };
 export type ComposeResult = {
 	kind: "answered";

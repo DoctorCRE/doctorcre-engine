@@ -95,7 +95,10 @@ export const writingClaim = z.strictObject({
 
 export const composeClaim = writingClaim.extend({
 	kind: z.literal("turn"),
-	writing: writing.extend({ mode: z.literal("reply"), current: z.null() }),
+	writing: writing.extend({
+		mode: z.enum(["reply", "new"]),
+		current: z.null(),
+	}),
 }) satisfies z.ZodType<ComposeClaim>;
 
 const outcome = z.union([question, rewriteText]);
