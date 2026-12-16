@@ -1,6 +1,6 @@
 import { dom } from "./dom.ts";
 
-type Installment = { amount: string; invoiced_on: string | null; base_version: number | null };
+type Installment = { amount: string; invoiced_on: string | null; due_on?: string | null; base_version: number | null };
 type Result =
   | { ok: true; data: { id: string; base_version: number } }
   | { ok: false; pending?: boolean; problem?: { error?: string; current_version?: unknown } };
@@ -19,6 +19,7 @@ type Ports = {
 const refusals = new Map([
   ["invalid_amount", "Enter a positive installment amount with up to two decimal places."],
   ["invoice_date_in_future", "Choose an invoice date on or before today."],
+  ["due_date_before_invoice", "Choose a due date on or after the invoice date."],
   ["payments_exceed_gross", "The installments would exceed the gross commission."],
   ["version_conflict", "Installments changed. Review the latest details before saving."],
   ["deal_not_found", "This deal could not be found."],
@@ -36,6 +37,11 @@ export function mountCommissionInstallment(
     pattern: "[0-9]+([.][0-9]{1,2})?",
   });
   const date = element("input", { name: "invoiced_on", type: "date", max: today() });
+  const due = element("input", { name: "due_on", type: "date" });
+  function syncDueDate() {
+    due.min = date.value;
+  }
+  date.addEventListener("input", syncDueDate);
   const submit = element("button", { class: "btn", type: "submit" });
   const notice = element("p", { role: "status", hidden: "" });
   const form = element(
@@ -43,6 +49,7 @@ export function mountCommissionInstallment(
     { class: "commission-installment-form" },
     element("label", {}, "Installment amount", amount),
     element("label", {}, "Invoice date (optional)", date),
+    element("label", {}, "Due date (optional)", due),
     submit,
     notice,
   );
@@ -62,12 +69,14 @@ export function mountCommissionInstallment(
 
   function updateForm() {
     const pending = client.pendingCommissionInstallment(deal);
-    amount.disabled = date.disabled = Boolean(pending);
+    amount.disabled = date.disabled = due.disabled = Boolean(pending);
     submit.disabled = false;
     submit.textContent = pending ? "Check outcome" : "Save installment";
     if (!pending) return;
     amount.value = pending.amount;
     date.value = pending.invoiced_on ?? "";
+    due.value = pending.due_on ?? "";
+    syncDueDate();
     disclosure.open = true;
   }
 
@@ -80,15 +89,17 @@ export function mountCommissionInstallment(
       : {
           amount: amount.value,
           invoiced_on: date.value || null,
+          due_on: due.value || null,
           base_version: Math.max(baseVersion() ?? 0, observedVersion ?? 0) || null,
         };
-    submit.disabled = amount.disabled = date.disabled = true;
+    submit.disabled = amount.disabled = date.disabled = due.disabled = true;
     showNotice("Saving installment…");
     const result = await client.recordCommissionInstallment(deal, args);
     updateForm();
     if (result.ok) {
       observedVersion = result.data.base_version;
       form.reset();
+      syncDueDate();
       showNotice("Installment recorded.");
       onSaved(result.data.id);
       return;

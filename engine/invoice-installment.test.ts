@@ -44,7 +44,7 @@ after(async () => {
 });
 
 test("a partner records and receives an installment before the commission total and split exist", async () => {
-	const body = installment();
+	const body = installment({ due_on: "2020-04-15" });
 	const [status, receipt] = await save(user, path(deal), body);
 	assert.equal(status, 200);
 	assert.equal(receipt.ok, true);
@@ -79,6 +79,7 @@ test("a partner records and receives an installment before the commission total 
 				deal_id: deal,
 				commission_id: receipt.id,
 				gross_amount: "12500.00",
+				due_on: "2020-04-15",
 				status: "received",
 			},
 		],
@@ -128,6 +129,12 @@ test("the installment door refuses invalid writes and applies the existing gross
 		);
 		assert.deepEqual([status, result.error], [422, "invalid_amount"]);
 	}
+	const [early, earlyBody] = await save(
+		user,
+		path(refusalDeal),
+		installment({ due_on: "2020-03-31" }),
+	);
+	assert.deepEqual([early, earlyBody.error], [422, "due_date_before_invoice"]);
 	const [future, futureBody] = await save(
 		user,
 		path(refusalDeal),
@@ -181,9 +188,18 @@ test("the installment door refuses invalid writes and applies the existing gross
 	const [created, first] = await save(
 		user,
 		path(refusalDeal),
-		installment({ amount: "40", invoiced_on: null }),
+		installment({ amount: "40", invoiced_on: null, due_on: invoiceDay }),
 	);
 	assert.equal(created, 200);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select invoiced_on, due_on::text from commission_payment where id = $1",
+				[first.id],
+			)
+		).rows,
+		[{ invoiced_on: null, due_on: invoiceDay }],
+	);
 	const [conflict, conflictBody] = await save(
 		user,
 		path(refusalDeal),
@@ -215,6 +231,14 @@ test("installment versions survive participant removal and conflict after a paym
 	const [created, first] = await save(user, path(editedDeal), installment());
 	assert.equal(created, 200);
 	assert.ok(isChangeId(first.base_version));
+	assert.deepEqual(
+		(
+			await db.query("select due_on from commission_payment where id = $1", [
+				first.id,
+			])
+		).rows,
+		[{ due_on: null }],
+	);
 
 	const [removed] = await save(user, `deals/${editedDeal}/parties/remove`, {
 		idempotency_key: randomUUID(),

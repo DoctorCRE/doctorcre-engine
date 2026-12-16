@@ -10,6 +10,7 @@ import { isCalendarDate } from "./calendar-date.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import {
+	clearable,
 	type Fitted,
 	fit,
 	isChangeId,
@@ -76,6 +77,7 @@ const installment = {
 		/^0*\d{1,12}(?:\.\d{1,2})?$/.test(value) &&
 		Number(value) > 0,
 	invoiced_on: orNull(isCalendarDate),
+	due_on: clearable(isCalendarDate),
 };
 
 type Installment = Fitted<typeof installment> & { deal_id: string };
@@ -84,7 +86,7 @@ async function addCommissionInstallment(
 	tx: Transaction<DB>,
 	request: Installment,
 ) {
-	const { deal_id, amount, base_version, invoiced_on } = request;
+	const { deal_id, amount, base_version, invoiced_on, due_on = null } = request;
 	const deal = await tx
 		.selectFrom("deal")
 		.select(sql<string>`current_date::text`.as("today"))
@@ -107,6 +109,8 @@ async function addCommissionInstallment(
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", { current_version }),
 		);
+	if (invoiced_on !== null && due_on !== null && due_on < invoiced_on)
+		throw new SaveRefusal(new Refusal(422, "due_date_before_invoice"));
 	if (invoiced_on !== null && invoiced_on > deal.today)
 		throw new SaveRefusal(new Refusal(422, "invoice_date_in_future"));
 
@@ -117,7 +121,13 @@ async function addCommissionInstallment(
 		.execute();
 	const payment = await tx
 		.insertInto("commission_payment")
-		.values({ deal_id, amount, invoiced_on, changed_at: sql<string>`now()` })
+		.values({
+			deal_id,
+			amount,
+			invoiced_on,
+			due_on,
+			changed_at: sql<string>`now()`,
+		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
 	try {
