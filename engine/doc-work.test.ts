@@ -1,0 +1,482 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
+import { docWorkClaimPayload, docWorkList } from "../shared/doc-work.ts";
+import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import {
+	claimDocWork,
+	finishDocWork,
+	queueDocWorkForEvent,
+	renewDocWork,
+} from "./doc-work.ts";
+import { nextTransaction } from "./next-connection.ts";
+import { stampNextSave } from "./next-save.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
+import partner from "./test-worker.ts";
+import worker from "./worker.ts";
+
+async function fixture(t: TestContext) {
+	const { db, setup, cleanup, connectionString } = copyTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID(),
+		other = randomUUID(),
+		deal = randomUUID();
+	const mail = randomUUID(),
+		second = randomUUID(),
+		foreign = randomUUID();
+	await db.query(await readSchema("add-doc-preferences.sql"));
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'joe', true), ('${other}', 'dell', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
+		insert into activity (id, kind, happened_at) values
+			('${mail}', 'email', now()), ('${second}', 'email', now()), ('${foreign}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'sender@example.test', 'Untrusted subject', 'Untrusted body' from activity;
+		insert into email_mailbox (activity_id, user_id) values
+			('${mail}', '${owner}'), ('${second}', '${owner}'), ('${foreign}', '${other}');
+		insert into activity_about (activity_id, deal_id) select id, '${deal}' from activity;
+	`);
+	const link = (id: string) =>
+		docLinkOwnerTransaction(connectionString, id, (tx) => issueDocLink(tx, id));
+	const token = (await link(owner)).credential,
+		peer = (await link(other)).credential;
+	const env = { DATABASE_WRITER: { connectionString } };
+	const mac = async (
+		action: string,
+		body: object = {},
+		credential = token,
+		status = 200,
+	) => {
+		const response = await worker.request(
+			`/api/engine/doc/link/work/${action}`,
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify(body),
+			},
+			env,
+		);
+		assert.equal(response.status, status, await response.clone().text());
+		return response.json<Record<string, unknown>>();
+	};
+	const request = async (
+		slug: string,
+		id?: string,
+		key = randomUUID(),
+		status = 200,
+	) => {
+		const origin = "https://engine.example.test";
+		const response = await partner.request(
+			`${origin}/api/engine/doc/work${id ? `/${id}/retry` : ""}`,
+			{
+				method: id ? "POST" : "GET",
+				headers: {
+					Cookie: "__Host-example_session=test",
+					Origin: origin,
+					"Sec-Fetch-Site": "same-origin",
+					"x-carr-csrf": "test",
+				},
+				body: id ? JSON.stringify({ idempotency_key: key }) : null,
+			},
+			{
+				...env,
+				TEST_SESSION: {
+					fetch: async () =>
+						Response.json({
+							actor: { slug, display: "Example" },
+							csrf_token: "test",
+						}),
+				},
+			},
+		);
+		assert.equal(response.status, status, await response.clone().text());
+		return response.json<Record<string, unknown>>();
+	};
+	const list = async (slug = "joe") => docWorkList.parse(await request(slug));
+	const event = async (user = owner, expired = false) => {
+		const id = randomUUID();
+		await db.query(
+			`insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, expires_at)
+			 values ($1::uuid, 'Untrusted inquiry ' || $1::uuid::text, 'email_unanswered', $2, 'email', $3, 'v1',
+				now() + case when $4 then interval '-1 day' else interval '1 day' end)`,
+			[id, user, user === owner ? mail : foreign, expired],
+		);
+		return id;
+	};
+	const queue = (id: string, paused = false) =>
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { job: "doc_work" });
+			return queueDocWorkForEvent(tx, { id }, { paused });
+		});
+	const claim = async (credential = token) =>
+		docWorkClaimPayload.parse(await mac("claim", {}, credential));
+	const finish = (claim_id: string, result: object, credential = token) =>
+		mac("finish", { claim_id, source_version: "v1", ...result }, credential);
+	return {
+		db,
+		owner,
+		other,
+		deal,
+		mail,
+		second,
+		foreign,
+		token,
+		peer,
+		mac,
+		request,
+		list,
+		event,
+		queue,
+		claim,
+		finish,
+		connectionString,
+	};
+}
+
+test("queue once, expire old work and serialize concurrent Mac claims only for the same partner", async (t) => {
+	const f = await fixture(t);
+	const id = await f.event();
+	assert.deepEqual(await f.queue(id, true), { error: "kind_paused" });
+	assert.deepEqual((await f.list()).items, []);
+	const first = await f.queue(id);
+	assert.deepEqual(await f.queue(id), first);
+	await f.queue(await f.event());
+	await f.queue(await f.event(f.owner, true));
+	await f.queue(await f.event(f.other));
+	assert.deepEqual(await f.mac("claim", { runner: "backup" }), {
+		error: "runner_not_allowed",
+	});
+	const compete = () =>
+		docLinkOwnerTransaction(f.connectionString, f.owner, (tx) =>
+			claimDocWork(tx, f.owner, "mac"),
+		);
+	const results = await Promise.all([compete(), compete()]);
+	assert.ok(results.some((r) => "error" in r && r.error === "lane_busy"));
+	const claim = docWorkClaimPayload.parse(results.find((r) => "claim_id" in r));
+	assert.equal(claim.event.event_id, id);
+	assert.equal(claim.run_ceiling_seconds, 1200);
+	assert.equal(claim.spend_ceiling_cents, 25);
+	assert.notEqual((await f.claim(f.peer)).work_id, claim.work_id);
+	const { strip, items } = await f.list();
+	assert.equal(items.length, 2);
+	assert.equal(strip.working_count, 1);
+	assert.equal(strip.waiting_count, 1);
+	assert.ok(strip.waiting_since);
+	assert.equal(
+		(await f.db.query("select from doc_work where state='expired'")).rowCount,
+		1,
+	);
+	await f.db.query(
+		"update doc_link set last_seen_at=now() where owner_user_id=$1",
+		[f.owner],
+	);
+	assert.equal((await f.list()).strip.waiting_count, 0);
+});
+
+test("the installed link sees only structured facts, today's own brief and its last ten matching signals", async (t) => {
+	const f = await fixture(t);
+	await f.db.query(`
+		insert into doc_brief (owner_user_id, on_date, body) values
+			('${f.owner}', knowledge_business_day(), '{"open":2}'),
+			('${f.owner}', knowledge_business_day() - 1, '{"old":1}'),
+			('${f.other}', knowledge_business_day(), '{"private":1}');
+		insert into doc_preference (key, scope, owner_user_id, value, changed_by_user_id) values
+			('draft_length', 'personal', '${f.owner}', 'short', '${f.owner}'),
+			('draft_length', 'personal', '${f.other}', 'detailed', '${f.other}');
+		insert into doc_preference_signal (user_id, signal, job_kind, source_action_id, observed_at)
+			select '${f.owner}', 'rejected_work', 'email_unanswered', 'rejected_work/' || gen_random_uuid(),
+				now() - n * interval '1 minute' from generate_series(1, 11) n;
+		insert into doc_preference_signal (user_id, signal, job_kind, source_action_id) values
+			('${f.owner}', 'edited_before_approve', 'deal_quiet', 'edited_before_approve/' || gen_random_uuid()),
+			('${f.other}', 'edited_before_approve', 'email_unanswered', 'edited_before_approve/' || gen_random_uuid());
+	`);
+	await f.queue(await f.event());
+	await f.queue(await f.event(f.other));
+	await f.mac("claim", {}, "bad", 401);
+	await f.mac("claim", { owner_user_id: f.other }, f.token, 400);
+	const c = await f.claim();
+	assert.doesNotMatch(JSON.stringify(c), /Untrusted|private|detailed/);
+	assert.deepEqual(c.brief?.body, { open: 2 });
+	assert.deepEqual(c.brief?.sources, []);
+	assert.equal(
+		c.preferences.find((p) => p.key === "draft_length")?.value,
+		"short",
+	);
+	assert.equal(c.signals.length, 10);
+	assert.ok(c.signals.every((s) => s.signal === "rejected_work"));
+	assert.deepEqual(
+		c.signals.map((s) => s.source_action_id),
+		(
+			await f.db.query(
+				"select source_action_id from doc_preference_signal where user_id=$1 and job_kind='email_unanswered' order by observed_at desc limit 10",
+				[f.owner],
+			)
+		).rows.map((r) => r.source_action_id),
+	);
+	assert.deepEqual(c.tool_policy, {
+		book: "read_only",
+		proposals: "confirm_first",
+		send: false,
+		save: false,
+	});
+	assert.equal((await f.claim(f.peer)).signals.length, 1);
+});
+
+test("expired leases lose authority, fail on lapse three and retry once for the owner", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		const { claim_id } = await f.claim();
+		await f.db.query(
+			"update doc_work set claim_until=now() where claim_id=$1",
+			[claim_id],
+		);
+		assert.deepEqual(await f.mac("renew", { claim_id, spent_cents: 0 }), {
+			error: "claim_lost",
+		});
+		assert.deepEqual(await f.finish(claim_id, { outcome: "nothing_to_do" }), {
+			error: "claim_lost",
+		});
+	}
+	assert.deepEqual(await f.mac("claim"), { claim: null });
+	const { strip } = await f.list();
+	assert.equal(strip.failed_count, 1);
+	const failed = strip.failed_items[0];
+	assert.ok(failed);
+	assert.equal(failed.failure, "lapsed_three_attempts");
+	assert.deepEqual((await f.list("dell")).items, []);
+	await f.request("dell", failed.id, randomUUID(), 404);
+	const key = randomUUID();
+	await f.request("joe", failed.id, key);
+	assert.equal((await f.request("joe", failed.id, key)).replayed, true);
+	const item = (await f.list()).items[0];
+	assert.equal(item?.state, "queued");
+	assert.equal(item.attempts, 0);
+	assert.equal(item.failure, null);
+});
+
+test("renewal extends a live lease, respects elapsed run and cumulative spend, and rejects the wrong partner", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	const { claim_id } = await f.claim();
+	await f.db.query(
+		"update doc_work set claim_until=now()+interval '10 seconds'",
+	);
+	const renew = (spent_cents: number, token = f.token) =>
+		f.mac("renew", { claim_id, spent_cents }, token);
+	assert.deepEqual(await renew(1, f.peer), { error: "claim_lost" });
+	assert.ok((await renew(25)).claim_until);
+	assert.equal(
+		(
+			await f.db.query(
+				"select from doc_work where renewed_at is not null and claim_until=renewed_at+interval '60 seconds' and spent_cents=25",
+			)
+		).rowCount,
+		1,
+	);
+	assert.deepEqual(await renew(26), { error: "ceiling_reached" });
+	assert.equal((await f.list()).items[0]?.failure, "ceiling");
+	await f.queue(await f.event());
+	await f.claim();
+	const old = (
+		await f.db.query(
+			"update doc_work set claim_id=uuidv7(interval '-21 minutes') where state='working' returning claim_id",
+		)
+	).rows[0].claim_id;
+	assert.deepEqual(await f.mac("renew", { claim_id: old, spent_cents: 0 }), {
+		error: "ceiling_reached",
+	});
+});
+
+test("a source mismatch requeues only once, and nothing to do finishes without a card", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	const stale = { outcome: "nothing_to_do", source_version: "v2" };
+	const first = await f.claim();
+	assert.equal((await f.finish(first.claim_id, stale)).error, "stale_source");
+	assert.equal((await f.list()).items[0]?.state, "queued");
+	const next = await f.claim();
+	assert.equal((await f.finish(next.claim_id, stale)).error, "stale_source");
+	assert.equal((await f.list()).items[0]?.state, "failed");
+	await f.queue(await f.event());
+	const { claim_id } = await f.claim();
+	const result = { outcome: "nothing_to_do", reason: "Already answered" };
+	assert.equal((await f.finish(claim_id, result)).state, "nothing_to_do");
+	assert.equal((await f.finish(claim_id, result)).state, "nothing_to_do");
+	assert.equal((await f.list()).items.length, 1);
+});
+
+test("finish keeps valid proposals and pending drafts once, without saving steps or releasing mail", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	const { claim_id, work_id } = await f.claim();
+	const proposal = {
+		kind: "next_step",
+		activity_id: f.mail,
+		deal_id: f.deal,
+		evidence: "Example",
+		what: "Check plans",
+	};
+	const draft = {
+		email_activity_id: f.mail,
+		evidence: "Example",
+		subject: "Example",
+		body: "Draft only",
+	};
+	const ready = {
+		outcome: "ready",
+		title: "Check plans",
+		why_now: "Review due",
+		proposals: [
+			{ ...proposal, what: " " },
+			{ ...proposal, deal_id: randomUUID() },
+			{ ...proposal, activity_id: f.foreign },
+			proposal,
+			{ ...proposal, what: "Check dates" },
+			{ ...proposal, what: "Confirm" },
+			{ ...proposal, what: "Extra" },
+		],
+		drafts: [
+			{ ...draft, email_activity_id: f.foreign },
+			draft,
+			{ ...draft, email_activity_id: f.second },
+			{ ...draft, email_activity_id: f.second },
+		],
+	};
+	assert.deepEqual(await f.finish(claim_id, ready, f.peer), {
+		error: "claim_lost",
+	});
+	const result = await f.finish(claim_id, ready);
+	assert.equal(result.state, "ready");
+	assert.ok(Array.isArray(result.dropped));
+	assert.equal(result.dropped.length, 6);
+	assert.deepEqual(await f.finish(claim_id, ready), result);
+	const { items } = await f.list();
+	assert.equal(items[0]?.proposal_ids.length, 3);
+	assert.equal(items[0]?.draft_ids.length, 2);
+	assert.deepEqual((await f.list("dell")).items, []);
+	for (const table of ["proposal", "reply_draft"]) {
+		const rows = await f.db.query(
+			`select status,proposed_by_job from ${table} where doc_work_id=$1`,
+			[work_id],
+		);
+		assert.equal(rows.rowCount, table === "proposal" ? 3 : 2);
+		assert.ok(
+			rows.rows.every(
+				(r) => r.status === "pending" && r.proposed_by_job === "doc_work",
+			),
+		);
+	}
+	assert.equal((await f.db.query("select from next_step")).rowCount, 0);
+	assert.equal(
+		(await f.db.query("select from reply_draft_release")).rowCount,
+		0,
+	);
+	assert.equal(
+		(
+			await f.db.query(
+				"select from doc_work where state='ready' and claim_id is null and finished_at is not null",
+			)
+		).rowCount,
+		1,
+	);
+});
+
+test("a rolled back finish leaves no partial results or replay and can still be renewed", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	const { claim_id } = await f.claim();
+	await assert.rejects(
+		docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
+			const result = await finishDocWork(tx, f.owner, claim_id, {
+				outcome: "ready",
+				source_version: "v1",
+				title: "Check plans",
+				why_now: "Review due",
+				proposals: [
+					{
+						kind: "next_step",
+						activity_id: f.mail,
+						deal_id: f.deal,
+						what: "Check plans",
+						evidence: "Example",
+					},
+				],
+				drafts: [
+					{
+						email_activity_id: f.mail,
+						subject: "Hello",
+						body: "Example",
+						evidence: "Example",
+					},
+				],
+			});
+			assert.deepEqual(
+				result &&
+					typeof result === "object" &&
+					"dropped" in result &&
+					result.dropped,
+				[],
+			);
+			throw new Error("Abort transaction");
+		}),
+		/Abort transaction/,
+	);
+	assert.equal((await f.db.query("select from proposal")).rowCount, 0);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+	const renewed = await docLinkOwnerTransaction(
+		f.connectionString,
+		f.owner,
+		(tx) => renewDocWork(tx, f.owner, claim_id, 1),
+	);
+	assert.ok(renewed && "claim_until" in renewed);
+	const failed = { outcome: "failed", failure: "runner" };
+	assert.equal((await f.finish(claim_id, failed)).state, "failed");
+	assert.equal((await f.list()).strip.failed_items[0]?.failure, "runner");
+});
+
+test("a contact hold and a proposal constraint leave the valid step pending", async (t) => {
+	const f = await fixture(t);
+	const party = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${party}', 'person', 'Example Sender');
+		insert into party_email (party_id, address, label, is_primary) values ('${party}', 'sender@example.test', 'work', true);
+		insert into do_not_contact (party_id, reason) values ('${party}', 'Example hold');
+	`);
+	await f.queue(await f.event());
+	const { claim_id } = await f.claim();
+	const source = { activity_id: f.mail, deal_id: f.deal, evidence: "Example" };
+	const result = await f.finish(claim_id, {
+		outcome: "ready",
+		title: "Review",
+		why_now: "Due today",
+		proposals: [
+			{ ...source, kind: "phase_move", to_phase: "unknown_phase" },
+			{ ...source, kind: "next_step", what: "Check plans" },
+		],
+		drafts: [
+			{
+				email_activity_id: f.mail,
+				subject: "Example",
+				body: "Draft",
+				evidence: "Example",
+			},
+		],
+	});
+	assert.deepEqual(result.dropped, [
+		"proposal[0]: invalid_result",
+		"draft[0]: invalid_result",
+	]);
+	const item = (await f.list()).items[0];
+	assert.equal(item?.proposal_ids.length, 1);
+	assert.deepEqual(item.draft_ids, []);
+});

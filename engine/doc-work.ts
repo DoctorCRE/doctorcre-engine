@@ -1,0 +1,579 @@
+import { type Context, Hono } from "hono";
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import {
+	type DocEventKind,
+	type DocWorkClaimPayload,
+	type DocWorkFinishPayload,
+	type DocWorkItem,
+	type DocWorkRetryRequest,
+	type DocWorkState,
+	type DocWorkStripStatus,
+	docWorkClaimPayload,
+	docWorkDraft,
+	docWorkFinishPayload,
+	docWorkList,
+	docWorkProposal,
+	docWorkRetryRequest,
+} from "../shared/doc-work.ts";
+import { storedSelfNote } from "./activity/filing-evidence.ts";
+import { Refusal } from "./answer.ts";
+import { contactHolds } from "./contact-holds.ts";
+import { readDocStandingGuidance } from "./doc-knowledge.ts";
+import { withDocLink } from "./doc-link.ts";
+import { docLinkCredential } from "./doc-link-routes.ts";
+import { readDocClaimPreferences } from "./doc-preferences.ts";
+import { failureKind, sqlState } from "./failure.ts";
+import { nextTransaction } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
+import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
+import { lockDraftConversation, replyEvidence } from "./reply-drafts.ts";
+import { SaveRefusal, type WriterEnv } from "./save.ts";
+
+type Tx = Transaction<DB>;
+const job = "doc_work";
+const finishVerb = "doc-work-finish";
+const eventFacts = sql`
+	select e.id as event_id, e.owner_user_id, e.kind, e.record_kind, e.record_id, e.source_version,
+		to_jsonb(e.detected_at) as detected_at, to_jsonb(e.expires_at) as expires_at
+	from doc_event e where e.owner_user_id = ${ACTING_USER}
+`;
+
+export async function queueDocWorkForEvent(
+	tx: Tx,
+	event: { id: string },
+	options: {
+		paused?: boolean;
+		runCeilingSeconds?: number;
+		spendCeilingCents?: number;
+	} = {},
+) {
+	if (options.paused) return { error: "kind_paused" } as const;
+	await stampNextSave(tx, { job });
+	const {
+		rows: [inserted],
+	} = await sql<{ id: string; created_at: string }>`
+		insert into doc_work (event_id, owner_user_id, lane, expires_at, run_ceiling_seconds, spend_ceiling_cents)
+		select id, owner_user_id, 'background', expires_at,
+			${options.runCeilingSeconds ?? 1200}, ${options.spendCeilingCents ?? 25}
+		from doc_event where id = ${event.id}
+		on conflict (event_id) do nothing returning id, created_at
+	`.execute(tx);
+	if (inserted) {
+		await sql`update doc_event set job_id = ${inserted.id} where id = ${event.id}`.execute(
+			tx,
+		);
+		return inserted;
+	}
+	return tx
+		.selectFrom("doc_work")
+		.select(["id", "created_at"])
+		.where("event_id", "=", event.id)
+		.executeTakeFirstOrThrow();
+}
+
+// Partner-only preferences and receipts are invisible while the job stamp is set.
+async function asJob<T>(tx: Tx, run: () => Promise<T>) {
+	await stampNextSave(tx, { job });
+	const result = await run();
+	await sql`select set_config('engine.job','',true)`.execute(tx);
+	return result;
+}
+
+const lapseState = sql`case when expires_at <= now() then 'expired' when attempts >= 3 then 'failed' else 'queued' end`;
+
+async function reclaim(tx: Tx, owner: string) {
+	await sql`
+		update doc_work set state = ${lapseState}, claim_id = null, claim_until = null,
+			failure = case when ${lapseState} = 'failed' then 'lapsed_three_attempts' end,
+			finished_at = case when ${lapseState} <> 'queued' then now() end
+		where owner_user_id = ${owner} and (
+			(state = 'working' and claim_until <= now()) or (state = 'queued' and expires_at <= now())
+		)
+	`.execute(tx);
+}
+
+async function takeOldest(tx: Tx, owner: string) {
+	// SKIP LOCKED alone lets a competing poll take the second row.
+	await sql`select pg_advisory_xact_lock(hashtextextended('doc_work:'||${owner}::text,0))`.execute(
+		tx,
+	);
+	await reclaim(tx, owner);
+	const {
+		rows: [busy],
+	} = await sql`
+		select from doc_work where owner_user_id = ${owner} and lane = 'background' and state = 'working' limit 1
+	`.execute(tx);
+	if (busy) return { error: "lane_busy" } as const;
+	const {
+		rows: [claim],
+	} = await sql<
+		Pick<
+			DocWorkClaimPayload,
+			| "work_id"
+			| "claim_id"
+			| "claim_until"
+			| "run_ceiling_seconds"
+			| "spend_ceiling_cents"
+			| "event"
+		>
+	>`
+		with next_job as (
+			select q.id from doc_work q join doc_event e on e.id = q.event_id and e.owner_user_id = q.owner_user_id
+			where q.owner_user_id = ${owner} and q.state = 'queued' and q.attempts < 3
+			order by q.created_at, e.created_at, q.id limit 1 for update of q skip locked
+		), claimed as (
+			update doc_work w set state = 'working', claim_id = uuidv7(), claim_until = now() + interval '60 seconds',
+				attempts = attempts + 1, runner = 'mac', spent_cents = 0, renewed_at = null
+			from next_job n where w.id = n.id returning w.*
+		)
+		select w.id as work_id, w.claim_id, to_jsonb(w.claim_until) as claim_until,
+			w.run_ceiling_seconds, w.spend_ceiling_cents, to_jsonb(e) - 'owner_user_id' as event
+		from claimed w join (${eventFacts}) e using (event_id, owner_user_id)
+	`.execute(tx);
+	return claim ?? { claim: null };
+}
+
+export async function claimDocWork(
+	tx: Tx,
+	owner: string,
+	runner: "mac" | "backup",
+) {
+	if (runner === "backup") return { error: "runner_not_allowed" } as const;
+	const claim = await asJob(tx, () => takeOldest(tx, owner));
+	if (!("claim_id" in claim)) return claim;
+	const {
+		rows: [brief],
+	} = await sql<DocWorkClaimPayload["brief"]>`
+		select id, on_date::text, body, sources, to_jsonb(built_at) as built_at from doc_brief
+		where owner_user_id = ${owner} and on_date = knowledge_business_day()
+	`.execute(tx);
+	return docWorkClaimPayload.parse({
+		...claim,
+		brief: brief ?? null,
+		signals: await recentSignals(tx, owner, claim.event.kind),
+		preferences: await readDocClaimPreferences(tx),
+		guidance: await readDocStandingGuidance(tx),
+		tool_policy: {
+			book: "read_only",
+			proposals: "confirm_first",
+			send: false,
+			save: false,
+		},
+	});
+}
+
+async function recentSignals(tx: Tx, owner: string, kind: DocEventKind) {
+	const { rows: signals } = await sql<DocWorkClaimPayload["signals"][number]>`
+		select s.signal, s.source_action_id, to_jsonb(s.observed_at) as observed_at, w.reject_reason, w.reject_note
+		from doc_preference_signal s
+		left join doc_work w on w.owner_user_id = s.user_id and w.state = 'rejected'
+			and w.id = case when s.signal = 'rejected_work' then split_part(s.source_action_id, '/', 2)::uuid end
+		where s.user_id = ${owner} and s.job_kind = ${kind}
+		order by s.observed_at desc, s.source_action_id limit 10
+	`.execute(tx);
+	return signals;
+}
+
+type LiveClaim = {
+	id: string;
+	source_version: string;
+	over_limit: boolean;
+	can_retry: boolean;
+};
+async function liveClaim(
+	tx: Tx,
+	owner: string,
+	claimId: string,
+	spentCents = 0,
+) {
+	const {
+		rows: [claim],
+	} = await sql<LiveClaim>`
+		select w.id, e.source_version, w.attempts < 3 and (w.expires_at is null or w.expires_at > now()) as can_retry,
+			(now() >= uuid_extract_timestamp(w.claim_id) + make_interval(secs => w.run_ceiling_seconds)
+				or greatest(w.spent_cents, ${spentCents}::bigint) > w.spend_ceiling_cents) as over_limit
+		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+		where w.owner_user_id = ${owner} and w.claim_id = ${claimId} and w.state = 'working' and w.claim_until > now()
+		for update of w
+	`.execute(tx);
+	return claim;
+}
+
+async function endAttempt(
+	tx: Tx,
+	id: string,
+	state: Extract<DocWorkState, "ready" | "queued" | "failed" | "nothing_to_do">,
+	result: {
+		title?: string;
+		why_now?: string | undefined;
+		failure?: string;
+	} = {},
+) {
+	await sql`
+		update doc_work set state = ${state}, claim_id = null, claim_until = null,
+			finished_at = ${state === "queued" ? null : sql`now()`}, title = ${result.title ?? null},
+			why_now = ${result.why_now ?? null}, failure = ${result.failure ?? null}
+		where id = ${id} and state = 'working'
+	`.execute(tx);
+}
+
+export function renewDocWork(
+	tx: Tx,
+	owner: string,
+	claimId: string,
+	spentCents: number,
+) {
+	return asJob(tx, async () => {
+		const claim = await liveClaim(tx, owner, claimId, spentCents);
+		if (!claim) return { error: "claim_lost" };
+		if (claim.over_limit) {
+			await endAttempt(tx, claim.id, "failed", { failure: "ceiling" });
+			return { error: "ceiling_reached" };
+		}
+		const {
+			rows: [renewed],
+		} = await sql<{ claim_until: string }>`
+			update doc_work set claim_until = now() + interval '60 seconds', renewed_at = now(),
+				spent_cents = greatest(spent_cents, ${spentCents})
+			where claim_id = ${claimId} and owner_user_id = ${owner}
+			returning to_jsonb(claim_until) as claim_until
+		`.execute(tx);
+		return renewed;
+	});
+}
+
+async function propose(
+	tx: Tx,
+	owner: string,
+	work: string,
+	p: z.infer<typeof docWorkProposal>,
+) {
+	const {
+		rows: [source],
+	} = await sql<{ kind: string; phase: string | null }>`
+		select a.kind, d.phase from activity a join activity_about link on link.activity_id = a.id
+		left join deal_state d on d.deal_id = link.deal_id
+		where a.id = ${p.activity_id} and (
+			link.deal_id = ${p.deal_id ?? null} or link.party_id = ${p.party_id ?? null} or link.property_id = ${p.property_id ?? null}
+		) and case a.kind
+			when 'email' then exists (select from email_mailbox where activity_id = a.id and user_id = ${owner})
+			when 'call' then coalesce(a.call_owner_user_id, a.changed_for_user_id, a.changed_by_user_id) = ${owner}
+			else ${owner}::uuid in (a.changed_for_user_id, a.changed_by_user_id) end
+		limit 1
+	`.execute(tx);
+	if (!source) return false;
+	const row = await tx
+		.insertInto("proposal")
+		.values({
+			...p,
+			activity_kind: source.kind,
+			ball_user_id: owner,
+			owner_party_id: p.kind === "next_step" ? owner : null,
+			from_phase: p.kind === "phase_move" ? source.phase : null,
+			proposed_by_job: job,
+			doc_work_id: work,
+			changed_at: sql<string>`now()`,
+		})
+		.onConflict((c) => c.doNothing())
+		.returning("ball_user_id")
+		.executeTakeFirst();
+	return row?.ball_user_id === owner;
+}
+
+async function draftReply(
+	tx: Tx,
+	owner: string,
+	work: string,
+	d: z.infer<typeof docWorkDraft>,
+) {
+	await lockDraftConversation(tx, {
+		activity_id: d.email_activity_id,
+		owner_user_id: owner,
+	});
+	const {
+		rows: [draft],
+	} = await sql<{ id: string }>`
+		insert into reply_draft (email_activity_id, owner_user_id, proposed_by_job, doc_work_id, evidence, subject, body)
+		select e.activity_id, m.user_id, 'doc_work', ${work}, ${d.evidence}, ${d.subject}, ${d.body}
+		from email e join email_mailbox m using (activity_id)
+		where e.activity_id = ${d.email_activity_id} and m.user_id = ${owner}
+			and not ${storedSelfNote(sql.ref("e.activity_id"))}
+			and not exists (select from (${contactHolds}) h where h.address = e.sender)
+		on conflict do nothing returning id
+	`.execute(tx);
+	if (!draft) return false;
+	const evidence = await replyEvidence(tx, draft.id);
+	if (!evidence.source_visible) return false;
+	await tx
+		.insertInto("reply_draft_review_basis")
+		.values({
+			draft_id: draft.id,
+			review_activity_id: evidence.activity_id,
+			review_happened_at: evidence.happened_at,
+		})
+		.execute();
+	return true;
+}
+
+async function keepPart(tx: Tx, save: () => Promise<boolean>) {
+	await sql`savepoint work_part`.execute(tx);
+	let accepted = false;
+	try {
+		accepted = await save();
+	} catch (error) {
+		if (!/^(22|23)/.test(sqlState(error) ?? "")) throw error;
+	}
+	if (!accepted) await sql`rollback to savepoint work_part`.execute(tx);
+	await sql`release savepoint work_part`.execute(tx);
+	return accepted;
+}
+
+async function keepValid<T>(
+	tx: Tx,
+	kind: string,
+	parts: unknown[],
+	limit: number,
+	shape: z.ZodType<T>,
+	save: (part: T) => Promise<boolean>,
+) {
+	const dropped: string[] = [];
+	let kept = 0;
+	for (const [index, part] of parts.entries()) {
+		const parsed = shape.safeParse(part);
+		if (kept === limit) dropped.push(`${kind}[${index}]: limit`);
+		else if (!parsed.success || !(await keepPart(tx, () => save(parsed.data))))
+			dropped.push(`${kind}[${index}]: invalid_result`);
+		else kept++;
+	}
+	return dropped;
+}
+
+async function finishAttempt(
+	tx: Tx,
+	owner: string,
+	claim: LiveClaim,
+	payload: DocWorkFinishPayload,
+	staleBefore: boolean,
+) {
+	const { id: work_id } = claim;
+	if (claim.over_limit) {
+		await endAttempt(tx, work_id, "failed", { failure: "ceiling" });
+		return { work_id, error: "ceiling_reached" };
+	}
+	if (payload.source_version !== claim.source_version) {
+		if (claim.can_retry && !staleBefore)
+			await endAttempt(tx, work_id, "queued");
+		else await endAttempt(tx, work_id, "failed", { failure: "stale_source" });
+		return { work_id, error: "stale_source" };
+	}
+	const state = payload.outcome;
+	const dropped: string[] = [];
+	switch (payload.outcome) {
+		case "failed":
+			await endAttempt(tx, work_id, state, { failure: payload.failure });
+			break;
+		case "nothing_to_do":
+			await endAttempt(tx, work_id, state, { why_now: payload.reason });
+			break;
+		case "ready": {
+			const { title, why_now, proposals, drafts } = payload;
+			dropped.push(
+				...(await keepValid(
+					tx,
+					"proposal",
+					proposals,
+					3,
+					docWorkProposal,
+					(p) => propose(tx, owner, work_id, p),
+				)),
+				...(await keepValid(tx, "draft", drafts, 2, docWorkDraft, (d) =>
+					draftReply(tx, owner, work_id, d),
+				)),
+			);
+			await endAttempt(tx, work_id, state, { title, why_now });
+		}
+	}
+	return { work_id, state, dropped };
+}
+
+export async function finishDocWork(
+	tx: Tx,
+	owner: string,
+	claimId: string,
+	payload: DocWorkFinishPayload,
+) {
+	const claim = await asJob(tx, () => liveClaim(tx, owner, claimId));
+	if (!claim) {
+		const prior = await tx
+			.selectFrom("save_receipt")
+			.select("answer")
+			.where("idempotency_key", "=", claimId)
+			.where("verb", "=", finishVerb)
+			.where("knowledge_user_id", "=", owner)
+			.executeTakeFirst();
+		return prior?.answer ?? { error: "claim_lost" };
+	}
+	const staleBefore =
+		payload.source_version !== claim.source_version &&
+		Boolean(
+			await tx
+				.selectFrom("save_receipt")
+				.select("idempotency_key")
+				.where("knowledge_user_id", "=", owner)
+				.where("verb", "=", finishVerb)
+				.where(
+					sql<boolean>`answer->>'work_id'=${claim.id} and answer->>'error'='stale_source'`,
+				)
+				.executeTakeFirst(),
+		);
+	return saveNextChange(
+		tx,
+		{
+			stamp: { job },
+			verb: finishVerb,
+			args: { idempotency_key: claimId, owner, work_id: claim.id },
+			partnerReceipt: true,
+		},
+		() =>
+			asJob(tx, () => finishAttempt(tx, owner, claim, payload, staleBefore)),
+	);
+}
+
+async function listWork(tx: Tx) {
+	const { rows } = await sql<DocWorkItem & { mac_recent: boolean }>`
+		with mine as (
+			select w.id, w.event_id, w.owner_user_id, w.created_at, w.attempts, w.title, w.why_now, w.failure, w.finished_at,
+				case when state = 'working' and claim_until <= now() then ${lapseState} else state end as current_state
+			from doc_work w where owner_user_id = knowledge_partner() and state in ('working','queued','ready','failed')
+				and not (state = 'queued' and expires_at is not null and expires_at <= now())
+		)
+		select e.event_id, e.kind, e.record_kind, e.record_id, e.source_version, e.detected_at, e.expires_at,
+			w.id, w.current_state as state, to_jsonb(w.created_at) as created_at, w.attempts, w.title, w.why_now,
+			case when w.current_state = 'failed' then coalesce(w.failure, 'lapsed_three_attempts') end as failure,
+			to_jsonb(w.finished_at) as finished_at,
+			array(select id from proposal where doc_work_id = w.id and ball_user_id = w.owner_user_id order by id) as proposal_ids,
+			array(select id from reply_draft where doc_work_id = w.id and owner_user_id = w.owner_user_id order by id) as draft_ids,
+			exists(select from doc_link where owner_user_id = knowledge_partner() and last_seen_at > now() - interval '2 minutes') as mac_recent
+		from mine w join (${eventFacts}) e using (event_id, owner_user_id)
+		where w.current_state <> 'expired' order by w.created_at, w.id
+	`.execute(tx);
+	const items = rows.map(({ mac_recent, ...item }) => item);
+	const waiting = rows[0]?.mac_recent
+		? []
+		: items.filter((item) => item.state === "queued");
+	const failed_items = items.filter((item) => item.state === "failed");
+	return docWorkList.parse({
+		items,
+		strip: {
+			working_count: items.filter((item) => item.state === "working").length,
+			waiting_count: waiting.length,
+			waiting_since: waiting[0]?.created_at ?? null,
+			failed_count: failed_items.length,
+			failed_items,
+		} satisfies DocWorkStripStatus,
+	});
+}
+
+async function retryDocWork(tx: Tx, id: string) {
+	const { owner } = await tx
+		.selectNoFrom(ACTING_USER.as("owner"))
+		.executeTakeFirstOrThrow();
+	return asJob(tx, async () => {
+		await reclaim(tx, owner);
+		const {
+			rows: [item],
+		} = await sql<{ id: string; state: "queued" }>`
+			update doc_work set state = 'queued', attempts = 0, failure = null, finished_at = null,
+				spent_cents = 0, runner = null, renewed_at = null
+			where id = ${id} and owner_user_id = ${owner} and state = 'failed'
+				and (expires_at is null or expires_at > now())
+			returning id, state
+		`.execute(tx);
+		if (!item) throw new SaveRefusal(new Refusal(404, "not_found"));
+		return item;
+	});
+}
+
+export const docWorkRoutes = new Hono<NextSaveEnv>()
+	.get("/work", async (c) => {
+		c.header("Cache-Control", "private, no-store");
+		const connection = c.env.DATABASE_WRITER?.connectionString;
+		if (!connection) return c.json({ error: "database_unavailable" }, 503);
+		return c.json(
+			await nextTransaction(connection, "job", async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				return listWork(tx);
+			}),
+		);
+	})
+	.post("/work/:id/retry", (c) =>
+		answerNextSave<DocWorkRetryRequest & { id: string }>(
+			c,
+			"doc-work-retry",
+			(body) => {
+				const parsed = docWorkRetryRequest
+					.extend({ id: z.uuid() })
+					.safeParse({ ...body, id: c.req.param("id") });
+				return parsed.success
+					? parsed.data
+					: new Refusal(400, "invalid_field_value");
+			},
+			(tx, r) => retryDocWork(tx, r.id),
+			200,
+			undefined,
+			{ partnerReceipt: true },
+		),
+	);
+
+async function authorizeDocLink<T>(
+	c: Context<WriterEnv>,
+	shape: z.ZodType<T>,
+	run: (tx: Tx, owner: string, body: T) => Promise<unknown>,
+) {
+	c.header("Cache-Control", "no-store");
+	const credential = docLinkCredential(c);
+	if (!credential) return c.json({ error: "unauthorized" }, 401);
+	const body = shape.safeParse(await c.req.json().catch(() => null));
+	if (!body.success) return c.json({ error: "invalid_result" }, 400);
+	const connection = c.env.DATABASE_WRITER?.connectionString;
+	if (!connection) return c.json({ error: "doc_link_unavailable" }, 503);
+	const result = await withDocLink(connection, credential, (tx, owner) =>
+		run(tx, owner, body.data),
+	);
+	return result ? c.json(result) : c.json({ error: "unauthorized" }, 401);
+}
+
+const claimRequest = z.strictObject({
+	runner: z.enum(["mac", "backup"]).default("mac"),
+});
+const renewRequest = z.strictObject({
+	claim_id: z.uuid(),
+	spent_cents: z.int().nonnegative(),
+});
+const finishRequest = z
+	.looseObject({ claim_id: z.uuid() })
+	.transform(({ claim_id, ...result }) => ({ claim_id, result }))
+	.pipe(z.strictObject({ claim_id: z.uuid(), result: docWorkFinishPayload }));
+
+export const docWorkLinkRoutes = new Hono<WriterEnv>()
+	.onError((error, c) => {
+		console.warn("Doc background work unavailable", failureKind(error));
+		return c.json({ error: "doc_link_unavailable" }, 503);
+	})
+	.post("/claim", (c) =>
+		authorizeDocLink(c, claimRequest, (tx, owner, r) =>
+			claimDocWork(tx, owner, r.runner),
+		),
+	)
+	.post("/renew", (c) =>
+		authorizeDocLink(c, renewRequest, (tx, owner, r) =>
+			renewDocWork(tx, owner, r.claim_id, r.spent_cents),
+		),
+	)
+	.post("/finish", (c) =>
+		authorizeDocLink(c, finishRequest, (tx, owner, { claim_id, result }) =>
+			finishDocWork(tx, owner, claim_id, result),
+		),
+	);
