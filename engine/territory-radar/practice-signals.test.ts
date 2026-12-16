@@ -113,6 +113,9 @@ test("site changes require a physical project, a distinctive practice and local 
 			summary: "The new site offers expanded evening hours.",
 		},
 		{ title: "Harbor Light Pediatric Dentistry relocates its clinic" },
+		{
+			title: "Harbor Light Pediatric Dentistry relocates its outpatient clinic",
+		},
 		{ title: "Silver Finch Dental expands its dental office" },
 		{ title: "Silver Finch Dental files a site plan for a clinic" },
 		{ title: "Silver Finch Dental leased commercial space" },

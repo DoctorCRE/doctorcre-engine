@@ -25,7 +25,7 @@ const practice =
 const siteAction =
 	/\b(?:groundbreaking|(?:broke|breaks?|breaking) ground|construction|site plan|rezon(?:e|ing)|building permit|certificate of need|CON)\b/i;
 const relocation =
-	/\b(?:relocat(?:e[sd]?|ing|ion) (?:(?:of|to|a|an|its|their|the|new|larger|medical|dental) )*(?:practice|office|clinic|location|facility|headquarters|site)|(?:practice|office|clinic|facility|headquarters) relocation)\b/i;
+	/\b(?:relocat(?:e[sd]?|ing|ion) (?:(?!remote work\b|work from home\b|billing team\b)[\w'-]+ ){0,4}(?:practice|office|clinic|location|facility|building|campus|headquarters|site|center|hospital)|(?:practice|office|clinic|facility|building|campus|headquarters) relocation)\b/i;
 const plannedSite =
 	/\b(?:new|second|additional) (?:location|office|clinic|building|facility|campus|site|center|hospital)\b/i;
 const physicalSite =
