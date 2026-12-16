@@ -249,6 +249,49 @@ test("a failed timed draft leaves no one-sided timing comparison for its task", 
 	assert.equal(report?.edit_reduction_pct, null);
 });
 
+test("a zero baseline excludes both edit orders from timing but keeps all 24 votes", () => {
+	function compare(entries: typeof key) {
+		const votes = entries.map((k) => {
+			if (k.edit?.pair === "typed")
+				return vote(k, "B", { ...candidate, edit_ms: 60 });
+			if (k.task === "direct_reply")
+				return vote(
+					k,
+					"B",
+					{
+						...candidate,
+						edit_ms: 50,
+						errors: [{ kind: "fact", serious: false }],
+					},
+					{ ...baseline, edit_ms: 0 },
+				);
+			return vote(
+				k,
+				"B",
+				{ ...candidate, edit_ms: 200 },
+				{ ...baseline, edit_ms: 200 },
+			);
+		});
+		return score(both(votes), entries);
+	}
+	const reports = compare(key);
+	const [sender] = reports;
+	assert.ok(sender);
+	assert.deepEqual(
+		[sender.edit_reduction_pct, sender.meets_criterion],
+		[20, false],
+	);
+	assert.equal(sender.A.edit_ms, 150);
+	assert.equal(sender.B.edit_ms, 130);
+	assert.equal(sender.total, 24);
+	assert.equal(sender.b_wins, 24);
+	assert.equal(sender.B.by_task.direct_reply?.errors.fact, 2);
+	assert.deepEqual(
+		compare(key.map((k) => ({ ...k, left: k.right, right: k.left }))),
+		reports,
+	);
+});
+
 test("edit reduction uses the median of matched percentages, independent of the other grader", () => {
 	const votes = key.map((k, i) => {
 		const [a, b] = i < 8 ? [100, 50] : i < 16 ? [200, 180] : [400, 200];
