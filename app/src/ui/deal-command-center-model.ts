@@ -32,7 +32,7 @@ type TodoRow = Extract<PlanRow, { kind: "todo" }>;
 type StepRow = Extract<PlanRow, { kind: "step" }>;
 type OfferStatus = "unknown" | "open" | "countered" | "accepted" | "rejected" | "withdrawn" | "superseded";
 
-type DealFacts = {
+type DealFacts = Pick<NextDealTimeline, "before_deal" | "radar_matches"> & {
   vitals?: {
     target_size_min_sf: number | null;
     target_size_max_sf: number | null;
