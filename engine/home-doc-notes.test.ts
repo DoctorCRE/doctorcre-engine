@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
-import type { HomeDocTarget } from "../shared/home-doc-note.ts";
+import type { HomeDocNoteTarget } from "../shared/home-doc-note.ts";
 import { vendorFocusTarget } from "../shared/vendor-focus.ts";
 import { docRoutes } from "./doc.ts";
 import { docHandledRoutes } from "./doc-handled.ts";
@@ -80,7 +80,7 @@ const dashboard = "/home/inbox?view=dashboard&contract=home-inbox.v6";
 const handled = "/handled?view=updates";
 const question = "Keep the revised plans private.";
 const clarification = { kind: "clarification", text: "Which day works?" };
-const leave = <T extends HomeDocTarget>(target: T) => ({
+const leave = <T extends HomeDocNoteTarget>(target: T) => ({
 	action: "leave",
 	target,
 	idempotency_key: randomUUID(),

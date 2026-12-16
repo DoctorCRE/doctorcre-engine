@@ -64,22 +64,34 @@ const gatedAction =
 const dismissSuggestion =
 	/\b(?:not a fit|dismiss|never show|permanently (?:remove|hide)|(?:remove|hide).*permanently)\b/i;
 const delayRequest =
-	/^(?:please\s+)?(?:defer|snooze|postpone|hold|wait|delay|put (?:it|this) off|remind me|bring (?:it|this) back|come back)(?:\s+(?:it|this|the)(?:\s+(?:suggestion|meeting|introduction|intro|pair|card))?)?(?:\s+(?:until|at|to)\s+(.+))?$/i;
+	/^(?:(?:actually|instead),?\s+)?(?:please\s+)?(?:defer|snooze|postpone|hold|wait|delay|put (?:it|this) off|push (?:back|(?:it|this) back)|remind me|bring (?:it|this) back|come back|later)\b(?:\s+(?:it|this|the)\b(?:\s+(?:suggestion|meeting|introduction|intro|pair|card)\b)?)?/i;
+const delayTime = /^\s+(?:until|at|to)\s+(.+)$/i;
+const delayWithdrawal =
+	/\b(?:no|not|never|don['’]t|withdraw|skip|scratch that|forget (?:it|that)|leave (?:it|this) (?:alone|as is))\b/i;
 const returnReply = /^(?:until|at)\s+/i;
 
+function returnClauses(instruction: string) {
+	return instruction
+		.split(/(?<=[.!?])\s+|\n+/)
+		.map((s) => s.trim().replace(/[.!?]$/, ""));
+}
+
 function requestedReturn(instructions: string[]) {
-	let requested: string | null = null;
-	for (const instruction of instructions) {
-		const clauses = instruction
-			.split(/(?<=[.!?])\s+|\n+/)
-			.map((s) => s.trim().replace(/[.!?]$/, ""));
-		const delay = clauses.map((s) => delayRequest.exec(s)).findLast(Boolean);
-		if (delay) requested = delay[1] ?? "";
-		else if (requested !== null && clauses.length === 1 && clauses[0]) {
-			const reply = clauses[0].replace(returnReply, "");
-			if (reply !== clauses[0] || instant.safeParse(reply).success)
-				requested = reply;
-		}
+	const latest = instructions.at(-1);
+	if (!latest || delayWithdrawal.test(latest)) return null;
+	const clauses = returnClauses(latest);
+	const delay = clauses.findLast((clause) => delayRequest.test(clause));
+	let requested = delay?.replace(delayRequest, "").match(delayTime)?.[1];
+	if (!delay && clauses.length === 1) {
+		const prior = instructions
+			.slice(0, -1)
+			.findLast(
+				(turn) =>
+					delayWithdrawal.test(turn) ||
+					returnClauses(turn).some((clause) => delayRequest.test(clause)),
+			);
+		if (prior && !delayWithdrawal.test(prior))
+			requested = clauses[0]?.replace(returnReply, "");
 	}
 	const parsed = instant.safeParse(requested);
 	return parsed.success ? Date.parse(parsed.data) : null;
