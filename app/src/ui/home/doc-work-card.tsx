@@ -104,6 +104,7 @@ export function DocWorkCard({
 }) {
   const [reviewed, setReviewed] = useState<ReadyDocWork>();
   const work = reviewed ?? latestWork;
+  const letter = work.kind === "weekly_practice_list" && work.title.startsWith("Mail a letter to ");
   const [editing, setEditing] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState<DocWorkRejectReason | "">("");
@@ -118,7 +119,33 @@ export function DocWorkCard({
   const fields = approvalEdits(work, edits);
   const valid = docWorkApprovalFields.safeParse({ version: work.version, ...fields }).success;
 
-  async function decide(action: "approve" | "reject") {
+  async function showDecision(receipt: Awaited<ReturnType<typeof decideDocWork>>) {
+    if (receipt.state === "changed") {
+      const current = await changed(work);
+      if (work.state === "approved") {
+        if (!current) decided(work, "This letter is no longer waiting to be marked sent.", []);
+        else setMessage("The lead changed. Check its history before marking this letter sent.");
+        return;
+      }
+      setChangedVersion(work.version);
+      setReviewed(current ?? work);
+      return;
+    }
+    if (receipt.state === "sent") return decided(work, "Letter marked sent.", []);
+    if (receipt.state === "rejected") return decided(work, "Doc work rejected.", []);
+    if (letter) {
+      const approved = { ...work, state: "approved" as const };
+      setReviewed(approved);
+      await changed(approved);
+      return;
+    }
+    const undo = receipt.can_undo
+      ? receipt.undo.map((entry) => ({ ...entry, idempotency_key: crypto.randomUUID() }))
+      : [];
+    decided(work, work.drafts.length ? "Approved. Drafts are waiting for review." : "Doc work approved.", undo);
+  }
+
+  async function decide(action: "approve" | "reject" | "mark-sent") {
     if (writing.current || blocked || (action === "approve" && !valid) || (action === "reject" && !reason)) return;
     const payload = {
       version: work.version,
@@ -134,23 +161,13 @@ export function DocWorkCard({
     try {
       const receipt = await decideDocWork(
         work.id,
-        action === "approve" || !reason
-          ? { action: "approve", body: { version: work.version, idempotency_key, ...fields } }
-          : { action: "reject", body: { version: work.version, idempotency_key, reason, note: note.trim() || null } },
+        action === "mark-sent"
+          ? { action, body: { idempotency_key } }
+          : action === "approve" || !reason
+            ? { action: "approve", body: { version: work.version, idempotency_key, ...fields } }
+            : { action: "reject", body: { version: work.version, idempotency_key, reason, note: note.trim() || null } },
       );
-      if (receipt.state === "changed") {
-        setChangedVersion(work.version);
-        const current = await changed(work);
-        setReviewed(current ?? work);
-        return;
-      }
-      if (receipt.state === "rejected") decided(work, "Doc work rejected.", []);
-      else {
-        const undo = receipt.can_undo
-          ? receipt.undo.map((entry) => ({ ...entry, idempotency_key: crypto.randomUUID() }))
-          : [];
-        decided(work, work.drafts.length ? "Approved. Drafts are waiting for review." : "Doc work approved.", undo);
-      }
+      await showDecision(receipt);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Doc couldn’t confirm the decision.");
     } finally {
@@ -258,7 +275,19 @@ export function DocWorkCard({
         {message && <p role="status">{message}</p>}
         {!readOnly && (
           <div className="home-doc-work-actions">
-            {rejecting ? (
+            {letter && work.state === "approved" ? (
+              <>
+                <p>Approved. Mark sent only after you mail the letter.</p>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn--primary"
+                  disabled={blocked}
+                  onClick={() => void decide("mark-sent")}
+                >
+                  Mark sent
+                </button>
+              </>
+            ) : rejecting ? (
               <>
                 <label>
                   Reason

@@ -417,3 +417,46 @@ test("QA Home hides an empty ranking and Settings never requests it", async (t) 
   assert.equal(reads.length, 1);
   assert.deepEqual(errors, []);
 });
+
+test("an approved weekly letter survives reload and Mark sent retries only the same mailing", async (t) => {
+  const { page, result } = await open(t, 1440);
+  const letter = {
+    ...walkIn,
+    title: "Mail a letter to Example Practice",
+    why_now: "Box 4, Example City",
+    state: "ready",
+  };
+  result.items = [letter];
+  await page.reload();
+  const row = page.locator(".home-move-list").getByRole("button", { name: /Mail a letter/ });
+  const card = page.locator(".home-doc-work-card");
+  const mark = card.getByRole("button", { name: "Mark sent" });
+  const calls: string[] = [];
+  await page.route(`${workPath}/${letter.id}/approve`, (route) => {
+    letter.state = "approved";
+    return route.fulfill({ json: { work_id: letter.id, state: "approved", can_undo: false, undo: [] } });
+  });
+  await page.route(`${workPath}/${letter.id}/mark-sent`, (route) => {
+    assert.equal(route.request().method(), "POST");
+    const { idempotency_key } = route.request().postDataJSON();
+    assert.match(idempotency_key, /^[0-9a-f-]{36}$/);
+    calls.push(idempotency_key);
+    if (calls.length === 1) return route.abort();
+    result.items = [];
+    return route.fulfill({ json: { work_id: letter.id, state: "sent", activity_id: id(112) } });
+  });
+  await row.click();
+  await expect(mark).toHaveCount(0);
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(mark).toBeVisible();
+  assert.deepEqual(calls, []);
+  await page.reload();
+  await row.click();
+  await mark.click();
+  await expect(card.getByRole("status")).toContainText("Try again");
+  await mark.click();
+  await expect(page.locator(".home-doc-strip")).toContainText("Letter marked sent");
+  await expect(row).toHaveCount(0);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], calls[1]);
+});

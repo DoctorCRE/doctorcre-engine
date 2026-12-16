@@ -4,13 +4,20 @@ import type {
 	DocWorkApproveRequest,
 	DocWorkRejectRequest,
 } from "../shared/doc-work.ts";
-import { lockEmail } from "./activity/next-record.ts";
+import { lockEmail, recordActivity } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
 import { collectorRecordId } from "./doc-events.ts";
 import { recordWorkSignal } from "./doc-preference-learning.ts";
 import { finishedVersion, sourceVersion } from "./doc-work.ts";
+import { LeadManagementError } from "./lead-management/ingest.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
+import {
+	approveWeeklyTouch,
+	markSentVerb,
+	unsentLetter,
+	weeklyLead,
+} from "./opportunities/doc-weekly.ts";
 import { decideProposal } from "./proposals.ts";
 import { changePendingDraft } from "./reply-drafts.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
@@ -49,6 +56,7 @@ type Draft = {
 	email_activity_id: string;
 };
 type ReadyWork = {
+	owner_user_id: string;
 	id: string;
 	kind: DocEventKind;
 	record_kind: string;
@@ -65,7 +73,7 @@ type ReadyWork = {
 
 function readyWork(tx: Tx, id?: string) {
 	return sql<ReadyWork>`
-		select w.id, e.kind, e.record_kind, e.record_id, w.title, w.why_now,
+		select w.id, w.owner_user_id, e.kind, e.record_kind, e.record_id, w.title, w.why_now,
 			to_jsonb(w.finished_at) as finished_at, ${finishedVersion} as source_version,
 			${sourceVersion()} = ${finishedVersion} as source_current,
 			not exists (select from proposal p where p.doc_work_id = w.id and p.status = 'pending'
@@ -93,6 +101,7 @@ function readyWork(tx: Tx, id?: string) {
 }
 
 function present({
+	owner_user_id: _owner,
 	source_current: _sourceCurrent,
 	all_parts_owned: _owned,
 	...item
@@ -100,8 +109,35 @@ function present({
 	return { ...item, version: sortedHash(item) };
 }
 
+export async function pendingLetters(tx: Tx, id?: string) {
+	const { rows } = await sql<
+		Pick<
+			ReadyWork,
+			"id" | "owner_user_id" | "record_kind" | "record_id" | "title" | "why_now"
+		>
+	>`
+		select w.id, w.owner_user_id, e.record_kind, e.record_id, w.title, w.why_now
+		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+		where w.owner_user_id = knowledge_partner() and ${unsentLetter}
+			${id ? sql`and w.id = ${id}` : sql``}
+		order by w.decided_at, w.id
+	`.execute(tx);
+	return rows;
+}
+
 export async function listReadyDocWork(tx: Tx) {
-	return { items: (await readyWork(tx)).rows.map(present) };
+	const ready = (await readyWork(tx)).rows.map(present);
+	const letters = (await pendingLetters(tx)).map(
+		({ owner_user_id: _owner, ...item }) => ({
+			...item,
+			kind: "weekly_practice_list" as const,
+			state: "approved" as const,
+			version: sortedHash(item),
+			proposals: [],
+			drafts: [],
+		}),
+	);
+	return { items: [...ready, ...letters] };
 }
 
 function changed(): never {
@@ -124,6 +160,10 @@ async function lockWork(tx: Tx, id: string) {
 		for update of w
 	`.execute(tx);
 	if (work) return work;
+	return unavailableWork(tx, id);
+}
+
+async function unavailableWork(tx: Tx, id: string) {
 	const visible = await tx
 		.selectFrom("doc_work")
 		.select("id")
@@ -163,6 +203,8 @@ async function lockParts(tx: Tx, id: string, sourceEmail: string | null) {
 }
 
 const sourceKeys = {
+	candidate: "id",
+	party: "id",
 	activity: "id",
 	critical_date: "id",
 	deal: "id",
@@ -326,12 +368,19 @@ export async function approveDocWork(
 		...applied.flatMap((result) => result.edited),
 		...draftEdits,
 	]);
+	if (work.kind === "weekly_practice_list") {
+		const saved = await approveWeeklyTouch(tx, work).catch(weeklyConflict);
+		if (!saved) return changed();
+	}
 	const decision = await settle(tx, work.id);
 	if (edited.size)
 		await recordWorkSignal(tx, "edited_before_approve", work.id, work.kind);
 	const undo = applied.flatMap((result) => result.undo ?? []);
 	const can_undo =
-		!draftEdits.length && undo.length > 0 && undo.length === applied.length;
+		work.kind !== "weekly_practice_list" &&
+		!draftEdits.length &&
+		undo.length > 0 &&
+		undo.length === applied.length;
 	return {
 		...decision,
 		proposals: applied.map((result) => result.receipt),
@@ -339,6 +388,35 @@ export async function approveDocWork(
 		undo: can_undo ? undo : [],
 		...(edited.size && { edit_summary: `Changed ${[...edited].join(", ")}` }),
 	};
+}
+
+function weeklyConflict(error: unknown): never {
+	if (error instanceof LeadManagementError) return changed();
+	throw error;
+}
+
+export async function markLetterSent(
+	tx: Tx,
+	{ id, idempotency_key }: { id: string; idempotency_key: string },
+) {
+	// Approved work is immutable. Serialize different receipt keys for the same letter.
+	await sql`select pg_advisory_xact_lock(hashtextextended(${markSentVerb + id},0))`.execute(
+		tx,
+	);
+	const [letter] = await pendingLetters(tx, id);
+	if (!letter) return unavailableWork(tx, id);
+	const party_id = await weeklyLead(tx, letter).catch(weeklyConflict);
+	if (!party_id) return changed();
+	const { activity_id } = await recordActivity(tx, {
+		idempotency_key,
+		kind: "mail",
+		about: [{ party_id }],
+		summary: letter.title.replace(/^Mail /, "Mailed "),
+		email: null,
+		from_party_id: null,
+		reached: null,
+	});
+	return { work_id: id, state: "sent", activity_id };
 }
 
 export async function rejectDocWork(

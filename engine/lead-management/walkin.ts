@@ -3,6 +3,7 @@ import { z } from "zod";
 import { RADAR_CORRIDORS } from "../../shared/territory-radar-wire.ts";
 import { contactHolds, refusedPhone } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
+import { fieldNotesTitle } from "../opportunities/doc-weekly.ts";
 import {
 	candidateBlock,
 	candidateField,
@@ -49,6 +50,7 @@ const questions = [
 ];
 
 type Office = {
+	field_notes?: string;
 	id: string;
 	name: string;
 	address: string;
@@ -124,24 +126,50 @@ export async function officeVisitPlan(
 		city: string | null;
 		county: string | null;
 		state: string | null;
+		field_notes: string | null;
 		outcome: string | null;
 		follow_up: boolean;
 	}>`
-		select c.id, ${officeName} as name, c.city, c.county, c.state,
+		with planned as (
+			select source.id, w.why_now as field_notes, p.city, county.state
+			from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+			cross join lateral (
+				select c.id, c.promoted_party_id from candidate c
+				where (c.changed_for_user_id is null or c.changed_for_user_id = w.owner_user_id)
+					and ((e.record_kind = 'candidate' and c.id = e.record_id)
+						or (e.record_kind = 'party' and c.promoted_party_id = e.record_id))
+					and (c.promoted_party_id is null or exists (
+						select from party_role r where r.party_id = c.promoted_party_id
+							and r.role = 'lead' and r.owner_user_id = w.owner_user_id
+					))
+				order by c.changed_at desc, c.id limit 1
+			) source
+			left join party p on p.id = source.promoted_party_id
+			left join census_county county on county.county_fips = p.county_fips
+			where w.owner_user_id = knowledge_partner() and w.state = 'approved'
+				and e.kind = 'weekly_practice_list' and starts_with(w.title, ${fieldNotesTitle})
+				and date_trunc('week', e.detected_at at time zone 'America/Chicago') = date_trunc('week', ${day}::timestamp)
+		)
+		select c.id, planned.field_notes, ${officeName} as name, a.city, c.county, a.state,
 			case when a.street is not null then concat_ws(', ', a.street, ${officeSuite},
-				c.city, nullif(concat_ws(' ', c.state, ${postalCode}), '')) end as address,
+				a.city, nullif(concat_ws(' ', a.state, ${postalCode}), '')) end as address,
 			visit.outcome, coalesce(visit.next_visit_on = ${day}::date, false) as follow_up
 		${reservoirRows}
+		left join planned on planned.id = c.id
 		left join lateral (${latestWalkIn(sql.ref("c.id"), sql.ref("c.promoted_party_id"))}) visit on true
-		cross join lateral (select ${officeAddress} as street) a
-		where c.play_category = 'lease_renewal' and not (${usableCandidateEmail})
-			and (c.status = 'unreviewed' or (c.status = 'promoted' and visit.next_visit_on = ${day}::date))
+		cross join lateral (select ${officeAddress} as street,
+			coalesce(c.city, planned.city) as city, coalesce(c.state, planned.state) as state) a
+		where not (${usableCandidateEmail}) and (
+				(planned.id is not null and c.status in ('unreviewed', 'promoted'))
+				or (c.play_category = 'lease_renewal' and (c.status = 'unreviewed'
+					or (c.status = 'promoted' and visit.next_visit_on = ${day}::date)))
+			)
 			and ${clearedCandidate} and not ${officeHeld}
 			and not ${refusedPhone(candidateIdentity(sql.ref("c.source_row")).phone)}
 			and not exists (select from party_email e join candidate_email_check check_email on check_email.email = e.address
 				where e.party_id = c.promoted_party_id and check_email.status in ('verified', 'mx_ok'))
-			${q ? sql`and strpos(lower(concat_ws(' ', ${officeName}, c.city, c.county, c.state)), ${q}) > 0` : sql``}
-		order by (visit.next_visit_on = ${day}::date) desc nulls last, c.id limit ${shortlistSize + 1}
+			${q ? sql`and strpos(lower(concat_ws(' ', ${officeName}, a.city, c.county, a.state)), ${q}) > 0` : sql``}
+		order by (planned.id is not null) desc, (visit.next_visit_on = ${day}::date) desc nulls last, c.id limit ${shortlistSize + 1}
 	`.execute(tx);
 	const offices: Office[] = [];
 	const research: { id: string; name: string; reason: string }[] = [];
@@ -166,6 +194,7 @@ export async function officeVisitPlan(
 				address: row.address,
 				corridor,
 				follow_up: row.follow_up,
+				...(row.field_notes && { field_notes: row.field_notes }),
 			});
 		}
 	}
