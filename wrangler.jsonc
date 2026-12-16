@@ -79,6 +79,7 @@
 		{ "binding": "POST_MEDIA", "bucket_name": "doctorcre-post-media" },
 		{ "binding": "DEAL_DOCUMENTS", "bucket_name": "doctorcre-documents" }
 	],
+	"browser": { "binding": "BROWSER" },
 	"vars": {
 		"DOC_BACKUP": "false",
 		"DOC_BACKUP_MODEL": "claude-sonnet-5-5",
@@ -162,6 +163,7 @@
 					"bucket_name": "doctorcre-documents-staging"
 				}
 			],
+			"browser": { "binding": "BROWSER" },
 			"vars": {
 				"ENGINE_ENVIRONMENT": "staging",
 				"PORTAL_MAIL_SENDER": "portal-staging@doctorcre.com",
