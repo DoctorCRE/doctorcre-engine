@@ -155,7 +155,7 @@ jobs:
     continue-on-error: true
     services:
       postgres:
-        image: postgres:18
+        image: mirror.gcr.io/library/postgres:18
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
@@ -213,7 +213,7 @@ jobs:
     timeout-minutes: 8
     services:
       postgres:
-        image: postgres:18
+        image: mirror.gcr.io/library/postgres:18
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
