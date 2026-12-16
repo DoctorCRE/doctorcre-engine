@@ -111,11 +111,35 @@ test("expected rows add to the estimate and other rows add to gross as separate 
 			},
 		],
 	);
-	// biome-ignore format: one row per payment
-	assert.deepEqual((await rows(`select id, amount, invoiced_on::text, due_on::text, received_on::text, created_at::text, changed_at::text, changed_by_user_id from commission_payment where deal_id = '${id(10)}' order by id`)).map(Object.values), [
- [id(102),'120.00','2025-01-01','2025-02-01',null,'2025-01-01 00:00:00+00','2025-02-01 00:00:00+00',id(1)],
- [id(103),'80.00','2025-01-01','2025-02-01','2025-01-15','2025-01-01 00:00:00+00','2025-03-01 00:00:00+00',id(2)],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id, amount, invoiced_on::text, due_on::text, received_on::text, created_at::text, changed_at::text, changed_by_user_id from commission_payment where deal_id = '${id(10)}' order by id`,
+			)
+		).map(Object.values),
+		[
+			[
+				id(102),
+				"120.00",
+				"2025-01-01",
+				"2025-02-01",
+				null,
+				"2025-01-01 00:00:00+00",
+				"2025-02-01 00:00:00+00",
+				id(1),
+			],
+			[
+				id(103),
+				"80.00",
+				"2025-01-01",
+				"2025-02-01",
+				"2025-01-15",
+				"2025-01-01 00:00:00+00",
+				"2025-03-01 00:00:00+00",
+				id(2),
+			],
+		],
+	);
 	assert.deepEqual(
 		await rows(
 			"select m.deal_id from commission m join commission_payment p using (deal_id) group by m.deal_id, m.gross having sum(p.amount) <> m.gross",
@@ -155,7 +179,6 @@ test("absent totals and unknown due dates stay null; deals resolve through the d
 });
 
 test("unmappable rows are listed with the field and value to correct, and their whole deal waits without aborting good deals", async () => {
-	// biome-ignore format: one report line per row
 	for (const [n, line] of [
 		[120, ["received_on", null, "received_without_date"]],
 		[121, ["deal_id", id(12), "another_row_on_deal_waits"]],

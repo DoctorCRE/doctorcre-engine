@@ -117,11 +117,39 @@ test("a deal's amendment chain becomes one lease with consecutive versions on it
 });
 
 test("known dates and per-foot rent copy; other wording stays in other terms and nothing is inferred", async () => {
-	// biome-ignore format: one row per version
-	assert.deepEqual((await rows(`select executed_on::text, commencement_on::text, expiration_on::text, rent_per_sf_yr, term_months, ti_per_sf, free_rent_months, escalation_pct, expense_structure, other_terms from lease_version where lease_id = '${id(100)}' order by version`)).map(Object.values), [
- ["2024-12-01", "2025-02-01", "2030-01-31", "24.00", 60, null, "2.0", null, "NNN", "TI: 20.00\nEscalator: 3% each year\nOptions: Two five-year renewals"],
- [null, null, "2032-01-31", null, null, null, null, null, null, "Rent: 5000.00 usd_mo_gross"],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select executed_on::text, commencement_on::text, expiration_on::text, rent_per_sf_yr, term_months, ti_per_sf, free_rent_months, escalation_pct, expense_structure, other_terms from lease_version where lease_id = '${id(100)}' order by version`,
+			)
+		).map(Object.values),
+		[
+			[
+				"2024-12-01",
+				"2025-02-01",
+				"2030-01-31",
+				"24.00",
+				60,
+				null,
+				"2.0",
+				null,
+				"NNN",
+				"TI: 20.00\nEscalator: 3% each year\nOptions: Two five-year renewals",
+			],
+			[
+				null,
+				null,
+				"2032-01-31",
+				null,
+				null,
+				null,
+				null,
+				null,
+				null,
+				"Rent: 5000.00 usd_mo_gross",
+			],
+		],
+	);
 	assert.deepEqual(await rows("select * from lease_option"), []);
 	assert.deepEqual(
 		copied.filter((r) => r.old_id === id(100)).map((r) => [r.field, r.reason]),
@@ -216,11 +244,17 @@ test("a lease negotiated elsewhere names only its tenant and building, and its e
 });
 
 test("each copied version links the suites its premises cover, and a suite that waits holds back its link", async () => {
-	// biome-ignore format: one row per suite
-	assert.deepEqual((await rows("select id, property_id, label, floor, area_sf, area_basis, condition from suite order by id")).map(Object.values), [
- [id(92), id(90), "Suite 100", 1, "1200.0", "rentable", "Shell"],
- [id(160), id(90), null, null, null, null, null],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				"select id, property_id, label, floor, area_sf, area_basis, condition from suite order by id",
+			)
+		).map(Object.values),
+		[
+			[id(92), id(90), "Suite 100", 1, "1200.0", "rentable", "Shell"],
+			[id(160), id(90), null, null, null, null, null],
+		],
+	);
 	assert.deepEqual(
 		(
 			await rows(

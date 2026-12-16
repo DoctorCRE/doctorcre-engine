@@ -98,21 +98,71 @@ test("current summaries keep note order; imported edits keep source ids, authors
 	const current = await rows(
 		`select id,kind,summary,happened_at::text,changed_at::text,changed_by_user_id,from_party_id from activity where id in ('${id(10)}','${id(13)}') order by id`,
 	);
-	// biome-ignore format: one row per meeting
 	assert.deepEqual(current, [
- [id(10), "meeting", "Example discussion\n\nNote 1\nExample corrected\n\nNote 2\nExample second note", "2025-01-01 00:00:00+00", "2025-01-01 03:00:00+00", id(1), null],
- [id(13), "meeting", "Example no notes", "2025-01-30 00:00:00+00", "2025-01-30 00:00:00+00", id(1), null],
- ]);
+		[
+			id(10),
+			"meeting",
+			"Example discussion\n\nNote 1\nExample corrected\n\nNote 2\nExample second note",
+			"2025-01-01 00:00:00+00",
+			"2025-01-01 03:00:00+00",
+			id(1),
+			null,
+		],
+		[
+			id(13),
+			"meeting",
+			"Example no notes",
+			"2025-01-30 00:00:00+00",
+			"2025-01-30 00:00:00+00",
+			id(1),
+			null,
+		],
+	]);
 	const history = await rows(
 		`select id,source_event->'old_value'->>'summary',source_event->'new_value'->>'summary',source_event->>'source_table',source_event->>'revision',changed_by_user_id,changed_by_job,changed_at::text from imported_change where record = '{"id":"${id(10)}"}' order by changed_at`,
 	);
-	// biome-ignore format: one row per historical edit
 	assert.deepEqual(history, [
- [id(10), null, "Example discussion", "ops.meeting", null, id(1), null, "2025-01-01 00:00:00+00"],
- [id(20), "Example discussion", "Example discussion\n\nNote 1\nExample original", "ops.meeting_note", "1", id(1), null, "2025-01-01 01:00:00+00"],
- [id(21), "Example discussion\n\nNote 1\nExample original", "Example discussion\n\nNote 1\nExample original\n\nNote 2\nExample second note", "ops.meeting_note", "1", null, "agent", "2025-01-01 02:00:00+00"],
- [id(22), "Example discussion\n\nNote 1\nExample original\n\nNote 2\nExample second note", "Example discussion\n\nNote 1\nExample corrected\n\nNote 2\nExample second note", "ops.meeting_note", "2", id(1), null, "2025-01-01 03:00:00+00"],
- ]);
+		[
+			id(10),
+			null,
+			"Example discussion",
+			"ops.meeting",
+			null,
+			id(1),
+			null,
+			"2025-01-01 00:00:00+00",
+		],
+		[
+			id(20),
+			"Example discussion",
+			"Example discussion\n\nNote 1\nExample original",
+			"ops.meeting_note",
+			"1",
+			id(1),
+			null,
+			"2025-01-01 01:00:00+00",
+		],
+		[
+			id(21),
+			"Example discussion\n\nNote 1\nExample original",
+			"Example discussion\n\nNote 1\nExample original\n\nNote 2\nExample second note",
+			"ops.meeting_note",
+			"1",
+			null,
+			"agent",
+			"2025-01-01 02:00:00+00",
+		],
+		[
+			id(22),
+			"Example discussion\n\nNote 1\nExample original\n\nNote 2\nExample second note",
+			"Example discussion\n\nNote 1\nExample corrected\n\nNote 2\nExample second note",
+			"ops.meeting_note",
+			"2",
+			id(1),
+			null,
+			"2025-01-01 03:00:00+00",
+		],
+	]);
 	const before = await snapshot();
 	await db.query("set time zone 'America/Chicago'");
 	assert.deepEqual(await run(), report);

@@ -118,10 +118,24 @@ test("types split into kind and reason, with startup renamed and other kept as a
 	);
 });
 test("deals preserve identity, times, owner, market and value, and client links use the old-id map", async () => {
-	// biome-ignore format: one row per imported deal
-	assert.deepEqual((await rows(`select name, owner_user_id, market_id, closed_value, created_at::text, changed_at::text, changed_by_user_id from deal where id = '${id(10)}'`)).map(Object.values), [
- ["Example deal 10", id(1), "a21dfc2b-f197-e0af-15a5-9603db608073", "1234.00", "2025-01-01 00:00:00+00", "2025-02-01 00:00:00+00", id(1)],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select name, owner_user_id, market_id, closed_value, created_at::text, changed_at::text, changed_by_user_id from deal where id = '${id(10)}'`,
+			)
+		).map(Object.values),
+		[
+			[
+				"Example deal 10",
+				id(1),
+				"a21dfc2b-f197-e0af-15a5-9603db608073",
+				"1234.00",
+				"2025-01-01 00:00:00+00",
+				"2025-02-01 00:00:00+00",
+				id(1),
+			],
+		],
+	);
 	assert.deepEqual(
 		await rows(
 			`select party_id, role from deal_party where deal_id = '${id(10)}' order by role`,
@@ -1420,7 +1434,6 @@ test("a verified market agent joins the deal and a name-only agent waits for rev
 test("a lane that disagrees with the account links is listed, and one awaiting brand dates is unresolved", async () => {
 	await db.query("begin");
 	try {
-		// biome-ignore format: one row per location
 		await db.query(`select set_config('engine.job', 'old_system', true);
  insert into party (id, kind, name, how_found) values ('${id(30)}', 'company', 'Example Location', 'referral'),
  ('${id(31)}', 'company', 'Example Brand', null), ('${id(32)}', 'company', 'Example Unreviewed Location', 'referral'),
