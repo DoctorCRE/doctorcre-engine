@@ -48,6 +48,7 @@ before(async () => {
 		drop view next_partner.lease_projection;
 		drop table next.document_extraction_projection;
 		drop index next.document_extraction_latest_pdf;
+		drop table next.doc_memory_note;
 		drop table next.doc_draft_rewrite, next.doc_preference_signal, next.doc_preference_learning;
 		drop table next.doc_voice_curator, next.doc_voice_private, next.doc_voice_house;
 		drop table next.doc_handled_mail;

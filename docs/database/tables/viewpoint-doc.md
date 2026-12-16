@@ -541,6 +541,21 @@ flowchart LR
   center --- n0
 ```
 
+### Doc memory note
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc memory note"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Doc preference learning
 
 ```mermaid
@@ -814,6 +829,7 @@ flowchart LR
 | [doc_link](next.doc_link.md) (`owner_user_id`, `is_account_partner`)                                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                                                     | [doc_link](next.doc_link.md) (`owner_user_id`)                                                                 |
 | [doc_local_filing](next.doc_local_filing.md) (`turn_id`, `owner_user_id`)                                            | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [doc_memory_note](next.doc_memory_note.md) (`owner_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_nudge_draft](next.doc_nudge_draft.md) (`owner_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_nudge_draft](next.doc_nudge_draft.md) (`deal_id`)                                                               | [deal](next.deal.md) (`id`)                                                                                    |
@@ -861,7 +877,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (19)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (20)
 
 ## Tables
 
@@ -892,6 +908,7 @@ Numbers count foreign keys between the two areas.
 - [Doc turn](next.doc_turn.md)
 - [Doc turn attachment](next.doc_turn_attachment.md)
 - [Doc draft rewrite](next.doc_draft_rewrite.md)
+- [Doc memory note](next.doc_memory_note.md)
 - [Doc preference learning](next.doc_preference_learning.md)
 - [Doc preference signal](next.doc_preference_signal.md)
 - [Doc handled mail](next.doc_handled_mail.md)

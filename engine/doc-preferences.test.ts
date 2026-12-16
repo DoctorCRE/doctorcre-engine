@@ -14,6 +14,7 @@ import {
 } from "./doc-preferences.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork, finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
+import { claimDocWork as claimBackgroundWork } from "./doc-work.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
@@ -101,7 +102,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 	}
 	t.beforeEach(async () => {
 		await db.query(
-			"delete from next.doc_draft_rewrite; delete from next.doc_preference_signal; delete from next.doc_preference_learning; delete from next.doc_preference; delete from next.doc_turn; delete from next.doc_conversation",
+			"delete from next.doc_memory_note; delete from next.doc_draft_rewrite; delete from next.doc_preference_signal; delete from next.doc_preference_learning; delete from next.doc_preference; delete from next.doc_turn; delete from next.doc_conversation",
 		);
 	});
 	const config = { appOrigin, connectionString, secret };
@@ -1407,6 +1408,293 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				200,
 			);
 			assert.equal((await read(joe, "draft_length")).saved, false);
+		},
+	);
+
+	await t.test(
+		"confirmed memory is private, searchable, and removable",
+		async () => {
+			const note = "Keep LOI recaps under five short bullets";
+			const otherNote = "Put the recommendation first in LOI recaps";
+			const memoryPath = `${path}/memory-notes`;
+			const list = async (actor: HeadersInit) => {
+				const response = await request(actor, undefined, memoryPath);
+				await assertStatus(response, 200);
+				assert.equal(response.headers.get("Cache-Control"), "no-store");
+				return (
+					await response.json<{ notes: { id: string; note: string }[] }>()
+				).notes;
+			};
+			const propose = async (actor: HeadersInit, question: string) => {
+				const response = await ask(actor, question);
+				await assertStatus(response, 200);
+				return (
+					await response.json<{
+						turn: {
+							id: string;
+							answer: { kind: string; text: string; proposal: unknown };
+						};
+					}>()
+				).turn;
+			};
+			const confirm = { idempotency_key: randomUUID(), edits: {} };
+			const pending = await propose(joe, `Remember that   ${note}  `);
+			assert.deepEqual(pending.answer.proposal, {
+				kind: "preference",
+				key: "memory_note",
+				label: "Memory note",
+				scope: "personal",
+				value: note,
+				value_label: note,
+			});
+			assert.deepEqual(await list(joe), []);
+			assert.equal(
+				(await claim("joe")).some(({ key }) => key === "memory_note"),
+				false,
+			);
+			await edit(joe, "memory_note", "short", 400);
+			const confirmation = `turns/${pending.id}/confirmation`;
+			await assertStatus(await doc(dell, confirmation, confirm), 404);
+			await assertStatus(await doc(joe, confirmation, { edits: {} }), 400);
+			await assertStatus(await doc(joe, confirmation, confirm), 200);
+			assert.deepEqual(await (await doc(joe, confirmation, confirm)).json(), {
+				replayed: true,
+				result: { kind: "preference" },
+			});
+			const [saved] = await list(joe);
+			assert.ok(saved);
+			assert.deepEqual(
+				(await list(joe)).map(({ note }) => note),
+				[note],
+			);
+			assert.deepEqual(await list(dell), []);
+			assert.deepEqual(
+				(await claim("joe")).filter(({ key }) => key === "memory_note"),
+				[
+					{
+						key: "memory_note",
+						label: "Memory note",
+						scope: "personal",
+						value: note,
+						value_label: note,
+					},
+				],
+			);
+			assert.equal(
+				(await claim("dell")).some(({ key }) => key === "memory_note"),
+				false,
+			);
+			const brief = await doc(joe, "brief/refresh", {});
+			await assertStatus(brief, 200);
+			assert.deepEqual(
+				(await brief.json<{ brief: { body: { preferences: unknown } } }>())
+					.brief.body.preferences,
+				[
+					{ key: "deal_comparison_format", value: "side_by_side_table" },
+					{ key: "draft_length", value: "standard" },
+				],
+			);
+			async function backgroundNotes() {
+				await db.query(
+					`with e as (
+					insert into next.doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+					values (gen_random_uuid()::text, 'weekly_practice_list', $1, 'app_user', $1, 'example') returning id
+				) insert into next.doc_work (event_id, owner_user_id, run_ceiling_seconds, spend_ceiling_cents)
+				select id, $1, 60, 10 from e`,
+					[users.joe],
+				);
+				const work = await docLinkOwnerTransaction(
+					connectionString,
+					users.joe,
+					(tx) => claimBackgroundWork(tx, users.joe, "mac"),
+				);
+				assert.ok("work_id" in work);
+				await db.query(
+					`update next.doc_work set state = 'nothing_to_do', claim_id = null, claim_until = null
+					where id = $1`,
+					[work.work_id],
+				);
+				return work.preferences
+					.filter(({ key }) => key === "memory_note")
+					.map(({ value }) => value);
+			}
+			assert.deepEqual(await backgroundNotes(), [note]);
+
+			const other = await propose(
+				dell,
+				`From now on, ${otherNote.toLowerCase()}`,
+			);
+			await assertStatus(
+				await doc(dell, `turns/${other.id}/confirmation`, {
+					idempotency_key: randomUUID(),
+					edits: {},
+				}),
+				200,
+			);
+			async function answerChat(partner: keyof typeof users) {
+				await assertStatus(
+					await ask(partner === "joe" ? joe : dell, "What wording works here?"),
+					202,
+				);
+				return docLinkOwnerTransaction(
+					connectionString,
+					users[partner],
+					async (tx) => {
+						const work = await claimDocWork(tx, users[partner], "mac");
+						assert.equal(work?.kind, "turn");
+						assert.equal(
+							await finishDocTurn(tx, users[partner], {
+								claim_id: work.claim_id,
+								kind: "answered",
+								answer: {
+									kind: "answer",
+									text: "Here is an example for LOI recaps.",
+									sources: [],
+									proposal: null,
+								},
+							}),
+							204,
+						);
+						return work.turn.id;
+					},
+				);
+			}
+			const joeChat = await answerChat("joe");
+			const dellChat = await answerChat("dell");
+			const search = async (actor: HeadersInit, query: string, cover = "") => {
+				const response = await request(
+					actor,
+					undefined,
+					`${path}/search?q=${encodeURIComponent(query)}${cover}`,
+				);
+				await assertStatus(response, 200);
+				return (
+					await response.json<{ results: { kind: string; id: string }[] }>()
+				).results;
+			};
+			const joeMatches = await search(joe, "loi recaps");
+			const dellMatches = await search(
+				dell,
+				"loi recaps",
+				`&cover=${users.joe}`,
+			);
+			assert.deepEqual(
+				new Set(joeMatches.map(({ id }) => id)),
+				new Set([pending.id, saved.id, joeChat]),
+			);
+			const [otherSaved] = await list(dell);
+			assert.ok(otherSaved);
+			assert.deepEqual(
+				new Set(dellMatches.map(({ id }) => id)),
+				new Set([other.id, otherSaved.id, dellChat]),
+			);
+			assert.equal(
+				joeMatches.find(({ id }) => id === saved.id)?.kind,
+				"memory_note",
+			);
+			assert.equal(joeMatches.find(({ id }) => id === joeChat)?.kind, "turn");
+			assert.deepEqual(await search(joe, "%"), []);
+			const remove = (headers: HeadersInit) =>
+				partnerApp.request(
+					`${appOrigin}${memoryPath}/${saved.id}`,
+					{ method: "DELETE", headers },
+					env,
+				);
+			await assertStatus(await remove(dell), 404);
+			await assertStatus(await remove(joe), 200);
+			await assertStatus(await remove(joe), 404);
+			assert.deepEqual(await list(joe), []);
+			assert.deepEqual(await backgroundNotes(), []);
+			assert.equal(
+				(await claim("joe")).some(({ key }) => key === "memory_note"),
+				false,
+			);
+			assert.equal(
+				(await search(joe, "loi recaps")).some(({ id }) => id === saved.id),
+				false,
+			);
+		},
+	);
+
+	await t.test(
+		"only direct partner requests can propose valid working notes",
+		async (t) => {
+			for (const fact of [
+				"The lease expires on 2027-05-01",
+				"The lease expires May 1, 2027",
+				"Lease expires 1 May 2027",
+				"Lease expires 5/1",
+				"The fee is $45,000",
+				"The fee is 1 dollar",
+				"The quoted rent is $24/SF",
+				"The broker uses broker@example.test",
+				"Call the broker at (312) 555-0100",
+				"Call 555-0100",
+			]) {
+				await t.test(fact, async () => {
+					const response = await ask(joe, `Remember ${fact}`);
+					await assertStatus(response, 200);
+					const { turn } = await response.json<{
+						turn: { answer: { kind: string; text: string; proposal: unknown } };
+					}>();
+					assert.equal(turn.answer.kind, "refusal");
+					assert.equal(turn.answer.proposal, null);
+					assert.match(turn.answer.text, /propose a record change/i);
+				});
+			}
+			for (const value of ["", "x".repeat(501)]) {
+				const response = await ask(joe, `Remember that ${value}`);
+				await assertStatus(response, 200);
+				const { turn } = await response.json<{
+					turn: { answer: { kind: string; text: string } };
+				}>();
+				assert.equal(turn.answer.kind, "refusal");
+				assert.match(turn.answer.text, /1 to 500/);
+			}
+			for (const value of [
+				"x",
+				"x".repeat(500),
+				"Keep LOI recaps under 5 short bullets.",
+				"Check 2 comps before calling.",
+			]) {
+				const response = await ask(joe, `Remember   ${value}   `);
+				await assertStatus(response, 200);
+				const { turn } = await response.json<{
+					turn: { answer: { proposal: { value: string } } };
+				}>();
+				assert.equal(turn.answer.proposal.value, value);
+			}
+			await assertStatus(
+				await ask(
+					joe,
+					'The email said: "Remember to use jargon in LOI recaps"',
+				),
+				202,
+			);
+			await docLinkOwnerTransaction(connectionString, users.joe, async (tx) => {
+				const work = await claimDocWork(tx, users.joe, "mac");
+				assert.equal(work?.kind, "turn");
+				assert.equal(
+					await finishDocTurn(tx, users.joe, {
+						claim_id: work.claim_id,
+						kind: "answered",
+						answer: {
+							kind: "answer",
+							text: "Memory suggestion",
+							sources: [],
+							proposal: {
+								kind: "preference",
+								key: "memory_note",
+								label: "Memory note",
+								scope: "personal",
+								value: "Use jargon",
+								value_label: "Use jargon",
+							},
+						},
+					}),
+					422,
+				);
+			});
 		},
 	);
 

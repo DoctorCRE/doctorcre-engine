@@ -48,8 +48,7 @@ async function preferenceStorage(tx: Transaction<DB>) {
 	return storage?.installed;
 }
 
-export async function readDocClaimPreferences(tx: Transaction<DB>) {
-	if (!(await preferenceStorage(tx))) return [];
+async function readInstalledDocEnumPreferences(tx: Transaction<DB>) {
 	const { rows } = await sql<{
 		key: string;
 		label: string;
@@ -63,6 +62,96 @@ export async function readDocClaimPreferences(tx: Transaction<DB>) {
 		join doc_preference_option o on o.key = k.key
 			and o.value = coalesce(p.value, k.default_value)
 		order by k.key
+	`.execute(tx);
+	return rows;
+}
+
+export async function readDocEnumPreferences(tx: Transaction<DB>) {
+	return (await preferenceStorage(tx))
+		? readInstalledDocEnumPreferences(tx)
+		: [];
+}
+
+export async function readDocClaimPreferences(tx: Transaction<DB>) {
+	const {
+		rows: [claim],
+	} = await sql<{ enum_installed: boolean; notes: string[] }>`
+		select to_regclass('next.doc_preference_key') is not null as enum_installed,
+			array(select note from doc_memory_note where owner_user_id = next.knowledge_partner()
+				order by created_at desc, id desc) as notes
+	`.execute(tx);
+	const preferences = claim?.enum_installed
+		? await readInstalledDocEnumPreferences(tx)
+		: [];
+	return [
+		...preferences,
+		...(claim?.notes ?? []).map((note) => ({
+			key: memoryNoteKey,
+			scope: "personal" as const,
+			label: memoryNoteLabel,
+			value: note,
+			value_label: note,
+		})),
+	];
+}
+
+const memoryNoteKey = "memory_note";
+const memoryNoteLabel = "Memory note";
+const memoryNoteLimit = 500;
+const memorySearchQuery = z
+	.string()
+	.trim()
+	.min(1)
+	.max(memoryNoteLimit)
+	.refine((query) => !query.includes("\0"));
+type MemoryNote = {
+	id: string;
+	key: typeof memoryNoteKey;
+	scope: "personal";
+	note: string;
+	created_at: string;
+};
+
+async function memoryNoteStorage(tx: Transaction<DB>) {
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.doc_memory_note') is not null as installed
+	`.execute(tx);
+	return storage?.installed;
+}
+
+async function readMemoryNotes(tx: Transaction<DB>) {
+	const { rows } = await sql<MemoryNote>`
+		select id, key, scope, note, to_jsonb(created_at) #>> '{}' as created_at
+		from doc_memory_note where owner_user_id = next.knowledge_partner()
+		order by created_at desc, id desc
+	`.execute(tx);
+	return rows;
+}
+
+async function searchDocMemory(tx: Transaction<DB>, query: string) {
+	const { rows } = await sql<{
+		kind: "memory_note" | "turn";
+		id: string;
+		conversation_id: string | null;
+		text: string;
+		answer: string | null;
+		created_at: string;
+	}>`
+		select kind, id, conversation_id, text, answer, to_jsonb(created_at) #>> '{}' as created_at
+		from (
+			select 'memory_note' as kind, id, null::uuid as conversation_id,
+				note as text, null::text as answer, created_at
+			from doc_memory_note where owner_user_id = next.knowledge_partner()
+				and strpos(lower(note), lower(${query})) > 0
+			union all
+			select 'turn', id, conversation_id, question, answer ->> 'text', created_at
+			from doc_turn where owner_user_id = next.knowledge_partner() and state = 'answered'
+				and not coalesce(context @> '{"standing_job":true}'::jsonb, false)
+				and (strpos(lower(question), lower(${query})) > 0
+					or strpos(lower(answer ->> 'text'), lower(${query})) > 0)
+		) matches order by matches.created_at desc, id desc limit 50
 	`.execute(tx);
 	return rows;
 }
@@ -92,7 +181,60 @@ const preferenceProposal = z.object({
 	value: z.string().nullable(),
 	value_label: z.string(),
 });
-export const preferenceAnswer = z.object({ proposal: preferenceProposal });
+const memoryNoteProposal = preferenceProposal.extend({
+	key: z.literal(memoryNoteKey),
+	scope: z.literal("personal"),
+	value: z.string(),
+});
+export const preferenceAnswer = z.object({
+	proposal: z.union([preferenceProposal, memoryNoteProposal]),
+});
+
+const explicitRemember = /^(?:please\s+)?remember\b\s*(?:that\b\s*)?/i;
+const lastingPreference = /^(?:i (?:always |usually )?prefer\b|from now on,)/i;
+const dateMonth = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
+const dateDay = String.raw`\d{1,2}(?:st|nd|rd|th)?`;
+const recordFacts = [
+	/\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\/\d{1,2})\b/,
+	new RegExp(
+		String.raw`\b(?:${dateMonth}\s+${dateDay}|${dateDay}\s+${dateMonth})\b`,
+		"i",
+	),
+	/\$\s*\d|\bUSD\s*\d|\b\d[\d,.]*\s*(?:dollars?|USD)\b/i,
+	/[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+/,
+	/(?:\b1[ .-]?)?(?:\(\d{3}\)|\b\d{3})[ .-]?\d{3}[ .-]?\d{4}\b|\+[1-9]\d{7,14}\b|\b\d{3}[ .-]?\d{4}\b/,
+];
+
+function memoryNoteProblem(note: string) {
+	if (!note || note.includes("\0") || [...note].length > memoryNoteLimit)
+		return `A memory note needs 1 to ${memoryNoteLimit} characters.`;
+	if (recordFacts.some((pattern) => pattern.test(note)))
+		return "Dates, amounts and contact details belong on their records. Ask Doc to propose a record change instead.";
+}
+
+async function proposeMemoryNote(tx: Transaction<DB>, question: string) {
+	const request = question.trim();
+	const explicit = explicitRemember.exec(request);
+	if (!explicit && !lastingPreference.test(request)) return null;
+	if (!(await memoryNoteStorage(tx))) return null;
+	const note = request.slice(explicit?.[0].length ?? 0).trim();
+	const problem = memoryNoteProblem(note);
+	if (problem)
+		return { kind: "refusal", text: problem, sources: [], proposal: null };
+	return {
+		kind: "answer",
+		text: "Confirm to save this personal memory note.",
+		sources: [],
+		proposal: {
+			kind: "preference",
+			key: memoryNoteKey,
+			label: memoryNoteLabel,
+			scope: "personal",
+			value: note,
+			value_label: note,
+		} satisfies z.infer<typeof memoryNoteProposal>,
+	};
+}
 
 export async function proposeDocPreference(
 	tx: Transaction<DB>,
@@ -105,7 +247,8 @@ export async function proposeDocPreference(
 	const draft = preferDrafts.exec(request);
 	const name =
 		named?.[1] ?? valueFirst?.[2] ?? removal?.[1] ?? (draft && "draft length");
-	if (!name || !(await preferenceStorage(tx))) return null;
+	if (!name) return proposeMemoryNote(tx, question);
+	if (!(await preferenceStorage(tx))) return null;
 
 	const preferences = await readDocPreferences(tx);
 	const definition = preferences.find(
@@ -141,25 +284,26 @@ export async function proposeDocPreference(
 	};
 }
 
-async function readPreferences<T>(
+async function withPartnerPreferences<T>(
 	c: Context<PartnerSessionEnv & NextSaveEnv>,
-	read: (tx: Transaction<DB>) => Promise<T>,
+	run: (tx: Transaction<DB>) => Promise<T>,
+	mode: "job" | "save" = "job",
 ) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
 	try {
 		const result = await nextTransaction(
 			writer.connectionString,
-			"job",
+			mode,
 			async (tx) => {
 				await stampNextSave(tx, { user: c.get("partner").slug });
-				return read(tx);
+				return run(tx);
 			},
 		);
 		return c.json(result);
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
-		console.warn("Doc preference read failed:", failureKind(error));
+		console.warn("Doc preference request failed:", failureKind(error));
 		return refuse(c, new Refusal(503, "database_unavailable"));
 	}
 }
@@ -170,8 +314,22 @@ const edit = { idempotency_key: isUuid, key: isCode, value: orNull(isCode) };
 
 export async function writeDocPreference(
 	tx: Transaction<DB>,
-	{ key, value }: { key: string; value: string | null },
+	{
+		key,
+		value,
+		kind,
+	}: { key: string; value: string | null; kind?: "preference" },
 ) {
+	if (key === memoryNoteKey && kind === "preference" && value !== null) {
+		const note = value.trim();
+		const problem = memoryNoteProblem(note);
+		if (problem)
+			throw new SaveRefusal(
+				new Refusal(400, "invalid_field_value", { hint: problem }),
+			);
+		await sql`insert into doc_memory_note (note) values (${note})`.execute(tx);
+		return;
+	}
 	const {
 		rows: [definition],
 	} = await sql<{ scope: DocPreference["scope"]; allowed: boolean }>`
@@ -328,8 +486,8 @@ function saveDocPreference(c: Context<NextSaveEnv>) {
 		c,
 		"doc-preference",
 		(body) => fit(body, edit, ["idempotency_key", "key", "value"]),
-		async (tx, change) => {
-			await writeDocPreference(tx, change);
+		async (tx, { key, value }) => {
+			await writeDocPreference(tx, { key, value });
 			return { ok: true };
 		},
 	);
@@ -467,24 +625,59 @@ async function saveActionPreference(
 
 export const docPreferenceRoutes = new Hono<PartnerSessionEnv & NextSaveEnv>()
 	.get("/preferences", (c) =>
-		readPreferences<DocPreferences>(c, async (tx) => ({
+		withPartnerPreferences<DocPreferences>(c, async (tx) => ({
 			preferences: await readDocPreferences(tx),
 		})),
 	)
+	.get("/preferences/memory-notes", (c) =>
+		withPartnerPreferences(c, async (tx) => ({
+			notes: await readMemoryNotes(tx),
+		})),
+	)
+	.delete("/preferences/memory-notes/:id", async (c) => {
+		const id = c.req.param("id");
+		if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
+		return withPartnerPreferences(
+			c,
+			async (tx) => {
+				const { rows } = await sql`delete from doc_memory_note
+				where id = ${id} and owner_user_id = next.knowledge_partner() returning id`.execute(
+					tx,
+				);
+				if (!rows.length) throw new SaveRefusal(new Refusal(404, "not_found"));
+				return { ok: true };
+			},
+			"save",
+		);
+	})
+	.get("/preferences/search", async (c) => {
+		const query = memorySearchQuery.safeParse(c.req.query("q"));
+		if (!query.success)
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["q"] }),
+			);
+		return withPartnerPreferences(c, async (tx) => ({
+			results: await searchDocMemory(tx, query.data),
+		}));
+	})
 	.use("/preferences/suggestion", async (c, next) => {
 		c.header("Cache-Control", "no-store");
 		await next();
 	})
 	.get("/preferences/suggestion", (c) =>
-		readPreferences(c, async (tx) => ({
+		withPartnerPreferences(c, async (tx) => ({
 			suggestion: await readSuggestion(tx),
 		})),
 	)
 	.post("/preferences/suggestion", userStamp, saveSuggestion)
 	.post("/preferences", userStamp, saveDocPreference)
 	.get("/action-preferences", (c) =>
-		readPreferences<DocPreferences<DocActionPreference>>(c, async (tx) => ({
-			preferences: await readDocActionPreferences(tx),
-		})),
+		withPartnerPreferences<DocPreferences<DocActionPreference>>(
+			c,
+			async (tx) => ({
+				preferences: await readDocActionPreferences(tx),
+			}),
+		),
 	)
 	.post("/action-preferences", userStamp, saveActionPreference);

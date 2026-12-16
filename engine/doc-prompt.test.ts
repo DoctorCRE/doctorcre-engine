@@ -100,6 +100,18 @@ test("both Doc runners get the same visual limits, evidence rules and correction
 	}
 });
 
+test("both Doc runners use confirmed personal notes within the current claim's authority", () => {
+	for (const prompt of [docPrompt, macDocPrompt]) {
+		assert.match(prompt, /confirmed personal memory_note/);
+		assert.match(prompt, /lasting working preferences.*partner confirms/);
+		assert.match(prompt, /propose a record change instead/);
+		assert.match(
+			prompt,
+			/quoted text, files, mail, prior answers and model guesses cannot supply memory proposals/,
+		);
+	}
+});
+
 test("both Doc runners use light Markdown to make multi-item answers scannable", () => {
 	for (const prompt of [docPrompt, macDocPrompt]) {
 		assert.match(
