@@ -39,7 +39,7 @@
 .website-masthead:not(:has(.website-brand)) { grid-template-areas: "title nav"; }
 .website-masthead h1 { grid-area: title; }
 .website-masthead nav { grid-area: nav; }
-.website-brand { grid-area: brand; display: flex; align-items: center; min-block-size: 40px; color: var(--website-brand); font-weight: var(--font-weight-strong); }
+.website-brand { grid-area: brand; display: flex; align-items: center; min-block-size: 40px; color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .website-brand img { block-size: 40px; inline-size: auto; max-inline-size: 200px; object-fit: contain; }
 .website-masthead nav { display: flex; gap: var(--space-1); justify-self: end; overflow-x: auto; }
 .website-masthead nav button,

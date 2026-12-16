@@ -356,3 +356,10 @@ test("website spacing uses only the shared 4px spacing steps", async () => {
       assert.match(token, /^(?:0|auto|var\(--space-[1-7]\))$/, `${property}: ${value.trim()}`);
   }
 });
+
+test("website brand name keeps readable text color and leaves brand color to the accent border", async () => {
+  const css = await readFile(new URL("../css/presentation-website.css", import.meta.url), "utf8");
+  const brandRule = /\.website-brand\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(brandRule, /(?:^|;)\s*color:\s*var\(--fg-1\)/);
+  assert.doesNotMatch(brandRule, /(?:^|;)\s*color:\s*var\(--website-brand\)/);
+});
