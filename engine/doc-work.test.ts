@@ -493,7 +493,7 @@ test("a contact hold and a proposal constraint leave the valid step pending", as
 	assert.deepEqual(item.draft_ids, []);
 });
 
-test("an edit during a deal claim requeues once with the current change ID", async (t) => {
+async function queuedDeal(t: TestContext) {
 	const f = await fixture(t);
 	const id = randomUUID();
 	const version = async () =>
@@ -511,6 +511,11 @@ test("an edit during a deal claim requeues once with the current change ID", asy
 		[id, f.owner, f.deal, original],
 	);
 	await f.queue(id);
+	return { f, version, original };
+}
+
+test("an edit during a deal claim requeues once with the current change ID", async (t) => {
+	const { f, version, original } = await queuedDeal(t);
 	const first = await f.claim();
 	assert.equal(first.event.source_version, original);
 	await f.db.query(
@@ -539,6 +544,34 @@ test("an edit during a deal claim requeues once with the current change ID", asy
 		).state,
 		"ready",
 	);
+});
+
+test("manual Retry after two stale finishes claims the latest deal version", async (t) => {
+	const { f, version } = await queuedDeal(t);
+	const ready = { outcome: "ready", title: "Review", why_now: "Due today" };
+	for (const attempt of [1, 2]) {
+		const claim = await f.claim();
+		assert.equal(claim.event.source_version, await version());
+		await f.db.query(
+			`set local engine.user_id='${f.owner}'; update deal set name='Example edit ${attempt}' where id='${f.deal}'`,
+		);
+		const result = await f.finish(claim.claim_id, {
+			...ready,
+			source_version: claim.event.source_version,
+		});
+		assert.equal(result.error, "stale_source");
+	}
+	const [failed] = (await f.list()).strip.failed_items;
+	assert.equal(failed?.failure, "stale_source");
+	await f.request("joe", failed.id);
+	const retry = await f.claim();
+	assert.equal(retry.work_id, failed.id);
+	assert.equal(retry.event.source_version, await version());
+	const result = await f.finish(retry.claim_id, {
+		...ready,
+		source_version: retry.event.source_version,
+	});
+	assert.equal(result.state, "ready");
 });
 
 test("outbound mail to a held contact cannot receive a pending reply", async (t) => {

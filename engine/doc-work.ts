@@ -48,7 +48,7 @@ function sourceVersion(atClaim = false) {
 	), e.source_version)`;
 }
 
-const claimedVersion = sql`case when w.attempts > 1 then ${sourceVersion(true)} else e.source_version end`;
+const claimedVersion = sql`case when w.attempts > 0 then ${sourceVersion(true)} else e.source_version end`;
 
 const eventFacts = sql`
 	select e.id as event_id, e.owner_user_id, e.kind, e.record_kind, e.record_id, e.source_version,
