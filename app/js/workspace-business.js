@@ -1874,7 +1874,7 @@ function renderRecordPanel() {
       : null;
     const stepSlot = partySavesOn() && document.documentElement.hasAttribute("data-home-today-from-engine")
       ? el("section", { "class": "record-section", "data-step-slot": "" }) : "";
-    dom.panelBody.replaceChildren(fragment([stepSlot, dataset === 'vendors' ? [vendorOutreachHtml(payload.record), vendorContactsHtml(payload.record), conversationsHtml(payload.record), el("section", { "id": "cardSectionSlot" }), partnershipHtml(payload.record), vendorClientNeedsHtml(payload.record), partySavesOn() && sharedNotesOn() ? el("section", { "class": "record-section" }, el("h3", null, "Shared note"), sharedNoteForm(document)) : ""] : el("section", { "id": "cardSectionSlot" }), el("div", { "class": "detail-columns" }, sections), dataset === "clients" ? clientNote(payload.record) : "", referenceDetails, activityHtml(payload.record.id), el("p", { "class": "observed" }, updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE))]));
+    dom.panelBody.replaceChildren(fragment([stepSlot, dataset === 'vendors' ? [vendorOutreachHtml(payload.record), vendorContactsHtml(payload.record), conversationsHtml(payload.record), el("section", { "id": "cardSectionSlot" }), partnershipHtml(payload.record), vendorClientNeedsHtml(payload.record), partySavesOn() && sharedNotesOn() ? el("section", { "class": "record-section" }, el("h3", null, "Shared activity"), sharedNoteForm(document)) : ""] : el("section", { "id": "cardSectionSlot" }), el("div", { "class": "detail-columns" }, sections), dataset === "clients" ? clientNote(payload.record) : "", referenceDetails, activityHtml(payload.record.id), el("p", { "class": "observed" }, updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE))]));
     dom.panelBody.dataset.recordId = payload.record.id;
     dom.panelBody.querySelector("#cardSectionSlot")?.replaceWith(cardSectionHost(dataset, payload.record));
     restorePanelState();
@@ -1894,6 +1894,7 @@ function renderRecordPanel() {
           vendorSharedNote = { id: record.id, actor: actor.slug, ...createSharedNote(
             { kind: "vendor", id: record.id }, actor.slug,
             () => { if (view.recordId === record.id) void loadActivity(record.id, record); },
+            { callPartyId: record.party_id ?? record.id },
           ) };
         }
         vendorSharedNote.mount(form);
@@ -1948,19 +1949,18 @@ function paintPaneChrome(record) {
     outreach ? paneButton("Email", { "data-launch-vendor-email": "" })
       : record?.email ? el("a", { "class": "v2-btn v2-btn--secondary", "href": `mailto:${record.email}` }, "Email")
       : paneButton("Email", { "disabled": "", "title": "No email recorded" }),
-    paneButton("Log a call", noteForm ? { "data-pane-note": "Called " } : noNote),
-    paneButton("Add note", noteForm ? { "data-pane-note": "" } : noNote),
+    paneButton("Log a call", noteForm ? { "data-pane-note": "call" } : noNote),
+    paneButton("Add note", noteForm ? { "data-pane-note": "note" } : noNote),
   ];
   const content = fragment(actions);
   if (!sameChildren(dom.panelFooter, content)) dom.panelFooter.replaceChildren(content);
 }
 
-// Log a call and Add note open the record's own note form, a call starting its line for the partner.
-function openNoteForm(start) {
+function openNoteForm(kind) {
   const form = dom.panelBody.querySelector("form.activity-note");
   const field = form?.elements.text;
   if (!field || form.hidden) return;
-  if (start && !field.value.trim()) field.value = start;
+  vendorSharedNote.open(form, kind);
   form.scrollIntoView({ block: "nearest" });
   field.focus();
 }

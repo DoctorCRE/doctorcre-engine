@@ -14,7 +14,9 @@ const summary = "Discussed synthetic financing options.";
 const html = await readFile(new URL("../business.html", import.meta.url), "utf8");
 await ensureBrowserAssets();
 const { directoryFixture } = await import("./fixtures/vendor-directory.synthetic.mjs");
-const { outputFiles: [entry] } = await build({
+const {
+  outputFiles: [entry],
+} = await build({
   entryPoints: [fileURLToPath(new URL("../js/workspace-business.js", import.meta.url))],
   bundle: true,
   write: false,
@@ -23,6 +25,7 @@ const { outputFiles: [entry] } = await build({
   loader: { ".css": "empty" },
 });
 assert.ok(entry);
+const script = entry.text;
 
 async function openVendor(t: TestContext) {
   const { window } = new JSDOM(html, {
@@ -31,7 +34,11 @@ async function openVendor(t: TestContext) {
   });
   t.after(() => window.close());
   const { document } = window;
-  for (const flag of ["data-clients-vendors-from-engine", "data-deals-saves-from-engine", "data-home-today-from-engine"]) {
+  for (const flag of [
+    "data-clients-vendors-from-engine",
+    "data-deals-saves-from-engine",
+    "data-home-today-from-engine",
+  ]) {
     document.documentElement.setAttribute(flag, "");
   }
   document.documentElement.dataset.partnerSignIn = "engine";
@@ -77,8 +84,10 @@ async function openVendor(t: TestContext) {
     });
   }
 
-  window.eval(entry.text);
-  const form = await waitFor(() => document.querySelector<HTMLFormElement>("#recordBody form.activity-note:not([hidden])"));
+  window.eval(script);
+  const form = await waitFor(() =>
+    document.querySelector<HTMLFormElement>("#recordBody form.activity-note:not([hidden])"),
+  );
   return {
     select(label: string) {
       const action = [...document.querySelectorAll<HTMLButtonElement>("#recordFooter button")].find(
@@ -95,7 +104,7 @@ async function openVendor(t: TestContext) {
       field.value = summary;
       field.dispatchEvent(new window.Event("input", { bubbles: true }));
       button.click();
-      await waitFor(() => button.disabled ? null : true);
+      await waitFor(() => (button.disabled ? null : true));
       assert.equal(writes.length, previousWrites + 1);
       const body = writes.at(-1);
       assert.ok(body, form.querySelector('[role="status"]')?.textContent ?? "Expected an activity POST");

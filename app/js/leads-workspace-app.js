@@ -66,14 +66,14 @@ export const sharedNotesOn = (doc = document) => dealsSaveToEngine(doc) &&
 export const sharedNoteForm = (doc = document) => {
   const { el } = dom(doc);
   return el("form", { "class": "activity-note" },
-  el("label", null, "Note ", el("textarea", { "name": "text", "rows": "2", "maxlength": "10000", "required": "" })),
+  el("label", null, el("span", { "data-activity-label": "" }, "Note"), " ", el("textarea", { "name": "text", "rows": "2", "maxlength": "10000", "required": "" })),
   " ",
   el("button", { "class": "btn", "type": "submit" }, "Add note"),
   el("p", { "role": "status" }),
   );
 };
 
-export function createSharedNote(target, actor, onSaved) {
+export function createSharedNote(target, actor, onSaved, { callPartyId } = {}) {
   let value = "", typedAt = null, confirmedPrefix = null, attempt = null, saving = false, message = "";
   const forms = new Map();
   const other = actor === "joe" ? "Dell" : actor === "dell" ? "Joe" : null;
@@ -82,6 +82,53 @@ export function createSharedNote(target, actor, onSaved) {
     const body = await response.json();
     if (!response.ok || !UUID.test(body?.cover?.user_id ?? "")) throw Error(`Couldn’t find ${other}. Try again.`);
     return body.cover.user_id;
+  }
+
+  async function saveActivity(kind, summary, addressed) {
+    const session = await privateSession()?.verify({ fresh: true });
+    if (!session || session.actor.slug !== actor) throw Error(`Sign in again to save this ${kind}.`);
+    if (attempt?.summary !== summary || attempt.kind !== kind || attempt.addressed !== addressed)
+      attempt = { summary, kind, addressed, key: crypto.randomUUID() };
+    if (addressed && !attempt.partner) attempt.partner = await addressedPartner();
+    const filing = kind === "call" ? { about: [{ party_id: callPartyId }] } : {
+      target, ...(attempt.partner && { addressed_partner_id: attempt.partner }),
+    };
+    const response = await sessionFetch("/api/engine/activities", {
+      method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({ kind, summary, idempotency_key: attempt.key, ...filing }),
+    });
+    const receipt = await response.json();
+    return response.ok && UUID.test(receipt?.activity_id ?? "") && (!addressed || UUID.test(receipt?.partner_ask_id ?? ""));
+  }
+
+  function paint() {
+    for (const [mounted, picker] of forms) {
+      if (!mounted.isConnected) {
+        forms.delete(mounted);
+        continue;
+      }
+      picker.hidden = true;
+      mounted.elements.text.value = value;
+      mounted.elements.text.disabled = saving;
+      const button = mounted.querySelector('button[type="submit"]');
+      if (button) button.disabled = saving;
+      const label = mounted.querySelector("[data-activity-label]");
+      if (label) {
+        const call = mounted.dataset.activityKind === "call";
+        label.textContent = call ? "Call summary" : "Note";
+        button.textContent = call ? "Log a call" : "Add note";
+      }
+      mounted.querySelector('[role="status"]').textContent = message;
+    }
+  }
+
+  function open(form, kind) {
+    if (saving || kind === (form.dataset.activityKind ?? "note")) return;
+    form.dataset.activityKind = kind;
+    typedAt = null;
+    confirmedPrefix = null;
+    message = "";
+    paint();
   }
 
   function mount(form) {
@@ -97,20 +144,6 @@ export function createSharedNote(target, actor, onSaved) {
     status.before(mention);
     forms.set(form, mention);
 
-    function paint() {
-      for (const [mounted, picker] of forms) {
-        if (!mounted.isConnected) {
-          forms.delete(mounted);
-          continue;
-        }
-        picker.hidden = true;
-        mounted.elements.text.value = value;
-        mounted.elements.text.disabled = saving;
-        const button = mounted.querySelector('button[type="submit"]');
-        if (button) button.disabled = saving;
-        mounted.querySelector('[role="status"]').textContent = message;
-      }
-    }
     paint();
     field.addEventListener("beforeinput", () => {
       if (confirmedPrefix && field.selectionStart < confirmedPrefix.length) {
@@ -121,6 +154,7 @@ export function createSharedNote(target, actor, onSaved) {
     });
     field.addEventListener("input", (event) => {
       value = field.value;
+      if (form.dataset.activityKind === "call") return;
       if (confirmedPrefix && (!value.startsWith(confirmedPrefix) || /^\w/.test(value.slice(confirmedPrefix.length)))) {
         confirmedPrefix = null;
         message = "";
@@ -155,35 +189,24 @@ export function createSharedNote(target, actor, onSaved) {
       event.preventDefault();
       const summary = value.trim();
       if (!summary || saving) return;
-      const addressed = confirmedPrefix !== null;
+      const kind = form.dataset.activityKind === "call" ? "call" : "note";
+      const activityName = kind === "call" ? "Call" : "Note";
+      const addressed = kind === "note" && confirmedPrefix !== null;
       saving = true;
       typedAt = null;
-      mention.hidden = true;
-      message = "Saving note…";
+      message = `Saving ${kind}…`;
       paint();
       try {
-        const session = await privateSession()?.verify({ fresh: true });
-        if (!session || session.actor.slug !== actor) throw Error("Sign in again to save this note.");
-        if (attempt?.summary !== summary || attempt.addressed !== addressed)
-          attempt = { summary, addressed, key: crypto.randomUUID() };
-        if (addressed && !attempt.partner) {
-          attempt.partner = await addressedPartner();
-        }
-        const response = await sessionFetch("/api/engine/activities", {
-          method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10_000),
-          body: JSON.stringify({ kind: "note", summary, target, idempotency_key: attempt.key,
-            ...(attempt.partner && { addressed_partner_id: attempt.partner }) }),
-        });
-        const receipt = await response.json();
-        if (!response.ok || !UUID.test(receipt?.activity_id ?? "") || (addressed && !UUID.test(receipt?.partner_ask_id ?? "")))
-          throw Error("Note couldn’t be confirmed. Retry to check the save.");
+        if (!await saveActivity(kind, summary, addressed))
+          throw Error(`${activityName} couldn’t be confirmed. Retry to check the save.`);
         value = "";
         confirmedPrefix = null;
         attempt = null;
-        message = addressed ? `Note saved. ${other} has the ask.` : "Note saved.";
+        delete form.dataset.activityKind;
+        message = addressed ? `Note saved. ${other} has the ask.` : `${activityName} saved.`;
         onSaved();
       } catch (error) {
-        message = error instanceof Error ? error.message : "Note couldn’t be confirmed. Retry to check the save.";
+        message = error instanceof Error ? error.message : `${activityName} couldn’t be confirmed. Retry to check the save.`;
       } finally {
         saving = false;
         paint();
@@ -200,7 +223,7 @@ export function createSharedNote(target, actor, onSaved) {
       active?.focus({ preventScroll: true });
     };
   }
-  return { mount, preserve, unmount: () => forms.clear() };
+  return { mount, open, preserve, unmount: () => forms.clear() };
 }
 
 export function mountLeadsWorkspace(doc = document, client = createLeadBoardClient(), { mapFactory = mountTerritoryMap, locationFactory = renderLeadLocation } = {}) {
