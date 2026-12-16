@@ -16,6 +16,7 @@ const proposal = z.object({
 });
 const draft = z.object({ id: uuid, subject: z.string(), body: z.string() });
 const ready = z.object({
+  state: z.enum(["ready", "approved"]).optional(),
   id: uuid,
   kind: z.string(),
   title: z.string(),
@@ -63,9 +64,11 @@ const approved = z.object({
   can_undo: z.boolean(),
   undo: z.array(workUndo),
 });
+const sent = z.object({ state: z.literal("sent"), work_id: uuid, activity_id: uuid });
 const rejected = z.object({ state: z.literal("rejected"), work_id: uuid });
 const retried = z.object({ state: z.literal("queued"), id: uuid });
 const undone = z.object({ status: z.literal("cancelled"), next_step_id: uuid });
+const openStep = z.object({ error: z.literal("open_step_exists") });
 const conflict = z.object({ error: z.literal("changed") });
 export type ReadyDocWork = z.infer<typeof ready>;
 
@@ -170,13 +173,20 @@ async function post(route: string, body: object) {
   }
 }
 
-type Decision = { action: "approve"; body: DocWorkApproveRequest } | { action: "reject"; body: DocWorkRejectRequest };
+type Decision =
+  | { action: "mark-sent"; body: { idempotency_key: string } }
+  | { action: "approve"; body: DocWorkApproveRequest }
+  | { action: "reject"; body: DocWorkRejectRequest };
 
 export async function decideDocWork(id: string, { action, body }: Decision) {
   const result = await post(`${path}/${id}/${action}`, body);
   if (result.status === 409 && conflict.safeParse(result.data).success) return { state: "changed" } as const;
-  const receipt = (action === "approve" ? approved : rejected).safeParse(result.data);
+  if (result.status === 409 && openStep.safeParse(result.data).success)
+    throw Error("This lead already has a follow-up. Review it in Leads before approving.");
+  const schema = { approve: approved, reject: rejected, "mark-sent": sent }[action];
+  const receipt = schema.safeParse(result.data);
   if (result.ok && receipt.success && receipt.data.work_id === id) return receipt.data;
+  if (action === "mark-sent") throw Error("Doc couldn’t confirm the mailing. Try again.");
   throw Error("Doc couldn’t confirm the decision. Your edits are still here.");
 }
 

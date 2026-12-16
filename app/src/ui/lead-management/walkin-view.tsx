@@ -15,6 +15,16 @@ export function officeVisitsHref(mode: string) {
   return `/leads?${params}`;
 }
 
+function FieldNotes({ notes }: { notes: string }) {
+  return (
+    <ul className="lead-management-list">
+      {Array.from(notes.matchAll(/^• (.*)$/gmu), (line) => (
+        <li key={line.index}>{line[1]}</li>
+      ))}
+    </ul>
+  );
+}
+
 function OfficeRoutes({ plan }: { plan: OfficeVisitPlan }) {
   if (!plan.routes.length) return <p role="status">No route for these hours. Review the available offices.</p>;
   return (
@@ -31,6 +41,7 @@ function OfficeRoutes({ plan }: { plan: OfficeVisitPlan }) {
               <li key={stop.id}>
                 <strong>{stop.name}</strong>
                 <p>{stop.address}</p>
+                {stop.field_notes && <FieldNotes notes={stop.field_notes} />}
                 <p>
                   {stop.opens}–{stop.closes}
                 </p>
@@ -173,6 +184,7 @@ export function OfficeVisits({ client, visitDay, mode }: { client: LeadClient; v
                     <p>
                       {office.corridor} · {office.address}
                     </p>
+                    {office.field_notes && <FieldNotes notes={office.field_notes} />}
                     {office.follow_up && <p>Follow-up draft</p>}
                     <div className="lead-management-filters">
                       <label>
