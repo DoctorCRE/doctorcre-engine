@@ -901,6 +901,105 @@ test("cadastral scans individual counties and caps matching uses across pages wi
 	assert.equal(result.error_kind, "truncated");
 });
 
+function readCadastralPages(
+	page: (county: number, offset: number) => Response,
+) {
+	const url = "https://gis.example.test/0";
+	const { http } = recordedHttp((request) => {
+		const { pathname, searchParams } = new URL(request.url);
+		if (pathname === "/0") return Response.json({ maxRecordCount: 2 });
+		const county = /^CO_NO = (\d+)/.exec(searchParams.get("where") ?? "");
+		return page(Number(county?.[1]), Number(searchParams.get("resultOffset")));
+	});
+	return readArcgisSource(
+		{
+			...sourceDefaults,
+			adapter: "arcgis-rest",
+			id: "floridagio-cadastral",
+			name: "Sales",
+			url,
+			params: {
+				layer_url: url,
+				where: "CO_NO IN (13, 27, 47) AND DOR_UC = 10",
+				out_fields: ["OBJECTID", "CO_NO", "DOR_UC"],
+				page_size: 2,
+				cap_records: 10,
+			},
+		},
+		http,
+		"2027-01-04T02:00:00Z",
+	);
+}
+
+function cadastralPage(county: number, ...uses: number[]) {
+	return Response.json({
+		features: uses.map((DOR_UC, index) => ({
+			attributes: { OBJECTID: county * 10 + index, CO_NO: county, DOR_UC },
+		})),
+	});
+}
+
+test("cadastral stops after two full pages and reads later counties", async () => {
+	const pages: number[][] = [];
+	const result = await readCadastralPages((county, offset) => {
+		pages.push([county, offset]);
+		if (county === 13 && offset < 6) return cadastralPage(county, 1, 1);
+		return county === 47 ? cadastralPage(county, 10) : cadastralPage(county);
+	});
+	assert.deepEqual(pages, [
+		[13, 0],
+		[13, 2],
+		[27, 0],
+		[47, 0],
+	]);
+	assert.equal(result.status, "ok");
+	assert.equal(result.error_kind, "truncated");
+	assert.deepEqual(
+		result.signals.map((s) => s.county),
+		["12073"],
+	);
+});
+
+const arcgisTimeout = { error: { code: 504, message: "Timeout" } };
+
+test("cadastral keeps sales before and after a county timeout", async () => {
+	const result = await readCadastralPages((county) =>
+		county === 27 ? Response.json(arcgisTimeout) : cadastralPage(county, 10),
+	);
+	assert.equal(result.status, "ok");
+	assert.equal(result.error_kind, "truncated");
+	assert.deepEqual(
+		result.signals.map((s) => s.county),
+		["12005", "12073"],
+	);
+});
+
+test("a clean cadastral page with no matching sales counts even if later requests fail", async () => {
+	const result = await readCadastralPages((county, offset) =>
+		county === 13 && offset === 0
+			? cadastralPage(county, 1, 1)
+			: new Response(null, { status: 503 }),
+	);
+	assert.deepEqual(result, {
+		status: "ok",
+		error_kind: "truncated",
+		signals: [],
+	});
+});
+
+test("cadastral reports the last failure when no county returns a page", async () => {
+	for (const [body, error_kind] of [
+		[arcgisTimeout, "timeout"],
+		[{ error: { code: 500, message: "Server error" } }, "http_error"],
+		[{ features: null }, "shape_changed"],
+	] as const) {
+		const result = await readCadastralPages((county) =>
+			Response.json(county === 47 ? body : arcgisTimeout),
+		);
+		assert.deepEqual(result, { status: "failed", error_kind, signals: [] });
+	}
+});
+
 test("SHPDA follows the linked board index and separates multiline cases by county", async () => {
 	const { http } = recordedHttp(
 		(req) =>
