@@ -110,15 +110,22 @@ function statedNote(
 	if (!request || !subject) return false;
 	const kind = request[1] ?? request[2];
 	if (kind && kind.toLowerCase() !== subject.kind) return false;
-	const passage = words.slice(request[0].length).trim();
-	if (passage.startsWith('"') || passage.startsWith("“"))
-		return passage.slice(1).split(/["”]/, 1)[0] === text;
-	return (
-		passage.split(
-			/\n|(?<=[.!?])\s+(?=(?:keep|privately|for (?:you|doc))\b)/i,
-			1,
-		)[0] === text
-	);
+	const passage = words
+		.slice(request[0].length)
+		.trim()
+		.replace(
+			/(?<=[.!?"”])\s+keep (?:my|the) (?:reasoning|rationale|context) private[.!]?$/i,
+			"",
+		);
+	if (
+		/\b(?:private(?:ly)?|confidential|doc|for\s+(?:you|me|your\s+eyes\s+only)|between\s+us|off\s+the\s+record)\b/i.test(
+			passage,
+		)
+	)
+		return false;
+	const quoted = /^(?:"([^"]+)"|“([^”]+)”)[.!]?$/.exec(passage);
+	if (quoted) return (quoted[1] ?? quoted[2]) === text;
+	return !/["“”\n]|[.!?]\s/.test(passage) && passage === text;
 }
 function statedWording(direct: string, what: string) {
 	const request =
@@ -150,20 +157,25 @@ function instructed(
 		return false;
 	const direct = words.replace(/^(?:please\s+)?(?:doc,?\s+)?/i, "");
 	switch (a.kind) {
-		case "step":
+		case "step": {
+			const [beforeHold = "", afterHold = ""] = direct.split(
+				/\b(?:hold|park|pause|wait)\b/i,
+			);
+			const [due = ""] = beforeHold.split(/\band\b|[.,;!\n]/i, 1);
+			const [hold = ""] = afterHold.split(/\b(?:and|due)\b|[.,;!\n]/i, 1);
 			return (
 				(!a.what || statedWording(direct, a.what)) &&
 				(!a.due_on ||
 					(/^(?:set|make|change|edit|update|move|reschedule|due)\b.*\b(?:due|to|for)\b/i.test(
-						direct,
+						due,
 					) &&
-						statedDay(words, a.due_on, now))) &&
+						statedDay(due, a.due_on, now))) &&
 				(!a.hold_until ||
 					(/^(?:hold|park|pause|wait|change|edit)\b/i.test(direct) &&
-						/\b(?:hold|park|pause|wait)\b/i.test(words) &&
 						a.hold_until > activityDay(now) &&
-						statedDay(words, a.hold_until, now)))
+						statedDay(hold, a.hold_until, now)))
 			);
+		}
 		case "reframe":
 			return statedWording(direct, a.what);
 		case "dismiss":

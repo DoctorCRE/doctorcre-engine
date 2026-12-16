@@ -14,6 +14,7 @@ import { homeWatchEvidence, lockHomeWatches } from "./doc-watches.ts";
 import { homeDisplayDeal } from "./home-deal-context.ts";
 import {
 	lockHomeDocReview,
+	mailFilingKinds,
 	readHomeDealDecisions,
 	readHomeReviewCards,
 } from "./home-inbox-review.ts";
@@ -302,7 +303,9 @@ async function reviews(
 				proposal: row.kind,
 				text: row.what ?? row.evidence,
 				due_on: row.due_on,
-				...(single && item_id === `suggestion:${id}` && { mark: "proposal" }),
+				...(single &&
+					!mailFilingKinds.includes(row.kind) &&
+					item_id === `suggestion:${id}` && { mark: "proposal" }),
 				revision: { groupMark, version: row.version, mark: row.mark },
 			});
 		}

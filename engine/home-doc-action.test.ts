@@ -252,6 +252,7 @@ test("a shared deal note refuses private or Doc-only wording", async (t) => {
 		"Plans confirmed. The following is only for Doc: preliminary pricing was too high.",
 		"Plans confirmed, but keep the initial price private.",
 		"Plans confirmed (Doc-only: preliminary pricing was too high).",
+		"Plans confirmed, for your eyes only: the price was too high.",
 	]) {
 		for (const passage of [text, `"${text}"`]) {
 			await assert.rejects(
