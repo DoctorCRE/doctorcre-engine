@@ -662,8 +662,9 @@ begin
 		todos := array[new.todo];
 	end if;
 	workflow := case when deal_reason = 'renewal' then 'renewal'
-		when deal_kind is not null then deal_kind
-		when deal_reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease' end;
+		when deal_kind in ('lease', 'renewal', 'purchase', 'land') then deal_kind
+		when deal_kind is null and deal_reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
+		else 'fallback' end;
 	if exists (
 		select from unnest(todos) as date_todo(todo)
 		where not exists (
@@ -671,6 +672,7 @@ begin
 				(array['lease', 'renewal', 'purchase', 'land'], array[
 					'representation', 'requirements', 'market_survey', 'loi_submission', 'loi_grid', 'business_terms',
 					'contract_draft', 'attorney_comments', 'executed_comp', 'invoice_recorded', 'commission_received']),
+				(array['lease', 'renewal', 'purchase', 'land', 'fallback'], array['testimonial_request', 'referral_thank_you']),
 				(array['lease', 'purchase', 'land'], array['tour_notes']),
 				(array['lease', 'renewal'], array['legal_review', 'ti_scope', 'executed_lease', 'commencement_letter', 'expiration_recorded']),
 				(array['lease'], array['move_in', 'check_in_90_day']),
@@ -7325,7 +7327,9 @@ begin atomic
 		('move_in', 'closing', 'Move-in', array['lease']::text[], 'partner_checked', 7),
 		('check_in_90_day', 'closing', '90-day check-in', array['lease']::text[], 'partner_checked', 8),
 		('invoice_recorded', 'closed', 'Invoice', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 1),
-		('commission_received', 'closed', 'Commission received', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 2)
+		('commission_received', 'closed', 'Commission received', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 2),
+		('testimonial_request', 'closed', 'Ask client for testimonial', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'partner_checked', 3),
+		('referral_thank_you', 'closed', 'Thank referral source', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'partner_checked', 4)
 	) baseline;
 end;
 

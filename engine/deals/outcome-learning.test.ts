@@ -300,24 +300,65 @@ test("a private loss lesson stays with its partner", async () => {
 	assert.ok(!JSON.stringify(dellList).includes(String(receipt.item_id)));
 });
 
-test("an outcome lesson waits in draft for partner review and is never promoted", async () => {
-	const lessons = await Promise.all([
-		writeLesson(won, "shared"),
-		writeLesson(won, "private"),
-		writeLesson(parked, "shared"),
-	]);
-	assert.deepEqual(
-		lessons.map(([status, receipt]) => [status, receipt.status]),
-		[
-			[201, "draft"],
-			[201, "draft"],
-			[201, "draft"],
-		],
+test("only a shared won deal lesson becomes a client story draft for partner approval", async () => {
+	const examples = [
+		[won, "shared", "playbook", true],
+		[won, "private", "lesson", false],
+		[lost, "private", "lesson", false],
+		[parked, "private", "lesson", false],
+		[parked, "shared", "lesson", false],
+	] as const;
+	const {
+		rows: [{ day, week }],
+	} = await db.query(
+		"select knowledge_business_day()::text as day, date_trunc('week', knowledge_business_day())::date::text as week",
 	);
-	const { rows } = await db.query<{ status: string }>(
-		"select distinct status from knowledge_revision r join knowledge_item i on i.id = r.item_id where i.kind = 'lesson'",
-	);
-	assert.deepEqual(rows, [{ status: "draft" }]);
+	const plan = async (deferred: number) => {
+		const [status, body] = await save(
+			{ user: "joe" },
+			`marketing/queue/plan?week=${week}`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+		assert.equal(body.deferred_client_stories, deferred);
+		assert.ok(!JSON.stringify(body.drafts).includes("Example lesson notes"));
+	};
+	for (const [deal, visibility, kind, caseStudy] of examples) {
+		const [status, receipt] = await writeLesson(deal, visibility);
+		assert.equal(status, 201, JSON.stringify(receipt));
+		assert.partialDeepStrictEqual(receipt, { status: "draft", visibility });
+		const { rows } = await db.query(
+			`select i.kind, r.status, r.approved_at, exists (
+				select from knowledge_revision_topic t
+				where (t.item_id, t.version) = (r.item_id, r.version) and t.topic = 'case_study'
+			) as case_study
+			from knowledge_item i join knowledge_revision r on r.item_id = i.id
+			where (r.item_id, r.version) = ($1, $2)`,
+			[receipt.item_id, receipt.version],
+		);
+		assert.deepEqual(rows, [
+			{ kind, status: "draft", approved_at: null, case_study: caseStudy },
+		]);
+		if (!caseStudy) continue;
+
+		await plan(0);
+		const decision = `knowledge/${receipt.item_id}/${receipt.version}/decision`;
+		const [submitted, proposal] = await save({ user: "joe" }, decision, {
+			idempotency_key: randomUUID(),
+			decision: "submit",
+		});
+		assert.equal(submitted, 200, JSON.stringify(proposal));
+		await plan(0);
+		const [approved, revision] = await save({ user: "dell" }, decision, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: day,
+			last_checked_on: day,
+		});
+		assert.equal(approved, 200, JSON.stringify(revision));
+	}
+	await plan(1);
 	const [openStatus, openBody] = await writeLesson(active, "shared");
 	assert.deepEqual([openStatus, openBody.error], [409, "deal_outcome_open"]);
 });

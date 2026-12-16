@@ -1195,8 +1195,10 @@ test("a copied renewal without a source lease shows only the common checklist", 
 		"loi_grid",
 		"loi_submission",
 		"market_survey",
+		"referral_thank_you",
 		"representation",
 		"requirements",
+		"testimonial_request",
 	]);
 });
 

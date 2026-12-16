@@ -43,6 +43,7 @@ type Row = [
 	label: string,
 	types: DealType[] | null,
 	source: Source | RecordSource,
+	mode?: "partner_checked",
 ];
 // Prospective Client and Due Diligence stay empty until the workflow table. Diligence items stay on Legal.
 // biome-ignore format: one row per item reads as a table.
@@ -120,6 +121,8 @@ const PHASES: { id: string; label: string; rows: Row[] }[] = [
 		rows: [
 			["invoice_recorded", "Invoice", ANY, recordedBy("record-deal-invoice")],
 			["commission_received", "Commission received", ANY, recordedBy("record-commission-receipt")],
+			["testimonial_request", "Ask client for testimonial", ANY, KIT, "partner_checked"],
+			["referral_thank_you", "Thank referral source", ANY, KIT, "partner_checked"],
 		],
 	},
 ];
@@ -138,6 +141,8 @@ const NOT_DOCUMENTS = new Set([
 	"check_in_90_day",
 	"invoice_recorded",
 	"commission_received",
+	"testimonial_request",
+	"referral_thank_you",
 ]);
 
 type Request = Awaited<ReturnType<typeof requestsOf>>[number];
@@ -173,6 +178,7 @@ export type WorkflowPlan = {
 );
 
 type Item = {
+	completion_mode?: WorkflowStep["completion_mode"];
 	id: string;
 	label: string;
 	status: Status;
@@ -450,7 +456,7 @@ export function checklistOf(facts: Facts) {
 			  > & { position?: never })
 		)[] = current
 			? current.steps.filter((step) => step.phase === id)
-			: rows.flatMap(([todo_key, label, types]) =>
+			: rows.flatMap(([todo_key, label, types, , mode]) =>
 					!types || (type && types.includes(type))
 						? [
 								{
@@ -458,7 +464,7 @@ export function checklistOf(facts: Facts) {
 									label,
 									phase: id,
 									track: "main",
-									completion_mode: "evidence",
+									completion_mode: mode ?? "evidence",
 								},
 							]
 						: [],
@@ -503,6 +509,9 @@ export function checklistOf(facts: Facts) {
 					document_type:
 						sources.has(key) && !NOT_DOCUMENTS.has(key) ? key : null,
 					source: sources.get(key) ?? recordedBy("complete-deal-todo"),
+					...(step.completion_mode === "partner_checked" && {
+						completion_mode: step.completion_mode,
+					}),
 					...(facts.stepEvidence && settlement && { settlement }),
 					...(facts.stepEvidence && {
 						evidence_items:

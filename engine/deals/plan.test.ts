@@ -2330,3 +2330,109 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 		},
 	);
 });
+
+test("new workflows let a partner date and check off both Closed follow-ups", async (t) => {
+	const { db, setup, cleanup, save, readerUrl } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const partner = randomUUID();
+	const deal = randomUUID();
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into deal_kind values ('lease', 'Lease');
+		insert into phase (slug, label)
+		select phase, phase from (select distinct phase from workflow_baseline()) phases;
+		select seed_knowledge_workflows();
+		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true);
+		insert into deal (id, kind, name, owner_user_id) values ('${deal}', 'lease', 'Example Closed Deal', '${partner}');
+		insert into deal_phase_change (deal_id, phase, happened_at)
+		values ('${deal}', 'closed', '2000-01-01T12:00:00Z');
+		set engine.job = '';
+		set engine.user_id = '${partner}';
+	`);
+	const expected = [
+		{ todo_key: "testimonial_request", label: "Ask client for testimonial" },
+		{ todo_key: "referral_thank_you", label: "Thank referral source" },
+	];
+	const keys = expected.map(({ todo_key }) => todo_key);
+	const { rows } = await db.query(
+		`select todo_key, label, phase, templates, completion_mode, placement
+		from workflow_baseline() where todo_key = any($1) order by placement`,
+		[keys],
+	);
+	assert.deepEqual(
+		rows,
+		expected.map((step, index) => ({
+			...step,
+			phase: "closed",
+			templates: ["lease", "purchase", "renewal", "fallback"],
+			completion_mode: "partner_checked",
+			placement: index + 3,
+		})),
+	);
+	const workflow = (
+		await db.query<{ id: string }>(
+			"select id from workflow where (deal_kind, selector) = ('lease', 'standard')",
+		)
+	).rows[0]?.id;
+	assert.ok(workflow);
+	await db.query(
+		"select decide_knowledge_revision($1, 1, 'draft', 'proposed')",
+		[workflow],
+	);
+	await db.query(
+		"select decide_knowledge_revision($1, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())",
+		[workflow],
+	);
+	const caller = { user: "joe" };
+	for (const todo of keys) {
+		await db.query("select write_deal_plan_date($1, $2, date '2099-01-01')", [
+			deal,
+			todo,
+		]);
+	}
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+	for (const todo of keys) {
+		const [status, body] = await save(
+			caller,
+			`deals/${deal}/workflow/todos/${todo}/complete`,
+			{
+				idempotency_key: randomUUID(),
+				workflow_id: workflow,
+				version: 1,
+			},
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+	}
+	const detail = await nextPartnerRead(readerUrl, "joe", (tx) =>
+		readNextDealDetail(tx, deal),
+	);
+	assert.ok(!("error" in detail));
+	assert.deepEqual(detail.plan.own_dates, {
+		testimonial_request: "2099-01-01",
+		referral_thank_you: "2099-01-01",
+	});
+	assert.deepEqual(
+		detail.checklist.phases
+			.find(({ id }) => id === "closed")
+			?.items.filter(({ id }) => keys.includes(id))
+			.map(({ id, label, completion_mode, status, settlement }) => ({
+				todo_key: id,
+				label,
+				completion_mode,
+				status,
+				settlement,
+			})),
+		expected.map((step) => ({
+			...step,
+			completion_mode: "partner_checked",
+			status: "complete",
+			settlement: {
+				todo_key: step.todo_key,
+				state: "partner_checked",
+				by: "joe",
+			},
+		})),
+	);
+});

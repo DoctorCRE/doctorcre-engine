@@ -207,11 +207,14 @@ async function saveOutcomeLesson(
 		if (!(await knowledgeDraftSourcesAvailable(tx, [{ deal_id }])))
 			throw new SaveRefusal(new Refusal(422, "knowledge_source_unavailable"));
 	}
+	const clientStory =
+		outcome.cohort === "closed_won" && visibility === "shared";
 	const {
 		rows: [item],
 	} = await sql<{ id: string }>`
 		insert into knowledge_item (kind, private_to_user_id)
-		values ('lesson', case when ${visibility} = 'private' then knowledge_partner() end)
+		values (${clientStory ? "playbook" : "lesson"},
+			case when ${visibility} = 'private' then knowledge_partner() end)
 		returning id
 	`.execute(tx);
 	if (!item) throw new Error("Outcome lesson was not saved");
@@ -226,6 +229,11 @@ async function saveOutcomeLesson(
 		insert into knowledge_source (item_id, version, deal_id)
 		values (${saved.item_id}::uuid, ${saved.version}, ${deal_id}::uuid)
 	`.execute(tx);
+	if (clientStory)
+		await sql`
+			insert into knowledge_revision_topic (item_id, version, topic)
+			values (${saved.item_id}::uuid, ${saved.version}, 'case_study')
+		`.execute(tx);
 	return { ...saved, status: "draft", visibility };
 }
 

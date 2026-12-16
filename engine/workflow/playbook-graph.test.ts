@@ -366,8 +366,27 @@ test("the template shows approved placements and the unchanged baseline by deal 
 		],
 	);
 	assert.equal(graph.deal, null);
-	assert.equal(graph.steps.length, 39);
+	assert.equal(graph.steps.length, 41);
 	const byKey = new Map(graph.steps.map((step) => [step.todo_key, step]));
+	for (const [key, position] of [
+		["testimonial_request", 3],
+		["referral_thank_you", 4],
+	] as const) {
+		const step = byKey.get(key);
+		assert.equal(step?.completion_mode, "partner_checked");
+		assert.deepEqual(
+			step.placements.map(({ kind, phase, position }) => ({
+				kind,
+				phase,
+				position,
+			})),
+			["fallback", "lease", "purchase", "renewal"].map((kind) => ({
+				kind,
+				phase: "closed",
+				position,
+			})),
+		);
+	}
 	assert.deepEqual(
 		byKey.get("appraisal")?.placements.map(({ kind }) => kind),
 		["purchase"],

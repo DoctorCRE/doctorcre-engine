@@ -150,7 +150,12 @@ test("the deal type picks the items each phase lists", () => {
 			"move_in",
 			"check_in_90_day",
 		],
-		closed: ["invoice_recorded", "commission_received"],
+		closed: [
+			"invoice_recorded",
+			"commission_received",
+			"testimonial_request",
+			"referral_thank_you",
+		],
 	});
 	const land = itemIds(
 		checklistOf(facts({ deal: { ...facts().deal, type: "land" } })),
