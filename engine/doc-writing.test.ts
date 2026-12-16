@@ -421,7 +421,7 @@ for (const [opening, signoff, changed] of [
 	],
 	[
 		"Can we visit?",
-		"Warm regards,\n\nA. B. Example, D.D.S.\nDirector\nExample Co., P.C.\n555-0100",
+		"Warm regards,\n\nA. B. Example, D.D.S.\nDirector of Sales.\nExample Co., P.C.\n555-0100",
 		"Regards,\nSample Sender",
 	],
 ] as const) {

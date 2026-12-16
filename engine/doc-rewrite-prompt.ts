@@ -113,31 +113,42 @@ const privateMarker =
 	/\b(?:between us|off[ -]the[ -]record|privately|private aside|for (?:your|our) (?:eyes|information) only|(?:don['’]t|do not|never) (?:mention|include|share|say|tell|disclose))\b/i;
 const outbound =
 	/^(?:ask|tell|say|write|invite|request|offer|include|mention|thank|reply|let (?:them|him|her) know|confirm|suggest|propose|add|remove|delete|change|replace|keep|preserve|use|make|shorten|tighten|soften|rewrite|rephrase|edit|clarify|check|follow up|find out|shorter|warmer|more direct)\b/i;
-const correction =
-	/(?:[.!?]\s+|[;\r\n]\s*)?\b(sorry|i mean|actually|correction|make that)\b[,:]?/gi;
+const correction = /\b(?:sorry|i mean|actually|correction|make that)\b[,:]?/gi;
+const hesitation =
+	/\b(?:not (?:\w+ )?sure|unsure|uncertain|don['’]t know|do not know|never ?mind|forget (?:it|that)|scratch that|let me (?:check|think)|hold on|wait|tbd|maybe|perhaps)\b/i;
+const day =
+	/^(?:(?:this|next) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)(?: (?:morning|afternoon|evening))?[.!?;]?$/i;
 const noCommitment = "Make no commitment.";
 const context: Question = { need: "context" };
 type Clause = { id: number; text: string };
 
 function corrected(raw: string) {
-	const [first = "", ...changes] = raw.split(
-		/\s*(?:,|—|-)?\s*\b(?:sorry|i mean|actually|correction|make that)\b[,:]?\s*/i,
-	);
+	const [first = "", ...changes] = raw.split(/\s*[,—-]?\s*\bactually\b\s*/i);
 	if (!changes.length) return first;
-	const prefix = first.match(
-		/^((?:ask|check|inquire) (?:about|for) |(?:change|move) [^,]+ to |(?:suggest|offer|propose) )/i,
-	)?.[0];
-	const last = changes.at(-1);
+	const last = changes.at(-1)?.replace(/^please\s+/i, "");
 	if (
 		!last ||
 		changes.some(
-			(detail) =>
-				!/[^\s.!?…]/.test(detail) || /^(?:maybe|or|not sure)\b/i.test(detail),
+			(detail) => !/[\p{L}\d]/u.test(detail) || hesitation.test(detail),
 		)
 	)
 		return;
-	if (outbound.test(last)) return last.charAt(0).toUpperCase() + last.slice(1);
-	if (prefix && !/\b(?:or|and)\b/i.test(first)) return prefix + last;
+	if (outbound.test(last)) {
+		if (
+			!/[\p{L}\d]/u.test(last.replace(outbound, "")) ||
+			/\b(?:about|for|to)[.!?]?$/i.test(last)
+		)
+			return;
+		return last.charAt(0).toUpperCase() + last.slice(1);
+	}
+	const prefix = first.match(
+		/^(?:(?:ask|check|inquire) (?:about|for) |(?:change|move) [^,]+ to |(?:suggest|offer|propose) )/i,
+	)?.[0];
+	if (!prefix || /\b(?:or|and)\b/i.test(`${first} ${last}`)) return;
+	const separate = /[.!?;\r\n]\s*actually\b/i.test(raw);
+	if (separate && !(day.test(first.slice(prefix.length)) && day.test(last)))
+		return;
+	return prefix + last;
 }
 
 function direction(raw: string, aside: boolean) {
@@ -155,9 +166,9 @@ function clauses(instruction: string) {
 	let constrain = false;
 	const parts = instruction
 		.replace(/^(?:um+|uh+|okay)[, ]+/i, "")
-		.replace(correction, " $1")
+		.replace(correction, "actually")
 		.split(
-			/(?<=[.!?])\s+|[;\r\n]+|,\s+(?=(?:and\s+)?(?:ask|tell|say|write|keep|between us|off[ -]the[ -]record|don['’]t|do not)\b)/i,
+			/(?:(?<=[.!?])\s+|[;\r\n]+)(?!\s*actually\b)|,\s+(?=(?:and\s+)?(?:ask|tell|say|write|keep|between us|off[ -]the[ -]record|don['’]t|do not)\b)/i,
 		);
 	for (const [index, part] of parts.entries()) {
 		const raw = part

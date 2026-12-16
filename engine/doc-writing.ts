@@ -225,24 +225,28 @@ async function styleFor(
 	return { ids, style };
 }
 
+const salutation =
+	/^(?:thanks(?: again)?|thank you|best|(?:(?:best|warm|kind) )?regards|sincerely|cheers|appreciate it|warmly)[,!.\s-]*$/i;
+const signatureSuffix = /\b(?:inc|llc|ltd|corp|co|jr|sr|esq|[a-z])\.$/i;
+
 function closing(body: string, sender: string) {
-	const trimmed = body.trimEnd();
-	const lines = trimmed.split(/(?<=\n)/);
-	const last = lines.at(-1)?.trim();
-	const name = last === sender || last === sender.split(" ")[0];
-	let start = trimmed.length;
-	for (const line of lines.reverse()) {
-		start -= line.length;
-		const text = line.trim();
+	const lines = [...body.matchAll(/[^\n]+/g)].filter(([line]) => line.trim());
+	for (const line of lines.slice(1).slice(-5).reverse()) {
+		const text = line[0].trim();
+		if (salutation.test(text)) return body.slice(line.index);
 		if (
-			/^(?:thanks(?: again)?|thank you|best(?: regards)?|regards|sincerely|cheers|appreciate it|warmly)[,!.\s-]*$/i.test(
-				text,
-			)
+			/[!?]$/.test(text) ||
+			(text.endsWith(".") &&
+				!signatureSuffix.test(text) &&
+				/\s(?!(?:of|the|and|for|at|in) )\p{Ll}/u.test(text))
 		)
-			return body.slice(start);
-		if (!text || /[.!?]$/.test(text)) break;
+			break;
 	}
-	return name && last ? body.slice(body.lastIndexOf(last)) : null;
+	const last = lines.at(-1);
+	const name = last?.[0].trim();
+	return last && (name === sender || name === sender.split(" ")[0])
+		? body.slice(last.index)
+		: null;
 }
 
 const proposal = (id: string, copy: DraftText) => ({
