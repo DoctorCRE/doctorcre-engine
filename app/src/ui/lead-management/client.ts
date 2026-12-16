@@ -435,6 +435,7 @@ const floridaFileTooLarge = "This file exceeds 8 MB. Choose a smaller file.";
 const leadErrorCode = z.object({ error: z.string() });
 
 const officeVisitSchema = z.object({
+  field_notes: text.optional(),
   id,
   name: text,
   address: text,
