@@ -5,6 +5,7 @@ import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import type { DealDraft } from "../shared/doc-deal-decisions.ts";
 import type { ReplyDraftReceipt } from "../shared/home.ts";
+import { storedSelfNote } from "./activity/filing-evidence.ts";
 import {
 	checkTypedMail,
 	isTypedMail,
@@ -321,6 +322,21 @@ export async function lockDraftConversation(
 	return source?.conversation_id ?? null;
 }
 
+async function requireReplySource(
+	tx: Transaction<DB>,
+	{ activity_id, owner_user_id }: DraftEmail,
+) {
+	const { self_note } = await tx
+		.selectNoFrom(
+			storedSelfNote(sql.val(activity_id), sql.val(owner_user_id)).as(
+				"self_note",
+			),
+		)
+		.executeTakeFirstOrThrow();
+	if (self_note)
+		fail(new Refusal(422, "invalid_field_value", { fields: ["activity_id"] }));
+}
+
 export async function storeReplyDraft(
 	tx: Transaction<DB>,
 	source: DraftEmail,
@@ -331,6 +347,7 @@ export async function storeReplyDraft(
 ) {
 	const { activity_id, owner_user_id } = source;
 	const conversation = await lockDraftConversation(tx, source);
+	await requireReplySource(tx, source);
 	const canReuseConversationDraft =
 		!("proposed_by_job" in reply) ||
 		reply.proposed_by_job !== "follow_up_draft";
@@ -854,6 +871,8 @@ export const replyJobs = new Hono<ReplyEnv>()
 			async (tx, request) => {
 				const user = await owner(tx, c);
 				const { activity_id, evidence, subject, body, mail } = request;
+				const source = { activity_id, owner_user_id: user.id };
+				await requireReplySource(tx, source);
 				if (mail)
 					await checkTypedMail(tx, {
 						activity_id,
@@ -870,11 +889,12 @@ export const replyJobs = new Hono<ReplyEnv>()
 					})
 				)
 					return routeMailReview(tx, activity_id, "reply_draft");
-				const { id, revision, existing } = await storeReplyDraft(
-					tx,
-					{ activity_id, owner_user_id: user.id },
-					{ proposed_by_job: "mail_capture", evidence, subject, body },
-				);
+				const { id, revision, existing } = await storeReplyDraft(tx, source, {
+					proposed_by_job: "mail_capture",
+					evidence,
+					subject,
+					body,
+				});
 				return {
 					draft_id: id,
 					version: revision,

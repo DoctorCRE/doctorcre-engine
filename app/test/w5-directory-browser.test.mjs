@@ -538,3 +538,28 @@ test('vendor conversations and partnership use the recorded role and Chicago day
   assert.ok((await conversation.locator('details').innerText()).includes(original));
   assert.match(await conversation.locator('details').innerText(), /Original synthetic email/);
 });
+
+test('a filed vendor email opens its exact mailbox transcript from Conversations', async t => {
+  const { page } = await open(t);
+  const id = '00000000-0000-4000-8000-000000000055';
+  const lastLine = 'The side entrance works after four.';
+  await page.route(VENDOR_RECORD, route => {
+    const payload = directoryFixture(route.request().url());
+    payload.record.relationship.recent_entries = [{
+      id, kind: 'email', summary: 'Site visit reminder', when: '2026-10-01T16:00:00Z', detail: null,
+    }];
+    return route.fulfill({ json: payload });
+  });
+  await page.route(`**/api/engine/vendors/*/emails/${id}`, route => route.fulfill({ json: {
+    subject: 'Site visit reminder',
+    thread: [{ activity_id: id, happened_at: '2026-10-01T16:00:00Z', body: `Call the designer.\n${lastLine}` }],
+  } }));
+  await page.goto(origin + '/vendors?all=true&mode=live');
+  await page.locator('.record-row', { hasText: 'Demo Partner 01' }).click();
+  const entry = page.locator(`[data-vendor-entry="${id}"]`);
+  await entry.waitFor();
+  assert.doesNotMatch(await entry.innerText(), /side entrance/);
+  assert.match(await entry.getByRole('link').getAttribute('href', { timeout: 1_500 }), new RegExp(`[?&]email=${id}(?:&|$)`));
+  await entry.getByRole('link').click();
+  await entry.getByText(lastLine, { exact: false }).waitFor();
+});

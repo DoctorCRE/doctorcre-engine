@@ -58,7 +58,7 @@ async function filing(
 	filed: boolean | "several" = false,
 	conversation?: string,
 	mailbox = true,
-) {
+): Promise<{ activity_id: string; proposal_id: string }> {
 	const activity_id = randomUUID();
 	const proposal_id = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system'; set local engine.user_id = '${partner}';
@@ -451,4 +451,93 @@ test("a Vendor choice leaves the named deal open and only a released deal answer
 test("an imported proposal without a mailbox cannot expose the message", async () => {
 	const pair = await filing(null, false, undefined, false);
 	assert.equal((await accept(pair, { client_id: client }))[0], 404);
+});
+
+test("the owner's self note ranks named parties from the transcript and files once", async (t) => {
+	const address = "field-note@broker.example.test";
+	const named = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party_email (party_id,address,label) values ('${partner}','${address}','work');
+		insert into party (id,kind,name,how_found) values ('${named}','company','Copper Finch Endodontics','referral');
+		insert into party_role(party_id,role) values ('${named}','client');
+		insert into client(party_id) values ('${named}');
+		update party set name='Fern Example' where id='${lead}';
+		commit`);
+	const capture = { job: "mail_capture", for_user: caller.user };
+	const transcript =
+		"Coffee with Zinnia Design. Visit Fern Example. Call Copper Finch Endodontics tomorrow.";
+	const note = {
+		idempotency_key: randomUUID(),
+		kind: "email",
+		happened_at: "2026-12-01T12:00:00Z",
+		email: {
+			message_id: randomUUID(),
+			sender: address,
+			recipients: [{ address, kind: "to" }],
+			subject: "Field notes",
+			body: transcript,
+			authored: transcript,
+			history: "",
+		},
+	};
+	const [status, result] = await save(capture, "activities", note);
+	assert.equal(status, 201, JSON.stringify(result));
+	assert.deepEqual(result.about, []);
+	const activity_id = String(result.activity_id);
+	const {
+		rows: [proposal],
+	} = await db.query<{ id: string; filing_scope: string }>(
+		"select id, filing_scope from proposal where activity_id=$1",
+		[activity_id],
+	);
+	assert.equal(proposal?.filing_scope, "both");
+	const pair = { activity_id, proposal_id: proposal.id };
+	const {
+		rows: [release],
+	} = await db.query<{ release_at: Date }>(
+		"select release_at from attention_release_assignment where source_kind='proposal' and source_id=$1",
+		[proposal.id],
+	);
+	assert.ok(release);
+	t.mock.timers.enable({ apis: ["Date"], now: release.release_at });
+	await homeCard(`suggestion:${proposal.id}`);
+	const { suggested } = await read(pair);
+	assert.deepEqual(
+		new Set(suggested.map(({ kind, id }) => `${kind}:${id}`)),
+		new Set([`vendor:${vendor}`, `client:${named}`, `lead:${lead}`]),
+	);
+	const second = { user: "partner_b" };
+	assert.equal((await options(pair, {}, second)).status, 404);
+	assert.equal((await options(pair, { cover: "partner_b" })).status, 403);
+	const decision = {
+		idempotency_key: randomUUID(),
+		activity_id,
+		decision: "accept",
+		vendor_id: vendor,
+	};
+	const path = `proposals/${proposal.id}/decision`;
+	assert.equal((await save(second, path, decision))[0], 404);
+	assert.equal(
+		(await save(caller, `${path}?cover=partner_b`, decision))[0],
+		403,
+	);
+	const [accepted, outcome] = await accept(pair, { vendor_id: vendor });
+	assert.equal(accepted, 200, JSON.stringify(outcome));
+	const [replayStatus, replay] = await save(capture, "activities", {
+		...note,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(replayStatus, 201);
+	assert.deepEqual(replay.about, [{ party_id: vendor }]);
+	assert.equal((await options(pair)).status, 404);
+	const email = `vendors/${vendor}/emails/${activity_id}`;
+	const ownerRead = await request(caller, email, { method: "GET" });
+	assert.equal(ownerRead.status, 200);
+	assert.match(
+		await ownerRead.text(),
+		/Call Copper Finch Endodontics tomorrow/,
+	);
+	const shared = await request(second, email, { method: "GET" });
+	assert.equal(shared.status, 200);
+	assert.deepEqual(await shared.json(), { thread: [] });
 });

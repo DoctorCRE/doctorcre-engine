@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { storedSelfNote } from "./activity/filing-evidence.ts";
 import {
 	documentClauseContext,
 	documentClauseHref,
@@ -1632,11 +1633,17 @@ export async function validateDocAnswerAsync(
 		const {
 			rows: [actor],
 		} = await sql<{
-			id: string;
-		}>`select nullif(current_setting('engine.user_id', true), '') as id`.execute(
+			id: string | null;
+			self_note: boolean;
+		}>`select nullif(current_setting('engine.user_id', true), '') as id,
+			${storedSelfNote(sql.val(target), sql`nullif(current_setting('engine.user_id', true), '')::uuid`)} as self_note`.execute(
 			db,
 		);
-		if (!actor?.id || !(await readCanonicalDocMail(db, actor.id, target)))
+		if (
+			!actor?.id ||
+			actor.self_note ||
+			!(await readCanonicalDocMail(db, actor.id, target))
+		)
 			throw new DocAnswerRefusal("reply_evidence_unavailable", {});
 		const basisRefs = validated.proposal.basis.evidence.flatMap((item) =>
 			item.kind === "ontology" ? [] : [item],

@@ -1,7 +1,11 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql } from "kysely";
 import { z } from "zod";
-import { filingDealJoins, rankMailFiling } from "./activity/filing-evidence.ts";
+import {
+	filingDealJoins,
+	rankMailFiling,
+	storedSelfNote,
+} from "./activity/filing-evidence.ts";
 import { needsFilingReview } from "./activity/link-ladder.ts";
 import { authoredRanges, mailRevision } from "./activity/mail-task.ts";
 import { recheckFilings } from "./activity/recheck-filings.ts";
@@ -327,6 +331,8 @@ export const routerQueue = new Hono<NextSaveEnv>()
       from thread_entries old join participants prior using (id)
       where old.queued_id = e.id), '[]'),
      'deals', coalesce((select jsonb_agg(jsonb_build_object('deal_id', d.deal_id, 'name', d.name, 'phase', d.phase, 'kind', d.kind)) from open_deals d join activity_about aa on aa.deal_id = d.deal_id where aa.activity_id = e.id), '[]'))
+     || case when ${jobSlug === "mail_capture"} then jsonb_build_object(
+      'self_note', ${storedSelfNote(sql.ref("e.id"), sql.val(user.id))}) else '{}' end
      || case when ${jobSlug === "mail_capture" && user.is_account_partner} then jsonb_build_object(
       'history', e.history, 'mail_revision', ${mailRevision(sql.ref("e.id"), sql.val(user.id))}) else '{}' end as email
     from page e join participants p using (id)

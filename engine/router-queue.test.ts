@@ -758,3 +758,64 @@ test("only a fresh same-owner named capture request can file imported mail", asy
 		27,
 	);
 });
+
+test("the mail queue distinguishes a verified self note from a personal address and managed release", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(async () => {
+		await db.query("rollback");
+		await cleanup();
+	});
+	const [owner, other, deal, draft] = Array.from({ length: 4 }, randomUUID);
+	const address = "owner@field.example.test";
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party (id,kind,name) values ('${owner}','person','Example Owner'), ('${other}','person','Other Partner');
+		insert into app_user (id,slug,is_account_partner) values ('${owner}','example',true), ('${other}','other',true);
+		insert into party_email(party_id,address,label) values ('${owner}','${address}','work'), ('${other}','other@field.example.test','work');
+		insert into deal(id,name,owner_user_id) values ('${deal}','Glasswing Plaza','${owner}');
+		commit`);
+	const capture = { job: "mail_capture", for_user: "example" };
+	const body = "Call the designer tomorrow.";
+	const [status, note] = await save(capture, "activities", {
+		idempotency_key: randomUUID(),
+		kind: "email",
+		happened_at: new Date(Date.now() - 60_000).toISOString(),
+		email: {
+			message_id: randomUUID(),
+			sender: address,
+			recipients: [{ address, kind: "to" }],
+			subject: "Glasswing Plaza",
+			body,
+			authored: body,
+			history: "",
+		},
+	});
+	assert.equal(status, 201, JSON.stringify(note));
+	assert.deepEqual(note.about, [{ deal_id: deal }]);
+	const read = async () => {
+		const [status, result] = await save(capture, "router-queue", {}, "GET");
+		assert.equal(status, 200);
+		const [row] = result.emails as Record<string, unknown>[];
+		assert.equal(row?.activity_id, note.activity_id);
+		return row?.self_note;
+	};
+	assert.equal(await read(), true);
+	await db.query(`begin; set local engine.job='old_system';
+		update party_email set label='personal' where party_id='${owner}'; commit`);
+	assert.equal(await read(), false);
+	await db.query(`begin; set local engine.job='old_system';
+		update party_email set label='work' where party_id='${owner}';
+		set local engine.job='mail_capture'; set local engine.user_id='${owner}';
+		insert into reply_draft (id,email_activity_id,owner_user_id,subject,body,evidence,proposed_by_job)
+			values ('${draft}', '${note.activity_id}', '${owner}', 'Example reply', 'Example text', 'Example evidence', 'mail_capture');
+		set local engine.job='';
+		update reply_draft set status='approved', to_address='${address}', cc_address='other@field.example.test' where id='${draft}';
+		insert into reply_draft_release (draft_id,approved_revision,mailbox_user_id,manifest,manifest_sha256,
+			claim_token,claim_expires_at,attempt_id,dispatched_at,binding_id,outcome,sent_item_id,confirmed_at,email_activity_id)
+		values ('${draft}', 2, '${owner}', jsonb_build_object('draft_id','${draft}','approved_revision',2,
+			'mailbox_user_id','${owner}','attachments','[]'::jsonb, 'source_activity_id','${note.activity_id}',
+			'subject','Example reply','body','Example text','to','${address}','cc','other@field.example.test'), repeat('a',64),
+			gen_random_uuid(), now(), gen_random_uuid(), now(), 'example-binding', 'confirmed_sent', 'example-item', now(), '${note.activity_id}');
+		commit`);
+	assert.equal(await read(), false);
+});

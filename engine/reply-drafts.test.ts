@@ -11,7 +11,9 @@ import fixture from "./fixtures/home-mail-send-outcomes.json" with {
 	type: "json",
 };
 import { channelTest } from "./live/test-channel.ts";
-import { nextPartnerRead } from "./next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
+import { stampNextSave } from "./next-save.ts";
+import { storeReplyDraft } from "./reply-drafts.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { readSchema } from "./test-copy.ts";
@@ -24,7 +26,7 @@ import {
 	quietEmail,
 } from "./test-follow-up.ts";
 
-const { db, setup, cleanup, save } = doorTest();
+const { db, setup, cleanup, save, writerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const job = { job: "mail_capture", for_user: "alex" };
@@ -3011,5 +3013,75 @@ test("a newer prepaid follow-up records its own draft when the conversation alre
 			status: "pending",
 			proposed_by_job: "follow_up_draft",
 		})),
+	);
+});
+
+test("untyped and quiet reply writes leave a self note and its unrelated draft alone", async () => {
+	const address = "alex@example.test";
+	const conversation_id = "Field reminder conversation";
+	const [firstStatus, inbound] = await post("activities", {
+		kind: "email",
+		happened_at: "2026-01-01T12:00:00Z",
+		email: {
+			message_id: randomUUID(),
+			conversation_id,
+			sender: "doctor@example.com",
+			recipients: [{ address, kind: "to" }],
+			subject: "Example",
+			body: "Please reply",
+		},
+		about: [{ party_id: id(1) }],
+	});
+	assert.equal(firstStatus, 201);
+	const [draftStatus, draft] = await post("reply-drafts", {
+		...draftArgs(10),
+		activity_id: inbound.activity_id,
+	});
+	assert.equal(draftStatus, 201);
+	const [status, note] = await post("activities", {
+		kind: "email",
+		happened_at: "2026-01-02T12:00:00Z",
+		email: {
+			message_id: randomUUID(),
+			conversation_id,
+			sender: address,
+			recipients: [{ address, kind: "to" }],
+			subject: "Reminder",
+			body: "Call the designer.",
+		},
+	});
+	assert.equal(status, 201);
+	const activity_id = String(note.activity_id);
+	const [refused, result] = await post("reply-drafts", {
+		...draftArgs(10),
+		activity_id,
+	});
+	assert.equal(refused, 422);
+	assert.equal(result.error, "invalid_field_value");
+	assert.deepEqual(result.fields, ["activity_id"]);
+	await assert.rejects(
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await stampNextSave(tx, { job: "follow_up_draft", for_user: "alex" });
+			return storeReplyDraft(
+				tx,
+				{ activity_id, owner_user_id: id(1) },
+				{
+					proposed_by_job: "follow_up_draft",
+					evidence: "Call the designer.",
+					subject: "Checking in",
+					body: "An invented follow-up.",
+				},
+			);
+		}),
+		{ message: "invalid_field_value" },
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select id, status from reply_draft where email_activity_id in ($1, $2)",
+				[activity_id, inbound.activity_id],
+			)
+		).rows,
+		[{ id: draft.draft_id, status: "pending" }],
 	);
 });

@@ -49,6 +49,34 @@ def full_text(mail):
             and mail.get("body") is not None)
 
 
+def recipient_rows(mail, field):
+    return [address.lower() for address in ADDRESS.findall(mail.get(field) or "")]
+
+
+def self_note_envelope(mail, account):
+    return ((mail.get("sender") or "").strip().lower() == account
+            and recipient_rows(mail, "recipients") == [account]
+            and not recipient_rows(mail, "cc"))
+
+
+def select_copy(copies, account):
+    def ordinary(copy):
+        mail, _, sent = copy
+        return (sent is not None, full_text(mail), len(mail.get("body") or ""))
+
+    bound = [copy for copy in copies if copy[2] and copy[2]["binding_id"]]
+    self_copies = [copy for copy in copies if self_note_envelope(copy[0], account)]
+    if bound or not self_copies:
+        return max(bound or copies, key=ordinary)
+
+    outside = [copy for copy in copies if copy[1] != account
+               or any(address != account for field in ("recipients", "cc")
+                      for address in addresses(copy[0].get(field)))]
+    mail, sender, sent = max(outside, key=ordinary) if outside else max(
+        self_copies, key=lambda copy: (full_text(copy[0]), len(copy[0].get("body") or ""), copy[2] is not None))
+    return mail, sender, sent or max(copies, key=ordinary)[2]
+
+
 def parse_invoice_email(subject: str, body: str) -> dict[str, str] | None:
     subject = re.sub(r"^(?:\s*(?:re|fwd?|aw)\s*:\s*)+", "", subject, flags=re.I).strip()
     if not subject or re.match(r"Final Deal Split Review\b", subject, re.I):
@@ -260,7 +288,8 @@ class Intake:
         return result
 
     def stage(self, snapshot, sources, bindings):
-        offers = {}
+        offers = defaultdict(list)
+        account = self.config.account.strip().lower()
         captures = sent_captures(snapshot, bindings, self.state)
         high = self.state.get("high_water") or self.at
         since = min(high - 6 * 3600, self.at - 48 * 3600)
@@ -278,10 +307,10 @@ class Intake:
                     or stamp > self.at + 300 or (stamp < since and mid not in self.emails)):
                 continue
             sent = captures.get(mail.get("id"))
-            rank = (sent is not None, full_text(mail), len(mail.get("body") or ""))
-            if mid not in offers or rank > offers[mid][0]:
-                offers[mid] = (rank, mail, sender, sent)
-        for mid, ((_, full, _), mail, sender, sent) in offers.items():
+            offers[mid].append((mail, sender, sent))
+        for mid, copies in offers.items():
+            mail, sender, sent = select_copy(copies, account)
+            full = full_text(mail)
             entry = self.emails.setdefault(mid, {"seen": self.at, "sent": mail["sent_unix"]})
             previous = entry.get("request")
             if previous:
@@ -289,7 +318,7 @@ class Intake:
                 enriched = (before and sent and not before["binding_id"] and sent["binding_id"]
                             and before["sent_item_id"] == sent["sent_item_id"]
                             and before.get("sent_at") in (None, sent["sent_at"]))
-                if sent and previous["kind"] == "email" and (not before or enriched):
+                if "outcome" in entry and sent and previous["kind"] == "email" and (not before or enriched):
                     entry["request"] = self.with_sent(previous, mid, sent)
                     entry.pop("outcome", None)
                 elif (before and before.get("binding_id") and "outcome" not in entry
@@ -299,7 +328,9 @@ class Intake:
                     entry["request"] = self.with_sent(previous, mid, {**before, "binding_id": None})
                 continue
             recipients = [{"address": address, "kind": kind} for field, kind in
-                          (("recipients", "to"), ("cc", "cc")) for address in addresses(mail.get(field))]
+                          (("recipients", "to"), ("cc", "cc")) for address in recipient_rows(mail, field)]
+            if not full and not (sent and sent["binding_id"]) and self_note_envelope(mail, account):
+                continue
             external = sender.rpartition("@")[2] != self.config.internal_domain
             if self.at - entry["seen"] < 7200 and not (full and (external or recipients)):
                 continue

@@ -51,9 +51,9 @@ import { TOUCH_LAYOUT, pageScroller } from "./touch-layout.js";
 import { isEmailActivity, recentDay, vendorEmailThread } from './ui-plain-activity.generated.js';
 import { activityCopy, activityRequest, activityState, vendorActivity } from "./record-activity-model.js";
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const { el, fragment } = createDom(document);
 const { svg } = createDom(document);
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const EXPIRY_TICK_MS = 5_000;
 const SEARCH_DEBOUNCE_MS = 350;
 
@@ -829,8 +829,13 @@ function conversationsHtml(record) {
     const mail = isEmailActivity(entry.kind);
     const note = vendorNote(entry.summary);
     const detail = mail ? entry.detail : vendorNote(entry.detail);
+    const summary = note ? shortNote(mail ? vendorActivity(record, note) : note) : "";
+    const href = new URL(window.location.href);
+    href.searchParams.set("email", entry.id);
     return el("li", { "data-vendor-entry": entry.id },
-      note ? el("p", { "class": "note-summary" }, shortNote(mail ? vendorActivity(record, note) : note)) : '',
+      mail && UUID.test(entry.id)
+        ? el("p", { "class": "note-summary" }, el("a", { href: href.pathname + href.search }, summary || "Open email"))
+        : summary ? el("p", { "class": "note-summary" }, summary) : '',
       entry.when ? activityTime(entry.when) : '',
       detail ? el("details", { "class": "record-details", "data-details-key": `entry-${entry.id}` },
         el("summary", null, "Details"),

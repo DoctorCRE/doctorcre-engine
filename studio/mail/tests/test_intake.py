@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,7 +13,7 @@ from studio.mail.intake import Intake, LEAD_LABELS, capture
 from studio.mail.state import key, read, save
 
 from test_lease_text import pdf
-from test_runtime import CONFIG, DEAL, DRAFT, Engine, NOW, SENDER
+from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, SENDER
 
 
 def message(mid, **fields):
@@ -79,6 +80,36 @@ class MailBatchTests(unittest.TestCase):
             self.flushes += 1
 
         return Intake(config, state, flush, door, NOW)
+
+    def test_self_note_waits_for_full_copy_and_keeps_its_split_and_sent_observation(self):
+        full = {**message("self"), "id": "inbox", "sender": ACCOUNT.upper(),
+                "recipients": ACCOUNT, "body": "Visit the site.\nEarlier text",
+                "authored": "Visit the site.", "history": "Earlier text"}
+        sent = {**full, "id": "sent", "sent_item_id": "outlook-sent",
+                "body_kind": "preview", "body": "Visit"}
+        for mails in ((full, sent), (sent, full)):
+            worker = self.intake({}, self.fail)
+            worker.stage(SimpleNamespace(messages=mails, sent=[sent]), {}, Counter())
+            email = worker.emails[full["message_id"]]["request"]["email"]
+            self.assertEqual((email["body"], email["authored"], email["history"]),
+                             (full["body"], full["authored"], full["history"]))
+            self.assertEqual(email["sent_capture"]["sent_item_id"], "outlook-sent")
+        worker = self.intake({}, self.fail)
+        worker.stage(SimpleNamespace(messages=[sent], sent=[sent]), {}, Counter())
+        later = Intake(CONFIG, worker.state, self.fail, self.fail, NOW + timedelta(hours=3))
+        later.stage(SimpleNamespace(messages=[sent], sent=[sent]), {}, Counter())
+        self.assertNotIn("request", later.emails[full["message_id"]])
+
+    def test_self_only_sent_does_not_hide_an_outside_participant_on_a_visible_copy(self):
+        sent = {**message("self"), "sender": ACCOUNT, "recipients": ACCOUNT,
+                "sent_item_id": "outlook-sent"}
+        inbox = {**sent, "id": "inbox", "cc": SENDER}
+        for mails in ((inbox, sent), (sent, inbox)):
+            worker = self.intake({}, self.fail)
+            worker.stage(SimpleNamespace(messages=mails, sent=[sent]), {}, Counter())
+            email = worker.emails[sent["message_id"]]["request"]["email"]
+            self.assertIn({"address": SENDER, "kind": "cc"}, email["recipients"])
+            self.assertEqual(email["sent_capture"]["sent_item_id"], "outlook-sent")
 
     def test_attachment_display_names_keep_source_names_and_keys(self):
         examples = [

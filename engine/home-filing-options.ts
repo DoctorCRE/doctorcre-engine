@@ -10,6 +10,7 @@ import {
 	filingScope,
 	firstDeliveryVendor,
 	rankMailFiling,
+	storedSelfNote,
 } from "./activity/filing-evidence.ts";
 import { rankFilingChoices } from "./activity/link-ladder.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
@@ -248,7 +249,7 @@ async function rankedDeals(
 
 async function rankedParties(
 	tx: Tx,
-	mail: { subject: string; sender: string },
+	mail: { subject: string; sender: string; authored?: string },
 	kinds: readonly Match["kind"][],
 ): Promise<Ranked[]> {
 	const vendor = kinds.includes("vendor")
@@ -270,7 +271,8 @@ async function rankedParties(
 	`.execute(tx);
 	const named = rows.filter((row) => row.distinctive && !row.verified);
 	const choices = rankFilingChoices({
-		text: mail.subject,
+		text: mail.authored ?? mail.subject,
+		...(mail.authored !== undefined && { subject: mail.subject }),
 		deals: [],
 		leads: named.filter((row) => row.kind !== "vendor"),
 		vendors: named.filter((row) => row.kind === "vendor"),
@@ -287,7 +289,11 @@ async function rankedParties(
 						name,
 						kind,
 						score,
-						why: verified ? "Verified sender" : "Named in the subject",
+						why: verified
+							? "Verified sender"
+							: mail.authored === undefined
+								? "Named in the subject"
+								: "Named in the message",
 					},
 				]
 			: [];
@@ -317,7 +323,13 @@ async function initialOptions(
 		return new Refusal(404, "not_found");
 	const mail = await tx
 		.selectFrom("email")
-		.select(["subject", "authored", "body", "sender"])
+		.select([
+			"subject",
+			"authored",
+			"body",
+			"sender",
+			storedSelfNote(sql.val(query.activity_id), sql.val(user)).as("self_note"),
+		])
 		.where("activity_id", "=", query.activity_id)
 		.executeTakeFirst();
 	if (!mail) return new Refusal(404, "not_found");
@@ -333,11 +345,20 @@ async function initialOptions(
 	const message = { ...mail, subject: mail.subject ?? "" };
 	const ranked = [
 		...(allowed.includes("deal")
-			? await rankedDeals(tx, message, directory, proposedDeal)
+			? await rankedDeals(
+					tx,
+					mail.self_note ? { ...message, sender: "" } : message,
+					directory,
+					proposedDeal,
+				)
 			: []),
 		...(await rankedParties(
 			tx,
-			message,
+			{
+				subject: message.subject,
+				sender: message.sender,
+				...(mail.self_note && { authored: message.authored ?? message.body }),
+			},
 			allowed.filter((kind) => kind !== "deal"),
 		)),
 	];

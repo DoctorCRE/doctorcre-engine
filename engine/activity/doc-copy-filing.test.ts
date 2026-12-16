@@ -147,6 +147,12 @@ async function dispatchedDocCopy(historical = false) {
 		path,
 		copy,
 		capture,
+		captureInbox: () =>
+			docEmailJob("/activities", 201, {
+				kind: "email",
+				happened_at: "2026-01-01T12:00:00Z",
+				email: { ...email, sender: to.address, recipients: [to] },
+			}),
 		capturePartnerCopy: (linkedDeal: string) =>
 			docEmailJob(
 				"/activities",
@@ -211,6 +217,34 @@ test("Sent evidence checks the dispatched recipients before or after binding", a
 		} finally {
 			if (!historical) await setDocPartnerCc(docPartnerCc);
 		}
+	}
+});
+
+test("an Inbox-first self-shaped envelope for a dispatched Doc copy opens no filing question", async () => {
+	const sent = await dispatchedDocCopy(true);
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party_email (party_id,address,label) values ('${owner}','${sent.to.address}','work');
+		commit`);
+	try {
+		const activity = z.uuid().parse((await sent.captureInbox()).activity_id);
+		assert.equal(
+			(
+				await db.query("select 1 from proposal where activity_id=$1", [
+					activity,
+				])
+			).rowCount,
+			0,
+		);
+		await sent.bind();
+		assert.equal((await sent.capture()).activity_id, activity);
+		assert.partialDeepStrictEqual(
+			docEmailCard.parse(await client()(sent.path, 200)).copies[0],
+			{ outcome: "confirmed_sent", email_activity_id: activity },
+		);
+	} finally {
+		await db.query(`begin; set local engine.job='old_system';
+			delete from party_email where party_id='${owner}' and address='${sent.to.address}';
+			commit`);
 	}
 });
 

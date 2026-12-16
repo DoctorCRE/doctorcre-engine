@@ -3,6 +3,7 @@ import { z } from "zod";
 import { assignProposalRelease } from "../attention-sweeps.ts";
 import { docActionAsks } from "../doc-preferences.ts";
 import type { DB } from "../next-database.d.ts";
+import { ACTING_USER } from "../next-save.ts";
 import { sortedHash } from "../save.ts";
 import { UUID } from "../uuid.ts";
 import {
@@ -12,6 +13,7 @@ import {
 	filingReviewEvidence,
 	filingReviewNeeded,
 	hasFiledFacts,
+	storedSelfNote,
 } from "./filing-evidence.ts";
 import { authoredRanges } from "./mail-task.ts";
 import {
@@ -56,6 +58,7 @@ export async function saveFilingJudgment(
 		from activity where id = ${source} and not exists (
 			select from lead_email_source where activity_id = ${source}
 		)
+		and not ${storedSelfNote(sourceId, ACTING_USER)}
 		and not ${hasFiledFacts(sourceId, true)} and not exists (
 			select from proposal settled where settled.activity_id = ${source}
 				and settled.kind in ('file_to_deal', 'possible_new_deal')
@@ -151,21 +154,7 @@ export async function saveFilingJudgment(
 		const scope =
 			offersDeal && offersVendor ? "both" : offersVendor ? "vendor" : "deal";
 		await stampMailFiling(tx);
-		const {
-			rows: [proposal],
-		} = await sql<{
-			id: string;
-			ball_user_id: string | null;
-			created_at: string;
-		}>`insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope)
-			select 'possible_new_deal', ${source}, 'email', ${filingReviewEvidence}, 'mail_capture', ${scope}
-			where not exists (select from proposal p where p.activity_id = ${source} and (
-				p.kind = 'possible_new_deal' or (not ${offersVendor} and p.kind = 'file_to_deal' and p.status = 'pending'
-					and ${filingReviewNeeded(sourceId, sql.ref("p.deal_id"))})
-			)) on conflict do nothing returning id, ball_user_id, created_at`.execute(
-			tx,
-		);
-		if (proposal) await assignProposalRelease(tx, proposal);
+		await askWhereToFile(tx, source, scope);
 		return;
 	}
 
@@ -200,6 +189,28 @@ export async function saveFilingJudgment(
 			},
 		})
 		.execute();
+}
+
+export async function askWhereToFile(
+	tx: Transaction<DB>,
+	source: string,
+	scope: "deal" | "vendor" | "both",
+) {
+	const {
+		rows: [proposal],
+	} = await sql<{
+		id: string;
+		ball_user_id: string | null;
+		created_at: string;
+	}>`insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope)
+		select 'possible_new_deal', ${source}, 'email', ${filingReviewEvidence}, 'mail_capture', ${scope}
+		where not exists (select from proposal p where p.activity_id = ${source} and (
+			p.kind = 'possible_new_deal' or (${scope === "deal"} and p.kind = 'file_to_deal' and p.status = 'pending'
+				and ${filingReviewNeeded(sql.val(source), sql.ref("p.deal_id"))})
+		)) on conflict do nothing returning id, ball_user_id, created_at`.execute(
+		tx,
+	);
+	if (proposal) await assignProposalRelease(tx, proposal);
 }
 
 function stampMailFiling(tx: Transaction<DB>) {
