@@ -8,17 +8,17 @@ const ceilings = (runCeilingSeconds: number) => ({
 });
 
 export const docRunCeilings = {
-	date_ahead: ceilings(180),
-	deal_quiet: ceilings(180),
-	deal_no_next_step: ceilings(180),
-	email_unanswered: ceilings(300),
-	call_finished: ceilings(300),
-	signed_document_filed: ceilings(300),
-	development_match: ceilings(600),
-	weekly_practice_list: ceilings(600),
-	portal_upload: ceilings(600),
-	website_inquiry: ceilings(600),
-	collector_failed: ceilings(600),
+	date_ahead: ceilings(1200),
+	deal_quiet: ceilings(1200),
+	deal_no_next_step: ceilings(1200),
+	email_unanswered: ceilings(1200),
+	call_finished: ceilings(1200),
+	signed_document_filed: ceilings(1200),
+	development_match: ceilings(1200),
+	weekly_practice_list: ceilings(1200),
+	portal_upload: ceilings(1200),
+	website_inquiry: ceilings(1200),
+	collector_failed: ceilings(1200),
 	chat: ceilings(600),
 	mail: ceilings(180),
 };

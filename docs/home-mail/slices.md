@@ -92,31 +92,7 @@ Use the [builder report format](#builder-report-format).
 
 ## Slice T3-04 · Prepare a quiet-thread follow-up
 
-### Drawn steps
-
-- [HM07–HM08](flows.md#mail-decisions). The established quiet rule can produce a reviewable draft.
-
-### Acceptance and proofs
-
-| Criterion | Observable result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Proof and expected evidence                                                   |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| T3-04.1   | With the same deal, owner and warning text, let two distinct sources become eligible on different sweeps. Each queues once even under concurrent sweeps. Check both mailbox partners, expired claims, a competing Claude tick with its key absent, no Mac claim and no provider fallback. A transient 429 queues the job and retries only on a later eligible tick. A credit-exhaustion error finishes the job without a draft, keeps its warning and pauses subsequent prepaid calls across ticks until the pause is cleared. Prove that an ordinary rate limit never sets that pause. Check a stale lease, later answer, changed owner, denied mailbox, invalid quote or model-supplied recipients. A valid live completion stores one stamped pending draft and a replay returns the original result. | Prove equivalent eligibility for each partner through engine `npm run check`. |
-
-### Files
-
-- E Foreman `engine/deals/attention.ts`, `engine/deals/attention-alerts.ts`, `engine/deals/attention-alerts.test.ts`, `engine/doc-queue.ts`, `engine/doc-backup.ts`, proposed `engine/follow-up-openai.ts` and `engine/follow-up-openai.test.ts`, `engine/reply-drafts.ts`, `engine/reply-drafts.test.ts`, `schema/next.sql`, proposed `schema/add-follow-up-draft-job.sql`. A `src/ui/home/sections.tsx` and `test/home-columns.browser.ts` if the existing reply projection needs a display change.
-
-### depends_on
-
-- Doc harness and Doc skills job ownership, T3-20's exact-thread evidence where applicable, Q4 and the dedicated prepaid OpenAI project and secret. The test stubs OpenAI and proves Claude and Mac lanes stay independent.
-
-### Non-goals
-
-- Paid fallback, new silence rules, generated sends, or embedding a Dot.
-
-### Builder report
-
-Use the [builder report format](#builder-report-format).
+[Doc's background queue](https://github.com/DoctorCRE/doctorcre-engine/issues/3451) supersedes the prepaid sender in [HM07–HM08](flows.md#mail-decisions). Quiet deals wait for the partner's Mac. The [attention tests](../../engine/deals/attention-alerts.test.ts) cover the conversion of queued follow-ups.
 
 ## Slice T3-07 · Approve a reply for a later time
 

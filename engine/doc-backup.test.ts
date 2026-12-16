@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { URL } from "node:url";
 import { type CompiledQuery, PostgresDriver, sql } from "kysely";
@@ -56,13 +55,7 @@ import {
 	wordPart,
 	workbook,
 } from "./test-doc-file-templates.ts";
-import {
-	followUpBindings,
-	openAiReply,
-	quietDeal,
-	quietEmail,
-	seedLegacyFollowUps,
-} from "./test-follow-up.ts";
+import { quietDeal, quietEmail } from "./test-follow-up.ts";
 
 function dealToolCalls(ref: { id: string }, query: string) {
 	return [
@@ -1775,85 +1768,49 @@ test("backup switched off leaves turns available to the Mac before the migration
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "mac");
 });
 
-test("the Worker scheduled entry dispatches prepaid follow-ups independently of Claude and Mac", async (t) => {
-	const hooks = registerHooks({
-		resolve(specifier, context, nextResolve) {
-			return specifier === "cloudflare:workers"
-				? {
-						url: "data:text/javascript,export class WorkerEntrypoint {}",
-						shortCircuit: true,
-					}
-				: nextResolve(specifier, context);
-		},
+test("backup leaves quiet deals and legacy follow-ups to Doc without an outside request", async (t) => {
+	const deal = await quietDeal(db, owner);
+	const activity = await quietEmail(db, deal, owner, null);
+	await nextTransaction(connectionString, "save", async (tx) => {
+		await sql`set local engine.job = 'attention_alerts'`.execute(tx);
+		await sweepDealAttentionAlerts(tx);
 	});
-	t.after(() => hooks.deregister());
-	const { default: worker } = await import("./worker-entry.ts");
-	const mentions = t.mock.method(
+	await db.query(
+		`insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind, follow_up_deal_id)
+		 values ($1, $2, gen_random_uuid(), 'follow_up_draft', $3)`,
+		[owner, activity, deal],
+	);
+	const fetch = t.mock.method(
 		globalThis,
 		"fetch",
-		async (target: unknown) => {
-			assert.equal(
-				String(target),
-				"https://api.openai.com/v1/chat/completions",
-			);
-			return openAiReply();
-		},
+		async () => new Response(null, { status: 500 }),
 	);
-	const noRetry = t.mock.fn();
-	const controller = { scheduledTime: 0, cron: "* * * * *", noRetry };
-	for (const [slug, mailbox, claude] of [
-		["joe", owner, { ...backupEnv, DOC_BACKUP: "false" }],
-		[
-			"dell",
-			other,
-			{
-				DOC_BACKUP: "true",
-				DOC_BACKUP_MODEL: backupEnv.DOC_BACKUP_MODEL,
-				DATABASE: backupEnv.DATABASE,
-			},
-		],
-	] as const) {
-		const credential = await issue(mailbox);
-		const deal = await quietDeal(db, mailbox);
-		const activity = await quietEmail(db, deal, mailbox, null);
-		await nextTransaction(connectionString, "save", async (tx) => {
-			await sql`set local engine.job = 'attention_alerts'`.execute(tx);
-			await sweepDealAttentionAlerts(tx);
-		});
-		await seedLegacyFollowUps(db);
-		assert.equal((await poll(credential, "ready", "judgment")).status, 204);
-		await worker.scheduled(controller, {
-			...claude,
-			...followUpBindings(connectionString),
-		});
-		const {
-			rows: [draft],
-		} = await db.query<{
-			id: string;
-			status: string;
-			changed_by_job: string;
-			changed_for_user_id: string;
-		}>(
-			"select id, status, changed_by_job, changed_for_user_id from reply_draft where email_activity_id = $1",
-			[activity],
-		);
-		assert.ok(draft);
-		assert.deepEqual(draft, {
-			id: draft.id,
-			status: "pending",
-			changed_by_job: "follow_up_draft",
-			changed_for_user_id: mailbox,
-		});
-		const item = `reply_draft:${draft.id}`;
-		const path = `/home/cards/${encodeURIComponent(item)}` as const;
-		assert.partialDeepStrictEqual(await client(slug)(path, 200), {
-			item_id: item,
-		});
-		await client(slug === "joe" ? "dell" : "joe")(path, 404);
-	}
-	assert.equal(mentions.mock.callCount(), 2);
-	assert.equal(noRetry.mock.callCount(), 2);
-	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
+	const env = {
+		...backupEnv,
+		FOLLOW_UP_OPENAI_ENABLED: "true",
+		FOLLOW_UP_OPENAI_API_KEY: "fixture-openai",
+		FOLLOW_UP_OPENAI_MODEL: "fixture-model",
+	};
+	await tick(env);
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select w.state, w.attempts, w.spent_cents from doc_work w join doc_event e on e.id=w.event_id
+			 where e.kind='deal_quiet' and e.record_id=$1`,
+				[deal],
+			)
+		).rows,
+		[{ state: "queued", attempts: 0, spent_cents: 0 }],
+	);
+	assert.equal(
+		(
+			await db.query("select from reply_draft where email_activity_id=$1", [
+				activity,
+			])
+		).rowCount,
+		0,
+	);
 });
 
 test("backup corrects an advisory refusal on the same claim once and settles a second refusal", async (t) => {

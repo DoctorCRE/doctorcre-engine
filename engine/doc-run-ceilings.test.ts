@@ -3,17 +3,17 @@ import { test } from "node:test";
 import { docRunCeilings, reachedDocCeiling } from "./doc-run-ceilings.ts";
 
 for (const [kind, seconds] of [
-	["date_ahead", 180],
-	["deal_quiet", 180],
-	["deal_no_next_step", 180],
-	["email_unanswered", 300],
-	["call_finished", 300],
-	["signed_document_filed", 300],
-	["development_match", 600],
-	["weekly_practice_list", 600],
-	["portal_upload", 600],
-	["website_inquiry", 600],
-	["collector_failed", 600],
+	["date_ahead", 1200],
+	["deal_quiet", 1200],
+	["deal_no_next_step", 1200],
+	["email_unanswered", 1200],
+	["call_finished", 1200],
+	["signed_document_filed", 1200],
+	["development_match", 1200],
+	["weekly_practice_list", 1200],
+	["portal_upload", 1200],
+	["website_inquiry", 1200],
+	["collector_failed", 1200],
 	["chat", 600],
 	["mail", 180],
 ] as const) {

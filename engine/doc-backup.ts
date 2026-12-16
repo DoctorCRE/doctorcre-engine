@@ -29,10 +29,6 @@ import {
 } from "./doc-tool-session.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
 import { failureKind } from "./failure.ts";
-import {
-	dispatchFollowUp,
-	type FollowUpOpenAiBindings,
-} from "./follow-up-openai.ts";
 import type { WorkDue } from "./live/core.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -42,8 +38,10 @@ import type { WriterEnv } from "./save.ts";
 
 type TemplateBindings = Pick<DocSkillBindings, "DEAL_DOCUMENTS">;
 
-export type DocBackupBindings = Pick<WriterEnv["Bindings"], "DATABASE"> &
-	FollowUpOpenAiBindings &
+export type DocBackupBindings = Pick<
+	WriterEnv["Bindings"],
+	"DATABASE" | "DATABASE_WRITER"
+> &
 	TemplateBindings & {
 		DOC_BACKUP?: string;
 		DOC_BACKUP_API_KEY?: string;
@@ -472,17 +470,13 @@ export async function dispatchDocBackup(
 	env: DocBackupBindings,
 	scheduled = false,
 ) {
-	const [claude, followUp] = await Promise.allSettled([
-		scheduled && env.LIVE_CHANNEL
-			? requestTimers(env.LIVE_CHANNEL, [{ kind: "sweep", dueAt: Date.now() }])
-			: dispatchClaudeBackup(env),
-		dispatchFollowUp(env),
-	]);
-	if (claude.status === "rejected")
-		console.warn("Doc backup dispatch failed:", failureKind(claude.reason));
-	if (followUp.status === "rejected")
-		console.warn(
-			"Follow-up draft dispatch failed:",
-			failureKind(followUp.reason),
-		);
+	try {
+		if (scheduled && env.LIVE_CHANNEL)
+			await requestTimers(env.LIVE_CHANNEL, [
+				{ kind: "sweep", dueAt: Date.now() },
+			]);
+		else await dispatchClaudeBackup(env);
+	} catch (error) {
+		console.warn("Doc backup dispatch failed:", failureKind(error));
+	}
 }

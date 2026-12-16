@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { docWorkClaimPayload, docWorkList } from "../shared/doc-work.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import { docRunCeilings } from "./doc-run-ceilings.ts";
 import {
 	claimDocWork,
 	finishDocWork,
@@ -153,6 +154,49 @@ async function fixture(t: TestContext) {
 	};
 }
 
+test("every background event allows at least twenty minutes of work", () => {
+	for (const kind of docWorkClaimPayload.shape.event.shape.kind.options) {
+		assert.ok(docRunCeilings[kind].runCeilingSeconds >= 1200, kind);
+	}
+});
+
+test("backup cannot claim background work or spend on it", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	assert.deepEqual(await f.mac("claim", { runner: "backup" }), {
+		error: "runner_not_allowed",
+	});
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select state, runner, attempts, spent_cents from doc_work",
+			)
+		).rows,
+		[{ state: "queued", runner: null, attempts: 0, spent_cents: 0 }],
+	);
+});
+
+test("a weekly practice claim delivers the queued Field Notes", async (t) => {
+	const f = await fixture(t);
+	const event = randomUUID();
+	const title = "Field Notes · Example Practice";
+	const notes = "• Visit 1\n• Ask about the new office";
+	await f.db.query(
+		`insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		 values ($1, 'weekly_practice_list:example', 'weekly_practice_list', $2, 'candidate', $3, '1')`,
+		[event, f.owner, randomUUID()],
+	);
+	await f.queue(event);
+	await f.db.query(
+		"update doc_work set title=$1, why_now=$2 where event_id=$3",
+		[title, notes, event],
+	);
+	const claim = await f.claim();
+	assert.equal(claim.event.kind, "weekly_practice_list");
+	assert.equal(claim.title, title);
+	assert.equal(claim.why_now, notes);
+});
+
 test("queue once, expire old work and serialize concurrent Mac claims only for the same partner", async (t) => {
 	const f = await fixture(t);
 	const id = await f.event();
@@ -163,9 +207,6 @@ test("queue once, expire old work and serialize concurrent Mac claims only for t
 	await f.queue(await f.event());
 	await f.queue(await f.event(f.owner, true));
 	await f.queue(await f.event(f.other));
-	assert.deepEqual(await f.mac("claim", { runner: "backup" }), {
-		error: "runner_not_allowed",
-	});
 	const compete = () =>
 		docLinkOwnerTransaction(f.connectionString, f.owner, (tx) =>
 			claimDocWork(tx, f.owner, "mac"),
@@ -174,6 +215,8 @@ test("queue once, expire old work and serialize concurrent Mac claims only for t
 	assert.ok(results.some((r) => "error" in r && r.error === "lane_busy"));
 	const claim = docWorkClaimPayload.parse(results.find((r) => "claim_id" in r));
 	assert.equal(claim.event.event_id, id);
+	assert.equal(claim.title, null);
+	assert.equal(claim.why_now, null);
 	assert.equal(claim.run_ceiling_seconds, 1200);
 	assert.equal(claim.spend_ceiling_cents, 25);
 	assert.notEqual((await f.claim(f.peer)).work_id, claim.work_id);
@@ -278,10 +321,12 @@ test("expired leases lose authority, fail on lapse three and retry once for the 
 test("renewal extends a live lease, respects elapsed run and cumulative spend, and rejects the wrong partner", async (t) => {
 	const f = await fixture(t);
 	await f.queue(await f.event());
-	const { claim_id } = await f.claim();
-	await f.db.query(
-		"update doc_work set claim_until=now()+interval '10 seconds'",
-	);
+	await f.claim();
+	const { claim_id } = (
+		await f.db.query(
+			"update doc_work set claim_id=uuidv7(interval '-11 minutes'), claim_until=now()+interval '10 seconds' returning claim_id",
+		)
+	).rows[0];
 	const renew = (spent_cents: number, token = f.token) =>
 		f.mac("renew", { claim_id, spent_cents }, token);
 	assert.deepEqual(await renew(1, f.peer), { error: "claim_lost" });
