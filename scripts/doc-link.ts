@@ -44,6 +44,8 @@ import {
 	rewriteClaim,
 	rewriteTask,
 	rewriteText,
+	writeEmail,
+	writingClaim,
 } from "../engine/doc-rewrite-prompt.ts";
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
 import { docLinkProtocolVersion } from "../shared/doc.ts";
@@ -198,6 +200,7 @@ const claimSchema = z.union([
 	judgmentClaimSchema,
 	childClaim,
 	rewriteClaim,
+	writingClaim,
 ]);
 
 function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
@@ -1243,7 +1246,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					Boolean,
 				)
 			)
-				work.push("draft_rewrite", "home_notes");
+				work.push("draft_rewrite", "home_notes", "email_writing");
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const folder = config.local_folder;
@@ -1347,6 +1350,44 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				void postDocLink(config, "claim", {}, fetch);
 			if (local) void fileLocal(claim.claim_id);
 		}, 10_000);
+		if (rewrite && "writing" in claim) {
+			try {
+				const outcome = verified
+					? await writeEmail(claim.writing, async (task) => {
+							if (
+								signal?.aborted ||
+								!(await driver.canIsolate()) ||
+								remainingTime() <= 0
+							)
+								return;
+							const result = await driver.run(remainingTime(), {
+								...task,
+								remainingTime,
+								model: claim.run_with.model,
+								effort: claim.run_with.effort,
+							});
+							return result.kind === "answered" ? result.answer : undefined;
+						})
+					: { kind: "failed" };
+				if (now() >= expires || signal?.aborted) return "more";
+				const result = await postDocLink(
+					config,
+					"result",
+					{
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							kind: claim.kind,
+							claim_id: claim.claim_id,
+							outcome,
+						}),
+					},
+					fetch,
+				);
+				return result?.status === 401 ? "unauthorized" : "more";
+			} finally {
+				clearInterval(heartbeat);
+			}
+		}
 		let turnInput = home
 			? homeDocRunInput(claim.turn, claim.calendar)
 			: chat

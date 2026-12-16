@@ -279,7 +279,7 @@ export function continuityPoll(
 	return readiness === "ready"
 		? {
 				...response,
-				work: `${response.work}, continuity${isolated ? ", draft_rewrite, home_notes" : ""}`,
+				work: `${response.work}, continuity${isolated ? ", draft_rewrite, home_notes, email_writing" : ""}`,
 			}
 		: response;
 }

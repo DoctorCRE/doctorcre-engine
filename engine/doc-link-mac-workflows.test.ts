@@ -29,6 +29,8 @@ import {
 	credential,
 	engine,
 	firstClaim,
+	link,
+	status,
 } from "./test-doc-link.ts";
 
 function progressClock(
@@ -605,4 +607,227 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 			}
 		});
 	}
+});
+
+const dictated =
+	"Ask about Tuesday at two, sorry, Thursday at two Central. Ask whether the rear door opens. Don't confirm. Between us, our limit is 713.";
+const copy = {
+	subject: "Tour",
+	body: "Thursday at two Central? Does the rear door open?\n\nThanks,\nAlex",
+};
+async function writeEmail(
+	t: TestContext,
+	instruction: string,
+	...answers: Record<string, unknown>[]
+) {
+	const tasks: Parameters<typeof backends.claude.run>[2][] = [];
+	t.mock.method(backends.claude, "signIn", async () => "ready");
+	t.mock.method(
+		backends.claude,
+		"run",
+		async (
+			_binary: string,
+			_timeout: number,
+			task: Parameters<typeof backends.claude.run>[2],
+		): Promise<LinkOutcome> => {
+			if (JSON.parse(task.input).readiness)
+				return { kind: "answered", answer: { ready: true } };
+			tasks.push(task);
+			const answer = answers.shift();
+			assert.ok(answer);
+			return { kind: "answered", answer };
+		},
+	);
+	const writing = {
+		mode: "rewrite",
+		current: { subject: "Tour", body: "Can we visit?\n\nThanks,\nAlex" },
+		instruction,
+		draft_length: "standard",
+		facts: {
+			sender: "Alex",
+			readers: [],
+			thread: [],
+			incomplete: false,
+			allowed: [],
+			required: [],
+			attachments: [],
+			signoff: "Thanks,\nAlex",
+		},
+		style: { profile: null, examples: [] },
+	};
+	const [poll, completion] = await link(
+		Response.json({
+			kind: "draft_rewrite",
+			claim_id: firstClaim,
+			claim_until: new Date(120000).toISOString(),
+			run_with: { provider: "claude", model: null, effort: null },
+			writing,
+		}),
+		status(204),
+	);
+	assert.match(poll?.work ?? "", /draft_rewrite.*email_writing/);
+	for (const task of tasks) {
+		assert.equal(task.allowTools, false);
+		assert.equal(task.chat, undefined);
+		assert.equal(task.nativeSession, undefined);
+		assert.doesNotMatch(
+			task.prompt + task.input,
+			/Tuesday|713|between us|limit is|sorry/i,
+		);
+	}
+	return { tasks, completion: completion?.body };
+}
+
+test("email writing sends only corrected outbound clauses to isolated intent and writer", async (t) => {
+	const { tasks, completion } = await writeEmail(
+		t,
+		dictated,
+		{ ask: [2, 1], keep: [] },
+		copy,
+	);
+	assert.equal(tasks.length, 2);
+	assert.deepEqual(JSON.parse(tasks[0]?.input ?? ""), [
+		{ id: 1, text: "Ask about Thursday at two Central." },
+		{ id: 2, text: "Ask whether the rear door opens." },
+	]);
+	assert.match(
+		tasks[1]?.prompt ?? "",
+		/^Write as the sender to the named readers/,
+	);
+	assert.match(
+		JSON.parse(tasks[1]?.input ?? "").instruction,
+		/Thursday at two Central.*rear door opens.*no commitment/is,
+	);
+	assert.deepEqual(completion, {
+		kind: "draft_rewrite",
+		claim_id: firstClaim,
+		outcome: { kind: "answered", result: copy },
+	});
+});
+for (const [reason, answer] of Object.entries({
+	aside: { ask: [1, 2], keep: [], text: "713" },
+	excluded: { ask: [1, 4], keep: [] },
+	unknown: { ask: [999], keep: [] },
+	empty: { ask: [], keep: [1] },
+	partial: { ask: [2], keep: [] },
+	prose: { ask: ["713"], keep: [] },
+})) {
+	test(`email intent rejects ${reason} without a writer call`, async (t) => {
+		const { tasks, completion } = await writeEmail(t, dictated, answer);
+		assert.equal(tasks.length, 1);
+		assert.deepEqual(completion, {
+			kind: "draft_rewrite",
+			claim_id: firstClaim,
+			outcome: { kind: "answered", result: { need: "context" } },
+		});
+	});
+}
+test("private detail stays excluded through the next outbound ask, literal wording is mandatory", async (t) => {
+	const { tasks, completion } = await writeEmail(
+		t,
+		"Um, don't mention the limit is 713. The limit is private. Ask about access. Keep “side gate”.",
+		{ ask: [3], keep: [4] },
+		copy,
+	);
+	assert.equal(tasks.length, 2);
+	assert.deepEqual(JSON.parse(tasks[1]?.input ?? "").facts.required, [
+		"side gate",
+	]);
+	assert.deepEqual(completion, {
+		kind: "draft_rewrite",
+		claim_id: firstClaim,
+		outcome: { kind: "failed" },
+	});
+});
+for (const [instruction, answer] of [
+	["Shorter", { ...copy, to: [] }],
+	["More direct", { ...copy, body: "Thanks,\nPat" }],
+	["Warmer", { ...copy, subject: "a\nb" }],
+] as const) {
+	test(`email polish ${instruction} bypasses intent and rejects invalid copy`, async (t) => {
+		const { tasks, completion } = await writeEmail(t, instruction, answer);
+		assert.equal(tasks.length, 1);
+		assert.equal(JSON.parse(tasks[0]?.input ?? "").instruction, instruction);
+		assert.deepEqual(completion, {
+			kind: "draft_rewrite",
+			claim_id: firstClaim,
+			outcome: { kind: "failed" },
+		});
+	});
+}
+for (const instruction of [
+	"Ask about Tuesday. Actually, ask about Thursday.",
+	"Ask about Tuesday. Actually, Thursday.",
+	"Ask about Tuesday.  Actually, please ask about Thursday.",
+	"Ask about Tuesday; I mean, Thursday.",
+	"Ask about Tuesday. Sorry, Thursday. Between us, the limit is 713.",
+	"Ask about Tuesday; I mean, ask about Thursday. Don't mention 713.",
+]) {
+	test(`email writing resolves the adjacent correction in ${instruction}`, async (t) => {
+		const { tasks, completion } = await writeEmail(
+			t,
+			instruction,
+			{ ask: [1], keep: [] },
+			copy,
+		);
+		assert.equal(tasks.length, 2);
+		assert.deepEqual(JSON.parse(tasks[0]?.input ?? ""), [
+			{ id: 1, text: "Ask about Thursday." },
+		]);
+		assert.equal(
+			JSON.parse(tasks[1]?.input ?? "").instruction,
+			"Ask about Thursday.",
+		);
+		assert.deepEqual(completion, {
+			kind: "draft_rewrite",
+			claim_id: firstClaim,
+			outcome: { kind: "answered", result: copy },
+		});
+	});
+}
+for (const instruction of [
+	"Ask about access, sorry, maybe.",
+	"Ask about Tuesday. Actually, I'm not sure.",
+	"Ask about Tuesday, sorry, I'm not sure.",
+	"Ask about Tuesday. Actually, ask about.",
+	"Ask about Tuesday. Actually, I’m unsure.",
+	"Ask about Tuesday. Actually, I don't know.",
+	"Ask about Tuesday. Actually, never mind.",
+	"Ask about Tuesday. Actually, forget it.",
+	"Ask about Tuesday. Actually, let me check.",
+	"Ask about Tuesday. Actually, hold on.",
+	"Ask about Tuesday. Actually, wait.",
+	"Ask about Tuesday. Actually, TBD.",
+	"Ask about Tuesday. Actually, maybe Thursday.",
+	"Ask about Tuesday. Actually, ask about Thursday or maybe Friday.",
+	"Ask about Tuesday. Actually, I have another appointment.",
+	"Ask about Tuesday. Actually, Thursday or Friday.",
+	"Ask about Tuesday. Actually.",
+	"Actually, ask about Thursday.",
+]) {
+	test(`unclear correction asks for context before either model runs: ${instruction}`, async (t) => {
+		const { tasks, completion } = await writeEmail(
+			t,
+			instruction,
+			{ ask: [1], keep: [] },
+			copy,
+		);
+		assert.equal(tasks.length, 0);
+		assert.deepEqual(completion, {
+			kind: "draft_rewrite",
+			claim_id: firstClaim,
+			outcome: { kind: "answered", result: { need: "context" } },
+		});
+	});
+}
+test("intent can ask for missing units without drafting", async (t) => {
+	const { tasks, completion } = await writeEmail(t, "Ask if 20 is enough.", {
+		need: "amount",
+	});
+	assert.equal(tasks.length, 1);
+	assert.deepEqual(completion, {
+		kind: "draft_rewrite",
+		claim_id: firstClaim,
+		outcome: { kind: "answered", result: { need: "amount" } },
+	});
 });

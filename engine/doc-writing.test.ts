@@ -1,0 +1,527 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { afterEach, test } from "node:test";
+import { sql } from "kysely";
+import type { WritingClaim } from "../shared/doc-writing.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import { writingThread } from "./doc-writing.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
+import { readSchema } from "./test-copy.ts";
+import {
+	client,
+	complete,
+	connectionString,
+	db,
+	docClientRequest,
+	docPartnerCc,
+	issue,
+	mac,
+	other,
+	owner,
+	sharedDeal,
+	storeJobDraft,
+} from "./test-doc.ts";
+
+const route = "/email-rewrites";
+const post = docClientRequest();
+const sender = "mailbox-owner@example.test";
+const reader = "sender@example.test";
+const preview = {
+	subject: "Visit",
+	body: "Can we visit?\n\nThanks,\nExample One",
+};
+afterEach(() =>
+	db.query(
+		"delete from doc_draft_rewrite;delete from doc_voice_house;delete from doc_voice_private;delete from doc_voice_curator",
+	),
+);
+
+async function mail(
+	conversation: string | null,
+	minute: number,
+	text: string,
+	from = reader,
+	addresses = [sender, docPartnerCc],
+	user: string | null = owner,
+	split = true,
+) {
+	const id = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job','old_system',true)),
+	a as (insert into activity(id,kind,happened_at,summary) select $1,'email',timestamptz '2026-01-02' + $2 * interval '1 minute','SECRET-SUMMARY' from stamp returning id),
+	e as (insert into email(activity_id,message_id,conversation_id,sender,sender_name,subject,body,authored,history)
+	select id,id::text,$3,$4,'Reader','Plan',$5 || E'\\n> SECRET-HISTORY',case when $6 then $5 end,case when $6 then '> SECRET-HISTORY' end from a returning activity_id),
+	m as (insert into email_mailbox select activity_id,$7 from e where $7::uuid is not null),
+	r as (insert into email_recipient select activity_id,ord-1,address,case when ord=1 then 'to' else 'cc' end from e,unnest($8::text[]) with ordinality r(address,ord))
+	insert into activity_about(activity_id,party_id) select activity_id,$9 from e`,
+		[id, minute, conversation, from, text, split, user, addresses, owner],
+	);
+	return id;
+}
+async function enqueue(
+	source: string,
+	instruction = "Shorter",
+	draft = preview,
+) {
+	const draft_id = await storeJobDraft(source);
+	const id = randomUUID();
+	const body = {
+		idempotency_key: id,
+		target: { kind: "reply", draft_id, version: 1 },
+		instruction,
+		...draft,
+	};
+	const response = await post(route, body);
+	assert.equal(response.status, 202, await response.clone().text());
+	assert.equal(response.headers.get("cache-control"), "no-store");
+	assert.deepEqual(await response.json(), { id });
+	const token = await issue(owner);
+	const claim = () =>
+		mac.request(
+			"/claim",
+			{
+				method: "POST",
+				headers: {
+					Authorization: "Bearer " + token,
+					"Doc-Link-Work": "draft_rewrite, email_writing",
+					"Doc-Link-Backend": "claude",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				},
+				body: JSON.stringify({
+					providers: [
+						{
+							provider: "claude",
+							readiness: "ready",
+							mail_readiness: "ready",
+							resets_at: null,
+							models: [],
+						},
+					],
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		);
+	return {
+		id,
+		body,
+		claim,
+		read: () => post(route + "/" + id),
+		async work() {
+			const response = await claim();
+			assert.equal(response.status, 200, await response.clone().text());
+			const { claim_id, writing } = await response.json<WritingClaim>();
+			return {
+				writing,
+				finish: (result: object) =>
+					complete(token, {
+						claim_id,
+						kind: "draft_rewrite",
+						outcome: { kind: "answered", result },
+					}),
+			};
+		},
+	};
+}
+
+async function shape() {
+	return (
+		await db.query(
+			`select conname,pg_get_constraintdef(oid) as def from pg_constraint where conrelid='doc_draft_rewrite'::regclass order by conname`,
+		)
+	).rows;
+}
+async function verifyMailbox() {
+	const conversation = randomUUID();
+	const mine = await mail(conversation, 1, "One");
+	const theirs = await mail(conversation, 2, "Two", reader, undefined, other);
+	await mail(conversation, 3, "None", reader, undefined, null);
+	for (const [stamp, id, job, expected] of [
+		[owner, mine, false, [mine]],
+		[other, theirs, false, [theirs]],
+		[owner, theirs, false, []],
+		[other, mine, false, []],
+		[owner, mine, true, []],
+		[null, mine, false, []],
+	] as const) {
+		await nextTransaction(connectionString, "save", async (tx) => {
+			if (stamp) await setNextReadViewer(tx, stamp);
+			if (job) await sql`set local engine.job='old_system'`.execute(tx);
+			const rows = await writingThread(tx, stamp ?? owner, id, [
+				reader,
+				docPartnerCc,
+			]);
+			assert.deepEqual(
+				rows.map((r) => r.activity_id),
+				expected,
+			);
+		});
+	}
+}
+test("fresh writing constraints and owner reads match upgrade and replay over legacy jobs", async () => {
+	const fresh = await shape();
+	assert.ok(fresh.some((c) => c.conname === "doc_writing_shape"));
+	await verifyMailbox();
+	await db.query("drop table doc_draft_rewrite");
+	await db.query(await readSchema("add-doc-draft-rewrite.sql"));
+	await db.query(await readSchema("extend-doc-draft-rewrite-targets.sql"));
+	const id = randomUUID();
+	await db.query(
+		`insert into doc_draft_rewrite(id,owner_user_id,target,input,state,result)
+		values($1,$2,$3,$4,'answered',$5)`,
+		[
+			id,
+			owner,
+			{ kind: "local", editor_id: randomUUID() },
+			{ ...preview, instruction: "Warmer" },
+			preview,
+		],
+	);
+	const migration = await readSchema("add-doc-writing-basis.sql");
+	for (let i = 0; i < 2; i++) {
+		await db.query(migration);
+		assert.deepEqual(await shape(), fresh);
+		assert.deepEqual(
+			(await db.query("select id,result,writing from doc_draft_rewrite")).rows,
+			[{ id, result: preview, writing: null }],
+		);
+		await verifyMailbox();
+	}
+	for (const update of [
+		`result='{"need":"time"}'`,
+		`writing='{"scope":"local"}'`,
+		`writing=jsonb_build_object('scope','saved','basis',repeat('a',64))`,
+		`writing=jsonb_build_object('scope','local','basis',repeat('a',64),'sample','extra')`,
+	]) {
+		await assert.rejects(db.query(`update doc_draft_rewrite set ${update}`), {
+			code: "23514",
+		});
+	}
+});
+test("only the exact request and audience-covered authored turns reach a rewrite", async () => {
+	const c = randomUUID();
+	await mail(c, 1, "Earlier request");
+	await mail(c, 2, "SECRET-INTERNAL", sender, [docPartnerCc]);
+	await mail(c, 3, "SECRET-OTHER", sender, [
+		"other@example.test",
+		docPartnerCc,
+	]);
+	await mail(c, 4, "SECRET-MISSING-CC", reader, [sender]);
+	await mail(c, 5, "SECRET-FOREIGN", reader, undefined, other);
+	await mail(c, 6, "SECRET-ABSENT", reader, undefined, null);
+	const unsplit = await mail(
+		c,
+		7,
+		"SECRET-UNSPLIT",
+		reader,
+		undefined,
+		owner,
+		false,
+	);
+	const duplicate = await mail(c, 7, "SECRET-PRIVATE-DUPLICATE", reader, [
+		sender,
+	]);
+	await db.query(
+		`begin;set local engine.job='old_system';update email set body=(select body from email where activity_id='${unsplit}'),imported=true,message_id=null where activity_id='${duplicate}';commit`,
+	);
+	await mail(c, 8, "Header\n> SECRET-QUOTE");
+	await mail(c, 9, "Begin forwarded message:\nSECRET-FORWARD");
+	const source = await mail(c, 10, "When can you meet?");
+	await mail(c, 11, "SECRET-FOREIGN-NEW", docPartnerCc, [reader], other);
+	const job = await enqueue(source, "Ask about visits. " + "a".repeat(550));
+	const { writing, finish } = await job.work();
+	assert.deepEqual(
+		writing.facts.thread.map((t) => t.text),
+		["Earlier request", "When can you meet?"],
+	);
+	assert.equal(writing.facts.incomplete, true);
+	assert.equal(writing.facts.signoff, "Thanks,\nExample One");
+	assert.doesNotMatch(
+		JSON.stringify(writing),
+		/SECRET|@example|activity_id|editor_id/,
+	);
+	const row = (await db.query("select writing,input from doc_draft_rewrite"))
+		.rows[0];
+	assert.deepEqual(row.input, {
+		...preview,
+		instruction: job.body.instruction,
+	});
+	assert.deepEqual(Object.keys(row.writing).sort(), ["basis", "scope"]);
+	assert.match(row.writing.basis, /^[0-9a-f]{64}$/);
+	assert.equal((await finish(preview)).status, 204);
+	assert.deepEqual(await (await job.read()).json(), {
+		state: "answered",
+		...preview,
+	});
+	await client()("/reply-drafts/" + job.body.target.draft_id + "/edit", 200, {
+		idempotency_key: randomUUID(),
+		version: 1,
+		...preview,
+		rewrite_id: job.id,
+	});
+	assert.equal(
+		(
+			await db.query(
+				"select from doc_preference_signal where source_action_id like $1",
+				["%/" + job.id],
+			)
+		).rowCount,
+		1,
+	);
+	assert.equal((await job.read()).status, 409);
+});
+test("later excluded turns neither replace the external ask nor invalidate its preview", async () => {
+	const c = randomUUID();
+	const source = await mail(c, 1, "When can you meet?");
+	await mail(c, 2, "SECRET-INTERNAL", sender, [docPartnerCc]);
+	const job = await enqueue(source);
+	const { writing, finish } = await job.work();
+	assert.deepEqual(
+		writing.facts.thread.map((turn) => turn.text),
+		["When can you meet?"],
+	);
+	assert.doesNotMatch(JSON.stringify(writing), /SECRET/);
+	await mail(c, 3, "Quoted\n> SECRET-HISTORY");
+	assert.equal((await finish(preview)).status, 204);
+	assert.deepEqual(await (await job.read()).json(), {
+		state: "answered",
+		...preview,
+	});
+});
+test("an uncovered, unsplit or oversized exact source asks for context without a Mac claim", async () => {
+	const c = randomUUID();
+	await mail(c, 0, "Previous question");
+	for (const source of [
+		await mail(c, 1, "When can you meet?", reader, [sender]),
+		await mail(null, 1, "When can you meet?", reader, undefined, owner, false),
+		await mail(null, 2, "When can you meet?" + "😀".repeat(24000)),
+	]) {
+		const job = await enqueue(source);
+		assert.equal((await job.claim()).status, 204);
+		assert.deepEqual(await (await job.read()).json(), {
+			state: "clarify",
+			need: "context",
+		});
+	}
+});
+test("thread drops oldest whole turns at ten preceding messages and 24000 code points", async () => {
+	const c = randomUUID();
+	for (let i = 0; i < 12; i++) await mail(c, i, String(i));
+	const job = await enqueue(
+		await mail(c, 12, "When can you meet?" + "😀".repeat(23972)),
+	);
+	const { writing, finish } = await job.work();
+	assert.deepEqual(
+		writing.facts.thread.slice(0, -1).map((t) => t.text),
+		["4", "5", "6", "7", "8", "9", "10", "11"],
+	);
+	assert.ok(writing.facts.incomplete);
+	await finish({ need: "amount" });
+	assert.deepEqual(await (await job.read()).json(), {
+		state: "clarify",
+		need: "amount",
+	});
+});
+for (const change of [
+	"cc",
+	"newer",
+	"withdraw",
+	"profile",
+	"mailbox",
+	"template",
+]) {
+	test("a pending rewrite discards changed evidence: " + change, async () => {
+		const c = randomUUID();
+		const source = await mail(c, 2, "When can you meet?");
+		await db.query(
+			"insert into doc_voice_house(kind,audience,purpose,sample) values ('example','other','reply','House'),('profile',null,null,'Plain')",
+		);
+		const job = await enqueue(source, "Ask about cash deal cya.");
+		const { writing, finish } = await job.work();
+		assert.deepEqual(writing.style, { examples: ["House"], profile: "Plain" });
+		if (change === "newer") await mail(c, 3, "New request");
+		else if (change === "template")
+			await db.query(`begin;set local engine.job='old_system';
+		insert into email_template_variant(template_key,source_file) values ('closing_documents','Test.emltpl');
+		insert into knowledge_concept_synonym(concept,alias) values ('cash_deal_cya','cash deal cya') on conflict do nothing;
+		insert into knowledge_concept_link(concept,email_template_key,enforcement) values ('cash_deal_cya','closing_documents','mandatory_template');commit`);
+		else if (change === "cc" || change === "mailbox")
+			await db.query(
+				`begin;set local engine.job='old_system';delete from ${change === "cc" ? "email_recipient" : "email_mailbox"} where activity_id='${source}';commit`,
+			);
+		else
+			await db.query("delete from doc_voice_house where kind=$1", [
+				change === "withdraw" ? "example" : "profile",
+			]);
+		const expected = change === "mailbox" ? 404 : 409;
+		assert.equal((await finish(preview)).status, expected);
+		assert.equal((await job.read()).status, expected);
+		assert.equal((await post(route, job.body)).status, expected);
+		assert.deepEqual(
+			(await db.query("select state,result from doc_draft_rewrite")).rows,
+			[{ state: "failed", result: null }],
+		);
+	});
+}
+test("curator examples exclude the conversation and other authors and deduplicate before limits", async () => {
+	const c = randomUUID();
+	await db.query("insert into doc_voice_curator(user_id) values ($1)", [owner]);
+	for (const [i, sample] of [
+		"SECRET-TARGET",
+		"SECRET-OTHER",
+		"Hello",
+		" hello ",
+		"Two",
+		"Three",
+		"Four",
+		"Five",
+		"Six",
+	].entries()) {
+		const activity = await mail(
+			i === 0 ? c : randomUUID(),
+			i,
+			"Words",
+			i === 1 ? reader : sender,
+			[reader, docPartnerCc],
+		);
+		await db.query(
+			"insert into doc_voice_private(owner_user_id,activity_id,audience,purpose,sample) values ($1,$2,'other','reply',$3)",
+			[owner, activity, sample],
+		);
+	}
+	const job = await enqueue(await mail(c, 12, "When can you meet?"));
+	const { writing } = await job.work();
+	assert.equal(writing.style.examples.length, 5);
+	assert.equal(
+		new Set(writing.style.examples.map((x) => x.trim().toLowerCase())).size,
+		5,
+	);
+	assert.doesNotMatch(JSON.stringify(writing.style), /SECRET/);
+});
+test("withdrawal before claim prevents pickup and replay", async () => {
+	await db.query(
+		"insert into doc_voice_house(kind,sample) values('profile','Private voice')",
+	);
+	const job = await enqueue(await mail(null, 1, "When can you meet?"));
+	await db.query("delete from doc_voice_house");
+	assert.equal((await job.claim()).status, 204);
+	assert.equal((await job.read()).status, 409);
+	assert.equal((await post(route, job.body)).status, 409);
+});
+for (const [opening, signoff, changed] of [
+	[
+		"Thank you.\n\nCan we visit?\n",
+		"Best,\nSample Sender",
+		"Regards,\nSample Sender",
+	],
+	["Thank you.\nCan we visit tomorrow", "Example One", "Sample Sender"],
+	[
+		"Can we visit?",
+		"Best,\nExample One\nExample Realty, Inc.",
+		"Best,\nExample One\nOther Realty, Inc.",
+	],
+	[
+		"Can we visit?",
+		"Warm regards,\n\nA. B. Example, D.D.S.\nDirector of Sales.\nExample Co., P.C.\n555-0100",
+		"Regards,\nSample Sender",
+	],
+] as const) {
+	test(`a rewrite can change the opening but must keep ${JSON.stringify(signoff)}`, async () => {
+		for (const closing of [signoff, changed]) {
+			const job = await enqueue(
+				await mail(null, 1, "When can you meet?"),
+				"Shorter",
+				{ ...preview, body: `${opening}\n${signoff}` },
+			);
+			const { writing, finish } = await job.work();
+			assert.equal(writing.facts.signoff, signoff);
+			const result = { ...preview, body: `Visit tomorrow?\n\n${closing}` };
+			await finish(result);
+			assert.deepEqual(
+				await (await job.read()).json(),
+				closing === signoff
+					? { state: "answered", ...result }
+					: { state: "failed" },
+			);
+		}
+	});
+}
+for (const sentence of ["Can we visit?", "We can visit tomorrow."]) {
+	test(`a mid-body thank-you before “${sentence}” is not a closing`, async () => {
+		const job = await enqueue(
+			await mail(null, 1, "When can you meet?"),
+			"Warmer",
+			{ ...preview, body: `I got the plan.\nThank you.\n${sentence}` },
+		);
+		assert.equal((await job.work()).writing.facts.signoff, null);
+	});
+}
+test("Engine rejects changed closings, missing wording, address fields and malformed questions", async () => {
+	for (const result of [
+		{ ...preview, body: "side gate\nPat" },
+		preview,
+		{ ...preview, cc: [] },
+		{ need: "amount", message: "no" },
+		{ need: "unknown" },
+	]) {
+		const job = await enqueue(
+			await mail(null, 1, "When can you meet?"),
+			"Keep “side gate”.",
+		);
+		await (await job.work()).finish(result);
+		assert.deepEqual(await (await job.read()).json(), { state: "failed" });
+	}
+});
+
+test("only requested deal facts reach the writer and a changed filing invalidates the preview", async () => {
+	const id = await mail(null, 1, "When can you meet?");
+	const { ref } = await sharedDeal("SECRET-TILE");
+	await db.query(`begin; set local engine.job='old_system';
+	insert into activity_about(activity_id,deal_id) values ('${id}','${ref.id}');
+	insert into phase values ('due_diligence','Due diligence') on conflict do nothing;insert into deal_phase_change(deal_id,happened_at,phase) values ('${ref.id}','2026-01-01','due_diligence');
+	set local engine.job='';set local engine.user_id='${owner}';
+	insert into critical_date(deal_id,kind,due_on,source,note) values ('${ref.id}','lease_end','2030-12-01','SECRET-SOURCE','SECRET-STRATEGY');
+	update critical_date set status='open' where deal_id='${ref.id}';commit`);
+	const job = await enqueue(id, "Mention the current stage and lease end.");
+	const { writing, finish } = await job.work();
+	assert.deepEqual(writing.facts.allowed, [
+		"due_diligence",
+		"lease end 2030-12-01",
+	]);
+	assert.doesNotMatch(JSON.stringify(writing), /SECRET/);
+	await finish(preview);
+	assert.equal((await job.read()).status, 200);
+	await db.query(
+		`begin;set local engine.job='old_system';delete from activity_about where activity_id='${id}' and deal_id='${ref.id}';commit`,
+	);
+	assert.equal((await job.read()).status, 409);
+});
+test("non-curators use three house then two distinct personal samples and withdrawal invalidates answered copy", async () => {
+	for (const sample of ["A", "B", "C", "D"]) {
+		await db.query(
+			"insert into doc_voice_house(kind,audience,purpose,sample) values ('example','other',$1,$2)",
+			[sample === "D" ? "first" : "reply", sample],
+		);
+	}
+	for (const sample of [" a ", "Personal", "Another"]) {
+		const activity = await mail(null, 1, "Words", sender, [
+			reader,
+			docPartnerCc,
+		]);
+		await db.query(
+			"insert into doc_voice_private(owner_user_id,activity_id,audience,purpose,sample) values ($1,$2,'other','reply',$3)",
+			[owner, activity, sample],
+		);
+	}
+	const job = await enqueue(await mail(null, 1, "When can you meet?"));
+	const { writing, finish } = await job.work();
+	assert.deepEqual(writing.style.examples.slice(0, 3).sort(), ["A", "B", "C"]);
+	assert.deepEqual(writing.style.examples.slice(3).sort(), [
+		"Another",
+		"Personal",
+	]);
+	await finish(preview);
+	assert.equal((await job.read()).status, 200);
+	await db.query("delete from doc_voice_private where sample='Personal'");
+	assert.equal((await job.read()).status, 409);
+	assert.equal((await post(route, job.body)).status, 409);
+});

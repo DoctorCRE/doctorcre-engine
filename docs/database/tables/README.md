@@ -126,7 +126,7 @@
 | [next.doc_conversation](next.doc_conversation.md)                                             | 10      |                                                                                    | BASE TABLE |
 | [next.doc_deal_decision](next.doc_deal_decision.md)                                           | 8       |                                                                                    | BASE TABLE |
 | [next.doc_debrief_draft](next.doc_debrief_draft.md)                                           | 9       |                                                                                    | BASE TABLE |
-| [next.doc_draft_rewrite](next.doc_draft_rewrite.md)                                           | 10      |                                                                                    | BASE TABLE |
+| [next.doc_draft_rewrite](next.doc_draft_rewrite.md)                                           | 11      |                                                                                    | BASE TABLE |
 | [next.doc_email_draft](next.doc_email_draft.md)                                               | 12      |                                                                                    | BASE TABLE |
 | [next.doc_handled_mail](next.doc_handled_mail.md)                                             | 4       |                                                                                    | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                             | 6       |                                                                                    | BASE TABLE |
