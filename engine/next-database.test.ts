@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
-import { URL } from "node:url";
+import { fileURLToPath, URL } from "node:url";
+import { promisify } from "node:util";
 import pg from "pg";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import {
@@ -3075,6 +3077,25 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	deal_attention_alert: ["alerted_at", "owner_user_id", "reason"],
 	deal_document_comment: ["comment"],
+	doc_brief: ["body", "built_at", "sources"],
+	doc_event: ["job_id"],
+	doc_work: [
+		"attempts",
+		"claim_id",
+		"claim_until",
+		"decided_at",
+		"decided_by_user_id",
+		"failure",
+		"finished_at",
+		"reject_note",
+		"reject_reason",
+		"renewed_at",
+		"runner",
+		"spent_cents",
+		"state",
+		"title",
+		"why_now",
+	],
 	document: ["bytes", "content_type", "deal_id", "kind", "name", "sha256"],
 	record_seen: ["last_seen_at", "last_seen_change_id"],
 	document_kind: ["label"],
@@ -11483,3 +11504,516 @@ test("post-close migration keeps approved partner edits and publishes only once"
 		assert.deepEqual(await contents(3), prior);
 	});
 });
+
+const DOC_EVENT = id(35100);
+const DOC_WORK = id(35101);
+const DOC_BRIEF = id(35102);
+const DOC_ITEM =
+	"title = 'Example review', why_now = 'The date is approaching', finished_at = now()";
+const docEvent = (row: Record<string, string | number | null> = {}) =>
+	insert("doc_event", {
+		id: DOC_EVENT,
+		occurrence_key: "date_ahead:example",
+		kind: "date_ahead",
+		owner_user_id: USER,
+		record_kind: "deal",
+		record_id: DEAL,
+		source_version: "1",
+		...row,
+	});
+const docWork = (row: Record<string, string | number | null> = {}) =>
+	insert("doc_work", {
+		id: DOC_WORK,
+		event_id: DOC_EVENT,
+		owner_user_id: USER,
+		run_ceiling_seconds: 120,
+		spend_ceiling_cents: 0,
+		...row,
+	});
+const docBrief = (row: Record<string, string | number | null> = {}) =>
+	insert("doc_brief", {
+		id: DOC_BRIEF,
+		owner_user_id: USER,
+		on_date: "2026-12-16",
+		body: "{}",
+		...row,
+	});
+const docSignal = (
+	signal: string,
+	jobKind: string | null,
+	source = `${signal}/${DOC_WORK}`,
+) =>
+	insert("doc_preference_signal", {
+		signal,
+		job_kind: jobKind,
+		source_action_id: source,
+	});
+
+async function docLoopRefusals(
+	cases: [
+		sql: string,
+		error: { code?: string; constraint?: string } | string,
+	][],
+) {
+	for (const [sql, error] of cases) {
+		await db.query("savepoint doc_loop_case");
+		await assert.rejects(
+			db.query(sql),
+			typeof error === "string" ? { constraint: error } : error,
+			sql,
+		);
+		await db.query(
+			"rollback to savepoint doc_loop_case; release savepoint doc_loop_case",
+		);
+	}
+}
+
+test("Doc loop upgrades the existing schema and preserves rows on replay", async (t) => {
+	const fresh = await connect("none");
+	t.after(() => fresh.end());
+	const legacyName = testDatabaseName();
+	await asAdmin(`create database "${legacyName}" template template0`);
+	const legacyUrl = new URL(target);
+	legacyUrl.pathname = `/${legacyName}`;
+	const migrated = new pg.Client({ connectionString: legacyUrl.href });
+	t.after(async () => {
+		await migrated.end();
+		await dropTestDatabase(legacyName);
+	});
+	await migrated.connect();
+	const marker = SCHEMA.indexOf(
+		"-- Doc background work and private daily briefs.",
+	);
+	assert.ok(marker > 0);
+	await migrated.query(
+		`create schema next; set search_path = next; ${SCHEMA.slice(0, marker)}`,
+	);
+	await migrated.query(`${asJob("old_system")}; ${USERS}; ${asUser(USER)};
+		insert into doc_preference_signal (signal, source_action_id) values ('drop_mark', 'drop_mark/1')`);
+
+	const tables = [
+		"doc_event",
+		"doc_work",
+		"doc_brief",
+		"doc_preference_signal",
+		"proposal",
+		"reply_draft",
+	];
+	const metadata = async (client: pg.Client) => {
+		await client.query("set search_path = pg_catalog");
+		const catalog = (await readOntologyCatalog(client)).filter(
+			({ object }) =>
+				object === "next.doc_brief_work()" ||
+				tables.some((table) => object === `next.${table}`),
+		);
+		const { rows: columns } = await client.query(
+			`select table_name, column_name, ordinal_position, column_default
+			from information_schema.columns where table_schema = 'next' and table_name = any($1)
+			order by table_name, ordinal_position`,
+			[tables],
+		);
+		const { rows: indexes } = await client.query(
+			`select indexdef from pg_indexes where schemaname = 'next' and tablename = any($1) order by indexname`,
+			[tables],
+		);
+		const { rows: job } = await client.query(
+			"select label from next.job where slug = 'doc_work'",
+		);
+		return { catalog, columns, indexes, job };
+	};
+	const canonical = await metadata(fresh);
+	assert.deepEqual(
+		canonical.catalog.filter(
+			({ kind, name, object }) =>
+				kind.endsWith("_privilege") &&
+				/^(next\.doc_event|next\.doc_work|next\.doc_brief|next\.doc_preference_signal|next\.doc_brief_work\(\))$/.test(
+					object,
+				) &&
+				/(:|^)(engine_reader|public)$/.test(name),
+		),
+		[],
+	);
+	const migrate = () =>
+		promisify(execFile)("psql", [
+			"-X",
+			"-f",
+			fileURLToPath(new URL("../schema/add-doc-loop.sql", import.meta.url)),
+			legacyUrl.href,
+		]);
+	await migrate();
+	assert.deepEqual(await metadata(migrated), canonical, "first application");
+	await migrated.query(`begin; set local search_path = next; set local role engine; ${asJob("doc_work")};
+		${docEvent()}; ${docWork()}; update doc_event set job_id = '${DOC_WORK}'; ${docBrief()}; commit;`);
+	await migrate();
+	assert.deepEqual(await metadata(migrated), canonical, "second application");
+	assert.deepEqual(
+		(
+			await migrated.query(`select e.job_id, w.state, b.body, s.job_kind
+			from next.doc_event e join next.doc_work w on w.id = e.job_id
+			join next.doc_brief b on b.owner_user_id = w.owner_user_id
+			join next.doc_preference_signal s on s.user_id = b.owner_user_id`)
+		).rows,
+		[{ job_id: DOC_WORK, state: "queued", body: {}, job_kind: null }],
+	);
+	await migrated.query(`update pg_index set indisvalid = false
+		where indexrelid = 'next.proposal_doc_work'::regclass`);
+	await migrate();
+	assert.equal(
+		(
+			await migrated.query(`select indisvalid from pg_index
+			where indexrelid = 'next.proposal_doc_work'::regclass`)
+		).rows[0]?.indisvalid,
+		true,
+	);
+});
+
+test("Doc loop rejects bad event identity, timestamps and job references", () =>
+	rolledBack(async () => {
+		await db.query(
+			`${asJob("doc_work")}; ${docEvent()}; set constraints all immediate`,
+		);
+		await docLoopRefusals([
+			[docEvent({ id: MISSING }), "doc_event_occurrence_key_key"],
+			[
+				docEvent({ id: MISSING, occurrence_key: " " }),
+				"doc_event_occurrence_key_check",
+			],
+			[docEvent({ id: MISSING, kind: "unknown" }), "doc_event_kind_check"],
+			[
+				docEvent({ id: MISSING, record_kind: " " }),
+				"doc_event_record_kind_check",
+			],
+			[
+				docEvent({ id: MISSING, source_version: " " }),
+				"doc_event_source_version_check",
+			],
+			[
+				docEvent({ id: MISSING, detected_at: "infinity" }),
+				"doc_event_detected_at_check",
+			],
+			[
+				docEvent({ id: MISSING, expires_at: "-infinity" }),
+				"doc_event_expires_at_check",
+			],
+			[
+				`update doc_event set job_id = '${MISSING}' where id = '${DOC_EVENT}'`,
+				"doc_event_job_id_fkey",
+			],
+			[
+				docEvent({
+					id: MISSING,
+					occurrence_key: "missing-owner",
+					owner_user_id: MISSING,
+				}),
+				"doc_event_owner_user_id_fkey",
+			],
+		]);
+	}));
+
+test("Doc work checks claims, results, decisions and run bounds", () =>
+	rolledBack(async () => {
+		await db.query(`set local role none; ${docEvent()}; ${docWork()}`);
+		await docLoopRefusals([
+			[docWork({ id: MISSING }), "doc_work_event_id_key"],
+			[docWork({ id: MISSING, event_id: MISSING }), "doc_work_event_id_fkey"],
+		]);
+		const update = (set: string) =>
+			`update doc_work set ${set} where id = '${DOC_WORK}'`;
+		await docLoopRefusals([
+			...(
+				[
+					["lane = 'mail'", "lane"],
+					["state = 'done'", "state"],
+					["attempts = -1", "attempts"],
+					["run_ceiling_seconds = 0", "run_ceiling_seconds"],
+					["spend_ceiling_cents = -1", "spend_ceiling_cents"],
+					["spent_cents = -1", "spent_cents"],
+					["runner = 'browser'", "runner"],
+					["title = ' '", "title"],
+					["why_now = ' '", "why_now"],
+					["reject_note = ' '", "reject_note"],
+					["failure = ' '", "failure"],
+					...["expires_at", "renewed_at", "finished_at", "decided_at"].map(
+						(column) => [`${column} = 'infinity'`, column],
+					),
+				] as const
+			).map(([set, column]): [string, string] => [
+				update(set),
+				`doc_work_${column}_check`,
+			]),
+			[
+				update(
+					`state = 'working', claim_id = '${MISSING}', claim_until = 'infinity', runner = 'mac'`,
+				),
+				"doc_work_claim_until_check",
+			],
+			...[
+				`claim_id = '${MISSING}', claim_until = now()`,
+				`claim_id = '${MISSING}', runner = 'mac'`,
+				"claim_until = now(), runner = 'mac'",
+			].map((claim): [string, string] => [
+				update(`state = 'working', ${claim}`),
+				"doc_work_claim",
+			]),
+			[update(`claim_id = '${MISSING}'`), "doc_work_claim"],
+			[update("claim_until = now()"), "doc_work_claim"],
+			[update("state = 'ready'"), "doc_work_result"],
+			[update(`state = 'approved', ${DOC_ITEM}`), "doc_work_decision"],
+			[
+				update(
+					`state = 'approved', ${DOC_ITEM}, decided_at = now(), decided_by_user_id = '${USER}', reject_reason = 'other'`,
+				),
+				"doc_work_decision",
+			],
+			[
+				update(
+					`state = 'rejected', ${DOC_ITEM}, decided_at = now(), decided_by_user_id = '${USER}'`,
+				),
+				"doc_work_decision",
+			],
+			[
+				update(
+					`state = 'rejected', ${DOC_ITEM}, decided_at = now(), decided_by_user_id = '${USER}', reject_reason = 'bad_fit'`,
+				),
+				"doc_work_reject_reason_check",
+			],
+			[update("reject_note = 'Example reason'"), "doc_work_reject_note_reason"],
+			[update("state = 'failed'"), "doc_work_failed_reason"],
+		]);
+		await db.query(`${update(`state = 'working', claim_id = '${MISSING}', claim_until = now(), runner = 'mac'`)};
+			${update("state = 'failed', claim_id = null, claim_until = null, failure = 'ceiling'")};
+			${update("state = 'nothing_to_do'")}; ${update("state = 'expired'")}`);
+	}));
+
+test("Doc briefs store one bounded JSON object per partner day", () =>
+	rolledBack(async () => {
+		await db.query(
+			`${asJob("doc_work")}; ${docBrief()}; ${docBrief({ id: MISSING, owner_user_id: TEAMMATE })}`,
+		);
+		await docLoopRefusals([
+			[docBrief({ id: id(35103) }), "doc_brief_owner_user_id_on_date_key"],
+			[
+				docBrief({ id: id(35103), body: "[]", on_date: "2026-12-17" }),
+				"doc_brief_body_check",
+			],
+			[
+				docBrief({
+					id: id(35103),
+					body: JSON.stringify({ text: "é".repeat(3100) }),
+					on_date: "2026-12-17",
+				}),
+				"doc_brief_body_check",
+			],
+			[docBrief({ id: id(35103), sources: "{}" }), "doc_brief_sources_check"],
+			[
+				docBrief({ id: id(35103), built_at: "infinity" }),
+				"doc_brief_built_at_check",
+			],
+		]);
+	}));
+
+test("Doc work can link a proposal and a draft through the existing job writes and audit", () =>
+	rolledBack(async () => {
+		const proposal = (workId: string) =>
+			insert("proposal", {
+				id: id(35104),
+				kind: "next_step",
+				activity_id: CALL,
+				activity_kind: "call",
+				deal_id: DEAL,
+				evidence: "Example call",
+				what: "Review next steps",
+				proposed_by_job: "doc_work",
+				doc_work_id: workId,
+			});
+		const reply = (workId: string) =>
+			insert("reply_draft", {
+				id: id(35105),
+				email_activity_id: EMAIL,
+				owner_user_id: USER,
+				proposed_by_job: "doc_work",
+				evidence: "Example email",
+				subject: "Example follow-up",
+				body: "Example text",
+				doc_work_id: workId,
+			});
+		await db.query(
+			`${asJob("doc_work", USER)}; ${docEvent()}; ${docWork()}; set constraints all immediate`,
+		);
+		await docLoopRefusals([
+			[proposal(MISSING), "proposal_doc_work_id_fkey"],
+			[reply(MISSING), "reply_draft_doc_work_id_fkey"],
+		]);
+		await db.query(`${proposal(DOC_WORK)}; ${reply(DOC_WORK)}`);
+		for (const [table, row] of [
+			["proposal", id(35104)],
+			["reply_draft", id(35105)],
+		]) {
+			assert.deepEqual(
+				(
+					await db.query(
+						`select doc_work_id, changed_by_job, changed_for_user_id from ${table} where id = $1`,
+						[row],
+					)
+				).rows,
+				[
+					{
+						doc_work_id: DOC_WORK,
+						changed_by_job: "doc_work",
+						changed_for_user_id: USER,
+					},
+				],
+			);
+			assert.equal(
+				(
+					await db.query(
+						"select from change where table_name = $1 and record = jsonb_build_object('id', $2::uuid) and new_value->>'doc_work_id' = $3",
+						[table, row, DOC_WORK],
+					)
+				).rowCount,
+				1,
+			);
+		}
+	}));
+
+test("Doc learning signals accept work references and preserve the existing source rules", () =>
+	rolledBack(async () => {
+		await db.query(
+			`${docSignal("rejected_work", "date_ahead")}; ${docSignal("edited_before_approve", "weekly_practice_list")}`,
+		);
+		const legacySources = {
+			shorter_drafts_for: `reply/${DOC_WORK}/1`,
+			shorter_drafts_against: `doc_email/${DOC_WORK}/2`,
+			rewrite_kept: `daily/${DOC_WORK}/2/${DOC_EVENT}`,
+			drop_reply: `drop_reply/${DOC_WORK}/1`,
+			drop_reply_too_short: `drop_reply/${DOC_WORK}/1`,
+			drop_step: `drop_step/${DOC_WORK}/1`,
+			drop_proposal: `drop_proposal/${DOC_WORK}`,
+			daily_skip: `daily_skip/${DOC_WORK}`,
+			drop_mark: "drop_mark/1",
+			undo_mail_link: "undo_mail_link/1",
+		};
+		for (const [signal, source] of Object.entries(legacySources)) {
+			await db.query(docSignal(signal, null, source));
+		}
+		await docLoopRefusals([
+			[docSignal("rejected_work", null), "doc_preference_signal_source"],
+			[
+				docSignal("edited_before_approve", "unsupported"),
+				"doc_preference_signal_job_kind_check",
+			],
+			[
+				docSignal(
+					"edited_before_approve",
+					"date_ahead",
+					`rejected_work/${DOC_WORK}`,
+				),
+				"doc_preference_signal_source",
+			],
+			[
+				docSignal("rejected_work", "date_ahead", "rejected_work/not-a-uuid"),
+				"doc_preference_signal_source",
+			],
+			[
+				docSignal("drop_mark", "date_ahead", "drop_mark/2"),
+				"doc_preference_signal_source",
+			],
+		]);
+	}));
+
+test("Doc loop gives the direct partner only their own work, briefs, events and signals", () =>
+	rolledBack(async () => {
+		const otherEvent = id(35106);
+		const otherWork = id(35107);
+		const otherBrief = id(35108);
+		const decide = `state = 'approved', decided_at = now(), decided_by_user_id = '${USER}'`;
+		await db.query(`${asJob("doc_work")};
+			${docEvent()}; ${docEvent({ id: otherEvent, owner_user_id: TEAMMATE, occurrence_key: "other" })};
+			${docWork()}; ${docWork({ id: otherWork, owner_user_id: TEAMMATE, event_id: otherEvent })};
+			update doc_event set job_id = case when id = '${DOC_EVENT}' then '${DOC_WORK}'::uuid else '${otherWork}'::uuid end;
+			${docBrief()}; ${docBrief({ id: otherBrief, owner_user_id: TEAMMATE })};
+			update doc_brief set sources = '["example"]';
+			update doc_work set state = 'ready', ${DOC_ITEM}`);
+		for (const table of ["doc_event", "doc_work", "doc_brief"]) {
+			assert.equal((await db.query(`select from ${table}`)).rowCount, 2);
+		}
+		await docLoopRefusals([
+			[
+				`update doc_work set ${decide} where id = '${DOC_WORK}'`,
+				{ code: "42501" },
+			],
+		]);
+		await db.query(`${asUser(TEAMMATE)}; ${docSignal("rejected_work", "date_ahead", `rejected_work/${otherWork}`)};
+			${asUser(USER)}; ${docSignal("edited_before_approve", "date_ahead")}`);
+		for (const [table, ownId, otherId] of [
+			["doc_event", DOC_EVENT, otherEvent],
+			["doc_work", DOC_WORK, otherWork],
+			["doc_brief", DOC_BRIEF, otherBrief],
+		]) {
+			assert.deepEqual((await db.query(`select id from ${table}`)).rows, [
+				{ id: ownId },
+			]);
+			assert.equal(
+				(await db.query(`select from ${table} where id = $1`, [otherId]))
+					.rowCount,
+				0,
+			);
+		}
+		assert.deepEqual(
+			(await db.query("select signal from doc_preference_signal")).rows,
+			[{ signal: "edited_before_approve" }],
+		);
+		for (const sql of [
+			"update doc_event set job_id = null",
+			"update doc_brief set body = '{}'",
+			`update doc_work set ${decide} where id = '${otherWork}'`,
+		]) {
+			assert.equal((await db.query(sql)).rowCount, 0);
+		}
+		await docLoopRefusals([
+			[
+				"update doc_preference_signal set job_kind = 'deal_quiet'",
+				{ code: "42501" },
+			],
+			[
+				docEvent({ id: MISSING, occurrence_key: "partner-insert" }),
+				{ code: "42501" },
+			],
+			[docWork({ id: MISSING }), { code: "42501" }],
+			[docBrief({ id: MISSING, on_date: "2026-12-17" }), { code: "42501" }],
+			["update doc_work set state = 'queued'", { code: "42501" }],
+			[
+				`update doc_work set state = 'approved', decided_at = now(), decided_by_user_id = '${TEAMMATE}'`,
+				{ code: "42501" },
+			],
+		]);
+		assert.equal(
+			(await db.query(`update doc_work set ${decide} where id = '${DOC_WORK}'`))
+				.rowCount,
+			1,
+		);
+		await db.query(asUser(TEAMMATE));
+		assert.equal(
+			(
+				await db.query(`update doc_work set state = 'rejected', decided_at = now(),
+			decided_by_user_id = '${TEAMMATE}', reject_reason = 'other', reject_note = 'Example reason'`)
+			).rowCount,
+			1,
+		);
+
+		await db.query(asJob("mail_capture", USER));
+		for (const table of [
+			"doc_event",
+			"doc_work",
+			"doc_brief",
+			"doc_preference_signal",
+		]) {
+			assert.equal((await db.query(`select from ${table}`)).rowCount, 0);
+		}
+		await db.query(`${asUser(USER)}; set local role engine_reader`);
+		await docLoopRefusals(
+			["doc_event", "doc_work", "doc_brief", "doc_preference_signal"].map(
+				(table) => [`select from next.${table}`, { code: "42501" }],
+			),
+		);
+	}));

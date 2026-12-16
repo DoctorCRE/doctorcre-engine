@@ -121,6 +121,7 @@
 | [next.do_not_contact](next.do_not_contact.md)                                                 | 8       |                                                                                    | BASE TABLE |
 | [next.doc_action_policy](next.doc_action_policy.md)                                           | 2       |                                                                                    | BASE TABLE |
 | [next.doc_action_preference](next.doc_action_preference.md)                                   | 4       |                                                                                    | BASE TABLE |
+| [next.doc_brief](next.doc_brief.md)                                                           | 6       |                                                                                    | BASE TABLE |
 | [next.doc_chat_share](next.doc_chat_share.md)                                                 | 9       |                                                                                    | BASE TABLE |
 | [next.doc_child_job](next.doc_child_job.md)                                                   | 18      |                                                                                    | BASE TABLE |
 | [next.doc_conversation](next.doc_conversation.md)                                             | 10      |                                                                                    | BASE TABLE |
@@ -128,6 +129,7 @@
 | [next.doc_debrief_draft](next.doc_debrief_draft.md)                                           | 9       |                                                                                    | BASE TABLE |
 | [next.doc_draft_rewrite](next.doc_draft_rewrite.md)                                           | 11      |                                                                                    | BASE TABLE |
 | [next.doc_email_draft](next.doc_email_draft.md)                                               | 12      |                                                                                    | BASE TABLE |
+| [next.doc_event](next.doc_event.md)                                                           | 11      |                                                                                    | BASE TABLE |
 | [next.doc_handled_mail](next.doc_handled_mail.md)                                             | 4       |                                                                                    | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                             | 6       |                                                                                    | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                             | 14      |                                                                                    | BASE TABLE |
@@ -139,7 +141,7 @@
 | [next.doc_nudge_draft](next.doc_nudge_draft.md)                                               | 5       |                                                                                    | BASE TABLE |
 | [next.doc_ontology_revision](next.doc_ontology_revision.md)                                   | 6       |                                                                                    | BASE TABLE |
 | [next.doc_preference_learning](next.doc_preference_learning.md)                               | 5       |                                                                                    | BASE TABLE |
-| [next.doc_preference_signal](next.doc_preference_signal.md)                                   | 4       |                                                                                    | BASE TABLE |
+| [next.doc_preference_signal](next.doc_preference_signal.md)                                   | 5       |                                                                                    | BASE TABLE |
 | [next.doc_provider_thread](next.doc_provider_thread.md)                                       | 10      |                                                                                    | BASE TABLE |
 | [next.doc_skill_push_event](next.doc_skill_push_event.md)                                     | 6       |                                                                                    | BASE TABLE |
 | [next.doc_skill_session](next.doc_skill_session.md)                                           | 10      |                                                                                    | BASE TABLE |
@@ -151,6 +153,7 @@
 | [next.doc_voice_house](next.doc_voice_house.md)                                               | 5       |                                                                                    | BASE TABLE |
 | [next.doc_voice_private](next.doc_voice_private.md)                                           | 6       |                                                                                    | BASE TABLE |
 | [next.doc_watch](next.doc_watch.md)                                                           | 15      |                                                                                    | BASE TABLE |
+| [next.doc_work](next.doc_work.md)                                                             | 23      |                                                                                    | BASE TABLE |
 | [next.document](next.document.md)                                                             | 18      |                                                                                    | BASE TABLE |
 | [next.document_extraction](next.document_extraction.md)                                       | 17      |                                                                                    | BASE TABLE |
 | [next.document_extraction_projection](next.document_extraction_projection.md)                 | 4       |                                                                                    | BASE TABLE |
@@ -321,12 +324,12 @@
 | [next.property](next.property.md)                                                             | 15      |                                                                                    | BASE TABLE |
 | [next.property_market_city](next.property_market_city.md)                                     | 13      |                                                                                    | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                         | 2       |                                                                                    | VIEW       |
-| [next.proposal](next.proposal.md)                                                             | 52      |                                                                                    | BASE TABLE |
+| [next.proposal](next.proposal.md)                                                             | 53      |                                                                                    | BASE TABLE |
 | [next.record_seen](next.record_seen.md)                                                       | 7       |                                                                                    | BASE TABLE |
 | [next.record_seen_change](next.record_seen_change.md)                                         | 6       |                                                                                    | BASE TABLE |
 | [next.record_visit_snapshot](next.record_visit_snapshot.md)                                   | 11      |                                                                                    | BASE TABLE |
 | [next.relationship_level](next.relationship_level.md)                                         | 3       |                                                                                    | BASE TABLE |
-| [next.reply_draft](next.reply_draft.md)                                                       | 22      |                                                                                    | BASE TABLE |
+| [next.reply_draft](next.reply_draft.md)                                                       | 23      |                                                                                    | BASE TABLE |
 | [next.reply_draft_document](next.reply_draft_document.md)                                     | 7       |                                                                                    | BASE TABLE |
 | [next.reply_draft_release](next.reply_draft_release.md)                                       | 26      |                                                                                    | BASE TABLE |
 | [next.reply_draft_review_basis](next.reply_draft_review_basis.md)                             | 3       |                                                                                    | BASE TABLE |

@@ -106,17 +106,17 @@ flowchart LR
   center --- n0
   n1["Deals (area)"]
   center --- n1
-  n2["Home and calendar (area)"]
+  n2["Doc (area)"]
   center --- n2
-  n3["Leads (area)"]
+  n3["Home and calendar (area)"]
   center --- n3
-  n4["People (area)"]
+  n4["Leads (area)"]
   center --- n4
-  n5["Property (area)"]
+  n5["People (area)"]
   center --- n5
-  n6["Relationships (area)"]
+  n6["Property (area)"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Relationships (area)"]
   center --- n7
 ```
 
@@ -129,8 +129,10 @@ config:
 ---
 flowchart LR
   center["Proposal"]
-  n0["Workflows (area)"]
+  n0["Users and jobs (area)"]
   center --- n0
+  n1["Workflows (area)"]
+  center --- n1
 ```
 
 ## Foreign keys
@@ -174,6 +176,7 @@ flowchart LR
 | [proposal](next.proposal.md) (`candidate_id`)                            | [candidate](next.candidate.md) (`id`)                                |
 | [proposal](next.proposal.md) (`deal_id`)                                 | [deal](next.deal.md) (`id`)                                          |
 | [proposal](next.proposal.md) (`filed_deal_id`)                           | [deal](next.deal.md) (`id`)                                          |
+| [proposal](next.proposal.md) (`doc_work_id`)                             | [doc_work](next.doc_work.md) (`id`)                                  |
 | [proposal](next.proposal.md) (`how_found`)                               | [how_found](next.how_found.md) (`slug`)                              |
 | [proposal](next.proposal.md) (`changed_by_job`)                          | [job](next.job.md) (`slug`)                                          |
 | [proposal](next.proposal.md) (`proposed_by_job`)                         | [job](next.job.md) (`slug`)                                          |
@@ -194,7 +197,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (8) · [Documents](viewpoint-documents.md) (1) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (4) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (8) · [Doc](viewpoint-doc.md) (1) · [Documents](viewpoint-documents.md) (1) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (4) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

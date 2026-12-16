@@ -252,6 +252,7 @@ viewpoints:
       - next.claude_proposal
       - next.doc_action_policy
       - next.doc_action_preference
+      - next.doc_brief
       - next.doc_chat_share
       - next.doc_child_job
       - next.doc_conversation
@@ -259,6 +260,7 @@ viewpoints:
       - next.doc_debrief_draft
       - next.doc_nudge_draft
       - next.doc_email_draft
+      - next.doc_event
       - next.doc_skill_push_event
       - next.doc_judgment_destination
       - next.doc_judgment_job
@@ -280,6 +282,7 @@ viewpoints:
       - next.doc_voice_curator
       - next.doc_voice_private
       - next.doc_voice_house
+      - next.doc_work
       - next.doc_watch
       - next.doc_knowledge_revision
       - next.doc_ontology_revision

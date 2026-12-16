@@ -260,6 +260,7 @@ flowchart LR
 | [reply_draft](next.reply_draft.md) (`changed_for_user_id`)                                            | [app_user](next.app_user.md) (`id`)                                |
 | [reply_draft](next.reply_draft.md) (`owner_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                                |
 | [reply_draft](next.reply_draft.md) (`confirmed_doc_turn_id`, `owner_user_id`)                         | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)               |
+| [reply_draft](next.reply_draft.md) (`doc_work_id`)                                                    | [doc_work](next.doc_work.md) (`id`)                                |
 | [reply_draft](next.reply_draft.md) (`email_activity_id`)                                              | [email](next.email.md) (`activity_id`)                             |
 | [reply_draft](next.reply_draft.md) (`changed_by_job`)                                                 | [job](next.job.md) (`slug`)                                        |
 | [reply_draft](next.reply_draft.md) (`proposed_by_job`)                                                | [job](next.job.md) (`slug`)                                        |
@@ -281,7 +282,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (6) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (7) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 
