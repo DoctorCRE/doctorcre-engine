@@ -1,3 +1,12 @@
+export type DocMeetingSource = {
+	ref: { kind: "meeting"; id: string };
+	label: string;
+	href: string;
+};
+
+export const docMeetingHref = (day: string) =>
+	`/calendar?view=list&day=${day}&kind=meeting`;
+
 export type DocConversation = {
 	id: string;
 	title: string;

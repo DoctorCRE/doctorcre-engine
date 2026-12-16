@@ -135,7 +135,7 @@ console.log(JSON.stringify({ type: "turn.completed" }));
 	const opinion = await registeredTools({ second_opinion_of: firstClaim });
 	assert.deepEqual(
 		[ordinary.length, debrief.length, opinion.length],
-		[27, 28, 24],
+		[28, 29, 25],
 	);
 	assert.deepEqual(
 		opinion,
@@ -149,6 +149,8 @@ console.log(JSON.stringify({ type: "turn.completed" }));
 		),
 	);
 	const registered = [ordinary, debrief, opinion];
+	for (const names of registered)
+		assert.ok(names.includes("list_calendar_meetings"));
 	assert.deepEqual(
 		registered.map((tools) => tools.filter((name) => allowed.includes(name))),
 		registered,

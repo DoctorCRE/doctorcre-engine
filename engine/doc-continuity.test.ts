@@ -8,7 +8,7 @@ import {
 	fitDocWorkingState,
 	visibleDocSources,
 } from "./doc-continuity.ts";
-import { docContinuityPrefix } from "./doc-history.ts";
+import { docContinuityPrefix, recentDocTurns } from "./doc-history.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import {
@@ -250,4 +250,104 @@ test("a follow-up retains a Radar-cited turn only while the item exists and the 
 	const missing = await prefix();
 	assert.equal(missing.complete, false);
 	assert.deepEqual(missing.turns, []);
+});
+
+test("Meeting citations survive follow-ups while the occurrence is visible in Calendar", async () => {
+	const question = "What is on the calendar Friday?";
+	const from = "2030-02-01";
+	const text = "The example meeting is at 9 a.m.";
+	const send = client();
+	const credential = await issue(owner);
+	const { conversation_id, turn: prior } = await send("/turns", 202, {
+		idempotency_key: id(204),
+		question,
+	});
+	const work = await claimOpinion(credential);
+	assert.equal(work.turn.id, prior.id);
+	const agenda = {
+		schema: "carr-calendar-agenda.v1",
+		observed_at: "2030-02-01T12:00:00Z",
+		items: [
+			{
+				key: "2222222222222222",
+				title: "Example meeting",
+				start: "2030-02-01T15:00:00Z",
+				end: "2030-02-01T16:00:00Z",
+			},
+		],
+	};
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into calendar_agenda (user_id, observed_at, snapshot)
+		select $1::uuid, $2::timestamptz, $3::json from stamp`,
+		[owner, agenda.observed_at, agenda],
+	);
+	const result = await opinionTool(
+		credential,
+		work.claim_id,
+		"list_calendar_meetings",
+		{
+			from,
+			to: from,
+		},
+	);
+	assert.ok(!result.isError, JSON.stringify(result));
+	const {
+		items: [meeting],
+	} = JSON.parse(result.content[0]?.text ?? "null");
+	assert.equal(meeting?.ref.kind, "meeting");
+	const { ref, href } = meeting;
+	const settled = await complete(credential, {
+		kind: "answered",
+		claim_id: work.claim_id,
+		provider: work.run_with.provider,
+		answer: { kind: "answer", text, sources: [meeting.source] },
+	});
+	assert.equal(settled.status, 204, await settled.text());
+	const { turn: followUp } = await send("/turns", 202, {
+		conversation_id,
+		idempotency_key: id(205),
+		question: "When was that meeting again?",
+	});
+	const readHistory = () =>
+		nextTransaction(connectionString, "job", async (tx) => {
+			await setNextReadViewer(tx, owner);
+			return {
+				continuity: await docContinuityPrefix(tx, owner, {
+					conversation_id,
+					id: followUp.id,
+				}),
+				history: await recentDocTurns(
+					tx,
+					owner,
+					conversation_id,
+					followUp.position,
+				),
+			};
+		});
+	assert.partialDeepStrictEqual(await readHistory(), {
+		continuity: {
+			complete: true,
+			turns: [
+				{ id: prior.id, question, answer: { text, sources: [{ ref, href }] } },
+			],
+		},
+		history: [{ question, answer: { text, sources: [{ ref, href }] } }],
+	});
+	const nonPartnerSources = await docLinkOwnerTransaction(
+		connectionString,
+		nonPartner,
+		(tx) => visibleDocSources(tx, nonPartner, [ref]),
+	);
+	assert.equal(nonPartnerSources.size, 0);
+
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from calendar_agenda using stamp where user_id = $1`,
+		[owner],
+	);
+	assert.partialDeepStrictEqual(await readHistory(), {
+		continuity: { complete: false, turns: [] },
+		history: [],
+	});
 });

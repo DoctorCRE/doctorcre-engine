@@ -21,12 +21,13 @@ Mail excerpts keep the first 2,000 characters exactly. A longer message includes
 
 ## Questions across the book
 
-These list tools use the App's partner-scoped reads. A call uses one record read. Cite each row by its returned deal, client or lead source. Pass a non-null `next_offset` with the same filters to continue. The count covers rows with a source Doc can cite.
+These list tools use the App's partner-scoped reads. A call uses one record read. Cite each row by its returned source. Pass a non-null `next_offset` with the same filters to continue. The count covers rows with a source Doc can cite.
 
 | Tool                        | When to use it                                                                                                                |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `list_deals`                | Compare open, closed and lost deals across workspaces.                                                                        |
 | `list_critical_dates`       | Find recorded critical dates due within an inclusive range.                                                                   |
+| `list_calendar_meetings`    | Find synced Outlook meetings over up to 42 Central calendar days. Each source opens the meeting's day in Calendar.            |
 | `list_leases_ending`        | Find lease expirations within the next 24 months, optionally within a narrower range.                                         |
 | `list_lease_decisions`      | Find upcoming renewal decisions by notice date or expiration date.                                                            |
 | `list_weekly_opportunities` | Review this week's practices and the partner's follow-ups, replies and prepared outreach.                                     |
