@@ -724,7 +724,9 @@ test("quiet inbound sources queue once per owner and source independently of the
 		const queued = async () =>
 			(
 				await db.query(
-					"select activity_id from doc_judgment_job where kind = 'follow_up_draft' and owner_user_id = $1 order by activity_id",
+					`select split_part(e.occurrence_key, ':', 3) as activity_id
+          from doc_event e join doc_work w on w.id = e.job_id and w.event_id = e.id
+          where e.kind = 'deal_quiet' and e.owner_user_id = $1 order by activity_id`,
 					[owner],
 				)
 			).rows.map(({ activity_id }) => activity_id);
@@ -761,11 +763,7 @@ test("an unchanged late-step headline admits only the due broker source after sn
 			return sweepDealAttentionAlerts(tx, new Date(at));
 		});
 	const count = async () =>
-		(
-			await db.query(
-				"select from doc_judgment_job where kind='follow_up_draft'",
-			)
-		).rowCount;
+		(await db.query("select from doc_event where kind='deal_quiet'")).rowCount;
 	await pass("2026-12-15T05:59Z");
 	await pass("2026-12-15T06:59Z");
 	assert.equal(await count(), 0);
@@ -773,4 +771,150 @@ test("an unchanged late-step headline admits only the due broker source after sn
 		assert.equal((await pass("2026-12-15T07:00Z")).unchanged, 1);
 	assert.equal(await count(), 1);
 	assert.equal((await db.query("select from home_update")).rowCount, 1);
+});
+
+test("quiet follow-ups convert queued jobs once and never enqueue outside work", async (t) => {
+	const { db, joeId, sweep } = await setupFixture(t);
+	const deal = await quietDeal(db, joeId);
+	const old = await quietEmail(db, deal, joeId, "Legacy");
+	const fresh = await quietEmail(db, deal, joeId, "Fresh");
+	await db.query(
+		`insert into doc_judgment_job(owner_user_id,activity_id,idempotency_key,kind,follow_up_deal_id)
+ values ($1,$2,gen_random_uuid(),'follow_up_draft',$3)`,
+		[joeId, old, deal],
+	);
+	for (const [status] of await Promise.all([sweep(), sweep()]))
+		assert.equal(status, 200);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select occurrence_key from doc_event e join doc_work w on w.event_id=e.id and w.id=e.job_id
+ where e.record_id=$1 and w.owner_user_id=$2 and w.state='queued' order by occurrence_key`,
+				[deal, joeId],
+			)
+		).rows.map((r) => r.occurrence_key),
+		[old, fresh].map((id) => "deal_quiet:" + deal + ":" + id).sort(),
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select activity_id,state from doc_judgment_job where kind='follow_up_draft'",
+			)
+		).rows,
+		[{ activity_id: old, state: "answered" }],
+	);
+});
+
+test("a Quiet 14d headline uses the latest deal activity even without a mail thread", async (t) => {
+	const { db, joeId, runSql, sweep } = await setupFixture(t);
+	const deal = randomUUID(),
+		last = randomUUID();
+	await runSql(`begin; set local engine.job='old_system';
+ insert into deal(id,name,owner_user_id,created_at) values ('${deal}','Example Quiet','${joeId}',now()-interval '30 days');
+ insert into next_step(deal_id,owner_party_id,what,created_at) values ('${deal}','${joeId}','Arrange tour',now()-interval '20 days');
+ insert into activity(id,kind,happened_at) values ('${last}','meeting',now()-interval '15 days');
+ insert into activity_about(deal_id,activity_id) values ('${deal}','${last}');commit;`);
+	assert.deepEqual((await sweep())[1], {
+		alerted: 1,
+		unchanged: 0,
+		cleared: 0,
+	});
+	await sweep();
+	assert.deepEqual(
+		(
+			await db.query(
+				"select occurrence_key from doc_event where kind='deal_quiet'",
+			)
+		).rows,
+		[{ occurrence_key: `deal_quiet:${deal}:${last}` }],
+	);
+});
+
+test("Quiet 14d includes an answered email only in the deal owner's mailbox", async (t) => {
+	const { db, joeId, dellId, runSql, sweep } = await setupFixture(t);
+	await runSql(`begin; set local engine.job = 'old_system';
+		insert into party_email (party_id, address, label) values ('${joeId}', 'one@example.test', 'work');
+		commit;`);
+	const visible = randomUUID(),
+		hidden = randomUUID();
+	const expected = [];
+	for (const deal of [visible, hidden]) {
+		await runSql(`begin; set local engine.job = 'old_system';
+			insert into deal (id, name, owner_user_id, created_at)
+				values ('${deal}', 'Example ${deal}', '${joeId}', now() - interval '35 days');
+			insert into next_step (deal_id, owner_party_id, what, created_at)
+				values ('${deal}', '${joeId}', 'Arrange tour', now() - interval '30 days');
+			commit;`);
+		const mailbox = deal === visible ? joeId : dellId;
+		await quietEmail(db, deal, mailbox, deal, {
+			age: 20,
+			to: ["one@example.test"],
+		});
+		const answer = await quietEmail(db, deal, mailbox, deal, {
+			age: 15,
+			sender: "one@example.test",
+			to: [`${deal}@example.test`],
+		});
+		if (deal === visible)
+			expected.push({ occurrence_key: `deal_quiet:${deal}:${answer}` });
+	}
+	await sweep();
+	await sweep();
+	assert.equal(
+		(
+			await db.query(
+				"select from deal_attention_alert where reason = 'Quiet 14d'",
+			)
+		).rowCount,
+		2,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select occurrence_key from doc_event e
+		join doc_work w on w.id = e.job_id and w.event_id = e.id
+		where e.kind = 'deal_quiet' and w.owner_user_id = $1`,
+				[joeId],
+			)
+		).rows,
+		expected,
+	);
+});
+
+test("a switched-off quiet follow-up stays queued until Doc can record it", async (t) => {
+	const { db, joeId, writerUrl, sweep } = await setupFixture(t);
+	const deal = await quietDeal(db, joeId);
+	const activity = await quietEmail(db, deal, joeId, "Waiting");
+	await db.query(
+		`insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind, follow_up_deal_id)
+		values ($1, $2, gen_random_uuid(), 'follow_up_draft', $3)`,
+		[joeId, activity, deal],
+	);
+	const legacy = async () =>
+		(
+			await db.query(
+				"select state from doc_judgment_job where kind = 'follow_up_draft'",
+			)
+		).rows;
+	await nextTransaction(writerUrl, "save", async (tx) => {
+		await sql`set local engine.job = 'attention_alerts'`.execute(tx);
+		await sweepDealAttentionAlerts(tx, new Date(), (owner, kind) =>
+			owner === joeId && kind === "deal_quiet" ? "switched_off" : undefined,
+		);
+	});
+	assert.equal(
+		(await db.query("select from doc_event where kind = 'deal_quiet'"))
+			.rowCount,
+		0,
+	);
+	assert.deepEqual(await legacy(), [{ state: "queued" }]);
+	await sweep();
+	assert.deepEqual(await legacy(), [{ state: "answered" }]);
+	assert.deepEqual(
+		(
+			await db.query(`select occurrence_key from doc_event e
+		join doc_work w on w.id = e.job_id and w.event_id = e.id where e.kind = 'deal_quiet'`)
+		).rows,
+		[{ occurrence_key: `deal_quiet:${deal}:${activity}` }],
+	);
 });

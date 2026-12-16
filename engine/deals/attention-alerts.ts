@@ -2,7 +2,13 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonObjectFrom } from "kysely/helpers/postgres";
 import { Refusal, refuse } from "../answer.ts";
-import { queueQuietDrafts, quietDealsToQueue } from "../follow-up-queue.ts";
+import { type DocEventSetting, sweepDocEvents } from "../doc-events.ts";
+import {
+	lockQuietDrafts,
+	quietDealsToQueue,
+	quietFollowUps,
+	retireQuietDrafts,
+} from "../follow-up-queue.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit } from "../request-shape.ts";
@@ -119,12 +125,21 @@ async function evaluateDeals(
 	});
 }
 
+function quietHeadlines(rows: EvaluatedDeal[]) {
+	return rows
+		.filter((row) => row.reason === "Quiet 14d")
+		.map((row) => row.deal_id);
+}
+
 export async function sweepDealAttentionAlerts(
 	tx: Transaction<DB>,
 	now = new Date(),
+	setting?: DocEventSetting,
 ): Promise<AttentionAlertSweep> {
 	const initial = await evaluateDeals(tx);
-	const actionIds = new Set(await quietDealsToQueue(tx, now));
+	const actionIds = new Set(
+		await quietDealsToQueue(tx, now, quietHeadlines(initial)),
+	);
 	for (const row of initial) {
 		if (
 			row.reason === null ||
@@ -137,6 +152,7 @@ export async function sweepDealAttentionAlerts(
 		({ deal_id }) => !actionIds.has(deal_id),
 	).length;
 
+	const quiet: { deal_id: string; activity_id: string }[] = [];
 	const clearedIds: string[] = [];
 	const toAlert: AlertTarget[] = [];
 	if (actionIds.size > 0) {
@@ -147,7 +163,9 @@ export async function sweepDealAttentionAlerts(
 		const lockedIds = locked.map((row) => row.id);
 		const current =
 			lockedIds.length > 0 ? await evaluateDeals(tx, lockedIds) : [];
-		await queueQuietDrafts(tx, lockedIds, now);
+		quiet.push(
+			...(await quietFollowUps(tx, lockedIds, now, quietHeadlines(current))),
+		);
 		for (const row of current) {
 			if (row.reason === null) {
 				clearedIds.push(row.deal_id);
@@ -165,6 +183,17 @@ export async function sweepDealAttentionAlerts(
 			}
 		}
 	}
+
+	const legacy = await lockQuietDrafts(tx);
+	await sql`set local engine.job='doc_work'`.execute(tx);
+	const outcomes = await sweepDocEvents(
+		tx,
+		now,
+		[...quiet, ...legacy],
+		setting,
+	);
+	await retireQuietDrafts(tx, legacy, outcomes);
+	await sql`set local engine.job='attention_alerts'`.execute(tx);
 
 	if (clearedIds.length > 0) {
 		await sql`delete from deal_attention_alert where deal_id = any(${clearedIds}::uuid[])`.execute(

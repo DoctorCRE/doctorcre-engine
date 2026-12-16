@@ -7,6 +7,7 @@ import {
 } from "./commitments.ts";
 import { contactHolds } from "./contact-holds.ts";
 import { nudgeEvidence, quietUntil } from "./deals/attention.ts";
+import type { DocEventOutcome } from "./doc-events.ts";
 import { lockReplyReviewConversation } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
 import { lockDraftConversation, storeReplyDraft } from "./reply-drafts.ts";
@@ -64,39 +65,110 @@ function newestQuietSources(
 		.orderBy("deal_id");
 }
 
-function unqueuedSources(tx: Tx, now: Date) {
+function unqueuedSources(tx: Tx, now: Date, headlines: string[]) {
 	return tx
 		.selectFrom(
 			newestQuietSources(tx, sql`${now.toISOString()}::timestamptz`).as("q"),
 		)
-		.selectAll()
+		.select(["q.deal_id", "q.activity_id"])
 		.where(sql<boolean>`not exists (select from doc_judgment_job j where j.kind = 'follow_up_draft'
 			and j.owner_user_id = q.owner_user_id and j.activity_id = q.activity_id)`)
 		.where(canDraft)
 		.where(
 			sql<boolean>`(not q.broker or not ${deferred("q.deal_id", "q.activity_id", "q.owner_user_id", sql`${now.toISOString()}::timestamptz`)})`,
-		);
+		)
+		.union(sql<{ deal_id: string; activity_id: string }>`
+			select d.id as deal_id, latest.id as activity_id
+			from deal d cross join lateral (
+				select a.id, a.kind from activity_about ab join activity a on a.id = ab.activity_id
+				where ab.deal_id = d.id order by a.happened_at desc, a.id desc limit 1
+			) latest
+			where d.id = any(${headlines}::uuid[]) and (latest.kind <> 'email' or exists (
+				select from email_mailbox where activity_id = latest.id and user_id = d.owner_user_id
+			))
+		`);
 }
 
-export async function quietDealsToQueue(tx: Tx, now: Date) {
-	if (!(await followUpInstalled(tx))) return [];
+export async function quietDealsToQueue(
+	tx: Tx,
+	now: Date,
+	headlines: string[],
+) {
+	const pending = await unqueuedSources(tx, now, headlines).execute();
+	if (!pending.length) return [];
+	await sql`set local engine.job='doc_work'`.execute(tx);
+	const existing = await tx
+		.selectFrom("doc_event")
+		.select("occurrence_key")
+		.where(sql<boolean>`occurrence_key = any(${pending.map(quietKey)}::text[])`)
+		.limit(pending.length)
+		.execute();
+	await sql`set local engine.job='attention_alerts'`.execute(tx);
+	const recorded = new Set(existing.map((row) => row.occurrence_key));
+	return pending
+		.filter((row) => !recorded.has(quietKey(row)))
+		.map((row) => row.deal_id);
+}
+
+function quietKey(row: { deal_id: string; activity_id: string }) {
+	return `deal_quiet:${row.deal_id}:${row.activity_id}`;
+}
+
+export async function quietFollowUps(
+	tx: Tx,
+	dealIds: string[],
+	now: Date,
+	headlines: string[],
+) {
+	if (!dealIds.length) return [];
+	return unqueuedSources(tx, now, headlines)
+		.where("q.deal_id", "in", dealIds)
+		.execute();
+}
+
+function followUpJobs(tx: Tx) {
+	return tx
+		.updateTable("doc_judgment_job")
+		.where("kind", "=", "follow_up_draft");
+}
+
+type LegacyDraft = { id: string; deal_id: string; activity_id: string };
+
+export async function lockQuietDrafts(tx: Tx) {
+	await sql`set local engine.job = 'follow_up_draft'`.execute(tx);
 	const {
-		rows: [pending],
-	} = await sql<{ deal_ids: string[] | null }>`
-		select array_agg(distinct deal_id) as deal_ids from (${unqueuedSources(tx, now)}) pending
+		rows: [queued],
+	} = await sql<{ drafts: LegacyDraft[] | null }>`
+		select jsonb_agg(draft) as drafts from (
+			select id, follow_up_deal_id as deal_id, activity_id
+			from doc_judgment_job where kind = 'follow_up_draft' and state = 'queued'
+			order by id for update
+		) draft
 	`.execute(tx);
-	return pending?.deal_ids ?? [];
+	return queued?.drafts ?? [];
 }
 
-export async function queueQuietDrafts(tx: Tx, dealIds: string[], now: Date) {
-	if (!dealIds.length || !(await followUpInstalled(tx))) return;
-	await sql`
-		insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind, follow_up_deal_id)
-		select owner_user_id, activity_id, gen_random_uuid(), 'follow_up_draft', deal_id
-		from (${unqueuedSources(tx, now)}) pending
-		where deal_id = any(${dealIds}::uuid[])
-		on conflict (owner_user_id, activity_id) where kind = 'follow_up_draft' do nothing
-	`.execute(tx);
+export async function retireQuietDrafts(
+	tx: Tx,
+	drafts: LegacyDraft[],
+	outcomes: DocEventOutcome[],
+) {
+	const settled = new Set(
+		outcomes
+			.filter(
+				({ result }) => result !== "switched_off" && result !== "moment_passed",
+			)
+			.map(({ occurrence_key }) => occurrence_key),
+	);
+	const ids = drafts
+		.filter((draft) => settled.has(quietKey(draft)))
+		.map((draft) => draft.id);
+	if (!ids.length) return;
+	await sql`set local engine.job = 'follow_up_draft'`.execute(tx);
+	await followUpJobs(tx)
+		.where(sql<boolean>`id = any(${ids}::uuid[])`)
+		.set({ state: "answered", result: {} })
+		.execute();
 }
 
 type FollowUpJob = {
@@ -393,7 +465,7 @@ export async function finishFollowUp(
 	outcome: FollowUpOutcome,
 	needsReview: () => Promise<boolean>,
 ) {
-	const job = tx.updateTable("doc_judgment_job").where("id", "=", claim.id);
+	const job = followUpJobs(tx).where("id", "=", claim.id);
 	// The row version distinguishes the active reservation from a later provider retry time.
 	const dispatch = await tx
 		.updateTable("follow_up_dispatch")
