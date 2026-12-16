@@ -207,9 +207,9 @@ function SampleEditor({
           <span className="setting-text">
             <span className="setting-name">{privateExample ? "Reviewed personal sample" : "Reviewed House text"}</span>
             <span className="setting-hint">
-              {privateExample
-                ? "Write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words."
-                : "Write a new, de-identified example or describe the email style in your own words."}{" "}
+              {(privateExample || item === "example") &&
+                "Write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words. "}
+              {item === "profile" && "Describe the email style in your own words. "}
               Up to {voiceSampleLimit.toLocaleString("en-US")} characters.
             </span>
           </span>
@@ -621,7 +621,7 @@ function WritingVoice({ access }: { access: Access }) {
   }
 
   return (
-    <section aria-labelledby="doc-writing-voice">
+    <section className="doc-preference-settings" aria-labelledby="doc-writing-voice">
       <h3 id="doc-writing-voice">Writing voice</h3>
       {view === null && <p role="status">Loading writing voice…</p>}
       {view === "unavailable" && <p role="status">Writing voice is unavailable.</p>}

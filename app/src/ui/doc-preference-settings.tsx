@@ -297,51 +297,53 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
   }
 
   return (
-    <section className="card doc-preference-settings" id="docPreferences" aria-labelledby="docPreferencesTitle">
-      <h2 id="docPreferencesTitle">Doc preferences</h2>
-      {view.kind === "ready" &&
-        view.preferences.map((row) => (
-          <Fragment key={row.key}>
-            <PreferenceRow
-              key={`${row.value}:${row.saved}`}
-              row={row}
-              busy={saving}
-              save={(value) => void save({ key: row.key, value })}
-            />
-            {row.key === "draft_length" && suggestion && (
-              <DraftLengthSuggestion
-                suggestion={suggestion}
-                saving={saving}
-                save={(change) => void save(change)}
-                card={card}
+    <>
+      <section className="card doc-preference-settings" id="docPreferences" aria-labelledby="docPreferencesTitle">
+        <h2 id="docPreferencesTitle">Doc preferences</h2>
+        {view.kind === "ready" &&
+          view.preferences.map((row) => (
+            <Fragment key={row.key}>
+              <PreferenceRow
+                key={`${row.value}:${row.saved}`}
+                row={row}
+                busy={saving}
+                save={(value) => void save({ key: row.key, value })}
               />
-            )}
-          </Fragment>
-        ))}
-      {view.kind === "error" && (
-        <button
-          className="v2-btn v2-btn--secondary"
-          type="button"
-          onClick={() => {
-            if (!lifetime.current) return;
-            setView({ kind: "loading" });
-            void load(lifetime.current.signal);
-          }}
-        >
-          Retry
-        </button>
-      )}
-      <p role="status" aria-label="Doc preferences status" tabIndex={-1} ref={status}>
-        {view.kind === "loading"
-          ? "Loading Doc preferences…"
-          : view.kind === "error"
-            ? "Couldn’t load Doc preferences."
-            : saving
-              ? "Saving…"
-              : notice}
-      </p>
+              {row.key === "draft_length" && suggestion && (
+                <DraftLengthSuggestion
+                  suggestion={suggestion}
+                  saving={saving}
+                  save={(change) => void save(change)}
+                  card={card}
+                />
+              )}
+            </Fragment>
+          ))}
+        {view.kind === "error" && (
+          <button
+            className="v2-btn v2-btn--secondary"
+            type="button"
+            onClick={() => {
+              if (!lifetime.current) return;
+              setView({ kind: "loading" });
+              void load(lifetime.current.signal);
+            }}
+          >
+            Retry
+          </button>
+        )}
+        <p role="status" aria-label="Doc preferences status" tabIndex={-1} ref={status}>
+          {view.kind === "loading"
+            ? "Loading Doc preferences…"
+            : view.kind === "error"
+              ? "Couldn’t load Doc preferences."
+              : saving
+                ? "Saving…"
+                : notice}
+        </p>
+      </section>
       <DocVoiceSettings request={request} />
-    </section>
+    </>
   );
 }
 

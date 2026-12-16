@@ -910,6 +910,14 @@ test("Writing voice keeps private review and House approval separate across part
     await expect(houseSubmit).toBeVisible();
     assert.equal(await panel.locator(".v2-btn--primary").count(), 0);
   });
+  await t.test("direct House publication gives guidance for the selected item", async () => {
+    const houseItem = shared.getByLabel("House item");
+    await houseItem.selectOption("example");
+    await expect(shared.getByText("Write a new, de-identified example on an unrelated topic.")).toBeVisible();
+    await houseItem.selectOption("profile");
+    await expect(shared.getByText(/^Describe the email style in your own words\./)).toBeVisible();
+  });
+  await page.reload();
   async function pickSource(subject: string) {
     await own.getByLabel("Search your sent email").fill("Fixture");
     await own.getByRole("button", { name: "Search", exact: true }).click();

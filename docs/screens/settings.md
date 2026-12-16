@@ -36,7 +36,7 @@ Search your sent email and open a candidate in private review. If its wording is
 
 Choose the audience and purpose, confirm that you sent and wrote the email, then review the exact sample under **Only me**. Check which model will process a draft before using a personal example. A Mac can call a remote model.
 
-Both partners can read **House**. The designated partner can write and preview a new House example or email profile. To replace it, withdraw it and approve the new text. Each example can be withdrawn from its own destination.
+Both partners can read **House**. The designated partner can preview and approve an **Email example** or **Email profile**. For an **Email example**, write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words. For an **Email profile**, describe the email style in your own words. To replace an item, withdraw it and approve the new text. Each example can be withdrawn from its own destination.
 
 Under **Conversational voice**, write de-identified guidance with a shared source. Save a draft and open its exact revision in Knowledge to submit and publish it. To withdraw existing guidance, prepare a withdrawal, then submit and retire that revision in Knowledge.
 
