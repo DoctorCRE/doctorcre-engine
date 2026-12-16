@@ -4,12 +4,14 @@ import { test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { HomeDocTarget } from "../shared/home-doc-note.ts";
+import { vendorFocusTarget } from "../shared/vendor-focus.ts";
 import { docRoutes } from "./doc.ts";
 import { docHandledRoutes } from "./doc-handled.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { changeWatch, readWatches } from "./doc-watches.ts";
 import { homeInbox, readHomeInbox } from "./home-inbox.ts";
+import { homeVendorFocus } from "./home-vendor-focus.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
@@ -63,6 +65,7 @@ const app = new Hono<NextSaveEnv & PartnerSessionEnv>()
 	.route("/", docRoutes())
 	.route("/", docHandledRoutes)
 	.route("/", homeInbox)
+	.route("/", homeVendorFocus)
 	.route("/", updates);
 const request = async (path: string, body?: object, actor = "joe") =>
 	app.request(
@@ -363,6 +366,104 @@ test("only one leave, reply or competing live continuation reserves the next pos
 		[{ position: 1 }, { position: 2 }, { position: 3 }],
 	);
 });
+
+const focus = z.object({
+	intros: z.object({ items: z.array(z.object({ target: vendorFocusTarget })) }),
+});
+
+for (const [scenario, reply, workerTime, outcome] of [
+	[
+		"refuses the old date after a correction",
+		"corrected",
+		"original",
+		"refusal",
+	],
+	["saves the date in the correction", "corrected", "updated", "answer"],
+	[
+		"refuses the old date after a withdrawal",
+		"withdrawn",
+		"original",
+		"refusal",
+	],
+	[
+		"refuses the old date after a reply without a date",
+		"omitted",
+		"original",
+		"refusal",
+	],
+	["refuses an explicitly negated date", "negated", "updated", "refusal"],
+	["saves the clarified date for a reminder", "reminder", "updated", "answer"],
+] as const) {
+	test(`an introduction note ${scenario}`, async (t) => {
+		const architect = randomUUID();
+		const contractor = randomUUID();
+		const territory = randomUUID();
+		await db.query(`begin; set local engine.user_id='${owner}';
+ insert into role(slug,label) values ('vendor','Vendor') on conflict do nothing;
+ insert into role(slug,label,category_of) values
+ ('architect','Architect','vendor'),('contractor','Contractor','vendor') on conflict do nothing;
+ insert into party(id,kind,name) values
+ ('${architect}','person','Example Architect'),('${contractor}','person','Example Contractor');
+ insert into party_email(party_id,address,label,is_primary) values
+ ('${architect}','${architect}@example.test','work',true),('${contractor}','${contractor}@example.test','work',true);
+ insert into party_role(party_id,role,owner_user_id,created_at,relationship_level) values
+ ('${architect}','vendor','${owner}',now()-interval '180 days',2),('${contractor}','vendor','${owner}',now()-interval '180 days',2),
+ ('${architect}','architect',null,now()-interval '180 days',null),('${contractor}','contractor',null,now()-interval '180 days',null);
+ insert into territory(id,name) values ('${territory}','Example Territory ${territory}');
+ insert into party_territory(party_id,territory_id) values ('${architect}','${territory}'),('${contractor}','${territory}');
+ commit`);
+		t.after(() =>
+			db.query(`begin; set local engine.user_id='${owner}';
+ delete from party_territory where territory_id='${territory}'; commit`),
+		);
+		const at = Date.now();
+		t.mock.timers.enable({ apis: ["Date"], now: at });
+		const original = new Date(at + 365 * 86_400_000).toISOString();
+		const updated = new Date(at + 300_000).toISOString();
+		const replies = {
+			corrected: `Actually, defer this introduction until ${updated}.`,
+			withdrawn: "No, do not defer this introduction.",
+			omitted: "I still need to check the date.",
+			negated: `Defer this introduction until ${updated}. No, do not defer until ${updated}.`,
+			reminder: `Until ${updated}.`,
+		};
+		const intros = async () =>
+			focus.parse(await read("/home/vendor-focus?entry=manual")).intros.items;
+		const [item] = await intros();
+		assert.equal(item?.target.kind, "vendor_intro");
+		const note = await accepted({
+			...leave(item.target),
+			question:
+				reply === "reminder"
+					? "Remind me in five minutes."
+					: `Defer this introduction until ${original}.`,
+		});
+		await answer({ kind: "clarification", text: "When should it come back?" });
+		const followup = await accepted({
+			...note,
+			action: "reply",
+			idempotency_key: randomUUID(),
+			question: replies[reply],
+		});
+		await answer({
+			kind: "answer",
+			action: {
+				kind: "defer",
+				until: workerTime === "original" ? original : updated,
+			},
+		});
+		const {
+			rows: [saved],
+		} = await db.query(
+			"select answer->>'kind' as kind, answer#>>'{home_effect,returns_at}' as returns_at from doc_turn where id=$1",
+			[followup.turn_id],
+		);
+		assert.deepEqual(saved, {
+			kind: outcome,
+			returns_at: outcome === "answer" ? updated : null,
+		});
+	});
+}
 
 async function chatsWithHomeHistory() {
 	const note = await accepted((await step()).command);
