@@ -1634,6 +1634,7 @@ async function typedSource({
 		insert into party_email (party_id, address, label) select '${PARTNER}', 'casey@example.test', 'work'
 			where not exists (select from party_email where address = 'casey@example.test');
 		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Typed Example ${deal}', 'lease', '${USER}');
+		set local engine.job='mail_capture'; set local engine.user_id='${USER}';
 		insert into activity (id, kind, happened_at) values ('${email}', 'email', now() - interval '1 hour');
 		${
 			party
@@ -1661,7 +1662,13 @@ async function typedSource({
 	};
 }
 
-type Source = Awaited<ReturnType<typeof typedSource>>;
+type Source = {
+	email: string;
+	deal: string;
+	party: string;
+	body: string;
+	revision: string;
+};
 const INBOUND = { event: "human", intent: "other" } as const;
 function typedTask(
 	source: Source,
@@ -2828,4 +2835,304 @@ test("the upgrade restores the fresh proposal constraints, triggers and column g
 	await copy.db.query(PRE_PARTY_MAIL_FILING);
 	await copy.db.query(await readSchema("add-party-mail-filing.sql"));
 	assert.deepEqual(await inspect(), fresh);
+});
+
+const reminder = "Call the designer tomorrow.";
+const promise = {
+	act: "promise",
+	sent: true,
+	object: "the designer",
+	date: "tomorrow",
+} as const;
+
+test("a captured self reminder reaches Home once after automatic or partner filing", async () => {
+	const deal = randomUUID(),
+		vendor = randomUUID();
+	await oldSystem(`insert into deal(id,name,owner_user_id) values ('${deal}','Glasswing Plaza','${USER}');
+		insert into party(id,kind,name) values ('${vendor}','person','Example Designer');
+		insert into role(slug,label) values ('vendor','Vendor') on conflict do nothing;
+		insert into party_role(party_id,role) values ('${vendor}','vendor');`);
+	for (const destination of ["deal", "vendor", "drop"]) {
+		const statement =
+			destination === "deal" ? reminder : "I will call the designer tomorrow.";
+		const body =
+			destination === "deal"
+				? `Glasswing Plaza tour. The side entrance works. ${statement}`
+				: statement;
+		const address = "alex@example.test";
+		const [captured, result] = await save(job, "activities", {
+			idempotency_key: randomUUID(),
+			kind: "email",
+			happened_at: "2025-12-14T02:00:00Z",
+			email: {
+				message_id: randomUUID(),
+				sender: address,
+				recipients: [{ address, kind: "to" }],
+				subject: "Field notes",
+				body,
+				authored: body,
+				history: "",
+			},
+		});
+		assert.equal(captured, 201, JSON.stringify(result));
+		const email = String(result.activity_id);
+		const queued = async () => {
+			const [status, page] = await save(
+				job,
+				"router-queue?limit=200",
+				{},
+				"GET",
+			);
+			assert.equal(status, 200);
+			return (
+				page.emails as {
+					activity_id: string;
+					self_note: boolean;
+					mail_source: { revision: string };
+				}[]
+			).filter((row) => row.activity_id === email);
+		};
+		if (destination !== "deal") {
+			assert.deepEqual(await queued(), []);
+			const {
+				rows: [filing],
+			} = await db.query(
+				"select id from proposal where activity_id=$1 and kind='possible_new_deal'",
+				[email],
+			);
+			await oldSystem(
+				`update attention_release_assignment set release_at='2025-01-01' where source_id='${filing.id}';`,
+			);
+			const [status, receipt] = await decide(filing.id, {
+				activity_id: email,
+				...(destination === "drop"
+					? { decision: "dismiss" }
+					: { vendor_id: vendor }),
+			});
+			assert.equal(status, 200, JSON.stringify(receipt));
+			if (destination === "drop") {
+				assert.deepEqual(await queued(), []);
+				continue;
+			}
+		} else assert.deepEqual(result.about, [{ deal_id: deal }]);
+		const rows = await queued();
+		assert.equal(rows.length, 1);
+		const [row] = rows;
+		assert.ok(row?.self_note);
+		const task = typedTask(
+			{ email, body, deal, party: vendor, revision: row.mail_source.revision },
+			statement,
+			promise,
+			destination === "deal" ? {} : { deal_id: undefined, party_id: vendor },
+		);
+		const [created, proposal] = await save(job, "proposals", task);
+		assert.equal(created, 201, JSON.stringify(proposal));
+		const id = proposal.proposal_id;
+		assert.equal((await save(job, "proposals", task))[1].proposal_id, id);
+		assert.deepEqual(
+			(
+				await db.query(
+					`select status,mail_event,evidence,owner_party_id,due_on::text from proposal
+			where activity_id=$1 and kind='next_step'`,
+					[email],
+				)
+			).rows,
+			[
+				{
+					status: "pending",
+					mail_event: "sent_promise",
+					evidence: statement,
+					owner_party_id: USER,
+					due_on: "2025-12-14",
+				},
+			],
+		);
+		await oldSystem(
+			`update attention_release_assignment set release_at='2025-01-01' where source_id='${id}';`,
+		);
+		const card = await request(
+			{ user: "partner_a" },
+			`home/cards/suggestion%3A${id}`,
+			{ method: "GET" },
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(card.status, 200, await card.clone().text());
+		assert.match(await card.text(), /designer/);
+		assert.equal((await decide(id, {}, "partner_b"))[0], 404);
+		const accept = destination === "deal";
+		const [decided, receipt] = await decide(id, {
+			decision: accept ? "accept" : "dismiss",
+		});
+		assert.equal(decided, 200, JSON.stringify(receipt));
+		assert.equal(
+			(
+				await save(job, "proposals", { ...task, idempotency_key: randomUUID() })
+			)[1].proposal_id,
+			id,
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select purpose,owner_party_id,due_on::text from next_step where status='open' and (deal_id=$1 or party_id=$2)",
+					[accept ? deal : null, accept ? null : vendor],
+				)
+			).rows,
+			accept
+				? [{ purpose: "fulfill", owner_party_id: USER, due_on: "2025-12-14" }]
+				: [],
+		);
+		assert.equal(
+			(
+				await db.query("select from reply_draft where email_activity_id=$1", [
+					email,
+				])
+			).rowCount,
+			0,
+		);
+	}
+});
+
+test("a self note cannot authorize a summary, a chase, or a stale or ungrounded task", async () => {
+	const source = await typedSource({
+		body: reminder,
+		sender: "alex@example.test",
+	});
+	const task = typedTask(source, reminder, promise);
+	const { mail, ...untyped } = task;
+	assert.equal((await save(job, "proposals", untyped))[0], 400);
+	for (const invalid of [
+		typedTask(source, reminder, {
+			...promise,
+			act: "request",
+			draft_intent: "chase",
+		}),
+		typedTask(source, reminder, { ...promise, draft_intent: "chase" }),
+		typedTask(source, reminder, { ...promise, sent: false }),
+		{ ...task, mail: { ...mail, truncated: true } },
+		{
+			...task,
+			mail: {
+				...mail,
+				duty: { ...mail.duty, date: spanOf("tomorrow", "tomorrow") },
+			},
+		},
+	]) {
+		assert.equal((await save(job, "proposals", invalid))[0], 400);
+	}
+	assert.equal(
+		(await save(job, "proposals", { ...task, deal_id: OTHER }))[0],
+		409,
+	);
+	assert.equal(
+		(
+			await save(job, "proposals", {
+				...task,
+				mail: { ...mail, revision: "0".repeat(64) },
+			})
+		)[0],
+		409,
+	);
+	assert.equal(
+		(await save({ ...job, for_user: "partner_b" }, "proposals", task))[0],
+		404,
+	);
+	await oldSystem(
+		`insert into next_step(deal_id,what,owner_party_id) values ('${source.deal}','Already covered','${USER}');`,
+	);
+	assert.equal((await save(job, "proposals", task))[0], 409);
+	for (const text of [
+		{ body: reminder, authored: "", history: reminder },
+		{ body: `${reminder} ${reminder}` },
+	]) {
+		const ambiguous = await typedSource({
+			...text,
+			sender: "alex@example.test",
+		});
+		assert.equal(
+			(
+				await save(job, "proposals", typedTask(ambiguous, reminder, promise))
+			)[0],
+			400,
+		);
+	}
+});
+
+test("accepting a self promise rechecks its mailbox, envelope, words and filing", async () => {
+	for (const change of ["mailbox", "envelope", "words", "filing"] as const) {
+		const source = await typedSource({
+			body: reminder,
+			sender: "alex@example.test",
+		});
+		const task = typedTask(source, reminder, promise);
+		const [created, proposal] = await save(job, "proposals", task);
+		assert.equal(created, 201, JSON.stringify(proposal));
+		const email = source.email;
+		await oldSystem(
+			{
+				mailbox: `delete from email_mailbox where activity_id='${email}';`,
+				envelope: `insert into email_recipient(activity_id,position,kind,address) values ('${email}',1,'cc','other@example.test');`,
+				words: `update email set authored='',history=body where activity_id='${email}';`,
+				filing: `delete from activity_about where activity_id='${email}';`,
+			}[change],
+		);
+		assert.equal(
+			(await decide(proposal.proposal_id, {}))[0],
+			change === "mailbox" ? 404 : 409,
+			change,
+		);
+		assert.equal(
+			(
+				await db.query("select from next_step where id=$1", [
+					proposal.proposal_id,
+				])
+			).rowCount,
+			0,
+		);
+	}
+});
+
+test("mandatory Knowledge routes a self promise to Doc", async () => {
+	const source = await typedSource({
+		body: reminder,
+		sender: "alex@example.test",
+	});
+	const rule = randomUUID();
+	await db.query(`begin; set local engine.user_id='${USER}';
+		insert into knowledge_item(id,kind) values ('${rule}','company_rule');
+		insert into knowledge_revision(item_id,version,title,notes,gate_on)
+			values ('${rule}',1,'Design review','Private example.',array['deal_save']);
+		insert into knowledge_source(item_id,version,locator) values ('${rule}',1,'Example guide');
+		insert into knowledge_scope(item_id,version,deal_id) values ('${rule}',1,'${source.deal}');
+		insert into knowledge_topic(slug,label) values ('example_design','Design');
+		insert into knowledge_revision_topic(item_id,version,topic) values ('${rule}',1,'example_design');
+		select decide_knowledge_revision('${rule}',1,'draft','proposed');
+		select decide_knowledge_revision('${rule}',1,'proposed','approved',knowledge_business_day(),knowledge_business_day());
+		commit`);
+	assert.deepEqual(
+		await save(job, "proposals", typedTask(source, reminder, promise)),
+		[200, { status: "review_in_doc" }],
+	);
+	assert.equal(
+		(
+			await db.query("select from proposal where activity_id=$1", [
+				source.email,
+			])
+		).rowCount,
+		0,
+	);
+});
+
+test("neither an untyped task nor a stored chase can be accepted from a self note", async () => {
+	for (const event of [null, "sent_request"]) {
+		const { email, deal } = await typedSource({
+			body: reminder,
+			sender: "alex@example.test",
+		});
+		const id = randomUUID();
+		await oldSystem(`set local engine.job='mail_capture'; set local engine.user_id='${USER}';
+			insert into proposal(id,kind,activity_id,activity_kind,evidence,what,proposed_by_job,deal_id,owner_party_id,mail_event)
+			values ('${id}','next_step','${email}','email','${reminder}','Call the designer','mail_capture','${deal}','${USER}',${event ? "'sent_request'" : "null"});`);
+		const [status, refusal] = await decide(id, {});
+		assert.deepEqual([status, refusal.reason], [409, "mail_source_changed"]);
+	}
 });

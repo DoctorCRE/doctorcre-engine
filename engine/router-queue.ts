@@ -7,7 +7,11 @@ import {
 	storedSelfNote,
 } from "./activity/filing-evidence.ts";
 import { needsFilingReview } from "./activity/link-ladder.ts";
-import { authoredRanges, mailRevision } from "./activity/mail-task.ts";
+import {
+	authoredRanges,
+	mailRevision,
+	mailTaskLink,
+} from "./activity/mail-task.ts";
 import { recheckFilings } from "./activity/recheck-filings.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
@@ -213,6 +217,7 @@ export const routerQueue = new Hono<NextSaveEnv>()
 						await sql`select set_config('engine.user_id',${user.id},true)`.execute(
 							tx,
 						);
+					const since = sql`now() - ${days} * interval '1 day'`;
 					const { rows } = await sql<{
 						answer: JsonObject;
 					}>`with participant_emails as (
@@ -253,14 +258,27 @@ export const routerQueue = new Hono<NextSaveEnv>()
    ), reviewed as (
     select f.activity_id,f.deal_id,f.link_change_id from (${reviewedMail(userSlug)}) f
     where ${jobSlug === "mail_capture" && user.is_account_partner}
-     and f.changed_at>=now()-${days} * interval '1 day'
+     and f.changed_at >= ${since}
      and not exists(select from deal_mail_change r where r.activity_id=f.activity_id and r.deal_id=f.deal_id and r.kind='offer')
+   ), candidates as materialized (
+    select m.activity_id, m.changed_at >= ${since} and a.happened_at >= now() - interval '30 days' as recent,
+     ${jobSlug === "mail_capture"} and ${storedSelfNote(sql.ref("a.id"), sql.val(user.id))} as self_note,
+     e.authored is not null as split
+    from email_mailbox m join activity a on a.id=m.activity_id join email e using (activity_id)
+    where m.user_id = ${user.id}::uuid and a.happened_at <= now() and (
+     (m.changed_at >= ${since} and a.happened_at >= now() - interval '30 days')
+     or (${jobSlug === "mail_capture"} and a.changed_by_job='mail_capture' and a.changed_for_user_id=m.user_id
+      and e.authored is not null and (e.changed_at >= ${since} or exists (
+       select from activity_about aa where aa.activity_id=a.id and aa.created_at >= ${since}))))
    ), ordinary as (
-    select m.activity_id from email_mailbox m join activity a on a.id=m.activity_id
-    where m.user_id = ${user.id}::uuid and m.changed_at >= now() - ${days} * interval '1 day'
-     and a.happened_at between now() - interval '30 days' and now()
+    select c.activity_id, c.self_note from candidates c
+    where case when c.self_note then c.split and (
+     select l.party_id is not null or exists (
+      select from open_deals d where d.deal_id=l.deal_id and d.owned_by_mailbox_user and not d.parked)
+     from (${mailTaskLink(sql.ref("c.activity_id"))}) l)
+    else c.recent end
    ), queue_keys as (
-    select a.id, a.happened_at, m.activity_id is not null as ordinary, r.deal_id, r.link_change_id,
+    select a.id, a.happened_at, m.activity_id is not null as ordinary, coalesce(m.self_note,false) as self_note, r.deal_id, r.link_change_id,
      row_number() over (order by a.happened_at, a.id) as position
     from ordinary m full join reviewed r using (activity_id)
     join activity a on a.id = coalesce(m.activity_id, r.activity_id)
@@ -319,7 +337,8 @@ export const routerQueue = new Hono<NextSaveEnv>()
      'mailbox_user', ${userSlug}::text, 'subject', e.subject, 'body', e.body, 'authored', e.authored, 'conversation_id', e.conversation_id,
      'lead_source', exists (select from lead_email_source s where s.activity_id = e.id),
      'sender', p.sender, 'recipients', p.recipients,
-     'about', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('deal_id', deal_id, 'party_id', party_id, 'property_id', property_id))) from activity_about where activity_id = e.id), '[]'),
+     'about', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('deal_id', deal_id, 'party_id', party_id, 'property_id', property_id))) from activity_about aa where aa.activity_id = e.id
+      and (not e.self_note or not exists(select from app_user u where u.id=aa.party_id))), '[]'),
      'suppressed_deal_ids', coalesce((select jsonb_agg(distinct removed.old_value->>'deal_id') from change removed
       where removed.table_name = 'activity_about' and removed.action = 'delete' and removed.changed_by_user_id is not null
        and removed.old_value->>'activity_id' = e.id::text and removed.old_value->>'deal_id' is not null
@@ -332,7 +351,7 @@ export const routerQueue = new Hono<NextSaveEnv>()
       where old.queued_id = e.id), '[]'),
      'deals', coalesce((select jsonb_agg(jsonb_build_object('deal_id', d.deal_id, 'name', d.name, 'phase', d.phase, 'kind', d.kind)) from open_deals d join activity_about aa on aa.deal_id = d.deal_id where aa.activity_id = e.id), '[]'))
      || case when ${jobSlug === "mail_capture"} then jsonb_build_object(
-      'self_note', ${storedSelfNote(sql.ref("e.id"), sql.val(user.id))}) else '{}' end
+      'self_note', e.self_note) else '{}' end
      || case when ${jobSlug === "mail_capture" && user.is_account_partner} then jsonb_build_object(
       'history', e.history, 'mail_revision', ${mailRevision(sql.ref("e.id"), sql.val(user.id))}) else '{}' end as email
     from page e join participants p using (id)
