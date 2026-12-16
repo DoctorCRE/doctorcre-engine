@@ -308,6 +308,41 @@ test("private exclusions follow the selected contact and firm in either directio
 	await excluded(70, introPairKey(id(10), id(90)));
 });
 
+for (const [side, key] of [
+	["client", introPairKey(id(10), id(90))],
+	["vendor", introPairKey(id(95), id(70))],
+] as const) {
+	test(`a private exclusion follows the ${side} firm across different contacts`, async (t) => {
+		const { seed, first, page, draft } = await scenario(t);
+		await seed(
+			firmAndPerson +
+				match +
+				person(80) +
+				person(95) +
+				`
+			insert into party_company (person_id,company_id) values
+				('${id(80)}','${id(70)}'), ('${id(95)}','${id(10)}');`,
+		);
+		assert.equal((await first()).target.peer.id, id(90));
+		const excludedPairs = new Set([key]);
+		await seed(`insert into deal_phase_change (deal_id,phase,happened_at)
+			values ('${id(91)}','closed','2026-12-10');
+			update deal_party set party_id='${id(80)}' where deal_id='${id(92)}' and role='client_contact';`);
+		const { target } = await first();
+		assert.equal(target.peer.id, id(70));
+		assert.equal(target.peer.contact_id, id(80));
+		assert.equal(target.contact_id, id(11));
+		assert.equal((await draft(target)).state, "ready");
+		assert.deepEqual(
+			{
+				count: (await page({ excludedPairs })).items.length,
+				draft: (await draft(target, excludedPairs)).state,
+			},
+			{ count: 0, draft: "changed" },
+		);
+	});
+}
+
 test("service and territory joins deduplicate before the cursor and subtract private pairs on every handoff", async (t) => {
 	const { seed, page, list, draft } = await scenario(t);
 	await seed(
