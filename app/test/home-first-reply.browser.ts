@@ -121,7 +121,7 @@ for (const existing of [false, true]) {
   test(`Edit keeps the second revision open for a ${existing ? "sweep-held" : "new"} first reply`, async (t) => {
     const { page, fixture, pane, button } = await open(t);
     const { state } = fixture;
-    const card = { ...draftCard(), card_id: mailCard.card_id };
+    const card = { ...draftCard(), card_id: mailCard.card_id, suggestions: mailCard.suggestions };
     await page.route("**" + doc + "/turns/" + turn.id + "/confirmation", (route) => {
       if (!existing) {
         state.items = [card];
@@ -136,10 +136,16 @@ for (const existing of [false, true]) {
     await button("Edit").click();
     const body = pane.getByRole("textbox", { name: "Message", exact: true });
     await body.fill("Could we meet Friday instead?");
-    if (existing) Object.assign(state, { linkedDisposition: { ...card, source_version: "2", base_version: "2:0:inbox" } });
+    if (existing)
+      Object.assign(state, { linkedDisposition: { ...card, source_version: "2", base_version: "2:0:inbox" } });
     await button("Save draft").click();
     await expect(button("Send reply")).toBeEnabled();
+    const task = step(7, "Check the site plan");
+    state.items.push(task);
+    await refreshOnReturn(page);
+    await expect(page.getByRole("button", { name: task.title })).toBeVisible();
     await expect(pane.getByText("Could we meet Friday instead?", { exact: true })).toBeVisible();
+    await expect(button("Send reply")).toBeEnabled();
     assert.equal(state.draft.version, 2);
   });
 }

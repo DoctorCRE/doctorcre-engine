@@ -1256,7 +1256,20 @@ function Inbox({
     showNotice("Saved. Refresh unavailable.", true);
     return fresh.isError ? undefined : fresh.data;
   }
+  async function refreshDraft(id: string) {
+    const { data } = await query.refetch();
+    const listed = data?.items.find((row) => draftReference(row)?.id === id);
+    if (listed) return { item: listed, heldId: null };
+    const review = await client.linkedReview.read(`reply_draft:${id}`);
+    if (review.state !== "active") throw Error("Draft unavailable");
+    return { item: review.item, heldId: id };
+  }
   async function reconcileReview(item: InboxItem, request: ReviewRequest): Promise<InboxItem | null> {
+    if (request.verb === "edit-email-draft" && openedDraftId) {
+      const refreshed = await refreshDraft(openedDraftId);
+      setReviewing(refreshed.item);
+      return refreshed.item;
+    }
     setOpenedDraftId(null);
     const resolved = resolvedReview(item, request);
     if (!resolved) {
@@ -2655,12 +2668,10 @@ function Inbox({
             unsaved: recoverable.get(draftReference(reviewing)?.id ?? ""),
             async openDraft(id, unsaved) {
               if (unsaved) recoverable.set(id, unsaved);
-              const review = await client.linkedReview.read(`reply_draft:${id}`);
+              const { item: current, heldId } = await refreshDraft(id);
               if (!mounted.current || selection !== noteSelection.current) return;
-              if (review.state !== "active") throw Error("Draft unavailable");
-              const current = review.item;
               const card = cardKey(current);
-              setOpenedDraftId(id);
+              setOpenedDraftId(heldId);
               pickObjective({ card, id });
               setMoveId(card);
               setReviewing(current);
