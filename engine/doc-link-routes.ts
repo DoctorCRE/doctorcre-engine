@@ -393,6 +393,7 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 				? {
 						choice,
 						catalog: report.providers,
+						writer: c.env.DATABASE_WRITER?.connectionString,
 						run_with: runWith || null,
 						mail: mailRunWith,
 					}

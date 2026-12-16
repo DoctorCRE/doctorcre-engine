@@ -14904,6 +14904,7 @@ create table if not exists doc_draft_rewrite (
 	claim_id uuid unique,
 	claim_until timestamptz,
 	result jsonb,
+	writing jsonb,
 	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner),
 	constraint doc_draft_rewrite_target check ((
 		case target->>'kind'
@@ -14934,10 +14935,22 @@ create table if not exists doc_draft_rewrite (
 	constraint doc_draft_rewrite_lease check (
 		(state = 'working') = (claim_id is not null) and (state = 'working') = (claim_until is not null)
 	),
+	constraint doc_writing_shape check (writing is null or (
+		jsonb_typeof(writing) = 'object' and jsonb_typeof(writing->'basis') = 'string'
+		and writing->>'basis' ~ '^[0-9a-f]{64}$'
+		and writing - array['basis','scope'] = '{}'::jsonb
+		and case writing->>'scope'
+			when 'saved' then target->>'kind' in ('reply','doc_email')
+			when 'proposal' then target->>'kind' = 'local'
+			when 'local' then target->>'kind' = 'local'
+			else false end
+	) is true),
 	constraint doc_draft_rewrite_result check (
 		(state = 'answered') = (result is not null) and (result is null or (
-			jsonb_typeof(result->'subject') = 'string' and jsonb_typeof(result->'body') = 'string'
-			and result - array['subject', 'body'] = '{}'
+			(jsonb_typeof(result->'subject') = 'string' and jsonb_typeof(result->'body') = 'string'
+			and result - array['subject','body'] = '{}'::jsonb)
+			or (writing is not null and result - 'need' = '{}'::jsonb
+					and result->>'need' in ('time','amount','recipient','commitment','context'))
 		) is true)
 	)
 );

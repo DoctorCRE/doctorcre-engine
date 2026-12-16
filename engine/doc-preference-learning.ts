@@ -1,6 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import type { DraftRewriteTarget, DraftText } from "../shared/doc.ts";
-import { rewriteInput, rewriteText } from "./doc-rewrite-prompt.ts";
+import { emailInput, rewriteInput, rewriteText } from "./doc-rewrite-prompt.ts";
 import type { DB } from "./next-database.d.ts";
 import { sortedHash } from "./save.ts";
 
@@ -145,14 +145,16 @@ async function rewriteSignal(
 	// Claim and finish lock the rewrite before the draft. Acceptance already holds the draft.
 	const row = await tx
 		.selectFrom("doc_draft_rewrite")
-		.select(["input", "result"])
+		.select(["input", "result", "writing"])
 		.where("id", "=", id)
 		.where("owner_user_id", "=", owner)
 		.where("target", "=", target)
 		.where("state", "=", "answered")
 		.where(retainedRewrite)
 		.executeTakeFirst();
-	const input = rewriteInput.safeParse(row?.input).data;
+	const input = (row?.writing ? emailInput : rewriteInput).safeParse(
+		row?.input,
+	).data;
 	const answer = rewriteText.safeParse(row?.result).data;
 	if (!input || !answer) return null;
 	const preview = tokens(answer.body);

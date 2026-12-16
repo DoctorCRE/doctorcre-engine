@@ -1079,9 +1079,10 @@ const draftChanged = (version: number, reason?: string) =>
 export async function replyEvidence(
 	tx: Transaction<DB>,
 	draftId: string,
-	basis: "observed" | "release" = "observed",
+	basis: "observed" | "release" | "writing" = "observed",
 ) {
-	const observed = basis === "observed";
+	const observed = basis !== "release";
+	const writing = basis === "writing";
 	const {
 		rows: [evidence],
 	} = await sql<{
@@ -1102,8 +1103,14 @@ export async function replyEvidence(
 			reply.id as activity_id, reply.happened_at::text,
 			reply.after_source, reply.newer, reply.visible, reply.body
 		from reply_draft d
-		join email source on source.activity_id = d.email_activity_id
-		join activity a on a.id = source.activity_id
+		${
+			writing
+				? sql`left join (email source join email_mailbox sm on sm.activity_id=source.activity_id and sm.user_id=knowledge_partner())
+			on source.activity_id=d.email_activity_id and sm.user_id=d.owner_user_id
+			left join activity a on a.id=source.activity_id`
+				: sql`join email source on source.activity_id = d.email_activity_id
+		join activity a on a.id = source.activity_id`
+		}
 		${observed ? sql`left join reply_draft_review_basis basis on basis.draft_id = d.id` : sql``}
 		left join lateral (
 			select release.* from reply_draft_release release where release.draft_id = d.id
@@ -1111,7 +1118,7 @@ export async function replyEvidence(
 			order by release.approved_revision desc limit 1
 		) r on true
 		left join lateral (
-			select observed.id, observed.happened_at, access.visible, case when access.visible then e.body end as body,
+			select observed.id, observed.happened_at, access.visible, ${writing ? sql`null::text` : sql`case when access.visible then e.body end`} as body,
 				(observed.happened_at, observed.id) > (a.happened_at, a.id) as after_source,
 				(observed.happened_at, observed.id) > (a.happened_at, a.id) and
 				(observed.happened_at, observed.id) > (
@@ -1119,6 +1126,7 @@ export async function replyEvidence(
 					coalesce((r.manifest ->> 'review_activity_id')::uuid, ${observed ? sql.ref("basis.review_activity_id") : null}::uuid, a.id)
 				) as newer
 			from email e join activity observed on observed.id = e.activity_id
+			${writing ? sql`join email_mailbox m on m.activity_id=e.activity_id and m.user_id=knowledge_partner() and m.user_id=d.owner_user_id` : sql``}
 			cross join lateral (
 				select ${sourceInMailbox(sql.ref("e.activity_id"), sql.ref("d.owner_user_id"), { requireMailbox: true })} as visible
 			) access

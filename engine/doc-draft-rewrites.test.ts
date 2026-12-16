@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, test } from "node:test";
+import type { WritingClaim } from "../shared/doc-writing.ts";
 import { dispatchStandingJobs } from "./doc.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
@@ -39,14 +40,18 @@ async function input() {
 	};
 }
 
-function claim(credential: string, readiness = "ready") {
+function claim(
+	credential: string,
+	readiness = "ready",
+	work = "judgment, draft_rewrite",
+) {
 	return mac.request(
 		"/claim",
 		{
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
-				"Doc-Link-Work": "judgment, draft_rewrite",
+				"Doc-Link-Work": work,
 				"Doc-Link-Backend": "claude",
 				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 			},
@@ -578,4 +583,77 @@ test("manual length changes need five tokens and one fifth of the saved body", a
 			expected ? [{ signal: expected }] : [],
 		);
 	}
+});
+
+test("email rewrites require both capabilities, a ready Mac and a separate receipt contract", async () => {
+	const route = "/email-rewrites";
+	const credential = await issue(owner);
+	const body = {
+		...(await input()),
+		instruction: "A  B\n" + "😀".repeat(3995),
+		target: { kind: "local", editor_id: randomUUID() },
+	};
+	const id = body.idempotency_key;
+	for (const instruction of [body.instruction + "a", " ", "\ud800", "\0"])
+		assert.equal((await request(route, { ...body, instruction })).status, 400);
+	for (const target of [
+		{ kind: "doc_email", draft_id: randomUUID(), version: 1 },
+		{
+			kind: "daily",
+			enrollment_id: randomUUID(),
+			preview_fingerprint: "a".repeat(64),
+		},
+		{ kind: "proposal", turn_id: randomUUID() },
+	])
+		assert.equal((await request(route, { ...body, target })).status, 400);
+	assert.equal((await request(path, body)).status, 400);
+	const post = await request(route, body);
+	assert.equal(post.status, 202);
+	assert.deepEqual(await post.json(), { id });
+	assert.equal((await request(route, body)).status, 202);
+	assert.equal(
+		(await request(route, { ...body, instruction: "Shorter" })).status,
+		409,
+	);
+	assert.equal((await request(path + "/" + id)).status, 404);
+	assert.equal((await request(route + "/" + id + "?cover=dell")).status, 403);
+	const work = "draft_rewrite, email_writing";
+	assert.equal((await claim(credential)).status, 204);
+	assert.equal((await claim(credential, "ready", "email_writing")).status, 204);
+	assert.equal((await claim(credential, "signed_out", work)).status, 204);
+	assert.equal(
+		await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			claimDocWork(tx, owner, "backup"),
+		),
+		null,
+	);
+	const legacy = {
+		...body,
+		instruction: "Shorter",
+		idempotency_key: randomUUID(),
+	};
+	assert.equal((await request(path, legacy)).status, 202);
+	assert.equal(
+		(await request(route + "/" + legacy.idempotency_key)).status,
+		404,
+	);
+	assert.ok(!(await request(route, legacy)).ok);
+	const old = await (await claim(credential)).json<{ claim_id: string }>();
+	await complete(credential, { kind, claim_id: old.claim_id, outcome });
+	const response = await claim(credential, "ready", work);
+	assert.equal(response.status, 200);
+	const { claim_id, writing } = await response.json<WritingClaim>();
+	assert.equal(writing.instruction, body.instruction);
+	assert.deepEqual(writing.facts.thread, []);
+	assert.deepEqual(writing.style, { profile: null, examples: [] });
+	await db.query(
+		"update doc_draft_rewrite set claim_until=now() where state='working'",
+	);
+	assert.equal(
+		(await complete(credential, { kind, claim_id, outcome })).status,
+		404,
+	);
+	assert.deepEqual(await (await request(route + "/" + id)).json(), {
+		state: "failed",
+	});
 });

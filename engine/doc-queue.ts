@@ -1103,6 +1103,7 @@ async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
 }
 
 type WorkRouting = {
+	writer?: string | undefined;
 	choice: DocChoices;
 	catalog: DocCatalog;
 	run_with: DocChoice | null;
@@ -1140,7 +1141,11 @@ async function claimWork(
 		continuity,
 		acceptsHomeNotes = false,
 	}: ClaimOptions = {},
-	rewrite?: { choice: DocChoice; reader: string | undefined },
+	rewrite?: {
+		choice: DocChoice;
+		reader: string | undefined;
+		writing: string | undefined;
+	},
 ) {
 	await lockDocQueue(tx, owner);
 	await settleExpiredDocTurns(tx, owner);
@@ -1236,7 +1241,7 @@ async function claimWork(
 					(state = 'queued' and ${canClaimTurn}) as eligible from doc_turn
 				where owner_user_id = ${owner} and state in ('queued', 'working')
 				union all
-				${rewriteQueue(owner, !!rewrite)}
+				${rewriteQueue(owner, !!rewrite, !!rewrite?.writing)}
 				${mailQueue}
 			), expired_rewrites as (
 				${expireRewrites(tx, owner)}
@@ -1270,6 +1275,7 @@ async function claimWork(
 				candidate.id,
 				rewrite.choice,
 				rewrite.reader,
+				rewrite.writing,
 			);
 			if (work) return work;
 			continue;
@@ -1397,7 +1403,11 @@ export async function claimMacDocWork(
 			readiness.chat === "ready" &&
 			routing?.run_with &&
 			routing.run_with.provider === routing.choice.first.provider
-			? { choice: routing.run_with, reader }
+			? {
+					choice: routing.run_with,
+					reader,
+					writing: asked.has("email_writing") ? routing.writer : undefined,
+				}
 			: undefined,
 	);
 	if (!("retryAfter" in ordinary)) return { work: ordinary };
