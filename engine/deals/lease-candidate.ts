@@ -312,7 +312,7 @@ function termReading(
 	if (field === "commencement_on" && estimated.test(text))
 		field = "commencement_estimate_on";
 	if (field === "commencement_estimate_on") {
-		const citedDates = [...text.matchAll(dates)];
+		const citedDates = [...text.matchAll(calendarDates)];
 		const [first] = citedDates;
 		if (citedDates.length !== 1 || !first) return;
 		raw = first[0];
@@ -346,7 +346,7 @@ function termReading(
 const validOptionNumber = (value: number | undefined): value is number =>
 	value !== undefined && Number.isInteger(value) && value > 0 && value <= 32767;
 
-const dates =
+export const calendarDates =
 	/\b(?:\d{4}-\d\d-\d\d|\d\d\/\d\d\/\d{4}|[a-z]+ \d{1,2},[ \t]+\d{4})\b/gi;
 const rate =
 	/(?<![\d.,])\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:[ \t]*\/[ \t]*|[ \t]+(?:per[ \t]+)?)(?:rentable[ \t]+)?(?:sf|sq\.?[ \t]*ft|square foot|rsf|psf)\b\.?/dgi;
@@ -426,6 +426,61 @@ function supportsDuration(
 	return false;
 }
 
+export function leaseDateTerm(term: string) {
+	if (
+		/^(?:base )?rent (?:(?:shall |will )?(?:begin|start|commence)s? on|(?:start|commencement)(?: date)? is)$/.test(
+			term,
+		)
+	)
+		return "rent_starts_on";
+	if (
+		/^(?:lease (?:shall |will )?(?:begin|start|commence)s? on|(?:lease )?commencement date is)$/.test(
+			term,
+		)
+	)
+		return "commencement_on";
+	if (
+		/^(?:lease (?:shall |will )?(?:end|expire)s? on|(?:lease )?expiration date is)$/.test(
+			term,
+		)
+	)
+		return "expiration_on";
+	if (
+		/^option(?: \d+)? notice (?:(?:is |shall be )?due )?(?:on|by)$/.test(term)
+	)
+		return "option_notice_on";
+}
+
+function citedDateField(prefix: string): LeaseField | undefined {
+	const term =
+		prefix
+			.split(/[.;\r\n]/)
+			.at(-1)
+			?.trim()
+			.toLowerCase()
+			.replace(/^(?:the|this) /, "")
+			.replace(/:$/, "") ?? "";
+	const label = labels.get(term) ?? leaseDateTerm(term);
+	if (label) return label;
+	if (
+		/^(?:lease date|made and entered into as of|(?:lease )?(?:executed|signed) on)$/.test(
+			term,
+		)
+	)
+		return "executed_on";
+	if (/^(?:lease end|lease expiration(?: date)?|expires on)$/.test(term))
+		return "expiration_on";
+	if (
+		/^(?:estimated|projected|anticipated) (?:lease )?commencement date$/.test(
+			term,
+		)
+	)
+		return "commencement_estimate_on";
+	if (/^(?:notice by|.*\boption with notice by)$/.test(term))
+		return "option_notice_on";
+	return optionLabels.get(term.replace(/^option(?: \d+)? /, ""));
+}
+
 function supportedReading(
 	text: string,
 	quote: string,
@@ -498,14 +553,14 @@ function supportedReading(
 		case "expiration_on":
 		case "rent_starts_on":
 		case "option_notice_on":
-			if (
-				/\beffective date\b/i.test(line) &&
-				!/\b(?:execution date|date of execution|(?:executed|signed) on)\b/i.test(
-					line,
-				)
-			)
-				return false;
-			return quote.matchAll(dates).some(([date]) => dateOf(date) === value);
+			return quote.matchAll(calendarDates).some((match) => {
+				if (dateOf(match[0]) !== value) return false;
+				const cited = citedDateField(line.slice(0, offset + match.index));
+				return (
+					cited === field ||
+					(cited === "commencement_on" && field === "commencement_estimate_on")
+				);
+			});
 		case "rent_per_sf_yr":
 		case "nnn_per_sf_yr":
 			return supportsRate(quote, line, offset, value);

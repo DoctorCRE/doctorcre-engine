@@ -2580,3 +2580,97 @@ test("a filed proposal reaches Overview, Plan and both board reads before a leas
 		);
 	});
 });
+
+test("a structured rent start must cite rent, even when a signature date matches", async () => {
+	for (const [sentence, expected] of [
+		["Landlord signed this Lease on May 1, 2030", false],
+		["Rent shall begin on May 1, 2030", true],
+	] as const) {
+		const { path, deal } = await dealWithFile();
+		const pages = [`LEASE\n${sentence}`];
+		const { extraction_id } = await extracted(
+			extract(path, marked(pages, "complete")),
+		);
+		const readings = [
+			"rent_starts_on",
+			"commencement_on",
+			"expiration_on",
+			"option_notice_on",
+		].map((field) => ({
+			field,
+			value: "2030-05-01",
+			method: "structured_extraction",
+			...quoted(0, "May 1, 2030", pages),
+			...(field === "option_notice_on" && { option_number: 1 }),
+		}));
+		await accepted(extract(path, pinned(extraction_id, { readings })));
+		assert.deepEqual(
+			await rows(
+				"select kind, due_on::text from critical_date where deal_id = $1",
+				[deal],
+			),
+			expected ? [{ kind: "rent_start", due_on: "2030-05-01" }] : [],
+			sentence,
+		);
+		const candidate = review((await read(path))[1]).candidate;
+		assert.equal(
+			candidate.terms.rent_starts_on?.status,
+			expected ? "found" : "missing",
+		);
+	}
+});
+
+test("purchase deadlines in sentences propose only fixed inspection and closing dates", async () => {
+	const { path, deal } = await dealWithFile();
+	const pages = [
+		"PURCHASE CONTRACT\nClosing shall occur on June 1, 2030. The inspection period ends on May 15, 2030.",
+		"The estimated closing date is June 2, 2030. The due diligence period is projected to end on May 20, 2030.",
+		"Signed on April 1, 2030. Closing shall occur on February 30, 2030.",
+	];
+	await accepted(extract(path, marked(pages, "complete")));
+	assert.deepEqual(
+		await rows(
+			"select kind, due_on::text from critical_date where deal_id = $1 order by due_on",
+			[deal],
+		),
+		[
+			{ kind: "due_diligence", due_on: "2030-05-15" },
+			{ kind: "phase_effective_date", due_on: "2030-06-01" },
+		],
+	);
+});
+
+test("filed LOI and lease sentences distinguish expiry, commencement, rent and option notice", async () => {
+	for (const [page, expected] of [
+		[
+			"LETTER OF INTENT\nThis letter of intent expires on May 1, 2030. The effective date is April 1, 2030.",
+			[
+				["phase_effective_date", "2030-04-01"],
+				["loi_expiry", "2030-05-01"],
+			],
+		],
+		[
+			"LETTER OF INTENT\nThe expiration date is May 1, 2030.",
+			[["loi_expiry", "2030-05-01"]],
+		],
+		[
+			"LEASE AGREEMENT\nThe lease commences on June 1, 2030. Rent starts on July 1, 2030. Option 1 notice is due by March 1, 2035. The lease expires on May 31, 2035.",
+			[
+				["lease_commencement", "2030-06-01"],
+				["rent_start", "2030-07-01"],
+				["option_notice", "2035-03-01"],
+				["lease_end", "2035-05-31"],
+			],
+		],
+	] satisfies [string, string[][]][]) {
+		const { path, deal } = await dealWithFile();
+		await accepted(extract(path, marked([page], "complete")));
+		assert.deepEqual(
+			await rows(
+				"select kind, due_on::text from critical_date where deal_id = $1 order by due_on",
+				[deal],
+			),
+			expected.map(([kind, due_on]) => ({ kind, due_on })),
+		);
+	}
+});

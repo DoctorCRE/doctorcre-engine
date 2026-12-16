@@ -9,6 +9,7 @@ import {
 } from "../../shared/lease-review.ts";
 import type { DB } from "../next-database.d.ts";
 import {
+	calendarDates,
 	type DealLeaseProperty,
 	dateOf,
 	estimated,
@@ -16,6 +17,7 @@ import {
 	foldLeaseEvidence,
 	type GroundedEvidence,
 	type LeaseCandidate,
+	leaseDateTerm,
 	leaseReading,
 	leaseTargetOf,
 } from "./lease-candidate.ts";
@@ -177,20 +179,70 @@ function deadlineKind(
 	if (/^option notice(?: date| deadline)?$/.test(label)) return "option_notice";
 }
 
-function labeledDeadlines(pages: readonly string[], loi: boolean) {
+function sentenceKind(
+	term: string,
+	loi: boolean,
+): DocumentDate["kind"] | undefined {
+	const label = term.replace(/ (?:is|shall be|will be)(?: on)?$/, "");
+	if (label !== term) {
+		const kind = deadlineKind(label, loi);
+		if (kind) return kind;
+	}
+	if (
+		/^(?:inspection|due diligence)(?: period)? (?:shall |will )?(?:end|expire)s? on$/.test(
+			term,
+		)
+	)
+		return "due_diligence";
+	if (
+		/^(?:closing (?:shall |will )?occurs? on|(?:agreement|contract) is effective (?:on|as of))$/.test(
+			term,
+		)
+	)
+		return "phase_effective_date";
+	if (
+		loi &&
+		/^(?:loi|letter of intent|offer) (?:shall |will )?expires? on$/.test(term)
+	)
+		return "loi_expiry";
+	switch (leaseDateTerm(term)) {
+		case "rent_starts_on":
+			return "rent_start";
+		case "commencement_on":
+			return "lease_commencement";
+		case "expiration_on":
+			return "lease_end";
+		case "option_notice_on":
+			return "option_notice";
+	}
+}
+
+function documentDeadline(
+	clause: string,
+	loi: boolean,
+): DocumentDate | undefined {
+	if (estimated.test(clause)) return;
+	const match = clause.matchAll(calendarDates).next().value;
+	if (!match || match.index + match[0].length !== clause.length) return;
+	const due_on = dateOf(match[0]);
+	if (!due_on) return;
+	const prefix = clause.slice(0, match.index).trim();
+	const source = prefix.replace(/:$/, "").trim();
+	const label = source.toLowerCase();
+	// The lease projection already resolves conflicting expiration readings.
+	if (label === "expiration date") return;
+	const kind = prefix.endsWith(":")
+		? deadlineKind(label, loi)
+		: sentenceKind(label.replace(/^(?:the|this) /, ""), loi);
+	if (kind) return { kind, due_on, source };
+}
+
+function documentDeadlines(pages: readonly string[], loi: boolean) {
 	const dates: DocumentDate[] = [];
 	for (const page of pages) {
-		for (const line of page.split("\n")) {
-			const split = line.indexOf(":");
-			if (split < 0) continue;
-			const source = line.slice(0, split).trim();
-			const label = source.toLowerCase();
-			// The lease projection already resolves conflicting expiration readings.
-			if (label === "expiration date") continue;
-			const kind = deadlineKind(label, loi);
-			if (!kind) continue;
-			const due_on = dateOf(line.slice(split + 1).trim());
-			if (due_on) dates.push({ kind, due_on, source });
+		for (const clause of page.split(/[.;\r\n]+/)) {
+			const date = documentDeadline(clause.trim(), loi);
+			if (date) dates.push(date);
 		}
 	}
 	return dates;
@@ -240,10 +292,10 @@ export function documentDates(
 		type === "contract" ||
 		type === "purchase_agreement"
 	)
-		return labeledDeadlines(pages, false);
+		return documentDeadlines(pages, false);
 	const loi = type === "loi";
 	if (!loi && type !== "lease" && !versionsExistingLease(type ?? "")) return [];
-	const dates = labeledDeadlines(pages, loi);
+	const dates = documentDeadlines(pages, loi);
 	const add = (
 		kind: DocumentDate["kind"],
 		field: FieldValue,
