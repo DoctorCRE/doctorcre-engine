@@ -35,6 +35,7 @@ import {
 	runMorningDigest,
 } from "./morning-digest.ts";
 import { nextTransaction } from "./next-connection.ts";
+import { buildWeeklyDocLists } from "./opportunities/doc-weekly.ts";
 import { runPhonePushAlarm } from "./phone-push/alarm.ts";
 import { admitPhonePush } from "./phone-push/outbox.ts";
 import type { PhonePushBindings } from "./phone-push/routes.ts";
@@ -54,6 +55,7 @@ export { MarketingInquiry } from "./marketing/inquiries/entrypoint.ts";
 
 const chicagoTime = new Intl.DateTimeFormat("en-US", {
 	timeZone: "America/Chicago",
+	weekday: "short",
 	hour: "numeric",
 	minute: "numeric",
 	hourCycle: "h23",
@@ -82,11 +84,23 @@ export default Object.assign(worker, {
 		const parts = chicagoTime.formatToParts(scheduledAt);
 		const hour = Number(parts.find(({ type }) => type === "hour")?.value);
 		const minute = Number(parts.find(({ type }) => type === "minute")?.value);
-		if (hour === 5 && minute === 30 && env.DATABASE_WRITER)
-			return buildDailyDocBriefs(
-				env.DATABASE_WRITER.connectionString,
-				scheduledAt,
-			).catch(warnScheduledFailure("Doc daily brief"));
+		if (hour === 5 && minute === 30 && env.DATABASE_WRITER) {
+			const connection = env.DATABASE_WRITER.connectionString;
+			const jobs = [
+				buildDailyDocBriefs(connection, scheduledAt).catch(
+					warnScheduledFailure("Doc daily brief"),
+				),
+			];
+			if (
+				parts.some(({ type, value }) => type === "weekday" && value === "Mon")
+			)
+				jobs.push(
+					buildWeeklyDocLists(connection, scheduledAt).catch(
+						warnScheduledFailure("Doc weekly lists"),
+					),
+				);
+			return Promise.all(jobs);
+		}
 		if ((hour >= 1 && hour < 6) || minute % 15 !== 0) return;
 
 		const marketing = async () => {
