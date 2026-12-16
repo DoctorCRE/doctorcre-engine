@@ -39,7 +39,7 @@ export function WeeklyReview({
         </button>
       </p>
     );
-  const { practices, follow_ups, replies, prepared, unavailable, week_of } = state.data;
+  const { practices, check_ins = [], follow_ups, replies, prepared, unavailable, week_of } = state.data;
   return (
     <div className="home-weekly-review">
       <h3>Practices to review</h3>
@@ -73,6 +73,30 @@ export function WeeklyReview({
         </ul>
       ) : (
         <p>No practices to review this week.</p>
+      )}
+      {unavailable.includes("check_ins") ? (
+        <p role="alert">Check-ins are unavailable.</p>
+      ) : (
+        check_ins.length > 0 && (
+          <section>
+            <h3>Check-ins due</h3>
+            <ul className="home-weekly-list">
+              {check_ins.map((item) => (
+                <li key={item.id}>
+                  <a className="v2-row" href={item.href}>
+                    {item.name}
+                  </a>
+                  <span>{item.reason}</span>
+                  {item.last_contact_on && (
+                    <span>
+                      Last contact <time dateTime={item.last_contact_on}>{item.last_contact_on}</time>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )
       )}
       <div className="home-weekly-sections">
         <section>

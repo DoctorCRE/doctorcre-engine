@@ -571,3 +571,104 @@ test("a confirmed lead follow-up suppresses only that practice’s Home quiet nu
 		);
 		assert.deepEqual(await quiet(), [uuid(11)]);
 	}));
+
+test("quiet check-ins replace referral vendor rows and keep Home limited to leads and vendors", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await client(tx, 10, "roster");
+		await client(tx, 11, "cold");
+		await vendor(tx, 20, { owner: 1 });
+		await vendor(tx, 21, { owner: 2 });
+		await sql`update party_role set refers_business = true where role = 'vendor'`.execute(
+			tx,
+		);
+		await sql`update client set owner_user_id = case party_id when ${uuid(10)} then ${uuid(1)}::uuid else ${uuid(2)}::uuid end`.execute(
+			tx,
+		);
+		const {
+			rows: [dates],
+		} = await sql<{
+			call: string;
+			mail: string;
+		}>`select (${today} - 104)::text as call, (${today} - 95)::text as mail`.execute(
+			tx,
+		);
+		assert.ok(dates);
+		await touch(tx, 10, `${dates.call}T12:00Z`);
+		await touch(tx, 11, `${dates.call}T12:00Z`);
+		await email(tx, 20, `${dates.mail}T12:00Z`, null, "Example plans");
+		await email(tx, 10, "now", "Other mailbox", "Private example");
+		await sql`insert into email_mailbox (activity_id, user_id)
+			select activity_id, ${uuid(2)} from email where subject = 'Private example'`.execute(
+			tx,
+		);
+		const quiet = await read(tx);
+		assert.deepEqual(
+			quiet.proposals.map((p) => [
+				p.subject_type,
+				p.party_id,
+				p.reason,
+				p.last_contact_on,
+				p.last_contact_kind,
+				p.last_contact_summary,
+				p.days_overdue,
+			]),
+			[
+				[
+					"past_client",
+					uuid(10),
+					"Past client — no contact in 104 days",
+					dates.call,
+					"call",
+					"Example touch",
+					14,
+				],
+				[
+					"referral_source",
+					uuid(20),
+					"Referral source — no contact in 95 days",
+					dates.mail,
+					"email",
+					"Example plans",
+					5,
+				],
+			],
+		);
+		assert.deepEqual(await ids(tx, DEFAULT, "dell"), []);
+		await lead(tx, 30, { owner: 1 });
+		const { rows } = await sql<{
+			items: { subject_type: string }[];
+		}>`select (${partnerQuietFollowUps(uuid(1), 10)}) as items`.execute(tx);
+		assert.deepEqual(
+			rows[0]?.items.map((p) => p.subject_type),
+			["lead", "vendor"],
+		);
+		await touch(tx, 10, "now", "meeting");
+		await sql`with reached as (insert into activity (kind, happened_at, reached, summary) values ('note', now(), true, 'Example text') returning id)
+			insert into activity_about (activity_id, party_id) select id, ${uuid(20)} from reached`.execute(
+			tx,
+		);
+		assert.deepEqual(await ids(tx), [uuid(30)]);
+	}));
+
+test("clients with open deals and held referral sources cannot fall back to vendor reminders", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await client(tx, 10, "engaged");
+		await touch(tx, 10, "2020-01-01T12:00Z");
+		await sql`insert into party_role (party_id, role, refers_business, created_at)
+			values (${uuid(10)}, 'vendor', true, '2020-01-01')`.execute(tx);
+		assert.deepEqual(await ids(tx), [uuid(10)]);
+		await sql`with added as (insert into deal (name, owner_user_id) values ('Example Deal', ${uuid(1)}) returning id)
+			insert into deal_party (deal_id, party_id, role) select id, ${uuid(10)}, 'client' from added`.execute(
+			tx,
+		);
+		await vendor(tx, 20);
+		await sql`update party_role set refers_business = true where role = 'vendor'`.execute(
+			tx,
+		);
+		await sql`insert into do_not_contact (party_id, reason) values (${uuid(20)}, 'Example hold')`.execute(
+			tx,
+		);
+		assert.deepEqual(await ids(tx), []);
+	}));

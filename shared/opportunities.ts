@@ -65,14 +65,29 @@ export type OpportunityReminder = {
 	research_only: boolean;
 };
 
+export type OpportunityCheckIn = {
+	id: string;
+	name: string;
+	href: string;
+	reason: string;
+	last_contact_on: string | null;
+};
+
 export type OpportunityWeek = {
 	contract: "opportunity-week.v1";
 	week_of: string;
 	practices: OpportunityPractice[];
+	check_ins?: OpportunityCheckIn[];
 	follow_ups: OpportunityReminder[];
 	replies: { id: string; name: string; on: string; href: string }[];
 	prepared: { id: string; name: string; href: string }[];
-	unavailable: ("practices" | "follow_ups" | "replies" | "prepared")[];
+	unavailable: (
+		| "practices"
+		| "check_ins"
+		| "follow_ups"
+		| "replies"
+		| "prepared"
+	)[];
 };
 
 export type OpportunityProfile = OpportunityPractice & {

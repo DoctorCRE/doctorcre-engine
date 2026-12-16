@@ -5,6 +5,8 @@ import {
 	type QuietFollowUpCadence,
 	type QuietFollowUps,
 } from "../../shared/leads.ts";
+import type { OpportunityCheckIn } from "../../shared/opportunities.ts";
+import { practiceContactHeld } from "../contact-holds.ts";
 import { homeContact } from "../home-contact.ts";
 import { homeDay, visibleLeadReminder } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
@@ -44,11 +46,12 @@ export const dueQuietSubjects = (
 	ownerSlug: string | null,
 	scope: "all" | "lead" = "all",
 	homeOwner?: RawBuilder<unknown>,
+	steps = openPartySteps(),
 ) => sql`with open_steps as materialized (
 		select n.party_id,
 			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date,
 			bool_or(hint.party_id is null or edited.record is not null) as has_regular_step
-		from (${openPartySteps()}) n
+		from (${steps}) n
 		-- Only an untouched copied date overrides lead cadence.
 		left join outside_id hint on hint.party_id = n.party_id and hint.source = 'old_system_lead'
 			and n.id = md5('old_system:lead:' || hint.value || ':follow_up')::uuid
@@ -131,29 +134,113 @@ export const partnerQuietFollowUps = (userId: string, limit: number) =>
 		left join lateral (${lastContactSummary(sql.ref("d.party_id"))}) contact on true
 	) q`;
 
+const checkInList = (
+	viewer: RawBuilder<unknown>,
+	at: RawBuilder<unknown>,
+	days: number,
+) => sql`
+	with pending_steps as (${openPartySteps()}),
+	check_in_parties as (
+		select party_id, c.party_id as client_id, v.disposition,
+			case when c.party_id is null then v.owner_user_id else c.owner_user_id end as owner_id,
+			coalesce(c.created_at, v.created_at) as created_at
+		from client c full join (select * from party_role where role = 'vendor') v using (party_id)
+		where c.party_id is not null or v.refers_business or v.party_id in (
+			select vendor_id from introduction where confirmed and made_by = 'vendor'
+		)
+	), visible as (
+		select * from check_in_parties where owner_id is null or owner_id = ${viewer}
+	), contacts as (
+		select link.party_id, a.happened_at, a.id as activity_id,
+			case when a.kind = 'note' then 'text' else a.kind end as kind
+		from activity_about link join activity a on a.id = link.activity_id
+		where link.party_id in (select party_id from visible)
+			and (a.kind in ('call', 'meeting', 'email') or a.reached)
+			and (a.kind <> 'email' or not exists (select from email_mailbox m where m.activity_id = a.id)
+				or exists (select from email_mailbox m where m.activity_id = a.id and m.user_id = ${viewer}))
+		union all
+		select i.party_id, r.recorded_at, null, r.action
+		from marketing_inquiry i join marketing_inquiry_response r on r.inquiry_id = i.id
+		where i.party_id in (select party_id from visible)
+			and r.action in ('call', 'email', 'text', 'reached', 'replied')
+	), latest as (
+		select distinct on (party_id) * from contacts where happened_at <= ${at}
+		order by party_id, happened_at desc, activity_id desc, kind
+	), eligible as (
+		select p.id as party_id, p.name, c.owner_id, c.client_id,
+			${chicagoDay(sql.ref("c.created_at"))} as created_on,
+			${chicagoDay(sql.ref("contact.happened_at"))} as last_contact_on,
+			contact.kind as last_contact_kind, contact.activity_id
+		from visible c join party p on p.id = c.party_id
+		left join latest contact on contact.party_id = p.id
+		where c.disposition is null and not ${practiceContactHeld(sql.ref("p.id"))}
+			and not exists (select from merged_party m where m.id = p.id)
+			and not exists (select from deal_party dp join deal_state ds using (deal_id)
+				where dp.party_id = p.id and dp.role in ('client', 'client_contact') and ds.cohort = 'open')
+			and (c.client_id is not null or (
+				p.id not in (select party_id from pending_steps)
+				and p.id not in (select vendor_id from (${bookedVendorVisits(viewer)}) visits)
+			))
+	), check_ins as (
+		select e.*, coalesce(last_contact_on, created_on) as anchor_on,
+			coalesce(last_contact_on, created_on) + ${days}::int as due_on,
+			case when client_id is null then 'Referral source' else 'Past client' end ||
+			case when last_contact_on is null then ' — no contact logged'
+				when last_contact_on = ${chicagoDay(at)} - 1 then ' — no contact in 1 day'
+				else ' — no contact in ' || (${chicagoDay(at)} - last_contact_on) || ' days' end as reason
+		from eligible e
+		where coalesce(last_contact_on, created_on) + ${days}::int <= ${chicagoDay(at)}
+	)`;
+
+export const weeklyCheckIns = (
+	viewer: string,
+	at: string,
+) => sql<OpportunityCheckIn>`
+	${checkInList(sql`${viewer}::uuid`, sql`${at}::timestamptz`, DEFAULT_CADENCE.vendor_days)}
+	select party_id as id, name, reason, last_contact_on::text,
+		case when client_id is null then '/vendors?record=' else '/clients?record=' end || party_id as href
+	from check_ins order by due_on, party_id`;
+
 export async function readQuietFollowUps(
 	db: Transaction<DB>,
 	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 ) {
-	const { rows } = await sql<Required<QuietFollowUp>>`
+	const { rows } = await sql<
+		Required<Omit<QuietFollowUp, "reason">> & { reason: string | null }
+	>`
+	${checkInList(agendaReader, sql`now()`, cadence.vendor_days)}
 	select d.subject_type, d.subject_id, d.party_id, d.ref, d.name, d.owner_id,
 		to_char(d.anchor_on, 'YYYY-MM-DD') as anchor_on,
 		case when d.last_contact_on is null then 'created_at' else 'last_contact' end as basis,
 		to_char(d.last_contact_on, 'YYYY-MM-DD') as last_contact_on,
 		d.next_action_date, d.client_id, d.interval_days,
 		to_char(d.due_on, 'YYYY-MM-DD') as due_on, d.owner,
-		${today} - d.due_on as days_overdue, contact.last_contact_kind, contact.last_contact_summary
-	from (${dueQuietSubjects(cadence, ownerSlug)}) d
+		${today} - d.due_on as days_overdue, contact.last_contact_kind, contact.last_contact_summary, null::text as reason
+	from (${dueQuietSubjects(cadence, ownerSlug, "all", undefined, sql`select * from pending_steps`)}) d
 	left join lateral (${lastContactSummary(sql.ref("d.party_id"))}) contact on true
-	order by d.due_on, d.subject_type, d.subject_id
+	where d.subject_type <> 'vendor' or d.party_id not in (select party_id from check_in_parties)
+	union all
+	select case when d.client_id is null then 'referral_source' else 'past_client' end,
+		d.party_id::text, d.party_id, d.party_id::text, d.name, d.owner_id, d.anchor_on::text,
+		case when d.last_contact_on is null then 'created_at' else 'last_contact' end,
+		d.last_contact_on::text, null, d.client_id, ${cadence.vendor_days}::int,
+		d.due_on::text, u.slug, ${today} - d.due_on, d.last_contact_kind,
+		left(coalesce(nullif(btrim(regexp_replace(a.summary, '[[:space:]]+', ' ', 'g')), ''), e.subject), 320), d.reason
+	from check_ins d
+	left join app_user u on u.id = d.owner_id
+	left join activity a on a.id = d.activity_id
+	left join email e on e.activity_id = d.activity_id
+	where (${ownerSlug}::text is null or u.slug = ${ownerSlug}::text)
+	order by due_on, subject_type, subject_id
 		limit ${LIMIT + 1}`.execute(db);
 	if (rows.length > LIMIT) return { error: "limit_exceeded" } as const;
 	return {
 		schema_version: QUIET_FOLLOW_UPS_VERSION,
 		cadence,
-		proposals: rows.map((row) => ({
+		proposals: rows.map(({ reason, ...row }) => ({
 			...row,
+			...(reason && { reason }),
 			last_contact_summary: contactSummary(row),
 		})),
 		sent: false,

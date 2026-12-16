@@ -368,7 +368,8 @@ export type LeadSelectionReceipt = {
 export type QuietFollowUpCadence = { lead_days: number; vendor_days: number };
 
 export type QuietFollowUp = {
-	subject_type: "lead" | "vendor";
+	subject_type: "lead" | "vendor" | "past_client" | "referral_source";
+	reason?: string;
 	subject_id: string;
 	party_id: string;
 	ref: string | null;
@@ -383,7 +384,7 @@ export type QuietFollowUp = {
 	due_on: string;
 	owner: string | null;
 	days_overdue: number;
-	last_contact_kind?: QuietContactKind | null;
+	last_contact_kind?: QuietContactKind | "text" | "reached" | "replied" | null;
 	last_contact_summary?: string | null;
 };
 
