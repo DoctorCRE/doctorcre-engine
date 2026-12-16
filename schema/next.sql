@@ -1357,7 +1357,7 @@ create table national_account_owner (
 
 create table activity (
 	id uuid primary key default gen_random_uuid(),
-	kind text not null check (kind in ('email', 'call', 'meeting', 'note')),
+	kind text not null check (kind in ('email', 'call', 'meeting', 'note', 'mail')),
 	happened_at timestamptz not null,
 	from_party_id uuid references party,
 	reached boolean,

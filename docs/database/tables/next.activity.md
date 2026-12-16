@@ -42,7 +42,7 @@
 | activity_happened_at_not_null                            | n           | NOT NULL happened_at                                                                                                                          |
 | activity_id_kind_key                                     | UNIQUE      | UNIQUE (id, kind)                                                                                                                             |
 | activity_id_not_null                                     | n           | NOT NULL id                                                                                                                                   |
-| activity_kind_check                                      | CHECK       | CHECK ((kind = ANY (ARRAY['email'::text, 'call'::text, 'meeting'::text, 'note'::text])))                                                      |
+| activity_kind_check                                      | CHECK       | CHECK ((kind = ANY (ARRAY['email'::text, 'call'::text, 'meeting'::text, 'note'::text, 'mail'::text])))                                        |
 | activity_kind_not_null                                   | n           | NOT NULL kind                                                                                                                                 |
 | activity_pkey                                            | PRIMARY KEY | PRIMARY KEY (id)                                                                                                                              |
 
