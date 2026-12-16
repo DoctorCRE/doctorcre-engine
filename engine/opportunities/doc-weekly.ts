@@ -17,6 +17,7 @@ type Contact = {
 	id: string;
 	name: string;
 	source_row: unknown;
+	postal_region: string | null;
 	usable_email: boolean;
 	visits: number;
 	outcome: string | null;
@@ -71,7 +72,7 @@ async function contacts(
 		.map((p) => p.id);
 	const { rows } = await sql<Contact>`
 		with sources as (
-			select distinct on (coalesce(promoted_party_id, id)) id, promoted_party_id, name, source_row, status, action_channel
+			select distinct on (coalesce(promoted_party_id, id)) id, promoted_party_id, name, source_row, state, status, action_channel
 			from candidate where (status = 'unreviewed' and id = any(${ids}::uuid[])
 				or promoted_party_id = any(${ids}::uuid[]))
 				and (changed_for_user_id is null or changed_for_user_id = ${owner})
@@ -88,7 +89,7 @@ async function contacts(
 			) history where target = any(${ids}::uuid[])
 			order by target, visited_at desc, id
 		)
-		select target.id, coalesce(p.name, c.name) as name, c.source_row,
+		select target.id, coalesce(p.name, c.name) as name, c.source_row, c.state as postal_region,
 			case when p.id is null then ${usableCandidateEmail} and ch.checked_at <= ${at}::timestamptz
 				else pe.address is not null end
 				and (ch.status is distinct from 'mx_ok' or coalesce(control.allow_mx_only, true)) as usable_email,
@@ -207,7 +208,7 @@ function touchFor(
 						"address",
 					),
 				);
-	const state = field("state");
+	const state = c.postal_region;
 	const zip = field("zip", "postal_code");
 	const location = [
 		street,

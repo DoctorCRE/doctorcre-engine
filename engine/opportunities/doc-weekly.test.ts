@@ -79,6 +79,20 @@ test("eight eligible practices survive overlapping runs and a changed ranking wi
 	}
 });
 
+test("a complete address with practice_state qualifies for mail before a walk-in", async (t) => {
+	const { db, connectionString } = await opportunityDatabase(t);
+	await db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into candidate (source, source_key, source_row, name, qualification, status, promoted_party_id)
+		values ('fixture', 'postal', '{"street_address":"3 Example Way","practice_state":"Florida","zip":"00001"}',
+			'Example office', 'Matched', 'promoted', '${f.emerald}');
+	`);
+	const list = await buildWeeklyDocList(connectionString, "avery", monday);
+	const touch = list.queued.find((item) => item.id === f.emerald);
+	assert.equal(touch?.channel, "mail");
+	assert.match(touch.why_now, /3 Example Way, Destin, FL 00001/);
+});
+
 test("channel order, research refusal and short Field Notes progress with the partner's visits", async (t) => {
 	const { db, connectionString } = await opportunityDatabase(t);
 	await db.query(`
