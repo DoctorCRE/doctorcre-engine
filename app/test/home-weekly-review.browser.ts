@@ -12,6 +12,22 @@ import { emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.mjs";
 
 const reviewAt = "2026-12-15T15:00:00Z";
 const week = "2026-12-14";
+const checkIns = [
+  {
+    id: id(151),
+    name: "Example Pediatrics",
+    href: `/clients?record=${id(151)}`,
+    reason: "Past client — no contact in 104 days",
+    last_contact_on: "2026-09-02",
+  },
+  {
+    id: id(152),
+    name: "Example Advisors",
+    href: `/vendors?record=${id(152)}`,
+    reason: "Referral source — no contact in 95 days",
+    last_contact_on: "2026-09-11",
+  },
+];
 const harborStep = id(31);
 const bayouStep = id(33);
 const followUpId = (stepId: string) => `next_action:${stepId}`;
@@ -339,6 +355,7 @@ describe("test/home-weekly-review.browser.ts", () => {
                       bayou,
                       coastal,
                     ],
+              check_ins: empty ? [] : checkIns,
               follow_ups: empty ? [] : follow,
               prepared: [],
               replies: [],
@@ -480,6 +497,14 @@ describe("test/home-weekly-review.browser.ts", () => {
         await expect(ranked.nth(0)).toContainText(`${harbor.name}Confirmed timing · Reachable`);
         await expect(ranked.nth(1)).toContainText(`${bayou.name}Possible timing · Do not contact`);
         await expect(ranked.nth(2)).toContainText(coastal.name);
+        await expect(weekly.getByRole("heading", { name: "Check-ins due" })).toBeVisible();
+        for (const row of checkIns) {
+          const link = weekly.getByRole("link", { name: row.name });
+          await expect(link).toHaveAttribute("href", row.href);
+          await boxAtLeast(link, 44);
+          await expect(weekly.getByText(row.reason)).toBeVisible();
+          await expect(weekly.getByText(`Last contact ${row.last_contact_on}`)).toBeVisible();
+        }
         if (phone) {
           await animationsSettled(page);
           for (const control of await weekly.locator("a, button").all()) await boxAtLeast(control, 44);
@@ -674,6 +699,7 @@ describe("test/home-weekly-review.browser.ts", () => {
         await open("/?mode=live");
         await openWeekly();
         await expect(weekly.getByText("No practices to review this week.")).toBeVisible();
+        await expect(weekly.getByRole("heading", { name: "Check-ins due" })).toHaveCount(0);
         await expect(weekly.getByText("No follow-ups to review.")).toBeVisible();
         await close(weekly);
         const filters = page.getByRole("group", { name: "Filter Your Moves" });

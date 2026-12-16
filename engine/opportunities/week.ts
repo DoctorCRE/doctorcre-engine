@@ -10,6 +10,7 @@ import { heldParties, practiceContactHeld } from "../contact-holds.ts";
 import { failureKind } from "../failure.ts";
 import { datedPartnerSteps, visibleLeadReminder } from "../home-steps.ts";
 import { leaseDates } from "../lead-management/classify.ts";
+import { weeklyCheckIns } from "../leads/quiet-follow-ups.ts";
 import { reviewVersion } from "../monday-review/read.ts";
 import type { DB } from "../next-database.d.ts";
 import { clearedCandidate } from "../prospect-eligibility.ts";
@@ -674,6 +675,10 @@ export async function readOpportunityWeek(
 	const practiceRows = await section("practices", () =>
 		practices(tx, viewer, week, at, "week"),
 	);
+	const check_ins = await section(
+		"check_ins",
+		async () => (await weeklyCheckIns(viewer, at).execute(tx)).rows,
+	);
 	const follow_ups = await section("follow_ups", () =>
 		readOpportunityReminders(tx, viewer, at),
 	);
@@ -723,6 +728,7 @@ export async function readOpportunityWeek(
 		contract: "opportunity-week.v1",
 		week_of: week,
 		practices: ranked,
+		check_ins,
 		follow_ups,
 		replies,
 		prepared,

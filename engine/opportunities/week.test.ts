@@ -589,3 +589,79 @@ test("six newer inactive stories cannot crowd a nearby permit out of the profile
 		["https://public.example.test/permit"],
 	);
 });
+
+test("weekly check-ins use the partner's last contact and leave ranked practices intact", async (t) => {
+	const db = await opportunityDatabase(t);
+	const week = (at = f.at) =>
+		nextPartnerRead(db.connectionString, "avery", (tx) =>
+			readOpportunityWeek(tx, f.avery, f.week, at),
+		);
+	const before = await week();
+	await db.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into client (party_id, owner_user_id) values ('${f.pine}', '${f.avery}');
+		insert into introduction (vendor_id, made_by, introduced_party_id, introduced_on)
+			values ('${f.bank}', 'vendor', '${f.pine}', '2026-06-01');
+		update party_role set owner_user_id = '${f.blake}', refers_business = true where party_id = '${f.supply}';
+		with contacts as (
+			insert into activity (kind, happened_at, summary) values
+				('meeting', '2026-09-02T15:00Z', 'Example walkthrough'),
+				('call', '2026-09-11T15:00Z', 'Example referral')
+			returning id, kind
+		)
+		insert into activity_about (activity_id, party_id)
+			select id, case kind when 'meeting' then '${f.pine}' else '${f.bank}' end::uuid from contacts;
+	`);
+	assert.deepEqual(
+		(await week()).check_ins?.map((row) => row.id),
+		[f.bank],
+	);
+	await db.db.query(`
+		insert into deal (id, name, owner_user_id) values ('${f.pineDeal}', 'Example closing', '${f.avery}');
+		insert into deal_party (deal_id, party_id, role) values ('${f.pineDeal}', '${f.pine}', 'client');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+			values ('${f.pineDeal}', '2026-06-01', 'closed', 'Example closing');
+	`);
+	const due = await week();
+	assert.deepEqual(due.practices, before.practices);
+	assert.deepEqual(due.check_ins, [
+		{
+			id: f.pine,
+			name: "Pine Bluff Pediatrics",
+			href: `/clients?record=${f.pine}`,
+			reason: "Past client — no contact in 104 days",
+			last_contact_on: "2026-09-02",
+		},
+		{
+			id: f.bank,
+			name: "Sound Bank",
+			href: `/vendors?record=${f.bank}`,
+			reason: "Referral source — no contact in 95 days",
+			last_contact_on: "2026-09-11",
+		},
+	]);
+	await nextPartnerRead(db.connectionString, "blake", async (tx) => {
+		const other = await readOpportunityWeek(tx, f.blake, f.week, f.at);
+		assert.deepEqual(
+			other.check_ins?.map((row) => row.id),
+			[f.supply, f.bank],
+		);
+	});
+	await db.db.query(`
+		with contacts as (
+			insert into activity (kind, happened_at) values
+				('call', '2026-12-15T14:00Z'), ('email', '2026-12-15T14:00Z') returning id, kind
+		)
+		insert into activity_about (activity_id, party_id, deal_id)
+			select id, case when kind = 'email' then '${f.bank}'::uuid end,
+				case when kind = 'call' then '${f.pineDeal}'::uuid end from contacts;
+	`);
+	assert.deepEqual((await week()).check_ins, []);
+	assert.equal((await week("2027-03-15T15:00Z")).check_ins?.length, 2);
+	await db.db.query(`
+		insert into deal (id, name, owner_user_id) values ('${f.soundDeal}', 'Example expansion', '${f.avery}');
+		insert into deal_party (deal_id, party_id, role) values ('${f.soundDeal}', '${f.pine}', 'client');
+		insert into do_not_contact (party_id, reason) values ('${f.bank}', 'Example hold');
+	`);
+	assert.deepEqual((await week("2027-03-15T15:00Z")).check_ins, []);
+});

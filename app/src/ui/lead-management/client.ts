@@ -813,6 +813,9 @@ const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
   contract: z.literal("opportunity-week.v1"),
   week_of: date,
   practices: z.array(opportunityPracticeSchema),
+  check_ins: z
+    .array(z.object({ id, name: text, href: opportunityRecordHref, reason: text, last_contact_on: date.nullable() }))
+    .default([]),
   follow_ups: z.array(
     z.object({
       step_id: id,
@@ -825,7 +828,7 @@ const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
   ),
   replies: z.array(z.object({ id, name: z.string(), on: date, href: opportunityRecordHref })),
   prepared: z.array(z.object({ id, name: z.string(), href: opportunityRecordHref })),
-  unavailable: z.array(z.enum(["practices", "follow_ups", "replies", "prepared"])),
+  unavailable: z.array(z.enum(["practices", "check_ins", "follow_ups", "replies", "prepared"])),
 });
 const opportunityProfileSchema = z.object({
   practice: opportunityPracticeSchema,
