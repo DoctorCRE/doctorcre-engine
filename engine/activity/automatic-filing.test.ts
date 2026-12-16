@@ -1973,3 +1973,176 @@ test("a shared practice domain keeps Studio direct and proposed filings pending"
 	for (const activity of [direct, proposed])
 		assert.equal((await filingProposals(activity)).length, 1);
 });
+
+test("the first committed self-note envelope owns filing even when Sent has an outside Cc", async () => {
+	const address = "field-notes@partner.example.test";
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party_email(party_id,address,label) values ('${partnerA}','${address}','work'); commit`);
+	for (const inboxFirst of [true, false]) {
+		const message = mail(randomUUID(), randomUUID());
+		const transcript = "Call the designer tomorrow.\nThe side entrance works.";
+		const inbox = {
+			...message,
+			email: {
+				...message.email,
+				sender: address,
+				recipients: [{ address, kind: "to" as const }],
+				subject: "Field notes",
+				body: transcript,
+				authored: transcript,
+				history: "",
+			},
+		};
+		const sent = {
+			...inbox,
+			idempotency_key: randomUUID(),
+			email: {
+				...inbox.email,
+				recipients: [
+					...inbox.email.recipients,
+					{ address: "contact@example.test", kind: "cc" },
+				],
+				body: "Sent copy",
+				authored: "Sent copy",
+				subject: "Changed subject",
+				conversation_id: randomUUID(),
+				sent_capture: {
+					sent_item_id: randomUUID(),
+					binding_id: null,
+					sent_at: null,
+				},
+			},
+		};
+		const [first, second] = inboxFirst ? [inbox, sent] : [sent, inbox];
+		const [status, receipt] = await save(capture, "activities", first);
+		assert.equal(status, 201, JSON.stringify(receipt));
+		assert.deepEqual(await save(capture, "activities", first), [
+			201,
+			{ ...receipt, replayed: true },
+		]);
+		const [laterStatus, later] = await save(capture, "activities", second);
+		assert.equal(laterStatus, 201);
+		assert.equal(later.activity_id, receipt.activity_id);
+		const {
+			rows: [stored],
+		} = await db.query(
+			`
+			select e.sender, e.subject, e.body, e.authored, e.conversation_id,
+				array(select kind from email_recipient where activity_id=e.activity_id order by position) recipients,
+				array(select filing_scope from proposal where activity_id=e.activity_id) scopes,
+				array(select kind from doc_judgment_job where activity_id=e.activity_id order by kind) jobs
+			from email e where activity_id=$1`,
+			[receipt.activity_id],
+		);
+		assert.deepEqual(stored, {
+			sender: address,
+			subject: first.email.subject,
+			body: first.email.body,
+			authored: first.email.authored,
+			conversation_id: first.email.conversation_id,
+			recipients: inboxFirst ? ["to"] : ["to", "cc"],
+			scopes: inboxFirst ? ["both"] : [],
+			jobs: ["email_summary"],
+		});
+		if (inboxFirst) {
+			const [question] = await filingProposals(String(receipt.activity_id));
+			assert.ok(question);
+			assert.equal((await cards(question)).length, 1);
+			assert.deepEqual(await mailboxCards({ user: "partner_b" }, question), []);
+			const [draftStatus] = await save(capture, "reply-drafts", {
+				idempotency_key: randomUUID(),
+				activity_id: receipt.activity_id,
+				evidence: transcript,
+				subject: "Re: Field notes",
+				body: "An invented reply.",
+			});
+			assert.equal(draftStatus, 422);
+		}
+	}
+});
+
+test("field notes need their own unambiguous active deal evidence and respect Always ask", async () => {
+	const address = "reminders@broker.example.test";
+	const active = randomUUID(),
+		closed = randomUUID(),
+		parked = randomUUID(),
+		property = randomUUID(),
+		client = randomUUID();
+	await db
+		.query(`begin; set local engine.job='old_system'; set local engine.user_id='${partnerA}';
+		insert into party_email(party_id,address,label) values ('${partnerA}','${address}','work');
+		insert into party(id,kind,name,how_found) values ('${client}','company','Silverleaf Dental','referral');
+		insert into party_role(party_id,role) values ('${client}','client');
+		insert into deal(id,name,owner_user_id,parking_reason) values
+			('${active}','Glasswing Plaza Tour','${partnerA}',null),
+			('${parked}','Brindle Project','${partnerA}','client_paused'),
+			('${closed}','Seabrook Project','${partnerA}',null);
+		insert into deal_party(deal_id,party_id,role) values ('${active}','${client}','client');
+		insert into property(id,address,name) values ('${property}','742 North Example Road','Sundew Medical Plaza');
+		insert into deal_property(deal_id,property_id) values ('${active}','${property}');
+		insert into phase(slug,label) values ('dead','Dead') on conflict do nothing;
+		insert into deal_phase_change(deal_id,happened_at,phase,reason)
+			values ('${closed}','2026-01-03','dead','Example ended');
+		commit`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const thread = randomUUID();
+	const remind = (text: string, subject = "Remember") => {
+		const message = mail(randomUUID(), thread);
+		return {
+			...message,
+			email: {
+				...message.email,
+				sender: address,
+				recipients: [{ address, kind: "to" as const }],
+				subject,
+				body: text,
+			},
+		};
+	};
+	for (const [text, subject] of [
+		["Call the designer.", "Glasswing Plaza Tour"],
+		["Visit Silverleaf Dental."],
+		["Tour Sundew Medical Plaza."],
+		["Tour 742 N. Example Rd."],
+	] as const) {
+		assert.deepEqual((await store(remind(text, subject))).about, [
+			{ deal_id: active },
+		]);
+	}
+	for (const text of [
+		"Call the designer.",
+		"Tour Brindle Project.",
+		"Tour Seabrook Project.",
+		"Tour Glasswing Plaza Tour and Example Client Deal.",
+		"Tour Glasswing Plaza Tour and new site 17 Novel Ave.",
+	]) {
+		const result = await store(remind(text));
+		assert.deepEqual(result.about, [], text);
+		assert.equal((await filingProposals(result.activity_id)).length, 1, text);
+	}
+	await db.query(
+		"update doc_action_policy set locked_choice='always_ask' where action_kind='filing'",
+	);
+	try {
+		const message = remind("Tour Sundew Medical Plaza.");
+		const [first, copy] = await Promise.all([
+			store(message),
+			store({ ...message, idempotency_key: randomUUID() }),
+		]);
+		assert.deepEqual(first.about, []);
+		assert.deepEqual(copy.about, []);
+		assert.equal(first.activity_id, copy.activity_id);
+		const { rows } = await db.query(
+			"select filing_scope from proposal where activity_id=$1",
+			[first.activity_id],
+		);
+		assert.deepEqual(rows, [{ filing_scope: "both" }]);
+	} finally {
+		await db.query(
+			"update doc_action_policy set locked_choice=null where action_kind='filing'",
+		);
+	}
+});

@@ -2929,4 +2929,53 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			await fileOnce(claim, artifact);
 		},
 	);
+	await t.test(
+		"Doc cannot propose a reply to a self note captured by the other partner",
+		async () => {
+			const source = randomUUID();
+			const address = "field-notes@broker.example.test";
+			const body = "Call the designer tomorrow.";
+			await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${other}';
+			insert into party_email(party_id,address,label) values ('${other}','${address}','work');
+			insert into activity(id,kind,happened_at) values ('${source}','email',now());
+			insert into email(activity_id,message_id,sender,subject,body,authored,history)
+				values ('${source}','${source}','${address}','Field notes','${body}','${body}','');
+			insert into email_recipient(activity_id,position,address,kind) values ('${source}',0,'${address}','to');
+			insert into email_mailbox(activity_id,user_id) values ('${source}','${other}');
+			insert into activity_about(activity_id,deal_id) values ('${source}','${deal}');
+			set local engine.user_id='${owner}';
+			insert into email_mailbox(activity_id,user_id) values ('${source}','${owner}');
+			insert into proposal(kind,activity_id,activity_kind,deal_id,what,evidence,proposed_by_job)
+				values ('next_step','${source}','email','${deal}','Call the designer','${body}','mail_capture');
+			commit`);
+			const pending = await queue("Read this field reminder.");
+			const claim = await claimNext(pending.turn.id);
+			assert.ok(await call(claim, "read_mail", { activity_id: source }));
+			const key = `email:${source}`;
+			const proposed = {
+				kind: "reply_draft",
+				source: key,
+				subject: "Checking in",
+				body: "An invented reply.",
+				basis: {
+					reason: "Draft a reply to the reminder.",
+					evidence: [{ kind: "email", id: source }],
+				},
+			};
+			const result = await call<{ error: string }>(
+				claim,
+				"validate_answer",
+				answer("Review the reply.", [key], proposed),
+				true,
+			);
+			assert.equal(result.error, "reply_evidence_unavailable");
+			assert.deepEqual(
+				await report("select id from reply_draft where email_activity_id=$1", [
+					source,
+				]),
+				[],
+			);
+			await finish(claim, answer("Call the designer tomorrow.", [key]));
+		},
+	);
 });

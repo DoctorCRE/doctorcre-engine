@@ -327,3 +327,45 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(len(receipts), 2)
         self.assertEqual(receipts[0], receipts[1])
         self.assertEqual(receipts[0]["sent_item_id"], "item-1")
+
+
+class SelfNoteCaptureTests(unittest.TestCase):
+    def test_lost_receipt_replays_the_saved_first_envelope_when_the_late_copy_arrives(self):
+        paths = ("/jobs/leads/sources", "/jobs/activities", "/jobs/calendar/agenda")
+        for sent_first in (False, True):
+            with self.subTest(sent_first=sent_first), TemporaryDirectory() as work:
+                path = Path(work) / "capture.json"
+                mid = "field-note@example.test"
+                inbox = {"id": "inbox", "message_id": mid, "sent_unix": NOW.timestamp(),
+                         "sender": ACCOUNT, "recipients": ACCOUNT, "body_kind": "full",
+                         "subject": "Field notes", "body": "Call the designer.\nThe side entrance works."}
+                sent = {**inbox, "id": "sent", "sent_item_id": "example-item", "cc": SENDER}
+                first, later = (sent, inbox) if sent_first else (inbox, sent)
+                attempts = []
+
+                def receive(payload):
+                    attempts.append(payload)
+                    return Reply(503, {}) if len(attempts) == 1 else Reply(201, {"activity_id": DRAFT})
+
+                door = Engine(**{paths[0]: {"senders": []}, paths[1]: receive, paths[2]: {},
+                                 "/jobs/invoice-emails/senders": {"senders": []},
+                                 "/jobs/filed-emails?limit=200": {"emails": []}})
+
+                def run(mail):
+                    state = json.loads(path.read_text()) if path.exists() else {}
+                    snapshot = SimpleNamespace(messages=[mail], sent=[mail] if mail is sent else [],
+                                               events=[], meta={}, attachments=[])
+                    return capture(CONFIG, state, lambda: save(path, state), door, snapshot, NOW, self.fail)
+
+                self.assertFalse(run(first))
+                self.assertTrue(run(later))
+                self.assertEqual(attempts[0], attempts[1])
+                self.assertTrue(run(later))
+                if sent_first:
+                    self.assertEqual(len(attempts), 2)
+                    self.assertIn({"address": SENDER, "kind": "cc"}, attempts[0]["email"]["recipients"])
+                else:
+                    self.assertEqual(len(attempts), 3)
+                    self.assertNotEqual(attempts[0]["idempotency_key"], attempts[2]["idempotency_key"])
+                    self.assertEqual(attempts[0]["email"], {field: value for field, value in attempts[2]["email"].items()
+                                                            if field != "sent_capture"})

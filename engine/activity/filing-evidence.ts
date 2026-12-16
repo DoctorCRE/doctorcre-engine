@@ -86,6 +86,53 @@ export function filedDealRequest(alias: string) {
 	)`;
 }
 
+export function selfNoteEnvelope(
+	owner: Expression<string | null>,
+	sender: Expression<string>,
+	subject: Expression<string>,
+	recipients: Expression<unknown>,
+) {
+	return sql<boolean>`(${recipients} = array[array['to', ${sender}::text]]
+		and exists (
+			select from party_email pe join app_user u on u.id = pe.party_id
+			where pe.address = ${sender} and pe.label = 'work'
+				and u.id = ${owner} and u.is_account_partner
+				and not exists (select from party_email other
+					where other.address = pe.address and other.party_id <> pe.party_id)
+		)
+		and not exists (
+			select from reply_draft_release r
+			where r.mailbox_user_id = ${owner} and r.doc_email_draft_id is not null
+				and r.dispatched_at is not null and r.outcome = 'pending'
+				and r.manifest ->> 'subject' = ${subject}
+				and r.manifest ->> 'to' = ${sender}::text and r.manifest ->> 'cc' = ''
+		)) is true`;
+}
+
+export function storedSelfNote(
+	activity: Expression<string | null>,
+	mailbox?: Expression<string | null>,
+) {
+	return sql<boolean>`exists (
+		select from email note
+		join activity captured on captured.id = note.activity_id
+		join email_mailbox box on box.activity_id = note.activity_id
+			and box.user_id = captured.changed_for_user_id
+		where note.activity_id = ${activity} and captured.changed_by_job = 'mail_capture'
+			${mailbox ? sql`and box.user_id = ${mailbox}` : sql``}
+			and ${selfNoteEnvelope(
+				sql.ref("box.user_id"),
+				sql.ref("note.sender"),
+				sql.ref("note.subject"),
+				sql`(select array_agg(array[er.kind::text, er.address::text])
+					from email_recipient er where er.activity_id = note.activity_id)`,
+			)}
+			and not exists (select from reply_draft_release sent
+				where sent.mailbox_user_id = box.user_id and sent.email_activity_id = note.activity_id
+					and sent.outcome = 'confirmed_sent')
+	)`;
+}
+
 export function pendingFilingReviewEligible(alias: string) {
 	const kind = sql.ref(`${alias}.kind`);
 	const activity = sql.ref<string | null>(`${alias}.activity_id`);
@@ -96,6 +143,10 @@ export function pendingFilingReviewEligible(alias: string) {
 			select from email sent join party_email pe on pe.address = sent.sender
 			join app_user u on u.id = pe.party_id and u.is_account_partner
 			where sent.activity_id = ${activity}
+		) and not (
+			${kind} = 'possible_new_deal' and coalesce(${filingScope(alias)}, 'deal') = 'both'
+			and ${sql.ref(`${alias}.proposed_by_job`)} is not distinct from 'mail_capture'
+			and ${storedSelfNote(activity, sql.ref(`${alias}.changed_for_user_id`))}
 		) then false
 		when ${kind} = 'file_to_deal'
 			and not (${filingReviewNeeded(activity, deal)}) then false
@@ -183,6 +234,7 @@ type MessageFacts = {
 	body: string;
 	addresses: string[];
 	explicit_deal_id: string | null;
+	selfNote?: boolean;
 };
 
 export async function linkFacts(
@@ -190,7 +242,7 @@ export async function linkFacts(
 	message: MessageFacts,
 	catalog?: FilingDeals,
 ): Promise<LinkFacts> {
-	const { activity_id, explicit_deal_id } = message;
+	const { activity_id, explicit_deal_id, selfNote = false } = message;
 	const {
 		rows: [source],
 	} = await sql<
@@ -213,7 +265,9 @@ export async function linkFacts(
 			exists (select from lead_source_sender l where lower(l.address) = source_mail.sender or l.domain = split_part(source_mail.sender, '@', 2))
 			or exists (select from lead_email_source l where l.activity_id = e.activity_id) as lead,
 			coalesce(e.subject, ${message.subject}) as subject, coalesce(e.body, ${message.body}) as body,
-			${outsideAddresses(sql`case when e.activity_id is null then ${message.addresses}::text[] else ${emailAddresses} end`)} as external_addresses
+			case when ${selfNote} then array[]::text[]
+				else ${outsideAddresses(sql`case when e.activity_id is null then ${message.addresses}::text[] else ${emailAddresses} end`)}
+			end as external_addresses
 		from (values (${activity_id}::uuid)) as source(id)
 		left join email e on e.activity_id = source.id
 		left join activity a on a.id = e.activity_id
@@ -235,7 +289,7 @@ export async function linkFacts(
 		? await reviewedDeal(tx, activity_id)
 		: null;
 	const facts: LinkFacts = {
-		internal,
+		internal: !selfNote && internal,
 		excluded: lead || automatedMailSender.test(sender),
 		item: { ...mail, explicit_deal_id, corroborators: [] },
 		conversation: [],
@@ -299,7 +353,7 @@ export async function linkFacts(
 		subject,
 		body,
 		authored,
-		sender,
+		sender: selfNote ? "" : sender,
 		addresses: mail.external_addresses,
 	};
 	const evidence = mailEvidence(envelope, deals);
@@ -509,12 +563,13 @@ export async function decideAutomaticFiling(
 		rows: [mail],
 	} = await sql<{
 		filed: boolean;
+		self_note: boolean;
 		happened_at: string;
 	}>`
 		select a.happened_at::text, exists (
 			select from activity_about aa where aa.activity_id = a.id and aa.deal_id is not null
 				and (${proposedDeal}::uuid is null or aa.deal_id = ${proposedDeal}::uuid)
-		) as filed
+		) as filed, ${storedSelfNote(sql.ref("a.id"), ACTING_USER)} as self_note
 		from activity a join email_mailbox m on m.activity_id = a.id
 		where a.id = ${source} and m.user_id = ${ACTING_USER}
 		and not exists (
@@ -533,7 +588,7 @@ export async function decideAutomaticFiling(
 		`.execute(tx);
 	if (!mail) return review;
 	if (mail.filed && proposedDeal) return { outcome: "unchanged" } as const;
-	if (!(await mailFilingAllowed(tx))) return review;
+	if (mail.self_note || !(await mailFilingAllowed(tx))) return review;
 	const deals = recheck?.deals ?? (await filingDeals(tx));
 	const facts = await linkFacts(
 		tx,

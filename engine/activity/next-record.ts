@@ -42,7 +42,10 @@ import {
 	linkFacts,
 	mailFilingAllowed,
 	reviewedDeal,
+	selfNoteEnvelope,
+	storedSelfNote,
 } from "./filing-evidence.ts";
+import { askWhereToFile } from "./filing-judgment.ts";
 import { introductionMail } from "./introduction-judgment.ts";
 import { existingLink, type LinkResult, linkLadder } from "./link-ladder.ts";
 
@@ -506,15 +509,26 @@ export async function recordEmail(
 	];
 	// Queues the other mailbox's copy of this email behind this one.
 	await lockEmail(tx, message_id);
+	const existingSelfNote = storedSelfNote(
+		sql.ref("email.activity_id"),
+		ACTING_USER,
+	);
 	const stored = await tx
 		.selectFrom("email")
-		.select("activity_id")
+		.select([
+			"activity_id",
+			(autoFile ? existingSelfNote : sql<boolean>`false`).as("self_note"),
+		])
 		.where("email.message_id", "=", message_id)
 		.executeTakeFirst();
+	const selfNote =
+		autoFile &&
+		(stored?.self_note ??
+			(!email.sent_capture?.binding_id && (await isNewSelfNote(tx, email))));
 	let link: LinkResult | undefined;
 	let withheld: string | undefined;
 	let relevant = false;
-	if (autoFile) {
+	if (autoFile && !(stored && selfNote)) {
 		const explicit = records.find((record) => "deal_id" in record);
 		const facts = await linkFacts(tx, {
 			...email,
@@ -523,14 +537,25 @@ export async function recordEmail(
 			activity_id: stored?.activity_id ?? null,
 			happened_at: activity.happened_at,
 			explicit_deal_id: explicit?.deal_id.toLowerCase() ?? null,
+			selfNote,
 		});
 		// The dispatched draft owns the destination of a bound Sent copy.
 		link = email.sent_capture?.binding_id
 			? existingLink(facts)
 			: linkLadder(facts);
+		if (selfNote && link.outcome === "linked" && link.rule === "conversation") {
+			const { deal_id } = link;
+			if (
+				!facts.choices?.some(
+					(choice) => choice.kind === "deal" && choice.id === deal_id,
+				)
+			)
+				link = { outcome: "review", reason: "no_match" };
+		}
 		relevant =
-			!facts.excluded &&
-			(!!facts.internal || !!facts.choices?.some((c) => c.kind === "deal"));
+			selfNote ||
+			(!facts.excluded &&
+				(!!facts.internal || !!facts.choices?.some((c) => c.kind === "deal")));
 		if (link.outcome === "linked") {
 			if (!stored && !explicit && !(await mailFilingAllowed(tx))) {
 				withheld = link.deal_id;
@@ -545,7 +570,7 @@ export async function recordEmail(
 			const prior = existingLink(facts);
 			if (prior.outcome === "linked") withheld = prior.deal_id;
 		}
-		if (!stored && !explicit && facts.conversation.length === 0) {
+		if (!stored && !selfNote && !explicit && facts.conversation.length === 0) {
 			const vendor = await firstDeliveryVendor(tx, sender);
 			if (vendor) about.push(vendor);
 		}
@@ -583,7 +608,9 @@ export async function recordEmail(
 			? link.rule
 			: undefined;
 	const filedAbout = await linkActivity(tx, activity_id, links, reason);
-	if (withheld)
+	if (!stored && selfNote && !links.length)
+		await askWhereToFile(tx, activity_id, "both");
+	else if (withheld)
 		await requestDealFiling(tx, activity_id, withheld, filingReviewEvidence);
 	if (email.sent_capture)
 		await recordSentCapture(tx, email, activity_id, stored !== undefined);
@@ -606,9 +633,13 @@ export async function recordEmail(
 		`.execute(tx);
 		if (storage?.split)
 			await sql`select queue_email_split(${activity_id})`.execute(tx);
-		if (storage?.introduction && (await introductionMail(tx, activity_id)))
+		if (
+			!selfNote &&
+			storage?.introduction &&
+			(await introductionMail(tx, activity_id))
+		)
 			await sql`select queue_introduction(${activity_id})`.execute(tx);
-		if (queueFiling) {
+		if (queueFiling && !selfNote) {
 			const {
 				rows: [filing],
 			} = await sql<{ installed: boolean }>`
@@ -642,6 +673,30 @@ export async function recordEmail(
 		unmatched,
 		...(link && { link }),
 	};
+}
+
+async function isNewSelfNote(
+	tx: Transaction<DB>,
+	{ sender, subject, recipients }: CapturedEmail,
+) {
+	if (
+		recipients.length !== 1 ||
+		recipients[0]?.kind !== "to" ||
+		recipients[0].address !== sender
+	)
+		return false;
+	return (
+		await tx
+			.selectNoFrom(
+				selfNoteEnvelope(
+					ACTING_USER,
+					sql.val(sender),
+					sql.val(subject),
+					sql.val(recipients.map(({ kind, address }) => [kind, address])),
+				).as("note"),
+			)
+			.executeTakeFirstOrThrow()
+	).note;
 }
 
 function sentCaptureCandidates(

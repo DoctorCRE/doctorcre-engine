@@ -1105,6 +1105,9 @@ def route(config, state, save, door, model, now, clock=monotonic):
                 return not failed
             if mail.get("mailbox_user") != config.owner:
                 raise JobError("router_mailbox_mismatch")
+            if mail.get("self_note") is True:
+                unseen.discard(ident)
+                continue
             if ident in plans:
                 if ident not in unseen:
                     continue

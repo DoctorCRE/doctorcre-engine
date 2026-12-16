@@ -1725,3 +1725,26 @@ class InboundReplayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelfNoteRoutingTests(unittest.TestCase):
+    def test_only_verified_self_notes_leave_the_activity_for_later_routing(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        for flag in (True, False, "true", 1, None):
+            with self.subTest(flag=flag):
+                mail = {**email(deal=DEAL, sender={"address": ACCOUNT, "internal": True}),
+                        "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}],
+                        "outgoing": True, "self_note": flag}
+                door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())}})
+                state, calls = {}, []
+
+                def model(*args):
+                    calls.append(args)
+                    return {"response": SENT, "proposals": []}
+
+                self.assertTrue(route(CONFIG, state, lambda: None, door, model, NOW))
+                self.assertEqual(len(calls), 0 if flag is True else 1)
+                self.assertEqual([path for method, path, _ in door.calls if method == "POST" and path != RECHECK], [])
+                if flag is True:
+                    for name in ("routed", "routing_review", "studio_pending"):
+                        self.assertEqual(state[name], {})
