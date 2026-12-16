@@ -1,7 +1,11 @@
 import { useState } from "react";
+import { z } from "zod";
 import { day7Evidence, performanceLessonMessages } from "../../../shared/marketing-performance.ts";
+import { fetchRead } from "../../js/live-client.js";
 import { knowledgeDate } from "./knowledge-values.tsx";
 import type { Api, MarketingBrain, Read, Week } from "./marketing.tsx";
+import { adsSchema, matchesAdFilter } from "./marketing-ads-model.ts";
+import { firstWaiting, isHeld, openRevisions, postFocus } from "./marketing-calendar-model.ts";
 import { BadgeView } from "./marketing-review.tsx";
 
 type Item = MarketingBrain["knowledge"][number];
@@ -23,7 +27,125 @@ const tags = { ...sections, marketing_claims: "Claims", marketing_learning: "Les
 const revisionKey = ({ item_id, version }: Revision) => `${item_id}:${version}`;
 const itemPath = ({ item_id }: Revision) => `${brainPath}/${encodeURIComponent(item_id)}`;
 
-function pendingRevisions(brain: MarketingBrain, brief: Week, mine: boolean) {
+const text = z.string();
+const nullableText = text.nullable();
+export async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
+  const response = await fetchRead(path, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
+  if (!response.ok) throw new Error(`${path} ${response.status}`);
+  const parsed = schema.safeParse(await response.json(), { jitless: true });
+  if (!parsed.success) throw new Error(`${path} shape`);
+  return parsed.data;
+}
+
+const coordinate = z.number().min(0).max(1);
+const dimension = z.number().positive().max(1);
+const point = z.object({ x: coordinate, y: coordinate });
+const markup = { id: text.min(1).max(64), comment: text.trim().min(1).max(1000) };
+export const visualAnnotationSchema = z.discriminatedUnion("kind", [
+  point.extend({ ...markup, kind: z.literal("pin") }),
+  point.extend({ ...markup, kind: z.literal("box"), width: dimension, height: dimension }),
+  z.object({ ...markup, kind: z.literal("path"), points: z.array(point).min(2).max(200) }),
+]);
+const visualRevision = z.object({
+  id: text,
+  position: z.int().min(1).max(20),
+  document_id: text,
+  note: nullableText,
+  annotations: z.array(visualAnnotationSchema).max(30),
+  requested_at: text,
+});
+export const visualRevisionSchema = z.discriminatedUnion("status", [
+  visualRevision.extend({ status: z.literal("open"), replaced_document_id: z.null(), resolved_at: z.null() }),
+  visualRevision.extend({ status: z.literal("resolved"), replaced_document_id: nullableText, resolved_at: text }),
+]);
+export const reviewPost = z.object({
+  id: text,
+  scheduled_at: text,
+  status: z.enum(["drafted", "scheduled", "publishing", "published", "failed", "cancelled"]),
+  can_review: z.boolean(),
+  paused_at: nullableText.default(null),
+  approved_latest: z.boolean().default(false),
+  visual_revisions: z.array(visualRevisionSchema).default([]),
+});
+export const brainRuleTopic = z.enum([
+  "marketing_claims",
+  "marketing_playbook",
+  "marketing_visuals",
+  "marketing_voice",
+]);
+export const brainRevision = z.object({
+  item_id: text,
+  version: z.number(),
+  title: text,
+  notes: nullableText,
+  is_private: z.boolean(),
+});
+export const weeklyLessons = z.object({
+  lessons: z.object({
+    revisions: z.array(
+      z.object({
+        item_id: text,
+        version: z.number(),
+        title: text,
+        notes: nullableText,
+        status: text,
+        private_to_user_id: nullableText,
+      }),
+    ),
+  }),
+});
+export const pendingGuidance = z.object({
+  pending: z
+    .array(
+      brainRevision.extend({
+        topic: z.enum([...brainRuleTopic.options, "marketing_learning"]),
+        status: z.enum(["draft", "proposed"]),
+        kind: text,
+      }),
+    )
+    .default([]),
+});
+
+export const marketingReviews = {
+  async Posts(week: string, signal: AbortSignal) {
+    const { posts } = await readJson(
+      "/api/engine/marketing/queue?week=" + week,
+      z.object({ posts: z.array(reviewPost) }),
+      signal,
+    );
+    const mine = posts.filter((post) => post.can_review && postFocus(post) === "review");
+    const next = firstWaiting(mine);
+    const reason =
+      !next && mine.some(isHeld)
+        ? mine.some((post) => openRevisions(post).length)
+          ? "Image revision pending"
+          : "Paused"
+        : null;
+    return { count: mine.length, href: next ? "/marketing?post=" + encodeURIComponent(next.id) : "/marketing", reason };
+  },
+  async Guidance(week: string, signal: AbortSignal) {
+    const [brain, brief] = await Promise.all([
+      readJson(brainPath + "?week=" + week, pendingGuidance, signal),
+      readJson("/api/engine/marketing/week?week=" + week, weeklyLessons, signal),
+    ]);
+    return { count: pendingRevisions(brain, brief, true).length, href: "/marketing?tab=brain" };
+  },
+  async Ads(_week: string, signal: AbortSignal) {
+    const { ads, can_approve } = await readJson(
+      "/api/engine/marketing/ads",
+      adsSchema
+        .pick({ can_approve: true })
+        .extend({ ads: z.array(adsSchema.shape.ads.element.pick({ status: true })) }),
+      signal,
+    );
+    return {
+      count: ads.filter((ad) => matchesAdFilter(ad, "approval", can_approve)).length,
+      href: "/marketing?tab=ads",
+    };
+  },
+};
+
+function pendingRevisions(brain: Pick<MarketingBrain, "pending">, brief: Pick<Week, "lessons">, mine: boolean) {
   const pending = new Map(brain.pending.map((item) => [revisionKey(item), item]));
   for (const lesson of brief.lessons.revisions) {
     if (lesson.status !== "proposed") continue;

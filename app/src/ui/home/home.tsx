@@ -16,7 +16,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
-import type { HomeDocTarget } from "../../../../shared/home-doc-note.ts";
+import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
@@ -132,9 +132,10 @@ import {
   type QueueMove,
   queueMoves,
   subtractHomeNotes,
+  urgentMailCount,
   type WarmReplyMove,
 } from "./move-queue.ts";
-import { OutreachDraft } from "./outreach-draft.tsx";
+import { EditContext, OutreachDraft, type PaneEdits } from "./outreach-draft.tsx";
 import { DisclosureChevron } from "./queue-icons.tsx";
 import { HomeDocNoticeBody, ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
@@ -160,6 +161,16 @@ import { useHomeTabBadge } from "./tab-badge.ts";
 import type { MeetingRow } from "./today-lines.ts";
 import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useTodayTours } from "./today-meetings.tsx";
 
+import {
+  AllHome,
+  clearVendorSession,
+  QuietReport,
+  tuesday,
+  useVendorFocus,
+  VendorBand,
+  VendorQueue,
+} from "./vendor-focus.tsx";
+
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean; detailFacts?: RecordDetail["facts"] };
 type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
@@ -176,7 +187,8 @@ type NoteAttempt = {
 };
 type RefusedNote = { label: string; text: string };
 
-function noteAuthority(target: HomeDocTarget | null | undefined, move: QueueMove | null) {
+function noteAuthority(target: HomeDocNoteTarget | null | undefined, move: QueueMove | null) {
+  if (target && isVendorFocusTarget(target)) return;
   if (target?.kind === "step") return "Doc can update this step. Sending still needs approval.";
   if (!move || !target || target.kind === "watch" || (target.kind === "quiet" && target.subject_type !== "lead"))
     return;
@@ -882,21 +894,26 @@ function DocsRead({
   moves,
   today,
   meetings,
+  children,
 }: {
   moves: readonly QueueMove[] | undefined;
   today: string;
   meetings: readonly MeetingRow[];
+  children: ReactNode;
 }) {
   const now = useScheduleClock(meetings);
   const read = docsRead(moves, today, now, meetings);
-  if (!read) return null;
+  if (!read) return children;
   const activity = docActivity(moves);
   return (
     <div className="home-docs-read">
-      <strong>
-        <DocSpark />
-        Doc's read
-      </strong>
+      <header>
+        <strong>
+          <DocSpark />
+          Doc's read
+        </strong>
+        {children}
+      </header>
       <p>{read}</p>
       {activity && <div className="home-docs-activity">{activity}</div>}
     </div>
@@ -941,7 +958,9 @@ function Inbox({
   const redesigned = home && engineHome;
   const partner = actor === "joe" ? "Dell" : actor === "dell" ? "Joe" : "partner";
   const [filter, setFilter] = useState<MoveFilter | "leads">("all");
-  const [moveId, setMoveId] = useState<string | null>(null);
+  const [homeId, setHomeId] = useState<string | null>(null);
+  const [vendorId, setVendorId] = useState<string | null>(null);
+  const savedScroll = useRef(0);
   const [phone, setPhone] = useState(() => matchMedia(TOUCH_LAYOUT).matches);
   const [sheetOpen, setSheetOpen] = useState(false);
   const outreach = useDailyOutreach({ enabled: redesigned, readOnly });
@@ -1005,6 +1024,7 @@ function Inbox({
     queryFn: ({ signal }) => readMeetings(signal),
     enabled: home && engineHome,
   });
+  const [, tickMinute] = useState(0);
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const dealContext = useHomeDealContext(redesigned);
   const comingUpDates = useComingUpDates(redesigned, meetingDay, actor);
@@ -1097,7 +1117,9 @@ function Inbox({
   const [reviewing, setReviewing] = useState<InboxItem | null>(null);
   const filingDismiss = useRef<() => void>(null);
   const [canDeclineFiling, setCanDeclineFiling] = useState(false);
-  const [pickedObjective, pickObjective] = useState<{ card: string; id: string } | null>(null);
+  type Selection = { card: string; id: string } | null;
+  const ordinaryObjective = useState<Selection>(null);
+  const focusObjective = useState<Selection>(null);
   const [reviewDisplay, setReviewDisplay] = useState<ReviewDisplay | null>(null);
   const editingReview = reviewDisplay?.editing;
   const [reviewRevision, setReviewRevision] = useState(0);
@@ -1141,7 +1163,7 @@ function Inbox({
             !isWaitingCard(move.item),
         );
     const kept = survivors.find((move) => move.id === chosenMove?.id) ?? survivors[0];
-    selectAfterSave(kept || leadMove(live, meetingDay)?.move, kept);
+    selectAfterSave(kept || nextMove(live), kept);
     return kept?.kind === "item" ? kept.item : null;
   }
   function movesFrom(
@@ -1150,7 +1172,7 @@ function Inbox({
     rows: ReturnType<typeof decisionQueue>["tiles"],
   ) {
     const cleared = snapshotNotes(snapshot)?.cleared;
-    return queueMoves(
+    const all = queueMoves(
       subtractHomeNotes(rows, cleared),
       comingUpDates.rows,
       meetingOutcomes,
@@ -1162,7 +1184,13 @@ function Inbox({
       work.decisions,
       snapshot && dashboardWeek(meetingDay),
       cleared,
-    ).filter((move) => filter !== "leads" && moveMatches(move, filter));
+    );
+    return visit
+      ? tuesday.project(all, visit.read, visit.depth).rows
+      : all.filter((move) => filter !== "leads" && moveMatches(move, filter));
+  }
+  function nextMove(live: QueueMove[]) {
+    return visit ? live[0] : leadMove(live, meetingDay)?.move;
   }
   function selectAfterSave(next: QueueMove | undefined, kept?: QueueMove) {
     focusSurvivingReview.current = kept?.id ?? null;
@@ -1347,9 +1375,11 @@ function Inbox({
     await cache.cancelQueries({ queryKey });
     const { intent } = attempt;
     const advance = mounted.current && noteSelection.current === attempt.selection;
+    if (advance) delete edits.current.question;
     const snapshot = cache.setQueryData<InboxSnapshot>(queryKey, (current) => {
       if (!current || !("grouped" in current) || !current.doc_notes) return current;
       if (intent.action === "leave") {
+        if (isVendorFocusTarget(intent.target)) return current;
         const notes = current.doc_notes;
         return { ...current, doc_notes: { ...notes, cleared: [...notes.cleared, intent.target] } };
       }
@@ -1360,7 +1390,9 @@ function Inbox({
         ),
       };
     });
-    if (advance) advanceAcceptedNote(attempt, snapshot);
+    if (intent.action === "leave" && isVendorFocusTarget(intent.target)) {
+      if (advance) focus.retire(intent.target);
+    } else if (advance) advanceAcceptedNote(attempt, snapshot);
     if (!mounted.current) return;
     showNotice("Note left for Doc");
     setSavedNote(href);
@@ -1397,7 +1429,7 @@ function Inbox({
       surviving[0];
     pickObjective(objective && kept ? { card: kept.id, id: objective.id } : null);
     if (kept?.id !== move?.id) setReviewDisplay(null);
-    selectAfterSave(kept ?? leadMove(live, meetingDay)?.move, kept);
+    selectAfterSave(kept ?? nextMove(live), kept);
   }
   const [failures, setFailures] = useState<ItemResult[]>([]);
   const [undo, setUndo] = useState<Undo[]>([]);
@@ -1517,6 +1549,7 @@ function Inbox({
       )
         return;
       lastRefresh = Date.now();
+      void cache.invalidateQueries({ queryKey: ["home-marketing"] });
       void query.refetch({ cancelRefetch: false });
       if (redesigned) void meetings.refetch({ cancelRefetch: false });
     };
@@ -1559,6 +1592,7 @@ function Inbox({
     if (!home || !engineHome) return;
     let timer: number;
     function updateDay() {
+      tickMinute((n) => n + 1);
       setMeetingDay(day(new Date()));
       // Central midnight falls on a UTC minute boundary, even across DST.
       // eslint-disable-next-line no-restricted-syntax -- One local clock timer, cleared on leaving Home.
@@ -1598,7 +1632,7 @@ function Inbox({
             .find(Boolean) ?? links[0]);
     const target =
       row ??
-      root.current?.querySelector<HTMLElement>(".home-queue h2, .home-slice h2") ??
+      root.current?.querySelector<HTMLElement>(".vendor-band h2, .home-queue h2, .home-slice h2") ??
       document.querySelector<HTMLElement>("#inboxCommands button") ??
       root.current;
     target?.focus();
@@ -1929,7 +1963,7 @@ function Inbox({
     [tiles, decisionRead, redesigned],
   );
   const docNotes = snapshotNotes(query.data);
-  const directionFor = (target: HomeDocTarget | undefined) =>
+  const directionFor = (target: HomeDocNoteTarget | undefined) =>
     target &&
     docNotes?.directions.find((direction) => homeDocTargetKey(direction.target) === homeDocTargetKey(target))?.text;
   const workTiles = useMemo(() => subtractHomeNotes(workbench.tiles, docNotes?.cleared), [workbench.tiles, docNotes]);
@@ -1961,24 +1995,71 @@ function Inbox({
           moves.filter(({ kind }) => kind === "decision").length
       : null,
   );
-  const leadsOnly = filter === "leads";
-  const showOutreach = filter === "all" || leadsOnly;
-  const visibleMoves = leadsOnly ? [] : moves.filter((move) => moveMatches(move, filter));
+  const writable = redesigned && !readOnly && actor && !new URLSearchParams(route.search).has("cover") ? actor : null;
+  const now = Date.now();
+  const focus = useVendorFocus({
+    actor: writable,
+    now,
+    updated: settled ? (cache.getQueryState(queryKey)?.dataUpdateCount ?? 0) : 0,
+    blocked: !!(
+      saving.size ||
+      pending ||
+      editingReview ||
+      switchingBlocked ||
+      dropping ||
+      snooze ||
+      outreach.busy ||
+      outreach.edit ||
+      noteAttempt ||
+      sheetOpen ||
+      watchNote
+    ),
+    direct: !!item_id,
+    announce: showNotice,
+    switchView() {
+      const queue = workspace.current?.querySelector(".home-queue");
+      if (!visit) savedScroll.current = queue?.scrollTop ?? 0;
+      setSheetOpen(false);
+      setWatchNote(null);
+      setReviewing(null);
+      sheetOpener.current = null;
+      if (!outreach.edit) outreach.pick(null);
+    },
+  });
+  const visit = focus.visit;
+  const active = !!visit;
+  const [pickedObjective, pickObjective] = active ? focusObjective : ordinaryObjective;
+  const moveId = active ? vendorId : homeId;
+  const setMoveId = active ? setVendorId : setHomeId;
+  const projection = visit && tuesday.project(moves, visit.read, visit.depth);
+  const urgent =
+    query.isError || decisionRead === null || workbench.stale ? null : active ? urgentMailCount(tiles.inbox, moves) : 0;
+  useLayoutEffect(() => {
+    const queue = workspace.current?.querySelector(".home-queue");
+    if (queue) queue.scrollTop = active ? 0 : savedScroll.current;
+  }, [active]);
+  const leadsOnly = !active && filter === "leads";
+  const showOutreach = active || filter === "all" || leadsOnly;
+  const visibleMoves =
+    projection?.rows ?? (filter === "leads" ? [] : moves.filter((move) => moveMatches(move, filter)));
   const emptyText = {
     all: "No open moves",
     email: "No open email moves",
     tasks: "No open tasks",
     leads: "No outreach drafts ready.",
   }[filter];
-  const selectedMove = visibleMoves.find(({ id }) => id === moveId);
-  const chosenMove = selectedMove ?? leadMove(visibleMoves, meetingDay)?.move;
+  const selectedMove = (active && focus.review?.move) || visibleMoves.find(({ id }) => id === moveId);
+  const chosenMove = selectedMove ?? nextMove(visibleMoves);
+  const homeEdits = useRef<PaneEdits>({});
+  const vendorEdits = useRef<PaneEdits>({});
+  const edits = active ? vendorEdits : homeEdits;
   const noteSelection = useRef("");
   const selectedNoteSource = watchNote
     ? [watchNote.id, watchNote.version]
     : chosenMove?.kind === "item"
       ? [chosenMove.id, chosenMove.item.base_version, pickedObjective?.id, reviewDisplay?.suggestionEdit]
       : chosenMove && moveNoteTarget(chosenMove);
-  noteSelection.current = JSON.stringify([selectedNoteSource, filter, sheetOpen]);
+  noteSelection.current = JSON.stringify([selectedNoteSource, active, filter, sheetOpen]);
   const briefingMoves =
     query.data && !query.isError
       ? moves.filter(
@@ -2014,7 +2095,7 @@ function Inbox({
   useLayoutEffect(() => {
     if (!redesigned || !settled || !paneShown || !chosenMove || moveId) return;
     setMoveId(chosenMove.id);
-  }, [chosenMove, moveId, paneShown, redesigned, settled]);
+  }, [chosenMove, moveId, paneShown, redesigned, settled, setMoveId]);
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;
@@ -2073,7 +2154,13 @@ function Inbox({
   );
   const picked = items.filter((item) => selected.has(item.item_id) && canSnooze(item));
   const openingLocked =
-    saving.size > 0 || !!pending || switchingBlocked || !!dropping || !!snooze || editingReview === "decision";
+    (active && focus.saving) ||
+    saving.size > 0 ||
+    !!pending ||
+    switchingBlocked ||
+    !!dropping ||
+    !!snooze ||
+    editingReview === "decision";
   const { drafts: outreachDrafts, pick: pickOutreach, picked: pickedOutreach } = outreach;
   const outreachDraftCount = outreachDrafts.length;
   const firstDraftId = outreachDrafts[0]?.enrollment_id;
@@ -2082,14 +2169,19 @@ function Inbox({
   useLayoutEffect(() => {
     if (leadsOnly && !phone && !openingLocked && !pickedOutreach && firstDraftId) pickOutreach(firstDraftId);
   }, [firstDraftId, leadsOnly, openingLocked, phone, pickOutreach, pickedOutreach]);
+  const clearReview = focus.setReview;
   const closeSheet = useCallback(() => {
+    clearReview(undefined);
     setWatchNote(null);
     setSheetOpen(false);
     setReviewing(null);
-  }, []);
+  }, [clearReview]);
   if (redesigned && moveId && !selectedMove && !saving.size) {
     setMoveId(null);
-    if (sheetOpen && !chosenMove && !watchNote && !(showOutreach && pickedOutreach)) closeSheet();
+    if (sheetOpen && !chosenMove && !watchNote && !(showOutreach && pickedOutreach)) {
+      closeSheet();
+      if (active) focusRow("list");
+    }
   }
   useLayoutEffect(() => {
     if (sheetOpen || !sheetOpener.current) return;
@@ -2115,7 +2207,7 @@ function Inbox({
       }
       setReviewing(item);
     },
-    [phone, redesigned],
+    [phone, redesigned, setMoveId],
   );
   useLayoutEffect(() => {
     const item = placed.current;
@@ -2132,7 +2224,7 @@ function Inbox({
     const linkedObjective = item_id?.split(":")[1];
     pickObjective(linkedObjective ? { card: filing?.id ?? cardKey(item), id: linkedObjective } : null);
     openCard(item, opener ?? root.current, filing?.id);
-  }, [home, item_id, openCard, openingLocked, placed.current, redesigned, route.key, visibleMoves]);
+  }, [home, item_id, openCard, openingLocked, placed.current, redesigned, route.key, visibleMoves, pickObjective]);
   function reviewClientFor(item: InboxItem | null) {
     return item && (hasEngineReview(item) || (item.review_reference && item.source_state === "needs_attention"))
       ? client.review
@@ -2984,10 +3076,12 @@ function Inbox({
     root.current
       ?.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(weeklyMoveId)}"] .home-move-row`)
       ?.focus({ preventScroll: true });
-  }, [actor, redesigned, settled, weeklyMoveId]);
+  }, [actor, redesigned, settled, weeklyMoveId, setMoveId]);
 
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
+    if (move.id !== chosenId) edits.current = {};
+    if (active) focus.setReview(undefined);
     setWatchNote(null);
     if (move.kind === "item" && move.filingObjective) pickObjective(null);
     focusDetails.current = keyboard && !phone;
@@ -3067,6 +3161,21 @@ function Inbox({
     const open = paneShown && !outreach.picked && chosenId === move.id;
     const fee = moveDealFee(move);
     const quick = quickActions(move);
+    if (move.kind === "vendor" || move.kind === "vendor_notice")
+      return (
+        <div key={move.id} data-inbox-row={move.id} data-shortcut-card="">
+          <button
+            type="button"
+            className="v2-row home-move-row vendor-row"
+            data-shortcut-open=""
+            aria-pressed={open}
+            aria-disabled={openingLocked || undefined}
+            onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
+          >
+            <span className="v2-row-title">{move.title}</span>
+          </button>
+        </div>
+      );
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
         <button
@@ -3165,7 +3274,8 @@ function Inbox({
 
   function noteControls(move: QueueMove | null, objective?: CardObjective): MoveNote | undefined {
     if (readOnly || !docNotes) return;
-    const notice = move?.kind === "item" ? move.item.doc_note : undefined;
+    const notice =
+      move?.kind === "vendor_notice" ? move.notice : move?.kind === "item" ? move.item.doc_note : undefined;
     const target = notice
       ? undefined
       : move
@@ -3307,8 +3417,22 @@ function Inbox({
         />
       );
     if (move.kind === "decision") return renderDecisionFocus(move);
-    if (move.kind === "item" && move.item.doc_note) {
-      const notice = move.item.doc_note;
+    if (move.kind === "vendor")
+      return (
+        <tuesday.objective
+          key={move.id}
+          move={move}
+          focus={focus}
+          phone={phone}
+          close={closeSheet}
+          locked={openingLocked || !online}
+          request={docLinkRequest}
+          note={noteControls(move)}
+          banner={phone && noticeBanner}
+        />
+      );
+    const notice = move.kind === "vendor_notice" ? move.notice : move.kind === "item" ? move.item.doc_note : undefined;
+    if (notice) {
       return (
         <MoveFocus
           key={move.id}
@@ -3365,12 +3489,53 @@ function Inbox({
               history.replaceState({ ...history.state, weeklyReview: { id: move.id, actor } }, ""),
           },
         })}
-        actions={activeItem && renderRow(activeItem, { actionsOnly: true })}
+        actions={
+          active && move.kind === "quiet" ? (
+            <QuietReport move={move} focus={focus} locked={openingLocked || !online} />
+          ) : (
+            activeItem && renderRow(activeItem, { actionsOnly: true })
+          )
+        }
       >
         {moveDetails(move, activeItem, record.facts, docObjective)}
       </MoveFocus>
     );
   }
+  const [sheetBand, setSheetBand] = useState<Element | null>(null);
+  useLayoutEffect(() => {
+    const band = active && phone ? workspace.current?.querySelector("dialog[open] .v2-pane-band") : null;
+    const close = band?.querySelector('button[aria-label="Close"]');
+    if (close) {
+      close.textContent = "Back";
+      close.setAttribute("aria-label", "Back");
+    }
+    setSheetBand(band ?? null);
+  });
+  const vendorError = focus.error && (
+    <div role="status" className="vendor-error">
+      {focus.error}
+      <button
+        type="button"
+        className="v2-btn v2-btn--quiet"
+        onClick={() => void focus.load(active ? "refresh" : "manual")}
+      >
+        Retry
+      </button>
+    </div>
+  );
+  const recovery = focus.checkOutcome && (
+    <div className="vendor-error">
+      Choice unconfirmed
+      <button
+        className="v2-btn v2-btn--secondary"
+        type="button"
+        disabled={focus.saving || !online}
+        onClick={focus.checkOutcome}
+      >
+        Check outcome
+      </button>
+    </div>
+  );
   const inboxError = query.isError && !query.data && (
     <div className="inbox-empty" role="alert">
       <h2>{home ? "Reminders and Inbox unavailable" : "Inbox unavailable"}</h2>
@@ -3521,7 +3686,12 @@ function Inbox({
         </>
       )}
       {redesigned && (
-        <div className="home-workspace" ref={workspace} data-settling={!settled || undefined}>
+        <div
+          className="home-workspace"
+          data-vendor-focus={active || undefined}
+          ref={workspace}
+          data-settling={!settled || undefined}
+        >
           <DayRibbon
             rows={scheduleRows}
             today={scheduleDay}
@@ -3556,155 +3726,199 @@ function Inbox({
               </section>
             )}
           </DayRibbon>
+          {active && <VendorBand focus={focus} urgent={urgent} />}
+          {active && sheetBand && createPortal(<AllHome focus={focus} urgent={urgent} />, sheetBand)}
           <section className="home-queue" aria-label="Your Moves">
-            {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
-            {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
-            {settled && !readStatus && (decisionRead === null || workbench.stale) && (
-              <p className="home-read-status" role="status">
-                {workbench.stale ? "Some deal decisions changed." : "Deal decisions unavailable."}{" "}
-                <button className="v2-btn v2-btn--quiet" type="button" onClick={() => void refreshDecisions()}>
-                  Refresh deal decisions
-                </button>
-              </p>
-            )}
-            {settled && (
-              <RecoveredDecisionDrafts
-                drafts={drafts}
-                decisions={workbench.decisions}
-                withdrawn={decisionRead?.withdrawn}
-              />
-            )}
-            {!phone && refusedNotes.size > 0 && (
-              <section className="home-handled" aria-label="Unsent notes for Doc">
-                {refusedNoteDetails}
-              </section>
-            )}
-            <DocHandled
-              notes={decisionRead?.handled}
-              day={meetingDay}
-              show={settled}
-              phone={phone}
-              readOnly={readOnly}
-              refreshHome={() =>
-                Promise.all([
-                  cache.invalidateQueries({ queryKey, exact: true }),
-                  cache.invalidateQueries({ queryKey: ["home-deals"], exact: true }),
-                ])
-              }
-            />
-            {settled && (
-              <header className="home-band">
-                <h2 tabIndex={-1}>Your Moves</h2>
-                <fieldset className="v2-segmented" aria-label="Filter Your Moves">
-                  {(
-                    [
-                      ["all", "All"],
-                      ["email", "Email"],
-                      ["tasks", "Tasks"],
-                      ["leads", "Leads"],
-                    ] as const
-                  ).map(([value, label]) => {
-                    const count =
-                      value === "leads"
-                        ? outreachDraftCount
-                        : moveCount(moves.filter((move) => moveMatches(move, value))) +
-                          (value === "all" ? outreachDraftCount : 0);
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        className="v2-segment"
-                        aria-pressed={filter === value}
-                        aria-disabled={openingLocked || undefined}
-                        data-empty={count === 0 || undefined}
-                        data-shortcut-filter={value === filter ? "" : undefined}
-                        onClick={() => {
-                          if (openingLocked || value === filter) return;
-                          setFilter(value);
-                          setMoveId(null);
-                          setWatchNote(null);
-                          if (value !== "leads") pickOutreach(null);
-                          setSheetOpen(false);
-                          setReviewing(null);
-                        }}
-                      >
-                        {label} <span className="v2-count">{count}</span>
-                      </button>
-                    );
-                  })}
-                </fieldset>
-              </header>
-            )}
-            <button type="button" hidden ref={reopenEvidence} className="v2-btn v2-btn--quiet">
-              Reopen record
-            </button>
-            {settled && (
-              <div className="home-move-list">
-                {query.data && "inquiry_count" in query.data && query.data.inquiry_count && showOutreach && (
-                  <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
-                    Inquiries awaiting a response ({query.data.inquiry_count})
-                  </a>
-                )}
-                {leadsOnly && (outreachDraftCount > 0 || outreach.confirmed) && (
-                  <section className="home-move-group" aria-label="Today’s outreach">
-                    <h3 className="home-group-heading">
-                      Today’s outreach{" "}
-                      {outreachDraftCount > 0 && <span className="v2-count">{outreachDraftCount} ready</span>}
-                    </h3>
+            {active && vendorError}
+            {sheetBand && focus.uncertain ? createPortal(recovery, sheetBand) : recovery}
+            {projection && writable ? (
+              <VendorQueue
+                actor={writable}
+                focus={focus}
+                {...projection}
+                unavailable={query.isError}
+                renderMove={renderMove}
+                extra={
+                  <>
+                    {query.data && "inquiry_count" in query.data && !!query.data.inquiry_count && (
+                      <a className="v2-row vendor-link" href="/leads?inquiries=1">
+                        Inquiries awaiting a response ({query.data.inquiry_count})
+                      </a>
+                    )}
                     <DailyOutreachRows outreach={outreach} locked={openingLocked} />
+                  </>
+                }
+              />
+            ) : (
+              <>
+                {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
+                {settled && (
+                  <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows}>
+                    {vendorError ||
+                      (writable && !active && (
+                        <button
+                          className="v2-btn v2-btn--secondary vendor-start"
+                          type="button"
+                          disabled={
+                            openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice
+                          }
+                          onClick={() => void focus.load("manual")}
+                        >
+                          Start {tuesday.title}
+                        </button>
+                      ))}
+                  </DocsRead>
+                )}
+                {settled && !readStatus && (decisionRead === null || workbench.stale) && (
+                  <p className="home-read-status" role="status">
+                    {workbench.stale ? "Some deal decisions changed." : "Deal decisions unavailable."}{" "}
+                    <button className="v2-btn v2-btn--quiet" type="button" onClick={() => void refreshDecisions()}>
+                      Refresh deal decisions
+                    </button>
+                  </p>
+                )}
+                {settled && (
+                  <RecoveredDecisionDrafts
+                    drafts={drafts}
+                    decisions={workbench.decisions}
+                    withdrawn={decisionRead?.withdrawn}
+                  />
+                )}
+                {!phone && refusedNotes.size > 0 && (
+                  <section className="home-handled" aria-label="Unsent notes for Doc">
+                    {refusedNoteDetails}
                   </section>
                 )}
-                {moveGroups.map((group) => {
-                  const rows = visibleMoves.filter((move) => move.group === group);
-                  const lead = group === "Today" ? leadMove(rows, meetingDay)?.move : undefined;
-                  const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
-                  const todayOutreach = filter === "all" && group === "Today";
-                  const count = moveCount(rows) + (todayOutreach ? outreachDraftCount : 0);
-                  if (!rows.length && !count && !(todayOutreach && outreach.confirmed)) return null;
-                  return (
-                    <section key={group} aria-label={group} className="home-move-group">
-                      <h3 className="home-group-heading">
-                        {group} {count > 0 && <span className="v2-count">{count}</span>}
-                      </h3>
-                      {orderedRows.map(renderMove)}
-                      {todayOutreach && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
-                    </section>
-                  );
-                })}
-                {comingUpDates.isError && (
-                  <p className="home-read-message" role="status">
-                    Critical dates unavailable.
-                  </p>
+                <DocHandled
+                  notes={decisionRead?.handled}
+                  day={meetingDay}
+                  show={settled}
+                  phone={phone}
+                  readOnly={readOnly}
+                  refreshHome={() =>
+                    Promise.all([
+                      cache.invalidateQueries({ queryKey, exact: true }),
+                      cache.invalidateQueries({ queryKey: ["home-deals"], exact: true }),
+                    ])
+                  }
+                />
+                {settled && (
+                  <header className="home-band">
+                    <h2 tabIndex={-1}>Your Moves</h2>
+                    <fieldset className="v2-segmented" aria-label="Filter Your Moves">
+                      {(
+                        [
+                          ["all", "All"],
+                          ["email", "Email"],
+                          ["tasks", "Tasks"],
+                          ["leads", "Leads"],
+                        ] as const
+                      ).map(([value, label]) => {
+                        const count =
+                          value === "leads"
+                            ? outreachDraftCount
+                            : moveCount(moves.filter((move) => moveMatches(move, value))) +
+                              (value === "all" ? outreachDraftCount : 0);
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            className="v2-segment"
+                            aria-pressed={filter === value}
+                            aria-disabled={openingLocked || undefined}
+                            data-empty={count === 0 || undefined}
+                            data-shortcut-filter={value === filter ? "" : undefined}
+                            onClick={() => {
+                              if (openingLocked || value === filter) return;
+                              setFilter(value);
+                              setMoveId(null);
+                              setWatchNote(null);
+                              if (value !== "leads") pickOutreach(null);
+                              setSheetOpen(false);
+                              setReviewing(null);
+                            }}
+                          >
+                            {label} <span className="v2-count">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </fieldset>
+                  </header>
                 )}
-                {meetings.isError && (
-                  <p className="home-read-message" role="status">
-                    Meeting reviews unavailable.
-                  </p>
+                <button type="button" hidden ref={reopenEvidence} className="v2-btn v2-btn--quiet">
+                  Reopen record
+                </button>
+                {settled && (
+                  <div className="home-move-list">
+                    {query.data && "inquiry_count" in query.data && query.data.inquiry_count && showOutreach && (
+                      <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
+                        Inquiries awaiting a response ({query.data.inquiry_count})
+                      </a>
+                    )}
+                    {leadsOnly && (outreachDraftCount > 0 || outreach.confirmed) && (
+                      <section className="home-move-group" aria-label="Today’s outreach">
+                        <h3 className="home-group-heading">
+                          Today’s outreach{" "}
+                          {outreachDraftCount > 0 && <span className="v2-count">{outreachDraftCount} ready</span>}
+                        </h3>
+                        <DailyOutreachRows outreach={outreach} locked={openingLocked} />
+                      </section>
+                    )}
+                    {moveGroups.map((group) => {
+                      const rows = visibleMoves.filter((move) => move.group === group);
+                      const lead = group === "Today" ? leadMove(rows, meetingDay)?.move : undefined;
+                      const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
+                      const todayOutreach = filter === "all" && group === "Today";
+                      const count = moveCount(rows) + (todayOutreach ? outreachDraftCount : 0);
+                      if (!rows.length && !count && !(todayOutreach && outreach.confirmed)) return null;
+                      return (
+                        <section key={group} aria-label={group} className="home-move-group">
+                          <h3 className="home-group-heading">
+                            {group} {count > 0 && <span className="v2-count">{count}</span>}
+                          </h3>
+                          {orderedRows.map(renderMove)}
+                          {todayOutreach && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
+                        </section>
+                      );
+                    })}
+                    {comingUpDates.isError && (
+                      <p className="home-read-message" role="status">
+                        Critical dates unavailable.
+                      </p>
+                    )}
+                    {meetings.isError && (
+                      <p className="home-read-message" role="status">
+                        Meeting reviews unavailable.
+                      </p>
+                    )}
+                    {!meetings.isError && meetings.data?.incomplete && (
+                      <p className="home-read-message" role="status">
+                        Check Outlook for missing meetings.
+                      </p>
+                    )}
+                    {incomplete?.map((label) => (
+                      <p key={label} className="home-read-message" role="status">
+                        {label} unavailable.
+                      </p>
+                    ))}
+                    {showEmpty && <p className="home-read-message">{emptyText}</p>}
+                  </div>
                 )}
-                {!meetings.isError && meetings.data?.incomplete && (
-                  <p className="home-read-message" role="status">
-                    Check Outlook for missing meetings.
-                  </p>
-                )}
-                {incomplete?.map((label) => (
-                  <p key={label} className="home-read-message" role="status">
-                    {label} unavailable.
-                  </p>
-                ))}
-                {showEmpty && <p className="home-read-message">{emptyText}</p>}
-              </div>
+              </>
             )}
           </section>
           <section className="home-focus" aria-label="Selected move">
             <div>
               <div className="home-move-detail">
-                {settled && watchNote && paneShown ? (
-                  renderWatchNote(watchNote)
-                ) : settled && showOutreach && pickedOutreach ? (
-                  <DailyOutreachDetail outreach={outreach} phone={phone} />
-                ) : (
-                  settled && chosenMove && paneShown && renderMoveFocus(chosenMove)
-                )}
+                <EditContext value={edits.current} key={active ? "vendor" : "all"}>
+                  {settled && watchNote && paneShown ? (
+                    renderWatchNote(watchNote)
+                  ) : settled && showOutreach && pickedOutreach ? (
+                    <DailyOutreachDetail outreach={outreach} phone={phone} />
+                  ) : (
+                    settled && chosenMove && paneShown && renderMoveFocus(chosenMove)
+                  )}
+                </EditContext>
               </div>
             </div>
           </section>
@@ -4006,11 +4220,17 @@ function Home(props: InboxProps) {
     } else next.delete("cover");
     void navigate({ search: next.toString() }, { replace: !cover });
   }
+  useLayoutEffect(() => {
+    if (covering || props.readOnly) {
+      clearVendorSession();
+      cache.removeQueries({ queryKey: ["home-marketing"] });
+    }
+  }, [covering, props.readOnly, cache]);
   if (covering && engineHome) {
     const itemId = query.get("card");
     return <CoveredHome key={itemId} search={search} itemId={itemId} returnHome={() => switchHome(false)} />;
   }
-  return <Inbox {...props} coverPartner={engineHome ? () => switchHome(true) : undefined} />;
+  return <Inbox key={props.actor} {...props} coverPartner={engineHome ? () => switchHome(true) : undefined} />;
 }
 
 function LinkedReview({

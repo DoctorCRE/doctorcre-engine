@@ -1,13 +1,14 @@
 import type { DealDecisions, NudgeDecision } from "../../../../shared/doc-deal-decisions.ts";
 import type {
   HomeContact,
+  HomeDocNotice,
   HomeQuietFollowUp,
   HomeTaskCategory,
   HomeWarmReply,
   MeetingPrepBrief,
 } from "../../../../shared/home.ts";
 import { homeOutreachContact } from "../../../../shared/home.ts";
-import type { HomeDocTarget } from "../../../../shared/home-doc-note.ts";
+import type { HomeDocNoteTarget } from "../../../../shared/home-doc-note.ts";
 import { centralToday, centralWallTime } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
@@ -20,10 +21,13 @@ import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
 import { isRecord } from "./record.ts";
 import { cardKey, lateDays, tileOf } from "./sections.tsx";
+import type { FocusIntro, FocusMeeting } from "./vendor-focus.tsx";
 
 export type MoveFilter = "all" | "email" | "tasks";
 
 type MoveSource =
+  | { kind: "vendor"; suggestion: FocusMeeting | FocusIntro }
+  | { kind: "vendor_notice"; notice: HomeDocNotice }
   | { kind: "item"; item: InboxItem; filingObjective?: string }
   | { kind: "date"; date: CriticalDate }
   | { kind: "meeting"; meeting: MeetingRead["reviews"][number] }
@@ -52,7 +56,8 @@ export type WarmReplyMove = QueueRow & {
 type DecisionMove = QueueRow & { kind: "decision"; work: DecisionWork };
 export type QueueMove = HomeMove | WarmReplyMove | DecisionMove;
 
-export function moveNoteTarget(move: QueueMove, objective?: CardObjective): HomeDocTarget | undefined {
+export function moveNoteTarget(move: QueueMove, objective?: CardObjective): HomeDocNoteTarget | undefined {
+  if (move.kind === "vendor") return move.suggestion.target;
   if (move.kind === "item") return cardNoteTarget(move.item, objective);
   if (move.kind === "decision") {
     const { key, digest } = move.work.decision;
@@ -173,7 +178,7 @@ type Tiles = Readonly<Record<HomeTileName, readonly InboxItem[]>>;
 export type DecisionWork = { decision: Decision; nudges: NudgeDecision[]; record: string | null };
 
 function subtractNoteCard(item: InboxItem, cleared: ReadonlySet<string>): InboxItem[] {
-  const has = (target?: HomeDocTarget) => target && cleared.has(homeDocTargetKey(target));
+  const has = (target?: HomeDocNoteTarget) => target && cleared.has(homeDocTargetKey(target));
   if (item.covers) {
     const { covers: before, ...card } = item;
     const remaining = before.filter(({ item_id, base_version }) => !has({ kind: "step", item_id, base_version }));
@@ -223,7 +228,7 @@ function subtractNoteCard(item: InboxItem, cleared: ReadonlySet<string>): InboxI
   return remainder ? [remainder] : [];
 }
 
-export function subtractHomeNotes(tiles: Tiles, targets: readonly HomeDocTarget[] | undefined): Tiles {
+export function subtractHomeNotes(tiles: Tiles, targets: readonly HomeDocNoteTarget[] | undefined): Tiles {
   if (!targets?.length) return tiles;
   const cleared = new Set(targets.map(homeDocTargetKey));
   return {
@@ -256,6 +261,32 @@ function coverageOf(item: InboxItem) {
   const draft = draftReference(item);
   if (draft) versions.set(identity({ kind: "reply", id: draft.id }), draft.version);
   return versions;
+}
+
+export function urgentMailCount(inbox: readonly InboxItem[], moves: readonly QueueMove[]) {
+  const urgent = new Set(inbox.flatMap((item) => item.urgent_mail_ids ?? []));
+  const cards = new Set<string>();
+  for (const move of moves) {
+    if (move.kind === "decision") {
+      const { decision } = move.work;
+      if (
+        decision.kind === "inbound" &&
+        decision.source.kind === "email" &&
+        decision.covered.some(({ kind, id }) => (kind === "reply" || kind === "proposal") && urgent.has(id))
+      )
+        cards.add(move.id);
+    } else if (
+      move.kind === "item" &&
+      move.filter === "email" &&
+      tileOf(move.item) === "inbox" &&
+      move.item.urgent_mail_ids?.length
+    ) {
+      const members = coverageOf(move.item);
+      if (move.item.urgent_mail_ids.some((id) => members.has("proposal:" + id) || members.has("reply:" + id)))
+        cards.add(cardKey(move.item));
+    }
+  }
+  return cards.size;
 }
 
 function subtractCovered(item: InboxItem, exact: ReadonlyMap<string, Covered["version"]>): InboxItem[] {
@@ -427,7 +458,7 @@ export function queueMoves(
   warmReplies: readonly HomeWarmReply[] = [],
   decisions: readonly DecisionWork[] = [],
   weeklyWeek?: string,
-  cleared?: readonly HomeDocTarget[],
+  cleared?: readonly HomeDocNoteTarget[],
 ): QueueMove[] {
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
   // Snoozed and held work stays off Home until it returns; work already in motion stays in the one feed.

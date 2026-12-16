@@ -91,7 +91,7 @@ export type AutomaticResolution = Readonly<{ next_step_id: string; change_id: nu
 export type HomeTileName = "reminders" | "inbox" | "waiting";
 export type InboxItem = BaseItem &
   Partial<HomeDealStakes> &
-  Pick<HomeDashboardCard, "surfaced_early" | "research_only" | "doc_note"> &
+  Pick<HomeDashboardCard, "surfaced_early" | "research_only" | "doc_note" | "urgent_mail_ids" | "vendor_party_id"> &
   Readonly<{
     docNoteAnchor?: { item_id: string; base_version: string };
     waiting_version?: number;
