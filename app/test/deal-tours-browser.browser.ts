@@ -120,7 +120,7 @@ async function assertSaved(page: Page) {
   assert.equal(await page.locator(".tour-plan[open]").count(), 1);
 }
 
-describe("test/deal-tours-browser.test.mjs", () => {
+describe("test/deal-tours-browser.browser.ts", () => {
   test("deal Tours lists, opens, starts and recovers on the fixture server", async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());

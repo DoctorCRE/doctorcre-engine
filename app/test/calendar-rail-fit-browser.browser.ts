@@ -8,7 +8,7 @@ prepareHomeColumnsArtifact();
 const fixtureTime = Date.parse("2026-11-25T16:00:00Z");
 
 // The file suite names each case the way the shard's critical list reads it.
-describe("test/calendar-rail-fit-browser.test.mjs", () => {
+describe("test/calendar-rail-fit-browser.browser.ts", () => {
   for (const theme of ["light", "dark"] as const)
     for (const count of [0, 1, 2, 3, 6]) {
       test(`Home schedule fits ${count} meetings in ${theme}`, async (t) => {

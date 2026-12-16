@@ -99,7 +99,7 @@ test("single-screen paths select the owning specs for each supported screen", ()
 		[
 			"app/css/calendar.css",
 			"calendar",
-			"calendar-rail-fit-browser.test.mjs",
+			"calendar-rail-fit-browser.browser.ts",
 			"calendar-spatial.e2e.ts",
 		],
 		[
