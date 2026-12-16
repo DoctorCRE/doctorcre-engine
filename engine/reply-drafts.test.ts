@@ -3016,7 +3016,7 @@ test("a newer prepaid follow-up records its own draft when the conversation alre
 	);
 });
 
-test("untyped and quiet reply writes leave a self note and its unrelated draft alone", async () => {
+test("both mailbox copies refuse a self-note reply and leave its unrelated draft alone", async () => {
 	const address = "alex@example.test";
 	const conversation_id = "Field reminder conversation";
 	const [firstStatus, inbound] = await post("activities", {
@@ -3038,9 +3038,9 @@ test("untyped and quiet reply writes leave a self note and its unrelated draft a
 		activity_id: inbound.activity_id,
 	});
 	assert.equal(draftStatus, 201);
-	const [status, note] = await post("activities", {
+	const capture = {
 		kind: "email",
-		happened_at: "2026-01-02T12:00:00Z",
+		happened_at: new Date(Date.now() - 60_000).toISOString(),
 		email: {
 			message_id: randomUUID(),
 			conversation_id,
@@ -3049,16 +3049,43 @@ test("untyped and quiet reply writes leave a self note and its unrelated draft a
 			subject: "Reminder",
 			body: "Call the designer.",
 		},
-	});
+	};
+	const [status, note] = await post("activities", capture);
 	assert.equal(status, 201);
 	const activity_id = String(note.activity_id);
-	const [refused, result] = await post("reply-drafts", {
-		...draftArgs(10),
-		activity_id,
-	});
-	assert.equal(refused, 422);
-	assert.equal(result.error, "invalid_field_value");
-	assert.deepEqual(result.fields, ["activity_id"]);
+	const otherMailbox = { ...job, for_user: "blair" };
+	const [copyStatus, copy] = await post(
+		"activities",
+		{
+			...capture,
+			email: {
+				...capture.email,
+				recipients: [
+					...capture.email.recipients,
+					{ address: mail.cc, kind: "cc" },
+				],
+			},
+		},
+		otherMailbox,
+	);
+	assert.equal(copyStatus, 201);
+	assert.equal(copy.activity_id, activity_id);
+	for (const caller of [job, otherMailbox]) {
+		const [refused, result] = await post(
+			"reply-drafts",
+			{ ...draftArgs(10), activity_id },
+			caller,
+		);
+		assert.equal(refused, 422, caller.for_user);
+		assert.equal(result.error, "invalid_field_value");
+		assert.deepEqual(result.fields, ["activity_id"]);
+		const [queueStatus, queue] = await save(caller, "router-queue", {}, "GET");
+		assert.equal(queueStatus, 200);
+		const queued = (queue.emails as Record<string, unknown>[]).find(
+			(email) => email.activity_id === activity_id,
+		);
+		assert.equal(queued?.self_note, caller === job);
+	}
 	await assert.rejects(
 		nextTransaction(writerUrl, "save", async (tx) => {
 			await stampNextSave(tx, { job: "follow_up_draft", for_user: "alex" });
@@ -3084,4 +3111,83 @@ test("untyped and quiet reply writes leave a self note and its unrelated draft a
 		).rows,
 		[{ id: draft.draft_id, status: "pending" }],
 	);
+});
+
+test("managed submission skips a private self note and still reviews ordinary partner mail", async () => {
+	const address = "alex@example.test";
+	const otherMailbox = { ...job, for_user: "blair" };
+	for (const hasPartnerReply of [false, true]) {
+		const conversation_id = randomUUID();
+		const capture = (
+			sender: string,
+			to: string,
+			happened_at: string,
+			caller: Caller,
+		) =>
+			post(
+				"activities",
+				{
+					kind: "email",
+					happened_at,
+					email: {
+						message_id: randomUUID(),
+						conversation_id,
+						sender,
+						recipients: [{ address: to, kind: "to" }],
+						subject: "Example",
+						body: "Please reply",
+					},
+					about: [{ party_id: id(2) }],
+				},
+				caller,
+			);
+		const [sourceStatus, source] = await capture(
+			mail.to,
+			mail.cc,
+			"2026-01-01T12:00:00Z",
+			otherMailbox,
+		);
+		assert.equal(sourceStatus, 201);
+		const [draftStatus, draft] = await post(
+			"reply-drafts",
+			{ ...draftArgs(10), activity_id: source.activity_id },
+			otherMailbox,
+		);
+		assert.equal(draftStatus, 201);
+		let partnerReplyId: unknown;
+		if (hasPartnerReply) {
+			const [status, reply] = await capture(
+				address,
+				mail.cc,
+				"2026-01-02T12:00:00Z",
+				otherMailbox,
+			);
+			assert.equal(status, 201);
+			partnerReplyId = reply.activity_id;
+		}
+		const [noteStatus] = await capture(
+			address,
+			address,
+			"2026-01-03T12:00:00Z",
+			job,
+		);
+		assert.equal(noteStatus, 201);
+		const args = { delivery_contract: "managed", cc: address };
+		const [status, result] = await submit(draft.draft_id, args, "blair");
+		if (hasPartnerReply) {
+			assert.equal(status, 409);
+			assert.partialDeepStrictEqual(result, {
+				reason: "newer_partner_reply",
+				review_activity_id: partnerReplyId,
+			});
+			const [reviewed, approval] = await submit(
+				draft.draft_id,
+				{ ...args, review_activity_id: partnerReplyId },
+				"blair",
+			);
+			assert.equal(reviewed, 200, JSON.stringify(approval));
+		} else {
+			assert.equal(status, 200, JSON.stringify(result));
+		}
+	}
 });

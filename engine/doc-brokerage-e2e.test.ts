@@ -2930,19 +2930,21 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		},
 	);
 	await t.test(
-		"Doc cannot propose a reply to the partner's self note",
+		"Doc cannot propose a reply to a self note captured by the other partner",
 		async () => {
 			const source = randomUUID();
 			const address = "field-notes@broker.example.test";
 			const body = "Call the designer tomorrow.";
-			await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${owner}';
-			insert into party_email(party_id,address,label) values ('${owner}','${address}','work');
+			await db.query(`begin; set local engine.job='mail_capture'; set local engine.user_id='${other}';
+			insert into party_email(party_id,address,label) values ('${other}','${address}','work');
 			insert into activity(id,kind,happened_at) values ('${source}','email',now());
 			insert into email(activity_id,message_id,sender,subject,body,authored,history)
 				values ('${source}','${source}','${address}','Field notes','${body}','${body}','');
 			insert into email_recipient(activity_id,position,address,kind) values ('${source}',0,'${address}','to');
-			insert into email_mailbox(activity_id,user_id) values ('${source}','${owner}');
+			insert into email_mailbox(activity_id,user_id) values ('${source}','${other}');
 			insert into activity_about(activity_id,deal_id) values ('${source}','${deal}');
+			set local engine.user_id='${owner}';
+			insert into email_mailbox(activity_id,user_id) values ('${source}','${owner}');
 			insert into proposal(kind,activity_id,activity_kind,deal_id,what,evidence,proposed_by_job)
 				values ('next_step','${source}','email','${deal}','Call the designer','${body}','mail_capture');
 			commit`);
