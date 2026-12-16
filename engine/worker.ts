@@ -78,6 +78,7 @@ import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeDealDecisions, homeInbox } from "./home-inbox.ts";
 import { homeMarks } from "./home-marks.ts";
 import { homeToday } from "./home-today.ts";
+import { homeVendorFocus } from "./home-vendor-focus.ts";
 import {
 	heldInvoices,
 	invoiceJobs,
@@ -338,6 +339,7 @@ partnerApi.route("/api/engine", criticalDates);
 partnerApi.route("/api/engine", nextSteps);
 partnerApi.route("/api/engine", heldStepReviews);
 partnerApi.route("/api/engine", homeMarks);
+partnerApi.route("/api/engine", homeVendorFocus);
 partnerApi.route("/api/engine", mondayReviewReads);
 partnerApi.route("/api/engine", ontologyReads);
 partnerApi.route("/api/engine", mondayReviewMarks);

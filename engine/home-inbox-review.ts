@@ -7,7 +7,7 @@ import {
 } from "kysely";
 import { jsonObjectFrom } from "kysely/helpers/postgres";
 import type { DealDecisions } from "../shared/doc-deal-decisions.ts";
-import type { HomeDisplayDeal } from "../shared/home.ts";
+import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
 import { callFollowUpFor } from "./activity/call-recorder.ts";
 import {
 	filedDealRequest,
@@ -55,6 +55,7 @@ import { callSuggestionCurrentStep } from "./open-step.ts";
 import { activityDay, activityWhen, emailTopic } from "./plain-activity.ts";
 import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
+import { affiliationOn } from "./vendors/meetings-calendar.ts";
 
 type FilingReference = SuggestionReference & {
 	activity_id: string;
@@ -77,7 +78,11 @@ type ReviewRow = {
 
 type DraftStatus = "pending" | "approved" | "failed" | "sent";
 
+type DealMailMember = { id: string; flagged: boolean };
+
 type EmailContext = {
+	vendor_party_id?: string | null;
+	deal_mail_members?: DealMailMember[] | null;
 	display_deal: HomeDisplayDeal | null;
 	reference_party_id: string | null;
 	party_facts: PartyFacts | null;
@@ -177,6 +182,26 @@ type PartyFacts = {
 	prospect: boolean;
 	warm: boolean;
 };
+
+export function homeVendorParty(
+	party: Expression<unknown>,
+	day: RawBuilder<unknown>,
+) {
+	return sql<string | null>`case when ${party} is not null then (
+		select coalesce(
+			(select r.party_id from party_role r
+				where r.role = 'vendor' and r.party_id = (
+					select min(pc.company_id::text)::uuid from party_company pc
+					where pc.person_id = p.id and ${affiliationOn(day)}
+					having count(distinct pc.company_id) = 1
+				)),
+			(select r.party_id from party_role r where r.role = 'vendor' and r.party_id = p.id)
+		)
+		from party p where p.id = coalesce(
+			(select survivor_id from merged_party where id = ${party}), ${party}
+		)
+	) end`;
+}
 
 // The few cards a read returns probe their own party by key instead of hashing every role and link.
 const reviewPartyFacts = (
@@ -732,9 +757,12 @@ const cardDeal = (reference: string) => (field: string) =>
 
 // What the draft's own email's suggestions name. A suggestion on another email in the thread is not evidence,
 // and an open filing question is the doubt itself rather than an answer. Two distinct values already mean doubt.
-const draftEvidence = (field: string) => sql`
+const draftEvidence = (
+	field: string,
+	source = sql.ref("card.email_activity_id"),
+) => sql`
 	select distinct (ref->>${field})::uuid from jsonb_array_elements(coalesce(card.suggestions, '[]')) ref
-	where (ref->>'activity_id')::uuid = card.email_activity_id and ref->>${field} is not null
+	where (ref->>'activity_id')::uuid = ${source} and ref->>${field} is not null
 		and ref->>'kind' not in ('file_to_deal', 'possible_new_deal')
 	limit 2`;
 
@@ -742,15 +770,69 @@ const draftParty = sql<string | null>`(
 	select min(party::text)::uuid from (${draftEvidence("party_id")}) evidence(party) having count(distinct party) = 1
 )`;
 
-function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
+const mailDay = (at: string) =>
+	sql`(${at}::timestamptz at time zone 'America/Chicago')::date`;
+
+function replyDisplayDeal(
+	source = sql.ref<string | null>("card.email_activity_id"),
+) {
+	return homeDisplayDeal({
+		explicit: draftEvidence("deal_id", source),
+		building: draftEvidence("property_id", source),
+		source,
+		party: draftEvidence("party_id", source),
+	});
+}
+
+function dealMailMembers(
+	draft: boolean,
+	draftDeal: RawBuilder<HomeDisplayDeal | null>,
+) {
+	const ref = cardDeal("member");
+	const memberDeal = homeDisplayDeal({
+		explicit: ref("deal_id"),
+		building: ref("property_id"),
+		source: ref("activity_id"),
+		party: ref("party_id"),
+	});
+	return sql`(
+		select jsonb_agg(jsonb_build_object('id', evidence.id, 'flagged', d.needs_attention))
+		from (
+			select ref.id, ref.deal ->> 'id' as deal_id
+			from (
+				select ${ref("id")} as id, ${memberDeal} as deal
+				from jsonb_array_elements(coalesce(card.suggestions, '[]') || coalesce(card.filing_members, '[]')) member
+				where member ->> 'activity_kind' = 'email'
+					and member ->> 'activity_id' is not null
+			) ref
+			${
+				draft
+					? sql`union select card.id, ${draftDeal} ->> 'id'
+				where card.status in ('pending', 'approved', 'failed')`
+					: sql`
+				union select r.id, ${replyDisplayDeal(sql.ref("r.email_activity_id"))} ->> 'id'
+				from reply_draft r where r.id = (card.fallback_reply_draft ->> 'id')::uuid and r.status in ('approved', 'failed')`
+			}
+		) evidence join deal d on d.id = evidence.deal_id::uuid
+	)`;
+}
+
+function draftCards(
+	limit: number | null,
+	filter?: RawBuilder<boolean>,
+	urgencyAt?: string,
+) {
+	const displayDeal = replyDisplayDeal();
 	return sql<Draft>`
 		select card.*, ${summaryFields},
-			${homeDisplayDeal({
-				explicit: draftEvidence("deal_id"),
-				building: draftEvidence("property_id"),
-				source: sql.ref("card.email_activity_id"),
-				party: draftEvidence("party_id"),
-			})} as display_deal,
+			${displayDeal} as display_deal,
+			${
+				urgencyAt
+					? sql`
+				${homeVendorParty(draftParty, mailDay(urgencyAt))} as vendor_party_id,
+				${dealMailMembers(true, displayDeal)} as deal_mail_members,`
+					: sql``
+			}
 			${draftParty} as reference_party_id,
 			${reviewPartyFacts(draftParty)} as party_facts
 		from draft_cards card
@@ -760,16 +842,28 @@ function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
 	`;
 }
 
-function suggestionCards(limit: number | null, filter?: RawBuilder<boolean>) {
+function suggestionCards(
+	limit: number | null,
+	filter?: RawBuilder<boolean>,
+	urgencyAt?: string,
+) {
 	const target = cardDeal("card.reference");
+	const displayDeal = homeDisplayDeal({
+		explicit: target("deal_id"),
+		building: target("property_id"),
+		source: sql.ref("card.activity_id"),
+		party: target("party_id"),
+	});
 	return sql<Suggestion>`
 		select card.*, ${summaryFields},
-			${homeDisplayDeal({
-				explicit: target("deal_id"),
-				building: target("property_id"),
-				source: sql.ref("card.activity_id"),
-				party: target("party_id"),
-			})} as display_deal,
+			${displayDeal} as display_deal,
+			${
+				urgencyAt
+					? sql`
+				${homeVendorParty(target("party_id"), mailDay(urgencyAt))} as vendor_party_id,
+				${dealMailMembers(false, displayDeal)} as deal_mail_members,`
+					: sql``
+			}
 			${target("party_id")} as reference_party_id,
 			${reviewPartyFacts(target("party_id"))} as party_facts
 		from suggestion_cards card
@@ -779,11 +873,25 @@ function suggestionCards(limit: number | null, filter?: RawBuilder<boolean>) {
 	`;
 }
 
-// A review about a known contact with no deal leads with that contact's domain; its action stays the subtag.
+export function vendorPartyField(
+	category: HomeTaskCategory | undefined,
+	card: {
+		vendor_party_id?: string | null | undefined;
+		display_deal?: HomeDisplayDeal | null | undefined;
+	},
+) {
+	const id = card.vendor_party_id;
+	return id &&
+		!card.display_deal &&
+		(category === "Vendor Hunt" || category === "Vendor Nurture")
+		? { vendor_party_id: id }
+		: {};
+}
+
 function reviewPartyCategory(
 	card: Pick<
 		EmailContext,
-		"display_deal" | "reference_party_id" | "party_facts"
+		"display_deal" | "reference_party_id" | "party_facts" | "vendor_party_id"
 	>,
 ) {
 	const party_id = card.reference_party_id;
@@ -799,7 +907,12 @@ function reviewPartyCategory(
 		prospect: facts.prospect,
 		vendor_warm: facts.warm,
 	});
-	return task_category === "Task" ? {} : { task_category };
+	return task_category === "Task"
+		? {}
+		: {
+				task_category,
+				...vendorPartyField(task_category, card),
+			};
 }
 
 type ReviewSource = "email_proposal" | "capture_session" | "notification";
@@ -1317,6 +1430,7 @@ export async function readHomeReviewCards(
 		released,
 		requireMailbox,
 	});
+	const urgencyAt = dashboard && !scope ? at : undefined;
 	const bySuggestion =
 		scope?.kind === "suggestion"
 			? sql<boolean>`${scope.id}::uuid = any(pending_member_ids)`
@@ -1327,6 +1441,7 @@ export async function readHomeReviewCards(
 			emailActivityIds
 				? sql`card.email_activity_id = any(${emailActivityIds}::uuid[])`
 				: bySuggestion,
+			urgencyAt,
 		),
 		userId,
 		"reply_draft",
@@ -1339,6 +1454,7 @@ export async function readHomeReviewCards(
 				: emailActivityIds
 					? sql`card.activity_id = any(${emailActivityIds}::uuid[])`
 					: bySuggestion,
+			urgencyAt,
 		),
 		userId,
 		"proposal",
@@ -1395,6 +1511,7 @@ export async function readHomeReviewCards(
 			deal_id: null,
 			...(draft.display_deal && { display_deal: draft.display_deal }),
 			...reviewPartyCategory(draft),
+			...(urgencyAt && { deal_mail_members: draft.deal_mail_members }),
 			due_on: dashboard && !draft.suggestions ? null : draft.due_on,
 			merged_source_ids: [
 				draft.id,
@@ -1450,6 +1567,7 @@ export async function readHomeReviewCards(
 					display_deal: suggestion.display_deal,
 				}),
 				...reviewPartyCategory(suggestion),
+				...(urgencyAt && { deal_mail_members: suggestion.deal_mail_members }),
 				due_on: suggestion.due_on,
 				proposal_id: suggestion.id,
 				ball_user_id: suggestion.ball_user_id,

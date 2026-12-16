@@ -1905,6 +1905,7 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 	assert.equal(cards.filter((row) => row.action_id === hunt).length, 1);
 	assert.partialDeepStrictEqual(card(hunt), {
 		task_category: "Vendor Hunt",
+		vendor_party_id: company,
 		title: "First contact with a vendor",
 		contact: null,
 	});

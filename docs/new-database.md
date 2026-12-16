@@ -247,6 +247,10 @@ Service urgency, explicitly assigned work and uncertain suggestions are differen
 
 Home distinguishes work the partner can act on, evidence requiring a decision, and work waiting on someone else. Show what is known even if an unrelated read fails. [Home](screens/home-inbox.md)
 
+### Tuesday vendor focus
+
+A private sprint records the partner’s choices. Counts use current records for that Central day so an undone step loses its credit. [Decision log](decisions.md), [migration](../schema/add-home-vendor-focus.sql).
+
 ### Saved action links
 
 A saved link points to the exact review or record and still requires current authorization. The link alone does not confer authority to open private mail or decide an action.

@@ -32,10 +32,12 @@ import { homeDisplayDeal } from "./home-deal-context.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
+	homeVendorParty,
 	readHomeDealDecisions,
 	readHomeMailPriorities,
 	readHomeReviewCards,
 	readHomeReviewDisposition,
+	vendorPartyField,
 } from "./home-inbox-review.ts";
 import {
 	type CompletionReview,
@@ -94,6 +96,7 @@ const QUIET_LIMIT = 10;
 
 interface Step extends HomeStep, HomeStepTarget {
 	party_role?: string | null;
+	vendor_party_id?: string | null;
 	vendor_warm?: boolean;
 	id: string;
 	party_id: string | null;
@@ -174,6 +177,7 @@ function stepSelect(
 			${
 				view === "home-inbox.v6"
 					? sql`target.party_role,
+			${!cover ? sql`${homeVendorParty(sql.ref("s.party_id"), today)} as vendor_party_id,` : sql``}
 			coalesce(s.party_id in (
 				select link.party_id from activity_about link join activity a on a.id = link.activity_id
 				where a.kind in ('email', 'call', 'meeting')
@@ -394,6 +398,7 @@ function stepCard(
 		base_version,
 		...stepPresentation(copy, step.lead_reminder),
 		...(task_category && { task_category, contact: null }),
+		...vendorPartyField(task_category, step),
 		...(step.display_deal && { display_deal: step.display_deal }),
 		primary_action: done ? "Open" : "Mark done",
 		activity_at: iso(step.activity_at),
@@ -1006,6 +1011,18 @@ async function readInboxSnapshot(
 			item,
 		]),
 	);
+	const urgentReleases = new Set(
+		attention.flatMap((item) =>
+			item.tier !== 1
+				? []
+				: item.proposal_id
+					? [item.proposal_id]
+					: item.source_kind === "reply_draft" ||
+							item.source_kind === "proposal"
+						? [item.source_id]
+						: [],
+		),
+	);
 	const mailProposals = new Set(mail.flatMap((card) => card.merged_source_ids));
 	const asks = await readPartnerAsks(db, userId, { home: true, limit });
 	const items = [
@@ -1028,7 +1045,27 @@ async function readInboxSnapshot(
 							!cleared.has(`reply_draft:${id}`),
 					),
 			)
-			.map((card) => {
+			.map(({ deal_mail_members, ...card }) => {
+				const fallback =
+					"fallback_reply_draft" in card ? card.fallback_reply_draft : null;
+				const waitingDraft =
+					fallback?.status === "approved" && !urgentReleases.has(fallback.id)
+						? fallback.id
+						: null;
+				const urgent_mail_ids =
+					card.section === "inbox" &&
+					!card.waiting_reason &&
+					card.source_state !== "working"
+						? (deal_mail_members ?? [])
+								.filter(
+									({ id, flagged }) =>
+										(flagged || urgentReleases.has(id)) &&
+										id !== waitingDraft &&
+										!cleared.has(`suggestion:${id}`) &&
+										!cleared.has(`reply_draft:${id}`),
+								)
+								.map(({ id }) => id)
+						: [];
 				const released = [
 					attentionByItem.get(card.item_id),
 					...card.merged_source_ids.map((id) =>
@@ -1042,6 +1079,7 @@ async function readInboxSnapshot(
 					...card,
 					unseen: released.some((item) => item?.unseen) || card.unseen,
 					...(ask && { partner_ask_id: ask.source_id }),
+					...(urgent_mail_ids.length && { urgent_mail_ids }),
 				};
 			}),
 		...docAttention

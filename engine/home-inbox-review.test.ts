@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, type TestContext, test } from "node:test";
+import type { DealDecisions } from "../shared/doc-deal-decisions.ts";
 import { senderLabel } from "./home-email-thread.ts";
 import { emailSuggestionTitle } from "./home-email-title.ts";
 import { nextPartnerRead } from "./next-connection.ts";
@@ -2999,6 +3000,12 @@ test("A review about a known vendor with no deal leads with the vendor's domain"
 	assert.equal(card.deal_id, null);
 	assert.equal(Object.hasOwn(card, "display_deal"), false);
 	assert.equal(card.task_category, "Vendor Nurture");
+	assert.equal(Object.hasOwn(card, "vendor_party_id"), false);
+	const v6 = await dashboard("partner_a", "home-inbox.v6");
+	const focusCard = [...(v6.inbox ?? []), ...v6.reminders].find(
+		(item) => item.proposal_id === step,
+	);
+	assert.equal(focusCard?.vendor_party_id, known);
 });
 
 test("A reply draft takes deal context only from its own email, and doubt there stops the search", async () => {
@@ -3074,4 +3081,102 @@ test("A reply draft takes deal context only from its own email, and doubt there 
 	const vendorDraft = draft(drafts[3]);
 	assert.equal(Object.hasOwn(vendorDraft, "display_deal"), false);
 	assert.equal(vendorDraft.task_category, "Vendor Nurture");
+});
+
+test("v6 urgency follows the exact active deal mail member and keeps decision coverage IDs", async () => {
+	const urgent = id(1510),
+		flagged = id(1511),
+		routine = id(1512),
+		draft = id(1513);
+	const thirdDeal = id(1500);
+	const coveredMail = id(1505),
+		coveredDraft = id(1514);
+	const blockedMail = id(1506),
+		blockedDraft = id(1515);
+	await db.query(`begin;
+		set local engine.user_id = '${partner}';
+		update deal set needs_attention = true where id = '${suggestedDeal}';
+		insert into deal (id, name, owner_user_id) values ('${thirdDeal}', 'Example Routine Deal', '${partner}');
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at)
+			select id, 'email', '2026-01-10'::date + (position::int - 1)
+			from unnest(array['${id(1501)}','${id(1502)}','${id(1503)}','${id(1504)}']::uuid[]) with ordinality a(id, position);
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+			select id, '<' || id || '@example.test>', 'Example urgent thread', 'pat@example.test', 'Example evidence', 'Review the example.'
+			from activity where id between '${id(1501)}' and '${id(1504)}';
+		insert into email_mailbox (activity_id, user_id)
+			select activity_id, '${partner}' from email where conversation_id = 'Example urgent thread';
+		insert into activity_about (activity_id, deal_id) values
+			('${id(1501)}', '${deal}'), ('${id(1502)}', '${suggestedDeal}'), ('${id(1503)}', '${thirdDeal}');
+		insert into activity_about (activity_id, party_id) values ('${id(1504)}', '${knownContact}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at) values
+			('${urgent}', 'next_step', '${id(1501)}', 'email', 'Review the example.', 'old_system', '${deal}', 'Check urgent evidence', '${partner}', '2026-01-14T14:00Z'),
+			('${flagged}', 'next_step', '${id(1502)}', 'email', 'Review the example.', 'old_system', '${suggestedDeal}', 'Check flagged evidence', '${partner}', '2026-01-14T14:00Z'),
+			('${routine}', 'next_step', '${id(1503)}', 'email', 'Review the example.', 'old_system', '${thirdDeal}', 'Check routine evidence', '${partner}', '2026-01-14T14:00Z');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${id(1504)}', '${partner}', 'old_system', 'Reply to the unrelated sibling', 'Example reply.', 'Review the example.');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+			values ('${partner}', 'proposal', '${urgent}', 1)
+			on conflict (recipient_id, source_kind, source_id) do update set tier = 1, release_at = null;
+		insert into activity (id, kind, happened_at) values ('${coveredMail}', 'email', '2026-01-14');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${coveredMail}', '<coverage@example.test>', 'pat@example.test', 'Example terms', 'Proposed rent.');
+		insert into email_mailbox (activity_id, user_id) values ('${coveredMail}', '${partner}');
+		insert into activity_about (activity_id, deal_id) values ('${coveredMail}', '${suggestedDeal}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${coveredDraft}', '${coveredMail}', '${partner}', 'old_system', 'Reply on terms', 'Example reply.', 'Proposed rent.');
+		insert into activity (id, kind, happened_at) values ('${blockedMail}', 'email', '2026-01-14');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${blockedMail}', '<blocked@example.test>', 'pat@example.test', 'Example blocked reply', 'Example evidence.');
+		insert into email_mailbox (activity_id, user_id) values ('${blockedMail}', '${partner}');
+		insert into activity_about (activity_id, deal_id) values ('${blockedMail}', '${thirdDeal}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence, created_at)
+			values ('${blockedDraft}', '${blockedMail}', '${partner}', 'old_system', 'Reply', 'Example reply.', 'Example evidence.', '2026-01-14T16:00Z');
+		set local engine.job = '';
+		update reply_draft set status = 'approved', to_address = 'pat@example.test', cc_address = 'copy@example.test'
+			where id = '${blockedDraft}';
+		insert into reply_draft_release (draft_id, approved_revision, mailbox_user_id, manifest, manifest_sha256, review_required_at)
+			select id, revision, owner_user_id, jsonb_build_object('draft_id', id, 'approved_revision', revision,
+				'mailbox_user_id', owner_user_id, 'source_activity_id', email_activity_id, 'subject', subject, 'body', body,
+				'to', to_address, 'cc', cc_address, 'attachments', '[]'::jsonb), repeat('a', 64), '2026-01-14T17:00Z'
+			from reply_draft where id = '${blockedDraft}';
+		set local engine.job = 'mail_capture';
+		insert into doc_deal_decision (owner_user_id, activity_id, deal_id, basis_hash, reply_id)
+			values ('${partner}', '${coveredMail}', '${suggestedDeal}', repeat('a',64), '${coveredDraft}');
+		commit;`);
+	const v6 = await dashboard("partner_a", "home-inbox.v6");
+	const card = v6.inbox?.find((item) => item.reply_draft_id === draft);
+	assert(card);
+	assert.deepEqual(
+		new Set(card.urgent_mail_ids as string[]),
+		new Set([urgent, flagged]),
+	);
+	assert.equal(Object.hasOwn(card, "deal_mail_members"), false);
+	const blocked = v6.inbox?.find(
+		(item) => item.reply_draft_id === blockedDraft,
+	);
+	assert.deepEqual(blocked?.urgent_mail_ids, [blockedDraft]);
+	const covered = v6.inbox?.find(
+		(item) => item.reply_draft_id === coveredDraft,
+	);
+	assert.deepEqual(covered?.urgent_mail_ids, [coveredDraft]);
+	const decisions = await request(
+		{ user: "partner_a" },
+		"doc/deal-decisions",
+		{},
+	);
+	assert.equal(decisions.status, 200);
+	const coverage = (await decisions.json<DealDecisions>()).decisions.find(
+		(decision) =>
+			decision.kind === "inbound" &&
+			decision.source.activity_id === coveredMail,
+	);
+	assert.partialDeepStrictEqual(coverage, {
+		covered: [{ kind: "reply", id: coveredDraft, version: 1 }],
+	});
+	for (const cards of [await inbox(), (await dashboard()).reminders]) {
+		const legacy = cards.find((item) => item.reply_draft_id === draft);
+		assert(legacy);
+		assert.equal(Object.hasOwn(legacy, "urgent_mail_ids"), false);
+	}
 });

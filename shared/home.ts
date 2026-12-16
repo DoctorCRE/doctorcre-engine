@@ -50,6 +50,8 @@ export type HomeDashboardCard = Partial<HomeDealStakes> & {
 	doc_note?: HomeDocNotice;
 	item_id: string;
 	display_deal?: HomeDisplayDeal;
+	urgent_mail_ids?: string[];
+	vendor_party_id?: string;
 	surfaced_early?: OpportunitySource;
 	research_only?: true;
 };
