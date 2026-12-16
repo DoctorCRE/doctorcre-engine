@@ -10,7 +10,7 @@ The App sends signed-in partner work through the Engine's named PartnerApp bindi
 
 The Engine owns the brokerage's current shared records. The App, Studio and agents change them through Engine operations. The Engine attributes human approvals and job effects separately. Outlook is authoritative for the original mailbox and calendar. An Outlook filing is shared only within its approved scope. The mailbox owner retains authority to edit and send drafts.
 
-[Ask Doc](screens/doc.md) keeps chat and attachments private to the signed-in partner. The Mac link uses the partner's chosen local plan first. The [prepaid backup](new-database.md#doc-backup) can take eligible waiting work. A partner confirms changes to business records. A separately approved client website or chat share exposes the exact reviewed result to its intended audience. [Doc harness](doc-harness/README.md)
+[Ask Doc](screens/doc.md) keeps chat and attachments private to the signed-in partner. The Mac link uses the partner's chosen local plan first. The [prepaid backup](new-database.md#doc-backup) can take eligible waiting work. A partner confirms changes in live chat. A [Home card note](screens/doc.md#leave-a-note-on-home) can authorize one internal change to the selected item while the partner is away. A separately approved client website or chat share exposes the exact reviewed result to its intended audience. [Doc harness](doc-harness/README.md)
 
 ## Territory Radar
 

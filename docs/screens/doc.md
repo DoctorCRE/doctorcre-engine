@@ -12,6 +12,14 @@ Suggestions reflect the work in view, including overdue steps, new inquiries, co
 
 A draft or conversation keeps its original context when the selection changes. Use **Ask about** to switch to the new selection. **Recent chats** opens the chat list in the panel. When Doc finishes while the panel is closed on the same page, the navigation shows a quiet dot and the answer stays unread until opened. The same review and confirmation controls apply in both layouts.
 
+## Leave a note on Home
+
+**Leave note & clear** gives Doc one instruction for the selected item. Home advances when the Engine accepts the note. A new revision brings the work back. An open item without a return time can come back the next Central day. **Ask Doc** starts a live conversation and leaves the card in place.
+
+Check **Doc handled** for the result. If Doc needs a choice, reply on Home or open the private chat. A waiting notice opens the same conversation. Use **Retry** for a failed attempt while the item is unchanged. If the source changed, review the current item before giving a new instruction.
+
+The note and follow-up conversation stay private, even when you share a chat. A step edit or an explicit record note follows the record's usual visibility. [Limits on background changes](../decisions.md#sign-in-live-and-doc)
+
 ## Full page
 
 The page stays fixed while the conversation and chat list scroll independently. A chat opens at its latest turn. Turns label the speakers You and Doc. Each speaker line stays at the top while its words scroll under it. Doc writes plain text on the sheet. The partner's questions sit on a soft fill, with no bubbles or avatars. On a computer the header's right side, over the conversation, holds the source context, model choice and applicable lead-job and sharing actions.

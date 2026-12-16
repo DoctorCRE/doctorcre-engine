@@ -118,6 +118,7 @@ import {
 import { readDocOntologyPin } from "./doc-ontology.ts";
 import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import { proposeDocPreference } from "./doc-preferences.ts";
+import { isHomeDocTurn } from "./doc-prompt.ts";
 import {
 	discardDocReuse,
 	expireDocTurns,
@@ -154,6 +155,11 @@ import { taskGuidance } from "./doc-task-guidance.ts";
 import { readTemplateReview } from "./doc-template-review.ts";
 import { changeWatch, readWatches, watchChoices } from "./doc-watches.ts";
 import { failureKind } from "./failure.ts";
+import {
+	bindHomeCommand,
+	docWaitingReason,
+	homeCommand,
+} from "./home-doc-notes.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import {
@@ -162,8 +168,8 @@ import {
 	setNextReadViewer,
 } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
-import { userStamp } from "./next-door.ts";
-import { ACTING_USER, stampNextSave } from "./next-save.ts";
+import { type NextSaveEnv, userStamp } from "./next-door.ts";
+import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
@@ -184,8 +190,9 @@ import {
 	vendorOutreachSource,
 } from "./vendors/read.ts";
 
-type DocEnv = WriterEnv &
-	PartnerSessionEnv &
+type DocEnv = WriterEnv & {
+	Variables: Partial<NextSaveEnv["Variables"]>;
+} & PartnerSessionEnv &
 	DatabaseEnv & { Bindings: DocSkillBindings };
 type DocTransaction = Transaction<DB>;
 
@@ -601,8 +608,8 @@ const queued = sql`t.state = 'queued'`;
 const actingLink = sql`link as materialized (select * from ${docLinkState(ACTING_USER)} l)`;
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
 	t.has_question_files,
-	nullif(t.context - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft' - 'debrief', '{}'::jsonb) as context,
-	t.answer - 'answered_model' - 'guidance_digest' - 'undo' as answer, t.idempotency_key,
+	nullif(t.context - 'home_note' - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft' - 'debrief', '{}'::jsonb) as context,
+	t.answer - 'home_effect' - 'answered_model' - 'guidance_digest' - 'undo' as answer, t.idempotency_key,
 	t.context ->> 'second_opinion_of' as second_opinion_of,
 	t.answer -> 'answered_model' as answered_model,
 	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
@@ -610,14 +617,7 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 	t.state,
 	case when t.state = 'working' then t.claim_state -> 'progress' end as progress,
 	case when t.state = 'failed' then 'Doc lost this turn; ask again' end as failure_reason,
-	case when ${queued} then coalesce(link.reason, case link.status
-		when 'not_set_up' then 'Doc isn''t set up on your Mac yet.'
-		when 'mac_off' then 'Doc answers when your Mac is on.'
-		when 'signed_out' then 'Sign in to Claude Code on your Mac.'
-		when 'unavailable' then 'Doc cannot start chat on your Mac right now.'
-		when 'plan_limited' then 'Doc is paused until your Claude plan resets.'
-		when 'ready' then 'Doc is waiting for a free slot on your Mac.'
-	end) end as waiting_reason,
+	case when ${queued} then ${docWaitingReason} end as waiting_reason,
 	case when ${queued} then link.readiness_code end as waiting_reason_code,
 	case when ${queued} then coalesce(t.context #>> '{opinion_model,provider}',
 		link.provider) end as waiting_provider,
@@ -939,6 +939,7 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 function opinionContext(context: Turn["context"]) {
 	if (!isArguments(context)) return null;
 	const {
+		home_note: _homeNote,
 		tour_evidence: _tourEvidence,
 		knowledge_draft: _knowledgeDraft,
 		debrief: _debrief,
@@ -1155,7 +1156,7 @@ async function forkChat(
 	const {
 		rows: [anchor],
 	} = await sql<BranchTurn>`${branchHistory(conversation)}
-		select t.id, t.position, t.state, t.context ${turnsOnBranch}
+		select t.id, t.position, t.state, nullif(t.context-'home_note','{}'::jsonb) as context ${turnsOnBranch}
 		and t.id = ${edit.turn_id}`.execute(tx);
 	if (!anchor) return reject(404, "not_found");
 	if (
@@ -1220,6 +1221,105 @@ async function forkChat(
 	return { id: branch.id, anchor };
 }
 
+async function lockReservation(tx: DocTransaction, key: string) {
+	await lockDocQueue(tx, ACTING_USER);
+	await sql`select pg_advisory_xact_lock(hashtextextended(
+		'doc:' || ${ACTING_USER}::text || ':' || ${key}, 0))`.execute(tx);
+	return tx
+		.selectFrom("doc_turn")
+		.select(["id", "conversation_id", "request_hash"])
+		.where("owner_user_id", "=", ACTING_USER)
+		.where("idempotency_key", "=", key)
+		.executeTakeFirst();
+}
+
+async function reserveHome(
+	tx: DocTransaction,
+	command: z.infer<typeof homeCommand>,
+	conversation_id: string,
+	turn_id: string,
+) {
+	const key = command.idempotency_key;
+	if (await lockReservation(tx, key)) reject(409, "key_reuse");
+	if (command.action !== "leave") await lockChat(tx, conversation_id);
+	const { binding, question } = await bindHomeCommand(tx, command);
+	if (command.action === "leave")
+		await tx
+			.insertInto("doc_conversation")
+			.values({ id: conversation_id, owner_user_id: ACTING_USER })
+			.execute();
+	await tx
+		.insertInto("doc_turn")
+		.values({
+			id: turn_id,
+			conversation_id,
+			owner_user_id: ACTING_USER,
+			position: nextPosition(conversation_id),
+			idempotency_key: key,
+			request_hash: sortedHash({ mode: "home-doc-note", command, binding }),
+			question,
+			context: { home_note: binding },
+			state: "queued",
+		})
+		.execute();
+	recordDocTurnChange(tx, turn_id, "queued");
+}
+
+async function submitHomeNote(c: Context<DocEnv>) {
+	const params = new URL(c.req.url).searchParams;
+	if (
+		!c.get("partner") ||
+		c.get("partnerSession")?.readOnly ||
+		c.get("stamp")?.job ||
+		c.req.header("Engine-Job") !== undefined ||
+		params.has("cover")
+	)
+		return reject(403, "AUTHORIZATION_REFUSED");
+	if (
+		!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type") ?? "") ||
+		params.size
+	)
+		return reject(400, "invalid_json");
+	const body: unknown = await c.req.json().catch(() => null);
+	const parsed = homeCommand.safeParse(body);
+	if (!parsed.success) return reject(400, "invalid_field_value");
+	const command = parsed.data;
+	if (command.action !== "retry")
+		command.question = docQuestion(command.question);
+	const result = await transact(c, async (tx) => {
+		const { rows } =
+			await sql`select 1 where knowledge_partner() is not null`.execute(tx);
+		if (!rows.length) return reject(403, "AUTHORIZATION_REFUSED");
+		const conversation_id =
+			command.action === "leave"
+				? crypto.randomUUID()
+				: command.conversation_id;
+		const turn_id = crypto.randomUUID();
+		// A different partner's receipt is invisible under RLS. Let its unique key win before checking the source.
+		return saveNextChange(
+			tx,
+			{
+				verb: "home-doc-note",
+				args: command,
+				stamp: { user: c.get("partner").slug },
+				partnerReceipt: true,
+			},
+			async () => ({ conversation_id, turn_id }),
+			async (tx, receipt) => {
+				if (!receipt.replayed)
+					await reserveHome(tx, command, conversation_id, turn_id);
+				return receipt;
+			},
+		);
+	});
+	return c.json(result, 202);
+}
+
+const nextPosition = (conversation_id: string) => sql<number>`(
+	select coalesce(max(position), 0) + 1 from doc_turn
+	where conversation_id = ${conversation_id} and owner_user_id = ${ACTING_USER}
+)`;
+
 async function reserve(
 	tx: DocTransaction,
 	{ key, args, edit, files, knowledgeDraft, debrief }: Ask,
@@ -1233,7 +1333,6 @@ async function reserve(
 		standing?: boolean;
 	} = {},
 ) {
-	await lockDocQueue(tx, ACTING_USER);
 	const request_hash = sortedHash(
 		skillLaunch === "button"
 			? { context: args.context, conversation_id: args.conversation_id }
@@ -1243,14 +1342,7 @@ async function reserve(
 					? { ...args, files: files.map(({ metadata }) => metadata) }
 					: args,
 	);
-	await sql`select pg_advisory_xact_lock(hashtextextended(
-		'doc:' || ${ACTING_USER}::text || ':' || ${key}, 0))`.execute(tx);
-	const prior = await tx
-		.selectFrom("doc_turn")
-		.select(["id", "conversation_id", "request_hash"])
-		.where("owner_user_id", "=", ACTING_USER)
-		.where("idempotency_key", "=", key)
-		.executeTakeFirst();
+	const prior = await lockReservation(tx, key);
 	if (prior && prior.request_hash !== request_hash) reject(409, "key_reuse");
 
 	const existing = prior?.conversation_id ?? args.conversation_id;
@@ -1330,6 +1422,7 @@ async function reserve(
 	}
 
 	const active = latest?.state === "working" || latest?.state === "queued";
+	if (active && isHomeDocTurn(latest.context)) reject(409, "turn_in_progress");
 	if (skillLaunch && (active || latest?.state === "waiting"))
 		reject(409, "turn_in_progress");
 	if (latest?.state === "waiting") throw new DocTurnConflict("turn_waiting");
@@ -1460,12 +1553,7 @@ async function reserve(
 			? null
 			: await proposeDocPreference(tx, args.question);
 	const state = active ? "waiting" : answer ? "answered" : "queued";
-	const position =
-		fork?.anchor.position ??
-		sql`(
-		select coalesce(max(position), 0) + 1 from doc_turn
-		where conversation_id = ${conversation_id} and owner_user_id = ${ACTING_USER}
-	)`;
+	const position = fork?.anchor.position ?? nextPosition(conversation_id);
 	const {
 		rows: [turn],
 	} = await sql<Turn>`
@@ -1871,20 +1959,25 @@ async function previewOrCreateShare(
 		if (!recipient)
 			return reject(422, "invalid_field_value", ["recipient_user_id"]);
 		const { rows } = await sql<
-			Parameters<typeof prepareDocShareTurn>[0]
-		>`${branchHistory(id)}
-			select t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.question,
+			Parameters<typeof prepareDocShareTurn>[0] & { private_home: boolean }
+		>`${branchHistory(id)}, home as (
+				select min(t.position) as first_private ${turnsOnBranch} and t.context ? 'home_note'
+			)
+			select coalesce(t.position >= (select first_private from home), false) as private_home,
+				t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.question,
 				t.answer, t.context, t.share_sources, t.has_question_files,
 				to_jsonb(t) @> '{"continuity_sources_complete":true}'::jsonb as continuity_sources_complete ${turnsOnBranch}
 			and t.state = 'answered' and not coalesce(t.context ? 'second_opinion_of', false)
 			order by t.position`.execute(tx);
 		const history = JSON.stringify(
-			rows.map((turn) =>
-				prepareDocShareTurn({
-					...turn,
-					context: withoutCapabilities(turn.context),
-				}),
-			),
+			rows
+				.filter((turn) => !turn.private_home)
+				.map((turn) =>
+					prepareDocShareTurn({
+						...turn,
+						context: withoutCapabilities(turn.context),
+					}),
+				),
 		);
 		const {
 			rows: [projection],
@@ -2308,9 +2401,10 @@ export function docRoutes() {
 						${conversationRows} and c.id = ${id}`.execute(tx);
 					if (!chat) return reject(404, "not_found");
 					const { forked_from, ...conversation } = chat;
-					const { rows: turns } =
-						await sql<Turn>`${branchHistory(id)}, ${actingLink}
-						select ${turnFields}
+					const { rows: turns } = await sql<
+						Turn & { is_home: boolean }
+					>`${branchHistory(id)}, ${actingLink}
+						select ${turnFields}, t.context ? 'home_note' as is_home
 						from branch b join doc_turn t on t.conversation_id = b.chat_id
 						cross join link
 						where ${branchTurnFilter}
@@ -2328,7 +2422,12 @@ export function docRoutes() {
 						turns.map((turn) => turn.id),
 					);
 					const { turns: projectedTurns, clauseDraftComments } =
-						await projectTurnContexts(tx, turns);
+						await projectTurnContexts(
+							tx,
+							turns.map(({ is_home, ...t }) =>
+								is_home ? { ...t, home_note: true as const } : t,
+							),
+						);
 					const visible: Turn[] = [];
 					for (const turn of projectedTurns)
 						visible.push(await projectDebrief(tx, turn, debrief));
@@ -2473,6 +2572,7 @@ export function docRoutes() {
 		.post("/skill-sessions/vendor/:id/vendor_outreach/recipient", (c) =>
 			recheckVendorRecipient(c, c.req.param("id")),
 		)
+		.post("/home-notes", submitHomeNote)
 		.post(
 			"/turns",
 			bodyLimit({

@@ -127,6 +127,7 @@ import {
 	templateDraftInput,
 } from "./email-templates/draft.ts";
 import { homeDocAction } from "./home-doc-action.ts";
+import { homeNotes, objective } from "./home-doc-notes.ts";
 import {
 	reservoirSearchInput,
 	searchLeadReservoir,
@@ -2986,11 +2987,16 @@ export function registerDocTools(
 		},
 		() =>
 			read(async (db, { remember, incomplete }) => {
+				const at = new Date().toISOString();
+				const cleared = ownerDb
+					? new Set((await homeNotes(ownerDb, at)).notes.cleared.map(objective))
+					: undefined;
 				const { items, total } = await readDocAttention(
 					db,
 					partnerId,
 					partner,
-					new Date().toISOString(),
+					at,
+					cleared,
 				);
 				// The queue can change independently of any one cited record.
 				incomplete();

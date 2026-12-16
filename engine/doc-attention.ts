@@ -37,8 +37,14 @@ export async function readDocAttention(
 	partnerId: string,
 	partner: string,
 	at: string,
+	cleared?: ReadonlySet<string>,
 ) {
-	const { cards, attention } = await readHomeAttentionInbox(db, partnerId, at);
+	const { cards, attention } = await readHomeAttentionInbox(
+		db,
+		partnerId,
+		at,
+		cleared,
+	);
 	const deals = await readFlaggedBoardDeals(
 		db,
 		{ workspace: "all", account: null },

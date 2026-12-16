@@ -24,6 +24,7 @@ import {
 	type ReleasedAttentionItem,
 	readActionableDocAttention,
 	releasedAttentionRows,
+	visibleAttention,
 } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import { failureKind } from "./failure.ts";
@@ -82,6 +83,7 @@ import type { NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
+import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { ActivityContact } from "./plain-activity.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
@@ -784,6 +786,7 @@ async function readInboxSnapshot(
 	now: string,
 	writer?: string,
 	requireMailbox = false,
+	hidden?: ReadonlySet<string>,
 ) {
 	const dashboard = view !== "list";
 	const at = sql`${now}::timestamptz`;
@@ -900,7 +903,7 @@ async function readInboxSnapshot(
 		deal_stakes = {},
 		completion_reviews = [],
 		draft_deliveries = [],
-		attention = [],
+		attention: released = [],
 		agenda = null,
 		quiet_follow_ups = [],
 		warm_replies = [],
@@ -909,14 +912,23 @@ async function readInboxSnapshot(
 		view === "home-inbox.v6" && agenda
 			? await readAgendaPreps(db, userId, agenda, now)
 			: noPreps;
+	const doc =
+		view === "home-inbox.v6" && writer
+			? await readActionableDocAttention(writer, userId, now)
+			: undefined;
+	const cleared = doc?.cleared ?? hidden ?? new Set<string>();
+	const attention = visibleAttention(released, cleared);
 	const eligibleSteps = dashboard
-		? rows.filter((step) =>
-				step.lead_reminder
-					? Boolean(
-							step.due_on && (step.due_on <= today || step.lead_reminder.early),
-						)
-					: homeStepEligible(step, today),
-			)
+		? rows
+				.filter((step) => !cleared.has(stepItemId(step)))
+				.filter((step) =>
+					step.lead_reminder
+						? Boolean(
+								step.due_on &&
+									(step.due_on <= today || step.lead_reminder.early),
+							)
+						: homeStepEligible(step, today),
+				)
 		: rows;
 	const openStepIds = new Set(
 		eligibleSteps
@@ -987,10 +999,7 @@ async function readInboxSnapshot(
 		requireMailbox,
 		activity,
 	);
-	const docAttention =
-		view === "home-inbox.v6" && writer
-			? await readActionableDocAttention(writer, userId, now)
-			: [];
+	const docAttention = doc?.rows ?? [];
 	const attentionByItem = new Map(
 		attention.map((item) => [
 			item.proposal_id ? `suggestion:${item.proposal_id}` : item.item_id,
@@ -1001,32 +1010,58 @@ async function readInboxSnapshot(
 	const asks = await readPartnerAsks(db, userId, { home: true, limit });
 	const items = [
 		...steps,
-		...updates,
+		...updates.filter((item) => !cleared.has(item.item_id)),
 		...asks.filter(
 			(ask) => !("proposal_id" in ask) || !mailProposals.has(ask.proposal_id),
 		),
-		...mail.map((card) => {
-			const released = [
-				attentionByItem.get(card.item_id),
-				...card.merged_source_ids.map((id) =>
-					attentionByItem.get(`suggestion:${id}`),
-				),
-			];
-			const ask = released.find((item) => item?.source_kind === "partner_ask");
-			return {
-				...card,
-				unseen: released.some((item) => item?.unseen) || card.unseen,
-				...(ask && { partner_ask_id: ask.source_id }),
-			};
-		}),
+		...mail
+			.filter(
+				(card) =>
+					!card.merged_source_ids.length ||
+					("fallback_reply_draft" in card && card.fallback_reply_draft) ||
+					card.filing_members?.some(
+						(m) => !cleared.has(`suggestion:${m.proposal_id}`),
+					) ||
+					card.merged_source_ids.some(
+						(id) =>
+							!cleared.has(`suggestion:${id}`) &&
+							!cleared.has(`reply_draft:${id}`),
+					),
+			)
+			.map((card) => {
+				const released = [
+					attentionByItem.get(card.item_id),
+					...card.merged_source_ids.map((id) =>
+						attentionByItem.get(`suggestion:${id}`),
+					),
+				];
+				const ask = released.find(
+					(item) => item?.source_kind === "partner_ask",
+				);
+				return {
+					...card,
+					unseen: released.some((item) => item?.unseen) || card.unseen,
+					...(ask && { partner_ask_id: ask.source_id }),
+				};
+			}),
 		...docAttention
-			.filter((item) => item.source_kind === "doc_child_job")
+			.filter(
+				(item) =>
+					item.source_kind === "doc_child_job" ||
+					item.source_kind === "doc_note",
+			)
 			.map((item) => ({
 				item_id: item.item_id,
 				source_id: item.source_id,
 				source_type: "notification",
 				kind: item.source_kind,
-				title: "Doc follow-up needs a retry",
+				title:
+					item.source_kind === "doc_child_job"
+						? "Doc follow-up needs a retry"
+						: "Doc needs your attention",
+				...(item.source_kind === "doc_note" && {
+					doc_note: doc?.notices.get(item.source_id),
+				}),
 				activity_at: iso(item.created_at),
 				open_url: item.open_url,
 				unseen: item.unseen,
@@ -1066,7 +1101,10 @@ async function readInboxSnapshot(
 		today,
 		stepRows: rows,
 		preps: preps.briefs,
-		quiet: quiet_follow_ups.map(quietFollowUp),
+		doc_notes: doc?.notes,
+		quiet: quiet_follow_ups
+			.filter((q) => !cleared.has(`quiet:${q.subject_type}:${q.party_id}`))
+			.map(quietFollowUp),
 		inquiry_count: bundle?.inquiry_count ?? 0,
 		warmReplies: warm_replies.map(formatWarmReply),
 	};
@@ -1096,6 +1134,7 @@ export async function readHomeInbox(
 		quiet,
 		inquiry_count,
 		warmReplies: warm_replies,
+		doc_notes,
 	} = await readInboxSnapshot(...args);
 	const contract = {
 		ok: true,
@@ -1116,6 +1155,7 @@ export async function readHomeInbox(
 		return {
 			...contract,
 			schema_version: view,
+			...(doc_notes && { doc_notes }),
 			attention_sweep: attentionSweepCard(attention),
 			meeting_preps: preps,
 			quiet_follow_ups: quiet,
@@ -1143,6 +1183,7 @@ export async function readHomeAttentionInbox(
 	db: Transaction<DB>,
 	userId: string,
 	at: string,
+	cleared?: ReadonlySet<string>,
 ) {
 	const { items, attention, today, stepRows } = await readInboxSnapshot(
 		db,
@@ -1151,6 +1192,7 @@ export async function readHomeAttentionInbox(
 		at,
 		undefined,
 		true,
+		cleared,
 	);
 	const buildingSteps = new Set(
 		stepRows.filter((step) => step.property_id !== null).map((step) => step.id),
@@ -1169,6 +1211,7 @@ export async function readHomeAttentionInbox(
 
 export const homeInbox = new Hono<
 	DatabaseEnv & {
+		Variables: Partial<PartnerSessionEnv["Variables"]>;
 		Bindings: {
 			HOME_INBOX_READ_SCHEMA?: string;
 			DATABASE_WRITER?: { connectionString: string };
@@ -1210,7 +1253,9 @@ homeInbox.get("/home/inbox", (c) => {
 			userId,
 			view.view,
 			now,
-			c.env.DATABASE_WRITER?.connectionString,
+			c.get("partnerSession")?.readOnly
+				? undefined
+				: c.env.DATABASE_WRITER?.connectionString,
 		),
 	);
 });

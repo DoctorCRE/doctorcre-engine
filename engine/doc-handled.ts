@@ -22,11 +22,13 @@ import {
 } from "./deals/call-capture.ts";
 import { recordSignal } from "./doc-preference-learning.ts";
 import { failureKind } from "./failure.ts";
+import { handledHomeNotes } from "./home-doc-notes.ts";
 import { homeDayAt } from "./home-steps.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
+import type { PartnerSessionEnv } from "./partner-session.ts";
 import { fit, fitting, isOneOf, isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 
@@ -72,6 +74,7 @@ async function handled(
 	tx: Transaction<DB>,
 	requested: string | undefined,
 	includeUpdates: boolean,
+	privateNotes: boolean,
 ): Promise<DocHandled> {
 	const day =
 		requested ??
@@ -115,6 +118,7 @@ async function handled(
 	].sort((a, b) => b.time.localeCompare(a.time));
 	return {
 		day,
+		...(privateNotes && { home_notes: await handledHomeNotes(tx, start, end) }),
 		count: items.filter((item) => item.state === "applied").length,
 		items,
 	};
@@ -212,7 +216,9 @@ async function undo(
 	return { effect, state: "undone" };
 }
 
-export const docHandledRoutes = new Hono<NextSaveEnv>()
+export const docHandledRoutes = new Hono<
+	NextSaveEnv & { Variables: Partial<PartnerSessionEnv["Variables"]> }
+>()
 	.get("/handled", async (c) => {
 		const day = c.req.query("day");
 		// The preceding App expects every row to be an email filing.
@@ -235,7 +241,14 @@ export const docHandledRoutes = new Hono<NextSaveEnv>()
 				"job",
 				async (tx) => {
 					await stampNextSave(tx, c.get("stamp"));
-					return handled(tx, day, view === "updates");
+					return handled(
+						tx,
+						day,
+						view === "updates",
+						!c.get("partnerSession")?.readOnly &&
+							!c.get("stamp").job &&
+							!c.req.queries("cover"),
+					);
 				},
 			);
 			return c.json(result);

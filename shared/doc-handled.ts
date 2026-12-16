@@ -35,7 +35,19 @@ export type HandledCall = HandledUpdate & {
 };
 
 export type HandledItem = HandledMail | HandledVendorFacts | HandledCall;
-export type DocHandled = { day: string; count: number; items: HandledItem[] };
+export type HandledHomeNote = {
+	conversation_id: string;
+	turn_id: string;
+	time: string;
+	text: string;
+	source_href: string | null;
+};
+export type DocHandled = {
+	day: string;
+	count: number;
+	items: HandledItem[];
+	home_notes?: HandledHomeNote[];
+};
 
 export type UndoHandled = { idempotency_key: string; effect: HandledEffect };
 export type HandledReceipt = {

@@ -6,6 +6,7 @@ import {
 	type AttentionTier,
 	readActionableDocAttention,
 	readReleasedAttention,
+	visibleAttention,
 } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
@@ -23,6 +24,7 @@ import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
+import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { fit, isInstant, isUuid, optional } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
@@ -130,6 +132,14 @@ async function readUpdates(
 	} satisfies UpdatesPage<{ source_id: string }>;
 }
 
+const attentionTitles = {
+	partner_ask: "Partner ask",
+	reply_draft: "Review reply draft",
+	doc_note: "Doc needs your attention",
+	doc_child_job: "Doc follow-up needs a retry",
+	proposal: "Review suggestion",
+	home_update: "Update",
+};
 async function readAttentionUpdates(
 	db: Transaction<DB>,
 	userId: string,
@@ -149,12 +159,12 @@ async function readAttentionUpdates(
 			'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor
 	`.execute(db);
 	if (!clock) throw new Error("Updates clock unavailable");
-	const released = await readReleasedAttention(db, userId, clock.at, tier);
-	if (tier === 1 && writer && !tab) {
-		released.push(
-			...(await readActionableDocAttention(writer, userId, clock.at)),
-		);
-	}
+	const all = await readReleasedAttention(db, userId, clock.at, tier);
+	const doc = writer
+		? await readActionableDocAttention(writer, userId, clock.at)
+		: undefined;
+	const released = doc ? visibleAttention(all, doc.cleared) : all;
+	if (doc && tier === 1 && !tab) released.push(...doc.rows);
 	const updates =
 		tab === "asks" ||
 		!released.some((item) => item.source_kind === "home_update")
@@ -205,14 +215,7 @@ async function readAttentionUpdates(
 			(tab === "asks" && item.source_kind !== "partner_ask")
 		)
 			return [];
-		const title =
-			item.source_kind === "partner_ask"
-				? "Partner ask"
-				: item.source_kind === "reply_draft"
-					? "Review reply draft"
-					: item.source_kind === "doc_child_job"
-						? "Doc follow-up needs a retry"
-						: "Review suggestion";
+		const title = attentionTitles[item.source_kind];
 		return [
 			{
 				time: item.created_at,
@@ -413,7 +416,10 @@ async function markAllRead(
 }
 
 export const updates = new Hono<
-	DatabaseEnv & { Bindings: NextSaveEnv["Bindings"] }
+	DatabaseEnv & {
+		Bindings: NextSaveEnv["Bindings"];
+		Variables: Partial<PartnerSessionEnv["Variables"]>;
+	}
 >()
 	.get("/updates", async (c) => {
 		const query = parseUpdatesQuery(
@@ -431,7 +437,9 @@ export const updates = new Hono<
 							db,
 							userId,
 							{ ...query, tab: query.tab, tier: query.tier },
-							c.env.DATABASE_WRITER?.connectionString,
+							c.get("partnerSession")?.readOnly || c.req.queries("cover")
+								? undefined
+								: c.env.DATABASE_WRITER?.connectionString,
 						)
 					: readUpdates(db, userId, { ...query, tab: query.tab }),
 		);
@@ -450,7 +458,9 @@ export const updates = new Hono<
 				db,
 				userId,
 				{ ...query, tab: undefined, tier: query.tier },
-				c.env.DATABASE_WRITER?.connectionString,
+				c.get("partnerSession")?.readOnly || c.req.queries("cover")
+					? undefined
+					: c.env.DATABASE_WRITER?.connectionString,
 			);
 			return { unread_count } satisfies UpdatesCount;
 		});
