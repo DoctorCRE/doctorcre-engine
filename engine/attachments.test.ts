@@ -1643,3 +1643,300 @@ test("mail capture files an attachment sent as other under the kind its name say
 	]);
 	assert.notEqual(image.document_id, sameName.document_id);
 });
+
+test("partners can list a deal's documents with App parity and fetch deal-scoped original bytes", async (t) => {
+	const deal = randomUUID();
+	const otherDeal = randomUUID();
+	const png = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	]);
+	const pngHash = createHash("sha256").update(png).digest("hex");
+	const pdfDoc = randomUUID();
+	const pdfV2Doc = randomUUID();
+	const pngDoc = randomUUID();
+	const missingDoc = randomUUID();
+	const otherDealDoc = randomUUID();
+	const privateMailActivity = randomUUID();
+	const privateMailDoc = randomUUID();
+	const extractionId = randomUUID();
+	const [keyPdfV1, keyPdfV2, keyPng, keyOther, keyPrivate] = [
+		`example/list-pdf-v1-${pdfDoc}`,
+		`example/list-pdf-v2-${pdfV2Doc}`,
+		`example/list-png-${pngDoc}`,
+		`example/list-other-${otherDealDoc}`,
+		`example/list-private-${privateMailDoc}`,
+	] as const;
+	const keys = [keyPdfV1, keyPdfV2, keyPng, keyOther, keyPrivate];
+	files.set(keyPdfV1, {
+		data: pdf,
+		httpMetadata: { contentType: "application/pdf" },
+	});
+	files.set(keyPdfV2, {
+		data: pdf,
+		httpMetadata: { contentType: "application/pdf" },
+	});
+	files.set(keyPng, {
+		data: png,
+		httpMetadata: { contentType: "image/png" },
+	});
+	files.set(keyOther, {
+		data: pdf,
+		httpMetadata: { contentType: "application/pdf" },
+	});
+	files.set(keyPrivate, {
+		data: pdf,
+		httpMetadata: { contentType: "application/pdf" },
+	});
+	t.after(() => {
+		for (const key of keys) files.delete(key);
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values
+			('${deal}', 'Example Listing Deal', '${id(1)}'),
+			('${otherDeal}', 'Example Other Listing Deal', '${id(6)}');
+		insert into document (id, deal_id, name, kind, r2_bucket, r2_key, content_type, sha256, bytes, version, supersedes_id, created_at) values
+			('${pdfDoc}', '${deal}', 'Lease v1.pdf', 'lease', 'deal_documents', '${keys[0]}', 'application/pdf', '${hash}', ${pdf.length}, 1, null, '2026-04-01T10:00:00Z'),
+			('${pdfV2Doc}', '${deal}', 'Lease v2.pdf', 'lease', 'deal_documents', '${keys[1]}', 'application/pdf', '${"a".repeat(64)}', ${pdf.length}, 2, '${pdfDoc}', '2026-04-02T10:00:00Z'),
+			('${pngDoc}', '${deal}', 'Site plan.png', 'other', 'deal_documents', '${keys[2]}', 'image/png', '${pngHash}', ${png.length}, 1, null, '2026-04-03T10:00:00Z'),
+			('${missingDoc}', '${deal}', 'Missing scan.pdf', 'other', 'deal_documents', 'example/missing-r2-${missingDoc}', 'application/pdf', '${"b".repeat(64)}', 50, 1, null, '2026-04-04T10:00:00Z'),
+			('${otherDealDoc}', '${otherDeal}', 'Other lease.pdf', 'lease', 'deal_documents', '${keys[3]}', 'application/pdf', '${hash}', ${pdf.length}, 1, null, '2026-04-05T10:00:00Z');
+		insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${extractionId}', '${pdfDoc}', '${deal}', '2026-04-01T12:00:00Z', 'text_layer', 'v1', 'page-text.v1', 'produced', array['Page one']),
+			('${randomUUID()}', '${pngDoc}', '${deal}', '2026-04-03T12:00:00Z', 'text_layer', 'v1', 'page-text.v1', 'no_text', array[' ']);
+		insert into activity (id, kind, happened_at) values ('${privateMailActivity}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${privateMailActivity}', '<private-list@example.test>', 'sender@example.test', 'Private', 'Body');
+		insert into email_mailbox (activity_id, user_id) values ('${privateMailActivity}', '${id(1)}');
+		insert into activity_about (activity_id, party_id) values ('${privateMailActivity}', '${id(1)}');
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes) values
+			('${privateMailDoc}', 'Private mail file.pdf', 'deal_documents', '${keys[4]}', 'application/pdf', '${hash}', ${pdf.length});
+		insert into email_document (email_activity_id, document_id) values ('${privateMailActivity}', '${privateMailDoc}');
+		commit;`);
+
+	// Check R2 head calls happen outside any open DB transaction.
+	const writer = new URL(writerUrl).username;
+	const openTxCounts: number[] = [];
+	const trackedBucket = {
+		...bucket,
+		async head(key: string) {
+			const {
+				rows: [row],
+			} = await db.query<{ count: number }>(
+				`select count(*)::int as count from pg_stat_activity
+				where datname = current_database() and usename = $1 and xact_start is not null`,
+				[writer],
+			);
+			assert.ok(row);
+			openTxCounts.push(row.count);
+			return bucket.head(key);
+		},
+	};
+	for (const partner of [{ user: "alex" }, { user: "casey" }]) {
+		const listed = await request(
+			partner,
+			`documents?deal_id=${deal}`,
+			{},
+			{ DEAL_DOCUMENTS: trackedBucket, POST_MEDIA: trackedBucket },
+		);
+		assert.equal(listed.status, 200);
+		assert.equal(listed.headers.get("Cache-Control"), "private, no-store");
+		const body = await json(listed);
+		assert.equal(body.deal_id, deal);
+		assert.deepEqual(
+			(body.documents as Record<string, unknown>[]).map((doc) => ({
+				id: doc.id,
+				filename: doc.filename,
+				document_kind: doc.document_kind,
+				content_type: doc.content_type,
+				byte_size: doc.byte_size,
+				version: doc.version,
+				supersedes_id: doc.supersedes_id,
+				text_status: doc.text_status,
+				extraction_id: doc.extraction_id,
+				has_original_file: doc.has_original_file,
+			})),
+			[
+				{
+					id: missingDoc,
+					filename: "Missing scan.pdf",
+					document_kind: "other",
+					content_type: "application/pdf",
+					byte_size: 50,
+					version: 1,
+					supersedes_id: null,
+					text_status: "none",
+					extraction_id: null,
+					has_original_file: false,
+				},
+				{
+					id: pngDoc,
+					filename: "Site plan.png",
+					document_kind: "other",
+					content_type: "image/png",
+					byte_size: png.length,
+					version: 1,
+					supersedes_id: null,
+					text_status: "no_text",
+					extraction_id: null,
+					has_original_file: true,
+				},
+				{
+					id: pdfV2Doc,
+					filename: "Lease v2.pdf",
+					document_kind: "lease",
+					content_type: "application/pdf",
+					byte_size: pdf.length,
+					version: 2,
+					supersedes_id: pdfDoc,
+					text_status: "none",
+					extraction_id: null,
+					has_original_file: true,
+				},
+				{
+					id: pdfDoc,
+					filename: "Lease v1.pdf",
+					document_kind: "lease",
+					content_type: "application/pdf",
+					byte_size: pdf.length,
+					version: 1,
+					supersedes_id: null,
+					text_status: "produced",
+					extraction_id: extractionId,
+					has_original_file: true,
+				},
+			],
+		);
+	}
+	assert.ok(openTxCounts.length > 0 && openTxCounts.every((n) => n === 0));
+
+	// Validation and not-found handling on GET /documents.
+	await assertRefusal(
+		await request({ user: "alex" }, "documents", {}, bindings),
+		"missing_required",
+		400,
+	);
+	await assertRefusal(
+		await request(
+			{ user: "alex" },
+			`documents?deal_id=${deal}&extra=1`,
+			{},
+			bindings,
+		),
+		"unregistered_operation_fields",
+		400,
+	);
+	await assertRefusal(
+		await request(
+			{ user: "alex" },
+			"documents?deal_id=not-a-uuid",
+			{},
+			bindings,
+		),
+		"not_found",
+		404,
+	);
+	await assertRefusal(
+		await request(
+			{ user: "alex" },
+			`documents?deal_id=${randomUUID()}`,
+			{},
+			bindings,
+		),
+		"not_found",
+		404,
+	);
+
+	// Deal-scoped original byte download (PDF + PNG) and refusals.
+	const pdfResponse = await request(
+		{ user: "casey" },
+		`documents/${pdfDoc}?deal_id=${deal}`,
+		{},
+		bindings,
+	);
+	assert.equal(pdfResponse.status, 200);
+	assert.equal(pdfResponse.headers.get("Content-Type"), "application/pdf");
+	assert.deepEqual(new Uint8Array(await pdfResponse.arrayBuffer()), pdf);
+
+	const pngResponse = await request(
+		{ user: "casey" },
+		`documents/${pngDoc}?deal_id=${deal}&max_bytes=1024`,
+		{},
+		bindings,
+	);
+	assert.equal(pngResponse.status, 200);
+	assert.equal(pngResponse.headers.get("Content-Type"), "image/png");
+	assert.deepEqual(new Uint8Array(await pngResponse.arrayBuffer()), png);
+
+	// Cross-deal refusal, private mailbox refusal, missing R2 object refusal.
+	assert.equal(
+		(
+			await request(
+				{ user: "casey" },
+				`documents/${otherDealDoc}?deal_id=${deal}`,
+				{},
+				bindings,
+			)
+		).status,
+		404,
+	);
+	assert.equal(
+		(
+			await request(
+				{ user: "casey" },
+				`documents/${privateMailDoc}?deal_id=${deal}`,
+				{},
+				bindings,
+			)
+		).status,
+		404,
+	);
+	assert.equal(
+		(
+			await request(
+				{ user: "casey" },
+				`documents/${privateMailDoc}`,
+				{},
+				bindings,
+			)
+		).status,
+		404,
+	);
+	assert.equal(
+		(
+			await request(
+				{ user: "casey" },
+				`documents/${missingDoc}?deal_id=${deal}`,
+				{},
+				bindings,
+			)
+		).status,
+		404,
+	);
+
+	// Size limit handling via max_bytes.
+	const tooLarge = await request(
+		{ user: "casey" },
+		`documents/${pdfDoc}?deal_id=${deal}&max_bytes=5`,
+		{},
+		bindings,
+	);
+	assert.equal(tooLarge.status, 422);
+	assert.partialDeepStrictEqual(await json(tooLarge), {
+		error: "too_large",
+		byte_size: pdf.length,
+		max_bytes: 5,
+	});
+	await assertRefusal(
+		await request(
+			{ user: "casey" },
+			`documents/${pdfDoc}?max_bytes=0`,
+			{},
+			bindings,
+		),
+		"invalid_field_value",
+		400,
+	);
+});
