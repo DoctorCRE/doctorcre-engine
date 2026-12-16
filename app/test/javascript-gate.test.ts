@@ -65,43 +65,77 @@ function repository(t: TestContext) {
     commit();
     git("update-ref", "refs/remotes/origin/main", "HEAD");
   }
-  const run = () => spawnSync(process.execPath, [script], { cwd, encoding: "utf8" });
-  return { cwd, git, write, manifest, base, commit, run };
+  function run(checkout = root, baseSha = "", directory = join(checkout, "app")) {
+    return spawnSync(process.execPath, [join(checkout, "app", script)], {
+      cwd: directory,
+      encoding: "utf8",
+      env: { ...process.env, BASE_SHA: baseSha },
+    });
+  }
+  function shallow() {
+    const checkout = temporaryDirectory("javascript-gate-shallow-", t);
+    const baseSha = git("rev-parse", "HEAD^").toString().trim();
+    const target = (...args: string[]) => execFileSync("git", args, { cwd: checkout });
+    target("init", "-q");
+    target("fetch", "-q", "--depth=1", root, "HEAD");
+    target("checkout", "-q", "--detach", "FETCH_HEAD");
+    return { checkout, baseSha, target };
+  }
+  function runLocalAndShallow() {
+    commit();
+    const { checkout, baseSha, target } = shallow();
+    target("fetch", "-q", "--depth=1", root, baseSha);
+    return [run(), run(checkout, baseSha), run(checkout, baseSha, checkout)];
+  }
+  return { cwd, git, write, manifest, base, commit, run, shallow, runLocalAndShallow };
 }
 
 test("adding JavaScript to the manifest cannot exempt a new file", (t) => {
-  const { write, manifest, base, commit, run } = repository(t);
+  const { write, manifest, base, runLocalAndShallow } = repository(t);
   manifest([], {});
   base();
   write("new.mjs", "export {};");
   manifest(["new.mjs"], {});
-  commit();
-  const result = run();
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /new\.mjs/);
+  for (const result of runLocalAndShallow()) {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /migration violations:\nnew\.mjs/);
+  }
 });
 
 test("replacing a frozen hash cannot exempt a TypeScript edit", (t) => {
-  const { write, manifest, base, commit, run } = repository(t);
+  const { write, manifest, base, runLocalAndShallow } = repository(t);
   manifest([], { "old.ts": write("old.ts", "export const value = 1;") });
   base();
   manifest([], { "old.ts": write("old.ts", "export const value = 2;") });
-  commit();
-  const result = run();
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /old\.ts/);
+  for (const result of runLocalAndShallow()) {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /old\.ts cannot add or replace a frozen TypeScript hash/);
+  }
 });
 
 test("removing legacy JavaScript and admitting frozen TypeScript to strict coverage passes", (t) => {
-  const { cwd, write, manifest, base, run } = repository(t);
+  const { cwd, write, manifest, base, runLocalAndShallow } = repository(t);
   write("old.mjs", "export {};");
   manifest(["old.mjs"], { "old.ts": write("old.ts", "export {};") });
   base();
   unlinkSync(join(cwd, "old.mjs"));
   write("tsconfig.node.generated.json", JSON.stringify({ files: ["scripts/check-javascript.ts", "old.ts"] }));
   manifest([], {});
-  const result = run();
-  assert.equal(result.status, 0, result.stderr);
+  for (const result of runLocalAndShallow()) assert.equal(result.status, 0, result.stderr);
+});
+
+test("a shallow checkout fails when the explicit base commit is missing", (t) => {
+  const { write, manifest, base, commit, shallow, run } = repository(t);
+  manifest([], {});
+  base();
+  write("README.md", "Fixture");
+  commit();
+  const { checkout, baseSha } = shallow();
+  for (const sha of [baseSha, "invalid-base"]) {
+    const result = run(checkout, sha);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(sha), result.stderr);
+  }
 });
 
 test("CLI catches untracked and tracked JavaScript without historical git objects", (t) => {
