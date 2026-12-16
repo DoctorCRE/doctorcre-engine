@@ -925,6 +925,424 @@ export async function dismissHomeProposal(
 	return result;
 }
 
+type PendingProposal = Awaited<ReturnType<typeof pendingDecision>>["p"];
+type FilingParty = { role: "client" | "lead"; id: string };
+
+async function checkAcceptanceEvidence(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	reader: string | undefined,
+) {
+	// A handoff clears the mailbox stamp; a typed task keeps its mailbox partner as owner.
+	const guidanceOwner = p.mail_event ? p.owner_party_id : p.changed_for_user_id;
+	if (
+		p.kind === "email_lead" &&
+		(await emailLeadSenderKnown(tx, p.candidate_id))
+	)
+		return fail(409, "version_conflict", {
+			rule: "email_lead_sender_known",
+		});
+	if (
+		p.kind === "next_step" &&
+		p.activity_kind === "email" &&
+		p.proposed_by_job === "mail_capture" &&
+		(!p.activity_id ||
+			!guidanceOwner ||
+			(await needsDocReview(reader, {
+				owner_user_id: guidanceOwner,
+				activity_id: p.activity_id,
+				deal_id: p.deal_id ?? undefined,
+				kind: "next_step",
+			})))
+	)
+		return fail(409, "version_conflict", { reason: "review_in_doc" });
+	if (
+		p.kind === "next_step" &&
+		p.activity_kind === "email" &&
+		!p.mail_event &&
+		p.activity_id &&
+		(await isSelfNote(tx, p.activity_id))
+	)
+		return fail(409, "version_conflict", {
+			reason: "mail_source_changed",
+		});
+	if (
+		p.mail_event &&
+		!(await mailStatementCurrent(tx, {
+			activity_id: p.activity_id ?? "",
+			user_id: p.owner_party_id ?? "",
+			evidence: p.evidence,
+			mail_event: p.mail_event,
+			target: p.deal_id
+				? { kind: "deal", id: p.deal_id }
+				: { kind: "party", id: p.party_id ?? "" },
+		}))
+	)
+		return fail(409, "version_conflict", {
+			reason: "mail_source_changed",
+		});
+}
+
+async function checkAcceptanceTarget(tx: Transaction<DB>, p: PendingProposal) {
+	if (p.kind === "phase_move" && p.deal_id) {
+		const d = await dealNow(tx, p.deal_id);
+		if (
+			d.phase !== p.from_phase ||
+			(!p.phase_stated &&
+				p.proposed_by_job !== "old_system" &&
+				phaseMove(d.phase, d.kind, p.evidence) !== p.to_phase)
+		)
+			return fail(409, "version_conflict", { current_phase: d.phase });
+	}
+	if (p.kind === "lead_stage_move" && p.party_id) {
+		const lead = await tx
+			.selectFrom("party_role")
+			.select("stage")
+			.where("party_id", "=", p.party_id)
+			.where("role", "=", "lead")
+			.forUpdate()
+			.executeTakeFirst();
+		if (lead?.stage !== p.from_stage)
+			return fail(409, "version_conflict", {
+				current_stage: lead?.stage ?? null,
+			});
+	}
+}
+
+function checkFilingRequest(
+	p: PendingProposal,
+	r: DecisionRequest,
+	filing: boolean,
+	party: FilingParty | null,
+) {
+	const accepts = r.decision === "accept";
+	const destinations = [r.deal_id, r.vendor_id, r.client_id, r.lead_id].filter(
+		Boolean,
+	).length;
+	if (
+		(r.edits && !opensStep(p.kind)) ||
+		(destinations && (!accepts || !filing || destinations !== 1)) ||
+		(accepts && r.activity_id && !destinations) ||
+		(party && !r.activity_id) ||
+		(r.vendor_id && (!p.filing_scope || p.filing_scope === "deal")) ||
+		(accepts && p.filing_scope === "vendor" && !r.vendor_id) ||
+		(r.reason && accepts && (!filing || party || r.vendor_id))
+	)
+		return fail(422, "invalid_field_value");
+}
+
+async function prepareFiling(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	r: DecisionRequest,
+	filing: boolean,
+) {
+	const accepts = r.decision === "accept";
+	const party: { role: "client" | "lead"; id: string } | null = r.client_id
+		? { role: "client", id: r.client_id }
+		: r.lead_id
+			? { role: "lead", id: r.lead_id }
+			: null;
+	checkFilingRequest(p, r, filing, party);
+	const alternatives =
+		accepts && r.activity_id
+			? await filingAlternatives(
+					tx,
+					p.actor,
+					r.activity_id,
+					p.id,
+					r.vendor_id ? "vendor" : "deal",
+				)
+			: [];
+	if (party) {
+		const { rows } =
+			await sql`select from party_role r where r.party_id = ${party.id}::uuid
+				and r.role = ${party.role} and ${eligibleFilingParty} for share`.execute(
+				tx,
+			);
+		if (!rows.length) return fail(422, "invalid_field_value");
+	}
+	const filingDeal = party || r.vendor_id ? null : (r.deal_id ?? p.deal_id);
+	if (r.decision === "accept" && filing && filingDeal) {
+		await dealNow(tx, filingDeal);
+	}
+
+	return { party, alternatives };
+}
+
+async function settleFilingAlternatives(
+	tx: Transaction<DB>,
+	alternatives: string[],
+	actor: string,
+) {
+	if (alternatives.length) {
+		const settled = await tx
+			.updateTable("proposal")
+			.set({ status: "superseded" })
+			.where("id", "in", alternatives)
+			.where("status", "=", "pending")
+			.where("ball_user_id", "=", actor)
+			.executeTakeFirstOrThrow();
+		if (settled.numUpdatedRows !== BigInt(alternatives.length))
+			return fail(409, "version_conflict");
+	}
+}
+
+const callStep = (p: PendingProposal) =>
+	p.deal_id !== null && p.activity_kind === "call";
+const leadStep = (p: PendingProposal) =>
+	p.kind === "next_step" &&
+	p.lead_target &&
+	p.party_id !== null &&
+	p.deal_id === null &&
+	p.property_id === null;
+
+async function prepareLeadStep(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	r: DecisionRequest,
+	party: string,
+	owner: string | null,
+) {
+	const current = await lockOrdinaryLeadStep(tx, party, owner);
+	const currentVersion = current
+		? ((await latestChange(tx, "next_step", current.id)) ?? 0)
+		: null;
+	const seen = r.seen_current_step;
+	if (
+		seen !== undefined &&
+		(seen?.next_step_id.toLowerCase() !== current?.id ||
+			(seen && seen.change_id !== currentVersion))
+	)
+		return fail(409, "version_conflict", { current_version: currentVersion });
+	if (current && sameLeadFollowUp(current.what, r.edits?.what ?? p.what))
+		return { merge: current.id, replaced: false };
+	if (current && seen === undefined)
+		return fail(409, "open_step_exists", {
+			next_step_id: current.id,
+			current_version: currentVersion,
+			current_step: {
+				next_step_id: current.id,
+				what: current.what,
+				due_on: current.due_on,
+				change_id: currentVersion,
+			},
+		});
+	const due = r.edits?.due_on;
+	if (!(due === undefined ? p.due_on : due))
+		return fail(400, "missing_required", { fields: ["due_on"] });
+	if (current) await cancelCurrentStep(tx, { kind: "party", id: party }, owner);
+	return { merge: null, replaced: Boolean(current) };
+}
+
+async function prepareDealStep(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	r: DecisionRequest,
+	dealId: string,
+	owner: string | null,
+) {
+	const callFollowUp = callStep(p);
+	const wanted = { dealId, owner, what: r.edits?.what ?? p.what };
+	const existing = await lockOpenDealStep(tx, { ...wanted, callFollowUp });
+	const ordinary =
+		callFollowUp && !existing
+			? await lockOpenDealStep(tx, { ...wanted, callFollowUp: false })
+			: undefined;
+	const merged = existing?.matches
+		? existing
+		: ordinary?.matches
+			? ordinary
+			: undefined;
+	const seen = r.seen_current_step;
+	if (seen !== undefined) {
+		const current_version = merged
+			? ((await latestChange(tx, "next_step", merged.id)) ?? 0)
+			: null;
+		if (
+			seen?.next_step_id.toLowerCase() !== merged?.id ||
+			(seen && seen.change_id !== current_version)
+		)
+			return fail(409, "version_conflict", { current_version });
+	}
+	if (merged) return { merge: merged.id, replaced: false };
+	if (existing && (callFollowUp || p.copied_call_step))
+		return fail(409, "open_step_exists", { next_step_id: existing.id });
+	if (existing)
+		await cancelCurrentStep(tx, { kind: "deal", id: dealId }, owner);
+	return { merge: null, replaced: Boolean(existing) };
+}
+
+async function saveProposedStep(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	r: DecisionRequest,
+	write: () => ReturnType<typeof writeDecision>,
+) {
+	const ownerEdit = r.edits?.owner_party_id;
+	const owner = isUuid(ownerEdit) ? ownerEdit : p.owner_party_id;
+	const callFollowUp = callStep(p);
+	if (leadStep(p) && r.edits?.due_on === null)
+		return fail(400, "missing_required", { fields: ["due_on"] });
+	return saveOpenStep(
+		tx,
+		{
+			...p,
+			owner_party_id: owner,
+			call_activity_id: callFollowUp ? p.activity_id : null,
+		},
+		async () => {
+			const preparation =
+				p.party_id && leadStep(p)
+					? await prepareLeadStep(tx, p, r, p.party_id, owner)
+					: p.deal_id && (callFollowUp || p.activity_kind === "meeting")
+						? await prepareDealStep(tx, p, r, p.deal_id, owner)
+						: { merge: null, replaced: false };
+			if (preparation.merge)
+				await sql`select set_config('engine.proposal_merged_step', ${preparation.merge}, true)`.execute(
+					tx,
+				);
+			else if (isUuid(ownerEdit))
+				await sql`select set_config('engine.proposal_step_owner', ${ownerEdit}, true)`.execute(
+					tx,
+				);
+			const { rows } = await write();
+			if (preparation.merge)
+				await sql`select set_config('engine.proposal_merged_step', '', true)`.execute(
+					tx,
+				);
+			return { rows, replaced: preparation.replaced };
+		},
+	);
+}
+
+type WrittenDecision = Awaited<
+	ReturnType<typeof writeDecision>
+>["rows"][number];
+
+async function saveStepEdits(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	r: DecisionRequest,
+	decided: WrittenDecision | undefined,
+	docWork: boolean,
+) {
+	const { what, due_on } = r.edits ?? {};
+	let stepDue = due_on;
+	if (decided?.merged_step_id && (!docWork || due_on === undefined)) {
+		if (leadStep(p)) {
+			if (!stepDue || stepDue === p.due_on) stepDue = undefined;
+		} else if (p.due_source !== "stated") stepDue = undefined;
+		else if (stepDue === undefined) stepDue = p.due_on;
+	}
+	if (what !== undefined || stepDue !== undefined)
+		await tx
+			.updateTable("next_step")
+			.set({ what, due_on: stepDue })
+			.where("id", "=", decided?.merged_step_id ?? p.id)
+			.execute();
+}
+
+async function createdProposalRecord(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	stepId: string,
+) {
+	if (p.kind === "next_step_done") return {};
+	if (opensStep(p.kind)) return { next_step_id: stepId };
+	if (p.kind === "phase_move") return { deal_id: p.deal_id };
+	if (p.candidate_id) {
+		const candidate = await tx
+			.selectFrom("candidate")
+			.select("promoted_party_id")
+			.where("id", "=", p.candidate_id)
+			.executeTakeFirstOrThrow();
+		return { party_id: candidate.promoted_party_id };
+	}
+	if (p.kind === "log_call") {
+		const note = await tx
+			.selectFrom("activity")
+			.select("id")
+			.where("id", "=", p.id)
+			.executeTakeFirst();
+		return { activity_id: note?.id ?? p.activity_id };
+	}
+	return { activity_id: p.activity_id };
+}
+
+async function proposalReceipt(
+	tx: Transaction<DB>,
+	p: PendingProposal,
+	r: DecisionRequest,
+	decided: WrittenDecision | undefined,
+) {
+	const accepts = r.decision === "accept";
+	const stepId = decided?.merged_step_id ?? p.id;
+	const created = accepts ? await createdProposalRecord(tx, p, stepId) : {};
+	return {
+		proposal_id: p.id,
+		status: decided?.status ?? null,
+		decided_at: decided?.decided_at ?? null,
+		created,
+		...(p.next_step_id && { next_step_id: p.next_step_id }),
+		...(accepts && p.kind === "next_step_done" && p.next_step_id
+			? await repeatSuccessor(tx, p.next_step_id)
+			: {}),
+	} satisfies ProposalDecisionReceipt;
+}
+
+async function nextStepUndo(tx: Transaction<DB>, id: string) {
+	const change_id = await latestChange(tx, "next_step", id);
+	return change_id === null ? null : { next_step_id: id, change_id };
+}
+
+export async function decideProposal(
+	tx: Transaction<DB>,
+	r: DecisionRequest,
+	{
+		reader,
+		docWork = false,
+	}: { reader?: string | undefined; docWork?: boolean },
+) {
+	const { p, members } = await pendingDecision(tx, r, !docWork);
+	const accepts = r.decision === "accept";
+	if (accepts) await checkAcceptanceEvidence(tx, p, reader);
+	if (
+		r.seen_current_step !== undefined &&
+		(!accepts || p.kind !== "next_step" || (!callStep(p) && !leadStep(p)))
+	)
+		return fail(400, "invalid_field_value", { fields: ["seen_current_step"] });
+	const filing = filingKinds.includes(p.kind);
+	const { party, alternatives } = await prepareFiling(tx, p, r, filing);
+	if (accepts) await checkAcceptanceTarget(tx, p);
+	// Accepting saves one step, so the person's other suggested steps on the thread are recorded as replaced.
+	const siblings =
+		accepts && p.kind === "next_step"
+			? members.filter((id) => id !== p.id)
+			: [];
+	const write = () => writeDecision(tx, r, members, siblings, filing, party);
+	const saved =
+		accepts && opensStep(p.kind)
+			? await saveProposedStep(tx, p, r, write)
+			: await write();
+	const decided = saved.rows.find((row) => row.id === p.id);
+	if (!decided && (r.activity_id || docWork))
+		return fail(409, "version_conflict");
+	await settleFilingAlternatives(tx, alternatives, p.actor);
+	if (accepts) await saveStepEdits(tx, p, r, decided, docWork);
+	else if (r.reason?.trim())
+		await recordSignal(tx, "drop_proposal", `drop_proposal/${p.id}`);
+	const receipt = await proposalReceipt(tx, p, r, decided);
+	const undo =
+		docWork &&
+		"replaced" in saved &&
+		!saved.replaced &&
+		!decided?.merged_step_id
+			? await nextStepUndo(tx, p.id)
+			: null;
+	return { receipt, undo };
+}
+
 export const proposalDecisions = new Hono<NextSaveEnv>().post(
 	"/proposals/:id/decision",
 	(c) =>
@@ -939,354 +1357,12 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				const parsed = fit(b, decision, ["idempotency_key", "decision"]);
 				return parsed instanceof Refusal ? parsed : { ...parsed, proposal_id };
 			},
-			async (tx, r) => {
-				const { p, members } = await pendingDecision(tx, r, true);
-				const accepts = r.decision === "accept";
-				// A handoff clears the mailbox stamp; a typed task keeps its mailbox partner as owner.
-				const guidanceOwner = p.mail_event
-					? p.owner_party_id
-					: p.changed_for_user_id;
-				if (
-					accepts &&
-					p.kind === "email_lead" &&
-					(await emailLeadSenderKnown(tx, p.candidate_id))
-				)
-					return fail(409, "version_conflict", {
-						rule: "email_lead_sender_known",
-					});
-				if (
-					accepts &&
-					p.kind === "next_step" &&
-					p.activity_kind === "email" &&
-					p.proposed_by_job === "mail_capture" &&
-					(!p.activity_id ||
-						!guidanceOwner ||
-						(await needsDocReview(c.env.DATABASE?.connectionString, {
-							owner_user_id: guidanceOwner,
-							activity_id: p.activity_id,
-							deal_id: p.deal_id ?? undefined,
-							kind: "next_step",
-						})))
-				)
-					return fail(409, "version_conflict", { reason: "review_in_doc" });
-				if (
-					accepts &&
-					p.kind === "next_step" &&
-					p.activity_kind === "email" &&
-					!p.mail_event &&
-					p.activity_id &&
-					(await isSelfNote(tx, p.activity_id))
-				)
-					return fail(409, "version_conflict", {
-						reason: "mail_source_changed",
-					});
-				if (
-					accepts &&
-					p.mail_event &&
-					!(await mailStatementCurrent(tx, {
-						activity_id: p.activity_id ?? "",
-						user_id: p.owner_party_id ?? "",
-						evidence: p.evidence,
-						mail_event: p.mail_event,
-						target: p.deal_id
-							? { kind: "deal", id: p.deal_id }
-							: { kind: "party", id: p.party_id ?? "" },
-					}))
-				)
-					return fail(409, "version_conflict", {
-						reason: "mail_source_changed",
-					});
-				const filing = filingKinds.includes(p.kind);
-				const callFollowUp = p.deal_id !== null && p.activity_kind === "call";
-				const leadFollowUp =
-					p.kind === "next_step" &&
-					p.lead_target &&
-					p.party_id !== null &&
-					p.deal_id === null &&
-					p.property_id === null;
-				const seen = r.seen_current_step;
-				if (
-					seen !== undefined &&
-					(!accepts ||
-						(!callFollowUp && !leadFollowUp) ||
-						p.kind !== "next_step")
-				)
-					return fail(400, "invalid_field_value", {
-						fields: ["seen_current_step"],
-					});
-				const party: { role: "client" | "lead"; id: string } | null =
-					r.client_id
-						? { role: "client", id: r.client_id }
-						: r.lead_id
-							? { role: "lead", id: r.lead_id }
-							: null;
-				const destinations = [
-					r.deal_id,
-					r.vendor_id,
-					r.client_id,
-					r.lead_id,
-				].filter(Boolean).length;
-				if (
-					(r.edits && !opensStep(p.kind)) ||
-					(destinations && (!accepts || !filing || destinations !== 1)) ||
-					(accepts && r.activity_id && !destinations) ||
-					(party && !r.activity_id) ||
-					(r.vendor_id && (!p.filing_scope || p.filing_scope === "deal")) ||
-					(accepts && p.filing_scope === "vendor" && !r.vendor_id) ||
-					(r.reason && accepts && (!filing || party || r.vendor_id))
-				)
-					return fail(422, "invalid_field_value");
-				const alternatives =
-					accepts && r.activity_id
-						? await filingAlternatives(
-								tx,
-								p.actor,
-								r.activity_id,
-								p.id,
-								r.vendor_id ? "vendor" : "deal",
-							)
-						: [];
-				if (party) {
-					const { rows } =
-						await sql`select from party_role r where r.party_id = ${party.id}::uuid
-						and r.role = ${party.role} and ${eligibleFilingParty} for share`.execute(
-							tx,
-						);
-					if (!rows.length) return fail(422, "invalid_field_value");
-				}
-				if (r.decision === "accept" && p.kind === "phase_move" && p.deal_id) {
-					const d = await dealNow(tx, p.deal_id);
-					if (
-						d.phase !== p.from_phase ||
-						(!p.phase_stated &&
-							p.proposed_by_job !== "old_system" &&
-							phaseMove(d.phase, d.kind, p.evidence) !== p.to_phase)
-					)
-						return fail(409, "version_conflict", { current_phase: d.phase });
-				}
-				if (
-					r.decision === "accept" &&
-					p.kind === "lead_stage_move" &&
-					p.party_id
-				) {
-					const lead = await tx
-						.selectFrom("party_role")
-						.select("stage")
-						.where("party_id", "=", p.party_id)
-						.where("role", "=", "lead")
-						.forUpdate()
-						.executeTakeFirst();
-					if (lead?.stage !== p.from_stage)
-						return fail(409, "version_conflict", {
-							current_stage: lead?.stage ?? null,
-						});
-				}
-				const filingDeal =
-					party || r.vendor_id ? null : (r.deal_id ?? p.deal_id);
-				if (r.decision === "accept" && filing && filingDeal) {
-					await dealNow(tx, filingDeal);
-				}
-
-				const { owner_party_id: editedOwner, what, due_on } = r.edits ?? {};
-				const ownerEdit = isUuid(editedOwner) ? editedOwner : undefined;
-				const owner = ownerEdit ?? p.owner_party_id;
-				if (accepts && leadFollowUp && due_on === null)
-					return fail(400, "missing_required", { fields: ["due_on"] });
-				// Accepting saves one step, so the person's other suggested steps on the thread are recorded as replaced.
-				const replaced =
-					accepts && p.kind === "next_step"
-						? members.filter((id) => id !== p.id)
-						: [];
-				const updateDecision = () =>
-					writeDecision(tx, r, members, replaced, filing, party);
-				const { rows } =
-					accepts && opensStep(p.kind)
-						? await saveOpenStep(
-								tx,
-								{
-									...p,
-									owner_party_id: owner,
-									call_activity_id: callFollowUp ? p.activity_id : null,
-								},
-								async () => {
-									if (leadFollowUp && p.party_id) {
-										const current = await lockOrdinaryLeadStep(
-											tx,
-											p.party_id,
-											owner,
-										);
-										const currentVersion = current
-											? ((await latestChange(tx, "next_step", current.id)) ?? 0)
-											: null;
-										if (
-											seen !== undefined &&
-											(seen?.next_step_id.toLowerCase() !== current?.id ||
-												(seen && seen.change_id !== currentVersion))
-										)
-											return fail(409, "version_conflict", {
-												current_version: currentVersion,
-											});
-										if (
-											current &&
-											sameLeadFollowUp(current.what, what ?? p.what)
-										) {
-											await sql`select set_config('engine.proposal_merged_step', ${current.id}, true)`.execute(
-												tx,
-											);
-											return updateDecision();
-										}
-										if (current && seen === undefined)
-											return fail(409, "open_step_exists", {
-												next_step_id: current.id,
-												current_version: currentVersion,
-												current_step: {
-													next_step_id: current.id,
-													what: current.what,
-													due_on: current.due_on,
-													change_id: currentVersion,
-												},
-											});
-										if (current)
-											await cancelCurrentStep(
-												tx,
-												{ kind: "party", id: p.party_id },
-												owner,
-											);
-										if (!(due_on === undefined ? p.due_on : due_on))
-											return fail(400, "missing_required", {
-												fields: ["due_on"],
-											});
-									}
-									if (
-										p.deal_id &&
-										(p.activity_kind === "call" ||
-											p.activity_kind === "meeting")
-									) {
-										const wanted = {
-											dealId: p.deal_id,
-											owner,
-											what: what ?? p.what,
-										};
-										const existing = await lockOpenDealStep(tx, {
-											...wanted,
-											callFollowUp,
-										});
-										const matchingOrdinary =
-											callFollowUp && !existing
-												? await lockOpenDealStep(tx, {
-														...wanted,
-														callFollowUp: false,
-													})
-												: undefined;
-										const merged = existing?.matches
-											? existing
-											: matchingOrdinary?.matches
-												? matchingOrdinary
-												: undefined;
-										if (seen !== undefined) {
-											const current_version = merged
-												? ((await latestChange(tx, "next_step", merged.id)) ??
-													0)
-												: null;
-											if (
-												seen?.next_step_id.toLowerCase() !== merged?.id ||
-												(seen && seen.change_id !== current_version)
-											)
-												return fail(409, "version_conflict", {
-													current_version,
-												});
-										}
-										if (merged) {
-											await sql`select set_config('engine.proposal_merged_step', ${merged.id}, true)`.execute(
-												tx,
-											);
-											return updateDecision();
-										}
-										if (existing && (callFollowUp || p.copied_call_step))
-											return fail(409, "open_step_exists", {
-												next_step_id: existing.id,
-											});
-										if (existing)
-											await cancelCurrentStep(
-												tx,
-												{ kind: "deal", id: p.deal_id },
-												owner,
-											);
-									}
-									if (ownerEdit)
-										await sql`select set_config('engine.proposal_step_owner', ${ownerEdit}, true)`.execute(
-											tx,
-										);
-									return updateDecision();
-								},
-							)
-						: await updateDecision();
-				const decided = rows.find((row) => row.id === p.id);
-				if (!decided && r.activity_id) return fail(409, "version_conflict");
-				if (alternatives.length) {
-					const settled = await tx
-						.updateTable("proposal")
-						.set({ status: "superseded" })
-						.where("id", "in", alternatives)
-						.where("status", "=", "pending")
-						.where("ball_user_id", "=", p.actor)
-						.executeTakeFirstOrThrow();
-					if (settled.numUpdatedRows !== BigInt(alternatives.length))
-						return fail(409, "version_conflict");
-				}
-				const stepId = decided?.merged_step_id ?? p.id;
-				let stepDue = due_on;
-				if (decided?.merged_step_id) {
-					if (leadFollowUp) {
-						if (!stepDue || stepDue === p.due_on) stepDue = undefined;
-					} else if (p.due_source !== "stated") stepDue = undefined;
-					else if (stepDue === undefined) stepDue = p.due_on;
-				}
-				if (accepts && (what !== undefined || stepDue !== undefined))
-					await tx
-						.updateTable("next_step")
-						.set({ what, due_on: stepDue })
-						.where("id", "=", stepId)
-						.execute();
-				const promoted =
-					r.decision === "accept" && p.candidate_id
-						? await tx
-								.selectFrom("candidate")
-								.select("promoted_party_id")
-								.where("id", "=", p.candidate_id)
-								.executeTakeFirstOrThrow()
-						: undefined;
-				const callNote =
-					accepts && p.kind === "log_call"
-						? await tx
-								.selectFrom("activity")
-								.select("id")
-								.where("id", "=", p.id)
-								.executeTakeFirst()
-						: undefined;
-				if (r.decision === "dismiss" && r.reason?.trim())
-					await recordSignal(tx, "drop_proposal", `drop_proposal/${p.id}`);
-				const created =
-					r.decision === "dismiss" || p.kind === "next_step_done"
-						? {}
-						: opensStep(p.kind)
-							? { next_step_id: stepId }
-							: p.kind === "phase_move"
-								? { deal_id: p.deal_id }
-								: promoted
-									? { party_id: promoted.promoted_party_id }
-									: { activity_id: callNote?.id ?? p.activity_id };
-				return {
-					proposal_id: p.id,
-					status: decided?.status ?? null,
-					decided_at: decided?.decided_at ?? null,
-					created,
-					...(p.next_step_id && { next_step_id: p.next_step_id }),
-					...(accepts && p.kind === "next_step_done" && p.next_step_id
-						? await repeatSuccessor(tx, p.next_step_id)
-						: {}),
-				} satisfies ProposalDecisionReceipt;
-			},
+			async (tx, r) =>
+				(
+					await decideProposal(tx, r, {
+						reader: c.env.DATABASE?.connectionString,
+					})
+				).receipt,
 		),
 );
 

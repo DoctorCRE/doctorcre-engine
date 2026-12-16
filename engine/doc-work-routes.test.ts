@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
+import { docWorkClaimPayload } from "../shared/doc-work.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import {
+	claimDocWork,
+	finishDocWork,
+	queueDocWorkForEvent,
+} from "./doc-work.ts";
+import type { listReadyDocWork } from "./doc-work-decisions.ts";
+import { nextTransaction } from "./next-connection.ts";
+import { readSchema } from "./test-copy.ts";
+import { doorTest } from "./test-door.ts";
+
+const partner = { user: "partner_a" };
+const peer = { user: "partner_b" };
+const base = "doc/work";
+
+async function fixture(t: TestContext) {
+	const { db, setup, cleanup, save, request, writerUrl } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID();
+	const other = randomUUID();
+	const deal = randomUUID();
+	const second = randomUUID();
+	const mail = randomUUID();
+	await db.query(await readSchema("add-doc-preferences.sql"));
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example Partner A'), ('${other}', 'person', 'Example Partner B');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', '${partner.user}', true), ('${other}', '${peer.user}', true);
+		insert into deal (id, name, owner_user_id) values
+			('${deal}', 'Example Deal', '${owner}'), ('${second}', 'Second Example Deal', '${owner}');
+		insert into activity (id, kind, happened_at) values ('${mail}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${mail}', 'doc-work@example.test', 'sender@example.test', 'Source subject', 'Source body');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${owner}');
+		insert into activity_about (activity_id, deal_id) values ('${mail}', '${deal}'), ('${mail}', '${second}');
+	`);
+	const addMail = async () => {
+		const source = randomUUID();
+		await db.query(`
+			set local engine.job = 'old_system';
+			insert into activity (id, kind, happened_at) values ('${source}', 'email', now());
+			insert into email (activity_id, message_id, sender, subject, body)
+				values ('${source}', '${source}@example.test', 'sender@example.test', 'Source subject', 'Source body');
+			insert into email_mailbox (activity_id, user_id) values ('${source}', '${owner}');
+			insert into activity_about (activity_id, deal_id) values ('${source}', '${deal}');
+		`);
+		return source;
+	};
+	const queue = async (kind = "email_unanswered", source = mail) => {
+		const id = randomUUID();
+		await db.query(
+			`insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			 values ($1, $1::uuid::text, $2, $3, 'email', $4,
+				(select max(id)::text from change where table_name = 'email' and record = jsonb_build_object('activity_id', $4::uuid)))`,
+			[id, kind, owner, source],
+		);
+		return nextTransaction(writerUrl, "save", (tx) =>
+			queueDocWorkForEvent(tx, { id }),
+		);
+	};
+	const claim = async () =>
+		docWorkClaimPayload.parse(
+			await docLinkOwnerTransaction(writerUrl, owner, (tx) =>
+				claimDocWork(tx, owner, "mac"),
+			),
+		);
+	const ready = async (
+		deals = [deal],
+		source = mail,
+		beforeFinish?: () => Promise<void>,
+	) => {
+		await queue("email_unanswered", source);
+		const { claim_id, event, work_id } = await claim();
+		await beforeFinish?.();
+		await docLinkOwnerTransaction(writerUrl, owner, (tx) =>
+			finishDocWork(tx, owner, claim_id, {
+				outcome: "ready",
+				source_version: event.source_version,
+				title: "Review follow-up",
+				why_now: "The reply is due.",
+				proposals: deals.map((deal_id, index) => ({
+					kind: "next_step",
+					activity_id: source,
+					deal_id,
+					evidence: "Example evidence",
+					what: `Review plan ${index + 1}`,
+				})),
+				drafts: [
+					{
+						email_activity_id: source,
+						subject: "Draft subject",
+						body: "Draft body",
+						evidence: "Example evidence",
+					},
+				],
+			}),
+		);
+		return work_id;
+	};
+	const read = async <T>(path: string, caller = partner) => {
+		const r = await request(caller, `${base}/${path}`, { method: "GET" });
+		assert.equal(r.status, 200, await r.clone().text());
+		assert.match(r.headers.get("Cache-Control") ?? "", /private, no-store/);
+		return r.json<T>();
+	};
+	const list = async (caller = partner) =>
+		(await read<Awaited<ReturnType<typeof listReadyDocWork>>>("ready", caller))
+			.items;
+	return {
+		db,
+		owner,
+		deal,
+		second,
+		mail,
+		ready,
+		queue,
+		claim,
+		read,
+		list,
+		save,
+		addMail,
+	};
+}
+
+test("one tap applies every displayed proposal, leaves the draft pending, and replays the receipt", async (t) => {
+	const f = await fixture(t);
+	const id = await f.ready([f.deal, f.second]);
+	const [item] = await f.list();
+	assert.ok(item);
+	assert.equal(item.id, id);
+	assert.equal(item.proposals.length, 2);
+	assert.equal(item.drafts[0]?.subject, "Draft subject");
+	assert.deepEqual(await f.list(peer), []);
+	const approve = (body: object, caller = partner) =>
+		f.save(caller, `${base}/${id}/approve`, body);
+	const input = { version: item.version, idempotency_key: randomUUID() };
+	assert.equal((await approve({ version: item.version }))[0], 400);
+	const [foreign, denied] = await approve(input, peer);
+	assert.equal(foreign, 404);
+	assert.equal(denied.error, "not_yours");
+	const [status, receipt] = await approve(input);
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.equal(receipt.state, "approved");
+	assert.equal(receipt.can_undo, true);
+	assert.deepEqual(await approve(input), [200, { replayed: true, ...receipt }]);
+	assert.equal(
+		(await approve({ ...input, idempotency_key: randomUUID() }))[1].error,
+		"changed",
+	);
+	assert.equal((await f.db.query("select from next_step")).rowCount, 2);
+	assert.deepEqual((await f.db.query("select status from reply_draft")).rows, [
+		{ status: "pending" },
+	]);
+	assert.equal(
+		(await f.db.query("select from reply_draft_release")).rowCount,
+		0,
+	);
+	assert.deepEqual(await f.list(), []);
+});
+
+test("a failure saving the second proposal rolls back the first and leaves work ready", async (t) => {
+	const f = await fixture(t);
+	const id = await f.ready([f.deal, f.deal]);
+	const [item] = await f.list();
+	assert.ok(item);
+	const [status, refusal] = await f.save(partner, `${base}/${id}/approve`, {
+		version: item.version,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(status, 409, JSON.stringify(refusal));
+	assert.equal((await f.db.query("select from next_step")).rowCount, 0);
+	assert.equal(item.proposals.length, 2);
+	assert.deepEqual(await f.list(), [item]);
+	assert.equal(
+		(await f.db.query("select from doc_preference_signal")).rowCount,
+		0,
+	);
+});
+
+test("source and item changes refuse approval with zero partial saves", async (t) => {
+	const f = await fixture(t);
+	const id = await f.ready();
+	const [item] = await f.list();
+	assert.ok(item);
+	const approve = (version: string) =>
+		f.save(partner, `${base}/${id}/approve`, {
+			version,
+			idempotency_key: randomUUID(),
+		});
+	const [staleItem, itemRefusal] = await approve("stale");
+	assert.equal(staleItem, 409);
+	assert.equal(itemRefusal.error, "changed");
+	const [draft] = item.drafts;
+	assert.ok(draft);
+	const [edited] = await f.save(partner, `reply-drafts/${draft.id}/edit`, {
+		idempotency_key: randomUUID(),
+		version: draft.revision,
+		subject: "Revised elsewhere",
+		body: draft.body,
+	});
+	assert.equal(edited, 200);
+	assert.equal((await approve(item.version))[1].error, "changed");
+	const [current] = await f.list();
+	assert.ok(current);
+	await f.db.query(
+		`with job as (select set_config('engine.job', 'old_system', true))
+		 update email set authored = now(), history = 'Updated example' from job where activity_id = $1`,
+		[f.mail],
+	);
+	const [staleSource, sourceRefusal] = await approve(current.version);
+	assert.equal(staleSource, 409);
+	assert.equal(sourceRefusal.error, "changed");
+	assert.equal((await f.db.query("select from next_step")).rowCount, 0);
+});
+
+test("a source edit with an earlier audit time that commits after finish still refuses approval", async (t) => {
+	const f = await fixture(t);
+	const id = await f.ready([f.deal], f.mail, async () => {
+		await f.db.query("begin; set local engine.job = 'old_system'");
+		await f.db.query(
+			"update email set authored = now(), history = 'Concurrent edit' where activity_id = $1",
+			[f.mail],
+		);
+	});
+	await f.db.query("commit");
+	const [item] = await f.list();
+	assert.ok(item);
+	const [status, refusal] = await f.save(partner, `${base}/${id}/approve`, {
+		version: item.version,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(status, 409, JSON.stringify(refusal));
+	assert.equal(refusal.error, "changed");
+	assert.equal((await f.db.query("select from next_step")).rowCount, 0);
+});
+
+test("edit and approve saves the edited step and pending draft, with a kind-specific learning example", async (t) => {
+	const f = await fixture(t);
+	const id = await f.ready();
+	const [item] = await f.list();
+	assert.ok(item);
+	const [proposal] = item.proposals;
+	const [draft] = item.drafts;
+	assert.ok(proposal && draft);
+	const [status, receipt] = await f.save(partner, `${base}/${id}/approve`, {
+		version: item.version,
+		idempotency_key: randomUUID(),
+		step_edits: [
+			{
+				proposal_id: proposal.id,
+				what: "Check the revised plans",
+				due_on: "2030-02-03",
+			},
+		],
+		draft_edits: [
+			{
+				draft_id: draft.id,
+				subject: "Revised subject",
+				body: "Revised body",
+			},
+		],
+	});
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.equal(receipt.can_undo, false);
+	assert.deepEqual(
+		(await f.db.query("select what, due_on::text from next_step")).rows,
+		[{ what: "Check the revised plans", due_on: "2030-02-03" }],
+	);
+	assert.deepEqual(
+		(await f.db.query("select subject, body, status from reply_draft")).rows,
+		[{ subject: "Revised subject", body: "Revised body", status: "pending" }],
+	);
+	assert.equal(
+		(await f.db.query("select from reply_draft_release")).rowCount,
+		0,
+	);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select signal, job_kind, source_action_id from doc_preference_signal",
+			)
+		).rows,
+		[
+			{
+				signal: "edited_before_approve",
+				job_kind: "email_unanswered",
+				source_action_id: `edited_before_approve/${id}`,
+			},
+		],
+	);
+	await f.queue();
+	const { signals } = await f.claim();
+	assert.match(
+		signals[0]?.edit_summary ?? "",
+		/step wording.*step due date.*draft subject.*draft body/,
+	);
+});
+
+test("reject with every reason, preserving records and keeping signals private", async (t) => {
+	const f = await fixture(t);
+	for (const reason of [
+		"already_handled",
+		"not_needed",
+		"wrong_record",
+		"too_early",
+		"other",
+	]) {
+		const id = await f.ready([f.deal], await f.addMail());
+		const [item] = await f.list();
+		assert.ok(item);
+		const body = {
+			version: item.version,
+			idempotency_key: randomUUID(),
+			reason,
+			...(reason === "other" && { note: "  Example note  " }),
+		};
+		const reject = (caller = partner) =>
+			f.save(caller, `${base}/${id}/reject`, body);
+		assert.equal((await reject(peer))[1].error, "not_yours");
+		const [status, receipt] = await reject();
+		assert.equal(status, 200, JSON.stringify(receipt));
+		assert.deepEqual(await reject(), [200, { replayed: true, ...receipt }]);
+		assert.deepEqual(
+			(
+				await f.db.query(
+					"select reject_reason, reject_note, decided_by_user_id from doc_work where id = $1 and state = 'rejected' and decided_at is not null",
+					[id],
+				)
+			).rows,
+			[
+				{
+					reject_reason: reason,
+					reject_note: reason === "other" ? "Example note" : null,
+					decided_by_user_id: f.owner,
+				},
+			],
+		);
+		assert.deepEqual(
+			(
+				await f.db.query(
+					"select status, dismiss_reason from proposal where doc_work_id = $1",
+					[id],
+				)
+			).rows,
+			[{ status: "dismissed", dismiss_reason: reason }],
+		);
+		assert.deepEqual(
+			(
+				await f.db.query(
+					"select status from reply_draft where doc_work_id = $1",
+					[id],
+				)
+			).rows,
+			[{ status: "dismissed" }],
+		);
+		assert.deepEqual(
+			(
+				await f.db.query(
+					"select signal, job_kind from doc_preference_signal where source_action_id = $1",
+					[`rejected_work/${id}`],
+				)
+			).rows,
+			[{ signal: "rejected_work", job_kind: "email_unanswered" }],
+		);
+	}
+	assert.equal((await f.db.query("select from next_step")).rowCount, 0);
+	assert.equal(
+		(await f.db.query("select from reply_draft_release")).rowCount,
+		0,
+	);
+	assert.deepEqual(await f.read("pause-offers", peer), { offers: [] });
+});
