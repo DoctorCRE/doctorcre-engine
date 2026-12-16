@@ -140,22 +140,34 @@ const checkInList = (
 	days: number,
 ) => sql`
 	with pending_steps as (${openPartySteps()}),
-	check_in_parties as (
+	client_deals as (
+		select party_id, deal_id from deal_party where role = 'client'
+	), past_clients as (
+		select c.* from client c where exists (
+			select from client_deals dp join deal_state ds using (deal_id)
+			where dp.party_id = c.party_id and ds.cohort = 'closed_won'
+		)
+	), check_in_parties as (
 		select party_id, c.party_id as client_id, v.disposition,
 			case when c.party_id is null then v.owner_user_id else c.owner_user_id end as owner_id,
 			coalesce(c.created_at, v.created_at) as created_at
-		from client c full join (select * from party_role where role = 'vendor') v using (party_id)
+		from past_clients c full join (select * from party_role where role = 'vendor') v using (party_id)
 		where c.party_id is not null or v.refers_business or v.party_id in (
 			select vendor_id from introduction where confirmed and made_by = 'vendor'
 		)
 	), visible as (
 		select * from check_in_parties where owner_id is null or owner_id = ${viewer}
+	), filed as (
+		select party_id, activity_id from activity_about where party_id in (select party_id from visible)
+		union all
+		select dp.party_id, link.activity_id
+		from visible v join client_deals dp on dp.party_id = v.client_id
+		join activity_about link on link.deal_id = dp.deal_id
 	), contacts as (
 		select link.party_id, a.happened_at, a.id as activity_id,
 			case when a.kind = 'note' then 'text' else a.kind end as kind
-		from activity_about link join activity a on a.id = link.activity_id
-		where link.party_id in (select party_id from visible)
-			and (a.kind in ('call', 'meeting', 'email') or a.reached)
+		from filed link join activity a on a.id = link.activity_id
+		where (a.kind in ('call', 'meeting', 'email') or a.reached)
 			and (a.kind <> 'email' or not exists (select from email_mailbox m where m.activity_id = a.id)
 				or exists (select from email_mailbox m where m.activity_id = a.id and m.user_id = ${viewer}))
 		union all
@@ -219,7 +231,9 @@ export async function readQuietFollowUps(
 		${today} - d.due_on as days_overdue, contact.last_contact_kind, contact.last_contact_summary, null::text as reason
 	from (${dueQuietSubjects(cadence, ownerSlug, "all", undefined, sql`select * from pending_steps`)}) d
 	left join lateral (${lastContactSummary(sql.ref("d.party_id"))}) contact on true
-	where d.subject_type <> 'vendor' or d.party_id not in (select party_id from check_in_parties)
+	where d.subject_type <> 'vendor' or d.party_id not in (
+		select party_id from client union all select party_id from check_in_parties
+	)
 	union all
 	select case when d.client_id is null then 'referral_source' else 'past_client' end,
 		d.party_id::text, d.party_id, d.party_id::text, d.name, d.owner_id, d.anchor_on::text,

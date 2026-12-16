@@ -108,6 +108,22 @@ async function client(tx: Reader, n: number, status: string) {
 	);
 }
 
+async function closedDeal(tx: Reader, n: number) {
+	await sql`insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing`.execute(
+		tx,
+	);
+	const deal = uuid(100 + n);
+	await sql`insert into deal (id, name, owner_user_id) values (${deal}, 'Example closing', ${uuid(1)})`.execute(
+		tx,
+	);
+	await sql`insert into deal_party (deal_id, party_id, role) values (${deal}, ${uuid(n)}, 'client')`.execute(
+		tx,
+	);
+	await sql`insert into deal_phase_change (deal_id, phase, happened_at, reason)
+		values (${deal}, 'closed', '2019-10-01', 'Example closing')`.execute(tx);
+	return deal;
+}
+
 const nextAction = (
 	tx: Reader,
 	subject: number,
@@ -577,6 +593,8 @@ test("quiet check-ins replace referral vendor rows and keep Home limited to lead
 		await seed(tx);
 		await client(tx, 10, "roster");
 		await client(tx, 11, "cold");
+		await closedDeal(tx, 10);
+		await closedDeal(tx, 11);
 		await vendor(tx, 20, { owner: 1 });
 		await vendor(tx, 21, { owner: 2 });
 		await sql`update party_role set refers_business = true where role = 'vendor'`.execute(
@@ -651,10 +669,71 @@ test("quiet check-ins replace referral vendor rows and keep Home limited to lead
 		assert.deepEqual(await ids(tx), [uuid(30)]);
 	}));
 
+test("a roster client needs a win for a past-client check-in but can qualify as a referral source", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await client(tx, 10, "roster");
+		await touch(tx, 10, "2020-01-01T12:00Z");
+		assert.deepEqual(await ids(tx), []);
+		await sql`insert into party_role (party_id, role) values (${uuid(10)}, 'vendor')`.execute(
+			tx,
+		);
+		assert.deepEqual(await ids(tx), []);
+		await sql`update party_role set refers_business = true where party_id = ${uuid(10)} and role = 'vendor'`.execute(
+			tx,
+		);
+		assert.deepEqual(
+			(await read(tx)).proposals.map((p) => p.subject_type),
+			["referral_source"],
+		);
+		await closedDeal(tx, 10);
+		assert.deepEqual(
+			(await read(tx)).proposals.map((p) => p.subject_type),
+			["past_client"],
+		);
+	}));
+
+test("a deal call resets quiet check-ins and private deal mail counts only in its mailbox", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await client(tx, 10, "roster");
+		const deal = await closedDeal(tx, 10);
+		await touch(tx, 10, "2020-01-01T12:00Z");
+		await sql`with message as (
+			insert into activity (kind, happened_at, summary) values ('email', now(), 'Private example') returning id
+		), mail as (
+			insert into email (activity_id, message_id, sender, subject, body)
+			select id, '<deal@example.test>', 'client@example.test', 'Private subject', 'Example body' from message returning activity_id
+		), mailbox as (
+			insert into email_mailbox (activity_id, user_id) select activity_id, ${uuid(2)} from mail
+		)
+		insert into activity_about (activity_id, deal_id) select id, ${deal} from message`.execute(
+			tx,
+		);
+		assert.deepEqual(
+			(await read(tx)).proposals.map((p) => p.last_contact_summary),
+			["Example touch"],
+		);
+		await sql`select set_config('engine.user_id', ${uuid(2)}, true)`.execute(
+			tx,
+		);
+		assert.deepEqual(await ids(tx), []);
+		await sql`select set_config('engine.user_id', ${uuid(1)}, true)`.execute(
+			tx,
+		);
+		await sql`with call as (
+			insert into activity (kind, happened_at) values ('call', now()) returning id
+		) insert into activity_about (activity_id, deal_id) select id, ${deal} from call`.execute(
+			tx,
+		);
+		assert.deepEqual(await ids(tx), []);
+	}));
+
 test("clients with open deals and held referral sources cannot fall back to vendor reminders", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
 		await client(tx, 10, "engaged");
+		await closedDeal(tx, 10);
 		await touch(tx, 10, "2020-01-01T12:00Z");
 		await sql`insert into party_role (party_id, role, refers_business, created_at)
 			values (${uuid(10)}, 'vendor', true, '2020-01-01')`.execute(tx);

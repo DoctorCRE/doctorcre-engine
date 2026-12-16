@@ -612,6 +612,16 @@ test("weekly check-ins use the partner's last contact and leave ranked practices
 		insert into activity_about (activity_id, party_id)
 			select id, case kind when 'meeting' then '${f.pine}' else '${f.bank}' end::uuid from contacts;
 	`);
+	assert.deepEqual(
+		(await week()).check_ins?.map((row) => row.id),
+		[f.bank],
+	);
+	await db.db.query(`
+		insert into deal (id, name, owner_user_id) values ('${f.pineDeal}', 'Example closing', '${f.avery}');
+		insert into deal_party (deal_id, party_id, role) values ('${f.pineDeal}', '${f.pine}', 'client');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+			values ('${f.pineDeal}', '2026-06-01', 'closed', 'Example closing');
+	`);
 	const due = await week();
 	assert.deepEqual(due.practices, before.practices);
 	assert.deepEqual(due.check_ins, [
@@ -642,14 +652,15 @@ test("weekly check-ins use the partner's last contact and leave ranked practices
 			insert into activity (kind, happened_at) values
 				('call', '2026-12-15T14:00Z'), ('email', '2026-12-15T14:00Z') returning id, kind
 		)
-		insert into activity_about (activity_id, party_id)
-			select id, case kind when 'call' then '${f.pine}' else '${f.bank}' end::uuid from contacts;
+		insert into activity_about (activity_id, party_id, deal_id)
+			select id, case when kind = 'email' then '${f.bank}'::uuid end,
+				case when kind = 'call' then '${f.pineDeal}'::uuid end from contacts;
 	`);
 	assert.deepEqual((await week()).check_ins, []);
 	assert.equal((await week("2027-03-15T15:00Z")).check_ins?.length, 2);
 	await db.db.query(`
-		insert into deal (id, name, owner_user_id) values ('${f.pineDeal}', 'Example expansion', '${f.avery}');
-		insert into deal_party (deal_id, party_id, role) values ('${f.pineDeal}', '${f.pine}', 'client');
+		insert into deal (id, name, owner_user_id) values ('${f.soundDeal}', 'Example expansion', '${f.avery}');
+		insert into deal_party (deal_id, party_id, role) values ('${f.soundDeal}', '${f.pine}', 'client');
 		insert into do_not_contact (party_id, reason) values ('${f.bank}', 'Example hold');
 	`);
 	assert.deepEqual((await week("2027-03-15T15:00Z")).check_ins, []);
