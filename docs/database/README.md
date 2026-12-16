@@ -524,7 +524,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-email ---|1| a-home-calendar
   a-doc["Doc"]
-  a-email ---|5| a-doc
+  a-email ---|6| a-doc
   a-users-jobs["Users and jobs"]
   a-email ---|22| a-users-jobs
   click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
@@ -619,7 +619,7 @@ config:
 flowchart LR
   a-doc["Doc"]
   a-users-jobs["Users and jobs"]
-  a-doc ---|14| a-users-jobs
+  a-doc ---|15| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-doc ---|5| a-changes-preferences
   a-ontology["Ontology"]

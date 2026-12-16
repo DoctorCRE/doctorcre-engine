@@ -277,6 +277,9 @@ viewpoints:
       - next.doc_preference_learning
       - next.doc_preference_signal
       - next.doc_handled_mail
+      - next.doc_voice_curator
+      - next.doc_voice_private
+      - next.doc_voice_house
       - next.doc_watch
       - next.doc_knowledge_revision
       - next.doc_ontology_revision

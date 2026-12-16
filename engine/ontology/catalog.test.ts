@@ -41,6 +41,7 @@ before(async () => {
 		drop table next.document_extraction_projection;
 		drop index next.document_extraction_latest_pdf;
 		drop table next.doc_draft_rewrite, next.doc_preference_signal, next.doc_preference_learning;
+		drop table next.doc_voice_curator, next.doc_voice_private, next.doc_voice_house;
 		drop table next.doc_handled_mail;
 		drop table next.deal_mail_change, next.home_vendor_focus;
 		drop function next.payment_receipt_email_target(next.payment_receipt_email);

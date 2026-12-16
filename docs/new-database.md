@@ -315,6 +315,12 @@ Apply the [mail filing policy migration](../schema/add-doc-filing-policy-read.sq
 
 [Doc preferences](../schema/add-doc-preferences.sql), [Approve doc preferences](../schema/approve-doc-preferences.sql).
 
+### Email voice examples
+
+Apply the [voice migration](../schema/add-doc-voice.sql) before enabling curation. Designate the approved curator once by partner ID in a separate private setup. Until then, partners can choose personal examples only.
+
+Mailbox membership and a sender match cannot prove who wrote a message. The owner verifies it in Sent and writes a de-identified example. The curator reviews shared wording separately. Withdrawing a personal example leaves any published wording in place.
+
 ### Doc deal decisions
 
 A shared filing or timeline note can support separate private messages. The deal owner reviews each audience independently. [Deal decisions](../schema/add-doc-deal-decisions.sql) keep the drafts and their evidence separate from shared history. A direct filing resolves the partner's earlier alternatives only when the email has one deal. A later suggestion remains a correction.

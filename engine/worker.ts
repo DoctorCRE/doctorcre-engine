@@ -73,6 +73,7 @@ import {
 import { docMcp } from "./doc-mcp.ts";
 import { docPreferenceRoutes } from "./doc-preferences.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
+import { docVoiceRoutes } from "./doc-voice.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeDealDecisions, homeInbox } from "./home-inbox.ts";
@@ -419,6 +420,7 @@ partnerApp.route("/api/engine", partnerLive);
 partnerApp.route("/api/engine", phonePushRoutes);
 partnerApp.use("/api/engine/*", requirePartnerSession);
 partnerApp.route("/api/engine/doc", docPreferenceRoutes);
+partnerApp.route("/api/engine/doc", docVoiceRoutes);
 partnerApp.route("/api/engine", actionLinks);
 partnerApp.route("/api/engine", activityDealAttribution);
 partnerApp.route("/api/engine", dealCallOutcomes);
