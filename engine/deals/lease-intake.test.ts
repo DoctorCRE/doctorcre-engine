@@ -1527,6 +1527,64 @@ test("imported page text or fact receipts alone read neutral while a file with n
 	await refusal(read(word.path), 404, "not_found");
 });
 
+test("mail capture needs an account partner to list, extract or project a shared upload", async (t) => {
+	const { deal, document } = await dealWithFile();
+	const upload = randomUUID();
+	const guest = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${guest}', 'person', 'Example Guest');
+		insert into app_user (id, slug, is_account_partner) values ('${guest}', 'guest', false);
+		${successor(deal, document, upload)}
+		commit;`);
+	const path = `deals/${deal}/documents/${upload}`;
+	const pending = "document-extractions/pending";
+	const callers = [
+		{ slug: "", user: "" },
+		{ slug: "guest", user: guest },
+	];
+	for (const { slug } of callers) {
+		const caller = { ...job, for_user: slug };
+		await t.test(`pending refuses ${slug || "no user"}`, () =>
+			refusal(save(caller, pending, {}, "GET"), 404, "not_found"),
+		);
+		await t.test(`extraction refuses ${slug || "no user"}`, () =>
+			refusal(extract(path, pdf(), caller), 404, "not_found"),
+		);
+	}
+
+	const projected = await extracted(extract(path, pdf()));
+	for (const { slug, user } of callers) {
+		const settings = { job: job.job, user };
+		await t.test(`projection read refuses ${slug || "no user"}`, async () => {
+			const result = await asEngine(settings, (connection) =>
+				connection.query(
+					"select from document_extraction_projection where extraction_id = $1",
+					[projected.extraction_id],
+				),
+			);
+			assert.equal(result.rowCount, 0);
+		});
+		await t.test(`projection insert refuses ${slug || "no user"}`, async () => {
+			const attempt = randomUUID();
+			await db.query(`begin; set local engine.job = 'mail_capture';
+				set local engine.user_id = '${user}';
+				insert into document_extraction (id, deal_id, document_id, extracted_at, method, extractor_version,
+					text_format_version, status, pages, changed_at)
+				values ('${attempt}', '${deal}', '${upload}', now(), 'pdf_text', '${attempt}', 'pages-v1', 'no_text', '{}', now());
+				commit;`);
+			await assert.rejects(
+				asEngine(settings, (connection) =>
+					connection.query(
+						"insert into document_extraction_projection (extraction_id, coverage) values ($1, 'no_text')",
+						[attempt],
+					),
+				),
+				/row-level security/,
+			);
+		});
+	}
+});
+
 test("pending extraction lists the oldest 25 current deal PDFs shared or in the job's mailbox", async () => {
 	const pending = (caller = job) =>
 		save(caller, "document-extractions/pending", {}, "GET");

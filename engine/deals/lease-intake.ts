@@ -486,7 +486,18 @@ async function saveStructured(
 	return receipt(tx, document, extraction_id, false, source.coverage);
 }
 
+async function requireCapturePartner(tx: Tx) {
+	const partner = await tx
+		.selectFrom("app_user")
+		.select("id")
+		.where("id", "=", ACTING_USER)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	if (!partner) fail(404, "not_found");
+}
+
 async function saveExtraction(tx: Tx, request: Extraction) {
+	await requireCapturePartner(tx);
 	const document = await lockDocument(tx, request, true, "not_found");
 	const result = await (request.method === "pdf_text"
 		? savePdfText(tx, document, request)
@@ -524,6 +535,7 @@ async function replayExtraction(
 	{ replayed, ...result }: JsonObject,
 ) {
 	if (!replayed) return result;
+	await requireCapturePartner(tx);
 	const document = await readDocument(tx, request, true);
 	if (!document) fail(404, "not_found");
 	const extraction_id = z.string().parse(result.extraction_id);
@@ -582,6 +594,7 @@ leaseExtractions.get("/document-extractions/pending", async (c) => {
 			"job",
 			async (tx) => {
 				await stampNextSave(tx, stamp);
+				await requireCapturePartner(tx);
 				return currentPdfs(tx, true)
 					.where(({ not, exists, selectFrom }) =>
 						not(

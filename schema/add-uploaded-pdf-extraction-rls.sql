@@ -6,7 +6,8 @@ set local search_path = next, pg_temp;
 drop policy if exists mail_capture_projects on document_extraction_projection;
 create policy mail_capture_projects on document_extraction_projection for insert to engine with check (
 	current_setting('engine.job', true) = 'mail_capture'
-	and nullif(current_setting('engine.user_id', true), '') is not null
+	and exists (select from app_user u
+		where u.id = nullif(current_setting('engine.user_id', true), '')::uuid and u.is_account_partner)
 	and exists (
 		select from document_extraction e
 		join document d on d.id = e.document_id and d.deal_id = e.deal_id
@@ -42,8 +43,10 @@ create policy current_pdf_projection on document_extraction_projection for selec
 			and d.content_type = 'application/pdf'
 			and not exists (select from document successor where successor.supersedes_id = d.id)
 			and (knowledge_partner() is not null
-				or current_setting('engine.job', true) = 'mail_capture' and (
-					not exists (select from email_document ed where ed.document_id = d.id)
+				or current_setting('engine.job', true) = 'mail_capture'
+				and exists (select from app_user u
+					where u.id = nullif(current_setting('engine.user_id', true), '')::uuid and u.is_account_partner)
+				and (not exists (select from email_document ed where ed.document_id = d.id)
 					or exists (
 						select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
 						where ed.document_id = d.id and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid))))
