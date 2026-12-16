@@ -63,11 +63,33 @@ before(async () => {
 after(cleanup);
 
 test("a partner's date stays confirmed by them, and an agent's date waits for a user", async () => {
-	// biome-ignore format: one row per copied date
-	assert.deepEqual((await rows(`select id, kind, status, note, confirmed_by_user_id, confirmed_at::text, changed_at::text from critical_date where id in ('${id(300)}', '${id(301)}') order by id`)).map(Object.values), [
- [id(300), "option_notice", "open", "Example note 300", id(1), "2025-01-01 00:00:00+00", "2025-02-01 00:00:00+00"],
- [id(301), "other", "proposed", "Example note 301", null, null, "2025-02-01 00:00:00+00"],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id, kind, status, note, confirmed_by_user_id, confirmed_at::text, changed_at::text from critical_date where id in ('${id(300)}', '${id(301)}') order by id`,
+			)
+		).map(Object.values),
+		[
+			[
+				id(300),
+				"option_notice",
+				"open",
+				"Example note 300",
+				id(1),
+				"2025-01-01 00:00:00+00",
+				"2025-02-01 00:00:00+00",
+			],
+			[
+				id(301),
+				"other",
+				"proposed",
+				"Example note 301",
+				null,
+				null,
+				"2025-02-01 00:00:00+00",
+			],
+		],
+	);
 	await db.query(
 		`begin; select set_config('engine.user_id', '${id(1)}', true); update critical_date set status = 'open' where id = '${id(301)}'`,
 	);
@@ -101,11 +123,31 @@ test("a confirmed lease commencement keeps its kind, date, source and note", asy
 });
 
 test("resolved dates keep their user, time and reason from the event log, and cleared becomes done", async () => {
-	// biome-ignore format: one row per copied date
-	assert.deepEqual((await rows(`select id, status, confirmed_by_user_id, resolved_by_user_id, resolved_at::text, resolution_reason from critical_date where id in ('${id(302)}', '${id(308)}') order by id`)).map(Object.values), [
- [id(302), "done", id(1), id(1), "2025-03-02 00:00:00+00", "Example reason 302"],
- [id(308), "dropped", null, id(1), "2025-03-08 00:00:00+00", "Example reason 308"],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				`select id, status, confirmed_by_user_id, resolved_by_user_id, resolved_at::text, resolution_reason from critical_date where id in ('${id(302)}', '${id(308)}') order by id`,
+			)
+		).map(Object.values),
+		[
+			[
+				id(302),
+				"done",
+				id(1),
+				id(1),
+				"2025-03-02 00:00:00+00",
+				"Example reason 302",
+			],
+			[
+				id(308),
+				"dropped",
+				null,
+				id(1),
+				"2025-03-08 00:00:00+00",
+				"Example reason 308",
+			],
+		],
+	);
 });
 
 test("dates without a deal, source or decision evidence are listed, never invented", async () => {

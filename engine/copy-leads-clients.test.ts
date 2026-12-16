@@ -561,17 +561,30 @@ test("next actions, reference numbers and roster wording are copied once or list
 			.map((r) => [r.old_id, r.field, r.value, r.reason]);
 	try {
 		const report = await run(setup, true);
-		// biome-ignore format: one row per copied action
 		const copied = [
 			[id(110), id(90), "Call back", "2027-01-05", id(1), null],
-			[id(112), id(90), "Call back", "2027-02-05", id(1), "2025-05-15 00:00:00+00"],
+			[
+				id(112),
+				id(90),
+				"Call back",
+				"2027-02-05",
+				id(1),
+				"2025-05-15 00:00:00+00",
+			],
 			[id(106), id(90), "Example replaced", null, id(1), null],
 			[id(107), id(90), "Example finished", null, id(1), null],
 			[id(113), id(90), "Old plan", null, id(1), null],
 			[id(118), id(90), "Example expired", null, id(1), null],
 			[id(115), id(92), "Send proposal", "2027-04-01", id(1), null],
 			[id(105), id(92), "Example lapsed", null, id(1), null],
-			[id(109), id(92), "Earlier proposal follow-up January 4, 2025.", null, id(1), null],
+			[
+				id(109),
+				id(92),
+				"Earlier proposal follow-up January 4, 2025.",
+				null,
+				id(1),
+				null,
+			],
 		];
 		assert.deepEqual((await steps()).map(Object.values), copied);
 		assert.deepEqual(
@@ -580,16 +593,28 @@ test("next actions, reference numbers and roster wording are copied once or list
 			),
 			[{ id: id(115), hold_until: "2027-03-01" }],
 		);
-		// biome-ignore format: one row per ended action
-		assert.deepEqual((await rows(`select id,status,resolved_at::text,resolution_reason,resolution_event_id from next_step where party_id in ('${id(90)}','${id(92)}') and status <> 'open' order by id`)).map(Object.values), [
-			[id(105), "expired", null, null, null],
-			[id(106), "cancelled", null, "not recorded before this system", null],
-			[id(107), "done", null, null, null],
-			[id(109), "cancelled", null, "replaced at the move", null],
-			[id(112), "done", null, null, null],
-			[id(113), "cancelled", "2025-02-01 00:00:00+00", "Example no longer needed", id(601)],
-			[id(118), "expired", "2025-03-01 00:00:00+00", null, id(602)],
-		]);
+		assert.deepEqual(
+			(
+				await rows(
+					`select id,status,resolved_at::text,resolution_reason,resolution_event_id from next_step where party_id in ('${id(90)}','${id(92)}') and status <> 'open' order by id`,
+				)
+			).map(Object.values),
+			[
+				[id(105), "expired", null, null, null],
+				[id(106), "cancelled", null, "not recorded before this system", null],
+				[id(107), "done", null, null, null],
+				[id(109), "cancelled", null, "replaced at the move", null],
+				[id(112), "done", null, null, null],
+				[
+					id(113),
+					"cancelled",
+					"2025-02-01 00:00:00+00",
+					"Example no longer needed",
+					id(601),
+				],
+				[id(118), "expired", "2025-03-01 00:00:00+00", null, id(602)],
+			],
+		);
 		assert.deepEqual(
 			(
 				await rows(

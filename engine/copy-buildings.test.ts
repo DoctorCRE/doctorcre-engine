@@ -113,24 +113,57 @@ test("a property keeps its building's name, class, type, year built and stories,
 });
 
 test("each space becomes a suite in its surviving building, keeping what is known and nothing more", async () => {
-	// biome-ignore format: one row per suite
-	assert.deepEqual((await rows("select id, property_id, label, floor, area_sf, area_basis, condition, created_at::text, changed_by_user_id from suite order by id")).map(Object.values), [
- [id(100), id(90), "Suite 100", 2, "1500.0", "rentable", "Second generation", "2024-03-01 00:00:00+00", id(1)],
- [id(101), id(90), null, null, null, null, null, "2024-03-01 00:00:00+00", id(1)],
- ]);
+	assert.deepEqual(
+		(
+			await rows(
+				"select id, property_id, label, floor, area_sf, area_basis, condition, created_at::text, changed_by_user_id from suite order by id",
+			)
+		).map(Object.values),
+		[
+			[
+				id(100),
+				id(90),
+				"Suite 100",
+				2,
+				"1500.0",
+				"rentable",
+				"Second generation",
+				"2024-03-01 00:00:00+00",
+				id(1),
+			],
+			[
+				id(101),
+				id(90),
+				null,
+				null,
+				null,
+				null,
+				null,
+				"2024-03-01 00:00:00+00",
+				id(1),
+			],
+		],
+	);
 	assert.deepEqual(reasons(report, 102), ["duplicate_suite_label"]);
 	assert.deepEqual(reasons(report, 103), ["duplicate_suite_label"]);
 	assert.deepEqual(reasons(report, 104), ["building_merge_unresolved"]);
 });
 
 test("owners copy through the party map with their kind, dates and source, and joint owners stay side by side", async () => {
-	// biome-ignore format: one row per link
 	assert.deepEqual((await owners()).map(Object.values), [
- [id(200), id(90), id(2), "owner", "2020-01-01", "2024-12-31", "stated"],
- [id(201), id(90), id(3), "property_manager", null, null, "Example county record"],
- [id(202), id(90), id(2), "landlord_rep", null, null, "stated"],
- [id(209), id(90), id(3), "owner", "2020-01-01", null, "stated"],
- ]);
+		[id(200), id(90), id(2), "owner", "2020-01-01", "2024-12-31", "stated"],
+		[
+			id(201),
+			id(90),
+			id(3),
+			"property_manager",
+			null,
+			null,
+			"Example county record",
+		],
+		[id(202), id(90), id(2), "landlord_rep", null, null, "stated"],
+		[id(209), id(90), id(3), "owner", "2020-01-01", null, "stated"],
+	]);
 	assert.deepEqual(
 		await rows(
 			`select created_at::text, changed_at::text, changed_by_user_id from building_ownership where id = '${id(202)}'`,
