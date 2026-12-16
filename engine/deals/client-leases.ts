@@ -70,6 +70,40 @@ export function leaseDecisions(db: Transaction<DB>, asOf = new Date()) {
 		.orderBy("l.lease_id");
 }
 
+export function readLeasesEnding(db: Transaction<DB>, asOf: Date) {
+	const today = sql<string>`(${asOf.toISOString()}::timestamptz at time zone 'America/Chicago')::date`;
+	return db
+		.selectFrom("lease_ending as l")
+		.innerJoin("party as tenant", "tenant.id", "l.party_id")
+		.innerJoin("property as p", "p.id", "l.property_id")
+		.select([
+			"l.lease_id",
+			"l.id as lease_version_id",
+			"l.expiration_on",
+			"tenant.id as tenant_party_id",
+			"tenant.name as tenant_name",
+			"p.id as property_id",
+			"p.name as property_name",
+			"p.address",
+		])
+		.select((eb) => [
+			sql<string[]>`array(select o.notice_on::text from lease_option o
+				where o.lease_version_id = ${eb.ref("l.id")} order by o.number)`.as(
+				"option_notice_days",
+			),
+			renewalOf(db, eb.ref("l.lease_id"), "open"),
+		])
+		.where("l.expiration_on", ">=", today)
+		.where(
+			"l.expiration_on",
+			"<=",
+			sql<string>`${today} + interval '24 months'`,
+		)
+		.orderBy("l.expiration_on")
+		.orderBy("l.lease_id")
+		.execute();
+}
+
 export const clientLeases = new Hono<DatabaseEnv>()
 	.get("/clients/:client/leases", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
@@ -115,37 +149,7 @@ export const clientLeases = new Hono<DatabaseEnv>()
 	.get("/leases-ending", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
 		if (refused) return refuse(c, refused);
-		return answerNextRead(c, "read-client-leases", (db) => {
-			const today = sql<string>`(${new Date().toISOString()}::timestamptz at time zone 'America/Chicago')::date`;
-			return db
-				.selectFrom("lease_ending as l")
-				.innerJoin("party as tenant", "tenant.id", "l.party_id")
-				.innerJoin("property as p", "p.id", "l.property_id")
-				.select([
-					"l.lease_id",
-					"l.id as lease_version_id",
-					"l.expiration_on",
-					"tenant.id as tenant_party_id",
-					"tenant.name as tenant_name",
-					"p.id as property_id",
-					"p.name as property_name",
-					"p.address",
-				])
-				.select((eb) => [
-					sql<string[]>`array(select o.notice_on::text from lease_option o
-						where o.lease_version_id = ${eb.ref("l.id")} order by o.number)`.as(
-						"option_notice_days",
-					),
-					renewalOf(db, eb.ref("l.lease_id"), "open"),
-				])
-				.where("l.expiration_on", ">=", today)
-				.where(
-					"l.expiration_on",
-					"<=",
-					sql<string>`${today} + interval '24 months'`,
-				)
-				.orderBy("l.expiration_on")
-				.orderBy("l.lease_id")
-				.execute();
-		});
+		return answerNextRead(c, "read-client-leases", (db) =>
+			readLeasesEnding(db, new Date()),
+		);
 	});

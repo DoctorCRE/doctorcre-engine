@@ -1,10 +1,14 @@
 import { type Expression, type NotNull, sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
-import { isoMillis } from "./answer.ts";
+import type { Workspace } from "../shared/deals.ts";
+import { isoMillis, Refusal } from "./answer.ts";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
+import { readNextCalendarDates } from "./deals/calendar.ts";
+import { leaseDecisions, readLeasesEnding } from "./deals/client-leases.ts";
 import { documentClauseHref } from "./deals/document-comments.ts";
+import { readNextBoard } from "./deals/next-board.ts";
 import {
 	nextDealDetailQuery,
 	readNextDealDetail,
@@ -16,11 +20,21 @@ import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
 import { containing, docText } from "./doc-text.ts";
 import { checkInWording } from "./home-steps.ts";
+import { nextInvoiceEntries } from "./invoices.ts";
+import {
+	briefOpportunity,
+	readOutreachResearch,
+} from "./lead-management/doc-tool.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { readOldRecordNames } from "./old-record-names.ts";
 import { selectDealPathState } from "./ontology/connections.ts";
+import { centralWeek } from "./opportunities/timing.ts";
+import {
+	readOpportunityProfile,
+	readOpportunityWeek,
+} from "./opportunities/week.ts";
 import { isArguments } from "./save-door.ts";
 import {
 	partySearchDealIds,
@@ -396,6 +410,19 @@ export const projectedShare = z.object({
 	withheld_turn_count: z.number().int().nonnegative(),
 });
 
+function recordSource(
+	kind: RecordSourceKind,
+	id: string,
+	label: string,
+	key = id,
+): Source {
+	return {
+		ref: { kind, id },
+		label,
+		href: recordLink[kind] + encodeURIComponent(key),
+	};
+}
+
 const match = (
 	kind: RecordSourceKind,
 	id: string,
@@ -403,11 +430,200 @@ const match = (
 	key = id,
 	city: string | null = null,
 ) => ({
-	ref: { kind, id },
-	label,
-	href: recordLink[kind] + encodeURIComponent(key),
+	...recordSource(kind, id, label, key),
 	city,
 });
+
+export async function readDocDealBoard(
+	db: Transaction<DB>,
+	partner: string,
+	workspace: Workspace = "all",
+) {
+	const board = await readNextBoard(db, { partner, workspace });
+	const groups = [
+		["open", board.deals],
+		["closed", board.closed_deals],
+		["lost", board.lost_deals],
+	] as const;
+	return {
+		items: groups.flatMap(([cohort, rows]) =>
+			rows.map(({ id, name, owner, phase, operating_state, market }) => ({
+				id,
+				name,
+				cohort,
+				owner,
+				phase,
+				operating_state,
+				market,
+				citation: recordSource("deal", id, name),
+			})),
+		),
+	};
+}
+
+type DateBounds = { from?: string | undefined; to?: string | undefined };
+
+function withinDates(on: string | null, { from, to }: DateBounds) {
+	return (
+		on !== null &&
+		(from === undefined || on >= from) &&
+		(to === undefined || on <= to)
+	);
+}
+
+export async function readDocCriticalDates(
+	db: Transaction<DB>,
+	viewer: string,
+	range: DateBounds,
+) {
+	const calendar = await readNextCalendarDates(db, viewer);
+	if (calendar instanceof Refusal) return { status: "unavailable", items: [] };
+	return {
+		items: calendar.critical_dates
+			.filter(({ due_on }) => withinDates(due_on, range))
+			.map((row) => ({
+				...row,
+				citation: recordSource("deal", row.deal_id, row.deal_name),
+			})),
+	};
+}
+
+async function bookPartySources(db: Transaction<DB>, ids: string[]) {
+	const { rows } = await sql<{
+		id: string;
+		name: string;
+		kind: "client" | "lead";
+	}>`
+		select p.id, p.name, case when c.party_id is not null then 'client' else 'lead' end as kind
+		from party p
+		left join client c on c.party_id = p.id
+		left join party_role r on r.party_id = p.id and ${searchableLead}
+		where p.id = any(${ids}::uuid[]) and (c.party_id is not null or r.party_id is not null)
+	`.execute(db);
+	return new Map(
+		rows.map(({ id, name, kind }) => [id, recordSource(kind, id, name)]),
+	);
+}
+
+export async function readDocLeases(
+	db: Transaction<DB>,
+	list: "ending" | "decisions",
+	range: DateBounds,
+) {
+	const asOf = new Date();
+	const rows =
+		list === "ending"
+			? await readLeasesEnding(db, asOf)
+			: await leaseDecisions(db, asOf).execute();
+	const matching = rows.filter((row) =>
+		withinDates(
+			("notice_on" in row ? row.notice_on : null) ?? row.expiration_on,
+			range,
+		),
+	);
+	const sources = await bookPartySources(
+		db,
+		matching.map(({ tenant_party_id }) => tenant_party_id),
+	);
+	return {
+		items: matching.flatMap((row) => {
+			const renewal = row.renewed_by;
+			const citation =
+				sources.get(row.tenant_party_id) ??
+				(renewal && recordSource("deal", renewal.deal_id, renewal.name));
+			return citation ? [{ ...row, citation }] : [];
+		}),
+	};
+}
+
+export async function readDocOpportunityWeek(
+	db: Transaction<DB>,
+	viewer: string,
+) {
+	const at = new Date().toISOString();
+	const { practices, follow_ups, replies, prepared, week_of, unavailable } =
+		await readOpportunityWeek(db, viewer, centralWeek(at), at);
+	const rows = [
+		...practices.map((row) => ({
+			row,
+			section: "practices",
+			party: row.id,
+			href: row.href,
+		})),
+		...follow_ups.map((row) => ({
+			row,
+			section: "follow_ups",
+			party: row.party_id,
+			href: `/leads/${row.party_id}`,
+		})),
+		...replies.map((row) => ({
+			row,
+			section: "replies",
+			party: row.href.slice("/leads/".length),
+			href: row.href,
+		})),
+		...prepared.map((row) => ({
+			row,
+			section: "prepared",
+			party: row.href.slice("/leads/".length),
+			href: row.href,
+		})),
+	];
+	const sources = await bookPartySources(
+		db,
+		rows.map(({ party }) => party),
+	);
+	return {
+		week_of,
+		unavailable,
+		items: rows.flatMap(({ row, section, party, href }) => {
+			const citation = sources.get(party);
+			return citation
+				? [{ ...row, section, citation: { ...citation, href } }]
+				: [];
+		}),
+	};
+}
+
+export async function readDocOpportunity(
+	db: Transaction<DB>,
+	viewer: string,
+	pick: { kind: "lead" | "client"; id: string },
+) {
+	const citation = await readDocRecordPick(db, pick);
+	if (!citation) return null;
+	const at = new Date().toISOString();
+	const profile = await readOpportunityProfile(
+		db,
+		viewer,
+		pick.id,
+		centralWeek(at),
+		at,
+	);
+	return profile ? { brief: briefOpportunity(profile), citation } : null;
+}
+
+export async function readDocUnpaidInvoices(db: Transaction<DB>) {
+	const rows = await nextInvoiceEntries(db)
+		.where("p.received_on", "is", null)
+		.where((eb) =>
+			eb.or([
+				eb("i.invoiced_on", "is not", null),
+				eb.and([eb("p.id", "is", null), eb("d.invoiced_on", "is not", null)]),
+			]),
+		)
+		.orderBy("d.name")
+		.orderBy("i.invoiced_on")
+		.orderBy("p.id")
+		.orderBy("d.id")
+		.execute();
+	return {
+		items: rows.map((row) => ({
+			...row,
+			citation: recordSource("deal", row.deal_id, row.name),
+		})),
+	};
+}
 
 const activePartyCompanies = (db: Transaction<DB>) =>
 	db
@@ -753,6 +969,7 @@ async function recordFacts(
 				stage: lead.detail.stage_label ?? lead.detail.stage,
 				email: lead.detail.email ?? null,
 				phone: contact?.phone ?? contact?.cell ?? null,
+				research: await readOutreachResearch(db, id),
 				...(skill === "lead_outreach" && {
 					contact: lead.detail.reachability,
 					recent_contact: lead.detail.correspondence

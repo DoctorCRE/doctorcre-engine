@@ -1,6 +1,6 @@
 # DoctorCRE tools
 
-The engine checks partner identity and a current claim on every model call. The tool names below include the existing MCP tools and two planned knowledge reads. A source is a claim key with an exact record ID, label and app link. The engine supplies labels and links. It validates the input and saves the read count and authorized sources in the claim. The model reads DoctorCRE through Doc's tools. The signed-in app confirms exact changes through the ordinary doors. [Model reads](../new-database.md#model-reads-and-links) · [Shared door rules](../new-database.md#what-every-door-shares)
+The Engine checks partner identity and a current claim on each tool call. Use the source keys returned by the Engine in the answer. Each key identifies a record and carries its label and link. The signed-in App confirms proposed changes. [Model reads](../new-database.md#model-reads-and-links) · [Shared door rules](../new-database.md#what-every-door-shares)
 
 ## Tools in the first workflows
 
@@ -18,6 +18,29 @@ The engine checks partner identity and a current claim on every model call. The 
 | `validate_answer`   | Check `kind`, `text`, `sources` and optional `proposal`.                                                                                                                                                                                                                                                        | Checked answer with authorized citations and optional proposal. Email review links are attached when the engine saves the answer.                                                                                                                                                                                    | [Model reads](../new-database.md#model-reads-and-links). Reject unread citations and targets. Check knowledge evidence against this claim. Strip sources from refusals and proposals from clarifications. Finish through the result door. Structured values follow [decision 220](../new-database.md#visual-answers).        | None for validation.                             |
 
 Mail excerpts keep the first 2,000 characters exactly. A longer message includes `body_truncated: true` beside `body` in `read_mail`, inside `email` in a bound reply draft read, or beside `excerpt` in a pending filing review. The flag is absent for complete messages and when no excerpt is shown. If a missing passage could change the answer or draft, ask the partner for that passage.
+
+## Questions across the book
+
+These list tools use the App's partner-scoped reads. A call uses one record read. Cite each row by its returned deal, client or lead source. Pass a non-null `next_offset` with the same filters to continue. The count covers rows with a source Doc can cite.
+
+| Tool                        | When to use it                                                                                                                |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `list_deals`                | Compare open, closed and lost deals across workspaces.                                                                        |
+| `list_critical_dates`       | Find recorded critical dates due within an inclusive range.                                                                   |
+| `list_leases_ending`        | Find lease expirations within the next 24 months, optionally within a narrower range.                                         |
+| `list_lease_decisions`      | Find upcoming renewal decisions by notice date or expiration date.                                                            |
+| `list_weekly_opportunities` | Review this week's practices and the partner's follow-ups, replies and prepared outreach.                                     |
+| `read_opportunity`          | Read the practice's timing evidence, research gaps and suggested next step from a lead or client source already in the claim. |
+| `list_unpaid_invoices`      | Review unpaid invoices across visible deals, including imported invoices without a recorded installment.                      |
+
+The lead `read` also includes recorded outreach research and signal links. Use `search_lead_reservoir` to count and discover unreviewed candidates, including candidates without a promoted lead. Use `search_territory_radar` to cite local development and market signals.
+
+## Context-specific tools
+
+- `read_document_text` reads an authorized deal or lead document. `read_attachment` reads a file attached to the current question.
+- `read_debrief` loads the exact tour evidence for a debrief session.
+- `draft_from_template` loads an applicable email template. `draft_from_file_template` fills a company Word or Excel template and stages the result. `stage_skill_result` stages a website or comparison artifact from its exact record session.
+- `propose_local_file` requests approval to save exact bytes in the linked Mac folder.
 
 ## Evidence and corrections
 
@@ -65,8 +88,7 @@ When `~/.local/bin/open-diagram` is installed on the partner's Mac, Doc link sta
 
 ## Not drawn yet
 
-- Calendar reads, meeting outcomes and booking.
-- Vendor edits and client, lead and relationship tools.
-- Deal edits, tour planning, document work and portfolio tools.
-- Invoice, prospect, Home, Updates, Client Fit and capture-queue tools.
-- Record-button sessions and new outgoing mail.
+- Calendar meeting and agenda reads, meeting outcomes and booking.
+- Direct edits to vendor, client, lead and relationship records.
+- Tour planning and portfolio tools.
+- Invoice edits and Client Fit tools.

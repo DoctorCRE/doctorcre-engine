@@ -62,6 +62,13 @@ const ordinaryReadToolNames = [
 	"read_guidance",
 	"search_territory_radar",
 	"search_lead_reservoir",
+	"list_deals",
+	"list_critical_dates",
+	"list_leases_ending",
+	"list_lease_decisions",
+	"list_weekly_opportunities",
+	"read_opportunity",
+	"list_unpaid_invoices",
 ];
 const draftToolNames = [...knowledgeToolNames, "draft_from_template"];
 const saveToolNames = ["propose_save", "validate_answer"];
@@ -160,10 +167,10 @@ test("Doc tool lists keep their order, claim-independent JSON and byte limits", 
 		{
 			name: "ordinary",
 			names: ordinary,
-			listLimit: 25_928,
-			schemaLimit: 19_229,
+			listLimit: 30_800,
+			schemaLimit: 22_600,
 		},
-		{ name: "bare", storage: "none", names: bareToolNames, listLimit: 22_353 },
+		{ name: "bare", storage: "none", names: bareToolNames, listLimit: 27_200 },
 		{
 			name: "second opinion",
 			secondOpinion: true,

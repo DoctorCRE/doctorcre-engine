@@ -53,7 +53,7 @@ export async function readInvoiceTracker(db: Reader, partner: string) {
 	return trackerAnswer(partner, entries);
 }
 
-function nextInvoiceEntries(db: Transaction<DB>) {
+export function nextInvoiceEntries(db: Transaction<DB>) {
 	const deals = selectNextDeals(db).where("c.party_id", "is not", null).as("d");
 	return db
 		.selectFrom(deals)
