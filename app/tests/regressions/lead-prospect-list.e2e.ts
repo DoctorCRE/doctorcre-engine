@@ -1,6 +1,6 @@
 import { expect } from "e2e";
 import { isPhone, measure } from "./spatial.ts";
-import { reproTest } from "./support.mjs";
+import { reproTest } from "./support.ts";
 
 const test = reproTest();
 const listPath = "/leads?tab=categories&mode=live";

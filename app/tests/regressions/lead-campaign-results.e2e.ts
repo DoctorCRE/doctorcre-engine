@@ -1,7 +1,7 @@
 import { expect } from "e2e";
 import type { LeadCampaignRosters, LeadDailyOutreach } from "../../../shared/lead-management-wire.ts";
 import { isPhone } from "./spatial.ts";
-import { reproTest } from "./support.mjs";
+import { reproTest } from "./support.ts";
 
 const test = reproTest();
 const timestamp = "2026-12-11T15:00:00Z";

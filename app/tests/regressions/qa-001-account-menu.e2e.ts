@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { paintedText, reproTest } from "./support.mjs";
+import { paintedText, reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-001 account menu labels remain fully painted beside the rail", {

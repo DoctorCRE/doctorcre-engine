@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { reproTest } from "./support.mjs";
+import { reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-005 the Opportunity card can be opened above the phone controls", {

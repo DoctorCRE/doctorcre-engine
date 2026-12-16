@@ -118,7 +118,7 @@
     "tests/regressions/visual-baselines.e2e.ts",
     "tests/staging/auth.setup.ts",
     "tests/staging/engine.global-setup.ts",
-    "tests/staging/journey-flows.mjs",
+    "tests/staging/journey-flows.ts",
     "tests/staging/playwright.config.ts",
     "tests/walks/01-WR-000581.spec.ts",
     "tests/walks/02-WR616-S3.spec.ts",

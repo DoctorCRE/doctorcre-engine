@@ -56,7 +56,7 @@ import {
   spatialTest,
   stubJson,
 } from "./spatial.ts";
-import { textContrast } from "./support.mjs";
+import { textContrast } from "./support.ts";
 
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };

@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import { journeyTest as test } from "./journey-fixture.ts";
-import { parkedDeals } from "./journey-flows.mjs";
+import { parkedDeals } from "./journey-flows.ts";
 
 test.describe.configure({ retries: 0 });
 

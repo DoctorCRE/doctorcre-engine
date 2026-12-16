@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { refuseReads, reproTest } from "./support.mjs";
+import { refuseReads, reproTest } from "./support.ts";
 
 const test = reproTest();
 test("QA-019 an expired session on a Tours bookmark offers sign-in", {
