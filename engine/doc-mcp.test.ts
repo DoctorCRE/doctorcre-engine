@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { URL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 import { z } from "zod";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { withDocTools } from "./doc-tool-session.ts";
@@ -137,7 +138,7 @@ test("the engine speaks MCP only to the link credential and its current private 
 	assert.equal((await send(credential, current)("tools/list")).status, 401);
 });
 
-test("Doc tool lists keep their order, claim-independent JSON and byte limits", async (t) => {
+test("Doc tool lists keep their order, claim-independent JSON, byte and token limits", async (t) => {
 	const withTemplates = [...draftToolNames, "draft_from_file_template"];
 	const ordinary = [
 		...withTemplates,
@@ -164,14 +165,24 @@ test("Doc tool lists keep their order, claim-independent JSON and byte limits", 
 		proposalKinds?: string[];
 		listLimit?: number;
 		schemaLimit?: number;
+		listTokenLimit?: number;
+		schemaTokenLimit?: number;
 	}[] = [
 		{
 			name: "ordinary",
 			names: ordinary,
 			listLimit: 32_000,
 			schemaLimit: 23_400,
+			listTokenLimit: 9_183,
+			schemaTokenLimit: 7_417,
 		},
-		{ name: "bare", storage: "none", names: bareToolNames, listLimit: 28_400 },
+		{
+			name: "bare",
+			storage: "none",
+			names: bareToolNames,
+			listLimit: 28_400,
+			listTokenLimit: 8_188,
+		},
 		{
 			name: "second opinion",
 			secondOpinion: true,
@@ -233,6 +244,8 @@ test("Doc tool lists keep their order, claim-independent JSON and byte limits", 
 		DEAL_DOCUMENTS: { head: unused, get: unused, put: unused, delete: unused },
 	};
 	const { connectionString } = env().DATABASE;
+	// Count literal special-token strings as ordinary text, like tiktoken's encode_ordinary.
+	const ordinaryEncoding = { disallowedSpecial: new Set<string>() };
 
 	for (const variant of cases) {
 		await t.test(variant.name, async (t) => {
@@ -311,13 +324,28 @@ test("Doc tool lists keep their order, claim-independent JSON and byte limits", 
 					`Tool list is ${bytes} bytes, limit ${variant.listLimit}`,
 				);
 			}
+			const serializedSchemas = JSON.stringify(
+				tools.map(({ inputSchema }) => inputSchema),
+			);
 			if (variant.schemaLimit !== undefined) {
-				const bytes = Buffer.byteLength(
-					JSON.stringify(tools.map(({ inputSchema }) => inputSchema)),
-				);
+				const bytes = Buffer.byteLength(serializedSchemas);
 				assert.ok(
 					bytes <= variant.schemaLimit,
 					`Input schemas are ${bytes} bytes, limit ${variant.schemaLimit}`,
+				);
+			}
+			if (variant.listTokenLimit !== undefined) {
+				const tokens = countTokens(serialized, ordinaryEncoding);
+				assert.ok(
+					tokens <= variant.listTokenLimit,
+					`Tool list is ${tokens} tokens, limit ${variant.listTokenLimit}`,
+				);
+			}
+			if (variant.schemaTokenLimit !== undefined) {
+				const tokens = countTokens(serializedSchemas, ordinaryEncoding);
+				assert.ok(
+					tokens <= variant.schemaTokenLimit,
+					`Input schemas are ${tokens} tokens, limit ${variant.schemaTokenLimit}`,
 				);
 			}
 		});
