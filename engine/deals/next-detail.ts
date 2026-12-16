@@ -59,6 +59,11 @@ import {
 } from "./intake-prep.ts";
 import { invoiceOf } from "./invoice.ts";
 import {
+	dealContextOf,
+	dealRadarMatches,
+	linkLeadResearch,
+} from "./lead-context.ts";
+import {
 	checkInNextStep,
 	clientWebsiteOf,
 	isOpenBoardDeal,
@@ -603,6 +608,8 @@ export async function readNextDealPage(
 		} satisfies DealRequirements);
 	const page = {
 		...read.timeline,
+		before_deal: linkLeadResearch(read.context?.history ?? null),
+		radar_matches: dealRadarMatches(read.context?.radar ?? null),
 		plan: {
 			...read.timeline.plan,
 			...(review && { contract_review: review }),
@@ -678,6 +685,7 @@ async function readDealTimeline(
 			(cte) => cte("detail").materialized(),
 			() =>
 				nextDealDetailQuery(db, deal, userId, withHolders).select((eb) => [
+					"d.created_at as context_opened_at",
 					sql<
 						string | null
 					>`(select closing.market_id from knowledge_deal_closings(d.id) closing
@@ -743,6 +751,12 @@ async function readDealTimeline(
 				: sql<ProposalBallHolder[]>`'[]'::json`
 			).as("proposal_ball_holders"),
 			intakeRecords(withHolders),
+			dealContextOf(
+				sql.ref("detail.id"),
+				sql.ref("detail.context_opened_at"),
+				withHolders,
+				userId,
+			).as("lead_context"),
 		])
 		.executeTakeFirst();
 	if (!record) return null;
@@ -768,6 +782,8 @@ async function readDealTimeline(
 		latest_released,
 		proposal_ball_holders,
 		intake_records,
+		context_opened_at: _,
+		lead_context,
 		...detail
 	} = record;
 	const {
@@ -985,6 +1001,7 @@ async function readDealTimeline(
 			...timeline.workflow_suggestions,
 		]),
 		intake: intake_records,
+		context: lead_context,
 	};
 }
 

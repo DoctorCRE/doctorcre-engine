@@ -18,6 +18,7 @@ import {
 } from "./attachment-filing.ts";
 import type { JsonObject } from "./database.d.ts";
 import { failureKind, sqlState } from "./failure.ts";
+import { sourceInMailbox } from "./home-email-thread.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -432,6 +433,7 @@ attachmentFiles.put("/files/:sha256", async (c) => {
 attachmentFiles.get("/documents/:id", async (c) => {
 	const id = c.req.param("id");
 	if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
+	const partner = c.get("stamp").user;
 	const document = await asCaller(c, (tx) =>
 		tx
 			.selectFrom("document as doc")
@@ -449,6 +451,15 @@ attachmentFiles.get("/documents/:id", async (c) => {
 							.where(searchableLead),
 					),
 				]),
+			)
+			.$if(partner !== undefined, (query) =>
+				query.where(sql<boolean>`(
+					doc.deal_id is not null or filed.document_id is not null
+					or exists (select from party_document pd where pd.document_id = doc.id)
+					or not exists (select from email_document ed where ed.document_id = doc.id)
+					or exists (select from email_document ed where ed.document_id = doc.id
+						and ${sourceInMailbox(sql.ref("ed.email_activity_id"), ACTING_USER, { requireMailbox: true })})
+				)`),
 			)
 			.executeTakeFirst(),
 	);

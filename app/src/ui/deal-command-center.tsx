@@ -23,6 +23,7 @@ import {
   type TrackPhase,
 } from "./deal-command-center-model.ts";
 import { DealCommission, type SaveCommission } from "./deal-commission-card.tsx";
+import { DealLeadContext } from "./deal-lead-context.tsx";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { DealSurvey } from "./market-survey.tsx";
@@ -994,6 +995,10 @@ function Rail({ view, ports, input }: { view: CommandCenter; ports: CommandCente
           </button>
         )}
       </section>
+      <DealLeadContext
+        before_deal={input.deal.before_deal ?? input.before_deal}
+        radar_matches={input.deal.radar_matches ?? input.radar_matches}
+      />
     </aside>
   );
 }

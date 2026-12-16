@@ -1,4 +1,5 @@
 import type { KnowledgeSource } from "./knowledge.ts";
+import type { RadarStage } from "./territory-radar-wire.ts";
 
 export const DEAL_BOARD_VERSION = "local-deals-board.v2";
 export const DEAL_TIMELINE_VERSION = "deal-timeline.v1";
@@ -474,8 +475,38 @@ export type ContractComparison = {
 	};
 };
 
+export type DealLeadHistory = {
+	activities: {
+		id: string;
+		kind: "email" | "call" | "meeting" | "note";
+		summary: string;
+		occurred_at: string;
+		body: NullableText;
+	}[];
+	documents: { id: string; name: string; href: string }[];
+	research: {
+		id: string;
+		summary: string;
+		source_name: string;
+		source_url: NullableText;
+		date: NullableText;
+	}[];
+};
+
+export type DealRadarMatch = {
+	id: string;
+	title: string;
+	source_name: string;
+	source_url: NullableText;
+	stage: RadarStage;
+	date: string;
+	href: string;
+};
+
 export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
+		before_deal?: DealLeadHistory;
+		radar_matches?: DealRadarMatch[];
 		client_phone: NullableText;
 		client_email: NullableText;
 		participants: {

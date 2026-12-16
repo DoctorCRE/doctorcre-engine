@@ -916,6 +916,49 @@ test("files upload, attach and open through door 20", async (t) => {
 	);
 });
 
+test("downloads of email-only files require the viewer's mailbox", async (t) => {
+	const privateFile = id(196);
+	const sharedFile = id(197);
+	const keys = ["example/private-download", "example/shared-download"];
+	for (const key of keys)
+		files.set(key, {
+			data: pdf,
+			httpMetadata: { contentType: "application/pdf" },
+		});
+	t.after(() => {
+		for (const key of keys) files.delete(key);
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${id(195)}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${id(195)}', '<download@example.test>', 'sender@example.test', 'Example download', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values ('${id(195)}', '${id(1)}');
+		insert into activity_about (activity_id, party_id) values ('${id(195)}', '${id(1)}');
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes) values
+			('${privateFile}', 'Example private download.pdf', 'deal_documents', '${keys[0]}', 'application/pdf', '${hash}', ${pdf.length}),
+			('${sharedFile}', 'Example shared download.pdf', 'deal_documents', '${keys[1]}', 'application/pdf', '${hash}', ${pdf.length});
+		insert into email_document (email_activity_id, document_id) values
+			('${id(195)}', '${privateFile}'), ('${id(195)}', '${sharedFile}');
+		insert into party_document (party_id, document_id) values ('${id(1)}', '${sharedFile}');
+		commit;`);
+	const foreign = await request(
+		{ user: "casey" },
+		`documents/${privateFile}`,
+		{},
+		bindings,
+	);
+	assert.equal(foreign.status, 404);
+	for (const [who, file] of [
+		[{ user: "alex" }, privateFile],
+		[caller, privateFile],
+		[{ user: "casey" }, sharedFile],
+	] as const) {
+		const response = await request(who, `documents/${file}`, {}, bindings);
+		assert.equal(response.status, 200);
+		assert.deepEqual(new Uint8Array(await response.arrayBuffer()), pdf);
+	}
+});
+
 test("the populated lead document migration runs twice and matches fresh storage", async () => {
 	const prior = copyTest();
 	await prior.setup();
