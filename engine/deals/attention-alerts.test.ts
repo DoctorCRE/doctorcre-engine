@@ -69,6 +69,82 @@ async function setupFixture(t: TestContext) {
 	};
 }
 
+test("overdue installments alert each partner owner once and clear after the last payment", async (t) => {
+	const { db, runSql, joeId, dellId, otherId, sweep, today } =
+		await setupFixture(t);
+	const open = randomUUID();
+	const won = randomUUID();
+	const undated = randomUUID();
+	const other = randomUUID();
+	const sent = addDays(today, -10);
+	const due = addDays(today, -1);
+	await runSql(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values
+			('${open}', 'Example Open', '${joeId}'), ('${won}', 'Example Won', '${joeId}'),
+			('${undated}', 'Example Undated', '${joeId}'), ('${other}', 'Example Other', '${otherId}');
+		insert into next_step (deal_id, owner_party_id, what, due_on) values
+			('${open}', '${joeId}', 'Send survey', '${today}'),
+			('${undated}', '${joeId}', 'Send survey', '${due}');
+		insert into commission (deal_id) select id from deal;
+		insert into commission_payment (deal_id, amount, invoiced_on, due_on) values
+			('${open}', 10, '${sent}', '${due}'), ('${won}', 20, '${sent}', '${due}'),
+			('${won}', 30, '${sent}', '${due}'), ('${undated}', 40, '${sent}', null),
+			('${other}', 50, '${sent}', '${due}');
+		delete from deal_invoice where deal_id = '${open}';
+		commit;`);
+	assert.deepEqual(await sweep(), [
+		200,
+		{ alerted: 2, unchanged: 0, cleared: 0 },
+	]);
+	assert.deepEqual(await sweep(), [
+		200,
+		{ alerted: 0, unchanged: 2, cleared: 0 },
+	]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select deal_id, user_id, what from home_update order by deal_id",
+			)
+		).rows,
+		[open, won]
+			.sort()
+			.map((deal_id) => ({ deal_id, user_id: joeId, what: "Invoice overdue" })),
+	);
+	await runSql(`begin; set local engine.job = 'old_system';
+		update commission_payment set received_on = '${today}' where amount in (10, 20);
+		commit;`);
+	assert.deepEqual(await sweep(), [
+		200,
+		{ alerted: 0, unchanged: 1, cleared: 1 },
+	]);
+	await runSql(`begin; set local engine.job = 'old_system';
+		update deal set owner_user_id = '${dellId}' where id = '${won}';
+		commit;`);
+	assert.deepEqual(await sweep(), [
+		200,
+		{ alerted: 1, unchanged: 0, cleared: 0 },
+	]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select deal_id, owner_user_id, reason from deal_attention_alert",
+			)
+		).rows,
+		[{ deal_id: won, owner_user_id: dellId, reason: "Invoice overdue" }],
+	);
+	await runSql(`begin; set local engine.job = 'old_system';
+		update commission_payment set received_on = '${today}' where deal_id = '${won}';
+		commit;`);
+	assert.deepEqual(await sweep(), [
+		200,
+		{ alerted: 0, unchanged: 0, cleared: 1 },
+	]);
+	assert.equal(
+		(await db.query("select from deal_attention_alert")).rowCount,
+		0,
+	);
+});
+
 test("old alert wording does not re-alert until the attention reason changes", async (t) => {
 	const { db, runSql, joeId, sweep, today } = await setupFixture(t);
 	const dealId = randomUUID();
