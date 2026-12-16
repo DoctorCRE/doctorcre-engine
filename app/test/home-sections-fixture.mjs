@@ -89,6 +89,7 @@ async function dashboard(t, width, theme, timezone) {
     proposalEvidence: undefined,
     draftWrites: [],
     cardDrops: [],
+    filingChecks: [],
     unavailable: false,
   };
   await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => {
@@ -107,6 +108,39 @@ async function dashboard(t, width, theme, timezone) {
   });
   await page.route('**/api/engine/deals/filing-options', route =>
     route.fulfill({ json: { deals: state.filingDeals ?? [{ id: id(61), name: 'Sample clinic' }] } }));
+  await page.route(url => url.pathname === '/api/engine/home/filing-options', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const proposalId = params.get('proposal_id');
+    const activityId = params.get('activity_id');
+    if (state.readFilingOptions) {
+      const result = await state.readFilingOptions(params);
+      if (!result) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: result });
+    }
+    const proposal = state.proposals?.[proposalId];
+    const member = state.items.flatMap(item => item.filing_members ?? []).find(row => row.proposal_id === proposalId);
+    const ref = state.items.flatMap(item => item.suggestions ?? []).find(row => row.id === proposalId);
+    const choices = proposal?.filing_choices ?? member?.filing_choices ?? state.filingChoices ?? [dealChoice];
+    const allowed = [
+      ...(choices.some(({ kind }) => kind === 'deal') ? ['deal', 'client', 'lead'] : []),
+      ...(choices.some(({ kind }) => kind === 'vendor') ? ['vendor'] : []),
+    ];
+    const directory = allowed.includes('deal') ? (state.filingDeals ?? [{ id: id(61), name: 'Sample clinic' }])
+      .map(row => ({ client: null, stage: 'pending', parked: false, fileable: true, ...row })) : [];
+    return route.fulfill({ json: {
+      proposal_id: proposalId, activity_id: activityId, routing_revision: member?.routing_revision ?? proposal?.routing_revision ?? ref?.routing_revision ?? '1',
+      allowed, filed_deals: [], suggested: [], directory: params.has('q') || params.has('kind') ? [] : directory,
+      matches: allowed.includes('vendor') ? [{ id: id(62), kind: 'vendor', name: 'Sample surveyors', context: 'Austin' }] : [],
+      next: null,
+    } });
+  });
+  await page.route(url => /^\/api\/engine\/proposals\/[^/]+$/.test(url.pathname) && url.searchParams.has('deal_id'), async route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    state.filingChecks.push({ id: pathname.split('/').at(-1), deal_id: searchParams.get('deal_id') });
+    await state.waitForFilingCheck;
+    if (state.failFirstFilingCheck && state.filingChecks.length === 1) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { reason_required: Boolean(state.filingReasonHint), hint: state.filingReasonHint ?? null } });
+  });
   await page.route('**/mcp', async route => {
     const request = route.request().postDataJSON();
     const { name, arguments: args } = request.params;
@@ -145,7 +179,7 @@ async function dashboard(t, width, theme, timezone) {
         const anchor = filing_members?.[0]?.proposal_id ?? suggestions[0]?.id;
         if (!anchor && !item.reply_draft_id) return [];
         return [{
-          ...item, suggestions, ...(filing_members && { filing_members }),
+          ...item, suggestions, ...(filing_members && { filing_members, base_version: item.base_version + ':saved' }),
           ...(anchor && !item.reply_draft_id && {
             source_id: anchor, item_id: `suggestion:${anchor}`,
             title: filing_members?.[0]?.subject ?? item.title,
@@ -201,7 +235,7 @@ async function dashboard(t, width, theme, timezone) {
   return { page, open, state };
 }
 
-const mailSource = { kind: 'email', sender: 'sender@example.test', subject: 'Sample email',
+const mailSource = { kind: 'email', id: id(40), sender: 'sender@example.test', subject: 'Sample email',
   body: 'Quoted text outside the returned thread.', happened_at: '2026-11-03T02:00:00Z' };
 const mailThread = [
   { activity_id: id(40), sender_name: 'Maya Example', happened_at: mailSource.happened_at, body: 'Can you send the plan?' },

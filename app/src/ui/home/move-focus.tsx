@@ -1,14 +1,19 @@
-import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { openDoc, setDocFocus } from "../doc-companion.ts";
-import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
+import { openMountedDoc, setDocFocus } from "../doc-companion.ts";
+import {
+  type DocLinkRequest,
+  type DocQuestionScope,
+  type DocRecordScope,
+  submitScopedDocQuestion,
+} from "../doc-link.ts";
 import { DocWatches } from "../doc-watches.tsx";
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
-import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.ts";
+import { askDocQuestion, askDocSuggestion, askDocSuggestionLabel, objectiveDocScope } from "./ask-doc.ts";
 import { wholeDollars } from "./briefing.ts";
+import type { CardObjective } from "./card-triage.ts";
 import { DocSpark } from "./doc-spark.tsx";
 import { object } from "./inbox.tsx";
 import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
@@ -59,66 +64,85 @@ function moveDocLabel(move: HomeMove) {
 function MoveDoc({
   move,
   scope,
+  label,
   request,
   prompt,
+  readOnly,
 }: {
   move: HomeMove;
-  scope: DocRecordScope | undefined;
+  scope: DocQuestionScope | undefined;
+  label: string;
   request: DocLinkRequest | undefined;
   prompt: string | null;
+  readOnly: boolean;
 }) {
   const suggestion = askDocSuggestion(move);
   const suggestionLabel = askDocSuggestionLabel(move);
-  // A quiet contact's one obvious next move is a check-in, so its question starts written.
   const [question, setQuestion] = useState(move.kind === "quiet" ? suggestion : "");
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState("");
+  const [conversations, setConversations] = useState(() => new Map<string, string>());
   const field = useRef<HTMLInputElement>(null);
-  const attempt = useRef<{ question: string; key: string } | null>(null);
-  const answer = useMutation({
-    mutationFn: ({
-      request,
-      scope,
-      question,
-      key,
-    }: {
-      request: DocLinkRequest;
-      scope: DocRecordScope;
-      question: string;
-      key: string;
-    }) => submitScopedDocQuestion(request, scope, question, key),
-  });
+  const live = useRef(false);
+  const pending = useRef(false);
+  const keys = useRef(new Map<string, string>());
 
-  function ask() {
-    const text = question.trim();
-    if (!text || answer.isPending || answer.data) return;
-    if (!scope || !request) {
-      openDoc(askDocHref(move.title, text), { label: move.record ?? move.title });
-      return;
-    }
-    if (attempt.current?.question !== text) attempt.current = { question: text, key: crypto.randomUUID() };
-    answer.mutate(
-      { request, scope, ...attempt.current },
-      { onSuccess: (id) => openDoc(conversationHref(id), { label: move.record ?? move.title }) },
-    );
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+
+  async function openConversation(id: string) {
+    const opened = await openMountedDoc(conversationHref(id), { label }, () => live.current, field.current);
+    if (live.current && !opened) setError("Doc couldn’t open here. Resume the conversation to try again.");
   }
 
-  if (answer.data)
-    return (
-      <div className="home-ask-doc">
-        <a className="v2-btn v2-btn--secondary" href={conversationHref(answer.data)}>
-          Open conversation
-        </a>
-      </div>
-    );
+  async function ask() {
+    const text = question.trim();
+    if (!text || pending.current || readOnly) return;
+    if (!request) {
+      setError("Doc is unavailable. Try again when connected.");
+      return;
+    }
+    const sent = conversations.get(text);
+    pending.current = true;
+    setWaiting(true);
+    setError("");
+    try {
+      if (sent) await openConversation(sent);
+      else {
+        const body = askDocQuestion(move.title, text, scope);
+        const key = keys.current.get(text) ?? crypto.randomUUID();
+        keys.current.set(text, key);
+        const id = await submitScopedDocQuestion(request, scope, body, key);
+        if (!live.current) return;
+        setConversations((saved) => new Map(saved).set(text, id));
+        await openConversation(id);
+      }
+    } catch {
+      if (live.current) setError("Could not confirm the question. Try again.");
+    } finally {
+      pending.current = false;
+      if (live.current) setWaiting(false);
+    }
+  }
+
+  const conversation = conversations.get(question.trim());
   return (
     <form
       className="home-ask-doc"
       aria-label="Ask Doc"
       onSubmit={(event) => {
         event.preventDefault();
-        ask();
+        void ask();
       }}
     >
-      {!question && !prompt && (
+      <div className="home-ask-doc-source" title={label}>
+        Linked source · {label}
+      </div>
+      {!readOnly && !question && !prompt && (
         <button
           className="v2-btn v2-btn--quiet home-ask-doc-suggestion"
           type="button"
@@ -153,22 +177,87 @@ function MoveDoc({
           aria-label="Ask Doc"
           placeholder={prompt ?? `Ask Doc about ${move.record ?? "this move"}`}
           value={question}
-          disabled={answer.isPending}
-          maxLength={4000}
-          onChange={(event) => setQuestion(event.currentTarget.value)}
+          disabled={readOnly}
+          readOnly={waiting}
+          maxLength={scope ? 4000 : Math.max(1, 4000 - move.title.length - 2)}
+          onChange={(event) => {
+            setQuestion(event.currentTarget.value);
+            setError("");
+          }}
         />
-        <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || answer.isPending}>
-          {answer.isPending ? "Asking…" : "Ask"}
-        </button>
+        {move.kind === "prep" && conversation && !waiting ? (
+          <a className="v2-btn v2-btn--secondary" href={conversationHref(conversation)}>
+            Open conversation
+          </a>
+        ) : (
+          <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || waiting || readOnly}>
+            {conversation ? "Resume conversation" : waiting ? "Asking…" : "Ask"}
+          </button>
+        )}
       </div>
-      {answer.isError && <p role="alert">Could not confirm the question. Try again.</p>}
+      {error && <p role="alert">{error}</p>}
     </form>
   );
 }
 
+type MoveRecord = Pick<RecordDetail, "facts" | "openHref"> & { docScope?: DocRecordScope };
+
+function recordDocScope(move: HomeMove, record: MoveRecord): DocRecordScope | undefined {
+  const item = move.kind === "item" ? move.item : null;
+  const target = item?.partnerAsk?.target;
+  if (target) {
+    if (target.kind === "vendor") return undefined;
+    return { kind: target.kind, id: target.id };
+  }
+  const source = item && "source_activity" in item ? item.source_activity : null;
+  if (item?.action_id === null && object(source) && source.kind === "email" && typeof source.id === "string")
+    return { kind: "email", id: source.id };
+  const linked = scopeFrom(record.openHref);
+  if (linked || !item) return linked ?? record.docScope;
+  return item.deal_id ? { kind: "deal", id: item.deal_id } : undefined;
+}
+
+function useMoveDocFocus(move: HomeMove, record: MoveRecord, objective: CardObjective | undefined, enabled: boolean) {
+  const linked = objectiveDocScope(objective) ?? recordDocScope(move, record);
+  const scope = linked && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linked.id) ? linked : undefined;
+  const launchScope = scope?.kind === "reply_draft" ? (record.docScope ?? scopeFrom(record.openHref)) : scope;
+  const href = launchScope
+    ? `/doc-chats?${new URLSearchParams({
+        [launchScope.kind]: launchScope.id,
+        ...("proposal_id" in launchScope &&
+          typeof launchScope.proposal_id === "string" && {
+            workflow: "email_filing",
+            proposal: launchScope.proposal_id,
+          }),
+      })}`
+    : "/doc-chats";
+  const sourceLabel =
+    objective?.label ??
+    (scope?.kind === "email" || scope?.kind === "reply_draft" ? move.title : (move.record ?? move.title));
+  const sourceVersion = objective?.kind === "draft" ? objective.version : objective?.revision;
+  const docKey = JSON.stringify([
+    move.id,
+    objective?.id,
+    sourceVersion,
+    scope,
+    move.kind === "item" && !objective ? move.item.base_version : null,
+  ]);
+  const suggestion = askDocSuggestion(move);
+  const label = moveDocLabel(move);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    return setDocFocus({
+      key: docKey,
+      label: sourceLabel,
+      href,
+      suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
+    });
+  }, [enabled, href, docKey, move.title, sourceLabel, label, suggestion]);
+  return { scope, sourceLabel, docKey };
+}
+
 export function MoveFocus({
   move,
-  selected,
   phone,
   close,
   locked,
@@ -179,21 +268,24 @@ export function MoveFocus({
   reply = false,
   actions,
   request,
+  objective,
+  readOnly = false,
   weeklyReview,
   children,
 }: {
   move: HomeMove;
-  selected: boolean;
   phone: boolean;
   close: () => void;
   locked: boolean;
-  record: Pick<RecordDetail, "facts" | "openHref"> & { docScope?: DocRecordScope };
+  record: MoveRecord;
   take?: string | null | undefined;
   fee?: number | undefined;
   filing?: boolean;
   reply?: boolean;
   actions?: ReactNode;
   request?: DocLinkRequest | undefined;
+  objective?: CardObjective | undefined;
+  readOnly?: boolean;
   weeklyReview?: Pick<Parameters<typeof WeeklyReview>[0], "selectFollowUp" | "rememberSelection">;
   children: ReactNode;
 }) {
@@ -331,26 +423,18 @@ export function MoveFocus({
     open.replaceChildren(label, icon("arrow-up-right"));
     if (!current) band.append(open);
   }, [filing, record.openHref]);
-  const scope = record.docScope ?? scopeFrom(record.openHref);
-  const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
-  const suggestion = askDocSuggestion(move);
-  const label = moveDocLabel(move);
+  const objectiveId = objective?.id ?? move.id;
   useLayoutEffect(() => {
-    if (!selected || weeklyReview) return;
-    return setDocFocus({
-      key: `move:${move.id}`,
-      label: move.title,
-      href,
-      suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
-    });
-  }, [selected, href, move.id, move.title, label, suggestion, weeklyReview]);
+    if (objectiveId) surfaceRef.current?.querySelector(".v2-pane-body")?.scrollTo({ top: 0 });
+  }, [objectiveId]);
+  const { scope, sourceLabel, docKey } = useMoveDocFocus(move, record, objective, !weeklyReview);
   const watch =
     !filing && request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") ? (
       <DocWatches request={request} move home scope={watchScope(move)} />
     ) : null;
   const prompt = filing ? "Tell Doc where this belongs…" : reply ? "Tell Doc about this reply…" : null;
   return (
-    <div className="home-focus-host" ref={anchor}>
+    <div className="home-focus-host" data-filing={filing || undefined} ref={anchor}>
       {createPortal(
         weeklyReview ? (
           <WeeklyReview {...weeklyReview} />
@@ -369,9 +453,11 @@ export function MoveFocus({
             <MoveDoc
               move={move}
               scope={scope}
-              key={scope ? `${scope.kind}:${scope.id}` : undefined}
+              key={docKey}
+              label={sourceLabel}
               request={request}
               prompt={prompt}
+              readOnly={readOnly}
             />
           </>,
           doc,

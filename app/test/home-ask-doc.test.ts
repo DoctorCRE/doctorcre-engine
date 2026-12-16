@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "../src/ui/home/ask-doc.ts";
+import { askDocQuestion, askDocSuggestion, askDocSuggestionLabel, objectiveDocScope } from "../src/ui/home/ask-doc.ts";
 
 test("Ask Doc offers the next question a move calls for", () => {
   assert.equal(
@@ -24,11 +24,36 @@ test("Ask Doc offers the next question a move calls for", () => {
   assert.equal(askDocSuggestionLabel({ kind: "item", filter: "tasks" }), "Insert follow-up question");
 });
 
-test("A move with no linked record opens a new chat carrying its title with the question", () => {
-  const href = askDocHref("Check in on the demo suite", "Draft the follow-up.");
-  assert.ok(href.startsWith("/doc-chats#"));
+test("Ask Doc uses the active filing or reply instead of its enclosing record", () => {
+  const filing = {
+    kind: "filing",
+    id: "proposal",
+    emailId: "second-message",
+    category: "filing",
+    label: "Second email",
+    activityId: "second-message",
+    revision: "2",
+    vendorOnly: false,
+  } as const;
+  assert.deepEqual(objectiveDocScope(filing), {
+    kind: "email",
+    id: "second-message",
+    workflow: "email_filing",
+    proposal_id: "proposal",
+  });
+  assert.deepEqual(
+    objectiveDocScope({ kind: "draft", id: "saved-draft", version: 4, label: "Draft", category: "reply_draft" }),
+    { kind: "reply_draft", id: "saved-draft", version: 4 },
+  );
+});
+
+test("An unsupported record sends the explicit title and question without record scope", () => {
   assert.equal(
-    new URLSearchParams(href.slice("/doc-chats#".length)).get("question"),
+    askDocQuestion("Check in on the demo suite", "Draft the follow-up.", undefined),
     "Check in on the demo suite\n\nDraft the follow-up.",
+  );
+  assert.equal(
+    askDocQuestion("Check in on the demo suite", "Draft the follow-up.", { kind: "deal", id: "deal" }),
+    "Draft the follow-up.",
   );
 });

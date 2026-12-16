@@ -1,7 +1,90 @@
 import type { HomeCardDropRequest } from "../../../../shared/home-triage.ts";
 import { dropCategoryForKey } from "./drop-reasons.ts";
-import { draftReference, proposalReferences } from "./engine-review.ts";
-import type { InboxItem, ReviewRequest } from "./inbox.tsx";
+import type { InboxItem, ReviewItem, ReviewRequest } from "./inbox.tsx";
+import { isRecord } from "./record.ts";
+
+const string = (value: unknown) => (typeof value === "string" ? value : null);
+
+export type FilingMember = {
+  raw: Record<string, unknown>;
+  id: string;
+  emailId: string;
+  subject: string;
+  group: string | null;
+};
+export type ProposalReference = {
+  id: string;
+  emailId: string | null;
+  raw: Record<string, unknown>;
+  member?: FilingMember;
+};
+
+export function filingMembers(item: ReviewItem) {
+  if (!("filing_members" in item) || !Array.isArray(item.filing_members)) return;
+  const members = new Map<string, FilingMember>();
+  for (const row of item.filing_members) {
+    if (!isRecord(row) || typeof row.proposal_id !== "string" || typeof row.activity_id !== "string")
+      throw Error("Could not verify this review. Close and reopen the card.");
+    members.set(row.proposal_id, {
+      raw: row,
+      id: row.proposal_id,
+      emailId: row.activity_id,
+      subject: string(row.subject)?.trim() || "No subject",
+      group: string(row.display_group),
+    });
+  }
+  return members;
+}
+
+function isEmailFiling(row: Record<string, unknown>) {
+  return row.activity_kind === "email" && (row.kind === "file_to_deal" || row.kind === "possible_new_deal");
+}
+
+export function proposalReferences(item: ReviewItem): ProposalReference[] {
+  const review = "completion_review" in item ? item.completion_review : null;
+  if (isRecord(review) && typeof review.proposal_id === "string")
+    return [{ id: review.proposal_id, emailId: null, raw: review }];
+  const suggestions = "suggestions" in item ? item.suggestions : null;
+  const members = filingMembers(item);
+  const refs = new Map<string, ProposalReference>();
+  for (const row of Array.isArray(suggestions) ? suggestions : []) {
+    if (!isRecord(row) || typeof row.id !== "string") continue;
+    if (members && isEmailFiling(row)) continue;
+    refs.set(row.id, { id: row.id, emailId: row.activity_kind === "email" ? string(row.activity_id) : null, raw: row });
+  }
+  for (const member of members?.values() ?? [])
+    refs.set(member.id, { id: member.id, emailId: member.emailId, raw: member.raw, member });
+  return [...refs.values()];
+}
+
+export function draftReference(item: ReviewItem) {
+  const id = "reply_draft_id" in item ? string(item.reply_draft_id) : null;
+  if (id && item.source_version)
+    return {
+      id,
+      version: item.source_version,
+      status: "reply_draft_status" in item ? string(item.reply_draft_status) : null,
+      failureReason: "failure_reason" in item ? string(item.failure_reason) : null,
+      delivery: "send_outcome" in item ? item.send_outcome : null,
+      reviewRequired: "review_required" in item && item.review_required === true,
+    };
+  const fallback = "fallback_reply_draft" in item ? item.fallback_reply_draft : null;
+  if (
+    isRecord(fallback) &&
+    typeof fallback.id === "string" &&
+    typeof fallback.version === "string" &&
+    ["pending", "approved", "failed", "sent"].includes(String(fallback.status))
+  )
+    return {
+      id: fallback.id,
+      version: fallback.version,
+      status: string(fallback.status),
+      failureReason: string(fallback.failure_reason),
+      delivery: fallback.send_outcome,
+      reviewRequired: fallback.review_required === true,
+    };
+  return null;
+}
 
 export function cardObjectives(item: InboxItem) {
   const draft = draftReference(item);
@@ -27,6 +110,10 @@ export function cardObjectives(item: InboxItem) {
         category,
         label: member?.subject ?? (typeof raw.what === "string" && raw.what.trim() ? raw.what : null),
         emailId,
+        vendorOnly:
+          Array.isArray(raw.filing_choices) &&
+          raw.filing_choices.length === 1 &&
+          raw.filing_choices[0]?.kind === "vendor",
         activityId: typeof raw.activity_id === "string" ? raw.activity_id : null,
         revision: typeof raw.routing_revision === "string" ? raw.routing_revision : null,
       };
@@ -35,6 +122,13 @@ export function cardObjectives(item: InboxItem) {
 }
 
 export type CardObjective = ReturnType<typeof cardObjectives>[number];
+
+export type ReviewDisplay = {
+  editing: "draft" | "decision" | null;
+  suggestionEdit: string | null;
+  proposalId: string | undefined;
+  proposalLabel: string | null | undefined;
+};
 
 export function selectObjective(objectives: readonly CardObjective[], ...ids: (string | null | undefined)[]) {
   for (const id of ids) {

@@ -945,10 +945,7 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
   await question.press("Enter");
   await expect(page.locator("#docCompanion").getByText("Check the sample lease.")).toBeVisible();
   assert.equal(page.url(), origin);
-  await expect(page.getByRole("link", { name: "Open conversation" })).toHaveAttribute(
-    "href",
-    `/doc-chats?chat=${id(85)}`,
-  );
+  await expect(page.getByRole("button", { name: "Resume conversation" })).toBeVisible();
   assert.equal(calls.length, 1);
   const sent = calls[0];
   assert.ok(sent && typeof sent === "object" && "context" in sent);
@@ -973,10 +970,7 @@ test("Ask Doc sits under a move's details with a suggestion that fills the quest
   await expect(question).toBeFocused();
   await expect(suggestion).toHaveCount(0);
   await ask.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(focus.getByRole("link", { name: "Open conversation" })).toHaveAttribute(
-    "href",
-    `/doc-chats?chat=${id(86)}`,
-  );
+  await expect(focus.getByRole("button", { name: "Resume conversation" })).toBeVisible();
   assert.equal(calls[0]?.question, "Gather the details and draft the follow-up.");
 });
 
