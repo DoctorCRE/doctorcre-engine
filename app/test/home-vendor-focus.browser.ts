@@ -307,6 +307,8 @@ async function open(
     if (url.pathname.endsWith("/draft")) {
       if (state.held) return r.fulfill({ status: 409 });
       const target = JSON.parse(params.get("target") ?? "{}");
+      if (target.vendor_id === id(1) && target.version !== state.firstMeeting.target.version)
+        return r.fulfill({ status: 409 });
       const contacts = [target.contact_id, ...(target.peer ? [target.peer.contact_id] : [])];
       return r.fulfill({
         json: {
@@ -316,7 +318,9 @@ async function open(
             email: "person" + i + "@example.test",
           })),
           subject: state.firstMeeting.slot ? "Coffee & lunch" : "New invitation",
-          body: "Could I join you on Wednesday?",
+          body: state.firstMeeting.slot?.start.startsWith("2026-12-17")
+            ? "Could I join you on Thursday?"
+            : "Could I join you on Wednesday?",
         },
       });
     }
@@ -872,6 +876,35 @@ test("a refused Mail handoff lets the partner review changed facts and reuse typ
     new URL((await p.locator("body").getAttribute("data-mail")) ?? "").searchParams.get("body"),
     "Meet by the window?",
   );
+});
+
+test("Undo rewrite cannot put Wednesday back in Mail after the meeting moves to Thursday", async (t) => {
+  const { p, state } = await open(t);
+  await p.route("**/api/engine/doc/draft-rewrites", (r) =>
+    r.fulfill({ status: 202, json: { id: r.request().postDataJSON().idempotency_key } }),
+  );
+  await p.route("**/api/engine/doc/draft-rewrites/*", (r) =>
+    r.fulfill({ json: { state: "answered", subject: "Coffee together?", body: "Could I join you on Wednesday?" } }),
+  );
+  await button(p, "Draft meeting invite").click();
+  await p.getByRole("textbox", { name: "Ask Doc to rewrite" }).fill("Change just the subject");
+  await button(p, "Rewrite").click();
+  const undo = button(p, "Undo rewrite");
+  await undo.waitFor();
+  state.firstMeeting.target.version = "c".repeat(64);
+  state.firstMeeting.slot = { start: "2026-12-17T14:30:00Z", end: "2026-12-17T15:00:00Z", meal: "coffee" };
+  await button(p, "Open in Mail").click();
+  await p.getByText(/Mail stayed closed/).waitFor();
+  await button(p, "Review current facts").click();
+  await p.getByText(/Thursday.*coffee/).waitFor();
+  await button(p, "Draft meeting invite").click();
+  assert.equal(await p.getByRole("textbox", { name: "Subject" }).inputValue(), "Coffee together?");
+  assert.equal(await p.getByRole("textbox", { name: "Message" }).inputValue(), "Could I join you on Thursday?");
+  if (await undo.isVisible()) await undo.click();
+  await button(p, "Open in Mail").click();
+  await p.locator("body[data-mail]").waitFor();
+  const mail = new URL((await p.locator("body").getAttribute("data-mail")) ?? "");
+  assert.equal(mail.searchParams.get("body"), "Could I join you on Thursday?");
 });
 
 test("a phone reader can check the same unanswered Skip without leaving the sheet", async (t) => {
