@@ -7,6 +7,7 @@ import {
 	scopeKnowledgeForSlot,
 } from "../../shared/marketing-guidance.ts";
 import type { DB } from "../next-database.d.ts";
+import { readBrainEvidence } from "./brain-plan.ts";
 
 export const guidanceQuery = z.union([
 	z.strictObject({ post_id: z.uuid() }),
@@ -80,6 +81,18 @@ export function matchesGuidance(
 	);
 }
 
+export function planGuidanceHash(
+	accountHash: string,
+	evidence: { key: string; version: number }[],
+) {
+	const revisions = evidence
+		.toSorted(({ key: left }, { key: right }) => left.localeCompare(right))
+		.map(({ key, version }) => [key, version]);
+	return createHash("sha256")
+		.update(JSON.stringify(["weekly-content-plan", accountHash, revisions]))
+		.digest("hex");
+}
+
 export async function postGuidance(db: Transaction<DB>, id: string) {
 	const post = await db
 		.selectFrom("post")
@@ -88,23 +101,34 @@ export async function postGuidance(db: Transaction<DB>, id: string) {
 			"format",
 			"guidance_hash",
 			"idea_id",
+			sql<string>`date_trunc('week', scheduled_at at time zone 'America/Chicago')::date::text`.as(
+				"week",
+			),
 		])
 		.where("id", "=", id)
 		.executeTakeFirst();
 	if (!post) return null;
 	const current = await accountGuidance(db, post);
-	if (!current || (post.guidance_hash && post.guidance_hash !== current.hash))
-		return null;
-	if (post.idea_id) {
-		const sources = await db
-			.selectFrom("idea_source")
-			.select("item_id")
-			.where("idea_id", "=", post.idea_id)
-			.where("item_id", "is not", null)
-			.execute();
-		const approved = new Set(current.entries.map(({ item_id }) => item_id));
-		if (sources.some(({ item_id }) => item_id && !approved.has(item_id)))
-			return null;
+	if (!current) return null;
+	const sources = post.idea_id
+		? await db
+				.selectFrom("idea_source")
+				.select((eb) => eb.ref("item_id").$notNull().as("item_id"))
+				.where("idea_id", "=", post.idea_id)
+				.where("item_id", "is not", null)
+				.execute()
+		: [];
+	if (post.guidance_hash && post.guidance_hash !== current.hash) {
+		if (!sources.length) return null;
+		const { evidence } = await readBrainEvidence(
+			db,
+			post.week,
+			sources.map(({ item_id }) => item_id),
+		);
+		if (evidence.length !== sources.length) return null;
+		const hash = planGuidanceHash(current.hash, evidence);
+		return hash === post.guidance_hash ? { ...current, hash } : null;
 	}
-	return current;
+	const approved = new Set(current.entries.map(({ item_id }) => item_id));
+	return sources.every(({ item_id }) => approved.has(item_id)) ? current : null;
 }

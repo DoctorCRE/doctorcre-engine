@@ -16,10 +16,11 @@ test("partner checks source freshness without changing other settings or exposin
       WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
       PARTNER_APP: {
         fetch: async (request: Request) => {
-          const { pathname } = new URL(request.url);
+          const { pathname, searchParams } = new URL(request.url);
           if (pathname === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
           if (pathname === "/api/engine/job-runs/sources") {
             assert.equal(request.method, "GET");
+            assert.equal(searchParams.get("contract"), "source-health.v2");
             if (++reads === 1) return Response.json({ error: "private error" }, { status: 503 });
             return Response.json({
               checked_at: "2026-12-01T10:05:00.000Z",
@@ -29,7 +30,7 @@ test("partner checks source freshness without changing other settings or exposin
                 doc: unknown,
                 calls: unknown,
                 nightly: current,
-                lead_radar: current,
+                lead_radar: { ...behind, outcomes: ["failed", "returned_nothing"] },
                 territory_radar: current,
                 publisher: unknown,
                 documents: { ...behind, oldest_unresolved_at: behind.last_success_at },
@@ -61,6 +62,8 @@ test("partner checks source freshness without changing other settings or exposin
   await page.locator("#openOn").getByRole("switch", { name: "Single-key shortcuts" }).waitFor();
   await host.getByRole("button", { name: "Check again" }).click();
   await host.getByText("Outlook calendar · Behind").waitFor();
+  await host.getByText("A Lead Radar source failed.").waitFor();
+  await host.getByText("A Lead Radar source returned nothing.").waitFor();
   assert.match((await host.textContent()) ?? "", /Outlook mail · Current/);
   assert.match((await host.textContent()) ?? "", /Additional mailboxes · Unknown/);
   assert.match((await host.textContent()) ?? "", /Oldest unresolved/);

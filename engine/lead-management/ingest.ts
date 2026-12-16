@@ -62,6 +62,15 @@ export const LEAD_RADAR_TERRITORY = {
 	},
 };
 
+export const leadRadarSourceStatus = sql`
+	case when source.last_status = 'ok' and source.items_last_run = 0 and exists (
+		select from lead_radar_run prior
+		where prior.source_id = source.id and prior.id is distinct from source.last_run_id
+			and prior.finished_at <= source.last_ok_at
+			and (prior.items_new > 0 or prior.items_updated > 0 or prior.signals_added > 0)
+	) then 'returned_nothing' else source.last_status end
+`;
+
 export function radarSources(tx: Transaction<DB>, enabledOnly: boolean) {
 	return sql<{
 		id: string;
@@ -74,8 +83,9 @@ export function radarSources(tx: Transaction<DB>, enabledOnly: boolean) {
 		last_ok_at: string | null;
 		items_last_run: number;
 	}>`
-		select id, name, adapter, enabled, cadence, last_run_id, last_status,
-			last_ok_at, items_last_run from lead_radar_source
+		select id, name, adapter, enabled, cadence, last_run_id,
+			${leadRadarSourceStatus} as last_status, last_ok_at, items_last_run
+		from lead_radar_source source
 		where ${enabledOnly ? sql`enabled` : sql`true`} order by id limit 100
 	`
 		.execute(tx)
@@ -185,6 +195,8 @@ export async function ingestLeadRadar(
 		const { request_sha256, ...receipt } = prior;
 		if (request_sha256 !== requestHash)
 			throw new LeadManagementError(409, "run_conflict");
+		if (batch.status === "failed")
+			return { ...receipt, items_unmatched: 0, replayed: true };
 		const {
 			rows: [unmatched],
 		} = await sql<{ items_unmatched: number }>`
@@ -207,10 +219,11 @@ export async function ingestLeadRadar(
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`lead radar source ${batch.source_id}`}, 0))`.execute(
 		tx,
 	);
-	const counts = (
-		await sql<
-			Omit<Run, "run_id" | "request_sha256"> & { items_unmatched: number }
-		>`
+	const counts = rows.length
+		? (
+				await sql<
+					Omit<Run, "run_id" | "request_sha256"> & { items_unmatched: number }
+				>`
 		with ${candidateMatches(rows, batch.source_id)}, facts as (
 			select i.*, ${prospectBlock({
 				party: sql`null`,
@@ -263,7 +276,8 @@ export async function ingestLeadRadar(
 			(select count(*)::int from signalled) as signals_added,
 			(select count(*)::int from facts where match_only and existing_id is null) as items_unmatched
 	`.execute(tx)
-	).rows[0];
+			).rows[0]
+		: undefined;
 	const receipt = (
 		await sql<Run>`
 		insert into lead_radar_run (run_key, source_id, request_sha256, started_at, finished_at,
@@ -276,11 +290,14 @@ export async function ingestLeadRadar(
 	).rows[0];
 	if (!receipt) throw new Error("Lead radar run insert returned no row");
 	const { request_sha256: _hash, ...result } = receipt;
-	await sql`update lead_radar_source set last_run_id = ${receipt.run_id}, last_status = 'ok',
-		last_ok_at = ${batch.finished_at}, items_last_run = ${rows.length}
-		where id = ${batch.source_id} and (last_ok_at is null or last_ok_at <= ${batch.finished_at})`.execute(
-		tx,
-	);
+	await sql`update lead_radar_source source set last_run_id = ${receipt.run_id},
+		last_status = ${batch.status ?? "ok"},
+		last_ok_at = ${batch.status === "failed" ? sql`last_ok_at` : sql`${batch.finished_at}::timestamptz`},
+		items_last_run = ${rows.length}
+		where id = ${batch.source_id} and coalesce(
+			(select finished_at from lead_radar_run where id = source.last_run_id),
+			last_ok_at, '-infinity'::timestamptz
+		) <= ${batch.finished_at}`.execute(tx);
 	return {
 		...result,
 		items_unmatched: counts?.items_unmatched ?? 0,

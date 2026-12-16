@@ -809,7 +809,7 @@ if (import.meta.main && command === "--version") {
 		);
 		assert.match(
 			mcp ?? "",
-			/enabled_tools=\["find","find_vendors","read_metric","read","attention_summary","mail_priorities","search_mail","read_document_text","find_documents","read_attachment","read_mail","read_playbook","read_guidance","search_territory_radar","search_lead_reservoir","read_debrief","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save","validate_answer"(?:,"propose_local_file")?\]/,
+			/enabled_tools=\["find","find_vendors","read_metric","read","attention_summary","mail_priorities","search_mail","read_document_text","find_documents","read_attachment","read_mail","read_playbook","read_guidance","search_territory_radar","search_lead_reservoir","list_deals","list_critical_dates","list_leases_ending","list_lease_decisions","list_weekly_opportunities","read_opportunity","list_unpaid_invoices","read_debrief","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save","validate_answer"(?:,"propose_local_file")?\]/,
 		);
 		if (!loopback)
 			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));

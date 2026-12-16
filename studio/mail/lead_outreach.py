@@ -2,6 +2,7 @@ from datetime import datetime
 from hashlib import sha256
 from http.client import HTTPException
 import json
+import subprocess
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
@@ -9,7 +10,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from .engine import JobError, NoRedirect, Reply, credentials, decode
-from .outlook import ADDRESS, addresses, iso
+from .outlook import ADDRESS, addresses, automation_error, iso
 from .state import read, save, sync
 
 
@@ -123,7 +124,7 @@ def local_delivery_blocks(path, record, now):
             or (path.exists() and delivery.date() == now.astimezone(CENTRAL).date()))
 
 
-def dispatch(config, door, path, send, sent, press, allowed, clock):
+def dispatch(config, door, path, send, sent, press, allowed, clock, preflight=None):
     at = clock().timestamp()
     record = {"id": send["id"], "recipient": send["recipient_email"], "subject": send["subject"],
               "body_sha256": send["body_sha256"], "at": int(at)}
@@ -140,6 +141,8 @@ def dispatch(config, door, path, send, sent, press, allowed, clock):
             raise
         submit(door, send["id"], {"status": "cancelled", "reason": "do_not_contact"})
         return
+    if preflight is not None and not preflight():
+        return
     now = clock()
     if not in_send_window(now):
         return
@@ -147,13 +150,23 @@ def dispatch(config, door, path, send, sent, press, allowed, clock):
     save(path, record)
     try:
         result = press(draft)
-    except OSError:
+    except subprocess.TimeoutExpired:
+        print("outlook-outbox lead outreach press timed out; awaiting sent reconciliation", flush=True)
+        return
+    except (subprocess.CalledProcessError, OSError) as error:
+        reason = automation_error(error)
+        if reason == "outlook_automation_denied":
+            path.unlink()
+            sync(path.parent)
+            print(f"outlook-outbox lead outreach {reason}", flush=True)
+        else:
+            print(f"outlook-outbox lead outreach {reason}; awaiting sent reconciliation", flush=True)
         return
     if result in NOT_PRESSED:
         settle(door, path, {**record, "receipt": {"status": "failed", "reason": result}})
 
 
-def sweep_lead_outreach(config, root, door, sent, press, allowed, clock):
+def sweep_lead_outreach(config, root, door, sent, press, allowed, clock, preflight=None):
     # A send with a local record was pressed or answered already; only Sent can settle it now.
     folder = root / "lead-outreach"
     now = clock()
@@ -180,7 +193,7 @@ def sweep_lead_outreach(config, root, door, sent, press, allowed, clock):
             continue
         if send["id"] in held or datetime.fromisoformat(send["scheduled_for"]) > now:
             continue
-        dispatch(config, door, folder / (send["id"] + ".json"), send, sent, press, allowed, clock)
+        dispatch(config, door, folder / (send["id"] + ".json"), send, sent, press, allowed, clock, preflight)
         break
     # Scheduled sends raise no live notice, so the outbox keeps polling while outreach is on.
     return True

@@ -41,10 +41,11 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 		lease_estimate_source: string | null;
 		segment: string | null;
 		how_found: string | null;
+		how_found_detail: string | null;
 		can_convert: boolean;
 		created_at: string;
 	}>`
-		select p.id, p.name, p.city, p.npi, p.how_found, p.created_at,
+		select p.id, p.name, p.city, p.npi, p.how_found, p.how_found_detail, p.created_at,
 			r.estimated_lease_on::text, r.lease_estimate_source, r.segment,
 			practice.name as practice_name, specialty.label as specialty,
 			(r.stage in (${sql.join(conversionStages)}) and not exists(select from deal_party dp where dp.party_id = p.id)) as can_convert
@@ -326,7 +327,10 @@ function buildProvenance(
 ) {
 	const firstSeen = candidate?.created_at ?? party?.created_at;
 	return {
-		source: candidate?.source ?? party?.how_found ?? null,
+		source:
+			party?.how_found === "cold_outreach"
+				? (party.how_found_detail ?? party.how_found)
+				: (candidate?.source ?? party?.how_found ?? null),
 		first_seen_at: firstSeen ? radarTimestamp(firstSeen) : null,
 		signals: [
 			...reviewSignal(candidate?.id ?? null, evidence.reachable?.block ?? null),
