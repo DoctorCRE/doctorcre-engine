@@ -177,3 +177,57 @@ test("Cover keeps the acting partner's private ranking and signals separate", as
 			assert.ok(!JSON.stringify([cover, ranked]).includes(id));
 	});
 });
+
+async function overdueStep() {
+	const {
+		rows: [step],
+	} = await db.query<{ id: string }>(
+		`
+		with stamp as (select set_config('engine.job', 'old_system', true))
+		update next_step set due_on = '2025-12-29' from stamp
+		where deal_id = $1 and owner_party_id = $2 returning id`,
+		[deal, owner],
+	);
+	assert.ok(step);
+	return step.id;
+}
+
+test("a proposed date can change the board label without demoting a blocked deal", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const overdue = await overdueStep();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${dealWithoutRoles}', '${client}', 'client');
+		insert into critical_date (deal_id, kind, due_on, source)
+		values ('${dealWithoutRoles}', 'other', (now() at time zone 'America/Chicago')::date + 1, 'Test');
+		commit;
+	`);
+	const { items, unavailable_sources } = await rank();
+	assert.deepEqual(unavailable_sources, []);
+	const blocked = items.find((item) => item.record.ref.id === dealWithoutRoles);
+	assert.equal(blocked?.attention?.reason, "Date due within 7d");
+	assert.equal(blocked.tier, 1);
+	assert.equal(blocked.rank_reason, "Blocked deal");
+	assert.ok(
+		items.indexOf(blocked) <
+			items.findIndex((item) => item.record.ref.id === overdue),
+	);
+});
+
+test("an unavailable agenda leaves overdue Home moves ranked", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const overdue = await overdueStep();
+	const before = await rank();
+	assert.deepEqual(before.unavailable_sources, []);
+	await db.query("revoke select on calendar_agenda from engine_reader");
+	const { items, unavailable_sources } = await rank();
+	assert.deepEqual(unavailable_sources, ["meeting_preps"]);
+	assert.equal(
+		items.find((item) => item.record.ref.id === overdue)?.rank_reason,
+		"5 days overdue",
+	);
+	assert.deepEqual(items, before.items);
+});

@@ -1,13 +1,15 @@
 import { sql, type Transaction } from "kysely";
-import type {
-	AttentionTier,
-	ReleasedAttentionItem,
+import {
+	type AttentionTier,
+	type ReleasedAttentionItem,
+	readReleasedAttention,
+	visibleAttention,
 } from "./attention-sweeps.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
-import { readHomeAttentionInbox } from "./home-inbox.ts";
+import { readHomeAttentionInbox, readHomeInbox } from "./home-inbox.ts";
 import { authorizedProposalRoutes } from "./home-inbox-review.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import { readAgendaPreps } from "./home-today.ts";
@@ -52,9 +54,34 @@ function attentionSource(
 	return { ref: { kind: "attention_item", id }, label, href };
 }
 
-type HomeCard = Awaited<
-	ReturnType<typeof readHomeAttentionInbox>
->["cards"][number];
+// The v6 snapshot reads the calendar too. The earlier dashboard can still supply
+// open cards during an outage, with mailbox, release and clear rules applied.
+async function homeWithoutCalendar(
+	db: Tx,
+	partnerId: string,
+	at: string,
+	cleared: ReadonlySet<string> = new Set(),
+) {
+	const home = await readHomeInbox(
+		db,
+		partnerId,
+		"home-inbox.v5",
+		at,
+		undefined,
+		true,
+		cleared,
+	);
+	const attention = await readReleasedAttention(db, partnerId, at);
+	return {
+		cards: "reminders" in home ? home.reminders.items : [],
+		attention: visibleAttention(attention, cleared),
+	};
+}
+
+type Inbox = Awaited<
+	ReturnType<typeof readHomeAttentionInbox | typeof homeWithoutCalendar>
+>;
+type HomeCard = Inbox["cards"][number];
 
 function moveLink(card: HomeCard, review: boolean, ask: boolean) {
 	if (review || ask) return `/inbox/card/${encodeURIComponent(card.item_id)}`;
@@ -105,15 +132,8 @@ function moveTarget(card: HomeCard, released?: ReleasedAttentionItem) {
 async function homeMoves(
 	db: Tx,
 	partnerId: string,
-	at: string,
-	cleared?: ReadonlySet<string>,
+	{ cards, attention }: Inbox,
 ): Promise<Candidate[]> {
-	const { cards, attention } = await readHomeAttentionInbox(
-		db,
-		partnerId,
-		at,
-		cleared,
-	);
 	const byItem = new Map(attention.map((item) => [item.item_id, item]));
 	for (const item of attention)
 		if (item.proposal_id) byItem.set(`suggestion:${item.proposal_id}`, item);
@@ -213,10 +233,22 @@ async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
 		{ workspace: "all", account: null },
 		partner,
 	);
+	const active = deals
+		.filter((deal) => deal.operating_state === "active")
+		.map((deal) => deal.id);
+	const { rows } = await sql<{ id: string }>`
+		select id from unnest(${active}::uuid[]) as d(id)
+		where not exists (
+			select from next_step s where s.deal_id = d.id and s.status = 'open' and s.item_title is null
+		) and not exists (
+			select from proposal p where p.deal_id = d.id and p.status = 'pending'
+		)
+	`.execute(db);
+	const blocked = new Set(rows.map((row) => row.id));
 	return deals.map(({ id, name, attention }) => ({
 		record: attentionSource(id, name, `/deals?deal=${id}`),
 		kind: "deal",
-		tier: attention.reason === "No next step" ? 1 : null,
+		tier: blocked.has(id) ? 1 : null,
 		created_at: attention.since,
 		ball_user_id: null,
 		ball_display_name: null,
@@ -393,17 +425,21 @@ export async function readRankedHome(
 		if (!rows) unavailable_sources.push(name);
 		return rows ?? [];
 	}
-	const moves = await source(db, "home", () =>
-		homeMoves(db, partnerId, at, cleared),
-	);
+	const meetings = await attempt(db, () => meetingPreps(db, partnerId, at));
+	if (!meetings) unavailable_sources.push("meeting_preps");
+	const moves = await source(db, "home", async () => {
+		const readInbox = meetings ? readHomeAttentionInbox : homeWithoutCalendar;
+		return homeMoves(
+			db,
+			partnerId,
+			await readInbox(db, partnerId, at, cleared),
+		);
+	});
 	const work = await source(ownerDb, "doc_work", () =>
 		readyWork(ownerDb, partnerId),
 	);
 	const dates = await source(db, "critical_dates", () =>
 		confirmedDates(db, partnerId),
-	);
-	const meetings = await source(db, "meeting_preps", () =>
-		meetingPreps(db, partnerId, at),
 	);
 	const deals = await source(db, "deals", () => flaggedDeals(db, partner));
 	const confirmed = new Set(dates.map((date) => date.record.ref.id));
@@ -412,7 +448,7 @@ export async function readRankedHome(
 		...moves.filter((move) => !move.date_id || !confirmed.has(move.date_id)),
 		...work,
 		...dates,
-		...meetings,
+		...(meetings ?? []),
 		...deals,
 	]
 		.map((item) => rank(item, today))
