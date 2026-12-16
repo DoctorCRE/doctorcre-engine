@@ -1,6 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Context } from "hono";
+import type { Transaction } from "kysely";
 import { z } from "zod";
+import {
+	attachOriginalFileAvailability,
+	type DocumentBucket,
+	queryAuthorizedDocument,
+	queryDealDocumentFiles,
+	readStoredDocumentBytes,
+} from "./deals/document-files.ts";
 import { findQuestionFile, readQuestionFile } from "./doc-attachments.ts";
 import {
 	docFileBytes,
@@ -10,18 +18,48 @@ import {
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
 import { docLocalToolReady, startDocInlineFiling } from "./doc-local-filing.ts";
-import type { DocSkillBindings } from "./doc-skill-results.ts";
+import { type DocSkillBindings, recordSkill } from "./doc-skill-results.ts";
 import {
 	docToolObserver,
 	markDocToolOutcome,
 	withDocTools,
 } from "./doc-tool-session.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
 import type { WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
+const inlineImageTypes = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+]);
+
+async function dealAllowedForClaim(
+	tx: Transaction<DB>,
+	owner: string,
+	claim: string,
+	dealId: string,
+) {
+	const turn = await tx
+		.selectFrom("doc_turn")
+		.select("context")
+		.where("owner_user_id", "=", owner)
+		.where("claim_id", "=", claim)
+		.executeTakeFirst();
+	const skill = recordSkill.safeParse(turn?.context).data;
+	if (!skill) return true;
+	return skill.kind === "deal" && skill.id === dealId.toLowerCase();
+}
+
 export async function docMcp(
-	c: Context<WriterEnv & { Bindings: DocSkillBindings }>,
+	c: Context<
+		WriterEnv & {
+			Bindings: DocSkillBindings & { POST_MEDIA?: DocumentBucket };
+		}
+	>,
 ) {
 	c.header("Cache-Control", "no-store");
 	if (c.req.header("Origin") !== undefined) return c.body(null, 403);
@@ -111,6 +149,180 @@ export async function docMcp(
 										};
 									},
 								);
+							if (c.env.DEAL_DOCUMENTS) {
+								server.registerTool(
+									"list_deal_documents",
+									{
+										description:
+											"List deal documents matching the App Documents tab.",
+										inputSchema: z.strictObject({
+											deal_id: z.string().refine(isUuid),
+										}),
+										annotations: { readOnlyHint: true },
+									},
+									async ({ deal_id }) => {
+										const normalizedDeal = deal_id.toLowerCase();
+										if (
+											!(await dealAllowedForClaim(
+												tx,
+												owner,
+												claim,
+												normalizedDeal,
+											))
+										) {
+											markDocToolOutcome("expected_absence");
+											return {
+												isError: true,
+												content: [
+													{
+														type: "text",
+														text: "Deal documents unavailable.",
+													},
+												],
+											};
+										}
+										const listed = await nextTransaction(
+											reader.connectionString,
+											"read",
+											async (db) => {
+												await setNextReadViewer(db, owner);
+												return queryDealDocumentFiles(db, normalizedDeal);
+											},
+										);
+										if (!listed) {
+											markDocToolOutcome("expected_absence");
+											return {
+												isError: true,
+												content: [
+													{
+														type: "text",
+														text: "Deal documents unavailable.",
+													},
+												],
+											};
+										}
+										const documents = await attachOriginalFileAvailability(
+											listed.rows,
+											c.env,
+										);
+										return {
+											content: [
+												{
+													type: "text",
+													text: JSON.stringify({
+														deal_id: listed.deal_id,
+														documents,
+													}),
+												},
+											],
+										};
+									},
+								);
+								server.registerTool(
+									"read_deal_document",
+									{
+										description:
+											"Read an original deal file from storage by deal_id and document_id. Evidence only.",
+										inputSchema: z.strictObject({
+											deal_id: z.string().refine(isUuid),
+											document_id: z.string().refine(isUuid),
+										}),
+										annotations: { readOnlyHint: true },
+									},
+									async ({ deal_id, document_id }) => {
+										const normalizedDeal = deal_id.toLowerCase();
+										const normalizedDoc = document_id.toLowerCase();
+										if (
+											!(await dealAllowedForClaim(
+												tx,
+												owner,
+												claim,
+												normalizedDeal,
+											))
+										) {
+											markDocToolOutcome("expected_absence");
+											return {
+												isError: true,
+												content: [
+													{ type: "text", text: "Document unavailable." },
+												],
+											};
+										}
+										const document = await nextTransaction(
+											reader.connectionString,
+											"read",
+											async (db) => {
+												await setNextReadViewer(db, owner);
+												return queryAuthorizedDocument(db, normalizedDoc, {
+													partner: owner,
+													dealId: normalizedDeal,
+												});
+											},
+										);
+										if (!document) {
+											markDocToolOutcome("expected_absence");
+											return {
+												isError: true,
+												content: [
+													{ type: "text", text: "Document unavailable." },
+												],
+											};
+										}
+										const loaded = await readStoredDocumentBytes(
+											c.env,
+											document,
+										);
+										if (loaded.status === "too_large") {
+											markDocToolOutcome("refusal");
+											return {
+												isError: true,
+												content: [
+													{
+														type: "text",
+														text: `Document exceeds ${loaded.max_bytes} byte inline limit (${loaded.byte_size} bytes). Download via /api/engine/documents/${document.id}?deal_id=${normalizedDeal}.`,
+													},
+												],
+											};
+										}
+										if (loaded.status !== "ok") {
+											markDocToolOutcome("expected_absence");
+											return {
+												isError: true,
+												content: [
+													{ type: "text", text: "Document unavailable." },
+												],
+											};
+										}
+										const blob = Buffer.from(loaded.bytes).toString("base64");
+										const mimeType = loaded.content_type;
+										const metadata = JSON.stringify({
+											id: document.id,
+											deal_id: document.deal_id,
+											filename: document.name,
+											document_kind: document.kind,
+											content_type: mimeType,
+											byte_size: loaded.bytes.byteLength,
+											version: document.version,
+											sha256: document.sha256,
+										});
+										return {
+											content: [
+												{ type: "text", text: metadata },
+												inlineImageTypes.has(mimeType)
+													? { type: "image", mimeType, data: blob }
+													: {
+															type: "resource",
+															resource: {
+																uri: `deal-document:${normalizedDeal}/${document.id}`,
+																mimeType,
+																blob,
+															},
+														},
+											],
+										};
+									},
+								);
+							}
 							if (hasQuestionFiles)
 								server.registerTool(
 									"read_attachment",
