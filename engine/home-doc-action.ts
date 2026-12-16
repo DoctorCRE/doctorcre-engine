@@ -57,7 +57,7 @@ function changed(): never {
 
 const quotedMail = /^\s*(?:>|["“']|from:|.*\bwrote:|--+)/im;
 const gatedAction =
-	/\b(?:send|email|text|message|forward|schedule|publish|approve|accept|delete|complete|assign|reassign|cancel|file to|(?:close|hold|park|pause) (?:this |the )?deal)\b/i;
+	/\b(?:send|email|text|message|forward|schedule\s+(?:(?:the|this|a)\s+)?(?:reply|outreach|draft|call)|publish|approve|accept|delete|complete|assign|reassign|cancel|file\s+to|(?:close|hold|park|pause)\s+(?:(?:this|the)\s+)?deal)\b/i;
 
 function instructed(action: Action, instructions: string[], now: string) {
 	const words = instructions.join("\n").trim();
