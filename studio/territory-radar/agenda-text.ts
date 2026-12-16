@@ -179,7 +179,12 @@ export function createAgendaReader(
 				let text: string;
 				try {
 					text = await extract(pdf);
-				} catch {
+				} catch (error) {
+					console.warn(
+						"territory-radar: skipping unreadable agenda PDF",
+						file.source_url,
+						error instanceof Error ? error.message : String(error),
+					);
 					continue;
 				}
 				return agendaSignals({ parent: file, text });
