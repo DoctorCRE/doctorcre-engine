@@ -85,6 +85,7 @@
     "zod": "4.6.7"
   },
   "dependencies": {
-    "elkjs": "0.9.3"
+    "elkjs": "0.9.3",
+    "pdfjs-dist": "6.5.438"
   }
 }
