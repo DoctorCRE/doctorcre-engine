@@ -10,7 +10,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "../scripts/proof-browser.mjs";
-import { prove } from "../scripts/prove-network-kind-focus.mjs";
+import { prove } from "../scripts/prove-network-kind-focus.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { commandError } from "./proof-cli-result.ts";
@@ -102,7 +102,7 @@ for (const mode of ["equal", "descendant", "older", "unrelated", "unknown", "fai
       const browser = browserFixture.browser;
       t.after(() => browser.close());
       const args = [
-        "scripts/prove-network-kind-focus.mjs",
+        "scripts/prove-network-kind-focus.ts",
         "--origin",
         options.origin,
         "--expected-commit",
@@ -226,7 +226,7 @@ test("proof CLI returns 78 when the context retires during page acquisition", as
     promisify(execFile)(process.execPath, [
       "--import",
       preload,
-      "scripts/prove-network-kind-focus.mjs",
+      "scripts/prove-network-kind-focus.ts",
       "--origin",
       options.origin,
       "--expected-commit",
@@ -305,7 +305,7 @@ test("proof CLI rejects a leading-digit near-miss count", async (t) => {
     promisify(execFile)(process.execPath, [
       "--import",
       preload,
-      "scripts/prove-network-kind-focus.mjs",
+      "scripts/prove-network-kind-focus.ts",
       "--origin",
       options.origin,
       "--expected-commit",
@@ -340,7 +340,7 @@ for (const acquisition of ["unreachable", "connection rejection", "page rejectio
       promisify(execFile)(process.execPath, [
         "--import",
         preload,
-        "scripts/prove-network-kind-focus.mjs",
+        "scripts/prove-network-kind-focus.ts",
         "--origin",
         options.origin,
         "--expected-commit",
@@ -422,7 +422,7 @@ for (const mode of ["extra read", "write", "retired tool", "cleanup write", "cle
     const cliArgs = [
       "--import",
       preload,
-      "scripts/prove-network-kind-focus.mjs",
+      "scripts/prove-network-kind-focus.ts",
       "--origin",
       f.origin,
       "--expected-commit",

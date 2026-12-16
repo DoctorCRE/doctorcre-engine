@@ -13,7 +13,7 @@ import {
   type NotificationModel,
   observeDelivery,
   observeOnPage,
-} from "../scripts/prove-notification-device-delivery-unknown.mjs";
+} from "../scripts/prove-notification-device-delivery-unknown.ts";
 import { chromium } from "./browser-harness.mjs";
 import { moduleExports, required } from "./test-values.ts";
 
@@ -93,7 +93,7 @@ async function fixture(t: TestContext, mode?: string) {
 async function cli(origin: string, timeout = "30000", extra: readonly string[] = []) {
   const child = spawn(
     process.execPath,
-    ["scripts/prove-notification-device-delivery-unknown.mjs", "--origin", origin, "--timeout-ms", timeout, ...extra],
+    ["scripts/prove-notification-device-delivery-unknown.ts", "--origin", origin, "--timeout-ms", timeout, ...extra],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   let stdout = "",
@@ -194,7 +194,7 @@ test("proof CLI validates flags and the requirement pins the command", async (t)
   );
   assert.ok(
     plan.assertions[0].predicate.includes(
-      "node scripts/prove-notification-device-delivery-unknown.mjs --origin https://app.doctorcre.com --timeout-ms 30000",
+      "node scripts/prove-notification-device-delivery-unknown.ts --origin https://app.doctorcre.com --timeout-ms 30000",
     ),
   );
   assert.equal(plan.safety.max_requests, 22);

@@ -31,7 +31,7 @@ const artifactSchema = z.object({
 });
 const declarationSchema = z.object({ assertions: z.tuple([z.object({ predicate: z.string() })], z.unknown()) });
 const receiptSchema = z.object({ assertions: z.array(z.object({ width: z.number() })), assets: z.array(z.unknown()) });
-const script = "scripts/prove-overdue-reviews-truthful-coverage.mjs";
+const script = "scripts/prove-overdue-reviews-truthful-coverage.ts";
 const cli = (args: string[]) =>
   new Promise<{ code: number | null; stdout: string; stderr: string }>((done, reject) => {
     const child = spawn(process.execPath, [script, ...args]);

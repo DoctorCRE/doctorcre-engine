@@ -8,7 +8,7 @@ import { expect } from "@playwright/test";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { prove } from "../scripts/prove-lead-research-source-dates.mjs";
+import { prove } from "../scripts/prove-lead-research-source-dates.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 import { commandError, errorCode } from "./proof-cli-result.ts";
@@ -17,10 +17,10 @@ before(ensureBrowserAssets);
 
 const run = promisify(execFile);
 test("fixture proof CLI passes and rejects invalid origin", async () => {
-  const pass = await run(process.execPath, ["scripts/prove-lead-research-source-dates.mjs", "--fixture"]);
+  const pass = await run(process.execPath, ["scripts/prove-lead-research-source-dates.ts", "--fixture"]);
   assert.equal(JSON.parse(pass.stdout).ok, true);
   await assert.rejects(
-    run(process.execPath, ["scripts/prove-lead-research-source-dates.mjs", "--fixture", "--origin", "file:///bad"]),
+    run(process.execPath, ["scripts/prove-lead-research-source-dates.ts", "--fixture", "--origin", "file:///bad"]),
     (failure) => {
       const error = commandError(failure);
       return error.code === 1 && JSON.parse(error.stdout).status === "assertion_failure";
@@ -85,7 +85,7 @@ for (const mode of ["late launch", "stalled evaluation"])
   });
 test("bounded CLI reports insufficient_evidence exit 78", async () => {
   await assert.rejects(
-    run(process.execPath, ["scripts/prove-lead-research-source-dates.mjs", "--fixture", "--timeout-ms", "1"]),
+    run(process.execPath, ["scripts/prove-lead-research-source-dates.ts", "--fixture", "--timeout-ms", "1"]),
     (failure) => {
       const error = commandError(failure);
       return error.code === 78 && JSON.parse(error.stdout).status === "insufficient_evidence";
@@ -102,7 +102,7 @@ test("changed recorded observation fails fixture assertions", async (t) => {
   const file = join(root, "recordings.json");
   await writeFile(file, JSON.stringify(recording));
   await assert.rejects(
-    run(process.execPath, ["scripts/prove-lead-research-source-dates.mjs", "--fixture", "--recording", file]),
+    run(process.execPath, ["scripts/prove-lead-research-source-dates.ts", "--fixture", "--recording", file]),
     (failure) => {
       const error = commandError(failure);
       return error.code === 1 && JSON.parse(error.stdout).status === "assertion_failure";

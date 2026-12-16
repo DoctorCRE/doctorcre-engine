@@ -11,7 +11,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "../scripts/proof-browser.mjs";
-import { prove } from "../scripts/prove-research-kind-filter.mjs";
+import { prove } from "../scripts/prove-research-kind-filter.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { emptyQuietFollowUps } from "./leads-workspace-fixture.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
@@ -105,7 +105,7 @@ for (const mode of ["equal", "descendant", "older", "unrelated", "unknown", "fai
       const browser = browserFixture.browser;
       t.after(() => browser.close());
       const args = [
-        "scripts/prove-research-kind-filter.mjs",
+        "scripts/prove-research-kind-filter.ts",
         "--origin",
         options.origin,
         "--expected-commit",
@@ -202,7 +202,7 @@ test("proof CLI returns 78 when the context retires during page acquisition", as
     promisify(execFile)(process.execPath, [
       "--import",
       preload,
-      "scripts/prove-research-kind-filter.mjs",
+      "scripts/prove-research-kind-filter.ts",
       "--origin",
       options.origin,
       "--expected-commit",
@@ -290,7 +290,7 @@ for (const field of ["count", "state", "guidance"])
       promisify(execFile)(process.execPath, [
         "--import",
         preload,
-        "scripts/prove-research-kind-filter.mjs",
+        "scripts/prove-research-kind-filter.ts",
         "--origin",
         options.origin,
         "--expected-commit",
@@ -330,7 +330,7 @@ for (const acquisition of ["unreachable", "connection rejection", "page rejectio
       promisify(execFile)(process.execPath, [
         "--import",
         preload,
-        "scripts/prove-research-kind-filter.mjs",
+        "scripts/prove-research-kind-filter.ts",
         "--origin",
         options.origin,
         "--expected-commit",
@@ -412,7 +412,7 @@ for (const mode of ["extra read", "write", "retired tool", "cleanup write", "cle
     const cliArgs = [
       "--import",
       preload,
-      "scripts/prove-research-kind-filter.mjs",
+      "scripts/prove-research-kind-filter.ts",
       "--origin",
       f.origin,
       "--expected-commit",

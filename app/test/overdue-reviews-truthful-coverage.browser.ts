@@ -8,7 +8,7 @@ import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 
 const { assertCoverage }: { assertCoverage(): Promise<{ passed: boolean }[]> } = await import(
-  new URL("../scripts/prove-overdue-reviews-truthful-coverage.mjs", import.meta.url).href
+  new URL("../scripts/prove-overdue-reviews-truthful-coverage.ts", import.meta.url).href
 );
 
 test("public mount coverage at phone and desktop widths", async (t) => {

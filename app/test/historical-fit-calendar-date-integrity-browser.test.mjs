@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { componentDocument, chromium } from './browser-harness.mjs';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { routeLeads } from './leads-browser-fixture.mjs';
-import { calendarAssertions } from '../scripts/prove-historical-fit-calendar-date-integrity.mjs';
+import { calendarAssertions } from '../scripts/prove-historical-fit-calendar-date-integrity.ts';
 
 for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) {
   test(`calendar evidence integrity at ${width} ${colorScheme}`, async t => {

@@ -9,7 +9,7 @@ const {
   retirementAssertions,
 }: {
   retirementAssertions(page: Page, moduleURL: string): Promise<string[]>;
-} = await import(new URL("../scripts/prove-historical-fit-session-retirement.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-historical-fit-session-retirement.ts", import.meta.url).href);
 
 declare const window: Window &
   typeof globalThis & {

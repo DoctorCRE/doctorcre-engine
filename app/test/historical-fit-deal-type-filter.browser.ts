@@ -12,7 +12,7 @@ const {
 }: {
   filterAssertions(page: Page, moduleURL: string): Promise<string[]>;
   recordings(): Promise<{ full: unknown }>;
-} = await import(new URL("../scripts/prove-historical-fit-deal-type-filter.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-historical-fit-deal-type-filter.ts", import.meta.url).href);
 
 type ProfileModule = typeof import("../src/ui/ideal-client-profile.tsx");
 

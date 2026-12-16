@@ -10,7 +10,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "../scripts/proof-browser.mjs";
-import { prove } from "../scripts/prove-research-attention.mjs";
+import { prove } from "../scripts/prove-research-attention.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { commandError } from "./proof-cli-result.ts";
@@ -120,7 +120,7 @@ for (const mode of [
       const browser = browserFixture.browser;
       t.after(() => browser.close());
       const args = [
-        "scripts/prove-research-attention.mjs",
+        "scripts/prove-research-attention.ts",
         "--origin",
         options.origin,
         "--expected-commit",
@@ -227,7 +227,7 @@ test("proof CLI returns 78 when the context retires during page acquisition", as
     promisify(execFile)(process.execPath, [
       "--import",
       preload,
-      "scripts/prove-research-attention.mjs",
+      "scripts/prove-research-attention.ts",
       "--origin",
       options.origin,
       "--expected-commit",
@@ -315,7 +315,7 @@ for (const field of ["count", "state", "guidance"])
       promisify(execFile)(process.execPath, [
         "--import",
         preload,
-        "scripts/prove-research-attention.mjs",
+        "scripts/prove-research-attention.ts",
         "--origin",
         options.origin,
         "--expected-commit",
@@ -355,7 +355,7 @@ for (const acquisition of ["unreachable", "connection rejection", "page rejectio
       promisify(execFile)(process.execPath, [
         "--import",
         preload,
-        "scripts/prove-research-attention.mjs",
+        "scripts/prove-research-attention.ts",
         "--origin",
         options.origin,
         "--expected-commit",

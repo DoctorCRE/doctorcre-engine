@@ -12,10 +12,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { build } from "esbuild";
-import { options } from "../scripts/prove-historical-fit-calendar-date-integrity.mjs";
+import { options } from "../scripts/prove-historical-fit-calendar-date-integrity.ts";
 
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-const runner = "scripts/prove-historical-fit-calendar-date-integrity.mjs";
+const runner = "scripts/prove-historical-fit-calendar-date-integrity.ts";
 function cli(args: string[], nodeArgs: string[] = []) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [...nodeArgs, runner, ...args]);

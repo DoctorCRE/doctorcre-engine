@@ -8,7 +8,7 @@ const {
   labelAssertions,
 }: {
   labelAssertions(page: Page, moduleURL: string): Promise<string[]>;
-} = await import(new URL("../scripts/prove-historical-win-readable-labels.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-historical-win-readable-labels.ts", import.meta.url).href);
 
 for (const width of [390, 1280])
   for (const colorScheme of ["light", "dark"] satisfies ("light" | "dark")[]) {

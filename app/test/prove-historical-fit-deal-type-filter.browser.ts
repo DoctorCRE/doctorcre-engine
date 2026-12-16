@@ -10,7 +10,7 @@ import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
 import { required } from "./test-values.ts";
 
-const runner = "scripts/prove-historical-fit-deal-type-filter.mjs";
+const runner = "scripts/prove-historical-fit-deal-type-filter.ts";
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 function cli(args: string[], preload?: string) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {

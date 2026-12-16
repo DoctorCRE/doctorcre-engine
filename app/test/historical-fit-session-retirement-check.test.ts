@@ -29,10 +29,10 @@ function isProveHistoricalFitSessionRetirementModule(
   );
 }
 const proveHistoricalFitSessionRetirementModule: unknown = await import(
-  import.meta.resolve("../scripts/prove-historical-fit-session-retirement.mjs")
+  import.meta.resolve("../scripts/prove-historical-fit-session-retirement.ts")
 );
 if (!isProveHistoricalFitSessionRetirementModule(proveHistoricalFitSessionRetirementModule))
-  throw new Error("Missing expected exports from ../scripts/prove-historical-fit-session-retirement.mjs");
+  throw new Error("Missing expected exports from ../scripts/prove-historical-fit-session-retirement.ts");
 const { responseFixture } = proveHistoricalFitSessionRetirementModule;
 
 const bundle = await build({

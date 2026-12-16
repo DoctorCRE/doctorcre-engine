@@ -17,7 +17,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { prove } from "../scripts/prove-historical-close-window.mjs";
+import { prove } from "../scripts/prove-historical-close-window.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
@@ -26,7 +26,7 @@ import { required } from "./test-values.ts";
 
 const exec = promisify(execFile);
 const assets = await uiAssets((path) => readFile(path));
-const runner = fileURLToPath(new URL("../scripts/prove-historical-close-window.mjs", import.meta.url));
+const runner = fileURLToPath(new URL("../scripts/prove-historical-close-window.ts", import.meta.url));
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 test("recordings use pinned registered producer and exact production parser", async () => {
   const fixture = new URL("./fixtures/historical-close-window/", import.meta.url);
@@ -522,7 +522,7 @@ for (const mode of ["extra read", "write", "retired tool", "cleanup write", "cle
     const cliArgs = [
       "--import",
       preload,
-      "scripts/prove-historical-close-window.mjs",
+      "scripts/prove-historical-close-window.ts",
       "--origin",
       f.origin,
       "--expected-commit",
