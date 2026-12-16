@@ -514,7 +514,7 @@ Implement [T3-34 and DW-01, DW-02](flows.md#deals-board-list-and-creation).
 
 ### Files
 
-- App. `js/pipeline.js`, `src/ui/deal-room-forms.tsx`, `test/deal-room-forms.test.mjs`, `test/deal-form-clarity-browser.test.mjs`.
+- App. `js/pipeline.js`, `src/ui/deal-room-forms.tsx`, `test/deal-room-forms.browser.ts`, `test/deal-form-clarity-browser.test.mjs`.
 - Engine, Foreman. `engine/deals/participants.ts`, `engine/deals/routes.ts`, `engine/deals/routes.test.ts` if no existing read can supply the team.
 
 ### Depends on

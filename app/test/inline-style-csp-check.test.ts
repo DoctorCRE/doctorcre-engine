@@ -13,7 +13,7 @@
 // `innerHTML` for a `style=` attribute in its source. It is a source scan,
 // not a DOM assertion, because this project deliberately has no jsdom
 // dependency (see test/shell.test.mjs) — the same convention the worker CSP
-// tests (test/dealroom-call-mode.test.mjs) already use for scanning
+// tests (test/dealroom-call-mode.browser.ts) already use for scanning
 // src/worker.js's own text.
 
 import assert from "node:assert/strict";

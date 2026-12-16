@@ -11,7 +11,7 @@
 //      in words, and that label is removed along with the count when hidden.
 //
 // A tiny stub badge element stands in for the DOM: this file has no browser,
-// and the other DOM-driving suites in this repo (dealroom-call-mode.test.mjs)
+// and the other DOM-driving suites in this repo (dealroom-call-mode.browser.ts)
 // use the same kind of minimal stub rather than a full jsdom dependency.
 
 import assert from "node:assert/strict";

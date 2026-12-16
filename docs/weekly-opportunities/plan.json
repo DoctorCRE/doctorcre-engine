@@ -135,7 +135,7 @@
 				"app/css/leads.css",
 				"app/test/home-weekly-review.browser.ts",
 				"app/test/leads-map-selection.browser.ts",
-				"app/test/leads-workspace.test.mjs",
+				"app/test/leads-workspace.browser.ts",
 				"app/scripts/native-browser-timings.json",
 				"docs/screens/home-inbox.md",
 				"docs/screens/leads.md",
