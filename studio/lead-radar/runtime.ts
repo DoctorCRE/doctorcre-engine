@@ -236,16 +236,23 @@ function collectSunbiz(runtime: Runtime) {
 	);
 }
 
-async function collectContacts({
-	env,
-	fetcher = fetch,
-	now = Date.now,
-	sleep = setTimeout,
-}: Runtime) {
-	return runEnrichContacts({
-		engine: leadRadarClient(env, fetcher, sleep),
-		verifier: verifierFromEnv({}, { fetcher, resolveMx: dnsResolveMx, now }),
-	});
+function collectContacts(runtime: Runtime) {
+	return runSource(
+		runtime,
+		"practice-website",
+		async ({ engine, fetcher, now, ingest }) => {
+			const result = await runEnrichContacts({
+				engine,
+				verifier: verifierFromEnv(
+					{},
+					{ fetcher, resolveMx: dnsResolveMx, now },
+				),
+			});
+			// Contact updates are saved through the enrichment endpoint.
+			await ingest([]);
+			return result;
+		},
+	);
 }
 
 /** Drafts each partner's batch for Home approval; the log keeps counts, never names. */
@@ -291,19 +298,23 @@ export function runWeekly(runtime: Runtime) {
 	});
 }
 
+export function runDaily(runtime: Runtime) {
+	return runScheduled({
+		sunbiz: () => collectSunbiz(runtime),
+		contacts: () => collectContacts(runtime),
+		email_checks: () => runVerifyEmails(runtime),
+		enrolled_email_checks: () => runVerifyEmails({ ...runtime, upgrade: true }),
+		daily_outreach: () => runDailyOutreach(runtime),
+	});
+}
+
 async function main() {
 	const [command, file] = process.argv.slice(2);
 	const env = process.env;
 	if (command === "weekly") {
 		await runWeekly({ env });
 	} else if (command === "daily") {
-		await runScheduled({
-			sunbiz: () => collectSunbiz({ env }),
-			contacts: () => collectContacts({ env }),
-			email_checks: () => runVerifyEmails({ env }),
-			enrolled_email_checks: () => runVerifyEmails({ env, upgrade: true }),
-			daily_outreach: () => runDailyOutreach({ env }),
-		});
+		await runDaily({ env });
 	} else if (command === "import-costar" && file) {
 		print(await runCostarImport({ env, csv: await readFile(file, "utf8") }));
 	} else if (command === "import-fl-doh" && file) {
