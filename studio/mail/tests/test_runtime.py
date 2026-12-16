@@ -42,10 +42,11 @@ class Engine:
 
 
 class OutlookStartup(unittest.TestCase):
-    def test_automation_preflight_only_reads_version_with_a_short_timeout(self):
+    def test_automation_preflight_reads_outlook_offline_status_with_a_short_timeout(self):
         run = Mock()
         self.assertTrue(outlook.outlook_automation_ready(run))
-        run.assert_called_once_with(["/usr/bin/osascript", "-e", 'tell application "Microsoft Outlook" to get version'],
+        script = 'tell application "Microsoft Outlook" to return working offline'
+        run.assert_called_once_with(["/usr/bin/osascript", "-e", script],
                                     check=True, capture_output=True, timeout=10)
 
     def test_launch_agent_uses_the_outbox_app_identity(self):

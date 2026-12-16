@@ -27,6 +27,8 @@ DUE = "/jobs/lead-outreach/due?owner=joe&limit=3"
 RECEIPT = f"/jobs/lead-outreach/sends/{SEND}/receipt"
 BODY = "Dr. Example,\n\nA short note about your lease window.\n\nPartner"
 DIGEST = sha256(BODY.encode()).hexdigest()
+DENIED = "execution error: Not authorized to send Apple events to Microsoft Outlook. (-1743)\n"
+OTHER_ERROR = "6:19: execution error: OUTBOX-1743 (-2700)\n"
 
 
 def due(**changes):
@@ -74,7 +76,8 @@ class LeadOutreachTests(unittest.TestCase):
         private = f"{DOCTOR} Your lease window {BODY}"
         engine = Engine(**{DUE: due()})
         for error, code in (
-            (subprocess.CalledProcessError(1, "osascript", stderr=private + " (-1743)"), "denied"),
+            (subprocess.CalledProcessError(1, "osascript", stderr=DENIED.encode()), "denied"),
+            (subprocess.CalledProcessError(1, "osascript", stderr=OTHER_ERROR.encode()), "unavailable"),
             (subprocess.TimeoutExpired("osascript", 10, stderr=private), "timeout"),
             (subprocess.CalledProcessError(1, "osascript", stderr=private), "unavailable"),
             (OSError(private), "unavailable"),
@@ -111,7 +114,7 @@ class LeadOutreachTests(unittest.TestCase):
 
         def denied(draft):
             self.assertTrue(path.is_file())
-            raise subprocess.CalledProcessError(1, "osascript", stderr=f"{draft} (-1743)".encode())
+            raise subprocess.CalledProcessError(1, "osascript", stderr=DENIED)
 
         with redirect_stdout(StringIO()) as log:
             self.run_sweep(engine, [], press=denied)
@@ -125,14 +128,15 @@ class LeadOutreachTests(unittest.TestCase):
         for error, reason in (
             (subprocess.TimeoutExpired("osascript", 120, stderr=BODY), "press timed out"),
             (subprocess.CalledProcessError(1, "osascript", stderr=BODY), "outlook_automation_unavailable"),
+            (subprocess.CalledProcessError(1, "osascript", stderr=OTHER_ERROR), "outlook_automation_unavailable"),
         ):
             with self.subTest(reason=reason), TemporaryDirectory() as directory, redirect_stdout(StringIO()) as log:
                 self.root = Path(directory)
                 engine = Engine(**{DUE: due(), RECEIPT: {}})
                 self.run_sweep(engine, [], press=Mock(side_effect=error))
+                self.assertTrue((self.root / "lead-outreach" / f"{SEND}.json").is_file())
                 self.assertEqual(log.getvalue().strip(),
                                  f"outlook-outbox lead outreach {reason}; awaiting sent reconciliation")
-                self.assertTrue((self.root / "lead-outreach" / f"{SEND}.json").is_file())
                 self.run_sweep(engine, [], press=self.fail, at=NOW + timedelta(hours=1))
                 self.assertEqual(engine.posted(), [])
                 self.run_sweep(engine, [sent_item()], press=self.fail, at=NOW + timedelta(hours=1))
