@@ -19,6 +19,7 @@ import {
 	validateIntroductions,
 } from "./activity/introduction-judgment.ts";
 import { linkActivity, lockEmail } from "./activity/next-record.ts";
+import { Refusal } from "./answer.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
@@ -27,6 +28,7 @@ import {
 } from "./deals/document-comments.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
+import { claimComposition, composeAnswer, workbench } from "./doc-compose.ts";
 import {
 	buildDocWorkingState,
 	type DocContinuityEvidence,
@@ -112,6 +114,7 @@ import {
 } from "./doc-skill-updates.ts";
 import { claimGuidance } from "./doc-task-guidance.ts";
 import {
+	compositionSources,
 	DocAnswerRefusal,
 	type DocClaimState,
 	DocVisualRefusal,
@@ -231,7 +234,12 @@ type ClaimTurn = {
 	has_question_files: boolean;
 	context: unknown;
 };
-type TurnRunner = { mac: boolean; continuity: boolean; boundary: string };
+type TurnRunner = {
+	writer?: string | undefined;
+	mac: boolean;
+	continuity: boolean;
+	boundary: string;
+};
 
 const continuityStorage = sql<{ installed: boolean }>`
 	select to_regclass('next.doc_provider_thread') is not null as installed
@@ -704,6 +712,45 @@ async function claimDocTurn(
 		now,
 		...turn
 	} = claimed;
+	const composition = workbench.safeParse(turn.context).data;
+	if (composition) {
+		const packet =
+			runner.writer && model && !has_question_files
+				? await claimComposition(
+						compositionSources,
+						runner.writer,
+						owner_user_id,
+						composition,
+						turn.question,
+					)
+				: null;
+		if (!packet || packet instanceof Refusal || !model) {
+			await tx
+				.updateTable("doc_turn")
+				.set({ state: "failed", ...clearClaim })
+				.where("id", "=", turn.id)
+				.execute();
+			recordDocTurnChange(tx, turn.id, "failed");
+			await promoteWaiting(tx, owner_user_id, [conversation_id]);
+			return null;
+		}
+		await tx
+			.updateTable("doc_turn")
+			.set({
+				claim_state: sql`claim_state || ${JSON.stringify(packet.state)}::jsonb`,
+			})
+			.where("id", "=", turn.id)
+			.execute();
+		recordDocTurnChange(tx, turn.id, "working");
+		recordDocClaim(tx, "turn", turn.id, claim_until);
+		return {
+			kind: "turn" as const,
+			claim_id,
+			claim_until,
+			run_with: model.run_with,
+			writing: packet.writing,
+		};
+	}
 	if (isHomeDocTurn(turn.context)) {
 		const exchange =
 			home_note && !has_question_files
@@ -964,8 +1011,9 @@ async function claimDocTurn(
 }
 
 /** @public */
-export type DocTurnClaim = NonNullable<
-	Awaited<ReturnType<typeof claimDocTurn>>
+export type DocTurnClaim = Extract<
+	Awaited<ReturnType<typeof claimDocTurn>>,
+	{ turn: unknown }
 >;
 
 type JudgmentKind = z.infer<typeof judgmentClaimSchema>["kind"];
@@ -1149,7 +1197,11 @@ export async function claimDocWork(
 	options?: ClaimOptions,
 ) {
 	const claim = await claimWork(tx, owner, runner, options);
-	return "retryAfter" in claim || claim.kind === "draft_rewrite" ? null : claim;
+	return "retryAfter" in claim ||
+		claim.kind === "draft_rewrite" ||
+		"writing" in claim
+		? null
+		: claim;
 }
 
 async function claimWork(
@@ -1169,6 +1221,7 @@ async function claimWork(
 		choice: DocChoice;
 		reader: string | undefined;
 		writing: string | undefined;
+		composition: boolean;
 	},
 ) {
 	await lockDocQueue(tx, owner);
@@ -1229,6 +1282,7 @@ async function claimWork(
 			routing.run_with?.provider === "codex");
 	const canClaimTurn = sql`(not has_question_files or (${allowsFiles}::boolean
 		and nullif(current_setting('engine.doc_link_hash', true), '') is not null))
+		and (not coalesce(context ? 'email_workbench',false) or ${!!rewrite?.composition}::boolean)
 		and (not ${homeTurn} or (${acceptsHomeNotes || runner === "backup"}::boolean and not ${opinionTurn}))
 		and (not ${standingRun} or ${runner !== "backup" && runner !== "backup_mail"}::boolean)
 		and (case when ${opinionTurn} then id = any(${[...opinions.keys()]}::uuid[])
@@ -1340,6 +1394,7 @@ async function claimWork(
 				stillEligible(canClaimTurn),
 				{
 					mac: runner !== "backup",
+					writer: rewrite?.writing,
 					continuity: continuity !== undefined,
 					boundary: continuity?.boundary ?? docLinkPromptBoundary,
 				},
@@ -1448,6 +1503,10 @@ export async function claimMacDocWork(
 					choice: routing.run_with,
 					reader,
 					writing: asked.has("email_writing") ? routing.writer : undefined,
+					composition:
+						!!routing.writer &&
+						asked.has("email_writing") &&
+						asked.has("email_composition"),
 				}
 			: undefined,
 	);
@@ -2151,6 +2210,7 @@ export async function finishDocTurn(
 	if ((kind === "cancelled") !== Boolean(turn.cancel_requested)) return 404;
 	const { provider, run_with, continuity } = turn.claim_state;
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
+	const composition = workbench.safeParse(turn.context).data;
 	const home = isHomeDocTurn(turn.context);
 	if (
 		home &&
@@ -2198,9 +2258,37 @@ export async function finishDocTurn(
 		if (comparison) turn.claim_state.comparison = comparison.records;
 		try {
 			const tour = catchUpContext.safeParse(turn.context).data;
+			if (
+				composition &&
+				(!turn.claim_state.prompt_released ||
+					result.answered_by ||
+					result.native_session_id !== undefined)
+			)
+				return 422;
+			const payload = composition
+				? await composeAnswer(
+						tx,
+						owner,
+						composition,
+						turn.question,
+						turn.claim_state,
+						result.answer,
+					)
+				: result.answer;
+			if (payload instanceof Refusal) {
+				await tx
+					.updateTable("doc_turn")
+					.set({ state: "failed", ...clearClaim })
+					.where("id", "=", turn.id)
+					.execute();
+				recordDocTurnChange(tx, turn.id, "failed");
+				await promoteWaiting(tx, owner, [turn.conversation_id]);
+				return payload.status;
+			}
+			if (composition && !payload) return 422;
 			const validated = await validateDocAnswerAsync(
 				tx,
-				result.answer,
+				payload,
 				turn.claim_state,
 				{
 					question: turn.question,

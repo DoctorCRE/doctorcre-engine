@@ -2913,6 +2913,7 @@ create table critical_date (
 	resolved_by_user_id uuid references app_user,
 	resolved_at timestamptz,
 	resolution_reason text check (resolution_reason ~ '\S'),
+	constraint critical_date_document_on_deal foreign key (document_id, deal_id) references document (id, deal_id),
 	constraint critical_date_one_source check (num_nonnulls(offer_id, lease_version_id, document_id) <= 1),
 	constraint critical_date_option_on_lease check (option_number is null or lease_version_id is not null),
 	constraint critical_date_confirmation_whole check (num_nonnulls(confirmed_by_user_id, confirmed_at) in (0, 2)),
@@ -2927,6 +2928,8 @@ create table critical_date (
 -- Generated proposals repeat by their immutable source; hand-added dates may share a day.
 create unique index critical_date_generated_once on critical_date (deal_id, kind, offer_id, lease_version_id, option_number)
 	nulls not distinct where offer_id is not null or lease_version_id is not null;
+create unique index critical_date_document_once on critical_date (document_id, kind, due_on)
+	where document_id is not null;
 create index critical_date_by_deal on critical_date (deal_id);
 
 create function critical_date_transition() returns trigger

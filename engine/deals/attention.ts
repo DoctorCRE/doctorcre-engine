@@ -7,6 +7,7 @@ import {
 import type { DealCardAttention } from "../../shared/deals.ts";
 import { autoReply, type MailDirection } from "../commitments.ts";
 import type { DB } from "../next-database.d.ts";
+import { documentProposal } from "./date-review.ts";
 
 // The deal and board queries join deal_state under the same alias.
 export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.parked`;
@@ -21,7 +22,7 @@ const urgentCriticalDate = (
 	day: Expression<unknown>,
 ) => sql`
 	(select min(cd.due_on) from critical_date cd
-	where cd.deal_id = ${dealId} and cd.status in ('proposed', 'open')
+	where cd.deal_id = ${dealId} and (cd.status = 'open' or (cd.status = 'proposed' and cd.document_id is null))
 		and cd.due_on between ${day} and ${day} + 7)
 `;
 
@@ -40,7 +41,11 @@ export const boardCardAttention = (
 		where critical.due is not null),
 		case when unanswered.due <= ${today}
 			then jsonb_build_object('label', 'Reply due', 'reason', ${unansweredReason}::text)
-		end
+		end,
+		(select jsonb_build_object('label', 'Date proposed', 'reason', concat('Review ', cd.due_on, ' from ', d.name, '.'))
+			from critical_date cd join document d on d.id = cd.document_id
+			where cd.deal_id = ${dealId} and ${documentProposal}
+			order by cd.due_on, cd.id limit 1)
 	) end
 `;
 

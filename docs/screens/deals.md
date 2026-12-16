@@ -24,7 +24,7 @@ Prospects combines pending deals and prospect records. Its heading collapses the
 
 ### Card
 
-The phase card shows the deal name and a row with the owner's initial and at most one pill: **Date in 3d** or **Date today** for a critical date within the next seven days, or **Reply due** for a client or broker email unanswered for two business days. Hover over the pill for the reason. Step text, its date and counts of late work belong on the deal page. Pointer, keyboard and Move phase ask for the same decision.
+The phase card shows the deal name and a row with the owner's initial and at most one pill: **Date in 3d** or **Date today** for a critical date within the next seven days, or **Reply due** for a client or broker email unanswered for two business days. When neither applies, **Date proposed** flags a date from a filed document for review. Hover over the pill for the reason. Step text, its date and counts of late work belong on the deal page. Pointer, keyboard and Move phase ask for the same decision.
 
 ### Moving a phase
 
@@ -176,4 +176,4 @@ An open deal in Legal, Due Diligence or Closing, or one with a closing statement
 
 ### Review changed deadline sources
 
-The timeline identifies the originating offer round or lease version. Compare an overdue proposal with the signed source. A superseded source or conflicting confirmed date blocks confirmation. Review the old date before dropping it. A proposed date that another partner has confirmed needs a fresh decision. Renewals bring forward supported lease dates as proposals.
+The timeline identifies the originating file and version, offer round or lease version. Review fixed dates from filed letters of intent, purchase contracts, leases, amendments and commencement letters. Confirm or drop each proposal. Replacing a file supersedes its pending proposals and leaves confirmed dates in place. Compare an overdue proposal with its source. A superseded source or conflicting confirmed date blocks confirmation. Review the old date before dropping it. A proposed date that another partner has confirmed needs a fresh decision. Renewals bring forward supported lease dates as proposals.

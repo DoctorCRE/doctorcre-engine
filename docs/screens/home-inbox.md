@@ -82,6 +82,8 @@ Each outreach row names the prospect with specialty, city and campaign, and open
 
 Emails in the same mailbox and thread can share a filing move when they have the same choices. Use the decision picker to choose the message. A filing decision displays its own subject and exact email. In a bundle, **Not a deal / Don’t file** skips the selected filing. **Drop card** clears the bundle. The Home badge and footer count every pending decision in the bundle.
 
+For a first reply, select the exact incoming message and choose **Email**. Check the sender, partner CC and latest request, then tell Doc what to say and choose **Write reply**. Answer a question by revising the instructions and trying again. **Save draft** opens the draft for review. If another draft arrived first, copy any edits you want to keep from beside it. Sending or scheduling takes a separate decision.
+
 Choose **Email** in the footer to polish a reply, even before **Edit**. Type or dictate instructions and choose **Rewrite**. Enter adds a line. **Shorter**, **Warmer** and **More direct** apply to the current wording and leave typed instructions in place. Select part of the message to change just that passage. **Edit instructions** brings back the last request.
 
 A preview stays on the move. **Undo** restores the previous wording. After **Save draft**, Undo starts a new edit. Review a changed writing context before saving or sending. If someone saved a newer draft, compare both versions before using your edits. On a phone, **More** opens **Send later** when scheduling is available.

@@ -134,9 +134,9 @@ Record rent and NNN in annual dollars per square foot, tenant improvement allowa
 
 ### Critical dates
 
-Reading a lease or email can propose a date. Confirmation is the partner's decision that the date is applicable and should be acted on. Preserve the source, including the exact version that establishes an option deadline. Calendar can show labeled proposals. Confirmed-only reminders are for commitments the partner has reviewed. The owner can reject a duplicate or a date that does not apply to a renewal.
+A filed deal PDF can propose fixed dates before a partner saves an offer or lease. Estimates and relative deadlines stay in the source for review. Confirmation is the partner's decision that the date is applicable and should be acted on. Preserve the source, including the exact version that establishes an option deadline. Calendar can show labeled proposals. Confirmed-only reminders are for commitments the partner has reviewed. The owner can reject a duplicate or a date that does not apply to a renewal.
 
-An amendment proposes dates from its own version. An earlier confirmed date keeps its confirmation and source document. [Live capture records](../schema/add-live-capture-records.sql) · [Contract date warnings](../schema/add-contract-date-warnings.sql)
+An amendment proposes dates from its own version. An earlier confirmed date keeps its confirmation and source document. [Live capture records](../schema/add-live-capture-records.sql) · [Document date migration](../schema/add-document-critical-dates.sql) · [Contract date warnings](../schema/add-contract-date-warnings.sql)
 
 ## Space needs, suites and building owners
 

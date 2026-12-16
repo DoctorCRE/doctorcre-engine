@@ -404,7 +404,7 @@ flowchart LR
   a-offers["Offers"]
   a-leases ---|2| a-offers
   a-documents["Documents"]
-  a-leases ---|2| a-documents
+  a-leases ---|3| a-documents
   a-home-calendar["Home and calendar"]
   a-leases ---|1| a-home-calendar
   a-users-jobs["Users and jobs"]

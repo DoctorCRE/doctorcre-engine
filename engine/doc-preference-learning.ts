@@ -1,5 +1,10 @@
 import { sql, type Transaction } from "kysely";
 import type { DraftRewriteTarget, DraftText } from "../shared/doc.ts";
+import {
+	type DocEventKind,
+	type DocWorkClaimPayload,
+	docWorkLegacySignals,
+} from "../shared/doc-work.ts";
 import { emailInput, rewriteInput, rewriteText } from "./doc-rewrite-prompt.ts";
 import type { DB } from "./next-database.d.ts";
 import { sortedHash } from "./save.ts";
@@ -9,15 +14,59 @@ type Direction = "shorter_drafts_for" | "shorter_drafts_against";
 type Signal =
 	| Direction
 	| "rewrite_kept"
-	| "drop_reply"
-	| "drop_reply_too_short"
-	| "drop_step"
-	| "drop_proposal"
-	| "drop_mark"
-	| "daily_skip"
-	| "undo_mail_link";
+	| (typeof docWorkLegacySignals)[number];
 const owner = sql<string>`next.knowledge_partner()`;
 const lengthLock = sql`pg_advisory_xact_lock(hashtextextended('doc draft length ' || ${owner}::text, 0))`;
+
+export const docWorkApproveVerb = "doc-work-approve";
+
+export async function recordWorkSignal(
+	tx: Tx,
+	signal: "rejected_work" | "edited_before_approve",
+	workId: string,
+	kind: DocEventKind,
+) {
+	await sql`
+		insert into doc_preference_signal (signal, source_action_id, job_kind)
+		values (${signal}, ${`${signal}/${workId}`}, ${kind})
+	`.execute(tx);
+}
+
+export async function recentWorkSignals(tx: Tx, kind: DocEventKind) {
+	const { rows } = await sql<DocWorkClaimPayload["signals"][number]>`
+		with recent as (
+			select signal, source_action_id, observed_at,
+				case when job_kind is not null then split_part(source_action_id, '/', 2)::uuid end as work_id
+			from doc_preference_signal
+			where user_id = ${owner} and (job_kind = ${kind} or signal = any(${docWorkLegacySignals}::text[]))
+			order by observed_at desc, source_action_id, signal limit 10
+		)
+		select s.signal, s.source_action_id, to_jsonb(s.observed_at) as observed_at, w.reject_reason, w.reject_note,
+			case when s.signal = 'edited_before_approve' then (
+				select r.answer->>'edit_summary' from save_receipt r
+				where r.knowledge_user_id = ${owner} and r.verb = ${docWorkApproveVerb} and r.answer->>'work_id' = s.work_id::text
+				limit 1
+			) end as edit_summary
+		from recent s
+		left join doc_work w on w.id = s.work_id and w.owner_user_id = ${owner} and w.state = 'rejected'
+		order by s.observed_at desc, s.source_action_id, s.signal
+	`.execute(tx);
+	return rows;
+}
+
+export async function docWorkPauseOffers(tx: Tx) {
+	const { rows } = await sql<{ job_kind: DocEventKind }>`
+		select s.job_kind
+		from doc_preference_signal s
+		join doc_work w on w.owner_user_id = s.user_id and s.source_action_id = 'rejected_work/' || w.id::text
+		where s.user_id = ${owner} and s.signal = 'rejected_work'
+			and s.observed_at >= now() - interval '30 days' and s.observed_at <= now()
+			and w.state = 'rejected' and w.reject_reason = 'not_needed'
+		group by s.job_kind having count(*) >= 3
+		order by s.job_kind
+	`.execute(tx);
+	return { offers: rows };
+}
 
 export function lockDraftLength(tx: Tx) {
 	return sql`select ${lengthLock}`.execute(tx);

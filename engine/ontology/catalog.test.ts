@@ -43,6 +43,8 @@ before(async () => {
 			next.lock_doc_deal_sources(uuid, uuid, uuid[], uuid[]),
 			next.doc_release_matches(uuid, integer, text, uuid),
 			next.doc_deal_evidence(uuid, uuid, text, text);
+		alter table next.critical_date drop constraint critical_date_document_on_deal;
+		drop index next.critical_date_document_once;
 		drop view next_partner.lease_projection;
 		drop table next.document_extraction_projection;
 		drop index next.document_extraction_latest_pdf;

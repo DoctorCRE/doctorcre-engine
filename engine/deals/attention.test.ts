@@ -643,3 +643,22 @@ for (const { sender, role } of [
 		});
 	});
 }
+
+test("the board distinguishes a proposed document date and retires its pill on replacement", async () => {
+	const id = await deal("Example filed terms");
+	await step(id, addDays(today, 14));
+	const file = fresh();
+	await job(`insert into document_kind values ('loi','LOI') on conflict do nothing;
+		insert into document (id,deal_id,name,r2_key,content_type,sha256,bytes,kind)
+		values ('${file}','${id}','Example terms.pdf','example/terms','application/pdf',repeat('a',64),42,'loi');
+		insert into critical_date (deal_id,document_id,kind,due_on,source)
+		values ('${id}','${file}','loi_expiry','${today}','Filed document');`);
+	const initial = await seen(id);
+	assert.equal(initial.cardAttention?.label, "Date proposed");
+	assert.equal(initial.attention, null);
+	await job(`insert into document (deal_id,name,r2_key,content_type,sha256,bytes,kind,version,supersedes_id)
+		values ('${id}','Example replacement.pdf','example/replacement','application/pdf',repeat('b',64),42,'loi',2,'${file}');`);
+	const replaced = await seen(id);
+	assert.equal(replaced.cardAttention, null);
+	assert.equal(replaced.attention, null);
+});

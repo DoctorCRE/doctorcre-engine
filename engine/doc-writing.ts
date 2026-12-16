@@ -1,11 +1,14 @@
 import { sql, type Transaction } from "kysely";
 import type { DraftText } from "../shared/doc.ts";
 import type {
+	ComposeClaim,
+	ComposeTarget,
 	EmailRewrite,
 	Facts,
 	Reader,
 	Writing,
 } from "../shared/doc-writing.ts";
+import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import { heldEmails } from "./contact-holds.ts";
 import { partnerAddress } from "./deals/attention.ts";
@@ -14,6 +17,7 @@ import {
 	checkMandatoryProposalTemplate,
 	emailDeals,
 } from "./doc-knowledge-gates.ts";
+import { readDocMail } from "./doc-mail.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { readDocRecord } from "./doc-reads.ts";
 import { outboundEdits } from "./doc-rewrite-prompt.ts";
@@ -401,7 +405,7 @@ async function replyFacts(
 export async function writingBasis(
 	tx: Tx,
 	owner: string,
-	target: EmailRewrite["target"],
+	target: Exclude<EmailRewrite["target"], { kind: "proposal" }>,
 	input: DraftText & { instruction: string },
 	claim = false,
 ) {
@@ -430,10 +434,7 @@ export async function writingBasis(
 			: null;
 	if (reply instanceof Refusal) return reply;
 	const { ids, style } = await styleFor(tx, owner, reply?.match ?? null, claim);
-	const value = (await readDocClaimPreferences(tx)).find(
-		(p) => p.key === "draft_length",
-	)?.value;
-	const length = value === "short" || value === "detailed" ? value : "standard";
+	const length = await draftLength(tx);
 	const writing: Writing = {
 		mode: "rewrite",
 		current,
@@ -456,4 +457,138 @@ export async function writingBasis(
 		clarify: reply?.clarify ?? false,
 		stamp: { basis, scope: reply ? "saved" : "local" },
 	};
+}
+
+export async function replySource(tx: Tx, owner: string, id: string) {
+	const destination = await tx
+		.selectFrom("email as e")
+		.innerJoin("email_mailbox as m", "m.activity_id", "e.activity_id")
+		.where("e.activity_id", "=", id)
+		.where("m.user_id", "=", owner)
+		.where("m.user_id", "=", sql<string>`knowledge_partner()`)
+		.where(sql<boolean>`not ${storedSelfNote(sql.val(id))}`)
+		.select(["e.sender", otherPartnerEmail(sql.ref("m.user_id")).as("cc")])
+		.executeTakeFirst();
+	if (!destination) return missing;
+	const { sender, cc } = destination;
+	if (!cc || cc === sender) return changed;
+	const addresses = [sender, cc];
+	if ((await heldEmails(addresses).execute(tx)).rows.length) return changed;
+	const rows = await writingThread(tx, owner, id, addresses);
+	const exact = rows.find((row) => row.activity_id === id);
+	if (!exact || exact.own) return missing;
+	const visible = rows.filter(eligible);
+	const { source, groups } = groupThreadRows(visible, () => false, id);
+	if (source && source !== exact) return changed;
+	const mail = await readDocMail(tx, owner, id, {
+		showThread: false,
+		searched: false,
+	});
+	if (!mail) return missing;
+	return {
+		mail,
+		addresses,
+		exact,
+		rows,
+		visible,
+		latest: groups.at(-1)?.display === exact,
+		sender,
+		cc,
+	};
+}
+
+export async function workbenchMail(tx: Tx, owner: string, id: string) {
+	const result = await replySource(tx, owner, id);
+	if (!(result instanceof Refusal) && eligible(result.exact))
+		return result.mail.record;
+}
+
+export async function firstReply(
+	tx: Tx,
+	owner: string,
+	target: ComposeTarget,
+	instruction: string,
+	claim = false,
+) {
+	const { id } = target;
+	const source = await replySource(tx, owner, id);
+	if (source instanceof Refusal) return source;
+	const { mail, exact, addresses, rows, visible, latest } = source;
+	if (!latest && eligible(exact)) return changed;
+	const actor = await tx
+		.selectFrom("party")
+		.select("name")
+		.where("id", "=", owner)
+		.executeTakeFirstOrThrow();
+	const { ask, required } = outboundEdits(instruction);
+	const thread = assemble(visible, id, addresses);
+	const readers = await readersFor(tx, addresses, mail.sender);
+	const deals = await linkedFacts(tx, owner, id, ask);
+	if (deals instanceof Refusal) return deals;
+	const guidance = await claimGuidance(tx, target);
+	const rules = await checkMandatoryActionRules(
+		tx,
+		{ kind: "reply_draft", target: { ref: { kind: "email", id } } },
+		target,
+		{},
+	);
+	const { ids, style } = await styleFor(
+		tx,
+		owner,
+		{
+			audience: readers[0]?.role ?? "other",
+			purpose: "reply",
+			address: exact.sender,
+			source: id,
+			conversation: exact.conversation_id,
+			depth: visible.length - 1,
+		},
+		claim,
+	);
+	const facts: Facts = {
+		sender: actor.name,
+		readers,
+		thread,
+		incomplete: thread.length < rows.length,
+		allowed: deals.allowed,
+		required,
+		attachments: [],
+		signoff: actor.name,
+	};
+	const length = await draftLength(tx);
+	const writing: ComposeClaim["writing"] = {
+		mode: "reply",
+		current: null,
+		instruction,
+		draft_length: length,
+		facts,
+		style,
+	};
+	const basis = sortedHash({
+		owner,
+		target,
+		addresses,
+		rows,
+		facts,
+		deals,
+		guidance: guidance.digest,
+		rules,
+		length,
+		styleIds: ids,
+	});
+	const clarify =
+		!thread.length ||
+		deals.ambiguous ||
+		!!rules.length ||
+		["review", "ambiguous", "stale", "narrow"].includes(
+			guidance.packet.task_guidance?.status ?? "",
+		);
+	return { basis, writing, mail, guidance, deals, clarify };
+}
+
+async function draftLength(tx: Tx): Promise<Writing["draft_length"]> {
+	const value = (await readDocClaimPreferences(tx)).find(
+		(p) => p.key === "draft_length",
+	)?.value;
+	return value === "short" || value === "detailed" ? value : "standard";
 }

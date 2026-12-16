@@ -41,6 +41,7 @@ import {
 	withDocPublicationInstructions,
 } from "../engine/doc-prompt.ts";
 import {
+	composeClaim,
 	rewriteClaim,
 	rewriteTask,
 	rewriteText,
@@ -49,6 +50,7 @@ import {
 } from "../engine/doc-rewrite-prompt.ts";
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
 import { docLinkProtocolVersion } from "../shared/doc.ts";
+import type { ComposeResult } from "../shared/doc-writing.ts";
 import {
 	docLocalFolderStatus,
 	resolveDocLocalTarget,
@@ -196,6 +198,7 @@ const turnClaim = z
 	.and(turnDispatch);
 
 const claimSchema = z.union([
+	composeClaim,
 	turnClaim,
 	judgmentClaimSchema,
 	childClaim,
@@ -1351,7 +1354,12 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					Boolean,
 				)
 			)
-				work.push("draft_rewrite", "home_notes", "email_writing");
+				work.push(
+					"draft_rewrite",
+					"home_notes",
+					"email_writing",
+					"email_composition",
+				);
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const folder = config.local_folder;
@@ -1449,11 +1457,12 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		lease: Lease,
 	): Promise<ClaimResult> => {
 		const { remainingTime, signal } = lease;
-		const chat = claim.kind === "turn";
+		const compose = claim.kind === "turn" && "writing" in claim;
+		const chat = claim.kind === "turn" && !compose;
 		const home = chat && isHomeDocTurn(claim.turn.context);
 		const rewrite = claim.kind === "draft_rewrite";
-		const kind = chat || rewrite ? "chat" : "mail";
-		const isolated = home || rewrite || (!chat && !allowMailTools);
+		const kind = compose || chat || rewrite ? "chat" : "mail";
+		const isolated = compose || home || rewrite || (!chat && !allowMailTools);
 		const runWith = claim.run_with;
 		if (home && !runWith) return "more";
 		const driver = runWith
@@ -1470,11 +1479,12 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				(await hasIsolatedCodexModel(runWith?.model, runtime.codexCatalog)));
 		if (signal.aborted) return "empty";
 		const verified = await driver.verifyPlan(
-			home ? "home_notes" : rewrite ? claim.kind : kind,
+			home || compose ? "home_notes" : rewrite ? claim.kind : kind,
 		);
 		if (
-			((home || !runWith) && !verified) ||
-			(isolated && !(home ? await canRunHome() : await driver.canIsolate()))
+			((compose || home || !runWith) && !verified) ||
+			(isolated &&
+				!(home || compose ? await canRunHome() : await driver.canIsolate()))
 		)
 			return "more";
 		if (signal.aborted) return "empty";
@@ -1484,49 +1494,92 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			: undefined;
 		if (signal.aborted) return "empty";
 		if (remainingTime() <= 0) return "more";
-		if (rewrite && "writing" in claim) {
-			const outcome = verified
-				? await writeEmail(claim.writing, async (task) => {
-						if (
-							signal.aborted ||
-							!(await driver.canIsolate()) ||
-							remainingTime() <= 0
-						)
-							return;
-						const result = await driver.run(remainingTime(), {
-							...task,
-							signal,
-							remainingTime,
-							model: claim.run_with.model,
-							effort: claim.run_with.effort,
-						});
-						return result.kind === "answered" ? result.answer : undefined;
-					})
-				: { kind: "failed" };
-			if (!(await lease.canSubmit())) return "more";
-			const result = await postDocLink(
+		const progress =
+			chat || compose
+				? watchDocProgress(config, claim.claim_id, fetch)
+				: undefined;
+		let released = false;
+		let startRequested = false;
+		const canRelease = () =>
+			!signal.aborted && !progress?.signal.aborted && remainingTime() > 0;
+		const requestStart = async () => {
+			if (!canRelease()) return false;
+			startRequested = true;
+			const begun = await postDocLink(
 				config,
 				"result",
 				{
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						kind: claim.kind,
-						claim_id: claim.claim_id,
-						outcome,
-					}),
+					body: JSON.stringify({ claim_id: claim.claim_id, kind: "started" }),
 				},
 				fetch,
 			);
-			return result?.status === 401 ? "unauthorized" : "more";
+			released = begun?.status === 204;
+			return released && canRelease();
+		};
+		if ("writing" in claim) {
+			try {
+				if (compose && !(await requestStart())) return "more";
+				const active = progress
+					? AbortSignal.any([signal, progress.signal])
+					: signal;
+				const outcome = verified
+					? await writeEmail(claim.writing, async (task) => {
+							if (
+								active.aborted ||
+								!(await driver.canIsolate()) ||
+								remainingTime() <= 0
+							)
+								return;
+							const result = await driver.run(remainingTime(), {
+								...task,
+								signal: active,
+								remainingTime,
+								model: claim.run_with.model,
+								effort: claim.run_with.effort,
+							});
+							return result.kind === "answered" ? result.answer : undefined;
+						})
+					: { kind: "failed" as const };
+				if (!(await lease.canSubmit())) return "more";
+				const { claim_id } = claim;
+				const body =
+					claim.kind === "draft_rewrite"
+						? { kind: claim.kind, claim_id, outcome }
+						: progress?.signal.aborted
+							? { kind: "cancelled", claim_id }
+							: outcome.kind === "answered"
+								? ({
+										claim_id,
+										provider: claim.run_with.provider,
+										kind: outcome.kind,
+										answer: outcome.result,
+									} satisfies ComposeResult)
+								: {
+										claim_id,
+										provider: claim.run_with.provider,
+										kind: outcome.kind,
+									};
+				const result = await postDocLink(
+					config,
+					"result",
+					{
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(body),
+					},
+					fetch,
+				);
+				return result?.status === 401 ? "unauthorized" : "more";
+			} finally {
+				await progress?.stop();
+			}
 		}
 		let turnInput = home
 			? homeDocRunInput(claim.turn, claim.calendar)
 			: chat
 				? chatInput(claim)
 				: undefined;
-		const progress = chat
-			? watchDocProgress(config, claim.claim_id, fetch)
-			: undefined;
+
 		const task: ModelTask = home
 			? {
 					homeNote: true,
@@ -1536,7 +1589,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					remainingTime,
 					...(runtime.codexCatalog && { codexCatalog: runtime.codexCatalog }),
 				}
-			: chat
+			: claim.kind === "turn"
 				? {
 						...chatTask(
 							config,
@@ -1561,25 +1614,6 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			task.nativeSession = { mode: claim.ephemeral ? "ephemeral" : "fresh" };
 		if (chat && !home && (claim.mode === "resume" || claim.mode === "fork"))
 			task.nativeSession = { mode: claim.mode, id: claim.native_session_id };
-		let released = false;
-		let startRequested = false;
-		const canRelease = () =>
-			!signal.aborted && !progress?.signal.aborted && remainingTime() > 0;
-		const requestStart = async () => {
-			if (!canRelease()) return false;
-			startRequested = true;
-			const begun = await postDocLink(
-				config,
-				"result",
-				{
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ claim_id: claim.claim_id, kind: "started" }),
-				},
-				fetch,
-			);
-			released = begun?.status === 204;
-			return released && canRelease();
-		};
 		const chatConfig = task.chat;
 		if (chatConfig)
 			task.beforePrompt = async () => {
