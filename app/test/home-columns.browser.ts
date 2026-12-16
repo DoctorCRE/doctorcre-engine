@@ -30,6 +30,51 @@ const step = card(12, "Send the revised floor plan");
 const email = reply(13, "File the confirmation email");
 const home = { ...dashboard, reminders: group([overdue, step]), inbox: group([email]), waiting: group([]) };
 
+for (const [width, height, theme, assist] of [
+  [1024, 768, "dark", false],
+  [1280, 640, "light", false],
+  [1280, 800, "dark", false],
+  [1440, 900, "light", true],
+  [1920, 1080, "dark", true],
+] as const) {
+  test(`Home frames the selected move at ${width} × ${height} in ${theme}${assist ? " with Color Assist" : ""}`, async (t) => {
+    const page = await openHome(t, width, height, [], [], home, {
+      theme,
+      async configure(page) {
+        if (assist) await page.addInitScript(() => localStorage.setItem("dealroom-color-assist", "on"));
+      },
+    });
+    const well = page.getByRole("region", { name: "Selected move" });
+    const pane = well.locator(".v2-pane");
+    const actions = pane.locator(".v2-pane-actions");
+    await expect(pane.getByRole("heading", { name: overdue.title })).toBeVisible();
+    if (assist) await expect(page.locator("html")).toHaveAttribute("data-color-assist", "on");
+
+    const tokens = await pane.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.cssText = "background-color: var(--bg-folio); color: var(--bg-well); box-shadow: var(--shadow-folio)";
+      el.append(probe);
+      const style = getComputedStyle(probe);
+      const tokens = { folio: style.backgroundColor, well: style.color, shadow: style.boxShadow };
+      probe.remove();
+      return tokens;
+    });
+    await expect(well).toHaveCSS("background-color", tokens.well);
+    await expect(pane).toHaveCSS("background-color", tokens.folio);
+    await expect(pane).toHaveCSS("box-shadow", tokens.shadow);
+    await expect(actions).toHaveCSS("background-color", tokens.folio);
+
+    const [frame, surface] = await Promise.all([well.boundingBox(), pane.boundingBox()]);
+    assert.ok(frame && surface && surface.x > frame.x && surface.x + surface.width < frame.x + frame.width);
+    for (const region of [page.locator("html"), page.locator("#appMainSlot"), well, pane]) {
+      assert.equal(await region.evaluate((el) => el.scrollWidth - el.clientWidth), 0);
+    }
+    for (const region of [page.locator("html"), page.locator("#appMainSlot")]) {
+      assert.equal(await region.evaluate((el) => el.scrollHeight - el.clientHeight), 0);
+    }
+  });
+}
+
 for (const [width, height] of [
   [1440, 900],
   [1280, 800],
