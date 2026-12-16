@@ -290,7 +290,8 @@ async function readClaimContext(
 		)) as context
 		from holding h left join collector c on true
 		left join lateral (
-			select * from linked order by (id is not distinct from ${activityId}::uuid) desc,
+			select * from linked where kind in ('email', 'call', 'meeting')
+			order by (id is not distinct from ${activityId}::uuid) desc,
 				happened_at desc, id desc, deal_id, party_id, property_id limit 1
 		) a on true
 		left join lateral (
@@ -298,7 +299,7 @@ async function readClaimContext(
 			join email_mailbox m on (m.activity_id, m.user_id) = (e.activity_id, ${owner}::uuid)
 			where a.id in (select id from linked where kind = 'email' union select ${activityId}::uuid)
 				and ${draftableEmail(owner)}
-			order by a.happened_at desc, a.id desc limit 1
+			order by (a.id is not distinct from ${activityId}::uuid) desc, a.happened_at desc, a.id desc limit 1
 		) e on true
 	`.execute(tx);
 	return row?.context ?? {};

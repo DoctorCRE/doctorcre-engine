@@ -596,6 +596,102 @@ for (const [kind, recordKind] of [
 	});
 }
 
+test("a deadline claim skips newer activities that cannot source a next step", async (t) => {
+	const f = await fixture(t);
+	const date = randomUUID(),
+		event = randomUUID(),
+		call = randomUUID();
+	const note = randomUUID(),
+		mail = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		set local engine.user_id = '${f.owner}';
+		insert into critical_date (id, deal_id, kind, due_on, source)
+			values ('${date}', '${f.deal}', 'option_notice', '2027-04-01', 'Example option');
+		insert into activity (id, kind, happened_at, summary) values
+			('${call}', 'call', now() + interval '1 second', 'Discussed the option'),
+			('${note}', 'note', now() + interval '2 seconds', 'Saved the option wording'),
+			('${mail}', 'mail', now() + interval '3 seconds', 'Filed a letter');
+		insert into activity_about (activity_id, deal_id) values
+			('${call}', '${f.deal}'), ('${note}', '${f.deal}'), ('${mail}', '${f.deal}');
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		select '${event}', '${event}', 'date_ahead', '${f.owner}', 'critical_date', '${date}', max(id)::text
+		from change where table_name = 'critical_date' and record = jsonb_build_object('id', '${date}'::uuid);
+	`);
+	await f.queue(event);
+	const { claim_id, work_id, context, event: facts } = await f.claim();
+	assert.equal(context.latest_activity_id, call);
+	assert.partialDeepStrictEqual(
+		await f.finish(claim_id, {
+			outcome: "ready",
+			source_version: facts.source_version,
+			title: "Review the option",
+			why_now: "Deadline approaching",
+			proposals: [
+				{
+					kind: "next_step",
+					deal_id: context.deal_id,
+					activity_id: context.latest_activity_id,
+					what: "Check the option",
+					evidence: "Discussed the option",
+				},
+			],
+		}),
+		{ state: "ready", dropped: [] },
+	);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select activity_id from proposal where doc_work_id = $1",
+				[work_id],
+			)
+		).rows,
+		[{ activity_id: call }],
+	);
+});
+
+test("an unanswered email claim keeps its triggering correspondent when newer mail arrives", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		update activity set happened_at = now() + interval '1 second' where id = '${f.second}';
+		update email set sender = 'another@example.test', subject = 'Different request', conversation_id = 'different-thread'
+		where activity_id = '${f.second}';
+	`);
+	const { claim_id, context, work_id } = await f.claim();
+	assert.partialDeepStrictEqual(context, {
+		latest_email_activity_id: f.mail,
+		latest_email_subject: "Example subject",
+		latest_email_from: "sender@example.test",
+	});
+	assert.partialDeepStrictEqual(
+		await f.finish(claim_id, {
+			outcome: "ready",
+			title: "Review the reply",
+			why_now: "Original email is unanswered",
+			drafts: [
+				{
+					email_activity_id: context.latest_email_activity_id,
+					subject: "Re: Example subject",
+					body: "Example reply",
+					evidence: "Example subject",
+				},
+			],
+		}),
+		{ state: "ready", dropped: [] },
+	);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select email_activity_id from reply_draft where doc_work_id = $1",
+				[work_id],
+			)
+		).rows,
+		[{ email_activity_id: f.mail }],
+	);
+});
+
 test("a rolled back finish leaves no partial results or replay and can still be renewed", async (t) => {
 	const f = await fixture(t);
 	await f.queue(await f.event());

@@ -1466,6 +1466,15 @@ function draftReviewText(
 
 export type HomeReviewLink = { kind: "reply_draft" | "suggestion"; id: string };
 
+async function reviewApprovalScope(db: Transaction<DB>) {
+	const {
+		rows: [access],
+	} = await sql<{ can_read_work: boolean }>`
+		select has_table_privilege('next.doc_work', 'select') as can_read_work
+	`.execute(db);
+	return access?.can_read_work ? ("owner-session" as const) : undefined;
+}
+
 export async function readHomeReviewCards(
 	db: Transaction<DB>,
 	userId: string,
@@ -1493,7 +1502,9 @@ export async function readHomeReviewCards(
 		released,
 		requireMailbox,
 		urgentDealContext: urgencyAt !== undefined,
-		approvedWork,
+		approvedWork:
+			approvedWork ??
+			(requireMailbox ? await reviewApprovalScope(db) : undefined),
 	});
 	const bySuggestion =
 		scope?.kind === "suggestion"
