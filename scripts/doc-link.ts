@@ -34,6 +34,9 @@ import {
 	docLinkPromptBoundary,
 	docOpinionPrompt,
 	docPublicationInput,
+	homeDocPrompt,
+	homeDocRunInput,
+	isHomeDocTurn,
 	macDocPrompt,
 	withDocPublicationInstructions,
 } from "../engine/doc-prompt.ts";
@@ -54,6 +57,7 @@ import {
 	cliCheckFailure,
 	codexHomeIssue,
 	type DiagramTool,
+	hasIsolatedCodexModel,
 	isCodexCatalogValid,
 	isolatedCodexHome,
 	type LinkOutcome,
@@ -630,15 +634,17 @@ function linkBackend(
 		checks[kind] = next;
 		readinessChanged();
 	}
-	async function verifyPlan(kind: DocWorkKind | "draft_rewrite") {
-		const tools = kind !== "draft_rewrite" && usesTools(kind);
+	async function verifyPlan(
+		kind: DocWorkKind | "draft_rewrite" | "home_notes",
+	) {
+		const tools = kind === "chat" || (kind === "mail" && allowMailTools);
 		const status = await backend.signIn(
 			binary,
 			tools,
 			tools ? codexDirectory : verifiedCodexHome,
 		);
 		if (status === "ready") return true;
-		if (kind === "draft_rewrite") return false;
+		if (kind === "draft_rewrite" || kind === "home_notes") return false;
 		const signedOut = typeof status === "string";
 		remember(kind, {
 			status: signedOut ? "signed_out" : null,
@@ -1237,7 +1243,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					Boolean,
 				)
 			)
-				work.push("draft_rewrite");
+				work.push("draft_rewrite", "home_notes");
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const folder = config.local_folder;
@@ -1297,10 +1303,12 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			return "more";
 		}
 		const chat = claim.kind === "turn";
+		const home = chat && isHomeDocTurn(claim.turn.context);
 		const rewrite = claim.kind === "draft_rewrite";
 		const kind = chat || rewrite ? "chat" : "mail";
-		const isolated = rewrite || (!chat && !allowMailTools);
+		const isolated = home || rewrite || (!chat && !allowMailTools);
 		const runWith = claim.run_with;
+		if (home && !runWith) return "more";
 		const driver = runWith
 			? drivers.find(({ name }) => name === runWith.provider)
 			: mailDriver;
@@ -1309,12 +1317,21 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			(isolated && !(await driver.canIsolate()))
 		)
 			return "more";
+		const canRunHome = async () =>
+			(await driver.canIsolate()) &&
+			(driver.name !== "codex" ||
+				(await hasIsolatedCodexModel(runWith?.model, runtime.codexCatalog)));
 		if (signal?.aborted) return "empty";
-		const verified = await driver.verifyPlan(rewrite ? claim.kind : kind);
-		if ((!runWith && !verified) || (isolated && !(await driver.canIsolate())))
+		const verified = await driver.verifyPlan(
+			home ? "home_notes" : rewrite ? claim.kind : kind,
+		);
+		if (
+			((home || !runWith) && !verified) ||
+			(isolated && !(home ? await canRunHome() : await driver.canIsolate()))
+		)
 			return "more";
 		if (signal?.aborted) return "empty";
-		const local = chat && !claim.read_only;
+		const local = chat && !home && !claim.read_only;
 		const diagrams = local
 			? await claimDiagrams(runtime.diagrams, claim.claim_id)
 			: undefined;
@@ -1330,71 +1347,89 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				void postDocLink(config, "claim", {}, fetch);
 			if (local) void fileLocal(claim.claim_id);
 		}, 10_000);
-		let turnInput = chat ? chatInput(claim) : undefined;
+		let turnInput = home
+			? homeDocRunInput(claim.turn, claim.calendar)
+			: chat
+				? chatInput(claim)
+				: undefined;
 		const progress = chat
 			? watchDocProgress(config, claim.claim_id, fetch)
 			: undefined;
-		const task: ModelTask = chat
+		const task: ModelTask = home
 			? {
-					...chatTask(
-						config,
-						claim.claim_id,
-						JSON.stringify(turnInput),
-						withDocPublicationInstructions(
-							claim.read_only ? docOpinionPrompt : macDocPrompt,
-						),
-						diagrams,
-						claim.read_only,
-					),
+					homeNote: true,
+					input: JSON.stringify(turnInput),
+					prompt: homeDocPrompt,
+					allowTools: false,
 					remainingTime,
+					...(runtime.codexCatalog && { codexCatalog: runtime.codexCatalog }),
 					...(progress && {
-						signal: progress.signal,
-						onProgress: progress.onProgress,
+						signal: signal
+							? AbortSignal.any([signal, progress.signal])
+							: progress.signal,
 					}),
 				}
-			: rewrite
-				? rewriteTask(claim)
-				: { ...judgmentTask(claim), allowTools: allowMailTools };
-		if (chat && claim.mode === "fresh")
+			: chat
+				? {
+						...chatTask(
+							config,
+							claim.claim_id,
+							JSON.stringify(turnInput),
+							withDocPublicationInstructions(
+								claim.read_only ? docOpinionPrompt : macDocPrompt,
+							),
+							diagrams,
+							claim.read_only,
+						),
+						remainingTime,
+						...(progress && {
+							signal: progress.signal,
+							onProgress: progress.onProgress,
+						}),
+					}
+				: rewrite
+					? rewriteTask(claim)
+					: { ...judgmentTask(claim), allowTools: allowMailTools };
+		if (chat && !home && claim.mode === "fresh")
 			task.nativeSession = { mode: claim.ephemeral ? "ephemeral" : "fresh" };
-		if (chat && (claim.mode === "resume" || claim.mode === "fork"))
+		if (chat && !home && (claim.mode === "resume" || claim.mode === "fork"))
 			task.nativeSession = { mode: claim.mode, id: claim.native_session_id };
 		let released = false;
 		let startRequested = false;
+		const canRelease = () =>
+			!signal?.aborted && !progress?.signal.aborted && remainingTime() > 0;
+		const requestStart = async () => {
+			if (!canRelease()) return false;
+			startRequested = true;
+			const begun = await postDocLink(
+				config,
+				"result",
+				{
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ claim_id: claim.claim_id, kind: "started" }),
+				},
+				fetch,
+			);
+			released = begun?.status === 204;
+			return released && canRelease();
+		};
 		const chatConfig = task.chat;
 		if (chatConfig)
 			task.beforePrompt = async () => {
-				const canRelease = () =>
-					!progress?.signal.aborted && remainingTime() > 0;
 				if (!task.allowTools && !(await driver.canIsolate())) return false;
 				if (
 					(driver.name === "codex" || released) &&
 					!(await connectsToDocMcp(chatConfig, fetch))
 				)
 					return false;
-				if (!canRelease()) return false;
-				if (released) return true;
-				startRequested = true;
-				const begun = await postDocLink(
-					config,
-					"result",
-					{
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							claim_id: claim.claim_id,
-							kind: "started",
-						}),
-					},
-					fetch,
-				);
-				released = begun?.status === 204;
-				return released && canRelease();
+				return released ? canRelease() : requestStart();
 			};
 		if (runWith) {
 			task.model = runWith.model;
 			task.effort = runWith.effort;
 		}
 		const execute = async (): Promise<LinkOutcome> => {
+			if (home && !canRelease()) return { kind: "failed" };
 			if (!verified)
 				return driver.checks[kind].status === "signed_out"
 					? { kind: "signed_out" }
@@ -1403,6 +1438,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			return remaining > 0 ? driver.run(remaining, task) : { kind: "failed" };
 		};
 		try {
+			if (home && !(await requestStart())) return "more";
 			let outcome = await execute();
 			if (local && released && runtime.localWriter) {
 				while (
@@ -1414,6 +1450,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			}
 			if (
 				chat &&
+				!home &&
 				verified &&
 				(claim.mode === "resume" || claim.mode === "fork") &&
 				outcome.kind === "startup_failed" &&
@@ -1446,18 +1483,16 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					outcome = { kind: "failed" };
 				}
 			}
-			if (verified && !rewrite && !progress?.signal.aborted)
+			if (verified && !rewrite && !home && !progress?.signal.aborted)
 				driver.rememberBlocker(kind, outcome);
 			const { claim_id } = claim;
 			let retriedCorrection = false;
 			while (true) {
 				if (claim.kind === "turn" && outcome.kind === "invalid_output") {
-					const remaining = remainingTime();
 					if (
 						!retriedCorrection &&
-						remaining > 0 &&
-						!progress?.signal.aborted &&
-						!signal?.aborted
+						(!home || (await canRunHome())) &&
+						canRelease()
 					) {
 						retriedCorrection = true;
 						progress?.onProgress("");
@@ -1467,7 +1502,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 								? "Your previous reply was not valid JSON. Return only the required JSON answer object without repeating tool calls."
 								: "The previous reply was not valid JSON. Answer the supplied turn and return only the required JSON answer object.",
 						};
-						outcome = await driver.run(remaining, {
+						outcome = await driver.run(remainingTime(), {
 							...task,
 							...(id
 								? { nativeSession: { mode: "resume", id } }
@@ -1475,10 +1510,15 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 										nativeSession: { mode: "ephemeral" },
 									}),
 							input: JSON.stringify(
-								id ? { correction } : { ...chatInput(claim, true), correction },
+								id
+									? { correction }
+									: {
+											...(home ? turnInput : chatInput(claim, true)),
+											correction,
+										},
 							),
 						});
-						if (!progress?.signal.aborted)
+						if (!home && !progress?.signal.aborted)
 							driver.rememberBlocker("chat", outcome);
 					}
 					if (outcome.kind !== "answered") {
@@ -1550,14 +1590,13 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						turnInput &&
 						turnRefusal.safeParse(await result.json().catch(() => undefined))
 							.data;
-					const remaining = remainingTime();
-					if (refusal && remaining > 0) {
+					if (refusal && (!home || (await canRunHome())) && canRelease()) {
 						retriedCorrection = true;
 						progress?.onProgress("");
 						const { status: _status, ...details } = refusal;
 						const correction = { ...details, answer: outcome.answer };
 						const nativeSession = outcome.nativeSessionId;
-						outcome = await driver.run(remaining, {
+						outcome = await driver.run(remainingTime(), {
 							...task,
 							...(nativeSession && {
 								nativeSession: { mode: "resume", id: nativeSession },
@@ -1567,7 +1606,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 							),
 						});
 						if (progress?.signal.aborted) continue;
-						driver.rememberBlocker("chat", outcome);
+						if (!home) driver.rememberBlocker("chat", outcome);
 						if (
 							outcome.kind === "answered" ||
 							outcome.kind === "invalid_output"

@@ -1,5 +1,6 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { HomeDocBinding } from "../shared/home-doc-note.ts";
 import {
 	filingDestination,
 	saveFilingJudgment,
@@ -79,7 +80,11 @@ import {
 	proposeDocPreference,
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
-import { docHistoryLimit, docLinkPromptBoundary } from "./doc-prompt.ts";
+import {
+	docHistoryLimit,
+	docLinkPromptBoundary,
+	isHomeDocTurn,
+} from "./doc-prompt.ts";
 import {
 	boundTourAskContext,
 	catchUpContext,
@@ -96,8 +101,11 @@ import {
 	DocAnswerRefusal,
 	type DocClaimState,
 	DocVisualRefusal,
+	parseHomeDocResult,
 	validateDocAnswerAsync,
 } from "./doc-tools.ts";
+import { applyHomeDocAction, type homeDocAction } from "./home-doc-action.ts";
+import { lockHomeDocSource } from "./home-doc-source.ts";
 import {
 	recordDocClaim,
 	recordDocTurnChange,
@@ -107,6 +115,7 @@ import type { LiveChannelBinding } from "./live/session.ts";
 import { backupGraceMinutes } from "./live/timers.ts";
 import type { DB } from "./next-database.d.ts";
 import { readDocPublication } from "./ontology/connections.ts";
+import { SaveRefusal } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
@@ -125,6 +134,9 @@ const released = sql<boolean>`coalesce(claim_state @> '{"prompt_released":true}'
 const unreleased = sql<boolean>`coalesce(claim_state @> '{"prompt_released":false}'::jsonb, false)`;
 const standingRun = sql<boolean>`coalesce(context @> '{"standing_job":true}'::jsonb, false)`;
 const opinionTurn = sql<boolean>`coalesce(context ? 'second_opinion_of', false)`;
+const homeTurn = sql<boolean>`coalesce(context ? 'home_note', false)`;
+const homeBinding = sql<HomeDocBinding | null>`context -> 'home_note'`;
+const homeNow = sql<string>`to_jsonb(statement_timestamp()) #>> '{}'`;
 const cancelRequested = sql<boolean>`claim_state @> '{"cancel_requested":true}'::jsonb`;
 const leaseEnd = sql<string>`clock_timestamp() + interval '60 seconds'`;
 const claimUntilText = sql<string>`to_jsonb(claim_until) #>> '{}'`.as(
@@ -479,6 +491,92 @@ async function planDocContinuity(
 	};
 }
 
+type HomeTurnRef = { id: string; conversation_id: string };
+type HomeDocSource = Awaited<ReturnType<typeof lockHomeDocSource>>;
+type HomeActionKind = z.infer<typeof homeDocAction>["kind"];
+
+async function homeDocExchange(
+	tx: Transaction<DB>,
+	owner: string,
+	turn: HomeTurnRef,
+) {
+	const { rows } = await sql<{
+		instruction: string;
+		asked_on: string;
+		question: string | null;
+		previous: string | null;
+	}>`
+		with recursive exchange as (
+			select id, position, created_at, question, answer, context -> 'home_note' as binding
+			from doc_turn where id = ${turn.id} and owner_user_id = ${owner}
+			union all
+			select p.id, p.position, p.created_at, p.question, p.answer, p.context -> 'home_note'
+			from exchange e join doc_turn p on p.owner_user_id = ${owner}
+				and p.conversation_id = ${turn.conversation_id} and p.position < e.position
+				and p.id::text = e.binding ->> 'previous_turn_id'
+				and p.context #>> '{home_note,version}' = e.binding ->> 'version'
+		)
+		select question as instruction, (created_at at time zone 'America/Chicago')::date::text as asked_on,
+			case when answer ->> 'kind' = 'clarification' then answer ->> 'text' end as question,
+			binding ->> 'previous_turn_id' as previous
+		from exchange order by position
+	`.execute(tx);
+	const [first] = rows;
+	if (!first || first.previous !== null) return null;
+	return rows.map(({ instruction, asked_on, question }) => ({
+		instruction,
+		asked_on,
+		...(question && { question }),
+	}));
+}
+
+function homeDocEvidence(source: HomeDocSource) {
+	const { target, subject, thread_id } = source.binding;
+	const allowed_actions: HomeActionKind[] = [];
+	if (target.kind === "step") allowed_actions.push("step");
+	if (source.proposal === "next_step") allowed_actions.push("reframe");
+	if (target.kind === "proposal") allowed_actions.push("dismiss");
+	if (target.kind !== "watch" && target.kind !== "reply_draft")
+		allowed_actions.push("defer");
+	if (source.decision || (thread_id && target.kind !== "watch"))
+		allowed_actions.push("watch");
+	if (source.watch && source.watch.state !== "paused")
+		allowed_actions.push("pause");
+	if (
+		subject &&
+		(subject.kind === "deal" ||
+			subject.kind === "lead" ||
+			subject.kind === "client")
+	)
+		allowed_actions.push("note");
+	if (target.kind !== "proposal" || source.proposal !== "next_step")
+		allowed_actions.push("context");
+	return {
+		target: { kind: target.kind, subject: subject?.kind ?? null },
+		allowed_actions,
+		evidence: {
+			text: source.text,
+			due_on: source.due_on,
+			hold_until: source.hold_until,
+			...(source.mail && {
+				message: {
+					subject: source.mail.subject,
+					authored: source.mail.authored,
+				},
+			}),
+			...(source.current &&
+				target.kind !== "step" && { current_step: source.current.what }),
+		},
+	};
+}
+
+const homeAnswerFields = { sources: [], proposal: null };
+const homeSourceChanged = {
+	...homeAnswerFields,
+	kind: "refusal",
+	text: "This changed before Doc could act. Open Ask Doc to review your note.",
+};
+
 async function claimDocTurn(
 	tx: Transaction<DB>,
 	eligible: RawBuilder<boolean>,
@@ -514,6 +612,8 @@ async function claimDocTurn(
 			"owner_user_id",
 			"question",
 			"context",
+			homeBinding.as("home_note"),
+			homeNow.as("now"),
 			sql<{ asked_on: string; today: string }>`json_build_object(
 				'asked_on', (created_at at time zone 'America/Chicago')::date,
 				'today', (now() at time zone 'America/Chicago')::date
@@ -528,8 +628,59 @@ async function claimDocTurn(
 		has_question_files,
 		owner_user_id,
 		calendar,
+		home_note,
+		now,
 		...turn
 	} = claimed;
+	if (isHomeDocTurn(turn.context)) {
+		const exchange =
+			home_note && !has_question_files
+				? await homeDocExchange(tx, owner_user_id, claimed)
+				: null;
+		let source: HomeDocSource | undefined;
+		try {
+			if (home_note && exchange)
+				source = await lockHomeDocSource(tx, home_note, now);
+		} catch (error) {
+			if (!(error instanceof SaveRefusal)) throw error;
+		}
+		if (!source || !exchange) {
+			const state = exchange ? "answered" : "failed";
+			await tx
+				.updateTable("doc_turn")
+				.set({
+					state,
+					answer: exchange ? homeSourceChanged : null,
+					answered_by: null,
+					...clearClaim,
+				})
+				.where("id", "=", turn.id)
+				.execute();
+			recordDocTurnChange(tx, turn.id, state);
+			await promoteWaiting(tx, owner_user_id, [conversation_id]);
+			return null;
+		}
+		recordDocTurnChange(tx, turn.id, "working");
+		recordDocClaim(tx, "turn", turn.id, claim_until);
+		const dispatch: LegacyDispatch = { history: [] };
+		return {
+			kind: "turn" as const,
+			calendar,
+			claim_id,
+			claim_until,
+			conversation_id,
+			turn: {
+				...turn,
+				context: { home_note: { ...homeDocEvidence(source), exchange } },
+			},
+			preference_details: [],
+			standing_guidance: undefined,
+			task_guidance: undefined,
+			ontology_publication: undefined,
+			...model,
+			...dispatch,
+		};
+	}
 	const attachments =
 		has_question_files && mac
 			? await claimedQuestionFiles(tx, turn.id, claim_id)
@@ -890,6 +1041,7 @@ type ClaimOptions = {
 	acceptsQuestionFiles?: boolean;
 	liveChannel?: LiveChannelBinding | undefined;
 	continuity?: { boundary: string } | undefined;
+	acceptsHomeNotes?: boolean;
 };
 
 export async function claimDocWork(
@@ -912,6 +1064,7 @@ async function claimWork(
 		acceptsQuestionFiles = false,
 		liveChannel,
 		continuity,
+		acceptsHomeNotes = false,
 	}: ClaimOptions = {},
 	rewrite?: { choice: DocChoice; reader: string | undefined },
 ) {
@@ -973,6 +1126,7 @@ async function claimWork(
 			routing.run_with?.provider === "codex");
 	const canClaimTurn = sql`(not has_question_files or (${allowsFiles}::boolean
 		and nullif(current_setting('engine.doc_link_hash', true), '') is not null))
+		and (not ${homeTurn} or (${acceptsHomeNotes || runner === "backup"}::boolean and not ${opinionTurn}))
 		and (not ${standingRun} or ${runner !== "backup" && runner !== "backup_mail"}::boolean)
 		and (case when ${opinionTurn} then id = any(${[...opinions.keys()]}::uuid[])
 		else (${eligible(turnQueuedAt, "chat")}) end)`;
@@ -1160,6 +1314,8 @@ export async function claimMacDocWork(
 			readiness,
 			routing,
 			acceptsQuestionFiles: asked.has("question_files"),
+			acceptsHomeNotes:
+				asked.has("home_notes") && !!boundary && !!routing?.run_with,
 			continuity:
 				boundary && asked.has("continuity") ? { boundary } : undefined,
 		},
@@ -1558,6 +1714,68 @@ export async function saveDocProgress(
 	return { cancel: turn.cancel };
 }
 
+const homeEffectText: Record<HomeActionKind, string> = {
+	step: "Updated the selected step.",
+	reframe: "Saved your direction for the selected suggestion.",
+	defer: "Set a return time for the selected card.",
+	dismiss: "Dismissed the selected suggestion.",
+	watch: "Saved the selected watch.",
+	pause: "Paused the selected watch.",
+	note: "Saved your note to the selected record.",
+	context: "Kept your guidance privately for the selected card.",
+};
+
+async function saveHomeDocAnswer(
+	tx: Transaction<DB>,
+	owner: string,
+	turn: HomeTurnRef & { home_note: HomeDocBinding | null; now: string },
+	result: ReturnType<typeof parseHomeDocResult>,
+	runWith: DocChoice | undefined,
+): Promise<JsonObject> {
+	let answer: JsonObject;
+	try {
+		const { home_note, now } = turn;
+		const exchange = home_note && (await homeDocExchange(tx, owner, turn));
+		if (!home_note || !exchange) return homeSourceChanged;
+		if (result.kind === "answer") {
+			const effect = await applyHomeDocAction(tx, home_note, {
+				turn_id: turn.id,
+				instructions: exchange.map(({ instruction }) => instruction),
+				action: result.action,
+				now,
+			});
+			answer = {
+				...homeAnswerFields,
+				kind: "answer",
+				text: homeEffectText[effect.action.kind],
+				home_effect: effect,
+			};
+		} else {
+			await lockHomeDocSource(tx, home_note, now);
+			answer =
+				result.kind === "clarification"
+					? { ...homeAnswerFields, ...result }
+					: {
+							...homeAnswerFields,
+							kind: "refusal",
+							text: "Doc could not apply this instruction from Home. Open Ask Doc or the card's review to continue.",
+						};
+		}
+	} catch (error) {
+		if (!(error instanceof SaveRefusal)) throw error;
+		await sql`rollback to savepoint doc_answer`.execute(tx);
+		answer =
+			error.refusal.status === 422
+				? {
+						...homeAnswerFields,
+						kind: "refusal",
+						text: "This note does not authorize that change from Home. Open Ask Doc or the card's review to continue.",
+					}
+				: homeSourceChanged;
+	}
+	return runWith ? { ...answer, answered_model: runWith } : answer;
+}
+
 export async function finishDocTurn(
 	tx: Transaction<DB>,
 	owner: string,
@@ -1577,6 +1795,8 @@ export async function finishDocTurn(
 		context: unknown;
 		question: string;
 		read_only: boolean;
+		home_note: HomeDocBinding | null;
+		now: string;
 		has_question_files: boolean;
 		cancel_requested: boolean | null;
 	}>`
@@ -1587,13 +1807,21 @@ export async function finishDocTurn(
 			for update
 		)
 		select id, conversation_id, position, share_sources, claim_state, context, question, has_question_files, ${cancelRequested} as cancel_requested,
-			${opinionTurn} as read_only
+			${opinionTurn} as read_only, ${homeBinding} as home_note, ${homeNow} as now
 		from locked where ${unexpired}
 	`.execute(tx);
 	if (!turn) return 404;
 	if ((kind === "cancelled") !== Boolean(turn.cancel_requested)) return 404;
 	const { provider, run_with, continuity } = turn.claim_state;
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
+	const home = isHomeDocTurn(turn.context);
+	if (
+		home &&
+		kind === "answered" &&
+		result.answered_by !== "backup" &&
+		turn.claim_state.prompt_released !== true
+	)
+		return 422;
 	const native = continuity?.native;
 	const reportedId = kind === "answered" && result.native_session_id;
 	if (kind === "answered" && reportedId !== undefined) {
@@ -1621,9 +1849,12 @@ export async function finishDocTurn(
 
 	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
 	let proposal: unknown;
+	let homeResult: ReturnType<typeof parseHomeDocResult> | undefined;
 	let ontologyPins: OntologyObservation[] = [];
 	let update: DocSkillUpdateKind | undefined;
-	if (kind === "answered") {
+	if (kind === "answered" && home) {
+		homeResult = parseHomeDocResult(result.answer);
+	} else if (kind === "answered") {
 		const comparison = comparisonContext.safeParse(
 			withoutKnowledgeDraftContext(turn.context),
 		).data;
@@ -1727,9 +1958,13 @@ export async function finishDocTurn(
 				: kind;
 	const answeredBy = kind === "answered" && (result.answered_by ?? provider);
 	if (kind === "answered") await sql`savepoint doc_answer`.execute(tx);
+	if (homeResult)
+		answer = await saveHomeDocAnswer(tx, owner, turn, homeResult, run_with);
 	const transcriptAccepted =
-		kind === "answered" && (await applyDocEmailRevision(tx, turn, proposal));
-	if (kind === "answered" && !transcriptAccepted)
+		kind === "answered" &&
+		!home &&
+		(await applyDocEmailRevision(tx, turn, proposal));
+	if (kind === "answered" && !home && !transcriptAccepted)
 		answer = {
 			kind: "answer",
 			text: "The email draft changed. Reopen the card to revise its current version.",

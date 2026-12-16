@@ -9,6 +9,9 @@ import {
 	docLinkPromptBoundary,
 	docPrompt,
 	docPublicationInput,
+	homeDocPrompt,
+	homeDocRunInput,
+	isHomeDocTurn,
 	withDocPublicationInstructions,
 } from "./doc-prompt.ts";
 import {
@@ -113,14 +116,8 @@ async function answerTurn(
 		ontology_publication,
 	}: TurnClaim,
 ) {
+	const home = isHomeDocTurn(turn.context);
 	const { apiKey, model, reader, templateBindings } = config;
-	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
-	const { InMemoryTransport } = await import(
-		"@modelcontextprotocol/sdk/inMemory.js"
-	);
-	const { CallToolResultSchema } = await import(
-		"@modelcontextprotocol/sdk/types.js"
-	);
 	const toolSession = <T>(
 		run: (client: Client, timeout: number) => Promise<T>,
 		onUnavailable?: (outcome: DocToolUnavailable) => void,
@@ -133,6 +130,12 @@ async function answerTurn(
 				reader,
 				"backup",
 				async (server, timeout) => {
+					const { Client } = await import(
+						"@modelcontextprotocol/sdk/client/index.js"
+					);
+					const { InMemoryTransport } = await import(
+						"@modelcontextprotocol/sdk/inMemory.js"
+					);
 					const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 					const client = new Client({ name: "doc-backup", version: "1.0.0" });
 					await server.connect(serverSide);
@@ -147,35 +150,57 @@ async function answerTurn(
 	const start = performance.now();
 	const ask = async (correction?: Correction) => {
 		const requestStart = performance.now();
-		const session = await toolSession(async (client, timeout) => ({
-			tools: (await client.listTools()).tools,
-			timeout,
-		}));
-		if (!session) return;
+		const session = home
+			? await backupOwnerTransaction(config, owner, async (tx) => {
+					const {
+						rows: [lease],
+					} = await sql<{ timeout: number }>`
+						with locked as (
+							select claim_until, claim_state from doc_turn
+							where owner_user_id = ${owner} and claim_id = ${claim_id} and state = 'working'
+							for update
+						)
+						select least(45000, ceil(extract(epoch from claim_until - clock_timestamp()) * 1000) - 15000)::int as timeout
+						from locked where not (claim_state @> '{"cancel_requested":true}'::jsonb)
+					`.execute(tx);
+					return lease && { tools: [], timeout: lease.timeout };
+				})
+			: await toolSession(async (client, timeout) => ({
+					tools: (await client.listTools()).tools,
+					timeout,
+				}));
+		if (!session || session.timeout <= 0) return;
 		const now = performance.now();
 		return askDocBackup({
 			apiKey,
 			model,
-			system: withDocPublicationInstructions(
-				templateBindings
-					? backupPrompt
-					: `${backupPrompt}\n${noTemplateStorage}`,
-			),
+			system: home
+				? homeDocPrompt
+				: withDocPublicationInstructions(
+						templateBindings
+							? backupPrompt
+							: `${backupPrompt}\n${noTemplateStorage}`,
+					),
 			messages: [
 				{
 					role: "user",
-					content: JSON.stringify({
-						ontology_publication: docPublicationInput(ontology_publication),
-						turn,
-						calendar,
-						history,
-						working_state,
-						...(stale_refs?.length && { stale_refs }),
-						preferences,
-						...(standing_guidance?.length && { standing_guidance }),
-						task_guidance,
-						correction,
-					}),
+					content: JSON.stringify(
+						home
+							? { ...homeDocRunInput(turn, calendar), correction }
+							: {
+									ontology_publication:
+										docPublicationInput(ontology_publication),
+									turn,
+									calendar,
+									history,
+									working_state,
+									...(stale_refs?.length && { stale_refs }),
+									preferences,
+									...(standing_guidance?.length && { standing_guidance }),
+									task_guidance,
+									correction,
+								},
+					),
 				},
 			],
 			tools: session.tools,
@@ -185,6 +210,7 @@ async function answerTurn(
 			),
 			async runTool({ name, arguments: args }, signal) {
 				signal.throwIfAborted();
+				if (home) throw new Error("Home notes have no tools");
 				const started = performance.now();
 				const reply = await toolSession(
 					(client) =>
@@ -193,6 +219,9 @@ async function answerTurn(
 					(outcome) => docToolObserver("backup")(name, outcome, started),
 				);
 				if (!reply) throw new Error("Doc claim expired");
+				const { CallToolResultSchema } = await import(
+					"@modelcontextprotocol/sdk/types.js"
+				);
 				return CallToolResultSchema.parse(reply);
 			},
 		});

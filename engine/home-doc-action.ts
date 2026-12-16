@@ -26,7 +26,7 @@ const passage = z
 	.min(1)
 	.refine((s) => s === s.trim() && !s.includes("\0"));
 const instant = z.iso.datetime({ offset: true });
-const homeDocAction = z.discriminatedUnion("kind", [
+export const homeDocAction = z.discriminatedUnion("kind", [
 	z
 		.strictObject({
 			kind: z.literal("step"),
@@ -57,7 +57,7 @@ function changed(): never {
 
 const quotedMail = /^\s*(?:>|["“']|from:|.*\bwrote:|--+)/im;
 const gatedAction =
-	/\b(?:send|email|text|message|forward|schedule\s+(?:(?:the|this|a)\s+)?(?:reply|outreach|draft|call)|publish|approve|accept|delete|complete|assign|reassign|cancel|file\s+to|(?:close|hold|park|pause)\s+(?:(?:this|the)\s+)?deal)\b/i;
+	/\b(?:send|email|text|message|forward|schedule\s+(?:(?:the|this|that|a|an|my|our)\s+)?(?:reply|outreach|draft|call)|publish|approve|accept|delete|complete|assign|reassign|cancel|file\s+to|(?:close|hold|park|pause)\s+(?:(?:this|the)\s+)?deal)\b/i;
 
 function instructed(action: Action, instructions: string[], now: string) {
 	const words = instructions.join("\n").trim();

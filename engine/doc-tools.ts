@@ -126,6 +126,7 @@ import {
 	type TemplateTarget,
 	templateDraftInput,
 } from "./email-templates/draft.ts";
+import { homeDocAction } from "./home-doc-action.ts";
 import {
 	reservoirSearchInput,
 	searchLeadReservoir,
@@ -381,6 +382,21 @@ function saveProposalTool(knowledgeDraft: boolean, debrief: boolean) {
 	if (debrief) return knowledgeDraft ? allProposalTools : debriefProposalTool;
 	return knowledgeDraft ? knowledgeProposalTool : proposal;
 }
+const homeDocResult = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("answer"), action: homeDocAction }),
+	z.strictObject({
+		kind: z.literal("clarification"),
+		text: text.max(400).regex(/^[^?\r\n]+\?$/),
+	}),
+	z.strictObject({ kind: z.literal("refusal"), text }),
+]);
+
+export function parseHomeDocResult(value: unknown) {
+	const { data } = homeDocResult.safeParse(value);
+	if (!data) throw new DocAnswerRefusal("invalid_answer_shape", {});
+	return data;
+}
+
 const answer = z
 	.strictObject({
 		kind: z.enum(["answer", "clarification", "refusal"]),

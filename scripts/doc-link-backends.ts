@@ -72,6 +72,8 @@ export type ModelTask = {
 	input: string;
 	prompt: string;
 	allowTools: boolean;
+	homeNote?: true;
+	codexCatalog?: string;
 	images?: readonly ModelImage[];
 	chat?: {
 		url: string;
@@ -679,7 +681,7 @@ function gateClaudeChat(
 
 function claudeOutcome(
 	result: Awaited<ReturnType<typeof runClaude>>,
-	{ chat, nativeSession: session }: ModelTask,
+	{ chat, homeNote, nativeSession: session }: ModelTask,
 	turn: CliTurn,
 ): LinkOutcome {
 	const { ok, stdout, stderr, released, gateRejected, freshId } = result;
@@ -769,7 +771,7 @@ function claudeOutcome(
 				...(readinessIssue && { readinessIssue }),
 			};
 		}
-		if (chat && !blocker && completed.result.trim())
+		if ((chat || homeNote) && !blocker && completed.result.trim())
 			return {
 				kind: "invalid_output",
 				...(validSessionId && { nativeSessionId: validSessionId }),
@@ -911,6 +913,14 @@ async function readIsolatedCodexCatalog(path = codexCatalog) {
 
 export async function isCodexCatalogValid(path = codexCatalog) {
 	return (await readIsolatedCodexCatalog(path)) !== undefined;
+}
+
+export async function hasIsolatedCodexModel(
+	model: ModelTask["model"],
+	path = codexCatalog,
+) {
+	const catalog = await readIsolatedCodexCatalog(path);
+	return catalog?.models.some(({ slug }) => slug === model) ?? false;
 }
 
 async function isolatedCodexModelSlug(model: ModelTask["model"]) {
@@ -1232,7 +1242,7 @@ export function codexReset(message: string, nowMs = Date.now()) {
 
 function codexOutcome(
 	result: CliResult,
-	chat: boolean,
+	structured: boolean,
 	turn: CliTurn,
 ): LinkOutcome {
 	const { ok, stdout, stderr } = result;
@@ -1267,7 +1277,7 @@ function codexOutcome(
 	if (answer) return { kind: "answered", answer };
 	if (/required MCP servers failed to initialize/i.test(stderr))
 		return { kind: "startup_failed", reason: docMcpIssue };
-	if (chat && text?.trim()) return { kind: "invalid_output" };
+	if (structured && text?.trim()) return { kind: "invalid_output" };
 	return {
 		kind: !ok && !started ? "startup_failed" : "failed",
 		...(!ok && { processFailure: result.failure }),
@@ -1314,7 +1324,7 @@ function codexRunConfig(task: ModelTask, env: NodeJS.ProcessEnv) {
 			"--strict-config",
 			...codexIsolationConfig,
 			"-c",
-			`model_catalog_json=${JSON.stringify(codexCatalog)}`,
+			`model_catalog_json=${JSON.stringify(task.codexCatalog ?? codexCatalog)}`,
 		);
 	if (task.chat) {
 		const { url, claimId, credential, diagrams, localFiling } = task.chat;
@@ -1339,12 +1349,13 @@ function codexRunConfig(task: ModelTask, env: NodeJS.ProcessEnv) {
 async function resolveCodexTask(task: ModelTask) {
 	const home = task.allowTools
 		? await interactiveCodexHome(task.codexHome)
-		: task.chat
+		: task.chat || task.homeNote
 			? await isolatedCodexHome(task.codexHome)
 			: task.codexHome;
-	const model = task.allowTools
-		? task.model
-		: await isolatedCodexModelSlug(task.model);
+	const model =
+		task.allowTools || task.homeNote
+			? task.model
+			: await isolatedCodexModelSlug(task.model);
 	return { home, model };
 }
 
@@ -1358,7 +1369,7 @@ async function runCodex(
 		return runCodexChat(binary, timeout, task, task.nativeSession, turn);
 	const { home, model } = await resolveCodexTask(task);
 	turn.model = model;
-	if (!task.allowTools && task.chat && !home)
+	if (!task.allowTools && (task.chat || task.homeNote) && !home)
 		return { kind: "startup_failed", reason: codexHomeIssue } as const;
 	const env = codexEnvironment(home);
 	const args = [
@@ -1374,7 +1385,8 @@ async function runCodex(
 	];
 	const ready = !task.beforePrompt || (await task.beforePrompt());
 	const remaining = task.remainingTime?.() ?? timeout;
-	if (remaining <= 0) return { kind: "failed" } as const;
+	if (remaining <= 0 || task.signal?.aborted)
+		return { kind: "failed" } as const;
 	if (!ready) return { kind: "startup_failed", reason: docMcpIssue } as const;
 	const outcome = codexOutcome(
 		await runCli(
@@ -1394,7 +1406,7 @@ async function runCodex(
 				...(task.onProgress && { onLine: codexProgress(task.onProgress) }),
 			},
 		),
-		Boolean(task.chat),
+		Boolean(task.chat || task.homeNote),
 		turn,
 	);
 	if (task.beforePrompt && outcome.kind === "startup_failed")

@@ -227,6 +227,7 @@ export async function withDocTools<T>(
 	)
 	select id, position, claim_state as state, slug as partner, context, question, has_question_files,
 		case when claim_state @> '{"cancel_requested":true}'::jsonb then 'cancelled'
+			when context ? 'home_note' then 'denied_or_expired'
 			when (${available} and not (claim_state @> '{"cancel_requested":true}'::jsonb)) is not true then 'denied_or_expired'
 		end as unavailable,
 		case when ${available}

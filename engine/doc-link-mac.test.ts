@@ -583,7 +583,7 @@ test("Doc link leaves a mail job unrun if policy appears after the poll", async 
 	);
 	assert.equal(
 		requests[0]?.headers.get("Doc-Link-Work"),
-		"judgment, email_split, introduction, lead_children, question_files, continuity, draft_rewrite",
+		"judgment, email_split, introduction, lead_children, question_files, continuity, draft_rewrite, home_notes",
 	);
 	assert.equal(
 		requests[1]?.headers.get("Doc-Link-Work"),
@@ -1345,3 +1345,226 @@ for (const failure of ["sign-in", "provider"])
 		);
 		assert.equal(next?.readiness, "ready");
 	});
+
+const homeInput = {
+	turn: {
+		question: "Use the revised plans.",
+		context: {
+			home_note: {
+				target: { kind: "step" },
+				allowed_actions: ["step"],
+				exchange: [{ instruction: "Use the revised plans." }],
+				evidence: { current_text: "Check plans" },
+			},
+		},
+	},
+	calendar: { asked_on: "2026-12-15", today: "2026-12-16" },
+	history: [],
+};
+const homeAnswer = {
+	kind: "answer",
+	action: { kind: "step", what: "Use the revised plans." },
+};
+
+for (const provider of ["claude", "codex"] as const) {
+	const cases = [
+		"accepted",
+		"denied",
+		"lost",
+		"corrected",
+		"still invalid",
+		"422 then invalid",
+		"invalid then 422",
+		"expired",
+		"cancelled",
+	];
+	if (provider === "codex") cases.push("chat-only model");
+	for (const scenario of cases) {
+		test(`Home note ${provider} start and correction: ${scenario}`, async (t) => {
+			await using dir = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
+			const trace = join(dir.path, "trace.jsonl");
+			const binary = join(dir.path, "cli.cjs");
+			const rejectsAnswer =
+				scenario === "422 then invalid" || scenario === "invalid then 422";
+			const catalogModel = "gpt-6.2-sol";
+			const model =
+				scenario === "chat-only model"
+					? "gpt-chat-only"
+					: provider === "codex"
+						? catalogModel
+						: "claude-sonnet-5-5";
+			await writeFile(trace, "");
+			await writeFile(
+				binary,
+				`#!${process.execPath}
+const fs = require("node:fs");
+(async () => {
+	const args = process.argv.slice(2);
+	let raw = "";
+	for await (const data of process.stdin) raw += data;
+	const input = JSON.parse(raw);
+	fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({args,input,cwd:process.cwd(),credential:process.env.DOC_LINK_CREDENTIAL}) + "\\n");
+	const malformed = ${scenario === "still invalid"}
+		|| (${scenario === "corrected" || scenario === "invalid then 422"} && !input.correction)
+		|| (${scenario === "422 then invalid"} && input.correction);
+	const reply = malformed ? "not JSON" : JSON.stringify(${JSON.stringify(homeAnswer)});
+	for (const event of ${JSON.stringify(provider)} === "claude"
+		? [{type:"result",subtype:"success",is_error:false,result:reply}]
+		: [{type:"thread.started"},{type:"item.completed",item:{type:"agent_message",text:reply}},{type:"turn.completed"}])
+		console.log(JSON.stringify(event));
+})().catch(() => process.exitCode = 1);
+`,
+				{ mode: 0o700 },
+			);
+			const backend = backends[provider];
+			const execute = backend.run;
+			t.mock.method(backend, "signIn", async () => "ready");
+			t.mock.method(backends.codex, "models", async () => [
+				{ id: model, label: "Synthetic model", efforts: [] },
+			]);
+			t.mock.method(
+				backend,
+				"run",
+				async (...args: Parameters<typeof execute>): Promise<LinkOutcome> => {
+					if (args[2].input === '{"readiness":true}')
+						return { kind: "answered", answer: { ready: true } };
+					return execute(...args);
+				},
+			);
+
+			const gate = Promise.withResolvers<void>();
+			const receipt = Promise.withResolvers<Response>();
+			const done: unknown[] = [];
+			const requests: unknown[] = [];
+			let now = 60_000;
+			let polled = false;
+			const running = runDocLink(
+				{
+					engine,
+					credential,
+					default_backend: provider,
+					backends: [{ backend: provider, binary }],
+					codex_home: dir.path,
+				},
+				{
+					managedSettings: managedSettingsIn(join(dir.path, "managed")),
+					managedCodexPolicy: [],
+					now: () => now,
+					wait: async () => {},
+					async fetch(url, init) {
+						const request = new Request(url, init);
+						const path = new URL(request.url).pathname;
+						if (path.endsWith("/claim")) {
+							if (polled) return status(401);
+							polled = true;
+							requests.push(request.headers.get("Doc-Link-Work"));
+							return Response.json({
+								kind: "turn",
+								claim_id: firstClaim,
+								claim_until: new Date(120_000).toISOString(),
+								preference_details: [],
+								run_with: { provider, model, effort: null },
+								...homeInput,
+							});
+						}
+						if (path.endsWith("/progress") && scenario === "cancelled")
+							return Response.json({ cancel: true });
+						assert.ok(path.endsWith("/result"), path);
+						const body = z
+							.looseObject({ kind: z.string() })
+							.parse(await request.json());
+						if (body.kind !== "started") {
+							done.push(body);
+							if (body.kind === "answered" && rejectsAnswer)
+								return Response.json(
+									{ status: 422, error: "invalid_answer_shape" },
+									{ status: 422 },
+								);
+							return status(204);
+						}
+						requests.push(body);
+						assert.equal(
+							request.headers.get("Doc-Link-Prompt-Boundary"),
+							docLinkPromptBoundary,
+						);
+						gate.resolve();
+						return receipt.promise;
+					},
+				},
+			);
+			if (scenario !== "chat-only model") {
+				await Promise.race([
+					gate.promise,
+					running.then(() => assert.fail("No start request")),
+				]);
+				assert.equal(await readFile(trace, "utf8"), "");
+				if (scenario === "expired") now = 106_000;
+				if (scenario === "cancelled") {
+					mock.timers.tick(1_000);
+					await setImmediate();
+				}
+				if (scenario === "lost") receipt.reject(new Error("Lost response"));
+				else receipt.resolve(status(scenario === "denied" ? 404 : 204));
+			}
+			await running;
+			const [work, ...starts] = requests;
+			assert.match(String(work), /draft_rewrite, home_notes/);
+			assert.deepEqual(
+				starts,
+				scenario === "chat-only model"
+					? []
+					: [{ claim_id: firstClaim, kind: "started" }],
+			);
+			const runs = (await readFile(trace, "utf8"))
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line));
+			switch (scenario) {
+				case "denied":
+				case "lost":
+				case "expired":
+				case "cancelled":
+				case "chat-only model":
+					assert.deepEqual(runs, []);
+					assert.deepEqual(done, []);
+					return;
+			}
+			assert.equal(runs.length, scenario === "accepted" ? 1 : 2);
+			for (const [index, run] of runs.entries()) {
+				const { correction, ...input } = run.input;
+				assert.deepEqual(input, homeInput);
+				assert.equal(Boolean(correction), index > 0);
+				assert.equal(run.cwd, "/");
+				assert.equal(run.credential, undefined);
+				assert.equal(run.args[run.args.indexOf("--model") + 1], model);
+				if (provider === "claude") {
+					assert.ok(run.args.includes("--no-session-persistence"));
+					assert.ok(!run.args.includes("--input-format"));
+					assert.deepEqual(
+						JSON.parse(run.args[run.args.indexOf("--mcp-config") + 1]),
+						{ mcpServers: {} },
+					);
+				} else {
+					assert.equal(run.args[0], "exec");
+					assert.ok(run.args.includes("--ephemeral"));
+					assert.ok(run.args.includes("mcp_servers={}"));
+				}
+			}
+			const answered = {
+				claim_id: firstClaim,
+				kind: "answered",
+				provider,
+				answer: homeAnswer,
+			};
+			const failed = { claim_id: firstClaim, kind: "failed", provider };
+			assert.deepEqual(
+				done,
+				rejectsAnswer
+					? [answered, failed]
+					: [scenario === "still invalid" ? failed : answered],
+			);
+		});
+	}
+}
