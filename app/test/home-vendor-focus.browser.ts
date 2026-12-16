@@ -165,6 +165,7 @@ async function open(
     unavailable: false,
     disposition: initialDisposition(),
     invited: 0,
+    firstMeeting: meeting(1),
   };
   await p.route("**/auth/session", (r) =>
     r.fulfill({
@@ -314,7 +315,7 @@ async function open(
             name: "Sample " + i,
             email: "person" + i + "@example.test",
           })),
-          subject: "Coffee & lunch",
+          subject: state.firstMeeting.slot ? "Coffee & lunch" : "New invitation",
           body: "Could I join you on Wednesday?",
         },
       });
@@ -326,6 +327,8 @@ async function open(
         state.disposition = choice.action;
         if (state.failExit) return r.abort();
       } else if (choice.action === "invited") state.invited = 1;
+      else if (choice.action === "skip" && choice.target.kind === "vendor_meeting")
+        state.meetings = state.meetings.filter((n) => id(n) !== choice.target.vendor_id);
       else if (choice.action === "not_fit" || choice.action === "introduced" || choice.action === "skip")
         state.intros = state.intros.filter((n) => id(n) !== choice.target.vendor_id);
       return r.fulfill({ json: { action: choice.action, day: choice.day } });
@@ -358,7 +361,7 @@ async function open(
       meetings: state.unavailable
         ? { unavailable: true }
         : {
-            items: page(state.meetings, "meetings_after").map(meeting),
+            items: page(state.meetings, "meetings_after").map((n) => (n === 1 ? state.firstMeeting : meeting(n))),
             next: state.meetings.length > 3 && !params.has("meetings_after") ? "more" : null,
           },
       intros: {
@@ -817,3 +820,84 @@ test("a private clarification returns to its group even without a suggestion", a
     question: "Try ten",
   });
 });
+
+test("an unanswered Wrap keeps the original choice until Check outcome resolves it", async (t) => {
+  const { p, state } = await open(t);
+  await button(p, wrap).waitFor();
+  const first = p.waitForRequest((r) => r.url().endsWith("vendor-focus") && r.method() === "POST");
+  await p.route("**/home/vendor-focus", (route) => route.abort(), { times: 1 });
+  await button(p, wrap).click();
+  await button(p, "Check outcome").waitFor();
+  assert.ok(await button(p, start).isDisabled());
+  await p.reload();
+  await button(p, "Check outcome").waitFor();
+  assert.ok(await button(p, start).isDisabled());
+  await button(p, "Check outcome").click();
+  await p.getByText(/Two for Tuesdays wrapped/).waitFor();
+  assert.deepEqual(state.choices, [(await first).postDataJSON()]);
+  assert.equal(state.disposition, "wrap");
+  assert.ok(await button(p, start).isEnabled());
+});
+
+test("a refused Mail handoff lets the partner review changed facts and reuse typed edits", async (t) => {
+  const { p, state } = await open(t);
+  await button(p, "Draft meeting invite").click();
+  const body = p.getByRole("textbox", { name: "Message" });
+  await body.fill("Meet by the window?");
+  state.held = true;
+  await button(p, "Open in Mail").click();
+  await p.getByText(/Mail stayed closed/).waitFor();
+  assert.equal(await p.locator("body").getAttribute("data-mail"), null);
+  state.unavailable = true;
+  await button(p, "Review current facts").click();
+  await p.getByText(/Current suggestion unavailable/).waitFor();
+  assert.equal(await body.inputValue(), "Meet by the window?");
+  state.unavailable = false;
+  state.firstMeeting.target.version = "c".repeat(64);
+  state.firstMeeting.slot = null;
+  await button(p, "Review current facts").click();
+  await p.getByText("Wednesday or Thursday for coffee or lunch?").waitFor();
+  state.held = false;
+  const request = p.waitForRequest("**/home/vendor-focus/draft?*");
+  await button(p, "Draft meeting invite").click();
+  assert.match((await request).url(), /c{64}/);
+  assert.equal(await p.getByRole("textbox", { name: "Subject" }).inputValue(), "New invitation");
+  assert.equal(await body.inputValue(), "Meet by the window?");
+  await button(p, "Copper Studio 1").click();
+  await button(p, "Draft meeting invite").click();
+  assert.equal(await body.inputValue(), "Meet by the window?");
+  await button(p, "Open in Mail").click();
+  await p.locator("body[data-mail]").waitFor();
+  assert.equal(
+    new URL((await p.locator("body").getAttribute("data-mail")) ?? "").searchParams.get("body"),
+    "Meet by the window?",
+  );
+});
+
+test("a phone reader can check the same unanswered Skip without leaving the sheet", async (t) => {
+  const { p, state } = await open(t, { width: 390, height: 844 });
+  await button(p, "Copper Studio 1").click();
+  const first = p.waitForRequest((r) => r.url().endsWith("vendor-focus") && r.method() === "POST");
+  await p.route("**/home/vendor-focus", (route) => route.abort(), { times: 1 });
+  const sheet = p.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Skip for now" }).click();
+  await sheet.getByRole("button", { name: "Check outcome" }).click();
+  await p.getByRole("heading", { name: "Copper Studio 2" }).waitFor();
+  assert.deepEqual(state.choices, [(await first).postDataJSON()]);
+});
+
+for (const kind of ["meeting", "intro"]) {
+  test("Open in Mail is visible before scrolling a short desktop " + kind + " draft", async (t) => {
+    const { p } = await open(t, { width: 1280, height: 640 });
+    if (kind === "intro") await button(p, /^Copper Studio 11 /).click();
+    await button(p, kind === "intro" ? "Draft warm intro" : "Draft meeting invite").click();
+    const mail = button(p, "Open in Mail");
+    await mail.waitFor();
+    assert.ok(
+      await mail.evaluate((el) => {
+        const { left, width, top, bottom } = el.getBoundingClientRect();
+        return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint(left + width / 2, y)));
+      }),
+    );
+  });
+}
