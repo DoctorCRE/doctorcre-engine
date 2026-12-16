@@ -528,7 +528,7 @@ async function savePostMedia(
 		throw new Refused("unknown_document");
 }
 
-async function saveIntakePost(
+export async function saveIntakePost(
 	tx: Transaction<DB>,
 	post: z.infer<typeof postInput> & { guidance_hash: string },
 	account: Parameters<typeof publisherFor>[0] & {

@@ -263,7 +263,7 @@ export function Queue({
             ))}
           </nav>
         )}
-        {mine && <WeeklyContentPlan week={week} />}
+        {mine && <WeeklyContentPlan week={week} save={api.save} onQueued={reload} />}
       </div>
       {docked ? (
         review ? (

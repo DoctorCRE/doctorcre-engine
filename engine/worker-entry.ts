@@ -33,8 +33,12 @@ import {
 	type MorningDigestBindings,
 	runMorningDigest,
 } from "./morning-digest.ts";
+import { nextTransaction } from "./next-connection.ts";
 import { runPhonePushAlarm } from "./phone-push/alarm.ts";
+import { admitPhonePush } from "./phone-push/outbox.ts";
 import type { PhonePushBindings } from "./phone-push/routes.ts";
+import { scheduledAlertSenders } from "./phone-push/scheduled.ts";
+import { phonePushConfig } from "./phone-push/web-push.ts";
 import type { WriterEnv } from "./save.ts";
 import { runTerritoryRadar } from "./territory-radar/delivery.ts";
 import worker, {
@@ -63,6 +67,7 @@ export default Object.assign(worker, {
 		env: DocBackupBindings &
 			ContractDateWarningBindings &
 			MorningDigestBindings &
+			PhonePushBindings &
 			MetaSyncBindings &
 			Parameters<typeof runPublisher>[0] &
 			Parameters<typeof runDirectPublisher>[0] &
@@ -110,13 +115,32 @@ export default Object.assign(worker, {
 			await cleanQuestionFiles(env.DEAL_DOCUMENTS).catch(
 				warnScheduledFailure("Doc question file cleanup"),
 			);
-			await wakePhonePush(env, scheduledAt.getTime());
-			await runContractDateWarnings(env, scheduledAt).catch(
+			const writer = env.DATABASE_WRITER?.connectionString;
+			const target = await phonePushConfig(env).catch(
+				warnScheduledFailure("Phone push configuration"),
+			);
+			const senders =
+				writer && target
+					? scheduledAlertSenders(scheduledAt, async (event) => {
+							await nextTransaction(writer, "save", (tx) =>
+								admitPhonePush(
+									tx,
+									event,
+									target.origin,
+									target.keyVersion,
+									scheduledAt,
+								),
+							);
+						})
+					: {};
+			const alerts = { ...senders, ...env };
+			await runContractDateWarnings(alerts, scheduledAt).catch(
 				warnScheduledFailure("Contract date warnings dispatch"),
 			);
-			await runMorningDigest(env, scheduledAt).catch(
+			await runMorningDigest(alerts, scheduledAt).catch(
 				warnScheduledFailure("Morning summary dispatch"),
 			);
+			await wakePhonePush(env, scheduledAt.getTime());
 		};
 		return livePublishContext.run(env, () =>
 			Promise.all([
@@ -131,9 +155,7 @@ export default Object.assign(worker, {
 });
 
 export class LiveDoor extends WorkerEntrypoint<
-	DocBackupBindings &
-		PhonePushBindings &
-		Pick<MorningDigestBindings, "ATTENTION_SWEEP_PUSH">
+	DocBackupBindings & PhonePushBindings
 > {
 	dueReplies(from: number, now: number) {
 		const connection = this.env.DATABASE_WRITER?.connectionString;
@@ -151,7 +173,7 @@ export class LiveDoor extends WorkerEntrypoint<
 		return livePublishContext.run(this.env, () =>
 			runPhonePushAlarm(this.env, {
 				armEarlier: (when) => wakePhonePush(this.env, when),
-				groupQuiet: Boolean(this.env.ATTENTION_SWEEP_PUSH),
+				groupQuiet: true,
 			}),
 		);
 	}

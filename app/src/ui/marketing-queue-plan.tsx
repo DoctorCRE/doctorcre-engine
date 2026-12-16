@@ -8,6 +8,9 @@ import {
 } from "../../../shared/marketing-plan-wire.ts";
 import { fetchRead } from "../../js/live-client.js";
 import { openDoc } from "./doc-companion.ts";
+import type { Api } from "./marketing.tsx";
+
+const planPath = "/api/engine/marketing/queue/plan";
 
 const marketingPlan = z.object({
   week_start: z.string(),
@@ -36,8 +39,41 @@ const formatNames = {
   reader_brief: "Brief for opted-in readers",
 };
 
-function PlanDraft({ draft }: { draft: MarketingPlan["drafts"][number] }) {
+const alreadyQueued = "This draft is already queued.";
+const queueErrors: Readonly<Record<string, string>> = {
+  post_exists: alreadyQueued,
+  identifier_found: "This draft contains a private identifier. Revise it in Ask Doc before queuing.",
+  brand_firewall: "This draft uses a name or handle that does not belong on this channel. Revise it in Ask Doc.",
+  platform_rules: "This draft does not fit this channel’s posting rules. Revise it in Ask Doc.",
+  no_plan_slot: "There is no time left for review this week. Choose a later week.",
+  not_your_account: "You can queue drafts for your own accounts and company accounts.",
+  format_not_offered: "This account does not accept text-only posts.",
+  rotation_conflict: "This post exceeds a rotation limit for the account. Choose another draft.",
+  plan_source_changed: "A source for this draft has changed. Reopen the weekly plan for fresh drafts.",
+  guidance_changed: "The account’s guidance has changed. Reopen the weekly plan for fresh drafts.",
+};
+const replay = z.object({ replayed: z.literal(true) });
+
+type PlanProps = { week: string; save: Api["save"]; onQueued: () => void };
+
+function PlanDraft({ draft, week, save, onQueued }: PlanProps & { draft: MarketingPlan["drafts"][number] }) {
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
   const label = formatNames[draft.format];
+  const { audience, angle, format, social_account_id, body, sources } = draft;
+  async function queue() {
+    setSaving(true);
+    setMessage("");
+    const result = await save(planPath, { week, draft: { audience, angle, format, social_account_id, body, sources } });
+    setSaving(false);
+    if (result.ok) {
+      setMessage(replay.safeParse(result.data, { jitless: true }).success ? alreadyQueued : "Queued for approval");
+      onQueued();
+    } else {
+      setMessage(queueErrors[result.error] ?? "The draft could not be queued. Try again.");
+      if (result.error === "post_exists") onQueued();
+    }
+  }
   return (
     <article>
       <h3>{draft.audience}</h3>
@@ -56,26 +92,34 @@ function PlanDraft({ draft }: { draft: MarketingPlan["drafts"][number] }) {
           </li>
         ))}
       </ul>
-      <button
-        className="v2-btn v2-btn--secondary"
-        type="button"
-        onClick={() => {
-          const sources = draft.sources.map(({ title, url }) => `${title} – ${url}`).join("\n");
-          openDoc("/doc-chats", {
-            label,
-            question: `Help refine this ${label.toLowerCase()} for ${draft.audience.toLowerCase()} in ${draft.voice}'s voice. Keep it as a draft for review. Use the cited public evidence.\n\n${draft.body}\n\nSources\n${sources}`,
-          });
-        }}
-      >
-        Revise in Ask Doc
-      </button>
+      <div className="v2-decision-actions">
+        {format === "post" && social_account_id !== null && (
+          <button className="v2-btn v2-btn--primary" type="button" disabled={saving} onClick={() => void queue()}>
+            {saving ? "Queuing…" : "Queue this"}
+          </button>
+        )}
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="button"
+          onClick={() => {
+            const citations = sources.map(({ title, url }) => `${title} – ${url}`).join("\n");
+            openDoc("/doc-chats", {
+              label,
+              question: `Help refine this ${label.toLowerCase()} for ${audience.toLowerCase()} in ${draft.voice}'s voice. Keep it as a draft for review. Use the cited public evidence.\n\n${body}\n\nSources\n${citations}`,
+            });
+          }}
+        >
+          Revise in Ask Doc
+        </button>
+      </div>
+      {message && <p role="status">{message}</p>}
     </article>
   );
 }
 
 type PlanRead = { state: "loading" | "failed" } | { state: "ready"; plan: MarketingPlan };
 
-function DraftPlan({ week }: { week: string }) {
+function DraftPlan({ week, save, onQueued }: PlanProps) {
   const [request, setRequest] = useState({ company: false });
   const [companyAvailable, setCompanyAvailable] = useState(false);
   const [read, setRead] = useState<PlanRead>({ state: "loading" });
@@ -87,7 +131,7 @@ function DraftPlan({ week }: { week: string }) {
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams({ week, ...(request.company && { voice: "company" }) });
-    fetchRead(`/api/engine/marketing/queue/plan?${query}`, { signal: controller.signal })
+    fetchRead(`${planPath}?${query}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Weekly plan unavailable");
         return marketingPlan.parse(await response.json(), { jitless: true });
@@ -130,7 +174,7 @@ function DraftPlan({ week }: { week: string }) {
         <>
           {read.plan.drafts.length === 0 && <p>No fresh, approved evidence for this week.</p>}
           {read.plan.drafts.map((draft) => (
-            <PlanDraft key={draft.audience} draft={draft} />
+            <PlanDraft key={draft.audience} draft={draft} week={read.plan.week_start} save={save} onQueued={onQueued} />
           ))}
           {read.plan.deferred_client_stories > 0 && <p>{read.plan.deferred_client_stories} client stories deferred.</p>}
         </>
@@ -139,12 +183,12 @@ function DraftPlan({ week }: { week: string }) {
   );
 }
 
-export function WeeklyContentPlan({ week }: { week: string }) {
+export function WeeklyContentPlan({ week, save, onQueued }: PlanProps) {
   const [open, setOpen] = useState(false);
   return (
     <details className="marketing-plan" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Weekly content plan</summary>
-      {open && <DraftPlan key={week} week={week} />}
+      {open && <DraftPlan key={week} week={week} save={save} onQueued={onQueued} />}
     </details>
   );
 }

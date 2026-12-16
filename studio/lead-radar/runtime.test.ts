@@ -7,7 +7,19 @@ import {
 } from "../../shared/lead-management.ts";
 import { leadRadarClient } from "./engine-client.ts";
 import { runEnrichContacts } from "./enrich-contact.ts";
-import { runCostarImport, runDailyOutreach } from "./runtime.ts";
+import {
+	runCostarImport,
+	runDaily,
+	runDailyOutreach,
+	runNppesWeekly,
+	runWeekly,
+} from "./runtime.ts";
+
+const engineEnv = {
+	ENGINE_ORIGIN: "https://engine.example.test",
+	ENGINE_ACCESS_CLIENT_ID: "example",
+	ENGINE_ACCESS_CLIENT_SECRET: "example",
+};
 
 test("Studio posts at most 250 captures per request and retries the same batch", async () => {
 	const posted = await importCaptures(501, true);
@@ -35,6 +47,189 @@ test("Studio posts one empty batch when the source has no captures", async () =>
 	const [batch, ...extra] = await importCaptures(0);
 	assert.deepEqual(batch?.items, []);
 	assert.deepEqual(extra, []);
+});
+
+test("a throwing NPPES collector reports failure through the Lead Radar job", async () => {
+	const reports: Record<string, unknown>[] = [];
+	await assert.rejects(
+		runNppesWeekly({
+			env: engineEnv,
+			now: () => start,
+			sleep: async () => {},
+			fetcher: async (url, init) => {
+				if (new URL(String(url)).hostname === "download.cms.gov")
+					throw Error("Synthetic exception detail");
+				assert.equal(
+					String(url),
+					"https://engine.example.test/jobs/lead-radar/ingest",
+				);
+				assert.equal(init?.method, "POST");
+				assert.equal(new Headers(init.headers).get("Engine-Job"), "lead_radar");
+				reports.push(JSON.parse(String(init.body)));
+				return Response.json({});
+			},
+		}),
+		/Synthetic exception detail/,
+	);
+	assert.equal(reports.length, 1);
+	assert.ok(reports[0]);
+	const { run_key, ...report } = reports[0];
+	assert.equal(typeof run_key, "string");
+	assert.match(run_key, /^[a-f0-9-]{36}$/);
+	assert.deepEqual(report, {
+		schema_version: "lead-radar-ingest.v1",
+		source_id: "nppes-weekly",
+		started_at: new Date(start).toISOString(),
+		finished_at: new Date(start).toISOString(),
+		status: "failed",
+		items: [],
+	});
+});
+
+test("the weekly run still collects and reports other sources when a failure report is refused", async () => {
+	const collected: string[] = [];
+	const reported: string[] = [];
+	await assert.rejects(
+		runWeekly({
+			env: engineEnv,
+			now: () => start,
+			sleep: async () => {},
+			fetcher: async (input, init) => {
+				const { hostname, pathname } = new URL(String(input));
+				if (hostname === "download.cms.gov" || hostname === "data.cms.gov") {
+					collected.push(hostname);
+					throw Error("Synthetic collector error");
+				}
+				if (pathname === "/jobs/lead-radar/sources")
+					return Response.json({ sources: [] });
+				if (pathname === "/jobs/lead-radar/email-checks/pending")
+					return Response.json({ emails: [] });
+				assert.equal(pathname, "/jobs/lead-radar/ingest");
+				const report = leadRadarIngestSchema.parse(
+					JSON.parse(String(init?.body)),
+				);
+				assert.equal(report.status, "failed");
+				reported.push(report.source_id);
+				return report.source_id === "nppes-weekly"
+					? new Response(null, { status: 403 })
+					: Response.json({});
+			},
+		}),
+		/Lead Radar jobs failed/,
+	);
+	assert.deepEqual(collected, ["download.cms.gov", "data.cms.gov"]);
+	assert.deepEqual(reported, ["nppes-weekly", "pecos-quarterly"]);
+});
+
+function practiceWebsiteRuns() {
+	const reports: LeadRadarIngest[] = [];
+	const followingJobs: string[] = [];
+	const run = (pending: Response | undefined, now = start) =>
+		runDaily({
+			env: engineEnv,
+			now: () => now,
+			sleep: async () => {},
+			fetcher: async (input, init) => {
+				const { origin, pathname } = new URL(String(input));
+				assert.equal(origin, engineEnv.ENGINE_ORIGIN);
+				switch (pathname) {
+					case "/jobs/lead-radar/sources":
+						return Response.json({
+							sources: [
+								{
+									id: "sunbiz-fl-daily",
+									last_ok_at: new Date(now).toISOString(),
+								},
+							],
+						});
+					case "/jobs/lead-radar/enrich/pending":
+						if (!pending) throw Error("Synthetic contact lookup failure");
+						return pending;
+					case "/jobs/lead-radar/ingest":
+						assert.equal(init?.method, "POST");
+						assert.equal(
+							new Headers(init.headers).get("Engine-Job"),
+							"lead_radar",
+						);
+						reports.push(
+							leadRadarIngestSchema.parse(JSON.parse(String(init.body))),
+						);
+						return Response.json({});
+					case "/jobs/lead-radar/email-checks/pending":
+						followingJobs.push(pathname);
+						return Response.json({ emails: [] });
+					case "/jobs/lead-outreach/daily-batch":
+						followingJobs.push(pathname);
+						return Response.json({
+							schema_version: "lead-daily-outreach.v1",
+							date: "2026-12-14",
+							state: "paused",
+							preview_fingerprint: null,
+							approved: 0,
+							drafts: [],
+						});
+					default:
+						throw Error(`Unexpected synthetic request to ${pathname}`);
+				}
+			},
+		});
+	return { run, reports, followingJobs };
+}
+
+test("Practice Website Check reports refused or thrown lookups and the daily run continues", async (t) => {
+	for (const [name, pending] of [
+		["refused", new Response(null, { status: 403 })],
+		["thrown", undefined],
+	] as const) {
+		await t.test(name, async () => {
+			const { run, reports, followingJobs } = practiceWebsiteRuns();
+			await assert.rejects(run(pending), /Lead Radar jobs failed/);
+			assert.deepEqual(followingJobs, [
+				"/jobs/lead-radar/email-checks/pending",
+				"/jobs/lead-outreach/daily-batch",
+			]);
+			assert.deepEqual(
+				reports.map(({ source_id, status, items }) => ({
+					source_id,
+					status,
+					items,
+				})),
+				[{ source_id: "practice-website", status: "failed", items: [] }],
+			);
+		});
+	}
+});
+
+test("a successful Practice Website Check reports recovery when there are no contacts to check", async () => {
+	const { run, reports } = practiceWebsiteRuns();
+	await assert.rejects(
+		run(new Response(null, { status: 403 })),
+		/Lead Radar jobs failed/,
+	);
+	const recovered = new Date(start + 86_400_000);
+	await run(Response.json({ candidates: [] }), recovered.getTime());
+	assert.deepEqual(
+		reports.map(({ source_id, status, items, finished_at }) => ({
+			source_id,
+			status,
+			items,
+			finished_at,
+		})),
+		[
+			{
+				source_id: "practice-website",
+				status: "failed",
+				items: [],
+				finished_at: new Date(start).toISOString(),
+			},
+			{
+				source_id: "practice-website",
+				status: undefined,
+				items: [],
+				finished_at: recovered.toISOString(),
+			},
+		],
+	);
 });
 
 test("the daily run drafts each partner's outreach batch and logs only counts", async () => {

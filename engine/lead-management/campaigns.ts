@@ -16,6 +16,11 @@ import {
 	OUTREACH_HARD_CAP,
 	OUTREACH_WEEK1_CAP,
 } from "../../shared/lead-management.ts";
+import {
+	RADAR_CATEGORY_LABELS,
+	RADAR_STAGE_LABELS,
+	type RadarItem,
+} from "../../shared/territory-radar-wire.ts";
 import { linkActivity } from "../activity/next-record.ts";
 import { heldEmails } from "../contact-holds.ts";
 import { beforeEmailHistory } from "../leads/email-history.ts";
@@ -27,6 +32,7 @@ import {
 	prospectBlock,
 	trimmed,
 } from "../prospect-eligibility.ts";
+import { activeRadar } from "../territory-radar/noise.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -38,6 +44,7 @@ import {
 } from "./hub.ts";
 import { type emailChecksSchema, LeadManagementError } from "./ingest.ts";
 import { naturalCase, plainBody, withoutEmphasis } from "./outreach-text.ts";
+import { visitCorridor } from "./profile.ts";
 
 const paidProviders = EMAIL_VERIFIER_PROVIDERS.filter(
 	(provider) => provider !== "local-mx",
@@ -462,6 +469,117 @@ export async function partnerName(tx: Transaction<DB>, owner: string) {
 	return result.rows[0]?.name ?? "";
 }
 
+type OutreachFacts = {
+	practice_signal: string | null;
+	corridor_signal: string | null;
+};
+const factSlot = /\{\{(practice_signal|lease_timing|corridor_signal)\}\}/g;
+const sentences = new Intl.Segmenter("en-US", { granularity: "sentence" });
+const factDate = new Intl.DateTimeFormat("en-US", {
+	dateStyle: "long",
+	timeZone: CENTRAL,
+});
+const leaseTiming = {
+	past_due: "in the past",
+	"0_12m": "within the next 12 months",
+	"12_24m": "in 12 to 24 months",
+	"24_36m": "in 24 to 36 months",
+};
+const practiceSignals = new Map([
+	["practice_location_added", "a new practice location"],
+	["entity_formed", "a new business registration"],
+	["license_issued", "a new professional license"],
+	["medicare_enrollment", "a new Medicare enrollment"],
+	["group_reassignment", "a Medicare group reassignment"],
+	["nppes_new_npi", "a new provider registration"],
+]);
+
+async function outreachFacts(
+	tx: Transaction<DB>,
+	recipients: RawBuilder<unknown>,
+) {
+	const { rows } = await sql<{
+		id: string;
+		city: string | null;
+		state: string | null;
+		county: string | null;
+		signal_kind: string | null;
+		signal_date: string | null;
+	}>`
+		select r.id, coalesce(c.city, p.city) as city,
+			coalesce(c.state, county.state) as state,
+			coalesce(c.county, regexp_replace(county.name, ' County$', '')) as county,
+			signal.signal_kind, signal.signal_date
+		from ${recipients}
+		left join candidate c on c.id = r.candidate_id
+		left join party p on p.id = r.promoted_party_id
+		left join census_county county on county.county_fips = p.county_fips
+		left join lateral (
+			select g.signal_kind, g.signal_date::text from candidate_signal g
+				where g.candidate_id in (
+					select r.candidate_id where r.candidate_id is not null
+					union all select linked.id from candidate linked
+						where r.candidate_id is null and linked.promoted_party_id = p.id
+				)
+				and (g.source_url ~ '^https://' or g.signal_date is not null)
+				and g.signal_kind = any(${[...practiceSignals.keys()]}::text[])
+				order by g.signal_date desc nulls last, g.id desc limit 1
+		) signal on true
+	`.execute(tx);
+	const places = rows.map((row) => ({ ...row, corridor: visitCorridor(row) }));
+	const corridors = [
+		...new Set(places.flatMap(({ corridor }) => (corridor ? [corridor] : []))),
+	];
+	const nearby = corridors.length
+		? (
+				await sql<
+					Pick<RadarItem, "corridor" | "category" | "stage" | "detected_at">
+				>`
+			select places.corridor, item.category, item.stage, item.detected_at
+			from unnest(${corridors}::text[]) places(corridor)
+			cross join lateral (
+				select i.category, i.stage, i.detected_at from territory_radar_item i
+				where i.corridor = places.corridor and ${activeRadar}
+					and i.stage <> 'rumored' and i.category <> 'other' and i.detected_at <= ${new Date().toISOString()}
+				order by i.detected_at desc, i.id desc limit 1
+			) item
+		`.execute(tx)
+			).rows
+		: [];
+	// Public project titles and summaries can identify another practice.
+	const developments = new Map<string, string>(
+		nearby.map((item) => {
+			const kind = RADAR_CATEGORY_LABELS[item.category].toLowerCase();
+			const article = /^[aeiou]/.test(kind) ? "an" : "a";
+			const stage = RADAR_STAGE_LABELS[item.stage].toLowerCase();
+			const date = factDate.format(new Date(item.detected_at));
+			return [
+				item.corridor,
+				`${article} ${kind} project (${stage}, recorded ${date})`,
+			];
+		}),
+	);
+	return new Map(
+		places.map(
+			({ id, corridor, signal_kind, signal_date }): [string, OutreachFacts] => {
+				const signal = practiceSignals.get(signal_kind ?? "");
+				const date =
+					signal_date && factDate.format(new Date(`${signal_date}T12:00:00Z`));
+				return [
+					id,
+					{
+						practice_signal:
+							signal && date ? `${signal} (dated ${date})` : (signal ?? null),
+						corridor_signal: corridor
+							? (developments.get(corridor) ?? null)
+							: null,
+					},
+				];
+			},
+		),
+	);
+}
+
 export function personalize(
 	sequence: Pick<Sequence, "steps">,
 	person: Pick<
@@ -469,8 +587,9 @@ export function personalize(
 		"name" | "city" | "source_row" | "estimated_lease_on" | "recipient_email"
 	>,
 	partner: string,
+	facts?: OutreachFacts,
 ) {
-	const { practice_name } = classifyCandidate(person, new Date());
+	const { practice_name, lease_bucket } = classifyCandidate(person, new Date());
 	const names = person.name
 		.trim()
 		.replace(/^Dr\.?\s+/i, "")
@@ -481,17 +600,38 @@ export function personalize(
 		["last_name", naturalCase(field("last_name") ?? names.slice(1).join(" "))],
 		["practice_name", naturalCase(practice_name ?? "your practice")],
 		["city", naturalCase(person.city ?? "your area")],
-		[
-			"corridor_signal",
-			field("corridor_signal") ?? "recent development in your area",
-		],
+		["practice_signal", facts?.practice_signal],
+		["lease_timing", lease_bucket ? leaseTiming[lease_bucket] : null],
+		["corridor_signal", facts?.corridor_signal],
 		["partner_name", partner],
 	]);
-	const fill = (template: string) =>
-		template.replace(
+	const missingFact = (text: string) =>
+		[...text.matchAll(factSlot)].some(([, key]) => !tokens.get(key ?? ""));
+	const fill = (template: string) => {
+		const text = missingFact(template)
+			? template
+					.split(/\r?\n(?:[ \t]*\r?\n)+/)
+					.map((paragraph) => {
+						// Sentence segmentation otherwise leaves a title such as "Dr." behind.
+						const marked = paragraph.replace(
+							/\b(Dr|Mr|Mrs|Ms|Prof|St)\.(?=[ \t])/gi,
+							"$1·",
+						);
+						return Array.from(sentences.segment(marked), ({ segment, index }) =>
+							paragraph.slice(index, index + segment.length),
+						)
+							.filter((sentence) => !missingFact(sentence))
+							.join("")
+							.trim();
+					})
+					.filter(Boolean)
+					.join("\n\n")
+			: template;
+		return text.replace(
 			/\{\{([a-z_]+)\}\}/g,
 			(token, key: string) => tokens.get(key) ?? token,
 		);
+	};
 	return sequence.steps.map(
 		({ step_order, delay_days, subject_template, body_template }) => ({
 			step_order,
@@ -506,7 +646,10 @@ export function personalize(
 }
 
 type Wording = { subject: string; body: string; revision: string | null };
-type SavedWording = ReadonlyMap<string, Wording>;
+type SavedWording = {
+	get(key: string): Wording | undefined;
+	facts: ReadonlyMap<string, OutreachFacts>;
+};
 const wordingKey = (enrollmentId: string, stepOrder: number) =>
 	`${enrollmentId}:${stepOrder}`;
 
@@ -526,12 +669,22 @@ export async function savedWording(
 		) as revision
 		from lead_outreach_draft_edit e where e.enrollment_id = any(${enrollmentIds}::uuid[])
 	`.execute(tx);
-	return new Map(
+	const edits = new Map(
 		rows.map(({ enrollment_id, step_order, subject, body, revision }) => [
 			wordingKey(enrollment_id, step_order),
 			{ subject, body, revision },
 		]),
 	);
+	const facts = await outreachFacts(
+		tx,
+		sql`
+		(select e.id, e.candidate_id, e.party_id as promoted_party_id
+			from lead_sequence_enrollment e where e.id = any(${enrollmentIds}::uuid[])
+				and exists (select from lead_sequence_step s where s.sequence_id = e.sequence_id
+					and (s.subject_template ~ ${factSlot.source} or s.body_template ~ ${factSlot.source}))) r
+	`,
+	);
+	return { get: (key: string) => edits.get(key), facts };
 }
 
 /** The touches a partner reviews and approves: the filled templates, with any wording the partner saved instead. */
@@ -541,7 +694,12 @@ export function reviewedTouches(
 	partner: string,
 	saved: SavedWording,
 ) {
-	return personalize(sequence, person, partner).map((touch) => ({
+	return personalize(
+		sequence,
+		person,
+		partner,
+		saved.facts.get(person.enrollment_id),
+	).map((touch) => ({
 		...touch,
 		revision: null,
 		...saved.get(wordingKey(person.enrollment_id, touch.step_order)),
@@ -899,13 +1057,34 @@ export async function enrollCampaign(
 		owner,
 	);
 	const batch_id = crypto.randomUUID();
+	const facts = sequence.steps.some(
+		({ subject_template, body_template }) =>
+			subject_template.search(factSlot) >= 0 ||
+			body_template.search(factSlot) >= 0,
+	)
+		? await outreachFacts(
+				tx,
+				sql`
+		jsonb_to_recordset(${JSON.stringify(
+			eligible.map(({ id, candidate_id, promoted_party_id }) => ({
+				id,
+				candidate_id,
+				promoted_party_id,
+			})),
+		)}::jsonb)
+			as r(id uuid, candidate_id uuid, promoted_party_id uuid)
+	`,
+			)
+		: undefined;
 	const previews = eligible.flatMap((row) => {
 		const check = checks.get(row.recipient_email);
-		return personalize(sequence, row, partner).map((preview) => ({
-			...preview,
-			email_status: check?.status ?? "unverified",
-			checked_by: check?.provider ?? null,
-		}));
+		return personalize(sequence, row, partner, facts?.get(row.id)).map(
+			(preview) => ({
+				...preview,
+				email_status: check?.status ?? "unverified",
+				checked_by: check?.provider ?? null,
+			}),
+		);
 	});
 	const fingerprint = previewFingerprint(batch_id, allowMxOnly, previews);
 	try {
@@ -1049,7 +1228,7 @@ export async function approveCampaign(
 			coalesce(c.id, p.id) as id, c.id as candidate_id, coalesce(c.name, p.name) as name,
 			coalesce(c.status, 'promoted') as status, case when c.id is not null then c.city else p.city end as city,
 			coalesce(c.source_row, jsonb_build_object('city', p.city, 'segment', r.segment)) as source_row,
-			coalesce(c.estimated_lease_on, r.estimated_lease_on)::text as estimated_lease_on,
+			(case when c.id is not null then c.estimated_lease_on else r.estimated_lease_on end)::text as estimated_lease_on,
 			coalesce(c.promoted_party_id, e.party_id) as promoted_party_id,
 			${recipientBlock(sql`coalesce(c.promoted_party_id, e.party_id)`, currentRecipient)} as block
 		from lead_sequence_enrollment e left join candidate c on c.id = e.candidate_id
@@ -1647,11 +1826,13 @@ function matchingResponses(
 		party_id: string | null;
 		recipient_email: string;
 		send_id: string;
+		sequence_name: string;
 	}>`
 		select distinct on (s.recipient_email) e.id as enrollment_id, e.candidate_id,
 			coalesce(e.party_id, c.promoted_party_id) as party_id,
-			s.recipient_email, s.id as send_id
+			s.recipient_email, s.id as send_id, q.name as sequence_name
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
+		join lead_sequence q on q.id = e.sequence_id
 		left join candidate c on c.id = e.candidate_id
 		where s.owner_user_id = ${owner} and s.recipient_email = any(${recipients}::text[])
 			and e.status in ('active', 'completed', 'paused') and (
@@ -1714,6 +1895,7 @@ async function replyingLead(
 	tx: Transaction<DB>,
 	owner: string,
 	candidateId: string,
+	sequenceName: string,
 ) {
 	const candidate = await candidateById(tx, candidateId, true);
 	if (candidate?.promoted_party_id) return candidate.promoted_party_id;
@@ -1722,6 +1904,7 @@ async function replyingLead(
 		id: candidate.id,
 		owner,
 		stage: "engaged",
+		sequenceName,
 	});
 	return "party_id" in claimed ? claimed.party_id : null;
 }
@@ -1750,7 +1933,12 @@ async function applyOutreachResponse(
 		} else if (status === "stopped_reply") {
 			if (!stopped.includes(match.enrollment_id)) return null;
 			if (!partyId && match.candidate_id)
-				partyId = await replyingLead(tx, owner, match.candidate_id);
+				partyId = await replyingLead(
+					tx,
+					owner,
+					match.candidate_id,
+					match.sequence_name,
+				);
 			if (partyId)
 				await sql`update lead_sequence_enrollment set party_id = ${partyId}
 					where id = ${match.enrollment_id} and party_id is null`.execute(tx);

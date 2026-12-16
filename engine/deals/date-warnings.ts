@@ -546,6 +546,45 @@ function buildPushPayload(
 	};
 }
 
+function currentWarningOccurrence(tx: Transaction<DB>) {
+	return sql`cd.status = 'open' and cd.due_on = w.applicable_due_on
+		and d.owner_user_id = w.owner_id and owner.is_account_partner
+		and d.id in (${selectDateDeals(tx).select("d.id")})
+		and w.offset_days = any(${activeOffsetsSql})`;
+}
+
+export async function currentContractWarningPush(
+	tx: Transaction<DB>,
+	id: string,
+	userId: string,
+	at: string,
+) {
+	await sql`select set_config('engine.job', 'contract_date_warnings', true)`.execute(
+		tx,
+	);
+	const { rows } = await sql`
+		select from contract_date_warning w
+		join critical_date cd on cd.id = w.critical_date_id
+		join deal d on d.id = cd.deal_id
+		join app_user owner on owner.id = w.owner_id
+		left join contract_date_warning_preference pref on pref.user_id = w.owner_id
+		join home_update u on u.user_id = w.owner_id and u.deal_id = w.deal_id
+			and u.checklist_item_ref = 'contract-date-warning:' || w.critical_date_id::text || ':' || w.offset_days::text
+			and u.due_on = w.applicable_due_on
+		where w.id = ${id}::uuid and w.owner_id = ${userId}::uuid
+			and w.warning_on = (${at}::timestamptz at time zone 'America/Chicago')::date
+			and ${currentWarningOccurrence(tx)}
+			and coalesce(pref.push_enabled, true)
+			and u.read_at is null
+			and not exists (
+				select from home_mark m
+				where (m.user_id, m.item_kind, m.item_id) = (u.user_id, 'home_update', u.id)
+					and m.disposition = 'dropped'
+			)
+	`.execute(tx);
+	return rows.length > 0;
+}
+
 async function claimNextWarningPush(
 	tx: Transaction<DB>,
 	now: Date,
@@ -583,14 +622,7 @@ async function claimNextWarningPush(
 			w.owner_id, w.warning_on::text, w.effective_scheduled_for::text as scheduled_for,
 			w.dedupe_key, cd.kind, w.push_payload,
 			(w.warning_on < clock.today) as missed_day,
-			(
-				cd.status = 'open'
-				and cd.due_on = w.applicable_due_on
-				and d.owner_user_id = w.owner_id
-				and owner.is_account_partner
-				and d.id in (${selectDateDeals(tx).select("d.id")})
-				and w.offset_days = any(${activeOffsetsSql})
-			) as still_eligible,
+			(${currentWarningOccurrence(tx)}) as still_eligible,
 			(
 				w.push_state = 'pending'
 				and pref.effective_from is not null

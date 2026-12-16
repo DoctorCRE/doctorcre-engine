@@ -200,7 +200,9 @@ function SequenceEditor({
           <p className="lead-management-muted">
             Personalization fields{" "}
             <code>
-              {"{{first_name}}, {{last_name}}, {{practice_name}}, {{city}}, {{corridor_signal}}, {{partner_name}}"}
+              {
+                "{{first_name}}, {{last_name}}, {{practice_name}}, {{city}}, {{partner_name}}, {{practice_signal}}, {{lease_timing}}, {{corridor_signal}}"
+              }
             </code>
           </p>
           {steps.map((step) => (

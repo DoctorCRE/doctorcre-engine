@@ -4,6 +4,7 @@ import type {
 	PracticeDiagnostics,
 	PracticeSource,
 } from "../shared/practice-diagnostics.ts";
+import { SOURCE_HEALTH_V2 } from "../shared/source-health.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -107,7 +108,10 @@ export const jobRuns = new Hono<WriterEnv>().get("/job-runs", async (c) => {
 
 jobRuns.get("/job-runs/sources", async (c) => {
 	c.header("Cache-Control", "private, no-store");
-	const invalid = checkFields(new URL(c.req.url).searchParams, []);
+	const params = new URL(c.req.url).searchParams;
+	const invalid = checkFields(params, ["contract"], {
+		vocabularies: { contract: [SOURCE_HEALTH_V2] },
+	});
 	if (invalid) return refuse(c, invalid);
 	return answerNextRead(c, "read-source-health", async (db, id) => {
 		const outlook = await readOutlookRuns(db, id);
@@ -119,7 +123,12 @@ jobRuns.get("/job-runs/sources", async (c) => {
 					return null;
 				})
 			: null;
-		return readSourceHealth(db, outlook, doc);
+		return readSourceHealth(
+			db,
+			outlook,
+			doc,
+			params.get("contract") === SOURCE_HEALTH_V2,
+		);
 	});
 });
 

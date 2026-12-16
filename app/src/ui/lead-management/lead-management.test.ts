@@ -726,6 +726,10 @@ test("CoStar sends CSV as text and reads the import counts", async () => {
 test("Sources shows capture cadence and verifier mode and reports Florida import results", async (t) => {
   const fileText = "name\tlicense\nExample Practice\tEXAMPLE";
   let verifier: object = { provider: "local-mx", paid: false, last_checked_at: timestamp };
+  const lastStatus = new Map([
+    ["nppes-weekly", "failed"],
+    ["sunbiz-fl-daily", "returned_nothing"],
+  ]);
   const uploads = [
     Response.json({ error: "invalid_csv" }, { status: 400 }),
     new Response(null, { status: 413 }),
@@ -738,7 +742,7 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
     ["sunbiz-fl-daily", "Sunbiz Formations", "Daily"],
     ["fl-doh-licensure", "Florida Licensure", "Drop-in"],
     ["practice-website", "Practice Website Check", "Daily"],
-  ];
+  ] as const;
   const view = await hub(t, "mode=live&tab=sources", (path, init) => {
     if (path === "/imports/fl-doh") {
       assert.equal(init.method, "POST");
@@ -754,7 +758,7 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
         id,
         name,
         enabled: true,
-        last_status: "ok",
+        last_status: lastStatus.get(id) ?? "ok",
         last_ok_at: timestamp,
         items_last_run: 1,
       })),
@@ -764,9 +768,13 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
     };
   });
   const health = Array.from(view.document.querySelectorAll("section"), (section) => section.textContent);
-  for (const [, name, cadence] of status)
+  const labels = new Map([
+    ["nppes-weekly", "Last run failed"],
+    ["sunbiz-fl-daily", "Returned nothing"],
+  ]);
+  for (const [id, name, cadence] of status)
     assert.ok(
-      health.some((text) => text.includes(`${name}${cadence}Up to date`)),
+      health.some((text) => text.includes(`${name}${cadence}${labels.get(id) ?? "Up to date"}`)),
       `Found ${name} health`,
     );
   assert.match(view.document.body.textContent, /Local mail-server checkLast check .*CT/);

@@ -293,6 +293,36 @@ export async function savePlan(
 	return planSnapshot(db, deal_id, id).executeTakeFirstOrThrow();
 }
 
+async function savePartnerPlan(db: Db, request: PlanSave) {
+	const plan = await savePlan(db, request);
+	await linkTourProperties(
+		db,
+		request.deal_id,
+		plan.stops.map(({ property_id }) => property_id),
+	);
+	return plan;
+}
+
+async function linkTourProperties(
+	db: Db,
+	deal_id: string,
+	propertyIds: Iterable<string>,
+) {
+	await db
+		.insertInto("deal_property")
+		.values(
+			Array.from(propertyIds, (property_id) => ({
+				deal_id,
+				property_id,
+				changed_at,
+			})),
+		)
+		.onConflict((conflict) =>
+			conflict.columns(["deal_id", "property_id"]).doNothing(),
+		)
+		.execute();
+}
+
 const newPropertyDetails = ({
 	address,
 	name,
@@ -365,6 +395,7 @@ async function completePlan(
 			...[...parties].map((party_id) => ({ party_id })),
 		],
 	});
+	await linkTourProperties(db, deal_id, visited);
 	await db
 		.updateTable("tour_plan")
 		.set({ completed_activity_id: activity_id })
@@ -492,7 +523,7 @@ export const dealTours = new Hono<DatabaseEnv & NextSaveEnv>()
 			c,
 			"create-tour-plan",
 			(body) => parsePlan(body, c.req.param("deal")),
-			savePlan,
+			savePartnerPlan,
 			201,
 		),
 	)
@@ -501,7 +532,7 @@ export const dealTours = new Hono<DatabaseEnv & NextSaveEnv>()
 			c,
 			"edit-tour-plan",
 			(body) => parsePlan(body, c.req.param("deal"), c.req.param("tour")),
-			savePlan,
+			savePartnerPlan,
 		),
 	)
 	.post(`${tourPath}/complete`, (c) =>

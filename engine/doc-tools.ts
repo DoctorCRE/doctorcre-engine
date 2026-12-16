@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { WORKSPACES } from "../shared/deals.ts";
 import { storedSelfNote } from "./activity/filing-evidence.ts";
 import {
 	documentClauseContext,
@@ -98,8 +99,14 @@ import {
 	findDocRecords,
 	readCatchUpDeal,
 	readDealDiscrepancies,
+	readDocCriticalDates,
+	readDocDealBoard,
+	readDocLeases,
+	readDocOpportunity,
+	readDocOpportunityWeek,
 	readDocRecord,
 	readDocRecordPick,
+	readDocUnpaidInvoices,
 	type Source,
 	tourStopKind,
 } from "./doc-reads.ts";
@@ -178,6 +185,20 @@ const chartUnit = z
 	.nullable();
 const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const day = z.iso.date();
+const pageInput = z.strictObject({
+	limit: z.int().min(1).max(25).optional(),
+	offset: z.int().nonnegative().optional(),
+});
+const datedPage = pageInput
+	.extend({ from: day, to: day })
+	.refine(({ from, to }) => from >= "0001-01-01" && from <= to, {
+		message: "Use an inclusive date range with from on or before to",
+	});
+const leasePage = pageInput
+	.extend({ from: day.optional(), to: day.optional() })
+	.refine(({ from, to }) => !from || !to || from <= to, {
+		message: "Use from on or before to",
+	});
 const diagramText = /(?:[^"()[\]{}|;#<>`@~\p{Cc}]+|"[^"#<>`\p{Cc}]+")/u.source;
 const flowKeyword =
 	/(?:class|classDef|click|default|end|flowchart|graph|href|interpolate|linkStyle|style|subgraph|swimlane-beta|_blank|_parent|_self|_top)\b/
@@ -2292,6 +2313,28 @@ export function registerDocTools(
 		return read(run, { optional, pool: "knowledge_reads" });
 	}
 
+	function readPage<T extends { citation: Source }>(
+		{ limit = 20, offset = 0 }: z.infer<typeof pageInput>,
+		load: (db: Transaction<DB>) => Promise<{ items: T[] }>,
+	) {
+		return read(
+			async (db, { remember }) => {
+				const { items, ...details } = await load(db);
+				const end = offset + limit;
+				return {
+					...details,
+					items: items.slice(offset, end).map(({ citation, ...row }) => ({
+						...row,
+						...remember(citation),
+					})),
+					total: items.length,
+					next_offset: end < items.length ? end : null,
+				};
+			},
+			{ optional: true },
+		);
+	}
+
 	server.registerTool(
 		"search_knowledge",
 		{
@@ -2779,7 +2822,7 @@ export function registerDocTools(
 		"read",
 		{
 			description:
-				"Read the exact deal, client or lead picked in turn.context or a comparison using kind:id. Otherwise use a source returned by find, a vendor:<id> from find_vendors or turn context, or reply_draft:<id> from turn context. If email.body_truncated is true the original message continues beyond the excerpt. For a new email use the exact skill record from turn context. For open deal discrepancies use open_discrepancies, which includes older notes beyond recent activity.",
+				"Read a deal, client or lead picked in turn context, picked for comparison, or returned as a source this claim. Lead reads include research and recorded signals. Use vendor:<id> from find_vendors or context, or reply_draft:<id> from context. If email.body_truncated is true the original message continues beyond the excerpt. For a new email use the exact skill record from context. Use open_discrepancies for older deal discrepancies.",
 			inputSchema: z.strictObject({
 				source,
 				paths: z.array(pathKey).min(1).optional(),
@@ -3278,6 +3321,100 @@ export function registerDocTools(
 			annotations: { readOnlyHint: true },
 		},
 		(input) => read((db) => searchLeadReservoir(db, input), { optional: true }),
+	);
+	const readOnlyAnnotations = { readOnlyHint: true };
+	server.registerTool(
+		"list_deals",
+		{
+			description:
+				"List the Deals board pipeline, including closed and lost deals. Optional workspace.",
+			inputSchema: pageInput.extend({
+				workspace: z.enum(WORKSPACES).optional(),
+			}),
+			annotations: readOnlyAnnotations,
+		},
+		(input) =>
+			readPage(input, (db) => readDocDealBoard(db, partner, input.workspace)),
+	);
+	server.registerTool(
+		"list_critical_dates",
+		{
+			description:
+				"List critical dates across deals from and to inclusive (YYYY-MM-DD).",
+			inputSchema: datedPage,
+			annotations: readOnlyAnnotations,
+		},
+		(input) =>
+			readPage(input, (db) => readDocCriticalDates(db, partnerId, input)),
+	);
+	server.registerTool(
+		"list_leases_ending",
+		{
+			description:
+				"List current leases ending within the next 24 months. Optional expiration date range.",
+			inputSchema: leasePage,
+			annotations: readOnlyAnnotations,
+		},
+		(input) => readPage(input, (db) => readDocLeases(db, "ending", input)),
+	);
+	server.registerTool(
+		"list_lease_decisions",
+		{
+			description:
+				"List upcoming lease decisions by renewal notice or expiration date. Optional date range.",
+			inputSchema: leasePage,
+			annotations: readOnlyAnnotations,
+		},
+		(input) => readPage(input, (db) => readDocLeases(db, "decisions", input)),
+	);
+	server.registerTool(
+		"list_weekly_opportunities",
+		{
+			description:
+				"List this week's accessible practices, follow-ups, replies, and prepared outreach.",
+			inputSchema: pageInput,
+			annotations: readOnlyAnnotations,
+		},
+		(input) => readPage(input, (db) => readDocOpportunityWeek(db, partnerId)),
+	);
+	server.registerTool(
+		"read_opportunity",
+		{
+			description:
+				"Read a practice's opportunity brief and research gaps using a lead or client source from this claim or its context.",
+			inputSchema: z.strictObject({ source }),
+			annotations: readOnlyAnnotations,
+		},
+		({ source }) =>
+			read(
+				async (db, { remember }) => {
+					const pick = sourceFor(state, source)?.ref ?? selected;
+					if (
+						!pick ||
+						(pick.kind !== "lead" && pick.kind !== "client") ||
+						source !== docSourceKey(pick)
+					)
+						return null;
+					const profile = await readDocOpportunity(db, partnerId, {
+						kind: pick.kind,
+						id: pick.id,
+					});
+					return (
+						profile && { brief: profile.brief, ...remember(profile.citation) }
+					);
+				},
+				{ optional: true },
+			),
+	);
+	server.registerTool(
+		"list_unpaid_invoices",
+		{
+			description:
+				"List unpaid invoices and their commission installments across deals.",
+			inputSchema: pageInput,
+			annotations: readOnlyAnnotations,
+		},
+		(input) => readPage(input, readDocUnpaidInvoices),
 	);
 	registerDebriefReadTool(
 		server,

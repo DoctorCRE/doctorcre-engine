@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { watch } from "node:fs";
 import {
 	mkdir,
 	mkdtempDisposable,
@@ -11,6 +10,7 @@ import {
 	readFile,
 	realpath,
 	rename,
+	stat,
 	symlink,
 	unlink,
 	writeFile,
@@ -263,11 +263,11 @@ if (process.platform === "darwin") {
 			console.log(JSON.stringify(openDocLocalWriter(journal)(job, folder, Buffer.from(bytes, 'base64'))));
 		`;
 		async function write(id: string, destination = target) {
-			const child = spawn(process.execPath, [
-				"--input-type=module",
-				"-e",
-				program,
-			]);
+			const child = spawn(
+				process.execPath,
+				["--input-type=module", "-e", program],
+				{ stdio: ["pipe", "pipe", "inherit"], timeout: 20_000 },
+			);
 			const output = new Response(Readable.toWeb(child.stdout)).text();
 			child.stdin.end(
 				JSON.stringify({
@@ -409,12 +409,9 @@ if (process.platform === "darwin") {
 			const target = resolveDocLocalTarget(link, folder, `Nested/${name}`);
 			assert.ok(!("reason" in target));
 			const operation = randomUUID();
-			const staged = Promise.withResolvers<void>();
-			const watcher = watch(parent, (_event, filename) => {
-				if (filename === `.doc-${operation}.tmp`) staged.resolve();
-			});
+			const staged = join(parent, `.doc-${operation}.tmp`);
 			await using lock = await open(join(journal, ".writer-lock"), "r+");
-			const helper = spawn(
+			using helper = spawn(
 				join(journal, "doc-local-publish"),
 				[
 					folder.canonical_root,
@@ -430,27 +427,24 @@ if (process.platform === "darwin") {
 					"create",
 					parent,
 				],
-				{ stdio: ["pipe", "pipe", "pipe", lock.fd] },
+				{ stdio: ["pipe", "pipe", "inherit", lock.fd], timeout: 20_000 },
 			);
+			await once(helper, "spawn");
 			const { stdin, stdout } = helper;
 			assert.ok(stdin && stdout);
 			const output = new Response(Readable.toWeb(stdout)).text();
 			const closed = once(helper, "close");
-			try {
-				await Promise.race([
-					staged.promise,
-					closed.then(() =>
-						assert.fail("writer exited before the stage barrier"),
-					),
-				]);
-				await change();
-				stdin.end(bytes);
-				assert.deepEqual(await closed, [0, null]);
-				return (await output).trim();
-			} finally {
-				watcher.close();
-				if (helper.exitCode === null) helper.kill();
+			while (!(await stat(staged, { throwIfNoEntry: false }))) {
+				const status = helper.signalCode ?? helper.exitCode;
+				if (status !== null)
+					assert.fail(
+						`writer exited before staging (${status}) ${(await output).trim()}`,
+					);
 			}
+			await change();
+			stdin.end(bytes);
+			assert.deepEqual(await closed, [0, null]);
+			return (await output).trim();
 		}
 		assert.equal(
 			await race(() => writeFile(join(parent, name), "Competing file")),

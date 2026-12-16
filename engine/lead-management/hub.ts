@@ -327,7 +327,13 @@ async function promotionBlock(tx: Transaction<DB>, id: string) {
 	return row?.block ?? null;
 }
 
-type ClaimInput = { id: string; owner: string; stage: "new" | "engaged" };
+type ClaimInput = {
+	id: string;
+	owner: string;
+} & (
+	| { stage: "new"; sequenceName?: never }
+	| { stage: "engaged"; sequenceName: string }
+);
 
 export async function promoteCandidate(tx: Transaction<DB>, input: ClaimInput) {
 	const claimed = await claimCandidate(tx, input);
@@ -337,7 +343,7 @@ export async function promoteCandidate(tx: Transaction<DB>, input: ClaimInput) {
 
 export async function claimCandidate(
 	tx: Transaction<DB>,
-	{ id, owner, stage }: ClaimInput,
+	{ id, owner, stage, sequenceName }: ClaimInput,
 ): Promise<{ party_id: string; promoted: boolean } | { block: ProspectBlock }> {
 	const candidate = await candidateById(tx, id, true);
 	if (!candidate) throw new LeadManagementError(404, "not_found");
@@ -363,9 +369,10 @@ export async function claimCandidate(
 	const npi = field("npi");
 	const party = (
 		await sql<{ id: string }>`
-		insert into party (kind, name, city, npi, how_found)
+		insert into party (kind, name, city, npi, how_found, how_found_detail)
 		select ${entity}, c.name, ${candidate.city},
-			case when pg_input_is_valid(${npi}, 'npi') then ${npi}::npi end, 'public_records'
+			case when pg_input_is_valid(${npi}, 'npi') then ${npi}::npi end,
+			${sequenceName === undefined ? "public_records" : "cold_outreach"}, ${sequenceName ?? null}
 		from candidate c
 		where c.id = ${id} and c.status = 'unreviewed'
 		returning id
