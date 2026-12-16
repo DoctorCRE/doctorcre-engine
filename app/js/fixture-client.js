@@ -2341,6 +2341,9 @@ export async function createFixtureClient(opts = {}) {
     },
 
     // The authenticated caller selects the feed. unread_count covers all rows, not the limited page.
+    ...(Array.isArray(seed.ranked_home?.items) && {
+      async rankedHomeCount() { return seed.ranked_home.items.length; },
+    }),
     async updatesCount() {
       const feed = await this.notificationFeed({ limit: 1 });
       return { unread_count: feed.unread_count };

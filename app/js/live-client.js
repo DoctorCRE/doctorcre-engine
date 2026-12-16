@@ -813,6 +813,13 @@ export function createLiveClient(opts = {}) {
     async morningBrief({ signal, fresh } = {}) { return fresh ? rawRpc('morning-brief', {}, signal, readTimeoutMs) : rpc('morning-brief', {}, signal); },
 
     async updates() { return parseUpdates(await engineRead('/api/engine/updates')); },
+    ...(page?.hasAttribute('data-home-today-from-engine') && {
+      async rankedHomeCount() {
+        const ranked = await engineRead('/api/engine/doc/work/ranked');
+        if (!Array.isArray(ranked?.items)) throw Error('Invalid Home ranking.');
+        return ranked.items.length;
+      },
+    }),
     async updatesCount() { return parseUpdatesCount(await engineRead('/api/engine/updates/count')); },
     async markUpdatesRead(args) {
       return parseMarkedUpdates(await engineSave('/api/engine/updates/read', args), args.update_ids);

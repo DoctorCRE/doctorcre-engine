@@ -256,3 +256,54 @@ test("an agenda outage keeps confirmed lead follow-ups ahead of less overdue mov
 	assert.equal(items[0]?.rank_reason, "6 days overdue");
 	assert.deepEqual(items, before.items);
 });
+
+test("only undecided suggestions move off Home and Ask Doc at 21 days", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const older = randomUUID(),
+		boundary = randomUUID(),
+		current = randomUUID();
+	const property = randomUUID(),
+		feedback = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into property (id, address) values ('${property}', 'Example Suite');
+		insert into home_update (id, user_id, deal_id, kind, what, property_id, created_at)
+			values ('${feedback}', '${owner}', '${deal}', 'tour_feedback', 'Check parking', '${property}', '2025-11-01');
+		insert into deal (id, name, owner_user_id) values ('${older}', 'Old plans', '${owner}'), ('${current}', 'Current plans', '${owner}');
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job, created_at)
+			select id::uuid, 'workflow_step', case when age = 21 then '${deal}'::uuid else id::uuid end, title, 'Example', 'workflow_suggestions',
+				'${at}'::timestamptz - age * interval '1 day'
+			from (values ('${older}', 'Old plans', 22), ('${boundary}', 'Boundary plans', 21), ('${current}', 'Current plans', 20)) as p(id,title,age);
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+			select '${owner}', 'proposal', id, 2, created_at from proposal where kind = 'workflow_step';
+		commit;
+	`);
+	const home = await rank();
+	assert.deepEqual(home.unavailable_sources, []);
+	const ids = home.items.map((item) => item.record.ref.id);
+	assert.ok(ids.includes(current));
+	assert.ok(ids.includes(feedback));
+	assert.ok(!ids.includes(older) && !ids.includes(boundary));
+	assert.deepEqual(
+		home.older_suggestions.map((item) => item.id).sort(),
+		[older, boundary].sort(),
+	);
+	const doc = await nextPartnerRead(connectionString, "joe", (tx) =>
+		docLinkOwnerTransaction(connectionString, owner, (ownerDb) =>
+			readDocAttention(tx, owner, "joe", at, undefined, ownerDb),
+		),
+	);
+	assert.deepEqual(doc.items, home.items.slice(0, 20));
+	assert.equal(doc.total, home.items.length);
+	assert.equal(
+		(
+			await db.query(
+				"select id from proposal where kind = 'workflow_step' and status = 'pending'",
+			)
+		).rowCount,
+		3,
+	);
+});

@@ -1276,3 +1276,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 @media (max-width: 767px) {
   .home-doc-strip-action .v2-btn { min-block-size: 44px; }
 }
+
+.app-shell-nav-row [data-home-count] {
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-3);
+}
