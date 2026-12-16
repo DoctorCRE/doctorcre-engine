@@ -3070,6 +3070,12 @@ test("both mailbox copies refuse a self-note reply and leave its unrelated draft
 	);
 	assert.equal(copyStatus, 201);
 	assert.equal(copy.activity_id, activity_id);
+	await db.query(`begin; set local engine.job='old_system';
+		update email set authored=body, history='' where activity_id='${activity_id}';
+		with filed as (
+			insert into deal(name,owner_user_id) values ('Glasswing Plaza','${id(1)}') returning id
+		) insert into activity_about(activity_id,deal_id) select '${activity_id}',id from filed;
+		commit`);
 	for (const caller of [job, otherMailbox]) {
 		const [refused, result] = await post(
 			"reply-drafts",

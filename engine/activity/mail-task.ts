@@ -14,6 +14,7 @@ import {
 	orNull,
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { storedSelfNote } from "./filing-evidence.ts";
 import { lockEmail } from "./next-record.ts";
 
 export type Range = { start: number; end: number };
@@ -174,6 +175,7 @@ type MailSource = {
 	history: string | null;
 	happened_at: string;
 	revision: string;
+	self_note: boolean;
 	sender: Actor;
 	direct: Actor[];
 };
@@ -215,6 +217,7 @@ async function lockMailSource(
 	} = await sql<MailSource>`
 		select e.body, e.authored, e.history, to_json(a.happened_at) #>> '{}' as happened_at,
 			${mailRevision(sql.val(activity_id), sql.val(user_id))} as revision,
+			${storedSelfNote(sql.ref("e.activity_id"), sql.val(user_id))} as self_note,
 			${actor(sql.ref("e.sender"), user_id)} as sender,
 			coalesce((select jsonb_agg(${actor(sql.ref("r.address"), user_id)} order by r.position)
 				from email_recipient r where r.activity_id = e.activity_id and r.kind = 'to'), '[]') as direct
@@ -247,7 +250,8 @@ function groundedOnce(body: string, ranges: Range[], span: Span) {
 }
 
 /** The mailbox's direction and the sole direct recipient decide who spoke and who owes. */
-function direction({ sender, direct: [to, ...others] }: MailSource) {
+function direction({ self_note, sender, direct: [to, ...others] }: MailSource) {
+	if (self_note) return "sent";
 	if (!to || others.length) return null;
 	if (sender === "mine" && to === "other") return "sent";
 	if (sender === "other" && to === "mine") return "inbound";
@@ -294,6 +298,7 @@ export async function checkTypedMail(
 	if (
 		!ranges ||
 		!event ||
+		(source.self_note && event !== "sent_promise") ||
 		!proofHeld ||
 		mail.truncated !== modelTextTruncated(source.body) ||
 		mail.truncated ||
@@ -322,6 +327,18 @@ export async function checkTypedMail(
 
 export type MailTarget = { kind: "deal" | "party"; id: string };
 
+export const mailTaskLink = (activity: Expression<string>) => sql`
+	select (array_agg(aa.deal_id))[1] as deal_id, (array_agg(aa.party_id))[1] as party_id
+	from activity_about aa
+	where aa.activity_id = ${activity} and (
+		aa.deal_id is not null or (
+			aa.party_id is not null and not exists (select from app_user u where u.id = aa.party_id)
+			and not exists (select from activity_about d where d.activity_id = aa.activity_id and d.deal_id is not null)
+			and not exists (select from proposal p where p.activity_id = aa.activity_id and p.status = 'pending'
+				and p.kind in ('file_to_deal', 'possible_new_deal'))
+		)
+	) having count(*) = 1`;
+
 /** The email's only deal, or with no deal and no filing pending, its only outside party; a step the partner already has there occupies it. */
 export async function mailTargetEligible(
 	tx: Transaction<DB>,
@@ -337,22 +354,14 @@ export async function mailTargetEligible(
 	const inbound = request.mail_event.startsWith("inbound_");
 	const { rows } = await sql<{ eligible: boolean }>`
 		select (case when ${target.kind} = 'deal' then
-			(select array_agg(distinct aa.deal_id) from activity_about aa
-				where aa.activity_id = ${activity_id}::uuid and aa.deal_id is not null) = array[${target.id}::uuid]
-			and exists (select from deal d where d.id = ${target.id}::uuid and d.parked_at is null
+			l.deal_id = ${target.id}::uuid and exists (select from deal d where d.id = l.deal_id and d.parked_at is null
 				and (d.owner_user_id = ${user_id}::uuid or ${inbound})
 				and coalesce((select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1), '')
 					not in ('closed', 'dead'))
-		else
-			not exists (select from activity_about aa where aa.activity_id = ${activity_id}::uuid and aa.deal_id is not null)
-			and (select array_agg(distinct aa.party_id) from activity_about aa
-				where aa.activity_id = ${activity_id}::uuid and aa.party_id is not null
-					and not exists (select from app_user u where u.id = aa.party_id)) = array[${target.id}::uuid]
-			and not exists (select from proposal p where p.activity_id = ${activity_id}::uuid and p.status = 'pending'
-				and p.kind in ('file_to_deal', 'possible_new_deal'))
-		end) and not (${open_work} and exists (select from next_step s
+		else l.party_id = ${target.id}::uuid end) and not (${open_work} and exists (select from next_step s
 			where s.owner_party_id = ${user_id}::uuid and s.status = 'open' and s.item_title is null
 				and case when ${target.kind} = 'deal' then s.deal_id else s.party_id end = ${target.id}::uuid)) as eligible
+		from (${mailTaskLink(sql.val(activity_id))}) l
 	`.execute(tx);
 	return rows[0]?.eligible === true;
 }
@@ -379,7 +388,15 @@ export async function mailStatementCurrent(
 	const ranges =
 		source && authoredRanges(source.body, source.authored, source.history);
 	const way = source && direction(source);
-	if (!source || !ranges || !way || !request.mail_event.startsWith(`${way}_`))
+	if (
+		!source ||
+		!ranges ||
+		!way ||
+		!request.mail_event.startsWith(`${way}_`) ||
+		(source.self_note &&
+			(request.mail_event !== "sent_promise" ||
+				modelTextTruncated(source.body)))
+	)
 		return false;
 	return (
 		ranges.reduce(

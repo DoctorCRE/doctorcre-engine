@@ -819,3 +819,72 @@ test("the mail queue distinguishes a verified self note from a personal address 
 		commit`);
 	assert.equal(await read(), false);
 });
+
+test("only a filed and split self note returns when either arrives late, once per cursor", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(async () => {
+		await db.query("rollback");
+		await cleanup();
+	});
+	const [owner, party, deal, filed, split, ordinary, waiting] = Array.from(
+		{ length: 7 },
+		randomUUID,
+	);
+	const capture = { job: "mail_capture", for_user: "example" };
+	const page = async (query = "") => {
+		const [status, result] = await save(
+			capture,
+			`router-queue${query}`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 200, JSON.stringify(result));
+		return {
+			ids: (result.emails as { activity_id: string }[]).map(
+				(row) => row.activity_id,
+			),
+			cursor: result.next_cursor,
+		};
+	};
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party (id,kind,name) values ('${owner}','person','Example Owner'), ('${party}','person','Example Designer');
+		insert into app_user (id,slug,is_account_partner) values ('${owner}','example',true);
+		insert into party_email(party_id,address,label) values ('${owner}','owner@example.test','work');
+		insert into deal(id,name,owner_user_id) values ('${deal}','Example Plaza','${owner}');
+		set local engine.job='mail_capture'; set local engine.user_id='${owner}';
+		insert into activity(id,kind,happened_at) values ('${filed}','email',now()-interval '42 days'),
+			('${split}','email',now()-interval '41 days'), ('${ordinary}','email',now()-interval '40 days'),
+			('${waiting}','email',now()-interval '1 hour');
+		insert into email(activity_id,message_id,sender,subject,body)
+			select id,id::text,case when id='${ordinary}' then 'other@example.test' else 'owner@example.test' end,
+			'Example tour','Call the designer tomorrow.' from activity;
+		insert into email_recipient(activity_id,position,kind,address) select id,0,'to','owner@example.test' from activity;
+		insert into email_mailbox(activity_id,user_id) select id,'${owner}' from activity;
+		insert into activity_about(activity_id,deal_id,created_at) values ('${split}','${deal}',now()-interval '40 days');
+		update email set authored=body,history='' where activity_id in ('${filed}','${ordinary}','${waiting}');
+		commit`);
+	assert.deepEqual((await page()).ids, []);
+	await db.query(`begin; set local engine.job='old_system';
+		alter table email_mailbox disable trigger stamp_change;
+		update email_mailbox set changed_at=now()-interval '40 days';
+		alter table email_mailbox enable trigger stamp_change;
+		alter table email disable trigger stamp_change;
+		update email set changed_at=now()-interval '40 days' where activity_id='${filed}';
+		alter table email enable trigger stamp_change;
+		insert into activity_about(activity_id,party_id) values ('${filed}','${party}'), ('${filed}','${owner}'), ('${ordinary}','${party}');
+		commit`);
+	assert.deepEqual((await page()).ids, [filed]);
+	await db.query(`begin; set local engine.user_id='${owner}';
+		update email set authored=body,history='' where activity_id='${split}'; commit`);
+	assert.deepEqual(await page("?limit=1"), { ids: [filed], cursor: filed });
+	assert.deepEqual(await page(`?limit=1&after=${filed}`), {
+		ids: [split],
+		cursor: null,
+	});
+	await db.query(`begin; set local engine.job='old_system';
+		update activity_about set created_at=now()-interval '5 days' where activity_id='${filed}';
+		delete from activity_about where activity_id='${split}'; commit`);
+	assert.deepEqual((await page()).ids, []);
+	assert.deepEqual((await page("?days=7")).ids, [filed]);
+});

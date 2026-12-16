@@ -7,6 +7,7 @@ import {
 	filedDealRequest,
 	filingReviewNeeded,
 	filingScope,
+	storedSelfNote,
 } from "./activity/filing-evidence.ts";
 import {
 	type CheckedMail,
@@ -16,7 +17,6 @@ import {
 	mailStatementCurrent,
 	mailStillReadable,
 	mailTargetEligible,
-	type TypedMail,
 } from "./activity/mail-task.ts";
 import { linkActivity, lockEmail } from "./activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
@@ -411,8 +411,7 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 				fit(b, shape, ["idempotency_key", "kind", "activity_id", "evidence"]),
 			async (tx, r) => {
 				const stamp = c.get("stamp");
-				const typed =
-					r.mail && (await checkMailTask(tx, stamp, { ...r, mail: r.mail }));
+				const typed = await checkMailTask(tx, stamp, r);
 				if (typed && "proposal_id" in typed) return typed;
 				if (stamp.job === "mail_capture" && r.kind === "next_step") {
 					if (
@@ -483,6 +482,13 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 		refuse(c, new Refusal(403, "user_decides")),
 	);
 
+async function isSelfNote(tx: Transaction<DB>, activity: string) {
+	const { self_note } = await tx
+		.selectNoFrom(storedSelfNote(sql.val(activity)).as("self_note"))
+		.executeTakeFirstOrThrow();
+	return self_note;
+}
+
 const MAIL_TASK_FIELDS = new Set([
 	"idempotency_key",
 	"kind",
@@ -498,8 +504,13 @@ const MAIL_TASK_FIELDS = new Set([
 async function checkMailTask(
 	tx: Transaction<DB>,
 	stamp: Stamp,
-	r: Fitted<typeof shape> & { mail: TypedMail },
+	r: Fitted<typeof shape>,
 ) {
+	if (!r.mail) {
+		if (r.kind === "next_step" && (await isSelfNote(tx, r.activity_id)))
+			return fail(400, "invalid_field_value", { fields: ["mail"] });
+		return null;
+	}
 	const owner = await mailPartner(tx, stamp);
 	const extra = Object.keys(r).filter((field) => !MAIL_TASK_FIELDS.has(field));
 	const target = r.deal_id
@@ -516,6 +527,7 @@ async function checkMailTask(
 		return fail(400, "invalid_field_value", { fields: [...extra, "mail"] });
 	const mail = await checkTypedMail(tx, {
 		...r,
+		mail: r.mail,
 		user_id: owner,
 		kind: "next_step",
 	});
@@ -957,6 +969,17 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						})))
 				)
 					return fail(409, "version_conflict", { reason: "review_in_doc" });
+				if (
+					accepts &&
+					p.kind === "next_step" &&
+					p.activity_kind === "email" &&
+					!p.mail_event &&
+					p.activity_id &&
+					(await isSelfNote(tx, p.activity_id))
+				)
+					return fail(409, "version_conflict", {
+						reason: "mail_source_changed",
+					});
 				if (
 					accepts &&
 					p.mail_event &&

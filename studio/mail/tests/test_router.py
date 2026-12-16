@@ -1723,28 +1723,115 @@ class InboundReplayTests(unittest.TestCase):
                                          harness, NOW)
 
 
+class SelfNoteRoutingTests(unittest.TestCase):
+    queue = "/jobs/router-queue?days=3&limit=200"
+    statement = "Call the designer tomorrow."
+    reminder = {**STEP_ROW, "what": "Call the designer", "evidence": statement,
+                "duty": duty(statement, "the designer", "promise", "tomorrow")}
+
+    def setUp(self):
+        body = "Glasswing Plaza tour. The side entrance works. " + self.statement
+        self.mail = {**email(sender={"address": ACCOUNT, "internal": True}, body=body),
+                     "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}],
+                     "outgoing": True, "self_note": True}
+        self.output = {"response": SENT, "proposals": [self.reminder]}
+        self.page = {"emails": [self.mail], "open_deals": list(owned().values())}
+        self.door = Engine(**{self.queue: self.page, "/jobs/proposals": {}})
+
+    def posts(self):
+        return [(path, body) for method, path, body in self.door.calls if method == "POST" and path != RECHECK]
+
+    def test_slice_one_checkpoint_routes_the_same_activity_once(self):
+        with TemporaryDirectory() as work:
+            path = Path(work) / "state"
+            save(path, {"version": 2, "routed": {}, "reply_recheck": {}, "attempts": {},
+                        "routing_review": {}, "studio_pending": {}})
+            state = read(path)
+            self.assertTrue(route(CONFIG, state, lambda: save(path, state), self.door, lambda *_: self.output, NOW))
+            self.assertIn(DRAFT, read(path)["routed"])
+            self.assertTrue(route(CONFIG, read(path), lambda: None, self.door, self.fail, NOW))
+        [(endpoint, request)] = self.posts()
+        self.assertEqual((endpoint, request["deal_id"], request["evidence"]),
+                         ("/jobs/proposals", DEAL, self.statement))
+        self.assertEqual(request["mail"]["response"], SENT)
+        self.assertEqual(request["mail"]["duty"]["object"]["quote"], "the designer")
+        self.assertEqual(request["idempotency_key"],
+                         key("studio-mail-router-v2", CONFIG.owner, DRAFT, "next_step", REVISION, DEAL))
+
+    def test_only_verified_notes_use_the_restricted_classifier(self):
+        for flag in (True, False, "true", 1, None):
+            with self.subTest(flag=flag), patch("studio.mail.router.subprocess.run") as call:
+                mail = {**self.mail, "self_note": flag}
+                call.return_value = SimpleNamespace(stdout=json.dumps({"structured_output": self.output}))
+                result = classify("cli", "haiku", mail, [], [], TODAY)
+                args = call.call_args.args[0]
+                schema = json.loads(args[args.index("--json-schema") + 1])["properties"]
+                prompt = args[args.index("--system-prompt") + 1]
+                if flag is True:
+                    self.assertEqual(set(schema), {"response", "proposals"})
+                    self.assertEqual(schema["response"]["properties"]["event"]["enum"], ["sent"])
+                    self.assertEqual(schema["proposals"]["maxItems"], 1)
+                    fields = schema["proposals"]["items"]["properties"]
+                    self.assertEqual(fields["kind"]["enum"], ["next_step"])
+                    self.assertNotIn("body", fields)
+                    self.assertNotIn("reply_draft", prompt)
+                    self.assertIn("imperative", prompt)
+                else:
+                    self.assertEqual(prompt, PROMPT)
+                    self.assertEqual(writes({**mail, "deal_id": DEAL}, owned(), proposals=result["proposals"]), [])
+
+    def test_wait_for_a_split_and_one_filing_without_inheriting_a_thread(self):
+        for changes in ({"about": []}, {"about": [{"party_id": CLIENT}, {"party_id": COMPANY}]},
+                        {"mail_source": {"revision": REVISION, "authored": None}}):
+            self.page["emails"] = [{**self.mail, **changes}]
+            state = {}
+            self.assertTrue(route(CONFIG, state, lambda: None, self.door, self.fail, NOW))
+            for name in ("routed", "routing_review", "studio_pending"):
+                self.assertEqual(state[name], {})
+        self.assertEqual(self.posts(), [])
+
+    def test_ignore_other_writes_and_unsupported_promises(self):
+        for change in ({"condition": "reported"}, {"condition": "conditional"}, {"polarity": "negated"},
+                       {"polarity": "unclear"}, {"draft_intent": "chase"}, {"date": {"quote": "yesterday"}},
+                       {"act": "request", "obligor": "to", "beneficiary": "sender", "draft_intent": "chase"}):
+            row = {**self.reminder, "duty": {**self.reminder["duty"], **change}}
+            self.assertEqual(writes({**self.mail, "deal_id": DEAL}, owned(), proposals=[row]), [])
+        for output in ({"response": SENT, "proposals": []}, {"response": HUMAN, "proposals": [self.reminder]},
+                       {"response": SENT, "proposals": [{**self.reminder, "kind": "phase_move"}]},
+                       {"response": SENT, "proposals": [self.reminder, self.reminder]}):
+            self.assertTrue(route(CONFIG, {}, lambda: None, self.door, lambda *_: output, NOW))
+        self.assertEqual(self.posts(), [])
+
+    def test_lost_party_response_reuses_the_plan_only_for_the_same_filed_party_and_promise(self):
+        self.mail.update(about=[{"party_id": CLIENT}], filing_review=True)
+        self.door.routes["/jobs/proposals"] = lambda _: Reply(503)
+        state = {}
+        self.assertFalse(route(CONFIG, state, lambda: None, self.door, lambda *_: self.output, NOW))
+        [(_, first)] = self.posts()
+        self.assertEqual(first["party_id"], CLIENT)
+        self.door.routes["/jobs/proposals"] = {"existing": True}
+        for change in ("party", "request", "reply", "extra", "revision", "quote", "body", "none"):
+            restored = json.loads(json.dumps(state))
+            remaining = restored["studio_pending"][DRAFT]["remaining"]
+            endpoint, request = remaining[0]
+            self.mail["about"] = [{"party_id": COMPANY if change == "party" else CLIENT}]
+            if change == "request":
+                request["mail"]["duty"].update(act="request", draft_intent="chase")
+            if change == "reply":
+                remaining[0] = ["/jobs/reply-drafts", request]
+            if change == "extra":
+                remaining.append([endpoint, request])
+            if change == "revision":
+                request["mail"]["revision"] = "b" * 64
+            if change == "body":
+                request["body"] = "Unrelated draft"
+            if change == "quote":
+                request["mail"]["duty"]["statement"]["start"] = 0
+            if change == "none":
+                self.page["open_steps"] = [{"id": STEP, "party_id": CLIENT, "what": "Call the designer"}]
+            self.assertTrue(route(CONFIG, restored, lambda: None, self.door, self.fail, NOW))
+            self.assertEqual(self.posts(), [(endpoint, first)] * (2 if change == "none" else 1))
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-class SelfNoteRoutingTests(unittest.TestCase):
-    def test_only_verified_self_notes_leave_the_activity_for_later_routing(self):
-        queue = "/jobs/router-queue?days=3&limit=200"
-        for flag in (True, False, "true", 1, None):
-            with self.subTest(flag=flag):
-                mail = {**email(deal=DEAL, sender={"address": ACCOUNT, "internal": True}),
-                        "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}],
-                        "outgoing": True, "self_note": flag}
-                door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())}})
-                state, calls = {}, []
-
-                def model(*args):
-                    calls.append(args)
-                    return {"response": SENT, "proposals": []}
-
-                self.assertTrue(route(CONFIG, state, lambda: None, door, model, NOW))
-                self.assertEqual(len(calls), 0 if flag is True else 1)
-                self.assertEqual([path for method, path, _ in door.calls if method == "POST" and path != RECHECK], [])
-                if flag is True:
-                    for name in ("routed", "routing_review", "studio_pending"):
-                        self.assertEqual(state[name], {})
