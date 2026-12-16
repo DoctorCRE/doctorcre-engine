@@ -4,7 +4,7 @@ import type { DealChangeReceipt, NextDealBoard } from "../../shared/deals.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.mjs";
 
 type BoardCard = Pick<
   NextDealBoard["deals"][number],
@@ -81,6 +81,9 @@ async function openBoard(
   const { page, close } = await browser.newRoutedPage({ viewport: { width: 1440, height: 900 } });
   t.after(close);
   t.after(() => browser.close());
+  // The fixture's initial live hello would repaint the lanes during a drag or layout read.
+  // The URL pattern takes precedence over the harness's context route.
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, () => {});
   await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
     const request = route.request();
     const body = request.postData();
@@ -99,9 +102,13 @@ async function openBoard(
     });
   });
   const boardUrl = `${server.origin}/deals?mode=live`;
-  await page.goto(boardUrl);
   const card = page.locator(`.kanban-card[data-id="${dealId}"]`);
-  await card.waitFor();
+  const waitForBoard = async () => {
+    await page.locator("#boardAsOf[datetime]").waitFor({ state: "attached" });
+    await card.waitFor();
+  };
+  await page.goto(boardUrl);
+  await waitForBoard();
   const question = page.getByRole("dialog", { name: "Move this deal to Legal?" });
   return {
     page,
@@ -132,6 +139,10 @@ async function openBoard(
         await state.boardSync.refreshBoard({ reason: "test-refresh" });
       });
     },
+    async reloadBoard() {
+      await page.reload();
+      await waitForBoard();
+    },
     async signInAs(partner: "joe" | "dell") {
       await page.evaluate(async () => {
         const sessionPath = "/js/private-session.js";
@@ -141,7 +152,7 @@ async function openBoard(
       await page.waitForURL("**/public-shell/session-ended.html");
       actor = partner;
       await page.goto(boardUrl);
-      await card.waitFor();
+      await waitForBoard();
     },
   };
 }
@@ -233,7 +244,7 @@ test("the keyboard move asks the same question", async (t) => {
 });
 
 test("a folded Board phase stays folded for this partner and still accepts a confirmed drop", async (t) => {
-  const { page, card, question, writes, signInAs } = await openBoard(t);
+  const { page, card, question, writes, reloadBoard, signInAs } = await openBoard(t);
   const legal = page.locator('.kanban-column[data-column="legal"]');
   const collapse = legal.getByRole("button", { name: "Collapse Legal" });
   const expand = legal.getByRole("button", { name: "Expand Legal" });
@@ -244,7 +255,7 @@ test("a folded Board phase stays folded for this partner and still accepts a con
   assert.equal(await listLegal.getAttribute("aria-expanded"), "true", "the Board fold leaves List expanded");
   await page.locator('#dealView [data-view="board"]').click();
 
-  await page.reload();
+  await reloadBoard();
   await expand.waitFor();
   await signInAs("dell");
   await collapse.waitFor();
@@ -264,7 +275,7 @@ test("a folded Board phase stays folded for this partner and still accepts a con
 
   await expand.click();
   await legal.locator(card).waitFor();
-  await page.reload();
+  await reloadBoard();
   await collapse.waitFor();
   await legal.locator(card).waitFor();
 });
@@ -284,16 +295,18 @@ test("dropping a card in the lower empty area of an empty or partially filled co
   const board = page.locator("#kanban");
   const legal = page.locator('.kanban-column[data-column="legal"]');
   const dueDiligence = page.locator('.kanban-column[data-column="due_diligence"]');
-  const boardBox = await board.boundingBox();
-  const legalHeader = await legal.locator("h3").boundingBox();
-  assert.ok(boardBox && legalHeader);
-
-  const emptyDrop = {
-    x: legalHeader.x + legalHeader.width / 2 - boardBox.x,
-    y: legalHeader.y + legalHeader.height + 340 - boardBox.y,
+  const lowerDrop = async (phase: "legal" | "due_diligence") => {
+    const drop = await board.evaluate((element, phase) => {
+      const header = element.querySelector(`.kanban-column[data-column="${phase}"] h3`)?.getBoundingClientRect();
+      if (!header?.width) return null;
+      const { x, y, height } = element.getBoundingClientRect();
+      return { position: { x: header.x + header.width / 2 - x, y: header.bottom + 340 - y }, height };
+    }, phase);
+    assert.ok(drop, `the ${phase} heading has a layout box`);
+    assert.ok(drop.position.y < drop.height - 60, "target point sits in the lower half of the board above Parked");
+    return drop.position;
   };
-  assert.ok(emptyDrop.y < boardBox.height - 60, "target point sits in the lower half of the board above Parked");
-  await card.dragTo(board, { targetPosition: emptyDrop });
+  await card.dragTo(board, { targetPosition: await lowerDrop("legal") });
   await question.waitFor({ timeout: 5000 });
   await question.getByRole("button", { name: "Move to Legal" }).click();
   await question.waitFor({ state: "hidden" });
@@ -306,22 +319,17 @@ test("dropping a card in the lower empty area of an empty or partially filled co
     { seen_change_id: 7, phase: { from: "negotiation", to: "legal" } },
     { seen_change_id: 8, phase: { from: "legal", to: "negotiation" } },
   ]);
-  await page.waitForFunction(async () => {
-    const app = "/js/pipeline.js";
-    const { state } = await import(app);
-    const sync = state.boardSync.status();
-    return !sync.board_read_in_flight && !sync.refresh_pending;
+  await settles(async () => {
+    const idle = await page.evaluate(async () => {
+      const app = "/js/pipeline.js";
+      const { state } = await import(app);
+      const sync = state.boardSync.status();
+      return !sync.board_read_in_flight && !sync.refresh_pending;
+    });
+    assert.ok(idle, "board reads after the move and Undo have finished");
   });
 
-  const partialDrop = await board.evaluate((element) => {
-    const column = element.querySelector('.kanban-column[data-column="due_diligence"]');
-    const header = column?.querySelector("h3")?.getBoundingClientRect();
-    if (!header?.width) return null;
-    const { x, y } = element.getBoundingClientRect();
-    return { x: header.x + header.width / 2 - x, y: header.bottom + 340 - y };
-  });
-  assert.ok(partialDrop);
-  await card.dragTo(board, { targetPosition: partialDrop });
+  await card.dragTo(board, { targetPosition: await lowerDrop("due_diligence") });
   const ddQuestion = page.getByRole("dialog", { name: "Move this deal to Due Diligence?" });
   await ddQuestion.waitFor({ timeout: 5000 });
   await ddQuestion.getByRole("button", { name: "Move to Due Diligence" }).click();
