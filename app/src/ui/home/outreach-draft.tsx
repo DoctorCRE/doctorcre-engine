@@ -125,7 +125,7 @@ export function DraftFields({
         ...(next.subject !== initial.subject && { subject: next.subject }),
         ...(next.body !== initial.body && { body: next.body }),
       };
-      edits.draft = { source, text: changed, undo: previous };
+      edits.draft = { source, text: changed, undo: review ? undefined : previous };
     }
     setText(next);
     setUndo(previous);
