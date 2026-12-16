@@ -3,6 +3,7 @@ import test from "node:test";
 import type { TourRouteResult } from "../../shared/tours.ts";
 import {
 	clearChangedLegOverrides,
+	evaluateTourPlan,
 	planTour,
 	roadSecondsToMinutes,
 	routeBindingKey,
@@ -304,4 +305,91 @@ test("uses bound road legs, prioritizes entered minutes, rejects stale bindings,
 		"2": { travel_minutes: 9, closes_at: "12:00" },
 		"3": { duration_minutes: 35, opens_at: "08:30" },
 	});
+});
+
+test("emits null scheduled times for unanchored visits instead of fabricating 00:00", () => {
+	const unanchored = evaluateTourPlan({
+		...draft,
+		planned_start_time: null,
+		stops: [
+			{ ...alpha, planned_start_time: null },
+			{ ...beta, planned_start_time: null, travel_minutes: 12 },
+		],
+	});
+	assert.deepEqual(
+		unanchored.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			[null, null],
+			[null, null],
+		],
+	);
+	assert.match(unanchored.planning.client_itinerary, /Time to arrange/);
+
+	const unanchoredWithWindow = evaluateTourPlan({
+		...draft,
+		planned_start_time: null,
+		stops: [
+			{ ...alpha, planned_start_time: null, opens_at: "09:00" },
+			{ ...beta, planned_start_time: null, travel_minutes: 12 },
+		],
+	});
+	assert.deepEqual(
+		unanchoredWithWindow.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			[null, null],
+			[null, null],
+		],
+	);
+
+	const anchoredByLaterStop = evaluateTourPlan({
+		...draft,
+		planned_start_time: null,
+		stops: [
+			{ ...alpha, planned_start_time: null },
+			{ ...beta, position: 2, planned_start_time: "10:00" },
+			{
+				...alpha,
+				position: 3,
+				property_id: "gamma",
+				planned_start_time: null,
+				travel_minutes: 8,
+			},
+		],
+	});
+	assert.deepEqual(
+		anchoredByLaterStop.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			[null, null],
+			["10:00", "10:30"],
+			["10:48", "11:18"],
+		],
+	);
+
+	const anchoredByPlan = evaluateTourPlan({
+		...draft,
+		planned_start_time: "09:00",
+		stops: [
+			{ ...alpha, planned_start_time: null },
+			{ ...beta, planned_start_time: null, travel_minutes: 12 },
+		],
+	});
+	assert.deepEqual(
+		anchoredByPlan.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			["09:00", "09:30"],
+			["09:52", "10:22"],
+		],
+	);
 });

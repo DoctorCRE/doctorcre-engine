@@ -183,7 +183,12 @@ function travel(
 	return { minutes: Math.ceil((miles * 60) / 25), source: "estimated" };
 }
 
-type Visit = { stop: PlanningStop; start: number; end: number };
+type Visit = {
+	stop: PlanningStop;
+	start: number;
+	end: number;
+	anchored: boolean;
+};
 type OrderReview = {
 	issues: TourPlanningIssue[];
 	knownTravel: number;
@@ -197,11 +202,17 @@ function scheduleVisit(
 	time: string | null,
 	earliest: number,
 	tourStart: number,
+	priorAnchored = false,
 ) {
 	const opens = Math.max(tourStart, stop.opens_at ? minutes(stop.opens_at) : 0);
 	const closes = stop.closes_at ? minutes(stop.closes_at) : 24 * 60;
 	const start = time ? minutes(time) : Math.max(earliest, opens);
-	const visit = { stop, start, end: start + visitMinutes(stop) };
+	const visit: Visit = {
+		stop,
+		start,
+		end: start + visitMinutes(stop),
+		anchored: time !== null || priorAnchored,
+	};
 	return { visit, outsideWindow: start < opens || visit.end > closes };
 }
 
@@ -302,6 +313,7 @@ function reviewOrder(
 			time,
 			(previous?.end ?? tourStart) + needed,
 			tourStart,
+			previous?.anchored,
 		);
 		review.visits.push(visit);
 		if (leg) review.knownTravel += leg.minutes;
@@ -417,8 +429,8 @@ export type EvaluatedTourPlan = {
 	routeBound: boolean;
 	visits: {
 		stop: PlanningStop;
-		scheduledStartLocal: string;
-		scheduledEndLocal: string;
+		scheduledStartLocal: string | null;
+		scheduledEndLocal: string | null;
 		visitMinutes: number;
 	}[];
 	legs: (EvaluatedLeg | null)[];
@@ -445,8 +457,10 @@ export function evaluateTourPlan(plan: Plan): EvaluatedTourPlan {
 		routeBound,
 		visits: saved.visits.map((visit) => ({
 			stop: visit.stop,
-			scheduledStartLocal: formatLocalMinutes(visit.start),
-			scheduledEndLocal: formatLocalMinutes(visit.end),
+			scheduledStartLocal: visit.anchored
+				? formatLocalMinutes(visit.start)
+				: null,
+			scheduledEndLocal: visit.anchored ? formatLocalMinutes(visit.end) : null,
 			visitMinutes: visitMinutes(visit.stop),
 		})),
 		legs: saved.legs,

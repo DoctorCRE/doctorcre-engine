@@ -429,6 +429,42 @@ test("three synthetic stops produce portal/print projection with road legs, repe
 	assert.equal(missingCoords.projection.map.mode, "no_pin_fallback");
 	assert.equal(missingCoords.projection.map.bounds, null);
 	assert.equal(missingCoords.projection.map.route_geometry, null);
+
+	const unanchoredPresentation: Presentation = {
+		...presentation,
+		tour: {
+			target: { date: "2030-05-01", timeZone: "America/Chicago" },
+			stops: [
+				makeStop(stop1, candA, "100 Example Plaza", {
+					point: [-97.7431, 30.2672],
+					visitMinutes: 30,
+				}),
+				makeStop(stop2, candB, "200 Sample Park", {
+					point: [-97.7429, 30.2895],
+					visitMinutes: 30,
+				}),
+			],
+		},
+	};
+	const unanchored = projectPresentationTour({
+		presentation: unanchoredPresentation,
+		resolvedTarget: {
+			date: "2030-05-01",
+			timeZone: "America/Chicago",
+			sourcePlan: null,
+		},
+	});
+	assert.deepEqual(
+		unanchored.stops.map((stop) => [
+			stop.scheduled_start_local,
+			stop.scheduled_end_local,
+		]),
+		[
+			[null, null],
+			[null, null],
+		],
+	);
+	assert.match(unanchored.client_itinerary, /Time to arrange/);
 });
 
 test("starting from an existing editable tour plan and staging leaves live plans, invitations, visit history, and RSVP untouched", async (t) => {

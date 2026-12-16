@@ -93,37 +93,6 @@ function clearChangedOverrides(
   };
 }
 
-function invalidateProjectionOnReorder(projection: TourItineraryProjection): TourItineraryProjection {
-  return {
-    ...projection,
-    route_status: projection.stops.length > 1 ? "reordered" : "none",
-    route_provider: null,
-    route_retrieved_at: null,
-    route_map_data_version: null,
-    legs: projection.legs.map((leg) =>
-      leg.status === "manual" || leg.status === "missing_coordinates"
-        ? leg
-        : {
-            ...leg,
-            status: "reordered",
-            source: "unavailable",
-            minutes: null,
-            distance_meters: null,
-            duration_seconds: null,
-            label: "Route needs refresh after reorder",
-          },
-    ),
-    map: {
-      ...projection.map,
-      route_geometry: null,
-      route_status: projection.stops.length > 1 ? "reordered" : "none",
-      provider: undefined,
-      map_data_version: undefined,
-      retrieved_at: undefined,
-    },
-  };
-}
-
 function localFallbackProjection(
   tour: NonNullable<Presentation["tour"]>,
   options: TourPlanningOptions,
@@ -311,6 +280,24 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
     zoneSelect.disabled = usingExisting;
   }
 
+  function cancelInFlightRoute() {
+    requestSeq++;
+    if (routing) {
+      routing = false;
+      refreshButton.disabled = tour.stops.length === 0;
+    }
+  }
+
+  function rebuildReorderedProjection(): TourItineraryProjection {
+    return localFallbackProjection(
+      tour,
+      planningOptions,
+      draft?.presentation.candidates ?? {},
+      existingPlans,
+      "reordered",
+    );
+  }
+
   function renderPreviewRegion() {
     if (!projection) {
       previewRegion.replaceChildren(
@@ -318,21 +305,25 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
       );
       return;
     }
+    const renderedProjection = projection;
     previewRegion.replaceChildren(
-      renderTourPreview(doc, projection, {
+      renderTourPreview(doc, renderedProjection, {
         onApplySuggestedOrder(order) {
+          if (projection !== renderedProjection) return;
           const previousIds = tour.stops.map((stop) => stop.id);
           const nextStops = order
             .map((position) => tour.stops[position - 1])
             .filter((stop): stop is Stop => stop !== undefined);
           if (nextStops.length !== tour.stops.length) return;
+          cancelInFlightRoute();
           tour = { ...tour, stops: nextStops };
           planningOptions = clearChangedOverrides(
             previousIds,
             nextStops.map((stop) => stop.id),
             planningOptions,
           );
-          if (projection) projection = invalidateProjectionOnReorder(projection);
+          projection = rebuildReorderedProjection();
+          statusLine.textContent = "Suggested order applied. Refresh route to compute updated road legs.";
           paint();
         },
       }),
@@ -364,6 +355,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
   function moveStop(index: number, delta: -1 | 1) {
     const targetIndex = index + delta;
     if (targetIndex < 0 || targetIndex >= tour.stops.length) return;
+    cancelInFlightRoute();
     const previousIds = tour.stops.map((stop) => stop.id);
     const nextStops = [...tour.stops];
     const [moved] = nextStops.splice(index, 1);
@@ -375,20 +367,13 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
       nextStops.map((stop) => stop.id),
       planningOptions,
     );
-    projection = projection
-      ? invalidateProjectionOnReorder(projection)
-      : localFallbackProjection(
-          tour,
-          planningOptions,
-          draft?.presentation.candidates ?? {},
-          existingPlans,
-          "reordered",
-        );
+    projection = rebuildReorderedProjection();
     statusLine.textContent = "Stops reordered. Refresh route to compute updated road legs.";
     paint();
   }
 
   function removeStop(index: number) {
+    cancelInFlightRoute();
     const previousIds = tour.stops.map((stop) => stop.id);
     const nextStops = tour.stops.filter((_, i) => i !== index);
     tour = { ...tour, stops: nextStops };
@@ -397,11 +382,12 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
       nextStops.map((stop) => stop.id),
       planningOptions,
     );
-    projection = projection ? invalidateProjectionOnReorder(projection) : undefined;
+    projection = projection && nextStops.length > 0 ? rebuildReorderedProjection() : undefined;
     paint();
   }
 
   function addCandidateStop(candidate: Candidate) {
+    cancelInFlightRoute();
     const stop: Stop = {
       id: crypto.randomUUID(),
       candidateId: candidate.id,
@@ -409,7 +395,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
       destination: defaultDestinationFor(candidate),
     };
     tour = { ...tour, stops: [...tour.stops, stop] };
-    if (projection) projection = invalidateProjectionOnReorder(projection);
+    if (projection) projection = rebuildReorderedProjection();
     paint();
   }
 
@@ -446,6 +432,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
           "data-stop-time": String(position),
         });
         timeInput.addEventListener("input", () => {
+          cancelInFlightRoute();
           const next = [...tour.stops];
           next[index] = {
             ...stop,
@@ -462,6 +449,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
           "data-stop-duration": String(position),
         });
         durationInput.addEventListener("input", () => {
+          cancelInFlightRoute();
           updateStopOption(position, "duration_minutes", durationInput.value);
           const parsed = Number(durationInput.value);
           if (Number.isInteger(parsed) && parsed > 0) {
@@ -483,6 +471,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
               })
             : null;
         travelInput?.addEventListener("input", () => {
+          cancelInFlightRoute();
           updateStopOption(position, "travel_minutes", travelInput.value);
         });
 
@@ -534,12 +523,14 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
   }
 
   sourcePlanSelect.addEventListener("change", () => {
+    cancelInFlightRoute();
     const planId = sourcePlanSelect.value;
     if (!planId) {
       tour = {
         ...tour,
         target: { date: dateInput.value || defaultDate, timeZone: zoneSelect.value || "America/Chicago" },
       };
+      projection = undefined;
       paint();
       return;
     }
@@ -571,15 +562,18 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
 
   dateInput.addEventListener("change", () => {
     if ("date" in tour.target) {
+      cancelInFlightRoute();
       tour = { ...tour, target: { date: dateInput.value || defaultDate, timeZone: tour.target.timeZone } };
     }
   });
   zoneSelect.addEventListener("change", () => {
     if ("date" in tour.target) {
+      cancelInFlightRoute();
       tour = { ...tour, target: { date: tour.target.date, timeZone: zoneSelect.value } };
     }
   });
   bufferInput.addEventListener("input", () => {
+    cancelInFlightRoute();
     const value = Number(bufferInput.value);
     planningOptions = {
       ...planningOptions,
@@ -660,8 +654,13 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
   host.replaceChildren(shell);
 
   const unsubscribe = config.workspace.subscribe((nextDraft) => {
+    const previousTour = tour;
     draft = nextDraft;
     if (nextDraft.presentation.tour) tour = nextDraft.presentation.tour;
+    if (tour !== previousTour && JSON.stringify(tour) !== JSON.stringify(previousTour)) {
+      cancelInFlightRoute();
+      if (projection) projection = tour.stops.length > 0 ? rebuildReorderedProjection() : undefined;
+    }
     paint();
   });
   paint();
@@ -671,7 +670,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
     saveTourDraft,
     dispose() {
       unsubscribe();
-      requestSeq++;
+      cancelInFlightRoute();
     },
   };
 }
