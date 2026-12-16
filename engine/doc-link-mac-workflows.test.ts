@@ -757,6 +757,7 @@ for (const [instruction, answer] of [
 }
 for (const instruction of [
 	"Ask about Tuesday. Actually, ask about Thursday.",
+	"Ask about Tuesday. Actually, Thursday.",
 	"Ask about Tuesday. Sorry, Thursday. Between us, the limit is 713.",
 	"Ask about Tuesday; I mean, ask about Thursday. Don't mention 713.",
 ]) {
@@ -784,12 +785,29 @@ for (const instruction of [
 }
 for (const instruction of [
 	"Ask about access, sorry, maybe.",
+	"Ask about Tuesday. Actually, I'm not sure.",
+	"Ask about Tuesday. Actually, I’m unsure.",
+	"Ask about Tuesday. Actually, I don't know.",
+	"Ask about Tuesday. Actually, never mind.",
+	"Ask about Tuesday. Actually, forget it.",
+	"Ask about Tuesday. Actually, let me check.",
+	"Ask about Tuesday. Actually, hold on.",
+	"Ask about Tuesday. Actually, wait.",
+	"Ask about Tuesday. Actually, TBD.",
 	"Ask about Tuesday. Actually, maybe Thursday.",
+	"Ask about Tuesday. Actually, ask about Thursday or maybe Friday.",
+	"Ask about Tuesday. Actually, I have another appointment.",
+	"Ask about Tuesday. Actually, Thursday or Friday.",
 	"Ask about Tuesday. Actually.",
 	"Actually, ask about Thursday.",
 ]) {
 	test(`unclear correction asks for context before either model runs: ${instruction}`, async (t) => {
-		const { tasks, completion } = await writeEmail(t, instruction);
+		const { tasks, completion } = await writeEmail(
+			t,
+			instruction,
+			{ ask: [1], keep: [] },
+			copy,
+		);
 		assert.equal(tasks.length, 0);
 		assert.deepEqual(completion, {
 			kind: "draft_rewrite",

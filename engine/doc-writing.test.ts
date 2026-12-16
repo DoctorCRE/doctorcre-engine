@@ -407,41 +407,54 @@ test("withdrawal before claim prevents pickup and replay", async () => {
 	assert.equal((await job.read()).status, 409);
 	assert.equal((await post(route, job.body)).status, 409);
 });
-test("an opening thank-you leaves the body editable and only the trailing closing fixed", async () => {
-	const signoff = "Best,\nSample Sender";
-	const draft = {
-		...preview,
-		body: `Thank you.\n\nCan we visit?\n\n${signoff}`,
-	};
-	for (const closing of [signoff, "Regards,\nSample Sender"]) {
+for (const [opening, signoff, changed] of [
+	[
+		"Thank you.\n\nCan we visit?\n",
+		"Best,\nSample Sender",
+		"Regards,\nSample Sender",
+	],
+	["Thank you.\nCan we visit tomorrow", "Example One", "Sample Sender"],
+	[
+		"Can we visit?",
+		"Best,\nExample One\nExample Realty, Inc.",
+		"Best,\nExample One\nOther Realty, Inc.",
+	],
+	[
+		"Can we visit?",
+		"Warm regards,\n\nA. B. Example, D.D.S.\nDirector\nExample Co., P.C.\n555-0100",
+		"Regards,\nSample Sender",
+	],
+] as const) {
+	test(`a rewrite can change the opening but must keep ${JSON.stringify(signoff)}`, async () => {
+		for (const closing of [signoff, changed]) {
+			const job = await enqueue(
+				await mail(null, 1, "When can you meet?"),
+				"Shorter",
+				{ ...preview, body: `${opening}\n${signoff}` },
+			);
+			const { writing, finish } = await job.work();
+			assert.equal(writing.facts.signoff, signoff);
+			const result = { ...preview, body: `Visit tomorrow?\n\n${closing}` };
+			await finish(result);
+			assert.deepEqual(
+				await (await job.read()).json(),
+				closing === signoff
+					? { state: "answered", ...result }
+					: { state: "failed" },
+			);
+		}
+	});
+}
+for (const sentence of ["Can we visit?", "We can visit tomorrow."]) {
+	test(`a mid-body thank-you before “${sentence}” is not a closing`, async () => {
 		const job = await enqueue(
 			await mail(null, 1, "When can you meet?"),
-			"Shorter",
-			draft,
+			"Warmer",
+			{ ...preview, body: `I got the plan.\nThank you.\n${sentence}` },
 		);
-		const { writing, finish } = await job.work();
-		assert.equal(writing.facts.signoff, signoff);
-		const result = { ...preview, body: `Visit tomorrow?\n\n${closing}` };
-		await finish(result);
-		assert.deepEqual(
-			await (await job.read()).json(),
-			closing === signoff
-				? { state: "answered", ...result }
-				: { state: "failed" },
-		);
-	}
-});
-test("a mid-body thank-you followed by a question is not a closing", async () => {
-	const job = await enqueue(
-		await mail(null, 1, "When can you meet?"),
-		"Warmer",
-		{
-			...preview,
-			body: "I got the plan.\nThank you.\nCan we visit?",
-		},
-	);
-	assert.equal((await job.work()).writing.facts.signoff, null);
-});
+		assert.equal((await job.work()).writing.facts.signoff, null);
+	});
+}
 test("Engine rejects changed closings, missing wording, address fields and malformed questions", async () => {
 	for (const result of [
 		{ ...preview, body: "side gate\nPat" },
