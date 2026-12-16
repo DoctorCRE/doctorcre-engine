@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
+import { sql } from "kysely";
+import { sweepDocEvents } from "./doc-events.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { claimDocWork, finishDocWork } from "./doc-work.ts";
 import { listReadyDocWork, rejectDocWork } from "./doc-work-decisions.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { runNextSave, stampNextSave } from "./next-save.ts";
 import { SaveRefusal } from "./save.ts";
+import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 test("concurrent decisions settle one ready item once and replay only the winning key", async (t) => {
@@ -70,5 +75,201 @@ test("concurrent decisions settle one ready item once and replay only the winnin
 		(await db.query("select from save_receipt where verb = 'doc-work-reject'"))
 			.rowCount,
 		1,
+	);
+});
+
+const partner = { user: "partner_a" };
+const peer = { user: "partner_b" };
+const base = "doc/work";
+
+async function sweepFixture(t: TestContext) {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const { db, writerUrl } = door;
+	const owner = randomUUID();
+	const other = randomUUID();
+	const deal = randomUUID();
+	await db.query(await readSchema("add-doc-preferences.sql"));
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example Partner A'), ('${other}', 'person', 'Example Partner B');
+		insert into app_user (id, slug, is_account_partner, created_at) values
+			('${owner}', '${partner.user}', true, '2026-03-01'), ('${other}', '${peer.user}', true, '2026-03-02');
+		insert into deal (id, name, owner_user_id, created_at) values ('${deal}', 'Example Deal', '${owner}', '2026-03-06T18:00Z');
+	`);
+	const claim = async () => {
+		await nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'doc_work'`.execute(tx);
+			await sweepDocEvents(tx, new Date("2026-03-09T05:00Z"), []);
+		});
+		const claim = await docLinkOwnerTransaction(writerUrl, owner, (tx) =>
+			claimDocWork(tx, owner, "mac"),
+		);
+		assert.ok("claim_id" in claim, JSON.stringify(claim));
+		return claim;
+	};
+	const finish = (
+		c: Awaited<ReturnType<typeof claim>>,
+		proposals: object[] = [],
+	) =>
+		docLinkOwnerTransaction(writerUrl, owner, (tx) =>
+			finishDocWork(tx, owner, c.claim_id, {
+				outcome: "ready",
+				source_version: c.event.source_version,
+				title: "Review example record",
+				why_now: "Example source event",
+				proposals,
+				drafts: [],
+			}),
+		);
+	const ready = async () => {
+		const response = await door.request(partner, `${base}/ready`, {
+			method: "GET",
+		});
+		assert.equal(response.status, 200);
+		const { items } =
+			await response.json<Awaited<ReturnType<typeof listReadyDocWork>>>();
+		return items;
+	};
+	return { ...door, owner, other, deal, claim, finish, ready };
+}
+
+for (const kind of [
+	"portal_upload",
+	"lead_radar_source",
+	"territory_radar_source",
+] as const) {
+	test(`only current ${kind} work can finish and be decided`, async (t) => {
+		const f = await sweepFixture(t);
+		const seed = async () => {
+			const id = randomUUID();
+			if (kind === "portal_upload") {
+				await f.db.query(
+					`
+					with r as (
+						insert into portal_document_request (deal_id, party_id, label, requested_by)
+						values ($1, $2, 'Example request', $3) returning id
+					)
+					insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256, mime, state)
+					select $4::uuid, id, $1, $2, gen_random_uuid(), 'portal-quarantine/' || $4::uuid, 1,
+						repeat('b', 64), 'application/pdf', 'in_review' from r
+				`,
+					[f.deal, f.other, f.owner, id],
+				);
+			} else if (kind === "lead_radar_source") {
+				await f.db.query(
+					`
+					insert into lead_radar_source (id, name, adapter, enabled, cadence, last_ok_at)
+					values ($1, 'Example Lead Feed', 'fixture', true, 'daily', '2026-03-01T05:00Z')
+				`,
+					[id],
+				);
+			} else {
+				await f.db.query(
+					`
+					insert into territory_radar_source (id, name, jurisdiction, adapter, url, corridors, signal_tier,
+						default_confidence, access, enabled, last_ok_at)
+					values ($1, 'Example Territory Feed', 'Example County', 'rss', 'https://example.test/feed', array['bay'],
+						1, 'official', 'open', true, '2026-03-01T05:00Z')
+				`,
+					[id],
+				);
+			}
+			return () =>
+				kind === "portal_upload"
+					? f.db.query(
+							"update portal_upload set state = 'needs_reupload' where id = $1",
+							[id],
+						)
+					: f.db.query(
+							`update ${kind} set last_ok_at = '2026-03-09T05:00Z', last_status = 'ok' where id = $1`,
+							[id],
+						);
+		};
+		const changed = await seed();
+		const claim = await f.claim();
+		assert.equal(claim.event.record_kind, kind);
+		assert.partialDeepStrictEqual(await f.finish(claim), { state: "ready" });
+		const [stale] = await f.ready();
+		assert.ok(stale);
+		await changed();
+		const decide = (
+			action: "approve" | "reject",
+			{ id, version }: typeof stale,
+		) =>
+			f.save(partner, `${base}/${id}/${action}`, {
+				idempotency_key: randomUUID(),
+				version,
+				...(action === "reject" && { reason: "not_needed", note: null }),
+			});
+		for (const action of ["approve", "reject"] as const) {
+			const [status, body] = await decide(action, stale);
+			assert.equal(status, 409, JSON.stringify(body));
+			assert.equal(body.error, "changed");
+		}
+
+		await seed();
+		const control = await f.claim();
+		assert.partialDeepStrictEqual(await f.finish(control), { state: "ready" });
+		const unchanged = (await f.ready()).find(
+			({ id }) => id === control.work_id,
+		);
+		assert.ok(unchanged);
+		const [status, receipt] = await decide("approve", unchanged);
+		assert.equal(status, 200, JSON.stringify(receipt));
+		assert.equal(receipt.state, "approved");
+
+		const changeDuringClaim = await seed();
+		const live = await f.claim();
+		await changeDuringClaim();
+		assert.partialDeepStrictEqual(await f.finish(live), {
+			error: "stale_source",
+		});
+	});
+}
+
+test("the deal owner can approve a next step from a call filed by the other partner", async (t) => {
+	const f = await sweepFixture(t);
+	const call = randomUUID();
+	await f.db.query(`
+		set local engine.user_id = '${f.other}';
+		insert into activity (id, kind, happened_at, summary)
+			values ('${call}', 'call', '2026-03-06T20:00Z', 'Review the example site');
+		insert into activity_about (activity_id, deal_id) values ('${call}', '${f.deal}');
+	`);
+	const claim = await f.claim();
+	assert.equal(claim.event.kind, "call_finished");
+	assert.equal(claim.event.record_id, call);
+	const finish = await f.finish(claim, [
+		{
+			kind: "next_step",
+			activity_id: call,
+			deal_id: f.deal,
+			evidence: "Review the example site",
+			what: "Schedule an example visit",
+		},
+	]);
+	assert.partialDeepStrictEqual(finish, { dropped: [] });
+	const [item] = await f.ready();
+	assert.ok(item);
+	assert.equal(item.proposals.length, 1);
+	const input = { idempotency_key: randomUUID(), version: item.version };
+	const path = `${base}/${item.id}/approve`;
+	const [foreign, denied] = await f.save(peer, path, input);
+	assert.equal(foreign, 404);
+	assert.equal(denied.error, "not_yours");
+	const [status, approved] = await f.save(partner, path, input);
+	assert.equal(status, 200, JSON.stringify(approved));
+	assert.equal(approved.state, "approved");
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select owner_party_id, what from next_step where deal_id = $1",
+				[f.deal],
+			)
+		).rows,
+		[{ owner_party_id: f.owner, what: "Schedule an example visit" }],
 	);
 });

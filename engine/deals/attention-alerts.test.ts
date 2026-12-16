@@ -918,3 +918,47 @@ test("a switched-off quiet follow-up stays queued until Doc can record it", asyn
 		[{ occurrence_key: `deal_quiet:${deal}:${activity}` }],
 	);
 });
+
+test("Quiet 14d defers a paused broker thread until the owner resumes it", async (t) => {
+	const { db, joeId, runSql, sweep } = await setupFixture(t);
+	const deal = await quietDeal(db, joeId);
+	await runSql(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
+		update deal_party set role = 'listing_agent' where deal_id = '${deal}';
+		update deal set created_at = now() - interval '30 days' where id = '${deal}';
+		update next_step set due_on = null, created_at = now() - interval '20 days' where deal_id = '${deal}';
+		insert into party_email (party_id, address, label) values ('${joeId}', 'partner@example.test', 'work');
+		commit;`);
+	const mail = await quietEmail(db, deal, joeId, "Example broker thread", {
+		age: 15,
+		sender: "partner@example.test",
+		to: [`${deal}@example.test`],
+	});
+	await db.query(
+		`
+		insert into doc_watch (owner_user_id, target, settings, paused)
+		values ($1, $2, jsonb_build_object('key', $2::text), true)
+	`,
+		[joeId, `thread:${mail}`],
+	);
+	const events = async () =>
+		(
+			await db.query(
+				"select occurrence_key from doc_event where kind = 'deal_quiet'",
+			)
+		).rows;
+	assert.equal((await sweep())[0], 200);
+	assert.deepEqual(
+		(await db.query("select reason from deal_attention_alert")).rows,
+		[{ reason: "Quiet 14d" }],
+	);
+	assert.deepEqual(await events(), []);
+	await db.query(
+		"update doc_watch set paused = false where owner_user_id = $1",
+		[joeId],
+	);
+	assert.equal((await sweep())[0], 200);
+	assert.deepEqual(await events(), [
+		{ occurrence_key: `deal_quiet:${deal}:${mail}` },
+	]);
+});

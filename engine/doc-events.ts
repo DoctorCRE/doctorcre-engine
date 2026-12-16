@@ -1,15 +1,34 @@
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
+import type { DocEventKind } from "../shared/doc-work.ts";
+import { isoMillis } from "./answer.ts";
 import { autoReply } from "./commitments.ts";
 import { activeOpenDeal, partnerAddress } from "./deals/attention.ts";
+import { leaseCandidateOf, leaseReadingsOf } from "./deals/lease-candidate.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
+import { responseOwners } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
+import {
+	type MatchInputs,
+	radarMatchInputs,
+	radarStoryReads,
+} from "./territory-radar/match-read.ts";
+import { activeRadar } from "./territory-radar/noise.ts";
 
 type Tx = Transaction<DB>;
 type DocEvent = {
 	occurrence_key: string;
-	kind: "date_ahead" | "deal_quiet" | "deal_no_next_step" | "email_unanswered";
+	kind: Exclude<DocEventKind, "weekly_practice_list">;
 	owner_user_id: string;
-	record_kind: "deal" | "critical_date" | "activity";
+	record_kind:
+		| "deal"
+		| "critical_date"
+		| "activity"
+		| "document"
+		| "party"
+		| "portal_upload"
+		| "marketing_inquiry"
+		| "lead_radar_source"
+		| "territory_radar_source";
 	record_id: string;
 	source_version: string;
 	expires_at: string | null;
@@ -28,6 +47,32 @@ export type DocEventOutcome = {
 		| "already_recorded"
 		| "queued";
 };
+
+export function docEventChangeId(
+	table: Expression<unknown>,
+	id: Expression<unknown>,
+	before?: Expression<unknown>,
+) {
+	return sql`(
+		select c.id::text from change c
+		where ((c.table_name = case ${table} when 'email' then 'activity' else ${table} end
+				and c.record = jsonb_build_object('id', ${id}))
+			or (${table} in ('activity', 'email') and c.table_name = 'email'
+				and c.record = jsonb_build_object('activity_id', ${id})))
+		${before ? sql`and c.changed_at <= ${before}` : sql``}
+		order by c.id desc limit 1
+	)`;
+}
+
+export const portalUploadVersion = (alias: string) => sql`md5(jsonb_build_array(
+	${sql.ref(alias + ".state")}, ${sql.ref(alias + ".document_id")}, ${sql.ref(alias + ".review_note")}
+)::text)`;
+
+export const collectorRecordId = (
+	table: Expression<unknown>,
+	id: Expression<unknown>,
+) =>
+	sql`overlay(overlay(md5(${table} || ':' || ${id}) placing '8' from 13) placing '8' from 17)::uuid`;
 
 // The deferred event -> job foreign key lets one statement publish both links.
 export async function recordDocEvents(
@@ -143,6 +188,51 @@ const unanswered = sql`
 		)
 `;
 
+async function developmentPairs(tx: Tx) {
+	const {
+		rows: [inputs],
+	} = await sql<MatchInputs>`
+		with radar_scope as (select i.* from territory_radar_item i where ${activeRadar})
+		select ${radarMatchInputs} limit 1
+	`.execute(tx);
+	if (!inputs) return [];
+	return Array.from(
+		radarStoryReads(inputs),
+		([item, story]) =>
+			story.live_matches?.targets
+				.filter((target) => target.kind !== "lead")
+				.map((target) => ({ item, deal: target.id })) ?? [],
+	).flat();
+}
+
+async function signedPdfIds(tx: Tx) {
+	const { rows } = await sql<{
+		document_id: string;
+		sha256: string;
+		pages: string[];
+	}>`
+		select f.id as document_id, f.sha256, pdf.pages
+		from document f
+		cross join lateral (
+			select x.pages, x.status from document_extraction x
+			where x.document_id = f.id and x.deal_id = f.deal_id and x.method = 'pdf_text'
+			order by x.extracted_at desc, x.id desc limit 1
+		) pdf
+		where f.kind in ('lease', 'amendment', 'loi') and f.content_type = 'application/pdf'
+			and pdf.status = 'produced'
+			and not exists (select from doc_event where occurrence_key = 'signed_document_filed:' || f.id)
+	`.execute(tx);
+	return rows
+		.filter(
+			(row) =>
+				leaseCandidateOf({
+					...row,
+					readings: leaseReadingsOf(row.pages),
+				}).executed,
+		)
+		.map(({ document_id }) => document_id);
+}
+
 type QuietSource = { deal_id: string; activity_id: string };
 export async function sweepDocEvents(
 	tx: Tx,
@@ -150,10 +240,15 @@ export async function sweepDocEvents(
 	quiet: QuietSource[],
 	setting?: DocEventSetting,
 ) {
+	const pairs = await developmentPairs(tx);
+	const signed = await signedPdfIds(tx);
 	// Count backwards from Central midnight so weekends and DST never add a business day.
 	const { rows } = await sql<DocEvent>`
 		with local_day as (
-			select (${now.toISOString()}::timestamptz at time zone 'America/Chicago')::date as today
+			select instant, (instant at time zone 'America/Chicago')::date as today
+			from (values (${now.toISOString()}::timestamptz)) as wall_clock(instant)
+		), account_partner as (
+			select id from app_user where is_account_partner order by created_at, id limit 1
 		), clock as (
 			select today, max(day)::timestamp at time zone 'America/Chicago' as one_day,
 				min(day)::timestamp at time zone 'America/Chicago' as two_days
@@ -171,6 +266,44 @@ export async function sweepDocEvents(
 			union all ${missingSteps}
 			union all ${unanswered}
 			union all
+			select 'signed_document_filed:' || f.id, 'signed_document_filed', d.owner_user_id, 'document', f.id, null
+			from document f join deal d on d.id = f.deal_id
+			where f.kind = 'signed_representation_agreement' or f.id = any(${signed}::uuid[])
+				or (f.kind in ('lease', 'amendment') and exists (
+					select from lease_version v where v.document_id = f.id and isfinite(v.executed_on)))
+			union all
+			select 'call_finished:' || a.id, 'call_finished', holder.owner_user_id, 'activity', a.id, null
+			from activity a
+			cross join lateral (
+				select coalesce(d.owner_user_id, c.owner_user_id, a.call_owner_user_id) as owner_user_id
+				from activity_about ab left join deal d on d.id = ab.deal_id
+				left join client c on c.party_id = ab.party_id
+				where ab.activity_id = a.id and (d.id is not null or c.party_id is not null)
+				order by d.id, c.owner_user_id nulls last, c.party_id limit 1
+			) holder
+			where a.kind = 'call' and a.summary ~ '\\S'
+			union all
+			select 'website_inquiry:' || i.id, 'website_inquiry',
+				coalesce(owners.id, account_owner.id, (select id from account_partner)),
+				'marketing_inquiry', i.id, null
+			from marketing_inquiry i
+			join post p on p.id = i.post_id join social_account account on account.id = p.social_account_id
+			left join app_user account_owner on account_owner.id = account.owner_party_id and account_owner.is_account_partner
+			${responseOwners}
+			where not owners.conflict
+			union all
+			select distinct 'development_match:' || m.item || ':' || target.id,
+				'development_match', target.owner_user_id, target.record_kind, target.id, null::timestamptz
+			from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) m(item uuid, deal uuid)
+			join deal d on d.id = m.deal join deal_state state on state.deal_id = d.id
+			left join lease_ending l on l.deal_id = d.id
+			left join client c on c.party_id = l.party_id
+			cross join lateral (
+				select d.id, d.owner_user_id, 'deal' where ${activeOpenDeal}
+				union all
+				select c.party_id, c.owner_user_id, 'party' where state.cohort = 'closed_won'
+			) target(id, owner_user_id, record_kind)
+			union all
 			select distinct 'deal_quiet:' || d.id || ':' || q.activity_id, 'deal_quiet', d.owner_user_id,
 				'deal', d.id, null::timestamptz
 			from jsonb_to_recordset(${JSON.stringify(quiet)}::jsonb) q(deal_id uuid, activity_id uuid)
@@ -178,11 +311,30 @@ export async function sweepDocEvents(
 			where a.kind <> 'email' or exists (
 				select from email_mailbox where activity_id = a.id and user_id = d.owner_user_id
 			)
+		), candidates as (
+			select sources.*, record_id::text as fallback_version from sources
+			union all
+			select 'portal_upload:' || p.id, 'portal_upload', d.owner_user_id, 'portal_upload', p.id, null,
+				${portalUploadVersion("p")}
+			from portal_upload p join deal d on d.id = p.deal_id
+			union all
+			select 'collector_failed:' || s.id || ':' || ${isoMillis(sql`s.last_ok_at`)}, 'collector_failed',
+				(select id from account_partner), s.record_kind, ${collectorRecordId(sql.ref("s.record_kind"), sql.ref("s.id"))},
+				null, ${isoMillis(sql.ref("s.last_ok_at"))}
+			from (
+				select id, last_ok_at, 'lead_radar_source' as record_kind,
+					case cadence when 'daily' then interval '1 day' when 'weekly' then interval '7 days'
+						when 'quarterly' then interval '3 months' end as cadence
+				from lead_radar_source where enabled
+				union all
+				select id, last_ok_at, 'territory_radar_source', interval '7 days'
+				from territory_radar_source where enabled
+			) s cross join local_day
+			where s.last_ok_at + s.cadence < local_day.instant
 		)
 		select s.occurrence_key, s.kind, s.owner_user_id, s.record_kind, s.record_id, s.expires_at,
-			coalesce((select max(id)::text from change where table_name = s.record_kind
-				and record = jsonb_build_object('id', s.record_id)), s.record_id::text) as source_version
-		from sources s join app_user u on u.id = s.owner_user_id and u.is_account_partner
+			coalesce(${docEventChangeId(sql.ref("s.record_kind"), sql.ref("s.record_id"))}, s.fallback_version) as source_version
+		from candidates s join app_user u on u.id = s.owner_user_id and u.is_account_partner
 		where s.kind = 'deal_quiet' or not exists (select from doc_event e where e.occurrence_key = s.occurrence_key)
 	`.execute(tx);
 	return recordDocEvents(tx, rows, now, setting);

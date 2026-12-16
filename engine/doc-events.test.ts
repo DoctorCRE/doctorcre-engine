@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
+import { fileDealVersion } from "./attachments.ts";
 import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
-import { recordDocEvents } from "./doc-events.ts";
+import {
+	type DocEventSetting,
+	recordDocEvents,
+	sweepDocEvents,
+} from "./doc-events.ts";
 import { nextTransaction } from "./next-connection.ts";
+import {
+	documentXml,
+	paragraph,
+	run,
+	word,
+} from "./test-doc-file-templates.ts";
 import { doorTest } from "./test-door.ts";
 import { quietDeal, quietEmail } from "./test-follow-up.ts";
 
@@ -16,8 +27,16 @@ async function fixture(t: TestContext) {
 	const owner = randomUUID(),
 		other = randomUUID(),
 		deal = randomUUID();
-	const write = (body: string) =>
-		db.query(`begin;set local engine.user_id='${owner}';${body};commit;`);
+	const write = async (body: string) => {
+		try {
+			await db.query(
+				`begin;set local engine.user_id='${owner}';${body};commit;`,
+			);
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+	};
 	await db.query(`begin;set local engine.job='old_system';
  insert into party(id,kind,name) values ('${owner}','person','Example One'),('${other}','person','Example Two');
  insert into app_user(id,slug,is_account_partner) values ('${owner}','one',true),('${other}','two',true);
@@ -28,7 +47,22 @@ async function fixture(t: TestContext) {
 			await sql`set local engine.job='attention_alerts'`.execute(tx);
 			return sweepDealAttentionAlerts(tx, new Date(at));
 		});
-	return { db, writerUrl, owner, other, deal, sweep, write };
+	const detect = (at: string, setting?: DocEventSetting) =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'doc_work'`.execute(tx);
+			return sweepDocEvents(tx, new Date(at), [], setting);
+		});
+	return {
+		db,
+		writerUrl,
+		owner,
+		other,
+		deal,
+		sweep,
+		write,
+		detect,
+		request: door.request,
+	};
 }
 
 test("recording is atomic and respects owner switches, pause, expiry and rejection scope", async (t) => {
@@ -305,5 +339,365 @@ test("mail without a conversation ID only counts a reply on the same subject", a
 			)
 		).rows,
 		[{ record_id: waiting }],
+	);
+});
+
+test("signed files, finished calls and portal uploads queue with the correct owner and version", async (t) => {
+	const { db, deal, owner, other, write, detect, writerUrl } = await fixture(t);
+	const client = randomUUID();
+	const request = randomUUID();
+	const upload = randomUUID();
+	const dealCall = randomUUID();
+	const clientCall = randomUUID();
+	const signedKinds = [
+		"lease",
+		"amendment",
+		"loi",
+		"signed_representation_agreement",
+	];
+	const kinds = [...signedKinds, "representation_agreement", "other"];
+	const files = kinds.map(() => randomUUID());
+	await write(`
+		insert into role (slug, label) values ('client', 'Client');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, name, kind, how_found) values ('${client}', 'Example Client', 'company', 'referral');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into client (party_id, owner_user_id) values ('${client}', '${other}');
+		insert into document_kind (slug, label) values ${kinds.map((kind) => `('${kind}', '${kind}')`).join(",")};
+		insert into document (id, name, r2_key, deal_id, kind, content_type, sha256, bytes) values
+			${files.map((id, index) => `('${id}', 'Example.pdf', '${id}', '${deal}', '${kinds[index]}', 'application/pdf', repeat('a', 64), 1)`).join(",")};
+		insert into document_extraction (document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		select id, deal_id, now(), 'pdf_text', 'example', 'example', 'produced', array[
+			heading || E'\nExecution date: 2026-03-06\nLandlord: Example landlord\nBy: /s/ Example Lessor\nTenant: Example tenant\nBy: /s/ Example Lessee']
+		from document join (values ('lease', 'Lease Agreement'), ('amendment', 'Amendment to the Lease'), ('loi', 'Letter of Intent'))
+			as signed(kind, heading) using (kind);
+		update document set note = 'Revised filing' where id = '${files[0]}';
+		insert into activity (id, kind, happened_at, summary) values
+			('${dealCall}', 'call', '2026-03-06T20:00Z', 'Example deal call'),
+			('${clientCall}', 'call', '2026-03-06T20:00Z', 'Example client call');
+		insert into activity_about (activity_id, party_id) values ('${clientCall}', '${client}'), ('${dealCall}', '${client}');
+		insert into activity_about (activity_id, deal_id) values ('${dealCall}', '${deal}');
+		with calls as (
+			insert into activity (kind, happened_at, summary) values
+				('call', '2026-03-06T20:00Z', '   '), ('meeting', '2026-03-06T20:00Z', 'Example meeting')
+			returning id
+		)
+		insert into activity_about (activity_id, deal_id) select id, '${deal}' from calls;
+		insert into activity (kind, happened_at, summary) values ('call', '2026-03-06T20:00Z', 'Unfiled call');
+		insert into portal_document_request (id, deal_id, party_id, label, requested_by)
+			values ('${request}', '${deal}', '${client}', 'Example request', '${owner}');
+		insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256, mime, state)
+			values ('${upload}', '${request}', '${deal}', '${client}', gen_random_uuid(),
+				'portal-quarantine/${upload}', 1, repeat('b', 64), 'application/pdf', 'in_review')
+	`);
+	const draft = word(
+		documentXml(paragraph(run("Letter of Intent [[FILL: Expiration date]]"))),
+	);
+	await nextTransaction(writerUrl, "save", async (tx) => {
+		await sql`set local engine.user_id = ${sql.lit(owner)}`.execute(tx);
+		await fileDealVersion(
+			tx,
+			{
+				metadata: {
+					bytes: draft.length,
+					content_type:
+						"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				},
+			},
+			deal,
+			{
+				sha256: createHash("sha256").update(draft).digest("hex"),
+				kind: "loi",
+				name: "Example LOI.docx",
+			},
+		);
+	});
+	const sweep = () =>
+		detect("2026-03-09T05:00Z", (_owner, kind) =>
+			kind === "portal_upload" ? "kind_paused" : undefined,
+		);
+	await sweep();
+	await sweep();
+	const { rows } = await db.query(`
+		select e.occurrence_key, e.record_kind, e.record_id, e.owner_user_id, w.owner_user_id as job_owner,
+			w.run_ceiling_seconds, case when e.kind = 'portal_upload' then e.source_version <> e.record_id::text
+				else e.source_version = (select max(id)::text from change
+					where table_name = e.record_kind and record = jsonb_build_object('id', e.record_id)) end as current
+		from doc_event e left join doc_work w on w.id = e.job_id and w.event_id = e.id
+		where e.kind in ('signed_document_filed', 'call_finished', 'portal_upload')
+		order by e.occurrence_key
+	`);
+	const event = (
+		kind: string,
+		record_kind: string,
+		record_id: string,
+		owner_user_id: string,
+		paused = false,
+	) => ({
+		occurrence_key: `${kind}:${record_id}`,
+		record_kind,
+		record_id,
+		owner_user_id,
+		job_owner: paused ? null : owner_user_id,
+		run_ceiling_seconds: paused ? null : 1200,
+		current: true,
+	});
+	assert.deepEqual(
+		rows,
+		[
+			...files
+				.slice(0, signedKinds.length)
+				.map((id) => event("signed_document_filed", "document", id, owner)),
+			event("call_finished", "activity", dealCall, owner),
+			event("call_finished", "activity", clientCall, other),
+			event("portal_upload", "portal_upload", upload, owner, true),
+		].toSorted((a, b) => a.occurrence_key.localeCompare(b.occurrence_key)),
+	);
+});
+
+test("website inquiries honor switches and route to one account partner", async (t) => {
+	const { db, owner, other, write, detect } = await fixture(t);
+	const inquiries = [randomUUID(), randomUUID()];
+	const company = randomUUID();
+	await write(`
+		update app_user set created_at = '2026-03-01T00:00Z' where id = '${owner}';
+		insert into party (id, kind, name) values ('${company}', 'company', 'Example Brokerage');
+		with accounts as (
+			insert into social_account (platform, owner_party_id, handle) values
+				('facebook', '${other}', 'example-partner'), ('facebook', '${company}', 'example-company') returning *
+		), posts as (
+			insert into post (social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)
+				select id, platform, 'text', '2026-03-06T00:00Z', 'published', '2026-03-06T00:00Z', 'example-post'
+				from accounts returning *
+		)
+		insert into tracked_link (code, post_id, destination, offer)
+			select code, posts.id, 'https://example.test/inquire/' || code, 'lease_timeline_audit'
+			from posts join accounts on accounts.id = posts.social_account_id
+			cross join lateral (select case when accounts.owner_party_id = '${other}' then 'sample1' else 'sample2' end as code) link;
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome)
+			select case when code = 'sample1' then '${inquiries[0]}'::uuid else '${inquiries[1]}'::uuid end,
+				'2026-03-06T20:00Z', code, post_id, offer, 'Example Prospect', 'site@example.test', 'needs_review'
+			from tracked_link
+	`);
+	const at = "2026-03-09T05:00Z";
+	const off = await detect(at, (_owner, kind) =>
+		kind === "website_inquiry" ? "switched_off" : undefined,
+	);
+	assert.deepEqual(
+		off
+			.filter(({ result }) => result === "switched_off")
+			.map(({ occurrence_key }) => occurrence_key)
+			.sort(),
+		inquiries.map((id) => `website_inquiry:${id}`).sort(),
+	);
+	await detect(at);
+	await detect(at);
+	const { rows } = await db.query(`
+		select e.occurrence_key, e.record_id, e.owner_user_id, e.source_version
+		from doc_event e join doc_work w on w.id = e.job_id and w.owner_user_id = e.owner_user_id
+		where e.kind = 'website_inquiry' and e.record_kind = 'marketing_inquiry'
+		order by e.occurrence_key
+	`);
+	assert.deepEqual(
+		rows,
+		inquiries
+			.map((id, index) => ({
+				occurrence_key: `website_inquiry:${id}`,
+				record_id: id,
+				source_version: id,
+				owner_user_id: index === 0 ? other : owner,
+			}))
+			.toSorted((a, b) => a.occurrence_key.localeCompare(b.occurrence_key)),
+	);
+});
+
+test("overdue research feeds queue once per last good read", async (t) => {
+	const { db, owner, write, detect, request } = await fixture(t);
+	await write(`
+		update app_user set created_at = '2026-03-01T00:00Z' where id = '${owner}';
+		insert into lead_radar_source (id, name, adapter, enabled, cadence, last_ok_at) values
+			('example-daily', 'Example Daily', 'fixture', true, 'daily', '2026-03-08T05:00Z'),
+			('example-disabled', 'Example Disabled', 'fixture', false, 'daily', '2026-02-01T00:00Z'),
+			('example-manual', 'Example Manual', 'fixture', true, 'manual', '2026-02-01T00:00Z'),
+			('example-pending', 'Example Pending', 'fixture', true, 'daily', null);
+		insert into territory_radar_source (id, name, jurisdiction, adapter, url, corridors, signal_tier,
+			default_confidence, access, enabled, last_ok_at) values
+			('example-weekly', 'Example Weekly', 'Example County', 'rss', 'https://example.test/feed', array['bay'],
+				1, 'official', 'open', true, '2026-03-02T05:00Z')
+	`);
+	await detect("2026-03-09T05:00Z");
+	const read = () =>
+		db.query(`
+		select e.occurrence_key, e.record_kind, e.record_id, e.source_version, e.owner_user_id, w.run_ceiling_seconds
+		from doc_event e join doc_work w on w.id = e.job_id and w.owner_user_id = e.owner_user_id
+		where e.kind = 'collector_failed' order by e.occurrence_key
+	`);
+	assert.equal((await read()).rowCount, 0);
+	const at = "2026-03-09T05:00:01Z";
+	await detect(at);
+	await detect(at);
+	const first = (await read()).rows;
+	assert.deepEqual(
+		first.map(
+			({
+				occurrence_key,
+				record_kind,
+				owner_user_id,
+				run_ceiling_seconds,
+			}) => ({
+				occurrence_key,
+				record_kind,
+				owner_user_id,
+				run_ceiling_seconds,
+			}),
+		),
+		[
+			{
+				occurrence_key:
+					"collector_failed:example-daily:2026-03-08T05:00:00.000Z",
+				record_kind: "lead_radar_source",
+				owner_user_id: owner,
+				run_ceiling_seconds: 1200,
+			},
+			{
+				occurrence_key:
+					"collector_failed:example-weekly:2026-03-02T05:00:00.000Z",
+				record_kind: "territory_radar_source",
+				owner_user_id: owner,
+				run_ceiling_seconds: 1200,
+			},
+		],
+	);
+	for (const [user, expected] of [
+		["one", 2],
+		["two", 0],
+	] as const) {
+		const response = await request({ user }, "/api/engine/doc/work", {
+			method: "GET",
+		});
+		assert.equal(response.status, 200);
+		const list: { items: { kind: string }[] } = await response.json();
+		assert.equal(
+			list.items.filter((item) => item.kind === "collector_failed").length,
+			expected,
+		);
+	}
+	await db.query(
+		`
+		update doc_work set state = 'rejected', reject_reason = 'already_handled', title = 'Example',
+			why_now = 'Source is overdue', finished_at = now(), decided_at = now(), decided_by_user_id = owner_user_id
+		where event_id = (select id from doc_event where occurrence_key = $1)
+	`,
+		[first[0].occurrence_key],
+	);
+	await write(
+		"update lead_radar_source set last_ok_at = '2026-03-09T06:00Z' where id = 'example-daily'",
+	);
+	await detect("2026-03-10T06:00:01Z");
+	const newEvent = (await read()).rows[1];
+	assert.equal(
+		newEvent.occurrence_key,
+		"collector_failed:example-daily:2026-03-09T06:00:00.000Z",
+	);
+	assert.equal(newEvent.record_id, first[0].record_id);
+	assert.notEqual(newEvent.source_version, first[0].source_version);
+});
+
+test("Radar matches route to an open deal or its renewing client and honor source changes", async (t) => {
+	const { db, deal, owner, other, write, detect } = await fixture(t);
+	const market = randomUUID();
+	const client = randomUUID();
+	const closed = randomUUID();
+	const property = randomUUID();
+	const lease = randomUUID();
+	const file = randomUUID();
+	await write(`
+		insert into market (id, name) values ('${market}', 'Example Market');
+		update deal set market_id = '${market}' where id = '${deal}';
+		insert into space_need (deal_id, name, space_type) values ('${deal}', 'Example search', 'Dental');
+		insert into role (slug, label) values ('client', 'Client');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Client', 'referral');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into client (party_id, owner_user_id) values ('${client}', '${other}');
+		insert into phase (slug, label) values ('closed', 'Closed');
+		insert into deal (id, name, owner_user_id, market_id) values ('${closed}', 'Example Closed Deal', '${owner}', '${market}');
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${closed}', 'closed', '2026-03-06T20:00Z');
+		insert into property (id, address, building_type) values ('${property}', '1 Example Way', 'Dental');
+		insert into deal_party (deal_id, party_id, role) values ('${closed}', '${client}', 'client');
+		insert into deal_property (deal_id, property_id) values ('${closed}', '${property}');
+		insert into lease (id, deal_id, party_id, property_id) values ('${lease}', '${closed}', '${client}', '${property}');
+		insert into document (id, name, r2_key) values ('${file}', 'Example Lease.pdf', 'example-lease');
+		insert into lease_version (lease_id, version, document_id, expiration_on) values ('${lease}', 1, '${file}', current_date + 120);
+		insert into territory_radar_source (id, name, access, enabled, open_alternative)
+			values ('example-radar', 'Example Radar', 'gated', false, 'Example public record');
+	`);
+	const signal = async (digit: string, title: string, category: string) => {
+		const id = randomUUID();
+		await write(`
+			with run as (
+				insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+				values (gen_random_uuid(), 'example', '2026-03-06T20:00Z', '2026-03-06T20:00Z', repeat('a', 64), 1) returning id
+			)
+			insert into territory_radar_item (id, fingerprint, story_key, source_id, first_run_id, last_run_id,
+				external_id, corridor, market_id, jurisdiction, category, stage, signal_tier, confidence, relevance,
+				title, summary, source_url, source_name, detected_at, updated_at)
+			select '${id}', repeat('${digit}', 64), repeat('${digit}', 64), 'example-radar', run.id, run.id,
+				'${digit}', 'bay', '${market}', 'Example County', '${category}', 'permitted', 1, 'official',
+				80, '${title}', '', 'https://example.test/permit', 'Example Records', '2026-03-06T20:00Z', '2026-03-06T20:00Z'
+			from run
+		`);
+		return id;
+	};
+	const first = await signal("a", "Example dental clinic permitted", "medical");
+	await signal("b", "Example industrial warehouse permitted", "industrial");
+	const at = "2026-03-09T05:00Z";
+	await detect(at);
+	await detect(at);
+	const { rows } = await db.query(`
+		select e.occurrence_key, e.record_kind, e.owner_user_id,
+			e.source_version = (select max(id)::text from change
+				where table_name = e.record_kind and record = jsonb_build_object('id', e.record_id)) as current
+		from doc_event e join doc_work w on w.id = e.job_id and w.owner_user_id = e.owner_user_id
+		where e.kind = 'development_match' order by e.record_kind
+	`);
+	assert.deepEqual(rows, [
+		{
+			occurrence_key: `development_match:${first}:${deal}`,
+			record_kind: "deal",
+			owner_user_id: owner,
+			current: true,
+		},
+		{
+			occurrence_key: `development_match:${first}:${client}`,
+			record_kind: "party",
+			owner_user_id: other,
+			current: true,
+		},
+	]);
+	await db.query(
+		`
+		update doc_work set state = 'rejected', reject_reason = 'already_handled', title = 'Example',
+			why_now = 'New permit', finished_at = now(), decided_at = now(), decided_by_user_id = owner_user_id
+		where event_id = (select id from doc_event where occurrence_key = $1)
+	`,
+		[`development_match:${first}:${deal}`],
+	);
+	const second = await signal(
+		"c",
+		"Example second dental clinic permitted",
+		"medical",
+	);
+	const key = `development_match:${second}:${deal}`;
+	assert.equal(
+		(await detect(at)).find((event) => event.occurrence_key === key)?.result,
+		"suppressed",
+	);
+	await write(
+		`update deal set name = 'Example Revised Deal' where id = '${deal}'`,
+	);
+	assert.equal(
+		(await detect(at)).find((event) => event.occurrence_key === key)?.result,
+		"queued",
 	);
 });

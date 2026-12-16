@@ -6,6 +6,7 @@ import type {
 } from "../shared/doc-work.ts";
 import { lockEmail } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
+import { collectorRecordId } from "./doc-events.ts";
 import { recordWorkSignal } from "./doc-preference-learning.ts";
 import { finishedVersion, sourceVersion } from "./doc-work.ts";
 import type { DB } from "./next-database.d.ts";
@@ -168,9 +169,16 @@ const sourceKeys = {
 	document: "id",
 	email: "activity_id",
 	marketing_inquiry: "id",
+	portal_upload: "id",
 } as const;
 
 async function lockSource(tx: Tx, table: string, id: string) {
+	if (table === "lead_radar_source" || table === "territory_radar_source") {
+		await sql`select from ${sql.table(table)}
+			where ${collectorRecordId(sql.lit(table), sql.ref("id"))} = ${id}::uuid
+			limit 1 for no key update`.execute(tx);
+		return;
+	}
 	if (!Object.hasOwn(sourceKeys, table)) return;
 	const key = sourceKeys[table as keyof typeof sourceKeys];
 	await sql`select from ${sql.table(table)} where ${sql.ref(key)} = ${id} limit 1 for no key update`.execute(

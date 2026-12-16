@@ -85,7 +85,7 @@ function unqueuedSources(tx: Tx, now: Date, headlines: string[]) {
 			) latest
 			where d.id = any(${headlines}::uuid[]) and (latest.kind <> 'email' or exists (
 				select from email_mailbox where activity_id = latest.id and user_id = d.owner_user_id
-			))
+			)) and not ${deferred("d.id", "latest.id", "d.owner_user_id", sql`${now.toISOString()}::timestamptz`)}
 		`);
 }
 
