@@ -1618,23 +1618,29 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 
 	await t.test(
 		"only direct partner requests can propose valid working notes",
-		async () => {
+		async (t) => {
 			for (const fact of [
 				"The lease expires on 2027-05-01",
 				"The lease expires May 1, 2027",
+				"Lease expires 1 May 2027",
+				"Lease expires 5/1",
 				"The fee is $45,000",
+				"The fee is 1 dollar",
 				"The quoted rent is $24/SF",
 				"The broker uses broker@example.test",
 				"Call the broker at (312) 555-0100",
+				"Call 555-0100",
 			]) {
-				const response = await ask(joe, `Remember ${fact}`);
-				await assertStatus(response, 200);
-				const { turn } = await response.json<{
-					turn: { answer: { kind: string; text: string; proposal: unknown } };
-				}>();
-				assert.equal(turn.answer.kind, "refusal");
-				assert.equal(turn.answer.proposal, null);
-				assert.match(turn.answer.text, /propose a record change/i);
+				await t.test(fact, async () => {
+					const response = await ask(joe, `Remember ${fact}`);
+					await assertStatus(response, 200);
+					const { turn } = await response.json<{
+						turn: { answer: { kind: string; text: string; proposal: unknown } };
+					}>();
+					assert.equal(turn.answer.kind, "refusal");
+					assert.equal(turn.answer.proposal, null);
+					assert.match(turn.answer.text, /propose a record change/i);
+				});
 			}
 			for (const value of ["", "x".repeat(501)]) {
 				const response = await ask(joe, `Remember that ${value}`);
@@ -1645,7 +1651,12 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				assert.equal(turn.answer.kind, "refusal");
 				assert.match(turn.answer.text, /1 to 500/);
 			}
-			for (const value of ["x", "x".repeat(500)]) {
+			for (const value of [
+				"x",
+				"x".repeat(500),
+				"Keep LOI recaps under 5 short bullets.",
+				"Check 2 comps before calling.",
+			]) {
 				const response = await ask(joe, `Remember   ${value}   `);
 				await assertStatus(response, 200);
 				const { turn } = await response.json<{

@@ -192,12 +192,17 @@ export const preferenceAnswer = z.object({
 
 const explicitRemember = /^(?:please\s+)?remember\b\s*(?:that\b\s*)?/i;
 const lastingPreference = /^(?:i (?:always |usually )?prefer\b|from now on,)/i;
+const dateMonth = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
+const dateDay = String.raw`\d{1,2}(?:st|nd|rd|th)?`;
 const recordFacts = [
-	/\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\b/,
-	/\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?\b/i,
-	/\$\s*\d|\bUSD\s*\d|\b\d[\d,.]*\s*(?:dollars|USD)\b/i,
+	/\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\/\d{1,2})\b/,
+	new RegExp(
+		String.raw`\b(?:${dateMonth}\s+${dateDay}|${dateDay}\s+${dateMonth})\b`,
+		"i",
+	),
+	/\$\s*\d|\bUSD\s*\d|\b\d[\d,.]*\s*(?:dollars?|USD)\b/i,
 	/[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+/,
-	/(?:\b1[ .-]?)?(?:\(\d{3}\)|\b\d{3})[ .-]?\d{3}[ .-]?\d{4}\b|\+[1-9]\d{7,14}\b/,
+	/(?:\b1[ .-]?)?(?:\(\d{3}\)|\b\d{3})[ .-]?\d{3}[ .-]?\d{4}\b|\+[1-9]\d{7,14}\b|\b\d{3}[ .-]?\d{4}\b/,
 ];
 
 function memoryNoteProblem(note: string) {
