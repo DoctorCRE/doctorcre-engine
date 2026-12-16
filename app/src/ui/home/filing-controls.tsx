@@ -42,11 +42,21 @@ const destinationArgs = {
 } satisfies Record<Kind, (id: string) => FilingDestination>;
 export const filingDeclineReason = "Not a deal / Personal";
 
+async function filingRead(path: string, signal: AbortSignal): Promise<unknown> {
+  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const response: Response = await sessionFetch(path, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+  if (!response.ok) throw Error("Filing unavailable.");
+  return response.json();
+}
+
 function useDirectory(pair: FilingPair, revision: string | undefined, role: Role, search: string, enabled: boolean) {
   return useInfiniteQuery({
     queryKey: ["home-filing", pair.proposal_id, pair.activity_id, revision, role, search],
     queryFn: ({ pageParam, signal }) =>
       readFilingOptions(
+        filingRead,
         {
           ...pair,
           ...(revision !== undefined && { routing_revision: revision }),
@@ -192,7 +202,7 @@ export function FilingControls({
     preview.current = controller;
     setChoice({ target, phase: "checking" });
     setReason(reasonDraft(target.id)?.read() ?? "");
-    void previewFilingDeal(pair, target.id, controller.signal).then(
+    void previewFilingDeal(filingRead, pair, target.id, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         preview.current = null;

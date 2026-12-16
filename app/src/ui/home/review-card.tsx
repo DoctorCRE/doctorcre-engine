@@ -18,7 +18,7 @@ import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../d
 import { DraftSteering } from "../draft-steering.tsx";
 import { submitOnEnter } from "../keyboard-input.ts";
 import { SendOutcomeBadge } from "../send-outcome-badge.tsx";
-import type { CardObjective } from "./card-triage.ts";
+import type { CardObjective, ReviewDisplay } from "./card-triage.ts";
 import {
   type DraftEdit,
   type DraftEdits,
@@ -306,7 +306,7 @@ function SuggestionHeading({
 }
 
 function FilingSource({ proposal }: { proposal: Suggestion }) {
-  const exact = proposal.thread?.messages.find(({ id }) => id === proposal.emailId);
+  const exact = proposal.sourceEmail;
   const [expanded, setExpanded] = useState(false);
   const excerpt = useId();
   return (
@@ -314,7 +314,7 @@ function FilingSource({ proposal }: { proposal: Suggestion }) {
       {exact && (
         <>
           <p>
-            {[proposal.member?.subject ?? proposal.thread?.subject, exact.sender].filter(Boolean).join(" · ")} ·{" "}
+            {[proposal.thread?.subject ?? proposal.member?.subject, exact.sender].filter(Boolean).join(" · ")} ·{" "}
             <time dateTime={exact.occurredAt}>{emailDate.format(new Date(exact.occurredAt))}</time>
           </p>
           <button type="button" aria-expanded={expanded} aria-controls={excerpt} onClick={() => setExpanded(!expanded)}>
@@ -600,7 +600,7 @@ type Props<Item extends ReviewItem> = {
     refresh(): void;
     readback(item: Item, request: ReviewRequest): Promise<Item | null>;
     select(id: string): void;
-    editing(value: "draft" | "decision" | null): void;
+    display(value: ReviewDisplay | null): void;
   };
   openItem?: (opener: HTMLButtonElement) => void;
   /** The close button's name when the pane covers the list, as on a phone. */
@@ -831,12 +831,20 @@ export function ReviewCard<Item extends ReviewItem>({
     : suggestionEdit !== null || suggestionEdits.current.size > 0;
   const editingDecision = editingSuggestion || scheduleOpen || recipientsEdited;
   const editing = editingDecision || editingReply;
-  const reportEditing = triage?.editing;
-  useLayoutEffect(() => {
-    reportEditing?.(editingDecision ? "decision" : editingReply ? "draft" : null);
-    return () => reportEditing?.(null);
-  }, [editingDecision, editingReply, reportEditing]);
   const editingProposal = proposals.find(({ id }) => id === suggestionEdit);
+  const displayedProposal = editingProposal ?? selectedProposal;
+  const proposalId = displayedProposal?.id;
+  const proposalLabel = displayedProposal?.member?.subject ?? displayedProposal?.what ?? displayedProposal?.label;
+  const reportDisplay = triage?.display;
+  useLayoutEffect(() => {
+    reportDisplay?.({
+      editing: editingDecision ? "decision" : editingReply ? "draft" : null,
+      suggestionEdit,
+      proposalId,
+      proposalLabel,
+    });
+    return () => reportDisplay?.(null);
+  }, [editingDecision, editingReply, suggestionEdit, proposalId, proposalLabel, reportDisplay]);
   const relatedSteps = proposals.filter(
     (proposal) => proposal.editable && answeredId && proposal.emailId === answeredId,
   );
@@ -1694,8 +1702,8 @@ export function ReviewCard<Item extends ReviewItem>({
       {triage && (triage.objectives.length > 1 || (triage.delivery && triage.objectives.length > 0)) && (
         <label className="home-objective-picker">
           <span>
-            {triage.selected
-              ? `${triage.objectives.findIndex(({ id }) => id === triage.selected?.id) + 1} of ${triage.objectives.length} decisions`
+            {suggestionEdit || triage.selected
+              ? `${triage.objectives.findIndex(({ id }) => id === (suggestionEdit ?? triage.selected?.id)) + 1} of ${triage.objectives.length} decisions`
               : "Delivery status"}
           </span>
           <select

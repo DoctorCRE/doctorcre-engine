@@ -185,6 +185,7 @@ export function mountDocCompanion(
   let ready: Promise<unknown> | undefined;
   let active: DocPanel["launch"] | undefined;
   let opener: HTMLElement | null = null;
+  let resumePhoneEntry: (() => boolean) | undefined;
   let unsubscribe: (() => void) | undefined;
   let generation = 0;
   let clean = false;
@@ -244,6 +245,12 @@ export function mountDocCompanion(
   }
 
   function close() {
+    if (!host.open) return;
+    if (resumePhoneEntry && history.state?.docCompanion) history.back();
+    else dismiss();
+  }
+
+  function dismiss() {
     if (!host.open) return;
     host.close();
     unsubscribe?.();
@@ -328,10 +335,19 @@ export function mountDocCompanion(
     if (source instanceof HTMLElement && !host.contains(source)) opener = source;
     if (new URLSearchParams(location.search).get("mode") === "live") url.searchParams.set("mode", "live");
     const launch = docLaunch(url, focus(), options);
+    function present(replacing = false) {
+      if (!host.open) {
+        resumePhoneEntry = phone.matches ? mounted?.stillCurrent : undefined;
+        if (resumePhoneEntry && !history.state?.docCompanion) {
+          history.pushState({ ...history.state, docCompanion: true }, "");
+        }
+      }
+      resume(focusComposer, replacing);
+    }
     const chat = url.searchParams.get("chat");
     const resuming = mounted && chat && active?.url.searchParams.get("chat") === chat;
     if (resuming || (!fresh && launch.ambient && active && (!clean || launch.originKey === active.originKey))) {
-      resume();
+      present();
       return true;
     }
     if (files && !window.confirm("Leave the files attached to this question behind?")) return false;
@@ -344,7 +360,7 @@ export function mountDocCompanion(
     working = false;
     unread = false;
     answered = "";
-    resume(focusComposer, true);
+    present(true);
     return true;
   }
 
@@ -411,11 +427,20 @@ export function mountDocCompanion(
     if (drawer) drawer.click();
     else close();
   }
+  window.addEventListener(
+    "popstate",
+    (event) => {
+      if (!resumePhoneEntry) return;
+      if (event.state?.docCompanion && resumePhoneEntry()) resume();
+      else dismiss();
+    },
+    { signal },
+  );
   phone.addEventListener(
     "change",
     () => {
       if (!host.open) return;
-      close();
+      dismiss();
       resume();
     },
     { signal },

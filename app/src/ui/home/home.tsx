@@ -36,6 +36,7 @@ import {
   type CardObjective,
   cardObjectives,
   decisionCount,
+  type ReviewDisplay,
   removeCardDecisions,
   resolvedReview,
   retireCardDrop,
@@ -1031,7 +1032,8 @@ function Inbox({
   const filingDismiss = useRef<() => void>(null);
   const [canDeclineFiling, setCanDeclineFiling] = useState(false);
   const [pickedObjective, pickObjective] = useState<{ card: string; id: string } | null>(null);
-  const [editingReview, setEditingReview] = useState<"draft" | "decision" | null>(null);
+  const [reviewDisplay, setReviewDisplay] = useState<ReviewDisplay | null>(null);
+  const editingReview = reviewDisplay?.editing;
   const [reviewRevision, setReviewRevision] = useState(0);
   // A review with decisions left can stay open. A finished move gives way to the next lead.
   function moveOn(saved: InboxItem) {
@@ -2296,7 +2298,7 @@ function Inbox({
             refresh: () => void query.refetch(),
             readback: reconcileReview,
             select: (id: string) => pickObjective({ card: chosenMove?.id ?? cardKey(reviewing), id }),
-            editing: setEditingReview,
+            display: setReviewDisplay,
           },
         })}
         position={home && !redesigned ? position(reviewing) : undefined}
@@ -2927,7 +2929,10 @@ function Inbox({
       item && reviewing && cardKey(item) === cardKey(reviewing) && (!saving.size || move.id === moveId)
         ? reviewing
         : null;
-    const objective = activeItem ? objectivesFor(activeItem).selected : undefined;
+    const review = activeItem ? objectivesFor(activeItem) : null;
+    const objective = review?.selected;
+    const docObjective = review?.objectives.find(({ id }) => id === reviewDisplay?.suggestionEdit) ?? objective;
+    const docLabel = docObjective?.id === reviewDisplay?.proposalId ? reviewDisplay?.proposalLabel : null;
     const record = focusedRecord(move, today, glance, objective);
     const filing = objective?.kind === "filing";
     const reply = objective?.kind === "draft";
@@ -2943,7 +2948,7 @@ function Inbox({
         fee={filing || reply ? undefined : moveDealFee(move)?.estimatedFee}
         filing={filing}
         reply={reply}
-        objective={objective}
+        objective={docObjective && docLabel ? { ...docObjective, label: docLabel } : docObjective}
         readOnly={readOnly}
         request={docLinkRequest}
         {...(move.kind === "weekly_review" && {

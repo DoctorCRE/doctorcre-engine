@@ -129,7 +129,7 @@ function MoveDoc({
     }
   }
 
-  const canResume = conversations.has(question.trim());
+  const conversation = conversations.get(question.trim());
   return (
     <form
       className="home-ask-doc"
@@ -185,9 +185,15 @@ function MoveDoc({
             setError("");
           }}
         />
-        <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || waiting || readOnly}>
-          {canResume ? "Resume conversation" : waiting ? "Asking…" : "Ask"}
-        </button>
+        {move.kind === "prep" && conversation && !waiting ? (
+          <a className="v2-btn v2-btn--secondary" href={conversationHref(conversation)}>
+            Open conversation
+          </a>
+        ) : (
+          <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || waiting || readOnly}>
+            {conversation ? "Resume conversation" : waiting ? "Asking…" : "Ask"}
+          </button>
+        )}
       </div>
       {error && <p role="alert">{error}</p>}
     </form>
@@ -214,17 +220,17 @@ function recordDocScope(move: HomeMove, record: MoveRecord): DocRecordScope | un
 function useMoveDocFocus(move: HomeMove, record: MoveRecord, objective: CardObjective | undefined, enabled: boolean) {
   const linked = objectiveDocScope(objective) ?? recordDocScope(move, record);
   const scope = linked && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linked.id) ? linked : undefined;
-  const href =
-    scope && scope.kind !== "reply_draft"
-      ? `/doc-chats?${new URLSearchParams({
-          [scope.kind]: scope.id,
-          ...("proposal_id" in scope &&
-            typeof scope.proposal_id === "string" && {
-              workflow: "email_filing",
-              proposal: scope.proposal_id,
-            }),
-        })}`
-      : "/doc-chats";
+  const launchScope = scope?.kind === "reply_draft" ? (record.docScope ?? scopeFrom(record.openHref)) : scope;
+  const href = launchScope
+    ? `/doc-chats?${new URLSearchParams({
+        [launchScope.kind]: launchScope.id,
+        ...("proposal_id" in launchScope &&
+          typeof launchScope.proposal_id === "string" && {
+            workflow: "email_filing",
+            proposal: launchScope.proposal_id,
+          }),
+      })}`
+    : "/doc-chats";
   const sourceLabel =
     objective?.label ??
     (scope?.kind === "email" || scope?.kind === "reply_draft" ? move.title : (move.record ?? move.title));

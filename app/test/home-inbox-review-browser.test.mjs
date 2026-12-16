@@ -1722,6 +1722,86 @@ test('Home keeps remote filing results bound to the selected email and search', 
     proposal_id === second.source_id && activity_id === second.source_activity.id && after === 'second-page'));
 });
 
+for (const entry of ['Edit', 'Decision']) test(`Home Ask Doc follows the related step selected through ${entry}`, async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const task = mailSuggestions[1];
+  const draft = { ...draftCard(), suggestions: [task] };
+  state.items = [draft];
+  const calls = [];
+  await answerMoveQuestion(page, id(90), calls);
+  await page.route('**/auth/session', route => route.fulfill({
+    headers: { 'x-doctorcre-partner-sign-in': 'engine' },
+    json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' },
+  }));
+  await open('/?mode=live');
+  const pane = page.locator('.home-focus-host');
+  const composer = pane.getByRole('form', { name: 'Ask Doc' });
+  const input = composer.getByRole('textbox', { name: 'Ask Doc' });
+  const question = 'What should I do next?';
+  await input.fill(question);
+  await input.press('Enter');
+  const dock = page.locator('#docCompanion');
+  await expect(dock).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dock).toBeHidden();
+  const decision = pane.getByRole('combobox', { name: 'Decision' });
+  if (entry === 'Edit') await pane.getByRole('button', { name: 'Edit suggestion' }).click();
+  else await decision.selectOption(task.id);
+  await expect(decision).toHaveValue(task.id);
+  await expect(composer.getByText('Linked source · Send the floor plan', { exact: true })).toBeVisible();
+  await expect(input).toHaveValue('');
+  await input.fill(question);
+  await input.press('Enter');
+  await expect(dock).toBeVisible();
+  await expect.poll(() => calls.length).toBe(2);
+  assert.deepEqual(calls.map(({ context }) => context), [
+    { kind: 'reply_draft', id: draft.reply_draft_id, version: 1 },
+    { kind: 'email', id: task.activity_id },
+  ]);
+  assert.notEqual(calls[0].idempotency_key, calls[1].idempotency_key);
+});
+
+test('Home displays a grouped email copy and keeps the original filing pair', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const proposal = { ...mailSuggestions[0], filing_choices: [dealChoice] };
+  const copyId = id(80);
+  state.items = [{ ...mailCard, suggestions: [proposal], source_activity: { ...mailSource, id: copyId } }];
+  state.proposals = { [proposal.id]: {
+    filing_choices: proposal.filing_choices,
+    source_activity: { ...mailSource, id: copyId },
+    thread: [{ ...mailThread[0], activity_id: copyId }, mailThread[1]],
+  } };
+  state.filingWrites = [];
+  const calls = [];
+  await answerMoveQuestion(page, id(90), calls);
+  await page.route('**/auth/session', route => route.fulfill({
+    headers: { 'x-doctorcre-partner-sign-in': 'engine' },
+    json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' },
+  }));
+  await open('/?mode=live');
+  const pane = page.locator('.home-focus-host');
+  const readEmail = pane.getByRole('button', { name: 'Read email', exact: true });
+  await expect(readEmail).toBeVisible();
+  await readEmail.click();
+  await expect(pane.getByRole('button', { name: 'Show excerpt', exact: true })).toBeVisible();
+  await expect(pane.getByText(mailThread[0].body, { exact: true })).toBeVisible();
+  await expect(pane.getByText(mailThread[1].body, { exact: true })).toHaveCount(0);
+  const question = pane.getByRole('textbox', { name: 'Ask Doc' });
+  await question.fill('Where does this belong?');
+  await question.press('Enter');
+  const dock = page.locator('#docCompanion');
+  await expect(dock.getByText('Check the sample lease.')).toBeVisible();
+  assert.deepEqual(calls.map(({ context }) => context), [{
+    kind: 'email', id: proposal.activity_id, workflow: 'email_filing', proposal_id: proposal.id,
+  }]);
+  await page.keyboard.press('Escape');
+  await pane.getByRole('button', { name: /Deal · Sample clinic/ }).click();
+  await expect.poll(() => state.filingWrites).toEqual([{
+    id: proposal.id, activity_id: proposal.activity_id, decision: 'accept',
+    deal_id: id(61), idempotency_key: expect.any(String),
+  }]);
+});
+
 for (const { width, failDock, late, readOnly } of [
   { width: 1440 }, { width: 390, failDock: true }, { width: 1440, late: true }, { width: 390, readOnly: true },
 ]) test(`Home Ask Doc keeps its exact filing source on ${width}px${failDock ? ' during dock recovery' : late ? ' after switching' : readOnly ? ' read-only' : ''}`, async t => {
@@ -1755,7 +1835,10 @@ for (const { width, failDock, late, readOnly } of [
     });
   }
   const style = '**/css/doc-chats.css';
-  if (failDock) await page.route(style, route => route.abort());
+  if (failDock) {
+    await page.route(style, route => route.abort());
+    await open('/deals?mode=live');
+  }
   await open('/?mode=live');
   if (width === 390) await page.getByRole('button', { name: state.items[0].title }).click();
   const picker = page.getByRole('combobox', { name: 'Decision', exact: true });
@@ -1795,11 +1878,20 @@ for (const { width, failDock, late, readOnly } of [
       await composer.getByRole('button', { name: 'Resume conversation' }).click();
     }
     await expect(dock.getByText('Check the sample lease.')).toBeVisible();
-    if (width === 390) await dock.getByRole('button', { name: 'Close', exact: true }).click();
+    if (width === 390) await page.goBack();
     else await page.keyboard.press('Escape');
     await expect(dock).toBeHidden();
+    assert.equal(page.url(), home);
     await expect(input).toHaveValue(question);
+    await expect(input).toBeFocused();
     await expect(picker).toHaveValue(second.proposal_id);
+    if (width === 390) {
+      await page.goForward();
+      await expect(dock.getByText('Check the sample lease.')).toBeVisible();
+      await dock.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dock).toBeHidden();
+      await expect(input).toBeFocused();
+    }
   }
   assert.equal(page.url(), home);
   assert.equal(calls.length, 1);
@@ -1807,6 +1899,10 @@ for (const { width, failDock, late, readOnly } of [
     kind: 'email', id: second.activity_id, workflow: 'email_filing', proposal_id: second.proposal_id,
   });
   assert.deepEqual(state.filingWrites, []);
+  if (width === 390) {
+    await page.goBack();
+    await expect(page).toHaveURL(/\/deals\?mode=live$/);
+  }
 });
 
 test('Home retries a saved draft question with the same key and keeps the draft', async t => {

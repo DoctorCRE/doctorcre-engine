@@ -152,7 +152,7 @@ const filingCard = {
   why: "The sender asked for a floor plan.",
   primary_action: "Choose vendor",
   filing_choices: filingChoices,
-  suggestions: [{ id: filingId }],
+  suggestions: [{ id: filingId, kind: "possible_new_deal", activity_id: activityId, activity_kind: "email" }],
 };
 const feedbackId = "22222222-2222-4222-8222-222222222223";
 const feedbackItem = `notification:${feedbackId}`;
@@ -542,6 +542,25 @@ async function app(
             kind: "possible_new_deal",
             evidence: "The sender asked for a floor plan.",
             filing_choices: filingChoices,
+          });
+        }
+        if (path === "/api/engine/home/filing-options") {
+          assert.equal(url.searchParams.get("proposal_id"), filingId);
+          assert.equal(url.searchParams.get("activity_id"), activityId);
+          const matches =
+            url.searchParams.get("q") === "demo partner 62"
+              ? [{ id: dealId, kind: "vendor", name: "Demo Partner 62", context: "Example City" }]
+              : [];
+          return Response.json({
+            proposal_id: filingId,
+            activity_id: activityId,
+            routing_revision: "1",
+            allowed: ["vendor"],
+            filed_deals: [],
+            suggested: [],
+            directory: [],
+            matches,
+            next: null,
           });
         }
         if (path === "/api/engine/home/today") {
@@ -1228,23 +1247,21 @@ test("Home filing searches vendors on the engine session", async (t) => {
   const page = await context.newPage();
   await page.goto(server.origin + "/?mode=live");
   await page.getByRole("button", { name: filingTitle }).click();
-  const filing = page.getByRole("region", { name: "File this email", exact: true });
-  await filing.getByRole("button", { name: "Choose vendor", exact: true }).click();
+  const directory = page.getByRole("region", { name: "Filing directory", exact: true });
+  await directory.getByRole("button", { name: "Vendors", exact: true }).click();
   const name = "Demo Partner 62";
-  await filing.getByRole("searchbox", { name: "Vendor name" }).fill(name);
+  const filingPath = "/api/engine/home/filing-options";
   const [response] = await Promise.all([
     page.waitForResponse((response) => {
       const url = new URL(response.url());
-      return url.pathname === "/api/v1/business/vendors" && url.searchParams.get("q") === name;
+      return url.pathname === filingPath && url.searchParams.get("q") === name.toLowerCase();
     }),
-    filing.getByRole("button", { name: "Search vendors" }).click(),
+    directory.getByRole("searchbox", { name: "Search filing directory" }).fill(name),
   ]);
   assert.equal(response.status(), 200);
   assert.doesNotMatch((await response.request().allHeaders()).cookie ?? "", /__Host-dealroom_session=/);
-  const { search } = new URL(response.url());
-  assert.equal(partnerReads.get("/api/engine/vendors" + search), cookieName + "=first");
-  await filing.getByRole("combobox", { name: "Vendor", exact: true }).selectOption({ label: name });
-  assert.equal(await filing.getByRole("button", { name: "File email", exact: true }).isEnabled(), true);
+  assert.equal(partnerReads.get(filingPath + new URL(response.url()).search), cookieName + "=first");
+  await expect(directory.getByRole("button", { name: /Vendor · Demo Partner 62/ })).toBeEnabled();
   assert.equal(carrChecks(), 0);
 });
 
