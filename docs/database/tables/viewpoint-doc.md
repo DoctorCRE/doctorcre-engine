@@ -556,6 +556,49 @@ flowchart LR
   center --- n1
 ```
 
+### Doc voice curator
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc voice curator"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
+### Doc voice private
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc voice private"]
+  n0["Email (area)"]
+  center --- n0
+```
+
+### Doc voice house
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc voice house"]
+```
+
 ### Doc watch
 
 ```mermaid
@@ -740,6 +783,8 @@ flowchart LR
 | [doc_turn](next.doc_turn.md) (`conversation_id`, `owner_user_id`)                                                    | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_turn](next.doc_turn.md) (`confirmation_key`)                                                                    | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_turn_attachment](next.doc_turn_attachment.md) (`turn_id`, `owner_user_id`)                                      | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [doc_voice_curator](next.doc_voice_curator.md) (`user_id`, `partner`)                                                | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_voice_private](next.doc_voice_private.md) (`activity_id`, `owner_user_id`)                                      | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_watch](next.doc_watch.md) (`owner_user_id`, `is_account_partner`)                                               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [email_template_part](next.email_template_part.md) (`variant_id`)                                                    | [email_template_variant](next.email_template_variant.md) (`id`)                                                |
 | [email_template_trigger](next.email_template_trigger.md) (`template_key`)                                            | [email_template](next.email_template.md) (`key`)                                                               |
@@ -755,7 +800,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (5) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (14)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (6) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (15)
 
 ## Tables
 
@@ -787,6 +832,9 @@ Numbers count foreign keys between the two areas.
 - [Doc preference learning](next.doc_preference_learning.md)
 - [Doc preference signal](next.doc_preference_signal.md)
 - [Doc handled mail](next.doc_handled_mail.md)
+- [Doc voice curator](next.doc_voice_curator.md)
+- [Doc voice private](next.doc_voice_private.md)
+- [Doc voice house](next.doc_voice_house.md)
 - [Doc watch](next.doc_watch.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)
 - [Doc ontology revision](next.doc_ontology_revision.md)
