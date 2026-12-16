@@ -6,7 +6,7 @@ import { ACTING_USER } from "../next-save.ts";
 import { searchableLead } from "../search/records.ts";
 
 export const MAX_INLINE_DOCUMENT_BYTES = 5_000_000;
-const HEAD_CONCURRENCY = 16;
+const HEAD_BATCH_SIZE = 16;
 
 export type DocumentBucket = {
 	head?: (key: string) => Promise<{
@@ -159,8 +159,8 @@ export async function attachOriginalFileAvailability(
 	}
 	const exists = new Map<string, boolean>();
 	const entries = [...uniqueTargets.entries()];
-	for (let offset = 0; offset < entries.length; offset += HEAD_CONCURRENCY) {
-		const batch = entries.slice(offset, offset + HEAD_CONCURRENCY);
+	for (let offset = 0; offset < entries.length; offset += HEAD_BATCH_SIZE) {
+		const batch = entries.slice(offset, offset + HEAD_BATCH_SIZE);
 		await Promise.all(
 			batch.map(async ([cacheKey, target]) => {
 				const bucket = documentBucketFor(buckets, target.r2_bucket);
