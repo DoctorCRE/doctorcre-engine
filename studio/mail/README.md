@@ -73,7 +73,7 @@ codesign -dvv "$app/Contents/MacOS/DoctorCREOutbox"
 
 Check for `Identifier=com.doctorcre.outlook-outbox` and a positive `Info.plist entries` count. In **System Settings > Privacy & Security > Full Disk Access**, add the app. Render the [outbox template](launchd/com.doctorcre.outlook-outbox.plist) in a private staging directory. Set `{{OUTBOX_APP}}` to the absolute path of the installed app and `{{PYTHON}}` to the virtual environment's Python executable.
 
-With the sender stopped, run this one-time check in the signed-in GUI session. Set `staged` to the rendered plist. For a second mailbox use its own label and rendered file. The temporary agent only reads Outlook's version. Running the command directly in Terminal could test Terminal's consent instead.
+With the sender stopped, run this one-time check in the signed-in GUI session. Set `staged` to the rendered plist. For a second mailbox use its own label and rendered file. The temporary agent asks Outlook for its `working offline` status. Either answer confirms that Outlook received the AppleEvent. Running the command directly in Terminal could test Terminal's consent instead.
 
 ```sh
 label=com.doctorcre.outlook-outbox

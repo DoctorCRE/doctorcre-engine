@@ -240,14 +240,18 @@ def sender_ready(config, run=subprocess.run):
 def automation_error(error):
     if isinstance(error, subprocess.TimeoutExpired):
         return "outlook_automation_timeout"
-    if isinstance(error, subprocess.CalledProcessError) and re.search(r"-1743(?!\d)", str(error.stderr)):
-        return "outlook_automation_denied"
+    if isinstance(error, subprocess.CalledProcessError):
+        stderr = error.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        if stderr.rstrip().endswith("(-1743)"):
+            return "outlook_automation_denied"
     return "outlook_automation_unavailable"
 
 
 def outlook_automation_ready(run=subprocess.run, timeout=10) -> bool:
     try:
-        run(["/usr/bin/osascript", "-e", 'tell application "Microsoft Outlook" to get version'],
+        run(["/usr/bin/osascript", "-e", 'tell application "Microsoft Outlook" to return working offline'],
             check=True, capture_output=True, timeout=timeout)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
         print(f"outlook-outbox {automation_error(error)}", flush=True)
