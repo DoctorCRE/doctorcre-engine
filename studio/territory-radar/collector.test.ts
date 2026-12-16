@@ -557,3 +557,98 @@ test("a 200-document calendar leaves PDF attempts for the health board and prior
 	assert.equal(downloads[0], "/agenda-199.pdf");
 	assert.ok(downloads.length <= 150);
 });
+
+test("non-PDF HTML responses and unreadable PDFs skip cleanly without aborting the weekly harvest", async () => {
+	const { createAgendaReader } = await import("./agenda-text.ts");
+	const { runWeekly } = await import("./runtime.ts");
+	const calendar = {
+		...source,
+		id: "calendar-html-pdf",
+		adapter: "html-index",
+		params: { link_pattern: "agenda" },
+		url: "https://calendar.example.test/index",
+	};
+	const goodSource = {
+		...source,
+		id: "good-news",
+		adapter: "html-index",
+		params: { link_pattern: "/story/" },
+		url: "https://news.example.test/index",
+	};
+	const bodies: string[] = [];
+	await runWeekly({
+		env: config,
+		lookup: publicLookup,
+		now: () => instant,
+		sleep: async () => {},
+		fetcher: async (input, init) => {
+			const request = new Request(input, init);
+			const url = new URL(request.url);
+			if (request.url === calendar.url)
+				return new Response(
+					'<a href="agenda.pdf">Planning Commission 2026-12-15</a>',
+				);
+			if (url.pathname === "/agenda.pdf")
+				return new Response(
+					'<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN"><html><body>Not a PDF</body></html>',
+					{ headers: { "content-type": "text/html" } },
+				);
+			if (request.url === goodSource.url)
+				return new Response(
+					'<a href="/story/clinic">Medical clinic building permit approved in Fairhope</a>',
+				);
+			switch (url.pathname) {
+				case "/jobs/territory-radar/sources":
+					return Response.json({
+						schema_version: "territory-radar-sources.v1",
+						sources: [calendar, goodSource],
+						markets,
+					});
+				case "/jobs/territory-radar/recent":
+					return Response.json({
+						schema_version: "territory-radar-recent.v1",
+						items: [],
+					});
+				case "/jobs/territory-radar/ingest":
+					bodies.push(await request.text());
+					return Response.json(emptyReceipt);
+				default:
+					assert.fail(request.url);
+			}
+		},
+	});
+	assert.equal(bodies.length, 1);
+	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+	assert.equal(batch.items.length, 1);
+	assert.match(
+		batch.items[0]?.title ?? "",
+		/Medical clinic building permit approved/,
+	);
+
+	const attempts: string[] = [];
+	const readAgenda = createAgendaReader({
+		download: async (url) => {
+			attempts.push(url);
+			return new TextEncoder().encode("%PDF-1.4\nfixture");
+		},
+		pdfToText: async () => {
+			if (attempts.length === 1) throw new Error("pdftotext failed");
+			return "1. Harbor Medical Plaza 4-story clinic site plan approved\n";
+		},
+	});
+	const extracted = await readAgenda({
+		external_id: "meeting-1",
+		title: "Planning Commission",
+		source_url: "https://records.example.test/packet.pdf",
+		pdf: true,
+		agenda: {
+			external_id: "meeting-1-agenda",
+			source_url: "https://records.example.test/agenda.pdf",
+		},
+	});
+	assert.deepEqual(attempts, [
+		"https://records.example.test/packet.pdf",
+		"https://records.example.test/agenda.pdf",
+	]);
+	assert.equal(extracted.length, 1);
+});
