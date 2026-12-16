@@ -148,7 +148,7 @@ test("a legacy Activity link opens a dialog over an unscrolled deal", async (t) 
     });
 });
 
-test("Documents takes a file by keyboard, click or drop and names it", async (t) => {
+test("Documents takes files by keyboard, click or drop and queues them", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
@@ -191,12 +191,17 @@ test("Documents takes a file by keyboard, click or drop and names it", async (t)
           });
         }, theme);
         const zone = page.locator(".deal-file-drop");
-        await zone.getByText("Drop a file here or choose one").waitFor();
+        await zone.getByText("Drop files or folders here, or choose files").waitFor();
         const input = page.locator('input[type="file"]');
         assert.equal(
           await input.evaluate((input) => getComputedStyle(input).clip),
           "rect(0px, 0px, 0px, 0px)",
           "the browser's own file field is not shown",
+        );
+        assert.equal(
+          await input.evaluate((input: HTMLInputElement) => input.multiple),
+          true,
+          "the picker takes several",
         );
 
         await page.keyboard.press("Tab");
@@ -208,8 +213,8 @@ test("Documents takes a file by keyboard, click or drop and names it", async (t)
           mimeType: "application/pdf",
           buffer: Buffer.from("%PDF"),
         });
-        await zone.getByText("Example lease.pdf").waitFor();
-        await page.screenshot({ path: `${shots}/documents-upload-${width}-${theme}.png` });
+        const queue = page.locator(".deal-upload-queue");
+        await queue.getByText("Example lease.pdf").waitFor();
 
         const textDrag = await zone.evaluate((zone) => {
           const text = new DataTransfer();
@@ -225,33 +230,24 @@ test("Documents takes a file by keyboard, click or drop and names it", async (t)
           const files = new DataTransfer();
           for (const name of ["Example one.pdf", "Example two.pdf"])
             files.items.add(new File(["%PDF"], name, { type: "application/pdf" }));
-          for (const type of ["dragover", "drop"])
+          for (const type of ["dragenter", "dragover", "drop"])
             zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: files }));
         });
-        await page.getByText("Drop one file at a time.").waitFor();
-        assert.deepEqual(
-          await input.evaluate((input: HTMLInputElement) => Array.from(input.files ?? [], (file) => file.name)),
-          ["Example lease.pdf"],
-          "dropping several files keeps the chosen file",
-        );
-        await zone.getByText("Example lease.pdf").waitFor();
+        for (const name of ["Example one.pdf", "Example two.pdf"]) await queue.getByText(name).waitFor();
+        assert.equal(await page.locator(".deal-drop-overlay").count(), 0, "the overlay leaves with the drop");
+        await page.screenshot({ path: `${shots}/documents-upload-${width}-${theme}.png` });
 
-        await zone.evaluate((zone) => {
-          const files = new DataTransfer();
-          files.items.add(new File(["%PDF"], "Example counter.pdf", { type: "application/pdf" }));
-          for (const type of ["dragover", "drop"])
-            zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: files }));
-        });
-        await zone.getByText("Example counter.pdf").waitFor();
-        await page.getByLabel("Document type").selectOption("counter");
-        await page.getByRole("button", { name: "Upload to this deal" }).click();
-        await page.getByText("Could not confirm the upload. Try again.").waitFor();
+        await queue.getByText("Could not confirm the upload. Try again.").first().waitFor({ timeout: 10_000 });
         const sent: unknown = await page.evaluate(() => Reflect.get(window, "sent"));
         assert.ok(Array.isArray(sent));
         assert.match(
           sent[0] ?? "",
           /^\/api\/engine\/files\/[0-9a-f]{64}$/,
-          "the dropped file goes through the same upload",
+          "the chosen and dropped files go through the same upload",
+        );
+        assert.ok(
+          await queue.getByRole("button", { name: "Retry all failed" }).isVisible(),
+          "failed files offer Retry",
         );
       });
 });

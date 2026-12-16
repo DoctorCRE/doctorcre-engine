@@ -587,6 +587,171 @@
   border-color: var(--fg-1);
 }
 
+/* While files are dragged over the pane, the whole pane takes the drop; the overlay only shows where. */
+:has(> .deal-drop-overlay) {
+  position: relative;
+}
+
+.deal-drop-overlay {
+  position: absolute;
+  z-index: 3;
+  inset: var(--space-2);
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--fg-1);
+  border-radius: var(--radius-2);
+  background: color-mix(in srgb, var(--bg-sheet) 88%, transparent);
+  pointer-events: none;
+}
+
+.deal-drop-overlay p {
+  position: sticky;
+  inset-block: 40%;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+  color: var(--fg-1);
+  font-weight: var(--font-weight-medium);
+}
+
+/* The queue sits above the drop zone and scrolls itself past four files, so the pane never grows a scroll. */
+.deal-upload-queue {
+  margin-block-end: var(--space-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-2);
+  background: var(--bg-sheet);
+  container-type: inline-size;
+}
+
+.deal-upload-queue > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+
+.deal-upload-queue > header > [role="status"] {
+  flex: 1;
+  min-width: 10rem;
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.deal-upload-queue > header > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.deal-upload-queue > ul {
+  max-block-size: 10.5rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+.deal-upload-queue li {
+  display: grid;
+  grid-template: "file kind status actions" auto "choice choice choice choice" auto / minmax(0, 1fr) auto minmax(0, 14rem) auto;
+  align-items: center;
+  gap: 2px var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-block-start: 1px solid var(--line-1);
+}
+
+.deal-upload-file {
+  grid-area: file;
+  display: grid;
+  min-width: 0;
+}
+
+.deal-upload-file > strong {
+  overflow: hidden;
+  font-weight: var(--font-weight-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deal-upload-file > small,
+.deal-upload-kind {
+  color: var(--fg-2);
+}
+
+.deal-upload-queue li > :is(select, .deal-upload-kind) {
+  grid-area: kind;
+}
+
+.deal-upload-status {
+  grid-area: status;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--fg-2);
+}
+
+.deal-upload-queue li[data-phase="failed"] .deal-upload-status {
+  color: var(--danger-ink);
+}
+
+.deal-upload-queue li[data-phase="added"] .deal-upload-status {
+  color: var(--ok-ink);
+}
+
+.deal-upload-queue li[data-phase="choice"] .deal-upload-status {
+  color: var(--warn-ink);
+  font-weight: var(--font-weight-medium);
+}
+
+.deal-upload-status > progress {
+  inline-size: 100%;
+  block-size: 4px;
+  accent-color: var(--accent);
+}
+
+.deal-upload-actions {
+  grid-area: actions;
+  display: flex;
+  justify-content: end;
+  gap: var(--space-1);
+}
+
+.deal-upload-choice {
+  grid-area: choice;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* A long filed name shortens at its end inside Replace instead of widening the queue. */
+.deal-upload-choice > .btn {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.deal-upload-choice > .btn > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A narrow tray gives the name and the status the full width, with the type and the row's buttons at the end. */
+@container (width < 34rem) {
+  .deal-upload-queue li {
+    grid-template: "file kind" auto "status actions" auto "choice choice" auto / minmax(0, 1fr) auto;
+  }
+
+  .deal-upload-queue li > :is(select, .deal-upload-kind) {
+    justify-self: end;
+  }
+}
+
 #workspace-documents :is(.btn:not(.btn-quiet, .btn-primary), .clause-btn:not(.clause-btn-primary)) {
   border-color: var(--documents-edge);
 }
@@ -810,7 +975,7 @@
     }
   }
 
-  /* The drop zone closes the files' column: a slim bar with the type and Upload on its line. */
+  /* The drop zone closes the files' column: a slim bar with the default type on its line, under the upload queue. */
   #workspace-documents > #deal-document-upload {
     grid-area: 4 / 1;
     align-self: start;
@@ -819,47 +984,28 @@
     container-type: inline-size;
   }
 
-  #workspace-documents .deal-document-upload :is(select, .btn) {
+  #workspace-documents :is(.deal-document-upload, .deal-upload-queue) :is(select, .btn) {
     box-sizing: border-box;
     block-size: 30px;
     min-height: 30px;
   }
 
   #workspace-documents .deal-document-upload {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
     align-items: end;
     max-width: none;
     gap: var(--space-2);
   }
 
-  #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
-  }
-
-  /* Beside offer rounds the column is narrow: the drop zone takes its own line above the fields, and with Replaces
-   * shown Upload takes a line of its own below them. */
+  /* Beside offer rounds the column is narrow: the drop zone takes its own line above the default type. */
   @container (width < 44rem) {
     #workspace-documents .deal-document-upload {
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 12rem);
     }
 
-    #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    }
-
-    #workspace-documents .deal-file-drop,
-    #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) > button {
+    #workspace-documents .deal-file-drop {
       grid-column: 1 / -1;
     }
-
-    #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) > button {
-      justify-self: end;
-    }
-  }
-
-  #workspace-documents .deal-document-upload > [role="status"] {
-    grid-column: 1 / -1;
-    margin: 0;
   }
 
   #workspace-documents .deal-file-drop {
@@ -875,13 +1021,14 @@
   }
 
   #workspace-documents:not(:has(.deal-document-list)) > #deal-document-upload {
-    display: grid;
-    grid-template-rows: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     min-height: 0;
   }
 
   #workspace-documents:not(:has(.deal-document-list)) .deal-document-upload {
-    grid-template: minmax(0, 1fr) auto / minmax(0, 20rem) auto minmax(0, 1fr);
+    flex: 1;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 20rem) minmax(0, 1fr);
   }
 
   #workspace-documents:not(:has(.deal-document-list)) .deal-file-drop {
@@ -1038,6 +1185,11 @@
 
   #workspace-documents > #deal-document-upload {
     margin-block-start: var(--space-1);
+  }
+
+  /* The page scrolls here, so four touch-sized rows show before the queue scrolls itself. */
+  .deal-upload-queue > ul {
+    max-block-size: 26rem;
   }
 
   #workspace-documents .deal-document-text:has(.clause-viewer) .dialog-body {

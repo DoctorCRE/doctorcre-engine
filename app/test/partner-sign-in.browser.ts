@@ -1545,14 +1545,13 @@ for (const signIn of partnerModes) {
       .click();
     const panel = page.getByRole("tabpanel", { name: "Documents" });
     await panel.getByText("No documents filed for this deal.").waitFor();
-    await panel.getByLabel("File", { exact: true }).setInputFiles({
+    await panel.getByLabel("Document type").selectOption("lease");
+    await panel.getByLabel("Files", { exact: true }).setInputFiles({
       name: filedDocument.name,
       mimeType: "application/pdf",
       buffer: uploadBytes,
     });
-    await panel.getByLabel("Document type").selectOption("lease");
-    await panel.getByRole("button", { name: "Upload to this deal" }).click();
-    await panel.getByText("Document added.", { exact: true }).waitFor();
+    await panel.getByRole("region", { name: "Upload queue" }).getByText("1 added", { exact: true }).waitFor();
 
     const fileName = `${filedDocument.name}, Version 1`;
     await panel.getByRole("button", { name: `Open text for ${fileName}` }).click({ timeout: 4000 });
