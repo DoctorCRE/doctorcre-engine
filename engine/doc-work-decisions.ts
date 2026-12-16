@@ -170,33 +170,27 @@ const sourceKeys = {
 	marketing_inquiry: "id",
 } as const;
 
-async function lockSource(
-	tx: Tx,
-	source: { record_kind: string; record_id: string },
-) {
-	const table = source.record_kind;
+async function lockSource(tx: Tx, table: string, id: string) {
 	if (!Object.hasOwn(sourceKeys, table)) return;
 	const key = sourceKeys[table as keyof typeof sourceKeys];
-	await sql`select from ${sql.table(table)} where ${sql.ref(key)} = ${source.record_id} limit 1 for no key update`.execute(
+	await sql`select from ${sql.table(table)} where ${sql.ref(key)} = ${id} limit 1 for no key update`.execute(
 		tx,
 	);
 }
 
-async function decisionWork(tx: Tx, target: Target, approve: boolean) {
-	const source = await lockWork(tx, target.id);
-	await lockParts(
-		tx,
-		target.id,
-		source.record_kind === "email" ? source.record_id : null,
-	);
-	if (approve) await lockSource(tx, source);
+async function decisionWork(tx: Tx, target: Target) {
+	const { record_kind, record_id } = await lockWork(tx, target.id);
+	const activitySource = record_kind === "activity" || record_kind === "email";
+	await lockParts(tx, target.id, activitySource ? record_id : null);
+	for (const table of activitySource ? ["activity", "email"] : [record_kind])
+		await lockSource(tx, table, record_id);
 	const {
 		rows: [work],
 	} = await readyWork(tx, target.id);
 	if (
 		!work?.all_parts_owned ||
-		present(work).version !== target.version ||
-		(approve && !work.source_current)
+		!work.source_current ||
+		present(work).version !== target.version
 	)
 		return changed();
 	return work;
@@ -303,7 +297,7 @@ export async function approveDocWork(
 	tx: Tx,
 	request: DocWorkApproveRequest & { id: string },
 ) {
-	const work = await decisionWork(tx, request, true);
+	const work = await decisionWork(tx, request);
 	const stepEdits = editsById(
 		request.step_edits,
 		(edit) => edit.proposal_id,
@@ -343,7 +337,7 @@ export async function rejectDocWork(
 	tx: Tx,
 	request: DocWorkRejectRequest & { id: string },
 ) {
-	const work = await decisionWork(tx, request, false);
+	const work = await decisionWork(tx, request);
 	await tx
 		.updateTable("proposal")
 		.set({ status: "dismissed", dismiss_reason: request.reason })

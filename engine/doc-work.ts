@@ -41,8 +41,12 @@ const finishVerb = "doc-work-finish";
 export function sourceVersion(atClaim = false) {
 	return sql`coalesce((
 		select c.id::text from change c
-		where c.table_name = e.record_kind
-			and c.record = jsonb_build_object(case e.record_kind when 'email' then 'activity_id' else 'id' end, e.record_id)
+		where (
+			(c.table_name = case e.record_kind when 'email' then 'activity' else e.record_kind end
+				and c.record = jsonb_build_object('id', e.record_id))
+			or (e.record_kind in ('activity', 'email') and c.table_name = 'email'
+				and c.record = jsonb_build_object('activity_id', e.record_id))
+		)
 			${atClaim ? sql`and c.changed_at <= coalesce(uuid_extract_timestamp(w.claim_id), w.finished_at, now())` : sql``}
 		order by c.id desc limit 1
 	), e.source_version)`;
