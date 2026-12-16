@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { HomeDocNotice } from "./home.ts";
-import type { HomeDocTarget } from "./home-doc-note.ts";
+import type { HomeDocTarget, Intro, Meeting } from "./home-doc-note.ts";
+
+export type { Intro, Meeting } from "./home-doc-note.ts";
 
 const endpoint = {
 	vendor_id: z.uuid(),
@@ -11,7 +13,7 @@ const endpoint = {
 const meeting = z.strictObject({
 	kind: z.literal("vendor_meeting"),
 	...endpoint,
-});
+}) satisfies z.ZodType<Meeting>;
 const intro = z.strictObject({
 	kind: z.literal("vendor_intro"),
 	...endpoint,
@@ -29,12 +31,9 @@ const intro = z.strictObject({
 			contact_id: z.uuid(),
 		}),
 	]),
-});
+}) satisfies z.ZodType<Intro>;
 
 export const vendorFocusTarget = z.discriminatedUnion("kind", [meeting, intro]);
-export type Meeting = z.infer<typeof meeting>;
-/** @public */
-export type Intro = z.infer<typeof intro>;
 type QuietVendor = Extract<HomeDocTarget, { kind: "quiet" }> & {
 	subject_type: "vendor";
 };

@@ -8,10 +8,35 @@ import {
 	docOpinionPrompt,
 	docPrompt,
 	docVoice,
+	homeDocPrompt,
 	macDocPrompt,
 	withDocPublicationInstructions,
 } from "./doc-prompt.ts";
 import { claimed, runLink, status } from "./test-doc-link.ts";
+
+test("vendor Home notes let Doc resolve a clear return time and clarify an unclear one", () => {
+	const rules = homeDocPrompt
+		.split("\n")
+		.find((line) =>
+			line.startsWith("For a Tuesday vendor meeting or introduction"),
+		);
+	assert.ok(rules);
+	assert.match(rules, /use only the selected suggestion's evidence/);
+	assert.match(
+		rules,
+		/Allow only private context or an explicit defer with a future return time/,
+	);
+	assert.match(
+		rules,
+		/without a clear return time, ask a brief clarification instead of guessing/,
+	);
+	assert.match(
+		rules,
+		/Refuse any request to dismiss or permanently hide from the note/,
+	);
+	assert.doesNotMatch(rules, /ISO/);
+	assert.match(homeDocPrompt, /Resolve relative dates in America\/Chicago/);
+});
 
 test("both Doc runners use a warm, concise conversational voice", () => {
 	for (const prompt of [docPrompt, macDocPrompt]) {

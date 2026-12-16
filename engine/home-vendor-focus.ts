@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { HomeDocNotice } from "../shared/home.ts";
+import { isVendorFocusTarget } from "../shared/home-doc-note.ts";
 import {
 	type Choice,
 	type FocusDraft,
@@ -56,6 +57,7 @@ type DocProjection = {
 	cleared: Clearance[];
 	directions: ActiveRead["directions"];
 	notices: { kind: Target["kind"]; notice: HomeDocNotice }[];
+	deferredIntros: ReadonlySet<string>;
 };
 type StoredChoice = {
 	kind: "meeting" | "intro" | "quiet";
@@ -120,7 +122,8 @@ function foldedChoices(day: string) {
 	`;
 }
 
-function exclusions(choices: StoredChoice[]) {
+export async function vendorFocusExclusions(tx: Tx, day: string) {
+	const { rows: choices } = await foldedChoices(day).execute(tx);
 	const meetings: string[] = [];
 	const quiet: string[] = [];
 	const intros = new Set<string>();
@@ -180,33 +183,23 @@ async function progress(tx: Tx, owner: string, day: string) {
 }
 
 async function docProjection(tx: Tx, now: string): Promise<DocProjection> {
-	const { notes, notices } = await homeNotes(tx, now);
-	const cleared = notes.cleared.flatMap<Clearance>((reference) => {
-		if (reference.kind === "quiet" && reference.subject_type === "vendor")
-			return [{ kind: "quiet", party_id: reference.party_id }];
-		const target = vendorFocusTarget.safeParse(reference).data;
-		return target ? [target] : [];
-	});
-	const directions = notes.directions.flatMap((direction) => {
-		const target = vendorFocusTarget.safeParse(direction.target).data;
-		return target ? [{ ...direction, target }] : [];
-	});
-	if (!notices.length) return { cleared, directions, notices: [] };
-	const { rows } = await sql<{ id: string; target: unknown }>`
-		select id, context #> '{home_note,target}' as target
-		from doc_turn where owner_user_id = knowledge_partner()
-			and id = any(${notices.map(({ doc_note }) => doc_note.turn_id)}::uuid[])
-	`.execute(tx);
-	const targets = new Map(rows.map(({ id, target }) => [id, target]));
+	const { notes, notices, focus, deferredIntros } = await homeNotes(tx, now);
+	const quiet = notes.cleared.flatMap<Clearance>((target) =>
+		target.kind === "quiet" && target.subject_type === "vendor"
+			? [{ kind: "quiet", party_id: target.party_id }]
+			: [],
+	);
 	return {
-		cleared,
-		directions,
-		notices: notices.flatMap(({ doc_note }) => {
-			const target = vendorFocusTarget.safeParse(
-				targets.get(doc_note.turn_id),
-			).data;
-			return target ? [{ kind: target.kind, notice: doc_note }] : [];
-		}),
+		cleared: [...focus.cleared, ...quiet],
+		directions: focus.directions,
+		deferredIntros: new Set(
+			deferredIntros.map((t) => introPairKey(t.vendor_id, t.peer.id)),
+		),
+		notices: notices.flatMap(({ doc_note, target }) =>
+			isVendorFocusTarget(target)
+				? [{ kind: target.kind, notice: doc_note }]
+				: [],
+		),
 	};
 }
 
@@ -239,7 +232,6 @@ export async function readVendorFocus(
 	owner: string,
 	now: Date,
 	input: FocusEntry,
-	project = docProjection,
 ): Promise<VendorFocusRead> {
 	const day = focusDay(now);
 	const clock = now.toISOString();
@@ -249,9 +241,8 @@ export async function readVendorFocus(
 	const common = { day, now: clock, disposition: saved?.choice ?? null };
 	if (input.entry === "auto" && (common.disposition || !automaticWindow(now)))
 		return { ...common, active: false };
-	const { rows } = await foldedChoices(day).execute(tx);
-	const excluded = exclusions(rows);
-	const notes = await project(tx, clock);
+	const excluded = await vendorFocusExclusions(tx, day);
+	const notes = await docProjection(tx, clock);
 	const meetings =
 		input.intros_after && !input.meetings_after
 			? { items: [], next: null }
@@ -276,7 +267,7 @@ export async function readVendorFocus(
 					...(input.intros_after !== undefined && {
 						after: input.intros_after,
 					}),
-					excludedPairs: excluded.intros,
+					excludedPairs: new Set([...excluded.intros, ...notes.deferredIntros]),
 					cleared: notes.cleared.filter(
 						(target) => target.kind === "vendor_intro",
 					),
@@ -353,11 +344,14 @@ async function currentDraft(
 	owner: string,
 	target: Target,
 	now: Date,
-	excluded: ReturnType<typeof exclusions>,
+	excluded: Awaited<ReturnType<typeof vendorFocusExclusions>>,
 ): Promise<FocusDraft> {
 	const day = focusDay(now);
 	await accessible(tx, owner, target, day);
-	const { cleared } = await docProjection(tx, now.toISOString());
+	const { cleared, deferredIntros } = await docProjection(
+		tx,
+		now.toISOString(),
+	);
 	const result =
 		target.kind === "vendor_meeting"
 			? await resolveFocusMeeting(
@@ -367,7 +361,13 @@ async function currentDraft(
 					target,
 					await meetingExclusions(tx, day, excluded.meetings, cleared),
 				)
-			: await resolveFocusIntroduction(tx, owner, now, target, excluded.intros);
+			: await resolveFocusIntroduction(
+					tx,
+					owner,
+					now,
+					target,
+					new Set([...excluded.intros, ...deferredIntros]),
+				);
 	if (result.state === "unavailable") reject(503, "database_unavailable");
 	if (result.state !== "ready") reject(409, "version_conflict");
 	const hash = sortedHash(result.item.target);
@@ -413,7 +413,7 @@ async function validateInvitation(
 	if (result?.booked) reject(409, "version_conflict");
 }
 
-async function lockParties(tx: Tx, ids: string[], day: string) {
+export async function lockFocusParties(tx: Tx, ids: string[], day: string) {
 	await sql`
 		select from party where id = any(${ids}::uuid[]) or id in (
 			select pc.company_id from party_company pc
@@ -451,9 +451,8 @@ async function saveChoice(tx: Tx, choice: Choice, now: Date) {
 						target.peer.id,
 						target.peer.contact_id,
 					];
-	await lockParties(tx, ids, day);
-	const { rows } = await foldedChoices(day).execute(tx);
-	const excluded = exclusions(rows);
+	await lockFocusParties(tx, ids, day);
+	const excluded = await vendorFocusExclusions(tx, day);
 	let kind: StoredChoice["kind"];
 	let first: string;
 	let second: string | null = null;
@@ -567,8 +566,8 @@ export const homeVendorFocus = new Hono<FocusEnv>()
 		if (!target || !fields(params, ["target"]))
 			return refuse(c, new Refusal(400, "invalid_field_value"));
 		return readAnswer(c, async (tx, owner) => {
-			const { rows } = await foldedChoices(focusDay(now)).execute(tx);
-			return currentDraft(tx, owner, target, now, exclusions(rows));
+			const excluded = await vendorFocusExclusions(tx, focusDay(now));
+			return currentDraft(tx, owner, target, now, excluded);
 		});
 	})
 	.post(focusPath, async (c) => {

@@ -3,13 +3,17 @@ import type {
 	DealDecisions,
 	NudgeDecision,
 } from "../shared/doc-deal-decisions.ts";
-import type {
-	HomeDocBinding,
-	HomeDocTarget as Target,
+import {
+	type HomeDocBinding,
+	isVendorFocusTarget,
+	type HomeDocNoteTarget as Target,
 } from "../shared/home-doc-note.ts";
+import type { Intro, Meeting } from "../shared/vendor-focus.ts";
 import { Refusal } from "./answer.ts";
+import { focusDay } from "./calendar/scheduling.ts";
 import type { JsonObject } from "./database.d.ts";
 import { activeOpenDeal } from "./deals/attention.ts";
+import { vendorFocusEvidence } from "./doc-prompt.ts";
 import { homeWatchEvidence, lockHomeWatches } from "./doc-watches.ts";
 import { homeDisplayDeal } from "./home-deal-context.ts";
 import {
@@ -30,6 +34,10 @@ import {
 	opportunityStepFields,
 	stepItemId,
 } from "./home-steps.ts";
+import {
+	lockFocusParties,
+	vendorFocusExclusions,
+} from "./home-vendor-focus.ts";
 import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
 import { mailReviewId, reviewEmail, reviewStep } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
@@ -38,6 +46,8 @@ import { lockStepForLifecycle, lockSubject } from "./next-steps.ts";
 import { activityDay } from "./plain-activity.ts";
 import { isUuid } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
+import { readFocusIntroductionTargets } from "./vendors/focus-introductions.ts";
+import { readFocusMeetingTargets } from "./vendors/focus-meetings.ts";
 
 type Tx = Transaction<DB>;
 type Watch = Awaited<ReturnType<typeof homeWatchEvidence>>[number];
@@ -453,6 +463,9 @@ async function candidates(
 	if (updateIds.length)
 		members.push(...(await updates(tx, owner, updateIds, now, after)));
 	if (dateIds.length) members.push(...(await dates(tx, dateIds, now)));
+	const focus = targets.filter(isVendorFocusTarget);
+	if (focus.length)
+		members.push(...(await focusMembers(tx, owner, focus, new Date(now))));
 	if (targets.some((t) => t.kind === "quiet"))
 		members.push(...(await quietContacts(tx, owner)));
 	if (reviewIds.length || personal) {
@@ -465,6 +478,35 @@ async function candidates(
 			members.push(...(await privateMembers(tx, targets, now, decisions)));
 	}
 	return members;
+}
+
+async function focusMembers(
+	tx: Tx,
+	owner: string,
+	targets: (Meeting | Intro)[],
+	now: Date,
+): Promise<Member[]> {
+	const excluded = await vendorFocusExclusions(tx, focusDay(now));
+	const meetings = await readFocusMeetingTargets(
+		tx,
+		owner,
+		now,
+		targets.filter((t) => t.kind === "vendor_meeting"),
+		excluded.meetings,
+	);
+	const intros = await readFocusIntroductionTargets(
+		tx,
+		owner,
+		now,
+		targets.filter((t) => t.kind === "vendor_intro"),
+		excluded.intros,
+	);
+	return [...meetings, ...intros].map((item) => ({
+		target: item.target,
+		id: item.target.vendor_id,
+		text: vendorFocusEvidence(item),
+		revision: {},
+	}));
 }
 
 type Subject = NonNullable<HomeDocBinding["subject"]>;
@@ -641,8 +683,21 @@ async function lockRecord(tx: Tx, subject: HomeDocBinding["subject"]) {
 			);
 	}
 }
+
+async function lockFocusSource(tx: Tx, target: Meeting | Intro, now: string) {
+	const ids = [target.vendor_id, target.contact_id];
+	if (target.kind === "vendor_intro")
+		ids.push(target.peer.id, target.peer.contact_id);
+	await lockFocusParties(tx, ids, focusDay(new Date(now)));
+	await sql`select from party_role where party_id = any(${ids}::uuid[])
+		order by party_id, role for share`.execute(tx);
+	if (target.kind === "vendor_intro" && target.peer.kind === "client")
+		await lockSubject(tx, { kind: "deal", id: target.peer.deal_id });
+}
+
 async function lockSource(tx: Tx, owner: string, t: Target, now: string) {
 	if (t.kind === "step") return lockCopy(tx, owner, t);
+	if (isVendorFocusTarget(t)) return lockFocusSource(tx, t, now);
 	if (t.kind === "proposal" || t.kind === "reply_draft") {
 		if (
 			!(await lockHomeDocReview(

@@ -1,3 +1,4 @@
+import type { FocusIntro, FocusMeeting } from "../shared/vendor-focus.ts";
 import type { JsonValue } from "./database.d.ts";
 
 export const docLinkPromptBoundary = "9";
@@ -14,7 +15,19 @@ Return only one JSON object: {"kind":"clarification","text":"..."}, {"kind":"ref
 - {"kind":"note","text":string}. Save only the explicitly requested passage on the bound record.
 - {"kind":"context","text":string}. Keep the explicitly requested guidance private to this objective.
 Use verbatim excerpts from the partner's instructions for shared wording and saved passages. Never add a record ID, tools, extra keys, or claims that a change was saved.
+For a Tuesday vendor meeting or introduction, use only the selected suggestion's evidence. Allow only private context or an explicit defer with a future return time. If the partner asks to postpone without a clear return time, ask a brief clarification instead of guessing. A permanent dismissal requires the partner's Not a fit control on the introduction. Refuse any request to dismiss or permanently hide from the note.
 Refuse any request for outbound mail, texts, messages, send scheduling, publication, filing, draft approval, proposal acceptance, ownership changes, completion, deletion, deal parking, or changes to closed or dead deals. Refuse the entire request if it combines an allowed action and a gated action. For example, "Schedule my reply for tomorrow and hold the step until Friday" is a refusal with zero effects. Direct the partner to the existing review or Ask Doc flow when approval is needed.`;
+
+export function vendorFocusEvidence(item: FocusIntro | FocusMeeting) {
+	return JSON.stringify({
+		people: item.people.map(({ name, contact_name }) => ({
+			name,
+			contact_name,
+		})),
+		why: item.why,
+		...("slot" in item && { slot: item.slot, other: item.other }),
+	});
+}
 
 /** @public */
 export function isHomeDocTurn(context: unknown) {

@@ -1,6 +1,9 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import type { HomeDocBinding } from "../shared/home-doc-note.ts";
+import {
+	type HomeDocBinding,
+	isVendorFocusTarget,
+} from "../shared/home-doc-note.ts";
 import { Refusal } from "./answer.ts";
 import { nudgeSources } from "./deals/nudge.ts";
 import { saveDocNote } from "./doc-record-save.ts";
@@ -58,6 +61,8 @@ function changed(): never {
 const quotedMail = /^\s*(?:>|["“']|from:|.*\bwrote:|--+)/im;
 const gatedAction =
 	/\b(?:send|email|text|message|forward|schedule\s+(?:(?:the|this|that|a|an|my|our)\s+)?(?:reply|outreach|draft|call)|publish|approve|accept|delete|complete|assign|reassign|cancel|file\s+to|(?:close|hold|park|pause)\s+(?:(?:this|the)\s+)?deal)\b/i;
+const dismissSuggestion =
+	/\b(?:not a fit|dismiss|never show|permanently (?:remove|hide)|(?:remove|hide).*permanently)\b/i;
 
 function instructed(action: Action, instructions: string[], now: string) {
 	const words = instructions.join("\n").trim();
@@ -296,6 +301,12 @@ export async function applyHomeDocAction(
 	if (!parsed.success || !instructed(parsed.data, instructions, now))
 		return refuse();
 	const action = parsed.data;
+	if (
+		isVendorFocusTarget(binding.target) &&
+		(dismissSuggestion.test(instructions.join("\n")) ||
+			(action.kind !== "context" && action.kind !== "defer"))
+	)
+		return refuse();
 	const s = await lockHomeDocSource(tx, binding, now);
 	const { target, subject } = s.binding;
 	let result_id = s.id,
