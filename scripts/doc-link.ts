@@ -822,7 +822,9 @@ function watchLease(
 	const signal = runtime.live
 		? AbortSignal.any([runtime.live.signal, controller.signal])
 		: controller.signal;
-	let expires = Date.parse(claim.claim_until);
+	const leaseEnd = (until: string) =>
+		Math.min(Date.parse(until), now() + 60_000);
+	let expires = leaseEnd(claim.claim_until);
 	const deadline = seconds
 		? expires - 60_000 + seconds * 1000
 		: expires - 15_000;
@@ -867,7 +869,7 @@ function watchLease(
 			await response.json().catch(() => null),
 		).data;
 		if (!reply || signal.aborted) return;
-		expires = Date.parse(reply.claim_until);
+		expires = leaseEnd(reply.claim_until);
 		arm();
 	}
 	function pulse() {
