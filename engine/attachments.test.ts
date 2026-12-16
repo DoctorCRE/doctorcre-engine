@@ -959,6 +959,55 @@ test("downloads of email-only files require the viewer's mailbox", async (t) => 
 	}
 });
 
+test("a signed-in partner can download a lead file carried into a deal", async (t) => {
+	const lead = id(198);
+	const file = id(199);
+	const later = id(200);
+	const keys = ["example/converted-lead", "example/later-lead"];
+	for (const key of keys)
+		files.set(key, {
+			data: pdf,
+			httpMetadata: { contentType: "application/pdf" },
+		});
+	t.after(() => {
+		for (const key of keys) files.delete(key);
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values
+			('lead', 'Lead'), ('client_contact', 'Client contact') on conflict do nothing;
+		insert into stage (role, slug, label) values ('lead', 'new', 'New') on conflict do nothing;
+		insert into how_found values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values ('${lead}', 'person', 'Example Lead Contact', 'referral');
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into deal_party (deal_id, party_id, role) values ('${id(2)}', '${lead}', 'client_contact');
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes, created_at)
+		select row.id, 'Example Lead File.pdf', 'deal_documents', row.key, 'application/pdf', '${hash}', ${pdf.length},
+			d.created_at + row.offset_days * interval '1 day'
+		from deal d cross join (values
+			('${file}'::uuid, '${keys[0]}', -1), ('${later}'::uuid, '${keys[1]}', 1)
+		) row(id, key, offset_days) where d.id = '${id(2)}';
+		insert into lead_document (document_id, lead_id, kind) values
+			('${file}', '${lead}', 'other'), ('${later}', '${lead}', 'other');
+		commit;`);
+	const opened = await request(
+		{ user: "casey" },
+		`documents/${file}`,
+		{},
+		bindings,
+	);
+	assert.equal(opened.status, 200);
+	assert.deepEqual(new Uint8Array(await opened.arrayBuffer()), pdf);
+	assert.equal(
+		(await request({ user: "casey" }, `documents/${later}`, {}, bindings))
+			.status,
+		404,
+	);
+	assert.equal(
+		(await request(caller, `documents/${file}`, {}, bindings)).status,
+		404,
+	);
+});
+
 test("the populated lead document migration runs twice and matches fresh storage", async () => {
 	const prior = copyTest();
 	await prior.setup();

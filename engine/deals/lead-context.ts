@@ -29,7 +29,7 @@ const leadHistoryOf = (
 	userId: string,
 ) => sql<DealLeadHistory | null>`(
 		with clients as (
-			select party_id from deal_party where deal_id = ${deal}::uuid and role = 'client'
+			select party_id from deal_party where deal_id = ${deal}::uuid and role in ('client', 'client_contact')
 		), parties as (
 			select party_id from clients
 			union
@@ -56,6 +56,11 @@ const leadHistoryOf = (
 		), file_links as (
 			select file.document_id, doc.created_at as at
 			from parties join party_document file using (party_id)
+			join document doc on doc.id = file.document_id
+			where doc.created_at < ${opened}
+			union all
+			select file.document_id, doc.created_at
+			from parties join lead_document file on file.lead_id = parties.party_id
 			join document doc on doc.id = file.document_id
 			where doc.created_at < ${opened}
 			union all
@@ -91,8 +96,16 @@ const leadHistoryOf = (
 
 export function linkLeadResearch(
 	history: DealLeadHistory | null,
-): DealLeadHistory {
-	if (!history) return { activities: [], documents: [], research: [] };
+): DealLeadHistory | undefined {
+	if (
+		!history ||
+		!(
+			history.activities.length ||
+			history.documents.length ||
+			history.research.length
+		)
+	)
+		return;
 	return {
 		...history,
 		research: history.research.map((record) => ({

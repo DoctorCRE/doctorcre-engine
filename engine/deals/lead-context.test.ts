@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { nextPartnerRead } from "../next-connection.ts";
-import { copyTest } from "../test-copy.ts";
-import { readNextDealPage } from "./next-detail.ts";
+import type { NextDealTimeline } from "../../shared/deals.ts";
+import { doorTest } from "../test-door.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const { db, setup, cleanup, connectionString } = copyTest();
+const { db, setup, cleanup, request, save } = doorTest();
 const a = id(1);
 const b = id(2);
 const client = id(3);
@@ -15,6 +15,7 @@ const deal = id(5);
 const empty = id(6);
 const market = id(7);
 const renewal = id(8);
+const prospectContact = id(9);
 const earlier = "2025-01-01";
 const opened = "2025-02-01";
 
@@ -27,14 +28,19 @@ before(async () => {
 			('${a}', 'person', 'Example Partner A'), ('${b}', 'person', 'Example Partner B');
 		insert into app_user (id, slug, is_account_partner)
 		values ('${a}', 'example_a', true), ('${b}', 'example_b', true);
-		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client') on conflict do nothing;
-		insert into stage (role, slug, label) values ('lead', 'new', 'New') on conflict do nothing;
+		insert into role (slug, label) values
+			('lead', 'Lead'), ('client', 'Client'), ('client_contact', 'Client contact') on conflict do nothing;
+		insert into stage (role, slug, label) values
+			('lead', 'new', 'New'), ('lead', 'opportunity', 'Opportunity') on conflict do nothing;
+		insert into phase values ('research', 'Research') on conflict do nothing;
 		insert into how_found values ('referral', 'Referral') on conflict do nothing;
 		insert into party (id, kind, name, how_found) values
 			('${client}', 'person', 'Example Client', 'referral'),
-			('${linkedLead}', 'person', 'Example Client', 'referral');
+			('${linkedLead}', 'person', 'Example Client', 'referral'),
+			('${prospectContact}', 'person', 'Example Prospect Contact', 'referral');
 		insert into party_role (party_id, role, stage) values
-			('${client}', 'client', null), ('${client}', 'lead', 'new'), ('${linkedLead}', 'lead', 'new');
+			('${client}', 'client', null), ('${client}', 'lead', 'new'), ('${linkedLead}', 'lead', 'new'),
+			('${prospectContact}', 'lead', 'opportunity');
 		insert into client (party_id) values ('${client}') on conflict do nothing;
 		update party_role set lead_client_id = '${client}' where party_id = '${linkedLead}' and role = 'lead';
 		insert into market (id, name) values ('${market}', 'Example Market');
@@ -52,9 +58,10 @@ before(async () => {
 			('${id(14)}', 'note', '${earlier}', 'Example shared lead note'),
 			('${id(15)}', 'call', '${opened}', 'Example later client call'),
 			('${id(17)}', 'meeting', '${earlier}', 'Example first meeting'),
-			('${id(18)}', 'email', '${earlier}', 'Example email filed directly');
+			('${id(18)}', 'email', '${earlier}', 'Example email filed directly'),
+			('${id(27)}', 'call', '${earlier}', 'Example prospect call');
 		insert into email (activity_id, message_id, sender, subject, body) values
-			('${id(10)}', '<first@example.test>', 'sender@example.test', 'Example introduction', 'Example email text'),
+			('${id(10)}', '<first@example.test>', 'private-intro@example.test', 'Example introduction', 'Example email text'),
 			('${id(11)}', '<second@example.test>', 'sender@example.test', 'Example private subject', 'Example private email text'),
 			('${id(18)}', '<filed@example.test>', 'sender@example.test', 'Example deal subject', 'Example deal body');
 		insert into email_mailbox (activity_id, user_id) values
@@ -64,6 +71,7 @@ before(async () => {
 		insert into activity_about (activity_id, party_id)
 		select id, '${linkedLead}' from activity where id in ('${id(10)}', '${id(11)}', '${id(12)}', '${id(14)}', '${id(17)}');
 		insert into activity_about (activity_id, deal_id) values ('${id(13)}', '${deal}'), ('${id(18)}', '${deal}');
+		insert into activity_about (activity_id, party_id) values ('${id(27)}', '${prospectContact}');
 
 		insert into document_kind values ('other', 'Other') on conflict do nothing;
 		insert into document (id, name, r2_key, r2_bucket, content_type, bytes, sha256, created_at)
@@ -72,7 +80,9 @@ before(async () => {
 			('${id(20)}'::uuid, 'Example party file.pdf', 'a'),
 			('${id(21)}'::uuid, 'Example email file.pdf', 'b'),
 			('${id(22)}'::uuid, 'Example private file.pdf', 'c'),
-			('${id(23)}'::uuid, 'Example duplicate party file.pdf', 'd')
+			('${id(23)}'::uuid, 'Example duplicate party file.pdf', 'd'),
+			('${id(25)}'::uuid, 'Example directly filed lead file.pdf', 'e'),
+			('${id(26)}'::uuid, 'Example duplicate lead file.pdf', 'd')
 		) f(id, name, digit);
 		insert into document (id, deal_id, kind, name, r2_key, r2_bucket, content_type, bytes, sha256)
 		values ('${id(24)}', '${deal}', 'other', 'Example deal file.pdf', 'example/deal', 'deal_documents',
@@ -82,16 +92,20 @@ before(async () => {
 			('${client}', '${id(23)}'), ('${linkedLead}', '${id(24)}');
 		insert into email_document (email_activity_id, document_id) values
 			('${id(10)}', '${id(21)}'), ('${id(11)}', '${id(22)}');
+		insert into lead_document (document_id, lead_id, kind) values
+			('${id(25)}', '${linkedLead}', 'other'), ('${id(26)}', '${client}', 'other');
 
 		insert into lead_radar_source (id, name, adapter, cadence)
 		values ('example', 'Example registry', 'example', 'weekly');
 		insert into candidate (id, source, source_key, source_row, name, qualification, status, promoted_party_id)
 		values ('${id(30)}', 'example', 'same', '{}', 'Example Candidate', 'Example qualification', 'promoted', '${client}'),
-			('${id(31)}', 'example', 'linked', '{}', 'Example Linked Candidate', 'Example qualification', 'promoted', '${linkedLead}');
+			('${id(31)}', 'example', 'linked', '{}', 'Example Linked Candidate', 'Example qualification', 'promoted', '${linkedLead}'),
+			('${id(36)}', 'example', 'contact', '{}', 'Example Prospect Contact', 'Example qualification', 'promoted', '${prospectContact}');
 		insert into candidate_signal (id, candidate_id, source_id, signal_kind, signal_date, summary, source_url) values
 			('${id(32)}', '${id(30)}', 'example', 'startup', '${earlier}', 'Example license issued', 'https://registry.example.test/license'),
 			('${id(33)}', '${id(31)}', 'example', 'expansion', null, 'Example expansion research', 'javascript:alert(1)'),
-			('${id(34)}', '${id(31)}', 'example', 'expansion', '${opened}', 'Example later research', null);
+			('${id(34)}', '${id(31)}', 'example', 'expansion', '${opened}', 'Example later research', null),
+			('${id(37)}', '${id(36)}', 'example', 'expansion', '${earlier}', 'Example prospect research', null);
 		insert into client_research (id, party_id, kind, source, found, observed_at)
 		values ('${id(35)}', '${client}', 'practice_profile', 'Example intake call', true, '${earlier}T18:00Z');
 		insert into deal_kind values ('lease', 'Lease') on conflict do nothing;
@@ -150,17 +164,15 @@ after(async () => {
 	await cleanup();
 });
 
-async function page(partner: string, target = deal) {
-	const result = await nextPartnerRead(
-		connectionString,
-		partner,
-		(tx, userId) => {
-			assert.ok(userId);
-			return readNextDealPage(tx, target, userId);
-		},
+async function page(partner: string, target = deal): Promise<NextDealTimeline> {
+	const response = await request(
+		{ user: partner },
+		`deals/${target}`,
+		{},
+		{ DEALS_READ_SCHEMA: "next" },
 	);
-	assert.ok(!("error" in result));
-	return result;
+	assert.equal(response.status, 200);
+	return response.json();
 }
 
 test("the deal carries pre-deal history from both conversion paths without duplicating deal filings", async () => {
@@ -181,6 +193,11 @@ test("the deal carries pre-deal history from both conversion paths without dupli
 		activities.some(({ summary }) => summary === "Example call filed directly"),
 	);
 	assert.deepEqual(before_deal.documents, [
+		{
+			id: id(25),
+			name: "Example directly filed lead file.pdf",
+			href: `/api/engine/documents/${id(25)}`,
+		},
 		{
 			id: id(21),
 			name: "Example email file.pdf",
@@ -207,18 +224,61 @@ test("the deal carries pre-deal history from both conversion paths without dupli
 });
 
 test("private mail, attached files and partner-scoped notes stay with their viewer", async () => {
-	const first = JSON.stringify((await page("example_a")).before_deal);
-	const second = JSON.stringify((await page("example_b")).before_deal);
+	const [owner, other] = await Promise.all([
+		page("example_a"),
+		page("example_b"),
+	]);
+	const first = JSON.stringify(owner);
+	const second = JSON.stringify(other);
 	assert.doesNotMatch(first, /private (?:email|subject|file|lead note)/i);
 	assert.match(second, /Example private subject/);
 	assert.match(second, /Example private file/);
 	assert.match(second, /Example private lead note/);
 	assert.doesNotMatch(
 		second,
-		/Example email text|Example introduction|Example email file/,
+		/Example email text|Example introduction|Example email file\.pdf|private-intro@example\.test/,
+	);
+	assert.ok(
+		owner.correspondence.some(({ activity_id }) => activity_id === id(10)),
+	);
+	assert.ok(
+		owner.before_deal?.activities.some(
+			({ id: activity }) => activity === id(10),
+		),
 	);
 	assert.match(second, /Example shared lead note/);
 	assert.match(second, /Example shared email text/);
+	assert.equal(
+		(await request({ user: "example_b" }, `deals/${deal}/emails/${id(10)}`, {}))
+			.status,
+		404,
+	);
+});
+
+test("converting a prospect to a company's client contact retains the person's history", async () => {
+	const [status, result] = await save({ user: "example_a" }, "deals", {
+		idempotency_key: randomUUID(),
+		name: "Example Prospect Deal",
+		owner: "example_a",
+		phase: "research",
+		prospect_id: prospectContact,
+		client: {
+			name: "Example Clinic Company",
+			kind: "company",
+			how_found: "referral",
+		},
+	});
+	assert.equal(status, 201, JSON.stringify(result));
+	assert.ok(typeof result.deal_id === "string");
+	const converted = await page("example_b", result.deal_id);
+	assert.deepEqual(
+		converted.before_deal?.activities.map(({ summary }) => summary),
+		["Example prospect call"],
+	);
+	assert.deepEqual(
+		converted.before_deal?.research.map(({ summary }) => summary),
+		["Example prospect research"],
+	);
 });
 
 test("the deal lists an active Radar story once, with a source link and its Radar link", async () => {
@@ -244,12 +304,9 @@ test("the deal lists an active Radar story once, with a source link and its Rada
 	);
 });
 
-test("a deal with no earlier history or Radar matches returns empty collections", async () => {
-	const { before_deal, radar_matches } = await page("example_a", empty);
-	assert.deepEqual(before_deal, {
-		activities: [],
-		documents: [],
-		research: [],
-	});
-	assert.deepEqual(radar_matches, []);
+test("a deal with no earlier history or Radar matches omits both fields", async () => {
+	const response = await page("example_a", empty);
+	assert.deepEqual(response.correspondence, []);
+	assert.equal(Object.hasOwn(response, "before_deal"), false);
+	assert.equal(Object.hasOwn(response, "radar_matches"), false);
 });

@@ -450,6 +450,18 @@ attachmentFiles.get("/documents/:id", async (c) => {
 							.whereRef("r.party_id", "=", "filed.lead_id")
 							.where(searchableLead),
 					),
+					...(partner === undefined
+						? []
+						: [
+								sql<boolean>`exists (
+						select from deal_party client join deal d on d.id = client.deal_id
+						where client.role in ('client', 'client_contact') and doc.created_at < d.created_at
+							and (client.party_id = filed.lead_id or exists (
+								select from party_role r where r.role = 'lead' and r.party_id = filed.lead_id
+									and r.lead_client_id = client.party_id
+							))
+					)`,
+							]),
 				]),
 			)
 			.$if(partner !== undefined, (query) =>

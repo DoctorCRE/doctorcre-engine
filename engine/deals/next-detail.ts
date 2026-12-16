@@ -529,7 +529,7 @@ export async function readNextDealEmailThread(
 ) {
 	const filed = await db
 		.selectFrom(
-			dealCorrespondenceActivityIds(sql`${deal}::uuid`).as("eligible"),
+			dealCorrespondenceActivityIds(sql`${deal}::uuid`, userId).as("eligible"),
 		)
 		.innerJoin("email as e", "e.activity_id", "eligible.activity_id")
 		.select("e.activity_id")
@@ -606,10 +606,12 @@ export async function readNextDealPage(
 			must_haves: need.must_haves,
 			target_move_in_on,
 		} satisfies DealRequirements);
+	const before_deal = linkLeadResearch(read.context?.history ?? null);
+	const radar_matches = dealRadarMatches(read.context?.radar ?? null);
 	const page = {
 		...read.timeline,
-		before_deal: linkLeadResearch(read.context?.history ?? null),
-		radar_matches: dealRadarMatches(read.context?.radar ?? null),
+		...(before_deal && { before_deal }),
+		...(radar_matches.length && { radar_matches }),
 		plan: {
 			...read.timeline.plan,
 			...(review && { contract_review: review }),
@@ -1178,7 +1180,10 @@ function propertyVerdicts(
 		),
 	];
 }
-const dealCorrespondenceActivityIds = (deal: Expression<string>) => sql<{
+const dealCorrespondenceActivityIds = (
+	deal: Expression<string>,
+	userId: string | undefined,
+) => sql<{
 	activity_id: string;
 }>`(
 	select ab.activity_id from activity_about ab where ab.deal_id = ${deal}
@@ -1186,7 +1191,16 @@ const dealCorrespondenceActivityIds = (deal: Expression<string>) => sql<{
 	select ab.activity_id
 	from deal_party client
 	join activity_about ab on ab.party_id = client.party_id
+	join activity a on a.id = ab.activity_id
+	join deal opened_deal on opened_deal.id = client.deal_id
 	where client.deal_id = ${deal} and client.role = 'client'
+		and (a.kind <> 'email' or a.happened_at >= opened_deal.created_at or ${
+			userId === undefined
+				? sql`false`
+				: sourceInMailbox(sql.ref("ab.activity_id"), userId, {
+						requireMailbox: true,
+					})
+		})
 		and not exists (
 			select from deal_party other
 			where other.party_id = client.party_id and other.role = 'client' and other.deal_id <> ${deal}
@@ -1215,7 +1229,7 @@ const correspondenceOf = (
 			e.activity_id, e.sender, e.sender_name, e.subject
 		from activity a
 		left join email e on e.activity_id = a.id
-		where a.id in (select activity_id from ${dealCorrespondenceActivityIds(deal)} eligible)
+		where a.id in (select activity_id from ${dealCorrespondenceActivityIds(deal, userId)} eligible)
 			and (a.kind = 'meeting' or e.activity_id is not null)
 		order by a.happened_at desc, a.id desc
 		limit ${HISTORY_CAP}
