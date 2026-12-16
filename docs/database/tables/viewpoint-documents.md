@@ -199,6 +199,7 @@ flowchart LR
 | [activity_document_citation](next.activity_document_citation.md) (`document_id`, `deal_id`)     | [document](next.document.md) (`id`, `deal_id`)                                       |
 | [activity_document_citation](next.activity_document_citation.md) (`extraction_id`)              | [document_extraction](next.document_extraction.md) (`id`)                            |
 | [critical_date](next.critical_date.md) (`document_id`)                                          | [document](next.document.md) (`id`)                                                  |
+| [critical_date](next.critical_date.md) (`document_id`, `deal_id`)                               | [document](next.document.md) (`id`, `deal_id`)                                       |
 | [deal_document_comment](next.deal_document_comment.md) (`author_user_id`)                       | [app_user](next.app_user.md) (`id`)                                                  |
 | [deal_document_comment](next.deal_document_comment.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                                                  |
 | [deal_document_comment](next.deal_document_comment.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                                                  |
@@ -245,7 +246,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (3) · [Client portal](viewpoint-client-portal.md) (1) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (1) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Marketing review](viewpoint-marketing-review.md) (2) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16)
+[Activity](viewpoint-activity.md) (3) · [Client portal](viewpoint-client-portal.md) (1) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (3) · [Marketing categories](viewpoint-marketing-categories.md) (1) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Marketing review](viewpoint-marketing-review.md) (2) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16)
 
 ## Tables
 

@@ -29,6 +29,7 @@ import {
 	type Coverage,
 	confirmedCommencement,
 	currentLease,
+	documentDates,
 	engineSelection,
 	extractionCoverage,
 	leaseReview,
@@ -277,29 +278,39 @@ function pdfCoverage({ pages, coverage }: PdfText): Coverage | undefined {
 	return coverage === read ? coverage : undefined;
 }
 
-async function summary(tx: Tx, document: CandidateDocument) {
-	const selection = await engineSelection(tx, document);
-	const { document_type, executed, savable, problems } = projectedCandidate(
-		document,
-		selection,
-	).candidate;
-	return { document_type, executed, savable, problems };
-}
-
 async function receipt(
 	tx: Tx,
 	document: CandidateDocument,
 	extraction_id: string,
-	existing: boolean,
 	coverage: string | null,
+	newPages?: string[],
 	structured_allowed = false,
 ) {
+	const selection = await engineSelection(tx, document);
+	const { candidate } = projectedCandidate(document, selection);
+	if (newPages && selection?.evidence) {
+		const dates = documentDates(candidate, newPages, selection.filedKind);
+		if (dates.length)
+			await tx
+				.insertInto("critical_date")
+				.values(
+					dates.map((date) => ({
+						...date,
+						deal_id: document.deal_id,
+						document_id: document.document_id,
+						changed_at: stampedAt,
+					})),
+				)
+				.onConflict((conflict) => conflict.doNothing())
+				.execute();
+	}
+	const { document_type, executed, savable, problems } = candidate;
 	return {
 		extraction_id,
-		existing,
+		existing: newPages === undefined,
 		coverage: extractionCoverage.parse(coverage ?? "unknown"),
 		structured_allowed,
-		candidate: await summary(tx, document),
+		candidate: { document_type, executed, savable, problems },
 	};
 }
 
@@ -345,7 +356,7 @@ async function savePdfText(
 	const cached = await cachedAttempt(tx, request);
 	if (cached) {
 		if (!cached.same) fail(409, "target_changed");
-		return receipt(tx, document, cached.id, true, cached.coverage);
+		return receipt(tx, document, cached.id, cached.coverage);
 	}
 	const { pages } = request;
 	const status =
@@ -366,7 +377,7 @@ async function savePdfText(
 		.execute();
 	const allowed =
 		coverage === "complete" && !(await structuredAttempted(tx, request));
-	return receipt(tx, document, extraction_id, false, coverage, allowed);
+	return receipt(tx, document, extraction_id, coverage, pages, allowed);
 }
 
 function insertAttempt(
@@ -460,7 +471,7 @@ async function saveStructured(
 	if (cached) {
 		if (!cached.same || (cached.source_id && cached.source_id !== source.id))
 			fail(409, "target_changed");
-		return receipt(tx, document, cached.id, true, source.coverage);
+		return receipt(tx, document, cached.id, source.coverage);
 	}
 	if (await structuredAttempted(tx, request)) fail(409, "extraction_attempted");
 	const { pages } = await tx
@@ -483,7 +494,7 @@ async function saveStructured(
 			grounded: storedEvidence(groundLeaseReadings(pages, request.readings)),
 		})
 		.execute();
-	return receipt(tx, document, extraction_id, false, source.coverage);
+	return receipt(tx, document, extraction_id, source.coverage, pages);
 }
 
 async function requireCapturePartner(tx: Tx) {
@@ -549,7 +560,7 @@ async function replayExtraction(
 						.executeTakeFirst()
 				)?.coverage ?? null)
 			: (await structuredSource(tx, document, request)).coverage;
-	return receipt(tx, document, extraction_id, true, coverage);
+	return receipt(tx, document, extraction_id, coverage);
 }
 
 export const leaseExtractions = new Hono<NextSaveEnv>().post(

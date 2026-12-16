@@ -133,6 +133,7 @@ flowchart LR
 | [critical_date](next.critical_date.md) (`resolved_by_user_id`)               | [app_user](next.app_user.md) (`id`)                                 |
 | [critical_date](next.critical_date.md) (`deal_id`)                           | [deal](next.deal.md) (`id`)                                         |
 | [critical_date](next.critical_date.md) (`document_id`)                       | [document](next.document.md) (`id`)                                 |
+| [critical_date](next.critical_date.md) (`document_id`, `deal_id`)            | [document](next.document.md) (`id`, `deal_id`)                      |
 | [critical_date](next.critical_date.md) (`changed_by_job`)                    | [job](next.job.md) (`slug`)                                         |
 | [critical_date](next.critical_date.md) (`lease_version_id`, `option_number`) | [lease_option](next.lease_option.md) (`lease_version_id`, `number`) |
 | [critical_date](next.critical_date.md) (`lease_version_id`)                  | [lease_version](next.lease_version.md) (`id`)                       |
@@ -168,7 +169,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (4) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (3) · [Users and jobs](viewpoint-users-jobs.md) (17)
+[Deals](viewpoint-deals.md) (4) · [Documents](viewpoint-documents.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (3) · [Users and jobs](viewpoint-users-jobs.md) (17)
 
 ## Tables
 
