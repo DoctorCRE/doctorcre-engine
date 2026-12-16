@@ -1343,10 +1343,11 @@ async function claimWork(
 		}
 
 		if (candidate.state === "working") {
-			const failed = await completeJudgment(tx, "failed", null)
-				.where(stillEligible(sql`claim_until = ${runDeadline("mail")}`))
-				.executeTakeFirst();
-			if (failed.numUpdatedRows) continue;
+			const failed = await failCappedJudgment(
+				tx,
+				stillEligible(sql`claim_until = ${runDeadline("mail")}`),
+			);
+			if (failed) continue;
 		}
 		const {
 			rows: [job],
@@ -1442,7 +1443,7 @@ export async function claimMacDocWork(
 	);
 	if (!("retryAfter" in ordinary)) return { work: ordinary };
 	if (
-		lane === "mail" ||
+		(lane !== undefined && lane !== "any") ||
 		!reader ||
 		!asked.has("lead_children") ||
 		readiness.chat !== "ready"
@@ -1483,7 +1484,7 @@ export async function renewableMacClaim(
 	return {
 		...work,
 		...stamp,
-		lane,
+		...(kind !== "lead_child" && { lane }),
 		run_ceiling_seconds: docRunCeilings[lane].runCeilingSeconds,
 	};
 }
@@ -1498,19 +1499,11 @@ const claimTables = {
 export async function renewDocClaim(
 	tx: Transaction<DB>,
 	owner: string,
-	{
-		claim_id,
-		lane,
-		job,
-		spent_cents,
-	}: {
-		claim_id: string;
-		lane: DocWorkKind;
-		job?: "draft_rewrite" | "lead_child" | undefined;
-		spent_cents: number;
-	},
+	queue: keyof typeof claimTables,
+	claim_id: string,
+	spent_cents: number,
 ) {
-	const queue = job ?? lane;
+	const lane = queue === "mail" ? "mail" : "chat";
 	const table = claimTables[queue];
 	const lost = { error: "claim_lost" } as const;
 	await lockDocQueue(tx, owner);
@@ -1564,9 +1557,7 @@ export async function renewDocClaim(
 				.executeTakeFirstOrThrow();
 			recordDocTurnChange(tx, child.parent_turn_id);
 		} else if (table === "doc_judgment_job") {
-			await completeJudgment(tx, "failed", null)
-				.where("id", "=", row.id)
-				.execute();
+			await failCappedJudgment(tx, sql<boolean>`id = ${row.id}`);
 		} else {
 			await tx
 				.updateTable(table)
@@ -1701,6 +1692,29 @@ export function completeJudgment(
 	return tx
 		.updateTable("doc_judgment_job")
 		.set({ state, ...clearJudgmentClaim, result });
+}
+
+async function failCappedJudgment(
+	tx: Transaction<DB>,
+	eligible: RawBuilder<boolean>,
+) {
+	const failed = await completeJudgment(tx, "failed", null)
+		.where(eligible)
+		.returning(["id", "kind"])
+		.executeTakeFirst();
+	if (failed?.kind === "email_filing") {
+		const {
+			rows: [job],
+		} = await sql<Parameters<typeof saveFilingJudgment>[1]>`
+			select j.id, e.message_id, e.authored, e.history, ${judgmentInput}
+			from doc_judgment_job j join email e using (activity_id)
+			where j.id = ${failed.id}
+		`.execute(tx);
+		if (job) await saveFilingJudgment(tx, job, []);
+		// Filing stamps mail_capture. The next claim in this poll needs the partner's access.
+		await sql`select set_config('engine.job', '', true)`.execute(tx);
+	}
+	return failed;
 }
 
 export async function saveDocJudgment(

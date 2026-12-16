@@ -75,13 +75,19 @@ import { isUuid } from "./uuid.ts";
 type DocLinkEnv = PartnerSessionEnv & WriterEnv;
 
 const noStore = { "Cache-Control": "no-store" };
-const renewal = z.strictObject({
+const renewalFields = z.strictObject({
 	kind: z.literal("renew"),
 	claim_id: z.uuid(),
-	lane: z.enum(["chat", "mail"]),
-	job: z.enum(["draft_rewrite", "lead_child"]).optional(),
 	spent_cents: z.int().nonnegative().default(0),
 });
+const renewal = z.union([
+	renewalFields.extend({ lane: z.enum(["chat", "mail"]) }),
+	renewalFields.extend({
+		lane: z.literal("chat"),
+		job: z.literal("draft_rewrite"),
+	}),
+	renewalFields.extend({ job: z.literal("lead_child") }),
+]);
 const freshRetry = z.strictObject({
 	claim_id: z.string(),
 	kind: z.literal("retry_fresh"),
@@ -473,10 +479,16 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 		const { claim_id, kind } = body;
 		if (kind === "renew") {
 			const request = renewal.safeParse(body).data;
-			if (!request || (request.lane === "mail" && request.job))
+			if (!request)
 				return new Response(null, { status: 400, headers: noStore });
 			await recordDocPoll(tx, owner);
-			const result = await renewDocClaim(tx, owner, request);
+			const result = await renewDocClaim(
+				tx,
+				owner,
+				"job" in request ? request.job : request.lane,
+				request.claim_id,
+				request.spent_cents,
+			);
 			return Response.json(result, {
 				status: "error" in result ? 409 : 200,
 				headers: noStore,

@@ -854,7 +854,7 @@ function watchLease(
 				body: JSON.stringify({
 					kind: "renew",
 					claim_id: claim.claim_id,
-					lane,
+					...(job !== "lead_child" && { lane }),
 					job,
 				}),
 			},
@@ -1299,7 +1299,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			? drivers.find(({ name }) => name === config.default_backend)
 			: drivers[0];
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
-	const runningLanes = new Map<DocWorkKind, Promise<unknown>>();
+	const runningLanes = new Set<Promise<unknown>>();
 	const runningChildren = new Set<Promise<void>>();
 	let reportedProviders: DocProviderReport[] = [];
 	async function refresh() {
@@ -1322,16 +1322,11 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		}
 	}
 	const pollWork = async () => {
-		const lane = runningLanes.has("mail")
-			? "chat"
-			: runningLanes.has("chat")
-				? "mail"
-				: "any";
 		const mail = mailDriver.report();
 		const providers = drivers.map((driver) => driver.report());
 		const headers = new Headers({
 			"Content-Type": "application/json",
-			"Doc-Link-Lane": lane,
+			"Doc-Link-Lane": "any",
 			"Doc-Link-Protocol": String(docLinkProtocolVersion),
 			"Doc-Link-Backend": mailDriver.name,
 			"Doc-Link-Work-Readiness": JSON.stringify({
@@ -1393,7 +1388,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	}
 
 	async function dispatch(): Promise<ClaimResult> {
-		if (runningLanes.size === 2) return "empty";
+		if (runningLanes.size === 2 && runningChildren.size === 2) return "empty";
 		const response = await pollWork();
 		if (signal?.aborted) return "empty";
 		if (response?.status === 401) return "unauthorized";
@@ -1419,10 +1414,10 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				console.error("Doc link could not run the claim.");
 			})
 			.finally(() => {
-				runningLanes.delete(claimedLane);
+				runningLanes.delete(running);
 				live.requestDrain();
 			});
-		runningLanes.set(claimedLane, running);
+		runningLanes.add(running);
 		return "more";
 	}
 
@@ -1826,7 +1821,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			if ((await dispatch()) === "unauthorized") break;
 		}
 	}
-	await Promise.all([...runningChildren, ...runningLanes.values()]);
+	await Promise.all([...runningChildren, ...runningLanes]);
 }
 
 export async function readDocLinkConfigFile(path: string) {

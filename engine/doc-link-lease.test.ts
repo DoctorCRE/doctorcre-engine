@@ -20,13 +20,16 @@ import {
 	complete,
 	connectionString,
 	db,
+	docClientRequest,
 	exampleClient,
+	exampleLead,
 	expire,
 	issue,
 	owner,
 	poll,
 	queueMailJudgment,
 	reply,
+	sharedDeal,
 	tick,
 } from "./test-doc.ts";
 
@@ -44,12 +47,122 @@ function lanePoll(credential: string, lane: "chat" | "mail" | "any") {
 				Authorization: `Bearer ${credential}`,
 				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 				"Doc-Link-Readiness": "ready",
-				"Doc-Link-Work": "judgment",
+				"Doc-Link-Work": "judgment, lead_children",
 				"Doc-Link-Lane": lane,
 			},
 		},
 		backupEnv,
 	);
+}
+
+test("an active chat leaves lead research in its own working slot", async () => {
+	const credential = await issue(owner);
+	const parent = await askDoc();
+	const lead = await exampleLead("Example Practice");
+	const queued = await docClientRequest()(
+		`/conversations/${parent.conversation_id}/turns/${parent.turn.id}/child-jobs`,
+		{
+			jobs: [
+				{
+					idempotency_key: randomUUID(),
+					lead_id: lead.ref.id,
+					prompt: "Research the practice",
+				},
+			],
+		},
+	);
+	assert.equal(queued.status, 202);
+	const chat = await lanePoll(credential, "chat");
+	assert.partialDeepStrictEqual(await chat.json(), {
+		lane: "chat",
+		kind: "turn",
+	});
+	const busy = await lanePoll(credential, "chat");
+	assert.equal(busy.status, 204);
+	assert.ok(Number(busy.headers.get("Retry-After")) > 0);
+	const child = await (await lanePoll(credential, "any")).json<{
+		kind: string;
+		claim_id: string;
+		lane?: string;
+	}>();
+	assert.equal(child.kind, "lead_child");
+	assert.equal(child.lane, undefined);
+	const renewed = await complete(credential, {
+		kind: "renew",
+		job: "lead_child",
+		claim_id: child.claim_id,
+	});
+	assert.equal(renewed.status, 200);
+});
+
+for (const failure of ["ordinary", "renewal", "expiry"]) {
+	test(`ambiguous mail keeps one manual filing choice after ${failure} failure`, async () => {
+		const credential = await issue(owner);
+		const first = await sharedDeal();
+		const second = await sharedDeal();
+		const job = await queueMailJudgment(owner, first.ref.id);
+		await db.query(
+			"insert into doc_judgment_destination (job_id,position,deal_id) values ($1,2,$2)",
+			[job.id, second.ref.id],
+		);
+		const work = await (await lanePoll(credential, "mail")).json<{
+			kind: string;
+			claim_id: string;
+		}>();
+		assert.equal(work.kind, "email_filing");
+		if (failure === "expiry") {
+			await db.query(
+				"update doc_judgment_job set claim_id = uuidv7(interval '-181 seconds') where id = $1",
+				[job.id],
+			);
+			await db.query(
+				"update doc_judgment_job set claim_until = uuid_extract_timestamp(claim_id) + interval '180 seconds' where id = $1",
+				[job.id],
+			);
+			const next = await queueMailJudgment();
+			const claimed = await lanePoll(credential, "mail");
+			assert.equal(claimed.status, 200);
+			assert.partialDeepStrictEqual(await claimed.json(), {
+				activity_id: next.activity,
+			});
+		} else if (failure === "renewal") {
+			const refused = await complete(credential, {
+				kind: "renew",
+				lane: "mail",
+				claim_id: work.claim_id,
+				spent_cents: 25,
+			});
+			assert.deepEqual(await refused.json(), {
+				error: "ceiling_reached",
+				reason: "ceiling",
+			});
+		} else {
+			const failed = await complete(credential, {
+				kind: "judgment",
+				claim_id: work.claim_id,
+				outcome: { kind: "failed" },
+			});
+			assert.equal(failed.status, 204);
+		}
+		assert.deepEqual(
+			(
+				await db.query(
+					"select state,result from doc_judgment_job where id=$1",
+					[job.id],
+				)
+			).rows,
+			[{ state: "failed", result: null }],
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select kind,status,filing_scope from proposal where activity_id=$1",
+					[job.activity],
+				)
+			).rows,
+			[{ kind: "possible_new_deal", status: "pending", filing_scope: "deal" }],
+		);
+	});
 }
 
 for (const lane of ["chat", "mail"] as const) {
