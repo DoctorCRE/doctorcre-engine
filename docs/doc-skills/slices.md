@@ -145,7 +145,7 @@ Use the existing signed-in deal file upload and filing sequence. The engine draw
 
 ### Files
 
-- App `js/leads-workspace-app.js`, `js/workspace-command-center.js`, `src/ui/contact-reasons.tsx`, `src/ui/doc-chat.tsx`, `test/leads-workspace.test.mjs`, `test/home-drop-reasons.test.ts`, `test/doc-chat.browser.ts`.
+- App `js/leads-workspace-app.js`, `js/workspace-command-center.js`, `src/ui/contact-reasons.tsx`, `src/ui/doc-chat.tsx`, `test/leads-workspace.browser.ts`, `test/home-drop-reasons.test.ts`, `test/doc-chat.browser.ts`.
 
 ### depends_on
 
@@ -354,7 +354,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 ### Files
 
 - Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/doc-link-routes.ts`, `engine/leads/detail.ts`, `scripts/doc-link.ts`, `engine/doc-link.test.ts`, `engine/doc.test.ts`, `schema/add-doc-child-jobs.sql`.
-- App `src/ui/doc-chat.tsx`, `js/leads-workspace-app.js`, `test/doc-chat.browser.ts`, `test/leads-workspace.test.mjs`.
+- App `src/ui/doc-chat.tsx`, `js/leads-workspace-app.js`, `test/doc-chat.browser.ts`, `test/leads-workspace.browser.ts`.
 
 ### depends_on
 
