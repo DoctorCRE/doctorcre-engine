@@ -821,7 +821,7 @@ async function debriefFixture() {
 	const tour = `${otherPath}/${plan.id}`;
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into deal_property (deal_id, property_id) values
-			('${otherDeal}', '${first.property_id}'), ('${otherDeal}', '${second.property_id}'), ('${deal}', '${first.property_id}');
+			('${deal}', '${first.property_id}');
 		insert into portal_property_reaction (deal_id, property_id, party_id, reaction, note, tags) values
 			('${otherDeal}', '${second.property_id}', '${joe}', 'love', 'Skipped favorite', '{}'),
 			('${otherDeal}', '${first.property_id}', '${dell}', 'pass', 'Few spaces', '{Parking}'),
