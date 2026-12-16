@@ -9,6 +9,8 @@ import {
   id,
   mailCard,
   useHomeSectionsArtifact as prepareHome,
+  refreshOnReturn,
+  step,
 } from "./home-sections-fixture.mjs";
 
 prepareHome();
@@ -71,8 +73,9 @@ async function open(
   if (!draft_id) await instructions.fill("Ask about Thursday.");
   return { page, fixture, pane, button, instructions };
 }
-test("Save draft opens the exact edited reply before the next dashboard sweep", async (t) => {
+test("Save draft keeps the edited reply open across a refresh until another move is selected", async (t) => {
   const { page, fixture, pane, button } = await open(t);
+  Object.assign(fixture.state, { linkedDisposition: { ...draftCard(), card_id: "conversation:2" } });
   const sent = page.waitForRequest("**" + doc + "/email-compositions");
   await button("Write reply").click();
   assert.deepEqual((await sent).postDataJSON().target, target);
@@ -100,8 +103,34 @@ test("Save draft opens the exact edited reply before the next dashboard sweep", 
   await button("Save draft").click();
   await expect(pane.getByText("Thursday afternoon?", { exact: true })).toBeVisible();
   await expect(button("Send reply")).toBeEnabled();
+  const task = step(7, "Check the site plan");
+  fixture.state.items = [mailCard, task];
+  await refreshOnReturn(page);
+  const other = page.getByRole("button", { name: task.title });
+  await expect(other).toBeVisible();
+  await expect(button("Send reply")).toBeEnabled();
+  await expect(pane.getByText("Thursday afternoon?", { exact: true })).toBeVisible();
+  await other.click();
+  await expect(pane.getByText(task.title, { exact: true })).toBeVisible();
+  await expect(button("Send reply")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: draftCard().title })).toHaveCount(0);
   assert.equal(fixture.state.draftWrites.length, 0);
 });
+
+test("the dashboard takes over an opened reply and can retire it", async (t) => {
+  const { page, fixture, pane, button } = await open(t, 1440, 900, "light", id(20));
+  await button("Open draft").click();
+  await expect(button("Send reply")).toBeEnabled();
+  fixture.state.draft = { ...fixture.state.draft, version: 2, body: "Updated wording." };
+  fixture.state.items = [mailCard, { ...draftCard(), source_version: "2", base_version: "2:0:inbox" }];
+  await refreshOnReturn(page);
+  await expect(pane.getByText("Updated wording.", { exact: true })).toBeVisible();
+  fixture.state.items = [mailCard];
+  await page.getByRole("button", { name: "Refresh Home" }).click();
+  await expect(button("Send reply")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: draftCard().title })).toHaveCount(0);
+});
+
 test("cancel during reservation cancels the received turn without showing its answer", async (t) => {
   const { page, button, pane } = await open(t, 390, 844, "dark");
   const pending = Promise.withResolvers<Route>();
@@ -147,6 +176,10 @@ test("a racing draft opens before the next dashboard sweep with recoverable edit
   await expect(pane.getByText(/edits weren’t saved/)).toBeVisible();
   await expect(pane.getByLabel("Unsaved message")).toHaveValue("Two on Thursday?");
   await expect(pane.getByText("First draft.", { exact: true })).toBeVisible();
+  await button("Drop card").click();
+  await expect(button("Write reply")).toBeVisible();
+  await expect(button("Send reply")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: draftCard().title })).toHaveCount(0);
   assert.equal(fixture.state.draftWrites.length, 0);
 });
 
