@@ -4,9 +4,10 @@ import { jsonObjectFrom } from "kysely/helpers/postgres";
 import { Refusal, refuse } from "../answer.ts";
 import { type DocEventSetting, sweepDocEvents } from "../doc-events.ts";
 import {
-	convertQuietDrafts,
+	lockQuietDrafts,
 	quietDealsToQueue,
 	quietFollowUps,
+	retireQuietDrafts,
 } from "../follow-up-queue.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -183,9 +184,15 @@ export async function sweepDealAttentionAlerts(
 		}
 	}
 
-	quiet.push(...(await convertQuietDrafts(tx)));
+	const legacy = await lockQuietDrafts(tx);
 	await sql`set local engine.job='doc_work'`.execute(tx);
-	await sweepDocEvents(tx, now, quiet, setting);
+	const outcomes = await sweepDocEvents(
+		tx,
+		now,
+		[...quiet, ...legacy],
+		setting,
+	);
+	await retireQuietDrafts(tx, legacy, outcomes);
 	await sql`set local engine.job='attention_alerts'`.execute(tx);
 
 	if (clearedIds.length > 0) {

@@ -19,7 +19,7 @@ export type DocEventSetting = (
 	owner: string,
 	kind: DocEvent["kind"],
 ) => Setting | undefined;
-type Outcome = {
+export type DocEventOutcome = {
 	occurrence_key: string;
 	result:
 		| Setting
@@ -44,7 +44,7 @@ export async function recordDocEvents(
 		run_seconds: Math.max(1200, docRunCeilings[event.kind].runCeilingSeconds),
 		spend_cents: docRunCeilings[event.kind].spendCeilingCents,
 	}));
-	const { rows } = await sql<Outcome>`
+	const { rows } = await sql<DocEventOutcome>`
 		with rejected as (
 			select * from doc_work where state = 'rejected' and reject_reason in ('already_handled', 'too_early')
 		), candidates as (
@@ -94,21 +94,22 @@ export async function recordDocEvents(
 const missingSteps = sql`
 	select 'deal_no_next_step:' || d.id || ':' ||
 			to_char(coalesce(s.closed, d.created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-		'deal_no_next_step', d.owner_user_id, 'deal', d.id,
-		case when s.id is null then 'deal' else 'next_step' end, coalesce(s.id, d.id), null
+		'deal_no_next_step', d.owner_user_id, 'deal', d.id, null
 	from deal d join deal_state state on state.deal_id = d.id cross join clock
 	left join lateral (
-		select id, coalesce(done_at, resolved_at) as closed from next_step
+		select max(coalesce(done_at, resolved_at)) as closed from next_step
 		where deal_id = d.id and item_title is null and status <> 'open'
-		order by closed desc nulls last, id limit 1
 	) s on true
 	where ${activeOpenDeal} and coalesce(s.closed, d.created_at) < clock.two_days
 		and not exists (select from next_step where deal_id = d.id and item_title is null and status = 'open')
 `;
 
+const threadSubject = (column: string) =>
+	sql`regexp_replace(lower(btrim(regexp_replace(${sql.ref(column)}, '[[:space:]]+', ' ', 'g'))), '^(?:(?:re|fw|fwd) *: *)+', '')`;
+
 const unanswered = sql`
 	select 'email_unanswered:' || e.activity_id, 'email_unanswered', holder.owner_user_id,
-		'activity', e.activity_id, 'activity', e.activity_id, null
+		'activity', e.activity_id, null
 	from email e join activity a on a.id = e.activity_id cross join clock
 	cross join lateral (
 		select array_agg(distinct u.id) as partners from email_recipient r
@@ -137,6 +138,8 @@ const unanswered = sql`
 			join email reply using (activity_id) join activity ra on ra.id = reply.activity_id
 			join email_mailbox rm on rm.activity_id = reply.activity_id and rm.user_id = m.user_id
 			where ra.happened_at > a.happened_at and ${partnerAddress("reply.sender")} and not ${autoReply("reply")}
+				and (e.conversation_id is not null
+					or nullif(${threadSubject("e.subject")}, '') = ${threadSubject("reply.subject")})
 		)
 `;
 
@@ -161,7 +164,6 @@ export async function sweepDocEvents(
 		), sources as (
 			select 'date_ahead:' || cd.id || ':' || cd.due_on || ':' || (cd.due_on - clock.today) as occurrence_key,
 				'date_ahead' as kind, d.owner_user_id, 'critical_date' as record_kind, cd.id as record_id,
-				'critical_date' as source_table, cd.id as source_id,
 				cd.due_on::timestamp at time zone 'America/Chicago' as expires_at
 			from critical_date cd join deal d on d.id = cd.deal_id cross join clock
 			where cd.status = 'open' and (cd.due_on - clock.today in (30, 7)
@@ -169,8 +171,8 @@ export async function sweepDocEvents(
 			union all ${missingSteps}
 			union all ${unanswered}
 			union all
-			select 'deal_quiet:' || d.id || ':' || q.activity_id, 'deal_quiet', d.owner_user_id,
-				'deal', d.id, 'activity', q.activity_id, null
+			select distinct 'deal_quiet:' || d.id || ':' || q.activity_id, 'deal_quiet', d.owner_user_id,
+				'deal', d.id, null::timestamptz
 			from jsonb_to_recordset(${JSON.stringify(quiet)}::jsonb) q(deal_id uuid, activity_id uuid)
 			join deal d on d.id = q.deal_id join activity a on a.id = q.activity_id
 			where a.kind <> 'email' or exists (
@@ -178,10 +180,10 @@ export async function sweepDocEvents(
 			)
 		)
 		select s.occurrence_key, s.kind, s.owner_user_id, s.record_kind, s.record_id, s.expires_at,
-			coalesce((select max(id)::text from change where table_name = s.source_table
-				and record = jsonb_build_object('id', s.source_id)), s.source_id::text) as source_version
+			coalesce((select max(id)::text from change where table_name = s.record_kind
+				and record = jsonb_build_object('id', s.record_id)), s.record_id::text) as source_version
 		from sources s join app_user u on u.id = s.owner_user_id and u.is_account_partner
-		where not exists (select from doc_event e where e.occurrence_key = s.occurrence_key)
+		where s.kind = 'deal_quiet' or not exists (select from doc_event e where e.occurrence_key = s.occurrence_key)
 	`.execute(tx);
 	return recordDocEvents(tx, rows, now, setting);
 }
