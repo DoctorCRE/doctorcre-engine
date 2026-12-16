@@ -32,6 +32,7 @@ type Evidence = {
 	url: string;
 	audience: Audience;
 };
+type BrainEvidence = Evidence & { version: number };
 type Offer = { label: string; copy: string };
 type Draft = MarketingPlan["drafts"][number];
 
@@ -66,7 +67,7 @@ export async function readBrainEvidence(
 	items?: string[],
 ) {
 	const { rows } = await sql<
-		Evidence & { kind: "evidence" | "story" | "voice" }
+		BrainEvidence & { kind: "evidence" | "story" | "voice" }
 	>`
 		with revisions as (
 			select r.item_id, r.version, r.title, r.notes,
@@ -85,7 +86,7 @@ export async function readBrainEvidence(
 				and exists (select from live_knowledge_revision(i.id, greatest(knowledge_business_day(), ${week}::date + 6)) later
 					where later.version = r.version)
 		)
-		select r.item_id as key, r.title, r.notes as claim, source.url,
+		select r.item_id as key, r.version, r.title, r.notes as claim, source.url,
 			case when 'lease_terms' = any(r.topics) then 'renewal'
 				when 'purchase_and_ground_up' = any(r.topics) then 'ownership' else 'development' end as audience,
 			case when 'case_study' = any(r.topics) then 'story'
@@ -113,27 +114,22 @@ export async function readBrainEvidence(
 	};
 }
 
-export async function resolvePlanSources(
-	db: Transaction<DB>,
-	week: string,
+export function resolvePlanSources(
+	evidence: BrainEvidence[],
 	sources: Draft["sources"],
 ) {
-	const { evidence } = await readBrainEvidence(db, week);
 	const keys = new Map(
 		evidence
 			.toReversed()
-			.map(({ key, title, url }) => [
-				JSON.stringify([title, sourceUrl(url)]),
-				key,
-			]),
+			.map((item) => [JSON.stringify([item.title, sourceUrl(item.url)]), item]),
 	);
-	const items = new Set<string>();
+	const items = new Set<BrainEvidence>();
 	for (const { title, url } of sources) {
 		const item = keys.get(JSON.stringify([title, url]));
 		if (!item) return;
 		items.add(item);
 	}
-	return [...items].map((item_id) => ({ item_id }));
+	return [...items];
 }
 
 async function readRadarEvidence(

@@ -19,9 +19,13 @@ import { saveIntakePost } from "../post-intake.ts";
 import { asText, DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
 import { isUuid } from "../uuid.ts";
-import { readWeeklyContentPlan, resolvePlanSources } from "./brain-plan.ts";
+import {
+	readBrainEvidence,
+	readWeeklyContentPlan,
+	resolvePlanSources,
+} from "./brain-plan.ts";
 import { brandFirewall, readBrandTerms } from "./brand-firewall.ts";
-import { accountGuidance } from "./guidance.ts";
+import { accountGuidance, planGuidanceHash } from "./guidance.ts";
 import { scanPostIdentifiers } from "./identifier-scan.ts";
 import { platformRefusals } from "./platforms/rules.ts";
 
@@ -528,6 +532,7 @@ const planRefusalStatus = {
 	no_plan_slot: 422,
 	plan_source_changed: 422,
 	guidance_changed: 422,
+	voice_not_approved: 422,
 } as const;
 
 class PlanRefusal extends Error {
@@ -629,20 +634,23 @@ async function queuePlanDraft(
 		.where(sql<boolean>`${latest} > now() + interval '1 hour'`)
 		.executeTakeFirst();
 	if (!slot) throw new PlanRefusal("no_plan_slot");
-	const sources = await resolvePlanSources(db, week, draft.sources);
-	if (!sources) throw new PlanRefusal("plan_source_changed");
 	const guidance = await accountGuidance(db, {
 		account: social_account_id,
 		format: "text",
 	});
 	if (!guidance) throw new PlanRefusal("guidance_changed");
+	const brain = await readBrainEvidence(db, week);
+	if (guidance.shared && !brain.companyVoice)
+		throw new PlanRefusal("voice_not_approved");
+	const sources = resolvePlanSources(brain.evidence, draft.sources);
+	if (!sources) throw new PlanRefusal("plan_source_changed");
 
 	return saveIntakePost(
 		db,
 		{
 			id,
 			social_account_id,
-			guidance_hash: guidance.hash,
+			guidance_hash: planGuidanceHash(guidance.hash, sources),
 			format: "text",
 			scheduled_at: slot.scheduled_at,
 			text: body,
@@ -658,7 +666,7 @@ async function queuePlanDraft(
 				pillar: audience,
 				is_exploration: true,
 				scope: [],
-				sources,
+				sources: sources.map(({ key }) => ({ item_id: key })),
 			},
 		},
 		{ ...account, ...slot },

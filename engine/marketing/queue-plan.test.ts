@@ -250,6 +250,37 @@ const approve = (postId: string) =>
 		text_version: 1,
 	});
 
+async function reviseEvidence(
+	number: number,
+	version: number,
+	title: string,
+	topic: string,
+	decision: "approved" | "retired",
+) {
+	await db.query(`
+		insert into knowledge_revision (item_id, title, notes)
+			values ('${id(number)}', '${title}', 'Corrected public evidence for partners.');
+		insert into knowledge_revision_topic (item_id, version, topic) values ('${id(number)}', ${version}, '${topic}');
+		insert into knowledge_source (item_id, version, locator)
+			values ('${id(number)}', ${version}, 'https://records.example.test/evidence/${number}');
+		select decide_knowledge_revision('${id(number)}', ${version}, 'draft', 'proposed');
+		select decide_knowledge_revision('${id(number)}', ${version}, 'proposed', '${decision}', knowledge_business_day(), knowledge_business_day())
+	`);
+}
+
+test("queueing requires an approved company voice for a company account", async () => {
+	const requestedWeek = planWeek(14);
+	const draft = await socialDraft(requestedWeek);
+	const response = await read("joe", "company", requestedWeek);
+	assert.equal(response.status, 422);
+	const [status, body] = await queueDraft({
+		week: requestedWeek,
+		draft: { ...draft, social_account_id: id(6) },
+	});
+	assert.equal(status, 422);
+	assert.equal(body.error, "voice_not_approved");
+});
+
 test("queueing a weekly social draft preserves its lease citation and requires approval", async () => {
 	const requestedWeek = planWeek(7);
 	const draft = await socialDraft(requestedWeek);
@@ -318,29 +349,58 @@ test("queueing a weekly social draft preserves its lease citation and requires a
 
 test("review refuses a queued draft after its cited evidence retires", async () => {
 	const title = "Example notice checklist before renewing";
+	const voice = "Example approved company voice";
 	await db.query("select set_config('engine.user_id', $1, false)", [id(1)]);
+	await addEvidence(29, voice, "marketing_voice");
 	try {
 		await addEvidence(28, title, "lease_terms");
 		const requestedWeek = planWeek(21);
-		const draft = await socialDraft(requestedWeek);
+		const response = await read("joe", "company", requestedWeek);
+		assert.equal(response.status, 200);
+		const { drafts } = marketingPlan.parse(await response.json());
+		const draft = drafts.find(({ format }) => format === "post");
+		assert.ok(draft);
 		assert.ok(draft.sources.some((source) => source.title === title));
+		const { audience, angle, format, social_account_id, body, sources } = draft;
 		const [status, result] = await queueDraft({
 			week: requestedWeek,
-			draft: { ...draft, social_account_id: id(6) },
+			draft: { audience, angle, format, social_account_id, body, sources },
 		});
 		assert.equal(status, 201);
 		const postId = String(result.post_id);
-		await db.query(`
-			insert into knowledge_revision (item_id, title, notes) values ('${id(28)}', '${title}', 'Withdraw this evidence.');
-			insert into knowledge_revision_topic (item_id, version, topic) values ('${id(28)}', 2, 'lease_terms');
-			insert into knowledge_source (item_id, version, locator) values ('${id(28)}', 2, 'https://records.example.test/evidence/28');
-			select decide_knowledge_revision('${id(28)}', 2, 'draft', 'proposed');
-			select decide_knowledge_revision('${id(28)}', 2, 'proposed', 'retired', knowledge_business_day(), knowledge_business_day())
-		`);
-		const [reviewStatus, body] = await approve(postId);
+		await reviseEvidence(28, 2, title, "lease_terms", "retired");
+		const [reviewStatus, refusal] = await approve(postId);
 		assert.equal(reviewStatus, 409);
-		assert.equal(body.error, "guidance_changed");
+		assert.equal(refusal.error, "guidance_changed");
 	} finally {
+		await reviseEvidence(29, 2, voice, "marketing_voice", "retired");
+		await db.query("reset engine.user_id");
+	}
+});
+
+test("review refuses a queued draft when a newer revision of its citation is approved", async () => {
+	const title = "Example lease notice detail";
+	const requestedWeek = planWeek(42);
+	await db.query("select set_config('engine.user_id', $1, false)", [id(1)]);
+	await addEvidence(34, title, "lease_terms");
+	try {
+		const planned = await socialDraft(requestedWeek);
+		const sources = planned.sources.filter((source) => source.title === title);
+		assert.equal(sources.length, 1);
+		const draft = { ...planned, angle: title, sources };
+		const [status, result] = await queueDraft({ week: requestedWeek, draft });
+		assert.equal(status, 201);
+		await reviseEvidence(34, 2, title, "lease_terms", "approved");
+		const postId = String(result.post_id);
+		const [reviewStatus, refusal] = await approve(postId);
+		assert.equal(reviewStatus, 409);
+		assert.equal(refusal.error, "guidance_changed");
+		const saved = await db.query("select status from post where id = $1", [
+			postId,
+		]);
+		assert.deepEqual(saved.rows, [{ status: "drafted" }]);
+	} finally {
+		await reviseEvidence(34, 3, title, "lease_terms", "retired");
 		await db.query("reset engine.user_id");
 	}
 });
