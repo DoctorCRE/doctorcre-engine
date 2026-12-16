@@ -16,9 +16,14 @@ import {
 	docWorkRetryRequest,
 } from "../shared/doc-work.ts";
 import { storedSelfNote } from "./activity/filing-evidence.ts";
-import { Refusal } from "./answer.ts";
+import { isoMillis, Refusal } from "./answer.ts";
 import { contactHolds } from "./contact-holds.ts";
 import { partnerAddress } from "./deals/attention.ts";
+import {
+	collectorRecordId,
+	docEventChangeId,
+	portalUploadVersion,
+} from "./doc-events.ts";
 import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
@@ -39,17 +44,26 @@ const finishVerb = "doc-work-finish";
 // The Engine can update only doc_event.job_id. Reconstruct a retry's version at
 // claim time from the same change history that supplied the event's change ID.
 export function sourceVersion(atClaim = false) {
-	return sql`coalesce((
-		select c.id::text from change c
-		where (
-			(c.table_name = case e.record_kind when 'email' then 'activity' else e.record_kind end
-				and c.record = jsonb_build_object('id', e.record_id))
-			or (e.record_kind in ('activity', 'email') and c.table_name = 'email'
-				and c.record = jsonb_build_object('activity_id', e.record_id))
-		)
-			${atClaim ? sql`and c.changed_at <= coalesce(uuid_extract_timestamp(w.claim_id), w.finished_at, now())` : sql``}
-		order by c.id desc limit 1
-	), e.source_version)`;
+	return sql`case e.record_kind
+		when 'portal_upload' then coalesce((
+			select ${portalUploadVersion("p")} from portal_upload p where p.id = e.record_id
+		), 'source_missing')
+		when 'lead_radar_source' then coalesce((
+			select ${isoMillis(sql.ref("s.last_ok_at"))} from lead_radar_source s
+			where ${collectorRecordId(sql.ref("e.record_kind"), sql.ref("s.id"))} = e.record_id
+		), 'source_missing')
+		when 'territory_radar_source' then coalesce((
+			select ${isoMillis(sql.ref("s.last_ok_at"))} from territory_radar_source s
+			where ${collectorRecordId(sql.ref("e.record_kind"), sql.ref("s.id"))} = e.record_id
+		), 'source_missing')
+		else coalesce(${docEventChangeId(
+			sql.ref("e.record_kind"),
+			sql.ref("e.record_id"),
+			atClaim
+				? sql`coalesce(uuid_extract_timestamp(w.claim_id), w.finished_at, now())`
+				: undefined,
+		)}, e.source_version)
+	end`;
 }
 
 const claimedVersion = sql`case when w.attempts > 0 then ${sourceVersion(true)} else e.source_version end`;
@@ -294,6 +308,13 @@ async function propose(
 		) and case a.kind
 			when 'email' then exists (select from email_mailbox where activity_id = a.id and user_id = ${owner})
 			when 'call' then coalesce(a.call_owner_user_id, a.changed_for_user_id, a.changed_by_user_id) = ${owner}
+				or exists (
+					select from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+					where w.id = ${work} and w.owner_user_id = ${owner}
+						and e.kind = 'call_finished' and e.record_kind = 'activity' and e.record_id = a.id
+						and (exists (select from deal where id = link.deal_id and owner_user_id = w.owner_user_id)
+							or exists (select from client where party_id = link.party_id and owner_user_id = w.owner_user_id))
+				)
 			else ${owner}::uuid in (a.changed_for_user_id, a.changed_by_user_id) end
 		limit 1
 	`.execute(tx);

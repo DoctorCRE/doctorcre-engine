@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
+import { fileDealVersion } from "./attachments.ts";
 import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
 import {
 	type DocEventSetting,
@@ -9,6 +10,12 @@ import {
 	sweepDocEvents,
 } from "./doc-events.ts";
 import { nextTransaction } from "./next-connection.ts";
+import {
+	documentXml,
+	paragraph,
+	run,
+	word,
+} from "./test-doc-file-templates.ts";
 import { doorTest } from "./test-door.ts";
 import { quietDeal, quietEmail } from "./test-follow-up.ts";
 
@@ -336,7 +343,7 @@ test("mail without a conversation ID only counts a reply on the same subject", a
 });
 
 test("signed files, finished calls and portal uploads queue with the correct owner and version", async (t) => {
-	const { db, deal, owner, other, write, detect } = await fixture(t);
+	const { db, deal, owner, other, write, detect, writerUrl } = await fixture(t);
 	const client = randomUUID();
 	const request = randomUUID();
 	const upload = randomUUID();
@@ -359,6 +366,11 @@ test("signed files, finished calls and portal uploads queue with the correct own
 		insert into document_kind (slug, label) values ${kinds.map((kind) => `('${kind}', '${kind}')`).join(",")};
 		insert into document (id, name, r2_key, deal_id, kind, content_type, sha256, bytes) values
 			${files.map((id, index) => `('${id}', 'Example.pdf', '${id}', '${deal}', '${kinds[index]}', 'application/pdf', repeat('a', 64), 1)`).join(",")};
+		insert into document_extraction (document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		select id, deal_id, now(), 'pdf_text', 'example', 'example', 'produced', array[
+			heading || E'\nExecution date: 2026-03-06\nLandlord: Example landlord\nBy: /s/ Example Lessor\nTenant: Example tenant\nBy: /s/ Example Lessee']
+		from document join (values ('lease', 'Lease Agreement'), ('amendment', 'Amendment to the Lease'), ('loi', 'Letter of Intent'))
+			as signed(kind, heading) using (kind);
 		update document set note = 'Revised filing' where id = '${files[0]}';
 		insert into activity (id, kind, happened_at, summary) values
 			('${dealCall}', 'call', '2026-03-06T20:00Z', 'Example deal call'),
@@ -378,6 +390,28 @@ test("signed files, finished calls and portal uploads queue with the correct own
 			values ('${upload}', '${request}', '${deal}', '${client}', gen_random_uuid(),
 				'portal-quarantine/${upload}', 1, repeat('b', 64), 'application/pdf', 'in_review')
 	`);
+	const draft = word(
+		documentXml(paragraph(run("Letter of Intent [[FILL: Expiration date]]"))),
+	);
+	await nextTransaction(writerUrl, "save", async (tx) => {
+		await sql`set local engine.user_id = ${sql.lit(owner)}`.execute(tx);
+		await fileDealVersion(
+			tx,
+			{
+				metadata: {
+					bytes: draft.length,
+					content_type:
+						"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				},
+			},
+			deal,
+			{
+				sha256: createHash("sha256").update(draft).digest("hex"),
+				kind: "loi",
+				name: "Example LOI.docx",
+			},
+		);
+	});
 	const sweep = () =>
 		detect("2026-03-09T05:00Z", (_owner, kind) =>
 			kind === "portal_upload" ? "kind_paused" : undefined,
@@ -386,8 +420,9 @@ test("signed files, finished calls and portal uploads queue with the correct own
 	await sweep();
 	const { rows } = await db.query(`
 		select e.occurrence_key, e.record_kind, e.record_id, e.owner_user_id, w.owner_user_id as job_owner,
-			w.run_ceiling_seconds, e.source_version = coalesce((select max(id)::text from change
-				where table_name = e.record_kind and record = jsonb_build_object('id', e.record_id)), e.record_id::text) as current
+			w.run_ceiling_seconds, case when e.kind = 'portal_upload' then e.source_version <> e.record_id::text
+				else e.source_version = (select max(id)::text from change
+					where table_name = e.record_kind and record = jsonb_build_object('id', e.record_id)) end as current
 		from doc_event e left join doc_work w on w.id = e.job_id and w.event_id = e.id
 		where e.kind in ('signed_document_filed', 'call_finished', 'portal_upload')
 		order by e.occurrence_key
