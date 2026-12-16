@@ -4570,6 +4570,7 @@ begin
 end $$;
 
 alter table commission add agent_share numeric(6, 5) check (agent_share > 0 and agent_share <= 1);
+alter table commission add column if not exists fee_rate numeric(6, 5) check (fee_rate > 0 and fee_rate <= 1);
 
 -- Settings and projected splits must count the same closures, including invoiced imports.
 create view commission_closed_deal as
@@ -5414,6 +5415,7 @@ grant update (share) on commission_share to engine;
 grant update (closing_share) on commission_tier to engine;
 grant update (from_volume, agent_share, brokerage_party_id) on brokerage_split_tier to engine;
 grant update (agent_share) on commission to engine;
+grant update (fee_rate) on commission to engine;
 grant delete on commission, commission_payment, commission_share, commission_tier, brokerage_split_tier to engine;
 revoke insert on commission_closed_deal from engine;
 

@@ -13,6 +13,7 @@
 | created_at          | timestamp with time zone | now()   | false    |                                                                                                         |                                   |         |
 | deal_id             | uuid                     |         | false    | [next.commission_payment](next.commission_payment.md) [next.commission_share](next.commission_share.md) | [next.deal](next.deal.md)         |         |
 | expected            | numeric(14,2)            |         | true     |                                                                                                         |                                   |         |
+| fee_rate            | numeric(6,5)             |         | true     |                                                                                                         |                                   |         |
 | gross               | numeric(14,2)            |         | true     |                                                                                                         |                                   |         |
 
 ## Viewpoints
@@ -37,6 +38,7 @@
 | commission_deal_id_fkey               | FOREIGN KEY | FOREIGN KEY (deal_id) REFERENCES deal(id)                                                                                                                                                  |
 | commission_deal_id_not_null           | n           | NOT NULL deal_id                                                                                                                                                                           |
 | commission_expected_check             | CHECK       | CHECK ((expected > (0)::numeric))                                                                                                                                                          |
+| commission_fee_rate_check             | CHECK       | CHECK (((fee_rate > (0)::numeric) AND (fee_rate <= (1)::numeric)))                                                                                                                         |
 | commission_gross_check                | CHECK       | CHECK ((gross > (0)::numeric))                                                                                                                                                             |
 | commission_ladder_holds               | TRIGGER     | CREATE CONSTRAINT TRIGGER commission_ladder_holds AFTER INSERT OR UPDATE OF gross ON next.commission DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION commission_ladder_holds() |
 | commission_pkey                       | PRIMARY KEY | PRIMARY KEY (deal_id)                                                                                                                                                                      |

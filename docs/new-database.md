@@ -174,6 +174,8 @@ A won deal imported as Invoiced takes its place at midnight Central on its recor
 
 On existing databases, apply the invoice occurrence migration, the commission order migration, the invoiced import migration, then the [brokerage split migration](../schema/add-commission-brokerage-split.sql). The view recalculates splits on read. Counting these imports can change historical split calculations for any deal that moves across a tier boundary. [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql) · [Commission order migration](../schema/stabilize-commission-order.sql) · [Invoiced import migration](../schema/count-invoiced-imports-in-commission-order.sql)
 
+Apply the [commission fee rate migration](../schema/add-commission-fee-rate.sql) before releasing the Commission editor.
+
 ### Invoices found in email
 
 An email or attachment is evidence of an invoice; that evidence does not prove payment. File it against the exact deal and payment only when identifiable. Automatic matching requires exactly one installment with the mail date or with no invoice day. Let a partner settle ambiguity and keep the source visible. Keep missing amounts distinct from zero, and show known partial totals as partial. Close dates, invoice trigger dates, sent dates and received dates describe different events. [Invoices screen](screens/invoices.md) · [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql)

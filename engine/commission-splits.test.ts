@@ -28,6 +28,7 @@ const fee = {
 	closing_share: null,
 	agent_share: null,
 };
+const estimateOnly = { ...fee, gross: null, expected: null };
 
 async function fixture(t: TestContext) {
 	const { db, setup, cleanup, request, save } = doorTest();
@@ -239,4 +240,199 @@ test("the invoice tracker shows one deal take per viewer and withholds estimates
 		"delete from commission_share; delete from brokerage_split_tier",
 	);
 	await checkTake("alex", null);
+});
+
+test("a fee rate can be saved before deal value is known, derive from recorded value, or accompany an override", async (t) => {
+	const { db, read, post } = await fixture(t);
+	const saveEstimate = (base_version: unknown, fields = {}) =>
+		post(commission, {
+			...estimateOnly,
+			base_version,
+			fee_rate: "0.04",
+			...fields,
+		});
+	assert.equal((await saveEstimate(null, { fee_rate: "0" }))[0], 400);
+	assert.equal((await saveEstimate(null, { fee_rate: "1.01" }))[0], 400);
+	const [saved, initial] = await saveEstimate(null);
+	assert.equal(saved, 200);
+	assert.partialDeepStrictEqual(await read(`deals/${deal}`), {
+		commission: { fee_rate: "0.04000", expected: null },
+	});
+	await db.query("update deal set closed_value = 123456.78 where id = $1", [
+		deal,
+	]);
+	const [calculated, derived] = await saveEstimate(initial.base_version);
+	assert.equal(calculated, 200);
+	assert.partialDeepStrictEqual(await read(`deals/${deal}`), {
+		commission: { fee_rate: "0.04000", expected: "4938.27" },
+		vitals: { estimated_fee: 4938.27 },
+	});
+	const [manual, override] = await saveEstimate(derived.base_version, {
+		expected: "5000",
+	});
+	assert.equal(manual, 200);
+	assert.partialDeepStrictEqual(await read(`deals/${deal}`), {
+		commission: { fee_rate: "0.04000", expected: "5000.00" },
+	});
+	assert.equal(
+		(await saveEstimate(override.base_version, { fee_rate: null }))[0],
+		200,
+	);
+	assert.partialDeepStrictEqual(await read(`deals/${deal}`), {
+		commission: { fee_rate: null, expected: null },
+	});
+});
+
+test("the lease fee follows signed terms, accepted terms, then the latest open offer before the deal value", async (t) => {
+	const { db, read, post } = await fixture(t);
+	const property = randomUUID();
+	const lease = randomUUID();
+	const leaseVersion = randomUUID();
+	const document = randomUUID();
+	await db.query(`begin; set engine.job = 'old_system';
+		update deal set closed_value = 1000000 where id = '${deal}';
+		insert into property (id, address) values ('${property}', '100 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
+		insert into space_need (deal_id, name, min_sf, max_sf, created_at) values
+			('${deal}', 'Previous size', 3000, null, '2025-01-01'),
+			('${deal}', 'Target size', 800, 1200, '2025-02-01');
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, rent_per_sf_yr, term_months)
+		values ('${deal}', '${property}', 1, '${client}', 'client', '2025-02-01', 12, 12),
+			('${deal}', '${property}', 2, '${client}', 'client', '2025-03-01', 24, 12);
+		commit`);
+	let base_version: unknown = null;
+	async function expectFee(expected: string, fee_rate = "0.04") {
+		const [status, receipt] = await post(commission, {
+			...estimateOnly,
+			base_version,
+			fee_rate,
+		});
+		assert.equal(status, 200, JSON.stringify(receipt));
+		base_version = receipt.base_version;
+		assert.partialDeepStrictEqual(await read(`deals/${deal}`), {
+			commission: { expected },
+		});
+	}
+	await expectFee("960.00");
+	await db.query(
+		`update offer set rent_per_sf_yr = 10, term_months = 13 where deal_id = '${deal}' and round = 2`,
+	);
+	await expectFee("36.08", "0.00333");
+	await db.query(
+		`update offer set status = 'accepted' where deal_id = '${deal}' and round = 1`,
+	);
+	await expectFee("480.00");
+	await db.query(`begin; set engine.job = 'old_system';
+		insert into lease (id, deal_id, party_id, property_id) values ('${lease}', '${deal}', '${client}', '${property}');
+		insert into document (id, name, r2_key) values ('${document}', 'Example signed lease', 'lease-3503');
+		insert into lease_version (id, lease_id, version, document_id, expiration_on, rent_per_sf_yr, term_months, free_rent_months, escalation_pct)
+			values ('${leaseVersion}', '${lease}', 1, '${document}', '2028-01-01', 24, 30, 13.5, 10);
+		commit`);
+	// 10.5 paid months at year two's rate and six at year three's rate.
+	await expectFee("1504.80");
+	await db.query(`begin; set engine.job = 'old_system';
+		with suites as (
+			insert into suite (property_id, area_sf) values ('${property}', 600), ('${property}', 900) returning id
+		)
+		insert into lease_suite (lease_version_id, lease_id, property_id, suite_id)
+		select '${leaseVersion}', '${lease}', '${property}', id from suites;
+		commit`);
+	await expectFee("2257.20");
+});
+
+test("outside shares update the deal version, preserve the partner amount and roll back failed replacements", async (t) => {
+	const { db, read, post } = await fixture(t);
+	assert.equal((await post(settings, plan))[0], 200);
+	const args = { ...fee, gross: "1000", fee_rate: "0.04" };
+	const referral = { party_id: client, kind: "referral", share: "0.1" };
+	const [created, first] = await post(commission, {
+		...args,
+		shares: [referral],
+	});
+	assert.equal(created, 200);
+	const legacySave = {
+		...fee,
+		gross: "1000",
+		base_version: first.base_version,
+	};
+	assert.equal((await post(commission, legacySave))[0], 200);
+	const path = `deals/${deal}`;
+	assert.partialDeepStrictEqual(await read(path), {
+		commission: {
+			fee_rate: "0.04000",
+			base_version: first.base_version,
+			shares: [{ ...referral, share: "0.10000" }],
+		},
+		commission_split: [
+			{ kind: "referral", amount: "100.00" },
+			{ kind: "closing_user", amount: "357.50" },
+			{ kind: "partner", amount: "250.00" },
+			{ kind: "closing_brokerage", amount: "292.50" },
+		],
+	});
+	const [missing, invalid] = await post(commission, {
+		...legacySave,
+		shares: [{ ...referral, party_id: randomUUID() }],
+	});
+	assert.deepEqual(
+		[missing, invalid.error, invalid.fields],
+		[422, "invalid_field_value", ["shares"]],
+	);
+	assert.equal(
+		(
+			await post(commission, {
+				...legacySave,
+				shares: [{ ...referral, share: "0" }],
+			})
+		)[0],
+		400,
+	);
+	const [excess, refused] = await post(commission, {
+		...legacySave,
+		gross: "2000",
+		shares: [
+			{ ...referral, share: "1" },
+			{ ...referral, kind: "other" },
+		],
+	});
+	assert.deepEqual(
+		[excess, refused.rule],
+		[422, "commission_shares_within_whole"],
+	);
+	assert.partialDeepStrictEqual(await read(path), {
+		commission: {
+			gross: "1000.00",
+			base_version: first.base_version,
+			shares: [{ share: "0.10000" }],
+		},
+	});
+	await db.query("update commission_share set share = 0.2 where deal_id = $1", [
+		deal,
+	]);
+	const [stale, conflict] = await post(commission, {
+		...legacySave,
+		shares: [],
+	});
+	assert.deepEqual([stale, conflict.error], [409, "version_conflict"]);
+	assert.notEqual(conflict.current_version, first.base_version);
+	const remove = {
+		...legacySave,
+		base_version: conflict.current_version,
+		shares: [],
+	};
+	const results = await Promise.all([
+		post(commission, remove),
+		post(commission, remove),
+	]);
+	const [[removed, receipt], [lost, latest]] = results.sort(
+		([a], [b]) => a - b,
+	);
+	assert.deepEqual(
+		[removed, lost, latest.current_version],
+		[200, 409, receipt.base_version],
+	);
+	assert.notEqual(receipt.base_version, conflict.current_version);
+	assert.partialDeepStrictEqual(await read(path), {
+		commission: { base_version: receipt.base_version, shares: [] },
+	});
 });

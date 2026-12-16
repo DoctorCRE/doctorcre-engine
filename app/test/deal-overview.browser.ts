@@ -1714,7 +1714,7 @@ test("Overview saves gross, reloads the split and refreshes a competing edit", a
   await expect(card).toContainText("$4,125.00");
   const { idempotency_key, ...saved } = attempts[0] ?? {};
   assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
-  assert.deepEqual(saved, { ...commission, gross: "10000", base_version: 4 });
+  assert.deepEqual(saved, { ...commission, gross: "10000", fee_rate: null, base_version: 4 });
   await page.reload();
   await expect(card).toContainText("$10,000.00 gross");
   await expect(card.getByRole("listitem")).toHaveText([
@@ -1735,6 +1735,94 @@ test("Overview saves gross, reloads the split and refreshes a competing edit", a
   assert.equal(attempts[2]?.closing_share, null);
   assert.equal(attempts[2]?.base_version, 5);
   assert.equal(new Set(attempts.map((attempt) => attempt.idempotency_key)).size, 3);
+});
+
+test("Overview records a fee rate and edits outside shares", async (t) => {
+  const party = {
+    party_id: "00000000-0000-4000-8000-00000000c151",
+    name: "Example Referral Team",
+    role: "referring_agent",
+  };
+  const commission = {
+    gross: null,
+    expected: null,
+    fee_rate: null,
+    closing_share: null,
+    agent_share: null,
+    base_version: 4,
+    shares: [],
+  };
+  const parts: { party_id: string; name: string; share: string; kind: string; amount: string }[] = [];
+  const attempts: Record<string, unknown>[] = [];
+  const { page } = await openDeal(
+    t,
+    1280,
+    800,
+    [],
+    [],
+    { commission, commission_split: parts, participants: [party] },
+    {},
+    {
+      actor: () => "joe",
+      async respond(request) {
+        if (new URL(request.url).pathname !== `/api/engine/deals/${dealId}/commission` || request.method !== "POST")
+          return;
+        const body = await request.json();
+        attempts.push(body);
+        if (body.shares?.[0]?.share === "1.00000")
+          return Response.json({ rule: "commission_shares_within_whole" }, { status: 422 });
+        const shares = body.shares.map((share: { party_id: string; share: string; kind: string }) => ({
+          ...share,
+          id: "00000000-0000-4000-8000-00000000a151",
+          name: party.name,
+        }));
+        const expected = body.expected ?? "8000.00";
+        Object.assign(commission, { ...body, expected, shares, base_version: commission.base_version + 1 });
+        parts.splice(
+          0,
+          parts.length,
+          ...shares.map((share: (typeof parts)[number]) => ({
+            ...share,
+            amount: (Number(expected) * Number(share.share)).toFixed(2),
+          })),
+        );
+        return Response.json({ ok: true, base_version: commission.base_version });
+      },
+    },
+  );
+  const card = page.getByRole("region", { name: "Commission", exact: true });
+  const edit = () => card.getByRole("button", { name: "Edit commission" }).click();
+  const save = () => card.getByRole("button", { name: "Save commission" }).click();
+  const outside = card.getByRole("group", { name: "Outside shares" });
+  await edit();
+  await card.getByLabel("Fee rate").fill("4");
+  await expect(card.getByLabel("Expected commission")).toHaveValue("");
+  await outside.getByRole("button", { name: "Add outside share" }).click();
+  await outside.getByLabel("Recipient").selectOption({ label: party.name });
+  await outside.getByLabel("Share (% of gross)").fill("10");
+  await save();
+  await expect(card).toContainText("4% fee rate");
+  await expect(card.getByRole("listitem")).toHaveText("Example Referral Team10%$800.00");
+  assert.equal(attempts[0]?.expected, null);
+  assert.deepEqual(attempts[0]?.shares, [{ party_id: party.party_id, kind: "referral", share: "0.10000" }]);
+
+  await edit();
+  await expect(outside.getByLabel("Recipient")).toHaveValue(party.party_id);
+  await outside.getByLabel("Kind").selectOption("brokerage");
+  await outside.getByLabel("Share (% of gross)").fill("100");
+  await save();
+  await expect(card.getByRole("status")).toHaveText("Outside shares cannot exceed 100% of gross.");
+  await outside.getByLabel("Share (% of gross)").fill("5");
+  await card.getByLabel("Expected commission").fill("6000");
+  await save();
+  await expect(card.getByRole("listitem")).toHaveText("Example Referral Team5%$300.00");
+  assert.deepEqual(attempts[2]?.shares, [{ party_id: party.party_id, kind: "brokerage", share: "0.05000" }]);
+
+  await edit();
+  await outside.getByRole("button", { name: "Remove share" }).click();
+  await save();
+  await expect(card.getByRole("listitem")).toHaveCount(0);
+  assert.deepEqual(attempts[3]?.shares, []);
 });
 
 test("Overview keeps the commission draft when a conflict reload fails until Refresh deal succeeds", async (t) => {

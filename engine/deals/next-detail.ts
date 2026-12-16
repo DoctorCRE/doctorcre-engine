@@ -5,6 +5,7 @@ import {
 	jsonObjectFrom,
 } from "kysely/helpers/postgres";
 import {
+	type CommissionShareKind,
 	DEAL_ITEMS_VERSION,
 	DEAL_TIMELINE_VERSION,
 	type DealCorrespondence,
@@ -204,12 +205,30 @@ export function nextDealDetailQuery(
 				eb
 					.selectFrom("commission as m")
 					.whereRef("m.deal_id", "=", "d.id")
-					.select([
+					.select((eb) => [
 						asText(sql.ref("m.gross")).as("gross"),
 						asText(sql.ref("m.expected")).as("expected"),
+						asText(sql.ref("m.fee_rate")).as("fee_rate"),
 						asText(sql.ref("m.closing_share")).as("closing_share"),
 						asText(sql.ref("m.agent_share")).as("agent_share"),
 						commissionVersion(eb.ref("d.id")).as("base_version"),
+						jsonArrayFrom(
+							eb
+								.selectFrom("commission_share as s")
+								.innerJoin("party as recipient", "recipient.id", "s.party_id")
+								.whereRef("s.deal_id", "=", "m.deal_id")
+								.select([
+									"s.id",
+									"s.party_id",
+									sql<CommissionShareKind>`s.kind`.as("kind"),
+									"recipient.name",
+									sql<string>`s.share::text`.as("share"),
+								])
+								.orderBy("recipient.name")
+								.orderBy("s.kind")
+								.orderBy("s.created_at")
+								.orderBy("s.id"),
+						).as("shares"),
 					]),
 			).as("commission"),
 			jsonArrayFrom(
