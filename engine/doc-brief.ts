@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "./answer.ts";
-import { readDocClaimPreferences } from "./doc-preferences.ts";
+import { readDocEnumPreferences } from "./doc-preferences.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB, JsonObject, JsonValue } from "./next-database.d.ts";
@@ -87,7 +87,7 @@ async function opportunities(
 }
 
 async function preferences(tx: Tx): Promise<Section> {
-	const rows = await readDocClaimPreferences(tx);
+	const rows = await readDocEnumPreferences(tx);
 	if (rows.length === 0) return { value: "unavailable", records: [] };
 	return {
 		value: rows.map(({ key, value }) => ({ key, value })),

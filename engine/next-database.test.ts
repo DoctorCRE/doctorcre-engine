@@ -3224,6 +3224,7 @@ const DEFAULTED: Record<string, string[]> = {
 	],
 	doc_voice_private: ["id", "owner_user_id"],
 	doc_voice_house: ["id"],
+	doc_memory_note: ["created_at", "id", "key", "owner_user_id", "scope"],
 	doc_preference_learning: ["user_id"],
 	doc_preference_signal: ["observed_at", "user_id"],
 	deal_mail_change: ["created_at", "decided_at", "decided_by", "id"],
@@ -3438,6 +3439,7 @@ const REMOVABLE = [
 	"doc_action_preference",
 	"doc_voice_private",
 	"doc_voice_house",
+	"doc_memory_note",
 	"doc_draft_rewrite",
 	"doc_standing_job",
 	"tour_stop",
@@ -12064,6 +12066,111 @@ test("a date can cite only a document filed on its own deal", () =>
 				newCriticalDate({ document_id: DEAL_FILE, deal_id: LENDER_DEAL }),
 			),
 			{ constraint: "critical_date_document_on_deal" },
+		);
+	}));
+
+test("Doc memory note migration matches fresh storage and preserves notes on replay", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	const catalog = async () =>
+		(await readOntologyCatalog(copy.db)).filter(
+			({ object }) => object === "next.doc_memory_note",
+		);
+	const fresh = await catalog();
+	assert.ok(fresh.length);
+	await copy.db.query("drop table next.doc_memory_note");
+	const migration = await readSchema("add-doc-memory-notes.sql");
+	await copy.db.query(migration);
+	assert.deepEqual(await catalog(), fresh);
+	await copy.db.query(`${asJob("old_system")}; ${USERS}`);
+	const inserted = await copy.db.query(
+		"insert into next.doc_memory_note (owner_user_id, note) values ($1, 'Lead with the recommendation') returning *",
+		[USER],
+	);
+	await copy.db.query(migration);
+	assert.deepEqual(await catalog(), fresh);
+	assert.deepEqual(
+		(await copy.db.query("select * from next.doc_memory_note")).rows,
+		inserted.rows,
+	);
+});
+
+test("Doc memory note grants and policies keep reads and deletes private in both directions", () =>
+	rolledBack(async () => {
+		for (const actor of [USER, TEAMMATE]) {
+			await db.query(asUser(actor));
+			await db.query(
+				"insert into doc_memory_note (note) values ('Lead with the recommendation')",
+			);
+		}
+		for (const [actor, other] of [
+			[USER, TEAMMATE],
+			[TEAMMATE, USER],
+		] as const) {
+			await db.query(asUser(actor));
+			assert.deepEqual(
+				(await db.query("select owner_user_id from doc_memory_note")).rows,
+				[{ owner_user_id: actor }],
+			);
+			assert.equal(
+				(
+					await db.query(
+						"delete from doc_memory_note where owner_user_id = $1",
+						[other],
+					)
+				).rowCount,
+				0,
+			);
+			await docLoopRefusals([
+				[
+					`insert into doc_memory_note (note, owner_user_id) values ('Example', '${other}')`,
+					{ code: "42501" },
+				],
+				["update doc_memory_note set note = 'Example'", { code: "42501" }],
+				[
+					"insert into doc_memory_note (note) values (''), ('   ')",
+					"doc_memory_note_text",
+				],
+				[
+					"insert into doc_memory_note (note) values (repeat('x', 501))",
+					"doc_memory_note_text",
+				],
+			]);
+		}
+		await db.query(asJob("mail_capture", USER));
+		assert.equal((await db.query("select from doc_memory_note")).rowCount, 0);
+		assert.equal((await db.query("delete from doc_memory_note")).rowCount, 0);
+		await docLoopRefusals([
+			[
+				"insert into doc_memory_note (note) values ('Example')",
+				{ code: "42501" },
+			],
+		]);
+		await db.query(asUser(""));
+		assert.equal((await db.query("select from doc_memory_note")).rowCount, 0);
+		await docLoopRefusals([
+			[
+				"insert into doc_memory_note (note) values ('Example')",
+				{ code: "42501" },
+			],
+		]);
+		await db.query(`${asUser(USER)}; set local role engine_reader`);
+		await docLoopRefusals([
+			["select * from doc_memory_note", { code: "42501" }],
+			[
+				"insert into doc_memory_note (note) values ('Example')",
+				{ code: "42501" },
+			],
+			["delete from doc_memory_note", { code: "42501" }],
+		]);
+		assert.equal(
+			(
+				await db.query(`select from pg_class c
+			cross join lateral aclexplode(c.relacl) a
+			where c.oid = 'next.doc_memory_note'::regclass and a.grantee = 0`)
+			).rowCount,
+			0,
 		);
 	}));
 

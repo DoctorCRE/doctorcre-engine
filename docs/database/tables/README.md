@@ -137,6 +137,7 @@
 | [next.doc_link](next.doc_link.md)                                                             | 11      |                                                                                    | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                           | 8       |                                                                                    | BASE TABLE |
 | [next.doc_local_filing](next.doc_local_filing.md)                                             | 15      |                                                                                    | BASE TABLE |
+| [next.doc_memory_note](next.doc_memory_note.md)                                               | 6       |                                                                                    | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                             | 9       |                                                                                    | BASE TABLE |
 | [next.doc_nudge_draft](next.doc_nudge_draft.md)                                               | 5       |                                                                                    | BASE TABLE |
 | [next.doc_ontology_revision](next.doc_ontology_revision.md)                                   | 6       |                                                                                    | BASE TABLE |
