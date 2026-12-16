@@ -21,7 +21,10 @@ const hook = registerHooks({
   },
 });
 const { askResultUrl, parseEngineDashboardCard } = await import("./inbox.tsx");
-const { leadMove, moveGroups, paneHeader, queueMoves } = await import("./move-queue.ts");
+const { cardObjectives, cardDropTarget, decisionCount, retireCardDrop, selectObjective } = await import(
+  "./card-triage.ts"
+);
+const { decisionQueue, leadMove, moveGroups, paneHeader, queueMoves } = await import("./move-queue.ts");
 const { dashboardCards } = await import("./sections.tsx");
 const { OutreachDraft } = await import("./outreach-draft.tsx");
 test.after(() => hook.deregister());
@@ -521,4 +524,86 @@ test("Weekly opportunities stays in Today under All and Tasks through empty and 
     assert.equal(moveMatches(move, "tasks"), true);
     assert.equal(moveMatches(move, "email"), false);
   }
+});
+
+test("Use exact member IDs and routing revisions after subtracting a privately covered draft", () => {
+  const email = uuid(60);
+  const draft = uuid(61);
+  const step = uuid(62);
+  const filing = uuid(63);
+  const raw = {
+    ...review(62, {}),
+    item_id: `reply_draft:${draft}`,
+    source_id: draft,
+    source_version: "3",
+    base_version: "3:0:inbox",
+    section: "inbox",
+    disposition: "inbox",
+    card_id: `email:${email}`,
+    reply_draft_id: draft,
+    reply_draft_status: "pending",
+    home_proposal_drop: true,
+    suggestions: [{ id: step, kind: "next_step", activity_id: email, activity_kind: "email", routing_revision: "12" }],
+    filing_members: [
+      {
+        proposal_id: filing,
+        activity_id: uuid(64),
+        kind: "file_to_deal",
+        routing_revision: "13",
+        subject: "Older lease",
+      },
+    ],
+  } as const;
+  const item = parseEngineDashboardCard(raw, { home_proposal_drop: true });
+  const objectives = cardObjectives(item);
+  assert.equal(decisionCount(objectives), "1 draft + 1 suggestion + 1 filing decision");
+  assert.equal(selectObjective(objectives, uuid(900), filing)?.id, filing);
+  assert.equal(selectObjective(objectives, uuid(900))?.id, draft);
+
+  const { tiles } = decisionQueue(
+    { inbox: [item], reminders: [], waiting: [] },
+    {
+      decisions: [],
+      withdrawn: [{ kind: "reply", id: draft, revision: 3 }],
+      handled: [],
+    },
+  );
+  const visible = tiles.inbox[0];
+  assert.ok(visible);
+  assert.deepEqual(
+    cardObjectives(visible).map(({ id }) => id),
+    [step, filing],
+  );
+  const target = cardDropTarget(visible);
+  assert.deepEqual(target, {
+    card_id: `email:${email}`,
+    item_id: `suggestion:${filing}`,
+    base_version: "3:0:inbox",
+    draft: null,
+    proposals: [
+      { id: step, activity_id: email, routing_revision: "12" },
+      { id: filing, activity_id: uuid(64), routing_revision: "13" },
+    ],
+  });
+  assert.ok(target);
+  const late = {
+    ...visible,
+    suggestions: [
+      ...raw.suggestions,
+      {
+        id: uuid(65),
+        kind: "next_step",
+        activity_id: email,
+        routing_revision: "14",
+      },
+    ],
+  };
+  const remaining = retireCardDrop(late, target);
+  assert.ok(remaining);
+  assert.deepEqual(
+    cardObjectives(remaining).map(({ id }) => id),
+    [uuid(65)],
+  );
+  const newer = { ...late, base_version: "4:0:inbox" };
+  assert.equal(retireCardDrop(newer, target), newer);
 });

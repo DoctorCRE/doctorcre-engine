@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import axe from 'axe-core';
+import { expect } from '@playwright/test';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { homeReminder } from './fixtures/home-reminder.ts';
-import { chromium, returnToTab } from './browser-harness.mjs';
+import { chromium, quietLiveSocket, returnToTab } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 let outDir;
 before(async () => { outDir = temporaryDirectory('inbox-v3-'); await buildArtifact({ root: process.cwd(), outDir }); await mkdir('test-artifacts/inbox-v3', { recursive: true }); });
@@ -40,6 +41,7 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   const server = await fixtureServer({ root: join(outDir, 'site') }); t.after(() => server.close());
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: 'America/Chicago' });
+  await quietLiveSocket(page);
   page.setDefaultTimeout(7000);
   await page.clock.setFixedTime(new Date('2026-11-19T18:00:00Z'));
   await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
@@ -66,6 +68,8 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   let stepOpen = true;
   const attendeeSteps = [];
   const writes = [];
+  const dropReadback = Promise.withResolvers();
+  t.after(() => dropReadback.resolve());
   await page.route('**/mcp', route => {
     const { name, arguments: args } = route.request().postDataJSON().params;
     let payload = { items: [] };
@@ -81,8 +85,9 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
     }
     return route.fulfill({ json: { result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
   });
-  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => {
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', async route => {
     const reminders = [...(stepOpen ? [step] : []), ...attendeeSteps];
+    if (!stepOpen) await dropReadback.promise;
     return route.fulfill({ json: { ok: true, schema_version: 'home-inbox.v6', home_mark_drop: true,
       reminders: { count: reminders.length, items: reminders }, inbox: { count: 1, items: [feedback] },
       waiting: { count: 0, items: [] },
@@ -101,32 +106,37 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
     return phone ? page.getByRole('dialog', { name: title, exact: true }) : page.getByRole('region', { name: 'Selected move', exact: true });
   };
   const tour = await select(feedback.title);
-  assert.equal(await tour.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
+  assert.equal(await tour.getByRole('button', { name: 'Drop card', exact: true }).count(), 0);
   assert.equal(await tour.getByRole('button', { name: 'Done', exact: true }).count(), 0);
   if (phone) await page.keyboard.press('Escape');
   const pane = await select(step.title);
   assert.equal(await page.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
   assert.equal(await pane.getByRole('button', { name: 'Mark done', exact: true }).count(), 1);
   assert.equal(await page.getByRole('checkbox').count(), 0);
-  const drop = pane.getByRole('button', { name: 'Drop', exact: true });
-  await drop.click();
-  const reason = page.getByRole('dialog', { name: 'Drop with a reason' });
-  assert.equal(await reason.getByRole('button', { name: 'Drop', exact: true }).isDisabled(), true);
-  await page.keyboard.press('Escape');
+  const drop = pane.getByRole('button', { name: 'Drop card', exact: true });
+  const other = pane.getByRole('button', { name: 'Other…', exact: true });
+  const reason = pane.getByLabel('Reason for dropping');
+  await other.click();
+  await reason.press('Escape');
   await reason.waitFor({ state: 'detached' });
-  assert.equal(await drop.evaluate(button => button === document.activeElement), true);
+  assert.equal(await other.evaluate(button => button === document.activeElement), true);
+  assert.equal(await page.getByRole('dialog', { name: 'Drop with a reason' }).count(), 0);
   assert.deepEqual(writes, []);
-  await drop.click();
-  await reason.getByLabel('Reason for dropping').fill('  Work moved to a different site.  ');
+  await other.click();
+  await reason.fill('  Work moved to a different site.  ');
   await page.screenshot({ path: `test-artifacts/inbox-v3/engine-drop-${width}.png` });
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/mcp' &&
     response.request().postDataJSON()?.params?.name === 'end-engine-home-step', { timeout: 7000 });
-  await reason.getByRole('button', { name: 'Drop', exact: true }).click();
+  await drop.click();
   await saved;
   await lateStep.waitFor({ state: 'detached' });
   assert.equal(writes[0].args.resolution, 'cancelled');
   assert.equal(writes[0].args.reason, 'Work moved to a different site.');
   assert.equal(await page.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
+  const otherMove = late.getByRole('button', { name: feedback.title });
+  await expect(otherMove).toBeDisabled();
+  dropReadback.resolve();
+  await expect(otherMove).toBeEnabled();
 
   const names = ['Dana Example', 'Lee Example', 'Morgan Example', 'Taylor Example'];
   attendeeSteps.push(...names.map((name, index) => {

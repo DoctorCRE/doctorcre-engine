@@ -10,7 +10,6 @@ import {
   busyReplyRead,
   busyReplyTitle,
   busyReviewReads,
-  busySuggestions,
   card,
   comingUpDates,
   dashboard,
@@ -197,12 +196,18 @@ for (const [width, height] of [
         }
         await reach(send, "Send reply", "Shift+Tab");
         assert.ok(await send.isEnabled());
-        for (const target_name of busySuggestions.map(({ target_name }) => target_name)) {
-          const suggestion = review
-            .getByRole("region", { name: "Next step", exact: true })
-            .filter({ hasText: target_name });
-          await reach(suggestion.getByRole("button", { name: "Accept", exact: true }), target_name);
-        }
+        const compact = review.locator(".home-compact-suggestion");
+        assert.equal(await compact.count(), 2);
+        assert.equal(await review.locator("textarea.home-suggestion-instruction").count(), 0);
+        const more = review.getByRole("button", { name: "Show 1 more", exact: true });
+        await reach(more, "Show more suggestions");
+        await (touch ? more.tap() : page.keyboard.press("Enter"));
+        assert.equal(await compact.count(), 3);
+        await reach(
+          compact.last().getByRole("button", { name: "Accept", exact: true }),
+          "Third suggestion",
+          "Shift+Tab",
+        );
         assert.ok(
           await detailScroller.evaluate((node) => node.scrollWidth <= node.clientWidth),
           "the review has no horizontal scroll",

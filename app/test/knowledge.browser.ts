@@ -297,11 +297,11 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await row.waitFor();
       assert.deepEqual(writes.at(-1), { item_id, action: "unsnooze", base_version: "1:1:snoozed" });
+      await page.getByText("Undone.", { exact: true }).waitFor({ state: "hidden", timeout: 8000 });
       sheet = await openSheet(title);
-      await sheet.getByRole("button", { name: "Drop", exact: true }).click();
-      const prompt = page.getByRole("dialog", { name: "Drop with a reason" });
-      await prompt.getByLabel("Reason for dropping").fill("Checked against the sample source");
-      await prompt.getByRole("button", { name: "Drop", exact: true }).click();
+      await sheet.getByRole("button", { name: "Other…", exact: true }).click();
+      await sheet.getByLabel("Reason for dropping").fill("Checked against the sample source");
+      await sheet.getByRole("button", { name: "Drop card", exact: true }).click();
       await row.waitFor({ state: "detached" });
       assert.deepEqual(writes.at(-1), {
         item_id,

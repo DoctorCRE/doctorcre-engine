@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { rm, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import axe from 'axe-core';
+import { expect } from '@playwright/test';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { chromium } from './browser-harness.mjs';
@@ -360,7 +361,7 @@ for (const sourceUrl of ['/deals?deal=synthetic', 'https://invalid.example.test/
   }
 });
 
-import { dashboard, id as uid, mailCard, draftCard, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
+import { dashboard, id as uid, mailCard, draftCard, refreshOnReturn, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
 nodeTest.describe('Thread filing', () => {
   useHomeSectionsArtifact();
@@ -368,7 +369,7 @@ nodeTest.describe('Thread filing', () => {
     const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
     const members = ['Newer plan', 'Older plan'].map((subject, index) => ({
       subject, proposal_id: uid(41 + index), activity_id: uid(41 - index),
-      kind: 'file_to_deal', activity_kind: 'email', display_group: 'same-thread-and-deal',
+      kind: 'file_to_deal', activity_kind: 'email', routing_revision: '0', display_group: 'same-thread-and-deal',
     }));
     const card = { ...(mixed ? draftCard() : { ...mailCard, item_id: `suggestion:${uid(41)}` }), filing_members: members,
       suggestions: [{ ...members[0], id: members[0].proposal_id }] };
@@ -376,37 +377,52 @@ nodeTest.describe('Thread filing', () => {
     state.proposals = { [uid(42)]: { kind: 'file_to_deal', what: null } };
     state.filingWrites = [];
     await open('/?mode=live');
-    await page.getByText('2 emails to file', { exact: true }).click();
+    await page.locator(`[data-inbox-row="${card.item_id}"] .home-move-row`).click();
     assert.equal(await page.locator('.home-move-row').count(), 2);
     assert.match(await page.title(), mixed ? /^\(3\)/ : /^\(2\)/);
     const older = page.getByRole('region', { name: 'Older plan', exact: true });
-    await page.getByRole('region', { name: 'Newer plan', exact: true }).waitFor();
-    card.filing_members = members.slice(0,1);
+    const picker = page.getByRole('combobox', { name: 'Decision', exact: true });
+    await picker.selectOption(uid(42));
+    await older.waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Newer plan', exact: true }).count(), 0);
     if (mixed) {
-      await older.getByRole('button', { name: 'Drop', exact: true }).click();
-      const drop = page.getByRole('dialog', { name: 'Drop with a reason' });
-      await drop.getByRole('textbox', { name: 'Reason for dropping' }).fill('The older copy was filed.');
-      await drop.getByRole('button', { name: 'Drop', exact: true }).click();
+      await page.getByRole('button', { name: 'Not a deal / Don’t file', exact: true }).click();
     } else await older.getByRole('button', { name: 'Accept', exact: true }).click();
+    if (mixed) {
+      await page.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
+      await picker.selectOption(uid(41));
+    }
     await page.getByRole('region', { name: 'Newer plan', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('section[aria-label="Older plan"]'));
     assert.deepEqual(state.filingWrites.map(({ id, activity_id }) => [id, activity_id]), [[uid(42), uid(40)]]);
     assert.equal(state.filingWrites[0].decision, mixed ? 'dismiss' : 'accept');
     await page.reload();
+    if (mixed) await page.getByRole('combobox', { name: 'Decision', exact: true }).selectOption(uid(41));
     await page.getByRole('region', { name: 'Newer plan', exact: true }).waitFor();
     assert.equal(await older.count(), 0);
   });
 
-  test('one sender on three deals keeps three distinct filing moves', async t => {
+  async function threeFilingMoves(t) {
     const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
     const members = ['West plan', 'North plan', 'South plan'].map((subject,index) => ({
       subject, proposal_id: uid(51+index), activity_id: uid(61+index), kind: 'file_to_deal',
-      activity_kind: 'email', display_group: 'deal-' + index, deal_id: uid(71+index),
+      activity_kind: 'email', routing_revision: '0', display_group: 'deal-' + index, deal_id: uid(71+index),
     }));
-    state.items = [{...mailCard, filing_members: members, suggestions: members.map(row => ({...row,id: row.proposal_id}))}];
+    const card = {
+      ...mailCard, card_id: `email:${uid(40)}`, item_id: `suggestion:${members[0].proposal_id}`,
+      source_id: members[0].proposal_id, title: members[0].subject, filing_members: members,
+      suggestions: members.map(row => ({ ...row, id: row.proposal_id })),
+    };
+    state.items = [card];
     state.proposals = Object.fromEntries(members.map(row => [row.proposal_id, {kind: 'file_to_deal', target_name: row.subject}]));
-    await open('/?mode=live');
+    state.filingWrites = [];
     const rows = page.locator('.home-move-row');
+    return { page, open, state, card, members, rows };
+  }
+
+  test('one sender on three deals keeps three distinct filing moves', async t => {
+    const { page, open, state, card, members, rows } = await threeFilingMoves(t);
+    await open('/?mode=live');
     await rows.nth(2).waitFor();
     assert.equal(await rows.count(), 4);
     for (const { subject } of members) {
@@ -414,5 +430,114 @@ nodeTest.describe('Thread filing', () => {
       await page.getByRole('region', {name:subject,exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:'Accept', exact:true}).count(),1);
     }
+    await page.getByRole('button', { name: 'Drop card', exact: true }).click();
+    await rows.filter({ hasText: 'South plan' }).waitFor({ state: 'detached' });
+    assert.deepEqual(state.cardDrops.map(({ card_id, item_id, proposals }) => ({ card_id, item_id, proposals })), [{
+      card_id: card.card_id, item_id: card.item_id,
+      proposals: members.map(row => ({ id: row.proposal_id, activity_id: row.activity_id, routing_revision: '0' })),
+    }]);
+  });
+
+  for (const start of ['Home link', 'decision picker']) test(`an explicit filing row overrides the ${start}`, async t => {
+    const { page, open, state, members, rows } = await threeFilingMoves(t);
+    const [west, north, south] = members;
+    const filing = member => page.getByRole('region', { name: member.subject, exact: true });
+    const select = member => rows.filter({ hasText: member.subject }).click();
+    if (start === 'Home link') {
+      await open(`/?mode=live&card=${encodeURIComponent(`suggestion:${north.proposal_id}`)}`);
+    } else {
+      await open('/?mode=live');
+      await select(west);
+      await page.getByRole('combobox', { name: 'Decision' }).selectOption(north.proposal_id);
+    }
+    await expect(filing(north)).toBeVisible();
+    await select(south);
+    if (start === 'decision picker') await select(west);
+    const chosen = start === 'Home link' ? south : west;
+    await page.getByRole('button', { name: 'Accept', exact: true }).click();
+    await expect.poll(() => state.filingWrites.map(({ id, activity_id }) => [id, activity_id]))
+      .toEqual([[chosen.proposal_id, chosen.activity_id]]);
+  });
+
+  for (const label of ['Skip suggestion', 'Not a deal / Don’t file']) test(`keyboard ${label} focuses and reads the surviving review once`, async t => {
+    const { page, open, state, members, rows } = await threeFilingMoves(t);
+    const [west, north, south] = members;
+    await open('/?mode=live');
+    await rows.filter({ hasText: south.subject }).click();
+    const skip = page.getByRole('button', { name: label, exact: true });
+    await expect(skip).toBeEnabled();
+    const reads = [];
+    page.on('request', request => {
+      const { name, arguments: args } = request.postDataJSON()?.params ?? {};
+      if (name === 'read-engine-home-proposal') reads.push(args.id);
+    });
+    await skip.press('Enter');
+    await expect(rows.filter({ hasText: south.subject })).toHaveCount(0);
+    const review = page.getByRole('region', { name: /^Details for / });
+    await expect(review.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled();
+    assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[south.proposal_id, 'dismiss']]);
+    assert.deepEqual({
+      reads: reads.sort(),
+      focused: await review.evaluate(node => node === document.activeElement),
+    }, { reads: [west.proposal_id, north.proposal_id], focused: true });
+  });
+
+  test('a confirmed filing skip stays saved when the dashboard is unavailable', async t => {
+    const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
+    state.items = [{
+      ...draftCard(), suggestions: [{ id: uid(41), kind: 'file_to_deal', activity_id: uid(42), routing_revision: '0' }],
+    }];
+    state.filingWrites = [];
+    await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+      state.filingWrites.length ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.fallback());
+    await page.route('**/mcp', route =>
+      state.filingWrites.length && route.request().postDataJSON().params.name === 'read-home-inbox-v5'
+        ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.fallback());
+    await open('/?mode=live');
+    await page.getByRole('combobox', { name: 'Decision' }).selectOption(uid(41));
+    await page.getByRole('button', { name: 'Not a deal / Don’t file', exact: true }).press('Enter');
+    await page.getByText('Saved. Refresh unavailable.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
+    assert.equal(await page.getByRole('combobox', { name: 'Decision' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Check outcome', exact: true }).count(), 0);
+    assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[uid(41), 'dismiss']]);
+  });
+
+  test('Home reads the next bundle again after dropping a card and keeps edits on tab return', async t => {
+    const { page, open, state } = await dashboard(t, 1440, 'light', 'America/Chicago');
+    const first = { ...mailCard, suggestions: [mailCard.suggestions[0]] };
+    const original = { ...mailCard.suggestions[1] };
+    const added = { ...original, id: uid(46), what: 'Check the opening date' };
+    const draft = { ...draftCard(), suggestions: [original] };
+    state.items = [first, draft];
+    state.proposals = { [added.id]: { kind: 'next_step', what: added.what } };
+    state.filingWrites = [];
+    await page.route('**/api/engine/home/cards/drop', route => {
+      draft.suggestions = [original, added];
+      return route.fallback();
+    });
+    await open('/?mode=live');
+    await page.getByRole('button', { name: first.title }).click();
+    await page.getByRole('button', { name: 'Drop card', exact: true }).click();
+    const picker = page.getByRole('combobox', { name: 'Decision' });
+    await picker.getByRole('option', { name: added.what }).waitFor({ state: 'attached' });
+    await page.getByText('1 draft + 2 suggestions', { exact: true }).waitFor();
+    assert.match(await page.title(), /^\(3\)/);
+    await picker.selectOption(added.id);
+    const section = page.getByRole('region', { name: `Details for ${draft.title}` });
+    await section.getByRole('region', { name: 'Next step', exact: true }).getByText(added.what, { exact: true }).waitFor();
+    await section.getByRole('button', { name: 'Skip suggestion', exact: true }).press('Enter');
+    await page.getByText('1 draft + 1 suggestion', { exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches('.home-embedded-review'));
+
+    await picker.selectOption(draft.reply_draft_id);
+    await section.getByRole('button', { name: 'Edit', exact: true }).click();
+    await section.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep this unsaved reply.');
+    state.items = [{ ...draft, suggestions: [] }];
+    await refreshOnReturn(page);
+    await picker.waitFor({ state: 'detached' });
+    await page.getByText('1 draft', { exact: true }).waitFor();
+    assert.equal(await section.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), 'Keep this unsaved reply.');
+    assert.match(await page.title(), /^\(1\)/);
   });
 });

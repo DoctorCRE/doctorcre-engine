@@ -4,6 +4,7 @@ import {
   DROP_CATEGORIES,
   dropCategoryForItem,
   dropCategoryForKey,
+  homeDropReasons,
   parseDropReasons,
 } from "../src/ui/home/drop-reasons.ts";
 
@@ -180,4 +181,12 @@ test("parseDropReasons validates category, trims, deduplicates, and caps at five
   );
   assert.deepEqual(parseDropReasons({ category: "filing", reasons: ["Spam"] }, "next_step"), []);
   assert.deepEqual(parseDropReasons(null, "next_step"), []);
+});
+
+test("Home keeps filing presets and removes normalized repeats and the neutral reason", () => {
+  assert.deepEqual(
+    homeDropReasons("filing", ["already   handled", "Dropped without a reason", "Client filed it", "client FILED it"]),
+    ["Not a deal / Don’t file", "Already handled", "Not needed", "Client filed it"],
+  );
+  assert.deepEqual(homeDropReasons("reply_draft", []), ["Already handled", "Not needed", "Not a deal / Personal"]);
 });

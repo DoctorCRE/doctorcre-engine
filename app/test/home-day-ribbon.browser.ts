@@ -494,7 +494,7 @@ for (const [width, height] of [
     await moves.getByRole("button", { name: /Follow up on the old sample/ }).click({ position: { x: 8, y: 8 } });
     await page.locator(".home-doc-take").waitFor();
     assert.ok(await fits(), "the follow-up needs no scrolling");
-    for (const name of ["Mark done", "Snooze", "Drop"]) await inView(name);
+    for (const name of ["Mark done", "Snooze", "Drop card"]) await inView(name);
 
     await moves.getByRole("button", { name: /Demo Coastal Ortho/ }).click({ position: { x: 8, y: 8 } });
     await page.locator(".home-outreach").waitFor();

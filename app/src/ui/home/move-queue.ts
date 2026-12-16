@@ -11,8 +11,9 @@ import { centralToday, centralWallTime } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, leadSuggestionKind, queueTagForItem } from "./bento.ts";
+import { cardObjectives } from "./card-triage.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
-import { draftReference, filingMembers, proposalIds } from "./engine-review.ts";
+import { draftReference, filingMembers } from "./engine-review.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
 import { isRecord } from "./record.ts";
@@ -21,7 +22,7 @@ import { cardKey, lateDays, tileOf } from "./sections.tsx";
 export type MoveFilter = "all" | "email" | "tasks";
 
 type MoveSource =
-  | { kind: "item"; item: InboxItem }
+  | { kind: "item"; item: InboxItem; filingObjective?: string }
   | { kind: "date"; date: CriticalDate }
   | { kind: "meeting"; meeting: MeetingRead["reviews"][number] }
   | { kind: "prep"; prep: MeetingPrepBrief }
@@ -134,14 +135,10 @@ export function paneHeader(move: QueueMove) {
 export function outstandingDecisions(items: readonly InboxItem[]) {
   const decisions = new Set<string>();
   for (const item of items) {
-    if (!filingMembers(item)) {
-      decisions.add(item.item_id);
-      continue;
-    }
-    const proposals = proposalIds(item);
-    for (const id of proposals) decisions.add(id);
-    const draft = draftReference(item);
-    if (draft?.status === "pending" || (draft && !proposals.length)) decisions.add(draft.id);
+    const objectives = cardObjectives(item);
+    if (objectives.length) {
+      for (const { id } of objectives) decisions.add(id);
+    } else decisions.add(item.item_id);
   }
   return decisions.size;
 }
@@ -319,27 +316,22 @@ function decisionMove(work: DecisionWork, today: string): DecisionMove {
   };
 }
 
-function filingRows(item: InboxItem): InboxItem[] {
+function filingRows(item: InboxItem): { id: string; title: string; filingObjective?: string }[] {
+  const card = { id: cardKey(item), title: item.title };
   const members = filingMembers(item);
-  if (!members?.size) return [item];
-  const groups = new Map<string, Record<string, unknown>[]>();
+  if (!members?.size) return [card];
+  const groups = new Map<string, { id: string; subject: string }>();
   for (const member of members.values()) {
     const key = member.group || member.id;
-    const group = groups.get(key);
-    if (group) group.push(member.raw);
-    else groups.set(key, [member.raw]);
+    if (!groups.has(key)) groups.set(key, member);
   }
-  if (groups.size === 1) return [item];
-  return [...groups].map(([key, filing_members], index) => {
-    const subject = filing_members[0]?.subject;
+  if (groups.size === 1) return [card];
+  return [...groups].map(([key, member], index) => {
+    if (index === 0 && draftReference(item)) return card;
     return {
-      ...item,
-      filing_members,
-      card_id: `filing:${key}`,
-      ...(index === 0
-        ? {}
-        : { suggestions: [], reply_draft_id: null, fallback_reply_draft: null, kind_label: "Suggestion" as const }),
-      ...(!draftReference(item) || index > 0 ? { title: typeof subject === "string" ? subject : item.title } : {}),
+      id: index === 0 ? card.id : `${card.id}:filing:${key}`,
+      title: member.subject,
+      filingObjective: member.id,
     };
   });
 }
@@ -359,7 +351,7 @@ export function queueMoves(
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
   // Snoozed and held work stays off Home until it returns; work already in motion stays in the one feed.
   const inMotion = tiles.waiting.filter((item) => !item.snoozed_until && !item.hold_until);
-  const items = [...reminders, ...tiles.inbox, ...inMotion].flatMap(filingRows).map((item): HomeMove => {
+  const items = [...reminders, ...tiles.inbox, ...inMotion].flatMap((item): HomeMove[] => {
     const tile = tileOf(item);
     // Only a reminder is late, and only by the days the engine reports.
     const late = tile === "reminders" ? (item.days_late ?? 0) : 0;
@@ -369,14 +361,18 @@ export function queueMoves(
     const group = item.surfaced_early ? "Today" : itemGroup(late, item.due_on, today);
     const domain = itemDomain(item, partner, email);
     const action = itemAction(item, emailTag?.label ?? null, partner);
-    return {
+    return filingRows(item).map((row) => ({
+      ...row,
       kind: "item",
       item,
-      id: cardKey(item),
-      title: contact ? contactLine(contact) : item.title,
+      title: contact ? contactLine(contact) : row.title,
       record: contact ? null : item.context_label,
       contact,
-      category: action && action !== domain ? `${domain} · ${action}` : domain,
+      category: row.filingObjective
+        ? `${domain} · File email`
+        : action && action !== domain
+          ? `${domain} · ${action}`
+          : domain,
       status:
         tile === "waiting"
           ? "hold"
@@ -388,7 +384,7 @@ export function queueMoves(
       filter: email ? "email" : "tasks",
       group,
       due: groupDue(group, dueText(item.due_on, today, late)),
-    };
+    }));
   });
   // A critical date is a calendar date, not a task: once it passes there is nothing to do.
   const dateMoves = dates.flatMap((date): HomeMove[] =>

@@ -4,7 +4,7 @@ Home collects the moves, decisions, and meetings that need a partner's attention
 
 ## Desk
 
-On desktop, the Day Ribbon spans the workspace above the queue and the **Decision Workbench**. Both fill the rest of the window. The 360–380 px queue starts with **Doc's read** and the **All**, **Email**, **Tasks**, and **Leads** filters with counts. The workbench centers the selected move in a 680 px card. The header names the move's kind and record and links to its source. Under the title, estimated fee, due date and stage share a line when available. **Doc's take** appears for the lead move or work Doc drafted or prepared. Facts, step items and call evidence sit above **Ask Doc** and the bottom actions, including **Talk to Doc**. A call follow-up with two step items and a call summary fits with Ask Doc and the actions in view at 1440 × 900 and 1280 × 800. Longer work scrolls inside the workbench. A step item has a status ring and can be marked done or reopened in one click. An email reply review starts with the draft and its send and edit controls, followed by suggestions, details and the email thread.
+On desktop, the Day Ribbon spans the workspace above the queue and the **Decision Workbench**. Both fill the rest of the window. The 360–380 px queue starts with **Doc's read** and the **All**, **Email**, **Tasks**, and **Leads** filters with counts. The workbench centers the selected move in a 680 px card. The header names the move's kind and record and links to its source. Under the title, estimated fee, due date and stage share a line when available. **Doc's take** appears for the lead move or work Doc drafted or prepared. Facts, step items and call evidence sit above the **Ask Doc** composer and the bottom actions. A call follow-up with two step items and a call summary fits with Ask Doc and the actions in view at 1440 × 900 and 1280 × 800. Longer work scrolls inside the workbench. A step item has a status ring and can be marked done or reopened in one click. An email reply review starts with the draft and its send and edit controls, followed by suggestions, details and the email thread.
 
 Doc docks on the right when opened with Alt+J, the navigation link, or a question sent from the move. Desk gives up the space around the workbench first. In a tight desktop window with Doc docked, the queue can narrow to 300 px and the card reflows. Closing Doc restores the centered card.
 
@@ -44,7 +44,7 @@ Home orders confirmed dates and meeting prep by Central day and time. The viewer
 
 A failed or incomplete read identifies the affected source and keeps the other moves available. The queue shows **No open moves** only after the dashboard, meeting reviews, and critical dates have loaded, including when every item is snoozed or held.
 
-Mark done advances to the next lead in the current filter after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
+Mark done advances to the next lead in the current filter after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. **Drop card** clears the decisions shown in its footer. A reason chip drops the card immediately with that reason. **Other…** opens an optional inline reason field. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
 
 ## Schedule
 
@@ -66,7 +66,9 @@ Each outreach row names the prospect with specialty, city and campaign, and open
 
 ## Email and Inbox
 
-Emails in the same mailbox and thread can share a filing move when they have the same choices. Expand the move to see each subject. Filing or dropping one leaves the other messages and any reply available. The Home badge counts the decisions still open, including each message in a group.
+Emails in the same mailbox and thread can share a filing move when they have the same choices. Use the decision picker to choose the message. A filing decision displays its own subject and exact email. In a bundle, **Not a deal / Don’t file** skips the selected filing. **Drop card** clears the bundle. The Home badge and footer count every pending decision in the bundle.
+
+A reply shows up to two related next steps. **Show more** reveals the rest. **Skip draft** or **Skip suggestion** keeps the other decisions available. Accept uses the displayed instruction, owner and due date. An overdue suggestion shows its source and original due date in Central time. **Accept for today** uses today's Central date. **Edit** lets the partner choose a different date.
 
 Home shows the latest email first and summarizes earlier emails in dated bullets. Expand the list to read those emails from newest to oldest.
 

@@ -473,13 +473,28 @@ test("Drop and Send reply give way to the next lead", async (t) => {
       const waiting = () => (saved && sending ? [cypress, submitted] : [cypress]);
       const inbox = () => (saved ? [] : [brightwater]);
       const calls: unknown[] = [];
-      const name = sending ? "submit-engine-home-draft" : "dismiss-engine-home-draft";
+      const name = "submit-engine-home-draft";
       const page = await openHome(t, 1280, 640, [], [], scenario, {
         ...fixture,
         configure: async (page) => {
           await page.route(dashboardPath, (route) =>
             route.fulfill({ json: { ...scenario, inbox: group(inbox()), waiting: group(waiting()) } }),
           );
+          if (!sending)
+            await page.route("**/api/engine/home/cards/drop", (route) => {
+              const { idempotency_key, ...command } = route.request().postDataJSON();
+              assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
+              calls.push(command);
+              saved = true;
+              return route.fulfill({
+                json: {
+                  ok: true,
+                  item_id: command.item_id,
+                  card_id: command.card_id,
+                  dropped: { draft_id: draftId, proposal_ids: [] },
+                },
+              });
+            });
           await page.route("**/mcp", (route) => {
             const rpc = route.request().postDataJSON();
             if (rpc.params.name === "read-home-inbox-v5") {
@@ -500,10 +515,9 @@ test("Drop and Send reply give way to the next lead", async (t) => {
       if (sending) {
         await draft.getByRole("button", { name: action, exact: true }).click();
       } else {
-        await draft.getByRole("button", { name: "Drop", exact: true }).click();
-        const drop = page.getByRole("dialog", { name: "Drop with a reason" });
-        await drop.getByLabel("Reason for dropping").fill(reason);
-        await drop.getByRole("button", { name: "Drop", exact: true }).click();
+        await draft.getByRole("button", { name: "Other…", exact: true }).click();
+        await draft.getByLabel("Reason for dropping").fill(reason);
+        await draft.getByRole("button", { name: "Drop card", exact: true }).click();
       }
       await expect(page.getByRole("complementary", { name: harborview.title })).toBeVisible();
       assert.deepEqual(calls, [
@@ -518,7 +532,14 @@ test("Drop and Send reply give way to the next lead", async (t) => {
               document_ids: [],
               delivery_contract: "managed",
             }
-          : { id: draftId, version: 1, reason },
+          : {
+              item_id: brightwater.item_id,
+              card_id: brightwater.card_id,
+              base_version: brightwater.base_version,
+              draft: { id: draftId, version: 1 },
+              proposals: [],
+              reason,
+            },
       ]);
     });
   }

@@ -16,8 +16,8 @@ import { WeeklyReview } from "./weekly-review.tsx";
 
 let previousDesktopMoveId: string | null = null;
 
-function moveKindTag(move: QueueMove): HTMLElement {
-  const node = tag(move.category, move.status);
+function moveKindTag(move: QueueMove, filing = false): HTMLElement {
+  const node = filing ? tag("File email") : tag(move.category, move.status);
   node.classList.add("home-move-tag");
   node.dataset.tone = moveTone(move);
   return node;
@@ -60,10 +60,12 @@ function MoveDoc({
   move,
   scope,
   request,
+  prompt,
 }: {
   move: HomeMove;
   scope: DocRecordScope | undefined;
   request: DocLinkRequest | undefined;
+  prompt: string | null;
 }) {
   const suggestion = askDocSuggestion(move);
   const suggestionLabel = askDocSuggestionLabel(move);
@@ -116,7 +118,7 @@ function MoveDoc({
         ask();
       }}
     >
-      {!question && (
+      {!question && !prompt && (
         <button
           className="v2-btn v2-btn--quiet home-ask-doc-suggestion"
           type="button"
@@ -149,14 +151,14 @@ function MoveDoc({
         <input
           ref={field}
           aria-label="Ask Doc"
-          placeholder={`Ask Doc about ${move.record ?? "this move"}`}
+          placeholder={prompt ?? `Ask Doc about ${move.record ?? "this move"}`}
           value={question}
           disabled={answer.isPending}
           maxLength={4000}
           onChange={(event) => setQuestion(event.currentTarget.value)}
         />
         <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || answer.isPending}>
-          {answer.isPending ? "Sending…" : "Send"}
+          {answer.isPending ? "Asking…" : "Ask"}
         </button>
       </div>
       {answer.isError && <p role="alert">Could not confirm the question. Try again.</p>}
@@ -173,6 +175,8 @@ export function MoveFocus({
   record,
   take,
   fee,
+  filing = false,
+  reply = false,
   actions,
   request,
   weeklyReview,
@@ -186,6 +190,8 @@ export function MoveFocus({
   record: Pick<RecordDetail, "facts" | "openHref"> & { docScope?: DocRecordScope };
   take?: string | null | undefined;
   fee?: number | undefined;
+  filing?: boolean;
+  reply?: boolean;
   actions?: ReactNode;
   request?: DocLinkRequest | undefined;
   weeklyReview?: Pick<Parameters<typeof WeeklyReview>[0], "selectFollowUp" | "rememberSelection">;
@@ -208,7 +214,8 @@ export function MoveFocus({
   });
   const metadata = phone ? [] : record.facts.filter(({ label }) => label === "Due" || label === "Stage");
   const facts = phone ? record.facts : record.facts.filter((fact) => !metadata.includes(fact));
-  const initial = useRef({ record, facts, move });
+  const titleText = filing ? "Where should I file this email?" : move.title;
+  const initial = useRef({ record, facts, move, titleText, filing });
   const surfaceRef = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -217,7 +224,7 @@ export function MoveFocus({
       record: {
         facts: first.facts,
         ...(first.record.openHref && { openHref: first.record.openHref }),
-        title: first.move.title,
+        title: first.titleText,
         eyebrow: "",
         renderDetails: (body: HTMLElement) => body.append(details),
       },
@@ -228,15 +235,10 @@ export function MoveFocus({
     const surface = phone ? sheet(config) : pane(config);
     surface.querySelector(".v2-pane-body")?.after(doc);
     const eyebrow = surface.querySelector(".v2-pane-eyebrow");
-    eyebrow?.prepend(moveKindTag(first.move));
+    eyebrow?.prepend(moveKindTag(first.move, first.filing));
     // One header strip: the move's kind and its record lead, the record link trails.
     if (eyebrow) surface.querySelector(".v2-pane-band")?.prepend(eyebrow);
     surface.querySelector(".v2-pane-title")?.after(lead);
-    const open = surface.querySelector<HTMLAnchorElement>(".v2-pane-band a");
-    if (open) {
-      const label = scopeFrom(first.record.openHref)?.kind === "deal" ? "Open deal" : "Open record";
-      open.replaceChildren(label, icon("arrow-up-right"));
-    }
     const closeButton = surface.querySelector('[aria-label="Close"]');
     surface.querySelector(".v2-pane-actions")?.append(footer);
     if (surface instanceof HTMLDialogElement) {
@@ -286,13 +288,13 @@ export function MoveFocus({
       if (!context && eyebrow) eyebrow.after(label);
       else if (!context) band.prepend(label);
     } else context?.remove();
-    const key = JSON.stringify([phone, move.title, move.category, move.status, facts]);
+    const key = JSON.stringify([phone, titleText, move.category, move.status, filing, facts]);
     if (!surface || !title || key === shown.current) return;
     const switched = shown.current !== "";
     shown.current = key;
-    surface.setAttribute("aria-label", move.title);
-    title.textContent = move.title;
-    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(moveKindTag(move));
+    surface.setAttribute("aria-label", titleText);
+    title.textContent = titleText;
+    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(moveKindTag(move, filing));
     const next = paneFacts(facts);
     const current = surface.querySelector(".v2-pane-facts");
     if (current && next.childElementCount) current.replaceWith(next);
@@ -312,8 +314,23 @@ export function MoveFocus({
         band.dataset.entering = "";
       }
     }
-  }, [move, facts, phone, lead]);
+  }, [move, facts, phone, lead, filing, titleText]);
 
+  useLayoutEffect(() => {
+    const band = surfaceRef.current?.querySelector(".v2-pane-band");
+    if (!band) return;
+    const current = band.querySelector("a");
+    if (!record.openHref) {
+      current?.remove();
+      return;
+    }
+    const open = current ?? document.createElement("a");
+    open.className = "v2-btn v2-btn--quiet";
+    open.href = record.openHref;
+    const label = filing ? "Open source" : scopeFrom(record.openHref)?.kind === "deal" ? "Open deal" : "Open record";
+    open.replaceChildren(label, icon("arrow-up-right"));
+    if (!current) band.append(open);
+  }, [filing, record.openHref]);
   const scope = record.docScope ?? scopeFrom(record.openHref);
   const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
   const suggestion = askDocSuggestion(move);
@@ -327,20 +344,34 @@ export function MoveFocus({
       suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
     });
   }, [selected, href, move.id, move.title, label, suggestion, weeklyReview]);
+  const watch =
+    !filing && request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") ? (
+      <DocWatches request={request} move home scope={watchScope(move)} />
+    ) : null;
+  const prompt = filing ? "Tell Doc where this belongs…" : reply ? "Tell Doc about this reply…" : null;
   return (
     <div className="home-focus-host" ref={anchor}>
-      {createPortal(weeklyReview ? <WeeklyReview {...weeklyReview} /> : children, details)}
+      {createPortal(
+        weeklyReview ? (
+          <WeeklyReview {...weeklyReview} />
+        ) : (
+          <>
+            {children}
+            {reply && watch}
+          </>
+        ),
+        details,
+      )}
       {!weeklyReview &&
         createPortal(
           <>
-            {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
-              <DocWatches request={request} move home scope={watchScope(move)} />
-            )}
+            {!reply && watch}
             <MoveDoc
               move={move}
               scope={scope}
               key={scope ? `${scope.kind}:${scope.id}` : undefined}
               request={request}
+              prompt={prompt}
             />
           </>,
           doc,
@@ -374,26 +405,7 @@ export function MoveFocus({
         </>,
         lead,
       )}
-      {createPortal(
-        <>
-          {actions}
-          {!phone && !weeklyReview && (
-            <a
-              href={href}
-              className="v2-btn v2-btn--secondary home-talk-doc"
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                event.preventDefault();
-                openDoc(href, { label: move.record ?? move.title });
-              }}
-            >
-              <DocSpark />
-              Talk to Doc
-            </a>
-          )}
-        </>,
-        footer,
-      )}
+      {createPortal(actions, footer)}
     </div>
   );
 }

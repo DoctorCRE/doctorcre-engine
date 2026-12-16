@@ -15,11 +15,13 @@ import type {
   ProposalDecisionReceipt,
   ReplyDraftReceipt,
 } from "../../../../shared/home.ts";
+import type { HomeCardDropReceipt, HomeCardDropRequest } from "../../../../shared/home-triage.ts";
 import { proposalReviewHref } from "../../../js/routes.js";
 import { reportAppFailure } from "../failure-report.ts";
 import { repeatMark } from "../repeat-cadence.ts";
 import type { SendOutcome } from "../send-outcome.ts";
 import { stepChecklist } from "../step-checklist.ts";
+import { cardDropTarget } from "./card-triage.ts";
 import type { EmailThread } from "./email-thread.ts";
 import { cardKey, type MarkSelection, type MarkUndo, markArgs, markDropTarget, markTarget } from "./engine-marks.ts";
 import {
@@ -29,6 +31,7 @@ import {
   hasEngineReview,
   loadEngineReview,
   proposalIds,
+  proposalReferences,
   type ReplyEvidence,
   readDealFilingReason,
   type StepOwnerRead,
@@ -195,6 +198,7 @@ type TaskCommand = Readonly<{
   args: CommandArgs & { action_id: string; base_version: number; completion_event_id?: string };
 }>;
 type DropTarget =
+  | ({ kind: "card" } & Omit<HomeCardDropRequest, "idempotency_key" | "reason">)
   | { kind: "step"; id: string; version: number }
   | { kind: "draft"; id: string; version: number }
   | { kind: "suggestions"; ids: string[]; activity_id?: string }
@@ -242,10 +246,21 @@ export function coverCommand(covers: readonly Cover[], change: CoverChange): Cov
   return { action: "cover", args: { idempotency_key: crypto.randomUUID(), items }, covers, ...trimmed };
 }
 
-export function dropCommand(item: InboxItem, reason: string): DropCommand {
-  const target = dropTarget(item);
+export function homeDropTarget(item: InboxItem): DropTarget | null {
+  if ("completion_review" in item && item.completion_review) return null;
+  if (/^(reply_draft|suggestion):/.test(item.item_id)) {
+    const references = proposalReferences(item);
+    if (references.length === 1 && references[0]?.raw.kind === "email_lead") return dropTarget(item);
+    const target = cardDropTarget(item);
+    return target && { kind: "card", ...target };
+  }
+  return dropTarget(item);
+}
+
+export function dropCommand(item: InboxItem, reason: string, target = dropTarget(item)): DropCommand {
   reason = reason.trim();
-  if (!target || !reason || reason.length > 500) throw Error("Enter a reason to drop this card.");
+  if (!target || (!reason && target.kind !== "card") || reason.length > 500)
+    throw Error("Enter a reason to drop this card.");
   return {
     action: "drop",
     args: { idempotency_key: crypto.randomUUID(), items: [{ item_id: item.item_id, base_version: item.base_version }] },
@@ -1002,6 +1017,7 @@ export type ReviewClient<Item extends ReviewItem> = {
   run(
     item: Item,
     request: ReviewRequest,
+    readback?: (outcome: number | "already_decided" | undefined) => Promise<Item | null>,
   ): Promise<{
     item: Item | null;
     receipt?: TaskReceipt;
@@ -1025,10 +1041,53 @@ export type InboxClient = {
   read(signal?: AbortSignal): Promise<Snapshot>;
   run(request: Command, readback?: Readback): Promise<ItemResult[]>;
 };
+function exactSavedDraft(item: InboxItem, request: ReviewRequest, outcome: unknown) {
+  return request.verb === "edit-email-draft" && typeof outcome === "number"
+    ? { ...item, source_version: String(outcome) }
+    : null;
+}
+
+type EngineFetch = (path: string, init: RequestInit) => Promise<Response>;
+
+async function saveCardDrop(fetchEngine: EngineFetch, body: HomeCardDropRequest): Promise<HomeCardDropReceipt> {
+  const response = await fetchEngine("/api/engine/home/cards/drop", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const value: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const payload = object(value) ? value : { error: response.status === 409 ? "version_conflict" : "unavailable" };
+    throw Object.assign(Error("Drop could not be confirmed."), { payload });
+  }
+  const dropped = object(value) && object(value.dropped) ? value.dropped : null;
+  const ids = dropped?.proposal_ids;
+  if (
+    !object(value) ||
+    value.ok !== true ||
+    value.card_id !== body.card_id ||
+    value.item_id !== body.item_id ||
+    !dropped ||
+    dropped.draft_id !== (body.draft?.id ?? null) ||
+    !Array.isArray(ids) ||
+    !ids.every(uuid) ||
+    !body.proposals.every(({ id }) => ids.includes(id))
+  )
+    throw Error("Drop receipt unavailable.");
+  return {
+    ok: true,
+    card_id: body.card_id,
+    item_id: body.item_id,
+    dropped: { draft_id: body.draft?.id ?? null, proposal_ids: ids },
+  };
+}
+
 export function createInboxClient(
   rpc: (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>,
   clearFilingReasons?: (proposalId: string) => void,
   stepOwners?: StepOwnerRead,
+  fetchEngine?: EngineFetch,
 ): InboxClient {
   const loadProposalReview = (item: ReviewItem, signal?: AbortSignal) =>
     loadEngineReview(rpc, item, signal, stepOwners);
@@ -1067,6 +1126,12 @@ export function createInboxClient(
         throw Error("Drop could not be confirmed. Retry the same request.");
     }
     switch (target.kind) {
+      case "card": {
+        const { kind: _, ...scope } = target;
+        if (!fetchEngine) throw Error("Card drop unavailable.");
+        await saveCardDrop(fetchEngine, { ...scope, idempotency_key, ...(reason && { reason }) });
+        return [{ item_id: item.item_id, ok: true as const, item: null }];
+      }
       case "step":
         await confirm(
           "end-engine-home-step",
@@ -1252,6 +1317,23 @@ export function createInboxClient(
     }
     return { state: "active", item };
   }
+  async function runEngineReview(
+    item: InboxItem,
+    request: ReviewRequest,
+    readback: Parameters<ReviewClient<InboxItem>["run"]>[2],
+  ) {
+    const outcome = await saveEngineReview(rpc, item, request, clearFilingReasons);
+    const snapshot = readback ? undefined : await read();
+    const current = readback
+      ? await readback(outcome)
+      : (snapshot?.items.find((row) => row.item_id === item.item_id) ?? null);
+    return {
+      item: current ?? (readback ? exactSavedDraft(item, request, outcome) : null),
+      ...(snapshot && { snapshot }),
+      ...(typeof outcome === "number" && { saved_version: outcome }),
+      ...(outcome === "already_decided" && { alreadyResolved: true as const }),
+    };
+  }
   const checkFilingReason: ReviewClient<InboxItem>["checkFilingReason"] = (id, dealId, signal) =>
     readDealFilingReason(rpc, id, dealId, signal);
   return {
@@ -1315,18 +1397,9 @@ export function createInboxClient(
           throw Error("Review source does not match this card.");
         return detail.kind === "reply_draft" ? { ...detail, email: incomingEmail(value) } : detail;
       },
-      async run(item, request) {
+      async run(item, request, readback) {
         if (navigator.onLine === false) throw Error("Offline. Nothing was sent.");
-        if (hasEngineReview(item)) {
-          const outcome = await saveEngineReview(rpc, item, request, clearFilingReasons);
-          const snapshot = await read();
-          return {
-            item: snapshot.items.find((row) => row.item_id === item.item_id) ?? null,
-            snapshot,
-            ...(typeof outcome === "number" && { saved_version: outcome }),
-            ...(outcome === "already_decided" && { alreadyResolved: true as const }),
-          };
-        }
+        if (hasEngineReview(item)) return runEngineReview(item, request, readback);
         const value = await rpc(request.verb, request.args);
         if (object(value) && typeof value.error === "string")
           throw Object.assign(Error(value.error), { payload: value });
