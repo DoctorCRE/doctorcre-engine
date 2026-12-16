@@ -1,0 +1,27 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	accTitle: From a business event to an approved result
+	accDescr: An event is noted once, Doc prepares finished work, the partner approves or rejects it, and the reason teaches Doc.
+	n1(["Something happens in the business: a date comes up, a deal goes quiet, an email waits for a reply"])
+	n2["Doc notes it once, even if it is seen again"]
+	n3["Doc does the work with today's brief and every deal, date, lead and invoice it may read"]
+	n4["A finished item waits on Home, ranked with everything else"]
+	n5{{"Partner taps Approve or Not this"}}
+	n6(["Approve: the step is saved and the draft waits in reply review, unsent"])
+	n7(["Not this, with a reason: nothing is saved and Doc does not raise it again"])
+	n8["Doc reads recent reasons and edits before its next job of that kind"]
+	n1 -->|noticed by the morning and minute checks| n2
+	n2 -->|one job per event| n3
+	n3 -->|drafts written without tools| n4
+	n4 --> n5
+	n5 -->|Approve| n6
+	n5 -->|Not this| n7
+	n6 --> n8
+	n7 --> n8
+	n8 -.->|next time| n3
+	class n1,n6,n7 terminal
+	class n2,n3,n4,n8 step
+	class n5 gate
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

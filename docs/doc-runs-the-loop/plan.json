@@ -1,0 +1,224 @@
+{
+	"base": "2f5bc6b5750183a77f465d67fbef051f604244e5",
+	"slices": [
+		{
+			"title": "Doc keeps working past 45 seconds and chat no longer waits on mail",
+			"lane": "lane-a",
+			"steps": [
+				"DL-4",
+				"DL-5"
+			],
+			"files": [
+				"engine/doc-run-ceilings.ts",
+				"engine/doc-run-ceilings.test.ts",
+				"engine/doc-queue.ts",
+				"engine/doc-link-routes.ts",
+				"scripts/doc-link.ts",
+				"engine/doc-link-lease.test.ts"
+			],
+			"depends_on": []
+		},
+		{
+			"title": "Store events, work items and the daily brief",
+			"lane": "lane-a",
+			"steps": [
+				"DL-1",
+				"DL-2",
+				"DL-3",
+				"DL-8"
+			],
+			"files": [
+				"schema/add-doc-loop.sql"
+			],
+			"depends_on": [
+				"Doc keeps working past 45 seconds and chat no longer waits on mail"
+			]
+		},
+		{
+			"title": "Claim background jobs and hand back finished work",
+			"lane": "lane-a",
+			"steps": [
+				"DL-2",
+				"DL-4",
+				"DL-6",
+				"DL-7",
+				"DL-8",
+				"DL-15"
+			],
+			"files": [
+				"shared/doc-work.ts",
+				"engine/doc-work.ts",
+				"engine/doc-work.test.ts",
+				"engine/doc-link-mac-workflows.test.ts"
+			],
+			"depends_on": [
+				"Store events, work items and the daily brief"
+			]
+		},
+		{
+			"title": "Hand every run a brief of the business and remember what partners confirm",
+			"lane": "lane-a",
+			"steps": [
+				"DL-3",
+				"DL-14"
+			],
+			"files": [
+				"engine/doc-brief.ts",
+				"engine/doc-brief.test.ts",
+				"engine/doc-preferences.ts",
+				"engine/doc-preferences.test.ts",
+				"engine/doc-prompt.ts",
+				"engine/doc-prompt.test.ts"
+			],
+			"depends_on": [
+				"Claim background jobs and hand back finished work"
+			]
+		},
+		{
+			"title": "Quiet deals, deals with no next step, unanswered emails and coming dates start Doc",
+			"lane": "lane-b",
+			"steps": [
+				"DL-1",
+				"DL-2",
+				"DL-16"
+			],
+			"files": [
+				"engine/doc-events.ts",
+				"engine/doc-events.test.ts",
+				"engine/follow-up-queue.ts",
+				"engine/deals/attention-alerts.ts",
+				"engine/deals/attention-alerts.test.ts"
+			],
+			"depends_on": [
+				"Store events, work items and the daily brief"
+			]
+		},
+		{
+			"title": "Approve, edit or reject a work item, and Doc learns from it",
+			"lane": "lane-b",
+			"steps": [
+				"DL-10",
+				"DL-11",
+				"DL-12",
+				"DL-13"
+			],
+			"files": [
+				"engine/doc-work-decisions.ts",
+				"engine/doc-work-decisions.test.ts",
+				"engine/doc-work-routes.ts",
+				"engine/doc-work-routes.test.ts",
+				"engine/proposals.ts",
+				"engine/proposals.test.ts",
+				"engine/doc-preference-learning.ts",
+				"engine/doc-preference-learning.test.ts"
+			],
+			"depends_on": [
+				"Quiet deals, deals with no next step, unanswered emails and coming dates start Doc",
+				"Claim background jobs and hand back finished work"
+			]
+		},
+		{
+			"title": "One ranking for Home and Doc",
+			"lane": "lane-b",
+			"steps": [
+				"DL-9"
+			],
+			"files": [
+				"engine/doc-rank.ts",
+				"engine/doc-rank.test.ts",
+				"engine/doc-attention.ts",
+				"engine/doc-attention.test.ts"
+			],
+			"depends_on": [
+				"Approve, edit or reject a work item, and Doc learns from it"
+			]
+		},
+		{
+			"title": "Signed documents, finished calls, developments, uploads, inquiries and failed sources start Doc",
+			"lane": "lane-b",
+			"steps": [
+				"DL-1"
+			],
+			"files": [
+				"engine/doc-events.ts",
+				"engine/doc-events.test.ts"
+			],
+			"depends_on": [
+				"One ranking for Home and Doc"
+			]
+		},
+		{
+			"title": "Doc turns the practice pool into a short weekly list",
+			"lane": "lane-b",
+			"steps": [
+				"DL-17"
+			],
+			"files": [
+				"engine/opportunities/doc-weekly.ts",
+				"engine/opportunities/doc-weekly.test.ts"
+			],
+			"depends_on": [
+				"Signed documents, finished calls, developments, uploads, inquiries and failed sources start Doc"
+			]
+		},
+		{
+			"title": "Run waiting background work on the backup when allowed and remove the outside follow-up sender",
+			"lane": "lane-b",
+			"steps": [
+				"DL-15",
+				"DL-16"
+			],
+			"files": [
+				"engine/doc-backup.ts",
+				"engine/doc-backup.test.ts",
+				"engine/follow-up-openai.ts",
+				"engine/follow-up-openai.test.ts"
+			],
+			"depends_on": [
+				"Hand every run a brief of the business and remember what partners confirm",
+				"Doc turns the practice pool into a short weekly list"
+			]
+		},
+		{
+			"title": "See finished work on Home and approve or reject it",
+			"lane": "lane-c",
+			"steps": [
+				"DL-9",
+				"DL-10",
+				"DL-11",
+				"DL-12",
+				"DL-15"
+			],
+			"files": [
+				"app/src/ui/home/doc-work-list.tsx",
+				"app/src/ui/home/doc-work-card.tsx",
+				"app/src/ui/home/doc-strip.tsx",
+				"app/src/ui/home/doc-work-client.ts",
+				"app/src/ui/home/doc-work-client.test.ts",
+				"app/css/doc-work.css",
+				"app/test/home-doc-work.browser.ts"
+			],
+			"depends_on": [
+				"Claim background jobs and hand back finished work"
+			]
+		},
+		{
+			"title": "One badge for the list and an Older suggestions shelf",
+			"lane": "lane-c",
+			"steps": [
+				"DL-18"
+			],
+			"files": [
+				"engine/updates.ts",
+				"engine/updates.test.ts",
+				"app/js/shell.js",
+				"app/js/live-client.js",
+				"app/js/fixture-client.js"
+			],
+			"depends_on": [
+				"See finished work on Home and approve or reject it",
+				"One ranking for Home and Doc"
+			]
+		}
+	]
+}

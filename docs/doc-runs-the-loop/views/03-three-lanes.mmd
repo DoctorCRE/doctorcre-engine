@@ -1,0 +1,20 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+	accTitle: Three lanes so nothing blocks anything else
+	accDescr: Chats, mail sorting and event jobs each have their own lane on the Mac; the backup can take event jobs only.
+	mac(["Joe's Mac"])
+	backup(["Backup runner, only if Joe says yes"])
+	chat["Ask Doc chats: full tools on the Mac"]
+	mail["Mail sorting: no tools, no brief"]
+	work["Event jobs: read the book, prepare changes, never send"]
+	home(["Home list for Joe to approve"])
+	mac --> chat
+	mac --> mail
+	mac --> work
+	backup -.->|after 10 minutes waiting, under a daily cap| work
+	work --> home
+	chat --> home
+	class mac,backup,home terminal
+	class chat,mail,work step
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

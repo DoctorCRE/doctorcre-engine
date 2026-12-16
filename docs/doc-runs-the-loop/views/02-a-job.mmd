@@ -1,0 +1,20 @@
+stateDiagram-v2
+	accTitle: What happens to one Doc job
+	accDescr: A job waits, works while keeping its place, then is ready, has nothing to do, expires, or fails and can be retried.
+	direction LR
+	[*] --> Waiting: event noted
+	Waiting --> Working: a Mac or the backup takes it
+	Waiting --> Expired: its moment passed first
+	Working --> Working: still working, keeps its place every 10 seconds
+	Working --> Ready: finished work
+	Working --> NothingToDo: already handled elsewhere
+	Working --> Waiting: runner stopped, tries again
+	Working --> Failed: third try failed or ran past its limit
+	Ready --> Approved: partner approves
+	Ready --> Rejected: partner says not this
+	Failed --> Waiting: partner taps Retry
+	Approved --> [*]
+	Rejected --> [*]
+	NothingToDo --> [*]
+	Expired --> [*]
+	NothingToDo: Nothing to do

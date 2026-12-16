@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Doc runs the loop drawing</title>
+	<script>
+		(() => {
+			const asked = new URLSearchParams(window.location.search).get("theme");
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = asked === "light" || asked === "dark" ? asked : dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939; --muted-ink: #435d6f; --line: #cbd9e2; --page: #ffffff; --panel: #f4f8fb; --card: #f8fbfd;
+			--canvas-dot: #d9e4eb; --diagram: #ffffff; --diagram-filter: none; --button: #ffffff; --hover: #e7f1f7;
+			--link: #184f68; --focus: #196482;
+			font-family: system-ui, sans-serif; color: var(--ink);
+		}
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5; --muted-ink: #b5c7d3; --line: #3b4f60; --page: #141d27; --panel: #1b2733; --card: #1b2733;
+			--canvas-dot: #2a3a48; --diagram: #141d27; --diagram-filter: invert(0.9) hue-rotate(180deg); --button: #22313f;
+			--hover: #2b3e4f; --link: #a7d8f1; --focus: #a7d8f1;
+		}
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1240px; margin: 0 auto; }
+		header.page { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header.page p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 68ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; }
+		nav.sections { align-self: start; position: sticky; top: 16px; display: grid; gap: 6px; }
+		nav.sections a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav.sections a[aria-current="location"], nav.sections a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 560px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; margin: 10px 0 0; }
+		.decisions li { margin-top: 6px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; color: var(--muted-ink); }
+		footer a { margin-right: 12px; }
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav.sections { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav.sections a { border: 1px solid var(--line); }
+			.canvas { height: 440px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+		.view table.plain { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.92rem; }
+		.view table.plain th, .view table.plain td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); line-height: 1.45; }
+		.view table.plain th { color: var(--muted-ink); font-weight: 600; }
+		.verdict { font-weight: 600; white-space: nowrap; }
+		.views-note { margin-top: 10px; color: var(--muted-ink); font-size: 0.9rem; }
+
+		/* Home mockup. Values copied from the App's design tokens (dark and light). */
+		.mock-app {
+			--bg-app: #0e0e0f; --bg-well: #111113; --bg-sheet: #151517; --bg-raised: #1b1b1e; --bg-overlay: #212125;
+			--fg-1: #eae9e6; --fg-2: #aeada9; --fg-3: #8f8e8a; --line-1: rgba(255,252,247,.068); --line-2: rgba(255,252,247,.115);
+			--fill: rgba(255,255,255,.06); --selected: rgba(255,255,255,.08); --ring: #787774;
+			--accent: #f57f29; --on-accent: #1b1006; --accent-ink: #f8a267;
+			--ok: #6cc497; --ok-ink: #8fd6b0; --warn: #dcae55; --warn-ink: #e8c47e; --danger: #ec8479; --info: #7ab4dc; --info-ink: #9cc8e6;
+			--radius-2: 6px; --radius-3: 10px; --radius-4: 16px;
+			font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; letter-spacing: -.011em;
+			color: var(--fg-1); background: var(--bg-app); font-size: 13px; line-height: 18px;
+		}
+		.mock-app[data-app-theme="light"] {
+			--bg-app: #eff1f3; --bg-well: #f3f4f6; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff;
+			--fg-1: #1b1e23; --fg-2: #4a5059; --fg-3: #636a73; --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12);
+			--fill: rgba(16,20,28,.05); --selected: rgba(16,20,28,.05); --ring: #828891;
+			--accent: #c2550a; --on-accent: #ffffff; --accent-ink: #9a440a;
+			--ok: #2f7a4f; --ok-ink: #245f3c; --warn: #946100; --warn-ink: #734b00; --danger: #b23a30; --info: #2a6a99; --info-ink: #22587f;
+		}
+		.mock-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+		.mock-controls button { min-height: 36px; border: 1px solid var(--line); border-radius: 18px; padding: 0 14px; background: var(--button); color: var(--ink); font: inherit; font-size: 0.88rem; cursor: pointer; }
+		.mock-controls button[aria-pressed="true"] { background: var(--hover); border-color: var(--focus); font-weight: 600; }
+		.mock-grid { display: grid; gap: 18px; margin-top: 14px; }
+		.mock-pair { display: grid; grid-template-columns: minmax(0, 1fr) 236px; gap: 14px; align-items: start; }
+		.mock-label { font-size: 0.82rem; color: var(--muted-ink); margin-bottom: 6px; }
+		.mock-desk-wrap { width: 100%; aspect-ratio: 1100 / 640; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; position: relative; }
+		.mock-desk-wrap > .mock-app { width: 1100px; height: 640px; transform-origin: 0 0; position: absolute; inset: 0 auto auto 0; }
+		.mock-phone-wrap { width: 236px; height: 474px; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; position: relative; }
+		.mock-phone-wrap > .mock-app { width: 390px; height: 784px; transform: scale(0.6051); transform-origin: 0 0; position: absolute; inset: 0 auto auto 0; }
+		.m-desk { display: grid; grid-template-columns: 168px 1fr; height: 100%; }
+		.m-side { padding: 12px 10px; display: grid; align-content: start; gap: 2px; }
+		.m-brand { font-weight: 600; padding: 2px 8px 10px; }
+		.m-brand b { color: var(--accent); }
+		.m-nav { padding: 5px 8px; border-radius: var(--radius-2); color: var(--fg-2); }
+		.m-nav.on { background: var(--selected); color: var(--fg-1); }
+		.m-navhead { padding: 10px 8px 2px; color: var(--fg-3); font-size: 11px; }
+		.m-main { margin: 6px 6px 6px 0; background: var(--bg-sheet); border-radius: var(--radius-3); border: 1px solid var(--line-1); display: grid; grid-template-rows: 40px 1fr; overflow: hidden; }
+		.m-head { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line-1); }
+		.m-head h4 { margin: 0; font-size: 15px; }
+		.m-head .m-date { color: var(--fg-3); }
+		.m-ask { margin-left: auto; border: 1px solid var(--line-2); border-radius: var(--radius-2); padding: 4px 10px; }
+		.m-ask b { color: var(--accent); }
+		.m-body { display: grid; grid-template-columns: 330px 1fr; min-height: 0; }
+		.m-queue { border-right: 1px solid var(--line-1); padding: 10px; display: grid; align-content: start; gap: 8px; overflow: hidden; }
+		.m-read { background: var(--bg-raised); border: 1px solid var(--line-1); border-radius: var(--radius-3); padding: 9px 10px; }
+		.m-read .k { color: var(--accent-ink); font-weight: 600; font-size: 11px; }
+		.m-strip { border-radius: var(--radius-2); padding: 7px 10px; display: flex; gap: 8px; align-items: center; border: 1px solid var(--line-1); }
+		.m-strip.work { color: var(--info-ink); background: color-mix(in srgb, var(--info) 14%, transparent); }
+		.m-strip.wait { color: var(--warn-ink); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+		.m-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+		.m-filters { display: flex; gap: 4px; background: var(--fill); border-radius: var(--radius-2); padding: 3px; }
+		.m-filters span { flex: 1; text-align: center; padding: 3px 0; border-radius: 4px; color: var(--fg-2); font-size: 12px; }
+		.m-filters span.on { background: var(--bg-raised); color: var(--fg-1); }
+		.m-group { color: var(--fg-3); font-size: 11px; padding-top: 2px; }
+		.m-row { padding: 8px 10px; border-radius: var(--radius-2); display: grid; gap: 2px; }
+		.m-row.sel { background: var(--selected); box-shadow: inset 0 0 0 1px var(--line-2); }
+		.m-row.fade { opacity: .55; }
+		.m-row .tag { color: var(--fg-3); font-size: 11px; }
+		.m-row .tag b { color: var(--accent-ink); font-weight: 600; }
+		.m-row .t { font-weight: 500; }
+		.m-row .why { color: var(--fg-3); font-size: 11px; }
+		.m-bench { padding: 18px; display: grid; justify-content: center; align-content: start; overflow: hidden; }
+		.m-card { width: 520px; background: var(--bg-raised); border: 1px solid var(--line-1); border-radius: var(--radius-3); padding: 16px; display: grid; gap: 10px; }
+		.m-card .kind { color: var(--fg-3); font-size: 11px; }
+		.m-card h5 { margin: 0; font-size: 18px; line-height: 24px; }
+		.m-card .sub { color: var(--fg-2); }
+		.m-take { background: var(--fill); border-radius: var(--radius-2); padding: 8px 10px; color: var(--fg-2); }
+		.m-take b { color: var(--accent-ink); }
+		.m-part { border: 1px solid var(--line-1); border-radius: var(--radius-2); padding: 8px 10px; display: grid; gap: 3px; }
+		.m-part .h { display: flex; justify-content: space-between; color: var(--fg-3); font-size: 11px; }
+		.m-part .h span:last-child { color: var(--fg-2); text-decoration: underline; }
+		.m-src { color: var(--fg-3); font-size: 11px; }
+		.m-actions { display: flex; gap: 8px; align-items: center; }
+		.m-btn { border-radius: var(--radius-2); padding: 6px 12px; background: var(--fill); color: var(--fg-1); border: 1px solid var(--line-1); }
+		.m-btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+		.m-btn.right { margin-left: auto; }
+		.m-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+		.m-chip { border: 1px solid var(--line-2); border-radius: 14px; padding: 4px 10px; color: var(--fg-2); }
+		.m-chip.on { border-color: var(--accent); color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+		.m-note { border: 1px solid var(--ring); border-radius: var(--radius-2); padding: 6px 9px; color: var(--fg-3); }
+		.m-done { display: grid; gap: 6px; padding: 10px; border-radius: var(--radius-2); background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok-ink); }
+		.m-empty { display: grid; place-items: center; gap: 6px; color: var(--fg-2); padding: 70px 0; text-align: center; }
+		.m-phone { display: grid; grid-template-rows: 52px 1fr; height: 100%; position: relative; }
+		.m-phone .m-head { border-bottom: 1px solid var(--line-1); background: var(--bg-sheet); }
+		.m-plist { padding: 10px 12px; display: grid; align-content: start; gap: 8px; overflow: hidden; }
+		.m-plist .m-row { background: var(--bg-raised); border: 1px solid var(--line-1); border-radius: var(--radius-3); }
+		.m-sheet { position: absolute; inset: auto 0 0 0; background: var(--bg-overlay); border-top: 1px solid var(--line-2); border-radius: var(--radius-4) var(--radius-4) 0 0; padding: 14px; display: grid; gap: 10px; box-shadow: 0 -12px 32px rgba(0,0,0,.35); }
+		.m-sheet .grab { width: 40px; height: 4px; border-radius: 2px; background: var(--line-2); justify-self: center; }
+		.m-sheet .m-btn { min-height: 44px; display: grid; place-items: center; flex: 1; }
+		.m-scrim { position: absolute; inset: 0; background: rgba(4,6,8,.45); }
+		.mock-grid, .mock-pair > div, .layout > div { min-width: 0; }
+		@media (max-width: 790px) { .mock-pair { grid-template-columns: minmax(0, 1fr); } .view table.plain { font-size: 0.85rem; } }
+	</style>
+</head>
+<body>
+	<main>
+		<header class="page">
+			<h1>Doc does the work when something happens, and you approve it from one list</h1>
+			<p>When a lease date comes up, a deal goes quiet or an email waits for a reply, Doc prepares the next step and the draft before anyone asks. It all lands on one ranked list on Home. A partner approves with one tap or says why not, and Doc learns from the answer. Nothing is saved or sent without that tap.</p>
+		</header>
+		<div class="layout">
+			<nav class="sections" aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">How it works</a>
+				<a href="#home">The list on Home</a>
+				<a href="#job">One job, start to finish</a>
+				<a href="#lanes">Nothing blocks anything else</a>
+				<a href="#keep">What stays, changes or goes</a>
+				<a href="#decisions">Decisions and questions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>How it works</h2>
+					<p>Follow one renewal notice from the lease to Joe's approval.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-overview.svg" alt="Something happens in the business. Doc notes it once and does the work with a view of every record it may read. The finished item waits on Home, ranked with everything else. Approve saves the step and leaves the draft unsent in reply review. Not this saves nothing, and the reason shapes Doc's next job of that kind.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Today Doc waits to be asked and a partner checks about eight places each morning. With this design, a renewal option due Jun 13, 2027 shows up on Joe's Home six months ahead as <span data-checkpoint="S02">Renewal notice in 180 days</span>, with a next step and a reminder email already written.</p></article>
+						<article><h3>Why it matters</h3><p>Deals stop going quiet without a next step, replies stop being missed and dates stop slipping past. The partners spend the morning approving finished work instead of hunting for what needs them.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Seeing the same date twice never makes a second item. A rejected item stays gone until its record changes. Mail sorting keeps running without tools. One partner never sees the other's private work. If a Mac is asleep, the list says so instead of going quiet.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="home" hidden>
+					<h2>The list on Home</h2>
+					<p>The same list on a computer and a phone, in both themes. Pick a moment to see each screen change. All names are made up.</p>
+					<div class="mock-controls" role="group" aria-label="Moment to show">
+						<button type="button" data-state="several" aria-pressed="true">Several items</button>
+						<button type="button" data-state="empty" aria-pressed="false">Nothing waiting</button>
+						<button type="button" data-state="approving" aria-pressed="false">Approving one</button>
+						<button type="button" data-state="rejecting" aria-pressed="false">Rejecting with a reason</button>
+						<button type="button" data-state="working" aria-pressed="false">Doc working</button>
+						<button type="button" data-state="waiting" aria-pressed="false">Waiting on the Mac</button>
+					</div>
+					<div class="mock-grid">
+						<div class="mock-pair">
+							<div><div class="mock-label">Computer · dark</div><div class="mock-desk-wrap"><div class="mock-app" data-app-theme="dark" data-mock="desk"></div></div></div>
+							<div><div class="mock-label">Phone · dark</div><div class="mock-phone-wrap"><div class="mock-app" data-app-theme="dark" data-mock="phone"></div></div></div>
+						</div>
+						<div class="mock-pair">
+							<div><div class="mock-label">Computer · light</div><div class="mock-desk-wrap"><div class="mock-app" data-app-theme="light" data-mock="desk"></div></div></div>
+							<div><div class="mock-label">Phone · light</div><div class="mock-phone-wrap"><div class="mock-app" data-app-theme="light" data-mock="phone"></div></div></div>
+						</div>
+					</div>
+					<p class="views-note">Each row says why it sits where it does. Urgent dates and partner asks come first, then anything overdue, then today's times, then the largest fee. Doc's finished work sits in the same list as everything else, so there is nothing separate to check.</p>
+				</section>
+
+				<section class="view" id="job" hidden>
+					<h2>One job, start to finish</h2>
+					<p>A job keeps its place while it works, so long work finishes instead of stopping at 45 seconds.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-a-job.svg" alt="A job waits until a Mac or the backup takes it, then works while keeping its place every ten seconds. It ends ready for a partner, with nothing to do, expired because its moment passed, or failed after three tries or past its limit. A failed job can be retried. A ready job ends approved or rejected.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>A job waits for a runner, then works for as long as its kind allows, renewing its place every ten seconds.</p></article>
+						<article><h3>Why it matters</h3><p>Harder work, such as reading a whole deal history, finishes instead of failing at 45 seconds.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A job whose runner stops goes back in line. After three failed tries it shows on Home with Retry. A job whose date has passed never appears late.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="lanes" hidden>
+					<h2>Nothing blocks anything else</h2>
+					<p>Today one slow task makes everything else wait. Chats, mail sorting and event jobs each get their own lane.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-three-lanes.svg" alt="Joe's Mac runs three lanes side by side: Ask Doc chats with full tools, mail sorting with no tools and no brief, and event jobs that read the book and prepare changes but never send. The backup runner can take waiting event jobs only if Joe says yes, under a daily cap. Chats and event jobs feed the Home list.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Chats, mail sorting and event jobs each have their own lane, so a long job never holds up a question.</p></article>
+						<article><h3>Why it matters</h3><p>Ask Doc answers right away even while Doc is sorting a morning of mail or preparing follow-ups.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Mail sorting keeps no tools and no brief. Event jobs can read but never send or save. The backup only takes event jobs, and only if Joe says yes.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="keep" hidden>
+					<h2>What stays, changes or goes</h2>
+					<p>Every piece that exists today, and what this design does with it.</p>
+					<table class="plain">
+						<thead><tr><th>Today</th><th>What happens to it</th><th>Why</th></tr></thead>
+						<tbody>
+							<tr><td>The Updates page</td><td class="verdict">Goes</td><td>Its screen already opens Home. Deal alerts and portal notices it still collects become Doc jobs on the list, and the unread badge counts the list instead.</td></tr>
+							<tr><td>Suggestions from mail, calls and meetings</td><td class="verdict">Changes</td><td>Kept and ranked in the one list. Doc's own work arrives as suggestions too. Ones left undecided for three weeks move to an Older suggestions shelf in Inbox. None is dismissed for you.</td></tr>
+							<tr><td>Scheduled Doc jobs you write yourself</td><td class="verdict">Stays</td><td>Still yours to set up in Settings. Event jobs are separate and need no setup.</td></tr>
+							<tr><td>Doc watches</td><td class="verdict">Changes</td><td>A watch result that needs you becomes an item on the list instead of a separate box on Home.</td></tr>
+							<tr><td>Three different orderings (Home's queue, the inbox, Doc's answer to what needs me)</td><td class="verdict">Become one</td><td>One ordering, used by Home and by Doc, with the reason shown on each row.</td></tr>
+							<tr><td>Quiet-deal follow-up drafts sent to an outside service</td><td class="verdict">Goes</td><td>That service was never switched on. Doc writes these follow-ups itself. Drafts already waiting are carried over once.</td></tr>
+							<tr><td>The 45-second stop and one task at a time</td><td class="verdict">Goes</td><td>Each kind of job gets a time limit that fits it, and chats, mail and event jobs run side by side.</td></tr>
+							<tr><td>Mail sorting without tools</td><td class="verdict">Stays</td><td>Unattended mail never gets tools or the daily brief.</td></tr>
+							<tr><td>Weekly opportunities</td><td class="verdict">Stays, used more</td><td>Each Monday Doc turns the top practices into at most eight finished touches by email, mailed letter or walk-in.</td></tr>
+						</tbody>
+					</table>
+				</section>
+
+				<section class="view decisions" id="decisions" hidden>
+					<h2>Decisions and questions</h2>
+					<ul>
+						<li>A partner confirms every change to business records and every send.</li>
+						<li>Mail sorting stays without tools. Ask Doc on the partner's Mac keeps all its tools.</li>
+						<li>Doc's instructions for each kind of job live in Knowledge, not in the code.</li>
+						<li>Only the partner who holds the work sees it. The other partner's private items never appear, also in Cover.</li>
+						<li>Memory notes are saved only when the partner confirms them, like other preferences.</li>
+						<li>Joe asked on Dec 15 to build all of this; anything that waits on an answer below ships switched off.</li>
+					</ul>
+					<h3>Questions with a recommended answer</h3>
+					<ul>
+						<li><strong>Pay for the backup?</strong> Yes, for event jobs only, capped at $5 per partner per day to start. Chats keep using the Mac.</li>
+						<li><strong>Phone notifications?</strong> A morning summary plus urgent dates and partner asks, once each partner turns notifications on.</li>
+						<li><strong>Portal, call capture, website forms?</strong> Keep call capture and website forms. Decide the portal with Dell after the December meetings.</li>
+						<li><strong>Which events first?</strong> Quiet deals, deals with no next step, unanswered emails and coming dates. Then signed documents, finished calls and developments. Then uploads, inquiries and failed research sources.</li>
+						<li><strong>What may Doc do without a tap?</strong> Prepare only. Read, draft and propose. Nothing changes a record or sends.</li>
+						<li><strong>How does the list rank?</strong> Urgent first, then overdue, then today's times, then the largest fee, then the oldest.</li>
+						<li><strong>Updates and old suggestions?</strong> Fold Updates into the list. Move suggestions older than three weeks to a shelf you can clear.</li>
+						<li><strong>How long may a job run?</strong> 3 minutes for dates and quiet deals, 5 for emails, calls and signed documents, 10 for developments and the weekly list. At most 25 cents a job on the backup.</li>
+						<li><strong>Outbound phone calls to practices?</strong> Not yet. Email, mailed letters and walk-ins first. Add call scripts only if you and Dell want to call.</li>
+					</ul>
+				</section>
+
+				<footer>
+					<a href="README.md">Engineering drawing</a>
+					<a href="flows.md">Flows</a>
+					<a href="current-state.md">Current state</a>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+					<a href="verification.md">Verification</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+					<a href="verification.md">Verification</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		// The Progress Board frames this page and sends its theme. Standalone, the page follows the system theme.
+		const askedTheme = new URLSearchParams(window.location.search).get("theme");
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else if (askedTheme !== "light" && askedTheme !== "dark") {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+			canvas.tabIndex = 0;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(1, (canvas.clientWidth - 24) / diagram.naturalWidth, (canvas.clientHeight - 24) / diagram.naturalHeight);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+		for (const view of document.querySelectorAll(".view")) if (view.querySelector(".canvas")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav.sections a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) link.setAttribute("aria-current", "location");
+				else link.removeAttribute("aria-current");
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+	<script>
+		// Made-up records only. The mockup shows the drawn states; it saves nothing.
+		const rows = [
+			{ tag: "Deal · <b>Ready to approve</b>", title: "Renewal notice in 180 days", who: "Maple Grove renewal", why: "$18,400 fee" },
+			{ tag: "Deal · <b>Ready to approve</b>", title: "Quiet 3 weeks: follow-up ready", who: "Riverside Orthodontics relocation", why: "$9,600 fee" },
+			{ tag: "Deal · <b>Ready to approve</b>", title: "Reply drafted to Dr. Chen", who: "Lakeview Vision expansion", why: "Waiting 2 days" },
+			{ tag: "Deal · <b>Ready to approve</b>", title: "Signed LOI filed: 3 steps to confirm", who: "Cedar Park Dental", why: "Filed this morning" },
+			{ tag: "Lead · <b>Weekly list</b>", title: "5 practices ready to reach", who: "2 emails, 2 letters, 1 walk-in", why: "This week" },
+		];
+		const nav = ["Home", "Calendar", "Ask Doc", "|Pipeline", "Deals", "Leads", "Invoices", "|People", "Clients", "Vendors", "|Practice", "Knowledge", "Territory Radar"];
+		const sidebar = () => `<div class="m-side"><div class="m-brand"><b>●</b> DoctorCRE</div>${nav.map((item) => item.startsWith("|") ? `<div class="m-navhead">${item.slice(1)}</div>` : `<div class="m-nav${item === "Home" ? " on" : ""}">${item}</div>`).join("")}</div>`;
+		const head = `<div class="m-head"><h4>Home</h4><span class="m-date">Tuesday, Dec 15</span><span class="m-ask"><b>✦</b> Ask Doc</span></div>`;
+		const strips = {
+			working: `<div class="m-strip work"><span class="m-dot"></span>Doc is working on 2 · Riverside went quiet, email from Lakeview</div>`,
+			waiting: `<div class="m-strip wait"><span class="m-dot"></span>Doc is waiting on your Mac · 3 since 6:00 AM</div>`,
+		};
+		function listFor(state) {
+			if (state === "empty") return [];
+			if (state === "approving") return rows.slice(1);
+			if (state === "working" || state === "waiting") return rows.slice(2);
+			return rows;
+		}
+		function readFor(state, list) {
+			if (state === "empty") return "Nothing needs you. Doc checked 14 open deals, 6 coming dates and your inbox at 6:00 AM.";
+			if (state === "waiting") return `${list.length} ready. 3 more wait for your Mac to wake.`;
+			return `${list.length} ready. Start with ${list[0].who}: ${list[0].title.toLowerCase()}.`;
+		}
+		const rowHtml = (row, index, state) => `<div class="m-row${index === 0 && state !== "empty" ? " sel" : ""}"><span class="tag">${row.tag}</span><span class="t">${row.title}</span><span class="why">${row.who} · ${row.why}</span></div>`;
+		const pending = (state) => state === "working" ? `<div class="m-row fade"><span class="tag">Deal · Doc is working</span><span class="t">Riverside Orthodontics relocation</span><span class="why">Started 6:02 AM</span></div>` : "";
+		function queue(state) {
+			const list = listFor(state);
+			const counts = state === "empty" ? [0, 0, 0, 0] : [list.length, Math.max(list.length - 1, 0), 1, 1];
+			return `<div class="m-queue">
+				<div class="m-read"><div class="k">✦ Doc's read</div>${readFor(state, list)}</div>
+				${strips[state] ?? ""}
+				<div class="m-filters"><span class="on">All ${counts[0]}</span><span>Doc ${counts[1]}</span><span>Email ${counts[2]}</span><span>Leads ${counts[3]}</span></div>
+				<div class="m-group">Today</div>
+				${pending(state)}${list.map((row, index) => rowHtml(row, index, state)).join("")}
+			</div>`;
+		}
+		const renewalParts = `
+			<div class="m-take"><b>Why now.</b> Option 1 on Suite 210 needs notice by Jun 13, 2027. Dr. Rivera has not said whether she plans to stay.</div>
+			<div class="m-part"><div class="h"><span>Next step</span><span>Edit</span></div>Confirm renewal plan with Dr. Rivera · due Jan 15 · Joe</div>
+			<div class="m-part"><div class="h"><span>Email draft to Dr. Rivera</span><span>Edit</span></div>Your renewal option at Suite 210: a quick check on your plans before the notice window.</div>
+			<div class="m-src">Sources: Lease for Suite 210, option 1 · Confirmed date Jun 13, 2027</div>`;
+		const cardHead = (kind) => `<div class="kind">${kind}</div><h5>Renewal notice in 180 days</h5><div class="sub">Maple Grove renewal · $18,400 estimated fee</div>`;
+		function card(state) {
+			if (state === "empty") return `<div class="m-empty"><strong>All clear</strong><span>Doc will put finished work here as things happen.</span></div>`;
+			if (state === "approving") return `<div class="m-card">${cardHead("Deal · Approved")}
+				<div class="m-done"><strong>Approved.</strong><span>Step saved on Maple Grove renewal, due Jan 15.</span><span>Email draft is waiting in reply review. Nothing was sent.</span></div>
+				<div class="m-actions"><span class="m-btn">Undo</span><span class="m-btn">Open reply review</span><span class="m-btn right">Next item</span></div></div>`;
+			if (state === "rejecting") return `<div class="m-card">${cardHead("Deal · Ready to approve")}
+				<div class="m-take"><b>Not this.</b> Why? Nothing will be saved.</div>
+				<div class="m-chips"><span class="m-chip on">Already handled</span><span class="m-chip">Not needed</span><span class="m-chip">Wrong record</span><span class="m-chip">Too early</span><span class="m-chip">Other…</span></div>
+				<div class="m-note">Talked to her last week, she is renewing.</div>
+				<div class="m-src">Doc won't raise this again unless the lease or the date changes.</div>
+				<div class="m-actions"><span class="m-btn primary">Reject</span><span class="m-btn">Cancel</span></div></div>`;
+			const top = listFor(state)[0];
+			if (state === "working" || state === "waiting") return `<div class="m-card"><div class="kind">Deal · Ready to approve</div><h5>${top.title}</h5><div class="sub">${top.who}</div>
+				<div class="m-take"><b>Why now.</b> Dr. Chen asked for the revised floor plan on Friday and has had no answer.</div>
+				<div class="m-part"><div class="h"><span>Email draft to Dr. Chen</span><span>Edit</span></div>Revised floor plan attached, with the two changes you asked for.</div>
+				<div class="m-actions"><span class="m-btn primary">Approve</span><span class="m-btn">Not this</span><span class="m-btn right">Snooze</span></div></div>`;
+			return `<div class="m-card">${cardHead("Deal · Ready to approve")}${renewalParts}
+				<div class="m-actions"><span class="m-btn primary">Approve</span><span class="m-btn">Not this</span><span class="m-btn right">Snooze</span></div></div>`;
+		}
+		const desk = (state) => `<div class="m-desk">${sidebar()}<div class="m-main">${head}<div class="m-body">${queue(state)}<div class="m-bench">${card(state)}</div></div></div></div>`;
+		function phone(state) {
+			const list = listFor(state);
+			const sheet = state === "approving" || state === "rejecting"
+				? `<div class="m-scrim"></div><div class="m-sheet"><div class="grab"></div>${card(state).replace('class="m-card"', 'class="m-card" style="width:auto;border:0;padding:0;background:none"')}</div>`
+				: "";
+			return `<div class="m-phone">${head}<div class="m-plist">
+				<div class="m-read"><div class="k">✦ Doc's read</div>${readFor(state, list)}</div>
+				${strips[state] ?? ""}
+				${state === "empty" ? `<div class="m-empty"><strong>All clear</strong><span>Nothing needs you right now.</span></div>` : ""}
+				${pending(state)}${list.map((row) => rowHtml(row, 1, state)).join("")}
+			</div>${sheet}</div>`;
+		}
+		const mocks = document.querySelectorAll(".mock-app");
+		function showState(state) {
+			for (const mock of mocks) mock.innerHTML = mock.dataset.mock === "desk" ? desk(state) : phone(state);
+			for (const button of document.querySelectorAll(".mock-controls button")) button.setAttribute("aria-pressed", String(button.dataset.state === state));
+		}
+		document.querySelector(".mock-controls").addEventListener("click", (event) => {
+			const state = event.target.closest("button")?.dataset.state;
+			if (state) showState(state);
+		});
+		const fitDesk = new ResizeObserver((entries) => {
+			for (const entry of entries) entry.target.firstElementChild.style.transform = `scale(${entry.contentRect.width / 1100})`;
+		});
+		for (const wrap of document.querySelectorAll(".mock-desk-wrap")) fitDesk.observe(wrap);
+		const asked = new URLSearchParams(location.search).get("mock");
+		showState(["several", "empty", "approving", "rejecting", "working", "waiting"].includes(asked) ? asked : "several");
+	</script>
+</body>
+</html>
