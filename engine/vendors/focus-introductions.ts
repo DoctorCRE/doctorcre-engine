@@ -289,13 +289,11 @@ async function eligible(
 		left join clients c on c.id = m.peer_id and c.deal_id = m.deal_id
 		left join vendors p on p.id = m.peer_id and m.deal_id is null
 		left join deal d on d.id = m.deal_id
-		cross join lateral (select v.ids as a, coalesce(c.ids, p.ids) as b,
-			array[v.id, v.contact_id, v.firm_id] as vendor_ids,
-			array[m.peer_id, coalesce(c.contact_id, p.contact_id), coalesce(c.firm_id, p.firm_id)] as peer_ids) endpoint
+		cross join lateral (select v.ids as a, coalesce(c.ids, p.ids) as b) endpoint
 		where not (endpoint.a && endpoint.b) ${reviewedPair}
 			and not exists (select from excluded x where
-				(x.first = any(endpoint.vendor_ids) and x.second = any(endpoint.peer_ids)) or
-				(x.second = any(endpoint.vendor_ids) and x.first = any(endpoint.peer_ids)))
+				(x.first = any(endpoint.a) and x.second = any(endpoint.b)) or
+				(x.second = any(endpoint.a) and x.first = any(endpoint.b)))
 			and not exists (select from introduction i where i.confirmed and (
 				(i.vendor_id = any(endpoint.a) and i.introduced_party_id = any(endpoint.b)) or
 				(i.vendor_id = any(endpoint.b) and i.introduced_party_id = any(endpoint.a))))
