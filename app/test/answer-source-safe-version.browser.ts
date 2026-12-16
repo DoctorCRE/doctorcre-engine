@@ -7,7 +7,7 @@ const {
   assertAnswerSourceVersions,
 }: {
   assertAnswerSourceVersions(): Promise<readonly { passed: boolean }[]>;
-} = await import(new URL("../scripts/prove-answer-source-safe-version.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-answer-source-safe-version.ts", import.meta.url).href);
 
 test("mountAnswerBlocks refuses unsafe sources at phone and desktop widths in both themes", async (t) => {
   const server = await fixtureServer();

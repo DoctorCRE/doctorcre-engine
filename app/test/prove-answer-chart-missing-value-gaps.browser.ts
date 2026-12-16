@@ -89,7 +89,7 @@ for (const [mode, code] of scenarios) {
         ...(await execute(
           process.execPath,
           [
-            "scripts/prove-answer-chart-missing-value-gaps.mjs",
+            "scripts/prove-answer-chart-missing-value-gaps.ts",
             "--origin",
             origin,
             "--timeout-ms",

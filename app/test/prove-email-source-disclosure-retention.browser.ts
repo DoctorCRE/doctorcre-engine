@@ -12,7 +12,7 @@ import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { prove } from "../scripts/prove-email-source-disclosure-retention.mjs";
+import { prove } from "../scripts/prove-email-source-disclosure-retention.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { commandError, errorCode } from "./proof-cli-result.ts";
@@ -27,7 +27,7 @@ test("proof CLI working-tree pass and broken fixture", async (t) => {
   let server = await fixtureServer({ root: join(outDir, "site") });
   t.after(() => server.close());
   const args = [
-    "scripts/prove-email-source-disclosure-retention.mjs",
+    "scripts/prove-email-source-disclosure-retention.ts",
     "--origin",
     server.origin,
     "--timeout-ms",

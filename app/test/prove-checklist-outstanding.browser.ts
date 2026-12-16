@@ -4,7 +4,7 @@ import type { Browser, LaunchOptions } from "playwright";
 import { z } from "zod";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { type startFixture, startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { prove } from "../scripts/prove-checklist-outstanding.mjs";
+import { prove } from "../scripts/prove-checklist-outstanding.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { required } from "./test-values.ts";
 
@@ -229,7 +229,7 @@ test("CLI acquisition failures refuse evidence and late CDP pages are closed bef
             [
               "--import",
               pathToFileURL(preload).href,
-              "scripts/prove-checklist-outstanding.mjs",
+              "scripts/prove-checklist-outstanding.ts",
               "--origin",
               origin,
               "--expected-commit",
@@ -348,7 +348,7 @@ test("natural observer CLI compares exact recorded counts, rows, due summary and
       execFile(
         process.execPath,
         [
-          "scripts/prove-checklist-outstanding.mjs",
+          "scripts/prove-checklist-outstanding.ts",
           "--origin",
           required(server).origin,
           "--expected-commit",

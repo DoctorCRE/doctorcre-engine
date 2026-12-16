@@ -110,7 +110,7 @@ async function run(origin: string, timeout = 30000) {
   try {
     const result = await exec(
       process.execPath,
-      ["scripts/prove-agenda-disabled-record-controls.mjs", "--origin", origin, "--timeout-ms", String(timeout)],
+      ["scripts/prove-agenda-disabled-record-controls.ts", "--origin", origin, "--timeout-ms", String(timeout)],
       { timeout: 40000 },
     );
     return { code: 0, receipt: basicReceipt.parse(JSON.parse(result.stdout)) };

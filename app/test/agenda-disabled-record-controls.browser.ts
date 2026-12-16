@@ -14,7 +14,7 @@ const {
   exerciseAgenda,
 }: {
   exerciseAgenda(page: Page, url: string): Promise<{ activations: unknown; assertions: number }>;
-} = await import(new URL("../scripts/prove-agenda-disabled-record-controls.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-agenda-disabled-record-controls.ts", import.meta.url).href);
 
 for (const width of [390, 1440]) {
   test(`native record activation follows agenda state at ${width}px`, async (t) => {

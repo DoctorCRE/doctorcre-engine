@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 
 const proof: unknown = await import(
-  new URL("../scripts/prove-action-link-schedule-strict-instant.mjs", import.meta.url).href
+  new URL("../scripts/prove-action-link-schedule-strict-instant.ts", import.meta.url).href
 );
 function hasObserver(value: unknown): value is { observeActionLink(url: string): Promise<unknown[]> } {
   return (

@@ -13,7 +13,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-const script = "scripts/prove-deal-checklist-malformed-recovery.mjs";
+const script = "scripts/prove-deal-checklist-malformed-recovery.ts";
 function cli(args: string[], cwd?: string) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [new URL("../" + script, import.meta.url).pathname, ...args], { cwd });
@@ -102,7 +102,7 @@ test("declaration command reaches real fixture assertions and refuses missing pr
 });
 
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { prove } from "../scripts/prove-deal-checklist-malformed-recovery.mjs";
+import { prove } from "../scripts/prove-deal-checklist-malformed-recovery.ts";
 
 const expected = "a".repeat(40),
   descendant = "b".repeat(40);
@@ -324,7 +324,7 @@ test("CLI acquisition failures refuse evidence and late CDP pages are closed bef
             [
               "--import",
               pathToFileURL(preload).href,
-              "scripts/prove-deal-checklist-malformed-recovery.mjs",
+              "scripts/prove-deal-checklist-malformed-recovery.ts",
               "--origin",
               origin,
               "--expected-commit",

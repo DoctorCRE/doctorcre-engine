@@ -9,7 +9,7 @@ import { required } from "./test-values.ts";
 
 const assets = await proofAssetSnapshot();
 
-import { prove } from "../scripts/prove-activity-attribution-panel.mjs";
+import { prove } from "../scripts/prove-activity-attribution-panel.ts";
 
 const receiptSchema = z.looseObject({
   status: z.string(),
@@ -253,7 +253,7 @@ test("real CLI fixture passes, detects incorrect credit and preserves the suppli
       execFile(
         process.execPath,
         [
-          "scripts/prove-activity-attribution-panel.mjs",
+          "scripts/prove-activity-attribution-panel.ts",
           "--origin",
           required(server).origin,
           "--expected-commit",
@@ -360,7 +360,7 @@ test("CLI acquisition failures refuse evidence and late CDP pages are closed bef
             [
               "--import",
               pathToFileURL(preload).href,
-              "scripts/prove-activity-attribution-panel.mjs",
+              "scripts/prove-activity-attribution-panel.ts",
               "--origin",
               origin,
               "--expected-commit",

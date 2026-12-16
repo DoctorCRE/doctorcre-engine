@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { exerciseSourceFilter, prove } from "../scripts/prove-contact-reasons-source-filter.mjs";
+import { exerciseSourceFilter, prove } from "../scripts/prove-contact-reasons-source-filter.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
 import { commandError } from "./proof-cli-result.ts";
 
@@ -31,7 +31,7 @@ for (const mode of ["pass", "fail"])
     await assert.rejects(
       exec(
         process.execPath,
-        ["scripts/prove-contact-reasons-source-filter.mjs", "--origin", origin, "--timeout-ms", "20000"],
+        ["scripts/prove-contact-reasons-source-filter.ts", "--origin", origin, "--timeout-ms", "20000"],
         { timeout: 25000 },
       ),
       (failure) => {

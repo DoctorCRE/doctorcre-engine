@@ -17,7 +17,7 @@ const {
   exerciseSourceFilter,
 }: {
   exerciseSourceFilter(page: Page, moduleUrl: string): Promise<string[]>;
-} = await import(new URL("../scripts/prove-contact-reasons-source-filter.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-contact-reasons-source-filter.ts", import.meta.url).href);
 
 for (const width of [390, 1280])
   for (const theme of ["light", "dark"] satisfies ("light" | "dark")[])

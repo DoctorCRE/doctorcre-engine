@@ -11,7 +11,7 @@ const {
   assertAnswerTables,
 }: {
   assertAnswerTables(input: typeof recordings): Promise<readonly { passed: boolean }[]>;
-} = await import(new URL("../scripts/prove-answer-table-empty-match-state.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-answer-table-empty-match-state.ts", import.meta.url).href);
 test("recorded answer empty states, controls, independent tables and retirement", async (t) => {
   const server = await fixtureServer();
   t.after(() => server.close());

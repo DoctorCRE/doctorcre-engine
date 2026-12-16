@@ -19,7 +19,7 @@ const receiptSchema = z.looseObject({
 const run = (origin: string, timeout = "30000") =>
   new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [
-      "scripts/prove-answer-source-safe-version.mjs",
+      "scripts/prove-answer-source-safe-version.ts",
       "--origin",
       origin,
       "--timeout-ms",

@@ -6,7 +6,7 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 
 const { observeActionLink }: { observeActionLink(url: string): Promise<readonly string[]> } = await import(
-  new URL("../scripts/prove-action-link-schedule-strict-instant.mjs", import.meta.url).href
+  new URL("../scripts/prove-action-link-schedule-strict-instant.ts", import.meta.url).href
 );
 const bytes = await uiBundle(
   (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8"),

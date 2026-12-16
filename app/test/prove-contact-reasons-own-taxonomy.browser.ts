@@ -74,7 +74,7 @@ for (const mode of [
     t.after(() => server.close());
     const origin = server.origin;
     const command = [
-      "scripts/prove-contact-reasons-own-taxonomy.mjs",
+      "scripts/prove-contact-reasons-own-taxonomy.ts",
       "--origin",
       origin,
       "--required-revision",

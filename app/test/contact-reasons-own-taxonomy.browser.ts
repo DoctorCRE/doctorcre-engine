@@ -17,7 +17,7 @@ const {
   exerciseContactReasons,
 }: {
   exerciseContactReasons(page: Page, moduleUrl: string): Promise<string[]>;
-} = await import(new URL("../scripts/prove-contact-reasons-own-taxonomy.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/prove-contact-reasons-own-taxonomy.ts", import.meta.url).href);
 
 type TaxonomyTransition =
   | { edge: "retry"; source: string }
