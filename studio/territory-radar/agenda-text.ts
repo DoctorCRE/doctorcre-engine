@@ -99,10 +99,24 @@ type RunPdfToText = (
 	options: { timeout: number; maxBuffer: number },
 ) => Promise<{ stdout: string }>;
 
+const pdfHeader = new TextEncoder().encode("%PDF-");
+
+function hasPdfHeader(bytes: Uint8Array): boolean {
+	const limit = Math.min(bytes.byteLength, 1024) - pdfHeader.byteLength;
+	outer: for (let i = 0; i <= limit; i++) {
+		for (let j = 0; j < pdfHeader.byteLength; j++) {
+			if (bytes[i + j] !== pdfHeader[j]) continue outer;
+		}
+		return true;
+	}
+	return false;
+}
+
 export async function pdfToText(
 	bytes: Uint8Array,
 	run: RunPdfToText = runPdfToText,
 ): Promise<string> {
+	if (run === runPdfToText && !hasPdfHeader(bytes)) return "";
 	const directory = await mkdtemp(join(tmpdir(), "territory-radar-"));
 	try {
 		const file = join(directory, "agenda.pdf");
@@ -139,8 +153,9 @@ export function createAgendaReader(
 	run = agendaBudget(),
 	sourcesLeft = 1,
 ) {
-	const download = "http" in options ? options.http.pdf : options.download;
-	const extract = "http" in options ? pdfToText : options.pdfToText;
+	const realHttp = "http" in options;
+	const download = realHttp ? options.http.pdf : options.download;
+	const extract = realHttp ? pdfToText : options.pdfToText;
 	let files = Math.floor(run.files / sourcesLeft);
 	let bytes = Math.floor(run.bytes / sourcesLeft);
 	let pending = Promise.resolve();
@@ -157,10 +172,22 @@ export function createAgendaReader(
 				const pdf = await download(file.source_url, bytes, {
 					httpOnly: file.category === "medical",
 				});
-				if (!pdf || pdf.byteLength > bytes) continue;
+				if (!pdf || pdf.byteLength > bytes || (realHttp && !hasPdfHeader(pdf)))
+					continue;
 				bytes -= pdf.byteLength;
 				run.bytes -= pdf.byteLength;
-				return agendaSignals({ parent: file, text: await extract(pdf) });
+				let text: string;
+				try {
+					text = await extract(pdf);
+				} catch (error) {
+					console.warn(
+						"territory-radar: skipping unreadable agenda PDF",
+						file.source_url,
+						error instanceof Error ? error.message : String(error),
+					);
+					continue;
+				}
+				return agendaSignals({ parent: file, text });
 			}
 			return [];
 		});
