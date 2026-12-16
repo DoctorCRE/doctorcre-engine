@@ -171,6 +171,7 @@ import type { DB } from "./next-database.d.ts";
 import { type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
+import type { PartnerSession } from "./partner-auth.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isStoredText } from "./request-shape.ts";
@@ -719,7 +720,20 @@ const chatSearch = (pattern: string) => sql`
 		select id from doc_conversation where owner_user_id = ${ACTING_USER} and title ilike ${pattern}
 	),`;
 
-async function chatCursor(tx: DocTransaction, before: string) {
+function chatVisibility(session: PartnerSession, id: RawBuilder<unknown>) {
+	return session?.readOnly
+		? sql`and not exists (
+				${branchHistory(id)}
+				select ${turnsOnBranch} and t.context ? 'home_note'
+			)`
+		: sql``;
+}
+
+async function chatCursor(
+	tx: DocTransaction,
+	before: string,
+	visibility: RawBuilder<unknown>,
+) {
 	if (!isUuid(before)) return reject(404, "not_found");
 	const {
 		rows: [anchor],
@@ -727,7 +741,7 @@ async function chatCursor(tx: DocTransaction, before: string) {
 		select latest.created_at::text as created_at, c.pinned_at::text as pinned_at
 		from doc_conversation c
 		cross join lateral (${latestTurn(sql`c.id`)}) latest
-		where c.owner_user_id = ${ACTING_USER} and c.id = ${before}
+		where c.owner_user_id = ${ACTING_USER} and c.id = ${before} ${visibility}
 	`.execute(tx);
 	if (!anchor) return reject(404, "not_found");
 	return sql`and (
@@ -746,6 +760,7 @@ async function listChats(
 		archived,
 		q,
 	}: Record<string, string | undefined>,
+	session: PartnerSession,
 ): Promise<
 	DocConversationList & {
 		conversations: (Conversation & { unseen: boolean })[];
@@ -768,8 +783,11 @@ async function listChats(
 		: archived === "1" || archived === "true"
 			? sql`and chat.archived_at is not null`
 			: sql`and chat.archived_at is null`;
-	const cursor = before === undefined ? sql`` : await chatCursor(tx, before);
-	// Limit conversations to the requested page before expanding first turns and branch history.
+	const cursor =
+		before === undefined
+			? sql``
+			: await chatCursor(tx, before, chatVisibility(session, sql`c.id`));
+	// Limit conversations to the visible page before computing titles and branch status.
 	const { rows } = await sql<Conversation & { unseen: boolean }>`
 		with recursive ${pattern ? chatSearch(pattern) : sql``} page as materialized (
 			select chat.id, chat.owner_user_id, chat.created_at, chat.forked_from_turn_id,
@@ -780,6 +798,7 @@ async function listChats(
 			from doc_conversation chat
 			cross join lateral (${latestTurn(sql`chat.id`)}) latest
 			where chat.owner_user_id = ${ACTING_USER} ${cursor} ${selected}
+				${chatVisibility(session, sql`chat.id`)}
 				${pattern ? sql`and chat.id in (select id from matching_chats)` : sql``}
 			order by chat.pinned_at desc nulls last, latest.created_at desc, chat.id desc
 			limit ${chatPageSize + 1}
@@ -2375,7 +2394,11 @@ export function docRoutes() {
 			});
 		})
 		.get("/conversations", async (c) =>
-			c.json(await transactWithExpiry(c, (tx) => listChats(tx, c.req.query()))),
+			c.json(
+				await transactWithExpiry(c, (tx) =>
+					listChats(tx, c.req.query(), c.get("partnerSession")),
+				),
+			),
 		)
 		.get("/conversations/:id", async (c) => {
 			const id = c.req.param("id");
@@ -2398,7 +2421,8 @@ export function docRoutes() {
 							'conversation_id', c.forked_from_conversation_id,
 							'turn_id', c.forked_from_turn_id, 'revised_turn_id', first.id)
 						end as forked_from
-						${conversationRows} and c.id = ${id}`.execute(tx);
+						${conversationRows} and c.id = ${id}
+						${chatVisibility(c.get("partnerSession"), sql`c.id`)}`.execute(tx);
 					if (!chat) return reject(404, "not_found");
 					const { forked_from, ...conversation } = chat;
 					const { rows: turns } = await sql<
