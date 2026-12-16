@@ -184,7 +184,9 @@ test("migration installs on the prior schema and reruns without replacing partne
 				drop index if exists candidate_status_source, candidate_email, candidate_status_segment, candidate_status_vertical;
 			`);
 		} else {
-			await loadNextSection(prior.connectionString, schema);
+			await loadNextSection(prior.connectionString, schema, {
+				includePortal: false,
+			});
 		}
 		await apply();
 		const sequences = `
@@ -801,7 +803,9 @@ test("Batch 2 migrates existing candidates and overlapping holds, and replay lea
 		]);
 	await prior.setup();
 	try {
-		await loadNextSection(prior.connectionString, schema);
+		await loadNextSection(prior.connectionString, schema, {
+			includePortal: false,
+		});
 		await prior.db.query("begin");
 		await insertClassificationFixtures(prior.db);
 		await seedBatch1Holds(prior.db);

@@ -223,7 +223,7 @@ flowchart LR
   a-commissions["Commissions"]
   a-deals ---|1| a-commissions
   a-documents["Documents"]
-  a-deals ---|1| a-documents
+  a-deals ---|2| a-documents
   a-leads["Leads"]
   a-deals ---|2| a-leads
   a-activity["Activity"]
@@ -239,9 +239,9 @@ flowchart LR
   a-website["Client websites"]
   a-deals ---|1| a-website
   a-client-portal["Client portal"]
-  a-deals ---|8| a-client-portal
+  a-deals ---|9| a-client-portal
   a-users-jobs["Users and jobs"]
-  a-deals ---|37| a-users-jobs
+  a-deals ---|40| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-deals ---|1| a-changes-preferences
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"

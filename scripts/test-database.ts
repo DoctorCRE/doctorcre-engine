@@ -120,7 +120,11 @@ export async function withSnapshot(
 	}
 }
 
-export async function loadNextSection(url: string, nextSchema?: string) {
+export async function loadNextSection(
+	url: string,
+	nextSchema?: string,
+	{ includePortal = true } = {},
+) {
 	const db = new pg.Client({
 		connectionString: url,
 		options: "-c search_path=next",
@@ -139,7 +143,12 @@ export async function loadNextSection(url: string, nextSchema?: string) {
 				new URL("../schema/add-client-website-contents.sql", import.meta.url),
 				"utf8",
 			),
-			readFile(new URL("../schema/client-portal.sql", import.meta.url), "utf8"),
+			includePortal
+				? readFile(
+						new URL("../schema/client-portal.sql", import.meta.url),
+						"utf8",
+					)
+				: "",
 		]);
 		await db.query(`alter default privileges revoke execute on functions from public;
 			create schema next;`);
@@ -152,7 +161,7 @@ export async function loadNextSection(url: string, nextSchema?: string) {
 			end $$`);
 		await db.query(ontology);
 		await db.query(website);
-		await db.query(portal);
+		if (portal) await db.query(portal);
 	} finally {
 		await db.end();
 	}

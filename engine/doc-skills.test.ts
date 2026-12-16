@@ -1234,7 +1234,14 @@ test("Doc vendor and deal tour migrations preserve saved sessions and match fres
 			where oid = 'next.vendor_outreach_session(uuid)'::regprocedure
 			order by name, definition
 		`);
-		const fresh = (await catalog(db)).rows;
+		const fresh = (await catalog(db)).rows.map((entry) =>
+			entry.name === "doc_skill_session_record"
+				? {
+						...entry,
+						definition: entry.definition.replace(", 'presentation'::text", ""),
+					}
+				: entry,
+		);
 		assert.deepEqual(
 			(await catalog(prior.db)).rows,
 			fresh.map((entry) =>

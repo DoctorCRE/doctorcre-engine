@@ -2,26 +2,26 @@
 
 ## Columns
 
-| Name                    | Type                     | Default               | Nullable | Children | Parents                                                                   | Comment |
-| ----------------------- | ------------------------ | --------------------- | -------- | -------- | ------------------------------------------------------------------------- | ------- |
-| base_rent_psf_year      | numeric                  |                       | true     |          |                                                                           |         |
-| build_out_contribution  | text                     |                       | true     |          |                                                                           |         |
-| cost_as_of_on           | date                     |                       | true     |          |                                                                           |         |
-| deal_id                 | uuid                     |                       | false    |          | [next.deal](next.deal.md)                                                 |         |
-| estimated_opex_psf_year | numeric                  |                       | true     |          |                                                                           |         |
-| id                      | uuid                     | gen_random_uuid()     | false    |          |                                                                           |         |
-| kind                    | text                     |                       | false    |          |                                                                           |         |
-| parking_summary         | text                     |                       | true     |          |                                                                           |         |
-| photo_object_key        | text                     |                       | true     |          |                                                                           |         |
-| released_at             | timestamp with time zone | statement_timestamp() | false    |          |                                                                           |         |
-| released_by             | uuid                     |                       | false    |          | [next.app_user](next.app_user.md)                                         |         |
-| rentable_sq_ft          | integer                  |                       | true     |          |                                                                           |         |
-| space_notes             | text                     |                       | true     |          |                                                                           |         |
-| subject_id              | uuid                     |                       | true     |          |                                                                           |         |
-| suite_label             | text                     |                       | true     |          |                                                                           |         |
-| website_revision        | integer                  |                       | true     |          | [next.deal_client_website_revision](next.deal_client_website_revision.md) |         |
-| website_slug            | text                     |                       | true     |          | [next.deal_client_website_revision](next.deal_client_website_revision.md) |         |
-| withdrawn_at            | timestamp with time zone |                       | true     |          |                                                                           |         |
+| Name                    | Type                     | Default               | Nullable | Children                                                                | Parents                                                                   | Comment |
+| ----------------------- | ------------------------ | --------------------- | -------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------- |
+| base_rent_psf_year      | numeric                  |                       | true     |                                                                         |                                                                           |         |
+| build_out_contribution  | text                     |                       | true     |                                                                         |                                                                           |         |
+| cost_as_of_on           | date                     |                       | true     |                                                                         |                                                                           |         |
+| deal_id                 | uuid                     |                       | false    | [next.portal_presentation_release](next.portal_presentation_release.md) | [next.deal](next.deal.md)                                                 |         |
+| estimated_opex_psf_year | numeric                  |                       | true     |                                                                         |                                                                           |         |
+| id                      | uuid                     | gen_random_uuid()     | false    | [next.portal_presentation_release](next.portal_presentation_release.md) |                                                                           |         |
+| kind                    | text                     |                       | false    | [next.portal_presentation_release](next.portal_presentation_release.md) |                                                                           |         |
+| parking_summary         | text                     |                       | true     |                                                                         |                                                                           |         |
+| photo_object_key        | text                     |                       | true     |                                                                         |                                                                           |         |
+| released_at             | timestamp with time zone | statement_timestamp() | false    |                                                                         |                                                                           |         |
+| released_by             | uuid                     |                       | false    |                                                                         | [next.app_user](next.app_user.md)                                         |         |
+| rentable_sq_ft          | integer                  |                       | true     |                                                                         |                                                                           |         |
+| space_notes             | text                     |                       | true     |                                                                         |                                                                           |         |
+| subject_id              | uuid                     |                       | true     |                                                                         |                                                                           |         |
+| suite_label             | text                     |                       | true     |                                                                         |                                                                           |         |
+| website_revision        | integer                  |                       | true     |                                                                         | [next.deal_client_website_revision](next.deal_client_website_revision.md) |         |
+| website_slug            | text                     |                       | true     |                                                                         | [next.deal_client_website_revision](next.deal_client_website_revision.md) |         |
+| withdrawn_at            | timestamp with time zone |                       | true     |                                                                         |                                                                           |         |
 
 ## Viewpoints
 
@@ -54,6 +54,7 @@
 
 | Name                        | Definition                                                                                                                                                                 |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| portal_release_deal_kind    | CREATE UNIQUE INDEX portal_release_deal_kind ON next.portal_release USING btree (id, deal_id, kind)                                                                        |
 | portal_release_live_subject | CREATE UNIQUE INDEX portal_release_live_subject ON next.portal_release USING btree (deal_id, kind, subject_id) WHERE ((withdrawn_at IS NULL) AND (subject_id IS NOT NULL)) |
 | portal_release_live_website | CREATE UNIQUE INDEX portal_release_live_website ON next.portal_release USING btree (deal_id) WHERE ((withdrawn_at IS NULL) AND (kind = 'website_revision'::text))          |
 | portal_release_pkey         | CREATE UNIQUE INDEX portal_release_pkey ON next.portal_release USING btree (id)                                                                                            |

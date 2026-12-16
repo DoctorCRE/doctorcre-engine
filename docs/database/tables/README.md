@@ -110,6 +110,8 @@
 | [next.deal_party](next.deal_party.md)                                                         | 9       |                                                                                    | BASE TABLE |
 | [next.deal_phase_change](next.deal_phase_change.md)                                           | 12      |                                                                                    | BASE TABLE |
 | [next.deal_plan_date](next.deal_plan_date.md)                                                 | 7       |                                                                                    | BASE TABLE |
+| [next.deal_presentation_crop](next.deal_presentation_crop.md)                                 | 6       |                                                                                    | BASE TABLE |
+| [next.deal_presentation_revision](next.deal_presentation_revision.md)                         | 5       |                                                                                    | BASE TABLE |
 | [next.deal_property](next.deal_property.md)                                                   | 7       |                                                                                    | BASE TABLE |
 | [next.deal_reason](next.deal_reason.md)                                                       | 6       |                                                                                    | BASE TABLE |
 | [next.deal_state](next.deal_state.md)                                                         | 11      |                                                                                    | VIEW       |
@@ -293,6 +295,8 @@
 | [next.portal_message_seen](next.portal_message_seen.md)                                       | 3       |                                                                                    | BASE TABLE |
 | [next.portal_messages](next.portal_messages.md)                                               | 6       |                                                                                    | VIEW       |
 | [next.portal_next_steps](next.portal_next_steps.md)                                           | 6       |                                                                                    | VIEW       |
+| [next.portal_presentation_release](next.portal_presentation_release.md)                       | 7       |                                                                                    | BASE TABLE |
+| [next.portal_presentation_releases](next.portal_presentation_releases.md)                     | 4       |                                                                                    | VIEW       |
 | [next.portal_preview_grant](next.portal_preview_grant.md)                                     | 6       |                                                                                    | BASE TABLE |
 | [next.portal_properties](next.portal_properties.md)                                           | 14      |                                                                                    | VIEW       |
 | [next.portal_property_reaction](next.portal_property_reaction.md)                             | 10      |                                                                                    | BASE TABLE |
@@ -322,6 +326,7 @@
 | [next.post_visual_revision](next.post_visual_revision.md)                                     | 15      |                                                                                    | BASE TABLE |
 | [next.practice_stage](next.practice_stage.md)                                                 | 6       |                                                                                    | BASE TABLE |
 | [next.practice_type](next.practice_type.md)                                                   | 3       |                                                                                    | BASE TABLE |
+| [next.presentation_approved_brand](next.presentation_approved_brand.md)                       | 3       |                                                                                    | BASE TABLE |
 | [next.property](next.property.md)                                                             | 15      |                                                                                    | BASE TABLE |
 | [next.property_market_city](next.property_market_city.md)                                     | 13      |                                                                                    | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                         | 2       |                                                                                    | VIEW       |
