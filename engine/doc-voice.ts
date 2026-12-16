@@ -14,6 +14,7 @@ import {
 import { isoMillis, Refusal, refuse } from "./answer.ts";
 import { containing } from "./doc-text.ts";
 import { sqlState } from "./failure.ts";
+import { beforeEmailHistory } from "./leads/email-history.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
@@ -77,7 +78,11 @@ async function preview(tx: Tx, owner: string, id: string) {
 		.where("e.activity_id", "=", id)
 		.executeTakeFirst();
 	if (!mail) throw new SaveRefusal(missing);
-	return voicePreview.parse(mail);
+	const { authored } = mail;
+	return voicePreview.parse({
+		authored:
+			authored && beforeEmailHistory(authored) !== authored ? null : authored,
+	});
 }
 
 function curatorRow(tx: Tx) {
