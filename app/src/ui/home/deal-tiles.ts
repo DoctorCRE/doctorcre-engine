@@ -1,4 +1,6 @@
-import { activityDay, DAY_MS } from "../../../../shared/plain-activity.ts";
+import { z } from "zod";
+import type { HomeDeal, HomeDeals } from "../../../../shared/deals.ts";
+import { DAY_MS } from "../../../../shared/plain-activity.ts";
 
 const isDay = (value: unknown): value is string =>
   typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value));
@@ -64,54 +66,35 @@ export function comingUp(dates: readonly CriticalDate[], today: string, viewer?:
     );
 }
 
-type BoardDeal = {
-  id: string;
-  open_actions?: unknown;
-  last_step?: unknown;
-  last_touch?: unknown;
-};
-/** The Deals board's own rules, which Home loads from the board's modules at run time. */
-export type BoardRules = {
-  localDeals: (deals: unknown[]) => BoardDeal[];
-  groupByColumn: (deals: BoardDeal[]) => {
-    columns: { label: string; deals: BoardDeal[] }[];
-  };
-};
+const homeDeals = z.object({
+  deals: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      owner: z.string(),
+      phase: z.string().nullable(),
+      next: z.object({ text: z.string(), due: z.string().nullable() }).nullable(),
+      last: z.object({ text: z.string().nullable(), day: z.string() }).nullable(),
+    }),
+  ),
+}) satisfies z.ZodType<HomeDeals>;
 
-export type DealGlance = Readonly<{
-  stage: string;
-  next: { text: string; due: string | null } | null;
-  last: { text: string | null; day: string | null } | null;
-}>;
+/** An open deal with its Local Deals column's label, or null when that board doesn't show it. */
+export type HomeDealRow = HomeDeal & { stage: string | null };
 
-function nextStep(actions: unknown): DealGlance["next"] {
-  if (!Array.isArray(actions)) return null;
-  for (const action of actions) {
-    if (!record(action) || !text(action.description)) continue;
-    return { text: action.description.trim(), due: isDay(action.due_on) ? action.due_on : null };
-  }
-  return null;
+export function parseHomeDeals(answer: unknown, columnLabel: (phase: string) => string | undefined): HomeDealRow[] {
+  const read = homeDeals.safeParse(answer);
+  if (!read.success) throw Error("Deals unavailable");
+  return read.data.deals.map((deal) => ({
+    ...deal,
+    stage: deal.phase === null ? null : (columnLabel(deal.phase) ?? null),
+  }));
 }
 
-function lastContact({ last_step, last_touch }: BoardDeal): DealGlance["last"] {
-  if (
-    record(last_step) &&
-    text(last_step.summary) &&
-    text(last_step.occurred_at) &&
-    isDay(last_step.occurred_at.slice(0, 10)) &&
-    Number.isFinite(Date.parse(last_step.occurred_at))
-  ) {
-    return { text: last_step.summary.trim(), day: activityDay(last_step.occurred_at) };
-  }
-  return isDay(last_touch) ? { text: null, day: last_touch } : null;
-}
+export type DealGlance = Readonly<Pick<HomeDeal, "next" | "last"> & { stage: string }>;
 
-export function dealContext(board: unknown, rules: BoardRules): Readonly<Record<string, DealGlance>> {
-  if (!record(board) || !Array.isArray(board.deals)) throw Error("Deals unavailable");
-  const { columns } = rules.groupByColumn(rules.localDeals(board.deals));
-  return Object.fromEntries<DealGlance>(
-    columns.flatMap(({ label, deals }) =>
-      deals.map((deal) => [deal.id, { stage: label, next: nextStep(deal.open_actions), last: lastContact(deal) }]),
-    ),
+export function dealContext(deals: readonly HomeDealRow[]): Readonly<Record<string, DealGlance>> {
+  return Object.fromEntries(
+    deals.flatMap(({ id, stage, next, last }): [string, DealGlance][] => (stage ? [[id, { stage, next, last }]] : [])),
   );
 }

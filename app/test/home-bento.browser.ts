@@ -163,16 +163,13 @@ const waitingSending = (n: number, title: string) =>
     tile: "waiting",
   });
 
-const makeDeal = (n: number, phase: string, fields: Record<string, unknown> = {}) => ({
+const makeDeal = (n: number, phase: string | null, fields: Record<string, unknown> = {}) => ({
   id: id(100 + n),
   name: `Example Deal ${n}`,
-  phase,
   owner: "joe",
-  attention: null,
-  operating_state: "active",
-  workspace_kind: "team",
-  next_step_required: false,
-  open_actions: [{ id: id(200 + n), owner: "joe", due_on: "2026-12-04", description: "Call landlord" }],
+  phase,
+  next: { text: "Call landlord", due: "2026-12-04" },
+  last: null,
   ...fields,
 });
 
@@ -188,6 +185,7 @@ type OpenOptions = {
   dates?: unknown[];
   deals?: unknown[];
   meetings?: { title: string; start: string; end: string }[];
+  reviews?: { key: string; title: string; start: string; end: string; state: "needs_review" }[];
   onMark?: (body: Record<string, unknown>) => void;
   failMark?: (body: Record<string, unknown>) => number | null;
   beforeDashboardResponse?: () => Promise<void> | undefined;
@@ -202,7 +200,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 const dashboard = "/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const meetings = "/api/engine/home/today";
 const tours = "/api/engine/calendar/meetings";
-const board = "deal-room-board";
+const board = "/api/engine/deals/home-context";
 const dates = "/api/engine/calendar/critical-dates";
 const tiles = [dashboard, meetings, tours, board, dates];
 
@@ -271,20 +269,12 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
   ];
 
   const dealRows = options.deals ?? [
-    makeDeal(1, "Research", { attention: { reason: "A suggestion has waited 2 days." } }),
-    makeDeal(2, "Legal", {
-      attention: { reason: "No next step" },
-      next_step_required: true,
-      open_actions: [],
-    }),
-    makeDeal(3, "Negotiation", { attention: { reason: "Counter step is overdue." } }),
-    makeDeal(4, "Site Selection", {
-      attention: { reason: "No next step" },
-      next_step_required: true,
-      open_actions: [],
-    }),
-    makeDeal(5, "Due Diligence", { attention: { reason: "Quiet 7 days since last touch." } }),
-    makeDeal(6, "Closing", { attention: { reason: "Lease fact review waiting." } }),
+    makeDeal(1, "research"),
+    makeDeal(2, "legal", { next: null }),
+    makeDeal(3, "negotiation"),
+    makeDeal(4, "site_selection", { next: null }),
+    makeDeal(5, "due_diligence"),
+    makeDeal(6, "closing"),
   ];
 
   const meetingRows = options.meetings ?? [
@@ -328,6 +318,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
       json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
     }),
   );
+  await page.route(`**${board}`, (route) => route.fulfill({ json: { deals: dealRows } }));
   await page.route(`**${dashboard}`, async (route) => {
     const json = {
       ok: true,
@@ -351,7 +342,12 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
         schema_version: "home-today.v1",
         today,
         viewer: "joe",
-        meetings: { state: "ready", observed_at: "2026-11-30T16:50:00Z", items: meetingRows, follow_up_reviews: [] },
+        meetings: {
+          state: "ready",
+          observed_at: "2026-11-30T16:50:00Z",
+          items: meetingRows,
+          follow_up_reviews: options.reviews ?? [],
+        },
       },
     }),
   );
@@ -417,8 +413,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
     const name = call.params?.name;
     const args = asRecord(call.params?.arguments);
     let payload: unknown = { ok: true };
-    if (name === "deal-room-board") payload = { board_from_engine: true, deals: dealRows };
-    else if (name === "read-home-inbox-v5") {
+    if (name === "read-home-inbox-v5") {
       payload = {
         ok: true,
         schema_version: "home-inbox.v5",
@@ -801,9 +796,9 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
     inbox: [],
     waiting: [],
     deals: [
-      makeDeal(1, "Negotiation", {
-        open_actions: [{ description: "  CALL LANDLORD  ", due_on: "2026-12-04" }],
-        last_step: { summary: `Re: Fwd: ${last}`, occurred_at: "2026-11-27T02:00:00Z" },
+      makeDeal(1, "negotiation", {
+        next: { text: "CALL LANDLORD", due: "2026-12-04" },
+        last: { text: `Re: Fwd: ${last}`, day: "2026-11-26" },
       }),
     ],
     dates: [
@@ -842,6 +837,55 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
   assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
+});
+
+test("Move context and the meeting review deal choice share one small deals read", async (t) => {
+  const review = {
+    key: "0123456789abcdef",
+    title: "Example Morning Sync",
+    start: "2026-11-30T15:00:00Z",
+    end: "2026-11-30T15:30:00Z",
+    state: "needs_review" as const,
+  };
+  const reads: string[] = [];
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    reminders: [stepCard(1, "Review the tour plan", { due_on: today, deal_id: id(101) })],
+    inbox: [],
+    waiting: [],
+    reviews: [review],
+    deals: [
+      makeDeal(1, "negotiation"),
+      makeDeal(2, "research", { name: "Example Deal B", owner: "dell" }),
+      makeDeal(3, null, { name: "Example National Deal" }),
+    ],
+    prepare: async (page) => {
+      page.on("request", (request) => {
+        const read = tileRead(request);
+        if (read === board || read === "deal-room-board") reads.push(read);
+      });
+      await quietLiveSocket(page);
+    },
+  });
+  const pane = page.locator(".home-focus-host");
+  await expect(pane.locator(".home-focus-meta").getByText("Stage", { exact: true }).locator("+ dd")).toHaveText(
+    "Negotiating",
+  );
+  await page
+    .getByRole("region", { name: "Your Moves", exact: true })
+    .locator(".home-move-row", { hasText: `Review ${review.title}` })
+    .click();
+  const question = page.locator(`[data-review="${review.key}"]`);
+  const open = question.locator("[data-review-open]");
+  if ((await open.getAttribute("aria-expanded")) !== "true") await open.click();
+  await expect(question.getByLabel("Deal").locator("option")).toHaveText([
+    "Choose a deal",
+    "Example Deal 1",
+    "Example National Deal",
+    "Example Deal B",
+  ]);
+  assert.deepEqual(reads, [board]);
 });
 
 test("Today’s Schedule retains answered ended meetings after Outlook drops them", async (t) => {

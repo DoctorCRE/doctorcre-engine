@@ -39,7 +39,7 @@ import {
 	readNextDealEmailThread,
 	readNextDealPage,
 } from "./next-detail.ts";
-import { readFilingDeals } from "./next-read.ts";
+import { readFilingDeals, readHomeDeals } from "./next-read.ts";
 import { lookupRefusal } from "./resolve.ts";
 import { rfpLoi } from "./rfp-loi.ts";
 import { dealRequirements } from "./space-needs.ts";
@@ -202,6 +202,13 @@ deals.get("/deals/filing-options", async (c): Promise<Response> => {
 	return refused
 		? refuse(c, refused)
 		: answerNextRead(c, "deal-room-board", readFilingDeals);
+});
+
+deals.get("/deals/home-context", async (c): Promise<Response> => {
+	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	return refused
+		? refuse(c, refused)
+		: answerNextRead(c, "deal-room-board", readHomeDeals);
 });
 
 deals.get("/calendar/critical-dates", async (c): Promise<Response> => {

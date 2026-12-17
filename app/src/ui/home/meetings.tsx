@@ -1,7 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
-import type { DealBoard } from "../../../../shared/deals.ts";
-import { reportAppFailure } from "../failure-report.ts";
+import { homeDealsQuery } from "./deal-context-read.ts";
 import { object } from "./inbox.tsx";
 import { agendaOf, onDay } from "./today-lines.ts";
 
@@ -11,7 +11,6 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 type MeetingSection = HomeTodayMeetings["meetings"];
 type Event = Record<string, unknown> & Pick<MeetingSection["items"][number], "title" | "start" | "end">;
 type OutcomeReview = Event & Pick<MeetingSection["follow_up_reviews"][number], "key">;
-type PickerDeal = Pick<DealBoard["deals"][number], "id" | "name" | "owner">;
 const availableStates: readonly string[] = ["ready", "empty", "partial"] satisfies Exclude<
   MeetingSection["state"],
   "unavailable"
@@ -54,28 +53,10 @@ export async function readMeetings(signal: AbortSignal) {
   const actor = text(answer.viewer) ? answer.viewer : null;
   const pending: OutcomeReview[] = actor ? meetingReviews(calendar) : [];
   const reviews = [...new Map(pending.map((review) => [review.key, review])).values()];
-  let deals: PickerDeal[] | null = [];
-  if (reviews.length) {
-    const [{ createClient }, { scopedDeals }] = await Promise.all([
-      sibling("./client.js"),
-      sibling("./deal-review-model.js"),
-    ]);
-    deals = await createClient("live", { docContext: false })
-      .then(
-        async (client: { getBoard(options: { workspace: "all"; signal: AbortSignal }): Promise<unknown> }) =>
-          scopedDeals(await client.getBoard({ workspace: "all", signal }), "team")?.map(
-            ({ id, name, owner }: PickerDeal) => ({ id, name, owner }),
-          ) ?? null,
-      )
-      .catch((error: unknown) => {
-        if (!signal.aborted) reportAppFailure("Could not read deals for Home meeting review.", error);
-        return null;
-      });
-  }
   const agenda = agendaOf({ today: answer.today, agenda_day: calendar.agenda_day, agenda_date: calendar.agenda_date });
   // Partial can also be the normal confirmation notice accompanying an outcome review.
   const incomplete = calendar.meetings_may_be_missing === true || (calendar.state === "partial" && !reviews.length);
-  return { actor, items, reviews, deals, agenda, incomplete };
+  return { actor, items, reviews, agenda, incomplete };
 }
 export type MeetingRead = Awaited<ReturnType<typeof readMeetings>>;
 
@@ -100,10 +81,16 @@ export function MeetingReview({
 }) {
   const onSaving = useEffectEvent(saving);
   const { key, title, start, end } = review;
-  const { actor, deals } = data ?? {};
+  const actor = data?.actor;
+  const read = useQuery(homeDealsQuery);
+  const deals = read.isError ? null : read.data;
   // Updating the controller rebuilds its controls, even when the review displays the same data.
+  // The review waits for the deal list, so it never says there are no open deals before they arrive.
   const nextView = useMemo(
-    () => ({ actor, deals, calendar: { follow_up_reviews: [{ key, title, start, end, state: "needs_review" }] } }),
+    () =>
+      deals === undefined
+        ? null
+        : { actor, deals, calendar: { follow_up_reviews: [{ key, title, start, end, state: "needs_review" }] } },
     [actor, deals, key, title, start, end],
   );
   const host = useRef<HTMLDivElement>(null);
@@ -120,7 +107,7 @@ export function MeetingReview({
         onSaving,
         onAnswer: (message: string) => finish(key, message),
       });
-      controller.current?.update(view.current);
+      if (view.current) controller.current?.update(view.current);
     });
     return () => {
       live = false;
@@ -129,7 +116,7 @@ export function MeetingReview({
   }, [finish, key]);
   useEffect(() => {
     view.current = nextView;
-    controller.current?.update(nextView);
+    if (nextView) controller.current?.update(nextView);
   }, [nextView]);
   return <div ref={host} inert={disabled} />;
 }

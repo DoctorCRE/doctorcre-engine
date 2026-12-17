@@ -12,6 +12,7 @@ import {
 	type DealBoard,
 	type LegacyDealTimeline,
 } from "../../shared/deals.ts";
+import { activityDay } from "../../shared/plain-activity.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -23,8 +24,12 @@ import worker from "../test-worker.ts";
 import { readBoard } from "./board.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
 import { readDealDetail } from "./detail.ts";
-import { readNextBoard } from "./next-board.ts";
-import { readFilingDeals } from "./next-read.ts";
+import {
+	normalizeBoardPhase,
+	OPEN_BOARD_PHASES,
+	readNextBoard,
+} from "./next-board.ts";
+import { readFilingDeals, readHomeDeals } from "./next-read.ts";
 
 const cookie = "__Host-example_session=made-up-session";
 const signedIn = (slug: string) => ({
@@ -958,6 +963,184 @@ test("filing options match the ordered open board for both partners", async (t) 
 	assert.ok(buffers(picker.plans) < buffers(board.plans));
 	t.diagnostic(
 		`Board and filing options: ${board.queries.length} vs ${picker.queries.length} queries, ${buffers(board.plans)} vs ${buffers(picker.plans)} shared buffers`,
+	);
+});
+
+const glanceBoard = z.looseObject({
+	deals: z.array(
+		z.looseObject({
+			id: z.string(),
+			name: z.string(),
+			owner: z.string(),
+			phase: z.string().nullable(),
+			workspace_kind: z.string(),
+			operating_state: z.string(),
+			open_actions: z.array(
+				z.looseObject({
+					description: z.string(),
+					due_on: z.string().nullable(),
+				}),
+			),
+			last_step: z
+				.looseObject({
+					summary: z.string().nullable(),
+					occurred_at: z.string(),
+				})
+				.nullable(),
+			last_touch: z.string().nullable(),
+		}),
+	),
+});
+
+test("Home reads open deal context and meeting choices without the board", async (t) => {
+	const { db, get, request, readerUrl } = await dealsBoardFixture(t);
+	const [solo, soloClient, call, note, meeting, imported] = [
+		30, 31, 32, 33, 34, 35,
+	].map(boardId);
+	await db.query(`begin;
+		set local engine.user_id = '${joeId}';
+		insert into phase (slug, label) values ('negotiation', 'Negotiating');
+		insert into party (id, kind, name, how_found) values ('${soloClient}', 'company', 'Example Solo Client', 'referral');
+		insert into party_role (party_id, role) values ('${soloClient}', 'client');
+		insert into client (party_id) values ('${soloClient}');
+		insert into deal (id, name, owner_user_id) values
+			('${solo}', 'Example solo deal', '${dellId}'), ('${lost}', 'Example lost deal', '${joeId}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${solo}', '${soloClient}', 'client'), ('${lost}', '${localClient}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at, reason) values
+			('${solo}', 'negotiation', '2020-01-02 12:00Z', null),
+			('${lost}', 'dead', '2020-01-03 12:00Z', 'Example no longer looking');
+		insert into phase (slug, label) values ('Closed', 'Example imported closed');
+		insert into deal (id, name, owner_user_id) values ('${imported}', 'Example imported deal', '${joeId}');
+		insert into deal_party (deal_id, party_id, role) values ('${imported}', '${localClient}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${imported}', 'research', '2020-01-02 12:00Z');
+		insert into imported_deal_board (deal_id, phase, phase_at) values ('${imported}', 'Closed', '2020-01-02 12:00Z');
+		update next_step set what = '  Example request the survey  ' where id = '${step}';
+		insert into next_step (deal_id, party_id, owner_party_id, what, due_on) values
+			('${joeDeal}', null, '${dellId}', ' ', '2099-01-05'),
+			(null, '${soloClient}', '${dellId}', 'Example call the solo client', '2099-02-01'),
+			(null, '${localClient}', '${joeId}', 'Example shared client step', '2099-02-02');
+		insert into activity (id, kind, happened_at, summary, reached) values
+			('${call}', 'call', '2026-11-25 02:30Z', ' Example reviewed the plans. ', true),
+			('${note}', 'note', '2026-11-26 12:00Z', 'Example private note', null),
+			('${meeting}', 'meeting', '2026-11-20 15:00Z', null, null);
+		insert into activity_about (activity_id, deal_id) values
+			('${call}', '${joeDeal}'), ('${note}', '${joeDeal}'), ('${meeting}', '${dellDeal}');
+		commit;`);
+
+	const glance = (deal: z.infer<typeof glanceBoard>["deals"][number]) => {
+		const column = normalizeBoardPhase(deal.phase);
+		const action = deal.open_actions.find(({ description }) =>
+			description.trim(),
+		);
+		const summary = deal.last_step?.summary?.trim();
+		return {
+			id: deal.id,
+			name: deal.name,
+			owner: deal.owner,
+			phase:
+				deal.workspace_kind === "team" &&
+				OPEN_BOARD_PHASES.some((phase) => phase === column)
+					? column
+					: null,
+			next: action
+				? { text: action.description.trim(), due: action.due_on }
+				: null,
+			last:
+				summary && deal.last_step
+					? { text: summary, day: activityDay(deal.last_step.occurred_at) }
+					: deal.last_touch && { text: null, day: deal.last_touch },
+		};
+	};
+	for (const user of ["joe", "dell"]) {
+		const board = checkedBody(await get("deals", user), glanceBoard);
+		const home = await get("deals/home-context", user);
+		assert.deepEqual(home, {
+			deals: board.deals
+				.filter(
+					({ operating_state, phase }) =>
+						operating_state === "active" && phase?.toLowerCase() !== "closed",
+				)
+				.map(glance)
+				.sort((a, b) => a.name.localeCompare(b.name)),
+		});
+	}
+	assert.deepEqual(await get("deals/home-context"), {
+		deals: [
+			{
+				id: joeDeal,
+				name: "Example first local deal",
+				owner: "joe",
+				phase: "research",
+				next: { text: "Example request the survey", due: null },
+				last: { text: "Example reviewed the plans.", day: "2026-11-24" },
+			},
+			{
+				id: national,
+				name: "Example national deal",
+				owner: "dell",
+				phase: null,
+				next: null,
+				last: null,
+			},
+			{
+				id: dellDeal,
+				name: "Example second local deal",
+				owner: "dell",
+				phase: "pending",
+				next: null,
+				last: { text: null, day: "2026-11-20" },
+			},
+			{
+				id: solo,
+				name: "Example solo deal",
+				owner: "dell",
+				phase: "negotiation",
+				next: { text: "Example call the solo client", due: "2099-02-01" },
+				last: null,
+			},
+			{
+				id: unplaced,
+				name: "Example unplaced deal",
+				owner: "joe",
+				phase: null,
+				next: null,
+				last: null,
+			},
+		],
+	});
+
+	const signedOut = await request({ user: "joe" }, "deals/home-context", {
+		method: "GET",
+		headers: { Cookie: "" },
+	});
+	assert.equal(signedOut.status, 401);
+	const unknown = await request({ user: "unknown" }, "deals/home-context", {});
+	assert.equal(unknown.status, 422);
+	const extra = await request(
+		{ user: "joe" },
+		"deals/home-context?workspace=team",
+		{},
+	);
+	assert.equal(extra.status, 400);
+
+	const board = await readWithPlans(
+		readerUrl,
+		joeId,
+		(tx) => readNextBoard(tx, { partner: "joe", workspace: "team" }),
+		() => true,
+	);
+	const home = await readWithPlans(readerUrl, joeId, readHomeDeals, () => true);
+	assert.equal(home.queries.length, 1);
+	const buffers = (plans: typeof home.plans) =>
+		plans.reduce(
+			(total, plan) =>
+				total + plan["Shared Hit Blocks"] + plan["Shared Read Blocks"],
+			0,
+		);
+	assert.ok(buffers(home.plans) < buffers(board.plans) / 4);
+	t.diagnostic(
+		`Team board and Home deals: ${board.queries.length} vs ${home.queries.length} queries, ${buffers(board.plans)} vs ${buffers(home.plans)} shared buffers`,
 	);
 });
 

@@ -1,21 +1,31 @@
-import { useQuery } from "@tanstack/react-query";
-import { dealContext } from "./deal-tiles";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { reportAppFailure } from "../failure-report.ts";
+import { dealContext, parseHomeDeals } from "./deal-tiles.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
-async function readDeals(signal: AbortSignal) {
-  const [{ createClient }, ...rules] = await Promise.all(
-    ["./client.js", "./deal-review-model.js", "./pipeline-model.js"].map(sibling),
+async function readHomeDeals(signal: AbortSignal) {
+  // Column labels are the Deals board's own, loaded from its module at run time.
+  const [{ sessionFetch }, { columnBySlug }] = await Promise.all(
+    ["./private-session.js", "./pipeline-model.js"].map(sibling),
   );
-  const client = await createClient("live", { docContext: false });
-  const board: unknown = await client.getBoard({ workspace: "team", signal });
-  return dealContext(board, Object.assign({}, ...rules));
+  const response: Response = await sessionFetch("/api/engine/deals/home-context", {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+  if (!response.ok) throw Object.assign(Error("Deals unavailable"), { status: response.status });
+  return parseHomeDeals(await response.json(), (phase: string) => columnBySlug(phase)?.label);
 }
 
+/** Home's one deals read, shared by the move context and the meeting review deal choice. */
+export const homeDealsQuery = queryOptions({
+  queryKey: ["home-deals"],
+  queryFn: ({ signal }) =>
+    readHomeDeals(signal).catch((error: unknown) => {
+      if (!signal.aborted) reportAppFailure("Could not read Home deals.", error);
+      throw error;
+    }),
+});
+
 export function useHomeDealContext(enabled: boolean) {
-  return useQuery({
-    enabled,
-    queryKey: ["home-deals"],
-    queryFn: ({ signal }) => readDeals(signal),
-  });
+  return useQuery({ ...homeDealsQuery, enabled, select: dealContext });
 }
