@@ -33,8 +33,8 @@ test("Home pulls only its browser cases, regressions and shared smoke", () => {
 	});
 	assert.equal(selection.screen, "home");
 	for (const file of [
-		"test/home-sections-browser.test.mjs",
-		"test/inbox-freshness-feedback-browser.test.mjs",
+		"test/home-sections-browser.browser.ts",
+		"test/inbox-freshness-feedback-browser.browser.ts",
 		"test/app-shell-navigation.browser.ts",
 	])
 		assert.ok(selection.browser.includes(file), file);
