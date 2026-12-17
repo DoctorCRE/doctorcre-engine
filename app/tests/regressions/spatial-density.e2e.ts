@@ -269,6 +269,11 @@ async function stubFullDeal(app: App, browser: Browser) {
 async function stubRoom(app: App, browser: Browser, id: string, room: JsonValue, tours: JsonValue) {
   await stubTool(browser, "get-deal-room", (args) => (args.deal === id ? room : undefined));
   await stubJson(app, browser, new RegExp(`/api/engine/deals/${id}/tours(\\?.*)?$`), tours);
+  await stubJson(app, browser, new RegExp(`/api/engine/deals/${id}/held-invoices(\\?.*)?$`), {
+    invoices: [],
+    payments: [],
+  });
+  await stubJson(app, browser, new RegExp(`/api/engine/deals/${id}/mail-changes(\\?.*)?$`), { changes: [] });
   // The Worker marks the page when tours come from the Engine; the fixture server serves the page unmarked.
   await browser.addInitScript(() => {
     const mark = () => document.documentElement?.setAttribute("data-deal-tours-from-engine", "");
@@ -558,6 +563,7 @@ for (const [state, path, prepare, disclosures] of [
     await browser.setViewport({ width: 1280, height: 720 });
     await app.open(path);
     await expect(browser.locator(`${overviewPanes} > :last-child`)).toBeVisible();
+    if (state === "full") await expect(browser.locator(fullDealReady)).toBeVisible();
     await settled(browser);
     const before = await overviewFit(browser);
     for (const [opener, opened] of disclosures) {
