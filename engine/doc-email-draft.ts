@@ -41,6 +41,26 @@ export const docEmailValues = z.strictObject({
 	body: text,
 });
 
+export async function lockDraftAdvisory(tx: Transaction<DB>, id: string) {
+	await sql`select pg_advisory_xact_lock(hashtextextended(${`Doc email draft ${id}`}, 0))`.execute(
+		tx,
+	);
+}
+
+export async function draftRow(tx: Transaction<DB>, id: string) {
+	return tx
+		.selectFrom("doc_email_draft")
+		.selectAll()
+		.select([
+			sql<string[]>`recipients::text[]`.as("recipients"),
+			sql<string[]>`document_ids::text[]`.as("document_ids"),
+		])
+		.where("id", "=", id)
+		.where("owner_user_id", "=", ACTING_USER)
+		.executeTakeFirst();
+}
+export type DocEmailDraft = NonNullable<Awaited<ReturnType<typeof draftRow>>>;
+
 export async function createDocEmailDraft(
 	tx: Transaction<DB>,
 	turn: { id: string; conversation_id: string },
