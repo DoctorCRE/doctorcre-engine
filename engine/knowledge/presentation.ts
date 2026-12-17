@@ -166,27 +166,34 @@ export async function stagePresentationGuidance(
 
 // Doc reads only approved, effective, unexpired guidance. Row security shows a
 // personal rule only to the partner stamped on the transaction.
+export async function readLivePresentationGuidance(
+	tx: Transaction<DB>,
+	{ dealId, partnerId, effectiveOn }: Parameters<PresentationGuidanceReader>[0],
+): Promise<PresentationGuidance[]> {
+	await sql`select set_config('engine.user_id', id::text, true)
+		from app_user where id = ${partnerId}::uuid and is_account_partner`.execute(
+		tx,
+	);
+	const { rows } = await sql<GuidanceRef & { body: unknown }>`
+		select r.item_id as "itemId", r.version, ${typedNotes} as body
+		from knowledge_item i
+		cross join lateral live_knowledge_revision(i.id, ${effectiveOn}::date) r
+		where i.kind = ${kind} and ${guidanceTopic}
+			and r.last_checked_on + 365 > ${effectiveOn}::date
+			and exists (select from deal where id = ${dealId}::uuid)
+		order by r.item_id
+	`.execute(tx);
+	return rows.flatMap(({ body, ...ref }) => {
+		const parsed = bodyOf(body);
+		return parsed ? [{ ...parsed, ...ref }] : [];
+	});
+}
+
 export function presentationGuidanceReader(
 	database: string,
 ): PresentationGuidanceReader {
-	return ({ dealId, partnerId, effectiveOn }) =>
-		nextTransaction(database, "job", async (tx) => {
-			await sql`select set_config('engine.user_id', id::text, true)
-				from app_user where id = ${partnerId}::uuid and is_account_partner`.execute(
-				tx,
-			);
-			const { rows } = await sql<GuidanceRef & { body: unknown }>`
-				select r.item_id as "itemId", r.version, ${typedNotes} as body
-				from knowledge_item i
-				cross join lateral live_knowledge_revision(i.id, ${effectiveOn}::date) r
-				where i.kind = ${kind} and ${guidanceTopic}
-					and r.last_checked_on + 365 > ${effectiveOn}::date
-					and exists (select from deal where id = ${dealId}::uuid)
-				order by r.item_id
-			`.execute(tx);
-			return rows.flatMap(({ body, ...ref }) => {
-				const parsed = bodyOf(body);
-				return parsed ? [{ ...parsed, ...ref }] : [];
-			});
-		});
+	return (scope) =>
+		nextTransaction(database, "job", (tx) =>
+			readLivePresentationGuidance(tx, scope),
+		);
 }

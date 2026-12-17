@@ -9,7 +9,7 @@ const brandSchema = z.strictObject({
   accentColor: color,
   logoAssetId: z.uuid().optional(),
 });
-type Brand = z.infer<typeof brandSchema>;
+export type Brand = z.infer<typeof brandSchema>;
 
 export function checkBrand(profile: unknown): Brand | undefined {
   return brandSchema.safeParse(profile).data;

@@ -75,17 +75,26 @@ function matchStopCandidate(
   stop: { property_id: string | null; address: string | null; suite: string | null },
   index: number,
 ): PortalPresentationCandidate | undefined {
+  const positioned = candidates[index];
   if (stop.property_id) {
-    const exact = candidates.find(
-      (candidate) =>
-        candidate.propertyId === stop.property_id &&
-        (stop.suite ? candidate.identity.suite?.toLowerCase() === stop.suite.toLowerCase() : true),
-    );
-    if (exact) return exact;
+    if (
+      positioned?.propertyId === stop.property_id &&
+      (!stop.suite || positioned.identity.suite?.toLowerCase() === stop.suite.toLowerCase())
+    ) {
+      return positioned;
+    }
+    if (stop.suite) {
+      const exact = candidates.find(
+        (candidate) =>
+          candidate.propertyId === stop.property_id &&
+          candidate.identity.suite?.toLowerCase() === stop.suite?.toLowerCase(),
+      );
+      if (exact) return exact;
+    }
     const byProperty = candidates.find((candidate) => candidate.propertyId === stop.property_id);
     if (byProperty) return byProperty;
   }
-  return candidates[index];
+  return positioned;
 }
 
 export function toursSection(data: unknown) {

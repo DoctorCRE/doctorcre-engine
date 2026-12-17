@@ -79,8 +79,7 @@ function publishedSiteNode(
   if (!siteUrl) return note("No website yet.");
   const sharedCount = publication?.sharedProperties.length ?? 0;
   const meta = [
-    publishedSite ? `Website rev ${publishedSite.websiteRevision}` : "",
-    publishedSite?.draftRevision ? `Draft rev ${publishedSite.draftRevision}` : "",
+    publishedSite ? "Published" : "",
     sharedCount > 0 ? `${sharedCount} feedback ${sharedCount === 1 ? "property" : "properties"}` : "",
   ]
     .filter(Boolean)
@@ -101,7 +100,7 @@ function releasedTourList(
       return el(
         "li",
         {},
-        el("span", {}, packet?.pdf ? `${day} · Tour packet PDF (${packet.pdf.slice(0, 8)})` : day),
+        el("span", {}, packet?.pdf ? `${day} · Tour packet ready` : day),
         el(
           "ol",
           { class: "deal-client-portal-stops" },

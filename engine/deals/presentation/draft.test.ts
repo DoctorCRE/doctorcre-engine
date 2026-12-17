@@ -27,6 +27,7 @@ import {
 } from "../../client-portal/uploads.test-support.ts";
 import { SESSION_COOKIE } from "../../partner-auth.ts";
 import { readSchema } from "../../test-copy.ts";
+import { applyEdits } from "./contract.ts";
 
 const origin = "https://app.example.test";
 const route = (deal: string, suffix = "") =>
@@ -711,5 +712,55 @@ test("partners can approve and hold candidate crops via setMediaApproval and inv
 	assert.equal(
 		afterHold.presentation.candidates[candA]?.media[0]?.approval,
 		"held",
+	);
+
+	// Direct contract caller also applies setMediaApproval via editCandidate and rejects missing crops.
+	const directCrop = randomUUID();
+	const directCand = randomUUID();
+	const directDraft = {
+		candidates: {
+			[directCand]: {
+				id: directCand,
+				source: {
+					kind: "partner" as const,
+					rowKey: "direct",
+					attestation: "Partner entry",
+				},
+				identity: { address: { street: "200 Direct Way" } },
+				offering: "lease" as const,
+				facts: {},
+				media: [
+					{
+						cropId: directCrop,
+						kind: "photo" as const,
+						approval: "held" as const,
+					},
+				],
+			},
+		},
+		websiteOrder: [directCand],
+		brand: { kind: "practice" as const },
+	};
+	applyEdits(directDraft, [
+		{
+			op: "setMediaApproval",
+			candidateId: directCand,
+			cropId: directCrop,
+			approval: "website",
+		},
+	]);
+	assert.equal(
+		directDraft.candidates[directCand]?.media[0]?.approval,
+		"website",
+	);
+	assert.throws(() =>
+		applyEdits(directDraft, [
+			{
+				op: "setMediaApproval",
+				candidateId: directCand,
+				cropId: randomUUID(),
+				approval: "both",
+			},
+		]),
 	);
 });

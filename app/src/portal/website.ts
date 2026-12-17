@@ -1,5 +1,14 @@
 import { z } from "zod";
 import { shortlistFacts, shortlistFeedbackPath, shortlistQuestions } from "../../../shared/client-shortlist.ts";
+import type { Fact, ListingFacts } from "../../../shared/presentation-wire.ts";
+import {
+  candidateLocality,
+  candidateTitle,
+  citationLabel,
+  offeringLabel,
+  presentationFactRows,
+  type WebsiteCitation,
+} from "../ui/presentation/property-detail.ts";
 import { esc, portalPath, viewerOf } from "./home.ts";
 
 const id = z.guid();
@@ -7,17 +16,52 @@ const citationSchema = z.object({
   provider: z.string(),
   reportDate: z.string().optional(),
   page: z.number().int().positive().optional(),
-});
-const sourcedFactSchema = z.object({
-  state: z.literal("sourced"),
-  value: z.unknown(),
-  evidence: z.array(citationSchema).min(1),
-});
-const factSchema = z.discriminatedUnion("state", [
-  sourcedFactSchema,
-  z.object({ state: z.literal("conflict"), choices: z.array(sourcedFactSchema).min(2) }),
-  z.object({ state: z.literal("unknown"), reason: z.enum(["not_reported", "unavailable", "unconfirmed"]) }),
-]);
+}) satisfies z.ZodType<WebsiteCitation>;
+
+function fact<T>(value: z.ZodType<T>) {
+  const sourced = z.object({ state: z.literal("sourced"), value, evidence: z.tuple([citationSchema], citationSchema) });
+  return z
+    .discriminatedUnion("state", [
+      sourced,
+      z.object({ state: z.literal("conflict"), choices: z.tuple([sourced, sourced], sourced) }),
+      z.object({ state: z.literal("unknown"), reason: z.enum(["not_reported", "unavailable", "unconfirmed"]) }),
+    ])
+    .optional() satisfies z.ZodType<Fact<T, WebsiteCitation> | undefined>;
+}
+
+const area = fact(z.object({ amount: z.number(), unit: z.enum(["sq_ft", "acre"]) }));
+const rate = fact(
+  z.object({
+    amount: z.union([z.number(), z.tuple([z.number(), z.number()])]),
+    unit: z.enum(["USD_per_sq_ft", "USD"]),
+    period: z.enum(["month", "year"]),
+    basis: z.enum(["base", "all_in", "nnn", "cam"]),
+  }),
+);
+const assessed = fact(z.object({ amount: z.number(), unit: z.literal("USD"), taxYear: z.number().int() }));
+const textFact = fact(z.string());
+const portalFactsSchema = z.object({
+  buildingArea: area,
+  offeredArea: area,
+  leasedArea: area,
+  landArea: area,
+  salePrice: fact(z.object({ amount: z.number(), unit: z.literal("USD") })),
+  leaseRate: rate,
+  operatingExpenses: rate,
+  tenantAllowance: fact(z.object({ amount: z.number(), unit: z.enum(["USD", "USD_per_sq_ft"]) })),
+  yearBuilt: fact(z.number().int()),
+  use: textFact,
+  parking: textFact,
+  availability: textFact,
+  parcelId: textFact,
+  ownerOfRecord: textFact,
+  assessedValue: assessed,
+  marketValue: assessed,
+  taxableValue: assessed,
+  landUse: textFact,
+  zoning: fact(z.array(z.string())),
+}) satisfies z.ZodType<ListingFacts<WebsiteCitation>>;
+
 export const portalPresentationCandidateSchema = z.object({
   id,
   propertyId: id.optional(),
@@ -31,7 +75,7 @@ export const portalPresentationCandidateSchema = z.object({
     suite: z.string().optional(),
   }),
   offering: z.enum(["sale", "lease", "sale_and_lease"]),
-  facts: z.record(z.string(), factSchema.optional()),
+  facts: portalFactsSchema,
   media: z.array(z.object({ cropId: id, kind: z.enum(["photo", "floor_plan"]), href: z.string() })),
   websiteNote: z.string().optional(),
 });
@@ -65,126 +109,23 @@ const page = z.object({
 });
 
 export type PortalPresentationCandidate = z.infer<typeof portalPresentationCandidateSchema>;
-type Citation = z.infer<typeof citationSchema>;
-
-const offeringLabels: Record<PortalPresentationCandidate["offering"], string> = {
-  sale: "For sale",
-  lease: "For lease",
-  sale_and_lease: "For sale or lease",
-};
-const unknownLabels = {
-  not_reported: "Not reported",
-  unavailable: "Unavailable",
-  unconfirmed: "Unconfirmed",
-} as const;
-const basisLabels: Record<string, string> = {
-  base: "Base rent",
-  all_in: "All-in",
-  nnn: "NNN",
-  cam: "CAM",
-};
-const factOrder: [string, string][] = [
-  ["salePrice", "Sale price"],
-  ["leaseRate", "Lease rate"],
-  ["offeredArea", "Offered area"],
-  ["buildingArea", "Building area"],
-  ["leasedArea", "Leased area"],
-  ["landArea", "Land area"],
-  ["operatingExpenses", "Operating expenses"],
-  ["tenantAllowance", "Tenant improvement allowance"],
-  ["yearBuilt", "Year built"],
-  ["use", "Use"],
-  ["parking", "Parking"],
-  ["availability", "Availability"],
-  ["parcelId", "Parcel"],
-  ["ownerOfRecord", "Owner of record"],
-  ["assessedValue", "Assessed value"],
-  ["marketValue", "Market value"],
-  ["taxableValue", "Taxable value"],
-  ["landUse", "Land use"],
-  ["zoning", "Zoning"],
-];
-
-const numberFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const dateFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-
-function formatUsd(amount: number): string {
-  return amount.toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function formatRateRecord(record: Record<string, unknown>): string {
-  const raw = record.amount;
-  const amountText = Array.isArray(raw)
-    ? `${formatUsd(Number(raw[0]))}–${formatUsd(Number(raw[1]))}`
-    : formatUsd(Number(raw));
-  const unitText = record.unit === "USD_per_sq_ft" ? " / SF" : "";
-  const basis = basisLabels[String(record.basis)] ?? String(record.basis);
-  return `${amountText}${unitText} / ${String(record.period)} · ${basis}`;
-}
-
-function formatMeasureRecord(record: Record<string, unknown>): string {
-  const amount = Number(record.amount);
-  switch (record.unit) {
-    case "sq_ft":
-      return `${numberFmt.format(amount)} SF`;
-    case "acre":
-      return `${numberFmt.format(amount)} ${amount === 1 ? "acre" : "acres"}`;
-    case "USD_per_sq_ft":
-      return `${formatUsd(amount)} / SF`;
-    case "USD":
-      return formatUsd(amount);
-    default:
-      return "";
-  }
-}
-
-function formatObjectFact(value: object): string {
-  const record = Object.fromEntries(Object.entries(value));
-  if ("period" in record && "basis" in record && "unit" in record) return formatRateRecord(record);
-  if ("taxYear" in record && "amount" in record)
-    return `${formatUsd(Number(record.amount))} · ${String(record.taxYear)} tax year`;
-  if ("amount" in record && "unit" in record) return formatMeasureRecord(record);
-  return "";
-}
-
-function formatFactValue(field: string, value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "number") return field === "yearBuilt" ? String(value) : numberFmt.format(value);
-  if (Array.isArray(value)) return value.map(String).join(", ");
-  return value && typeof value === "object" ? formatObjectFact(value) : String(value ?? "");
-}
-
-function formatCitation({ provider, reportDate, page }: Citation): string {
-  const parsedDate = reportDate ? new Date(`${reportDate}T00:00:00Z`) : null;
-  const formattedDate = parsedDate && Number.isFinite(parsedDate.getTime()) ? dateFmt.format(parsedDate) : reportDate;
-  return [provider, formattedDate, page ? `Page ${page}` : ""].filter(Boolean).join(" · ");
-}
 
 export function renderPresentationFacts(facts: PortalPresentationCandidate["facts"], compact = false): string {
-  const rows = factOrder.flatMap(([key, label]) => {
-    const fact = facts[key];
-    if (!fact) return [];
-    if (fact.state === "unknown") {
-      return [`<div><dt>${esc(label)}</dt><dd>${esc(unknownLabels[fact.reason])}</dd></div>`];
+  const rows = presentationFactRows(facts).map(({ label, view }) => {
+    if (view.state === "unknown") {
+      return `<div><dt>${esc(label)}</dt><dd>${esc(view.value)}</dd></div>`;
     }
-    if (fact.state === "conflict") {
-      const choices = fact.choices
+    if (view.state === "conflict") {
+      const choices = view.choices
         .map((choice) => {
-          const cited = choice.evidence.map(formatCitation).join("; ");
-          return `<span class="portal-fact-choice">${esc(formatFactValue(key, choice.value))}${cited ? ` <small>(${esc(cited)})</small>` : ""}</span>`;
+          const cited = choice.sources.join("; ");
+          return `<span class="portal-fact-choice">${esc(choice.value)}${cited ? ` <small>(${esc(cited)})</small>` : ""}</span>`;
         })
         .join("");
-      return [`<div><dt>${esc(label)}</dt><dd>Sources differ: ${choices}</dd></div>`];
+      return `<div><dt>${esc(label)}</dt><dd>Sources differ: ${choices}</dd></div>`;
     }
-    const cited = fact.evidence.map(formatCitation).join("; ");
-    return [
-      `<div><dt>${esc(label)}</dt><dd>${esc(formatFactValue(key, fact.value))}${!compact && cited ? ` <small>${esc(cited)}</small>` : ""}</dd></div>`,
-    ];
+    const cited = view.sources.join("; ");
+    return `<div><dt>${esc(label)}</dt><dd>${esc(view.value)}${!compact && cited ? ` <small>${esc(cited)}</small>` : ""}</dd></div>`;
   });
   return rows.length ? `<dl class="portal-presentation-facts">${rows.join("")}</dl>` : "";
 }
@@ -194,20 +135,12 @@ export function verifiedMediaHref(prefix: string, dealId: string, releaseId: str
   return href === expected ? expected : null;
 }
 
-function candidateTitle({ identity: { address, suite } }: PortalPresentationCandidate): string {
-  return suite ? `${address.street}, Suite ${suite}` : address.street;
-}
-
-function candidateLocality({ identity: { address } }: PortalPresentationCandidate): string {
-  return [address.city, [address.region, address.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-}
-
 function candidateCitations(candidate: PortalPresentationCandidate): string[] {
   return Object.values(candidate.facts).flatMap((fact) => {
     if (!fact || fact.state === "unknown") return [];
     const entries = fact.state === "sourced" ? [fact] : fact.choices;
     return entries.flatMap(({ evidence }) =>
-      evidence.map(({ provider, reportDate }) => formatCitation({ provider, reportDate })),
+      evidence.map(({ provider, reportDate }) => citationLabel({ provider, reportDate })),
     );
   });
 }
@@ -240,7 +173,7 @@ function renderPresentationWebsite(
         .join("");
       return `<li data-presentation-candidate="${esc(candidate.id)}"><article class="portal-presentation-card">
         <div class="portal-presentation-head">
-          <span class="portal-badge">${index + 1} · ${esc(offeringLabels[candidate.offering])}</span>
+          <span class="portal-badge">${index + 1} · ${esc(offeringLabel[candidate.offering])}</span>
           <h3>${esc(heading)}</h3>
           ${locality ? `<p class="muted">${esc(locality)}</p>` : ""}
         </div>

@@ -241,6 +241,80 @@ test("Client Portal tours renders enriched tour presentation, bound packet_href 
   assert.match(legacyDoc.body.textContent ?? "", /50 Legacy Blvd/);
 });
 
+test("Client Portal tours matches distinct suites sharing one property_id in stop order", () => {
+  const packetHref = `/deals/${deal}/tours/${itineraryId}/packet?pdf=${packetDigest}`;
+  const html = toursSection({
+    deal,
+    preview: false,
+    writable: true,
+    csrf: "csrf-token",
+    tours: [
+      {
+        id: itineraryId,
+        tour_plan_id: tourPlanId,
+        itinerary: {
+          date: "2026-12-22",
+          time_zone: "America/Chicago",
+          stops: [
+            { property_id: propertyA, address: "100 Medical Park", suite: null, time: "09:00", note: null },
+            { property_id: propertyA, address: "100 Medical Park", suite: null, time: "10:00", note: null },
+          ],
+        },
+        responses: [],
+        presentation: {
+          release_id: release,
+          template_version: 1,
+          brand: {
+            name: "Example Practice",
+            primaryColor: "#14294A",
+            accentColor: "#D96B27",
+          },
+          packet_href: packetHref,
+          candidates: [
+            {
+              id: suite1Id,
+              propertyId: propertyA,
+              identity: { address: { street: "100 Medical Park" }, suite: "200" },
+              offering: "lease",
+              facts: {
+                offeredArea: {
+                  state: "sourced",
+                  value: { amount: 2400, unit: "sq_ft" },
+                  evidence: [{ provider: "CoStar", page: 2 }],
+                },
+              },
+              media: [{ cropId: crop1, kind: "photo", href: `/deals/${deal}/media/${crop1}?release=${release}` }],
+            },
+            {
+              id: suite2Id,
+              propertyId: propertyA,
+              identity: { address: { street: "100 Medical Park" }, suite: "310" },
+              offering: "lease",
+              facts: {
+                offeredArea: {
+                  state: "sourced",
+                  value: { amount: 3100, unit: "sq_ft" },
+                  evidence: [{ provider: "CoStar", page: 3 }],
+                },
+              },
+              media: [{ cropId: crop2, kind: "photo", href: `/deals/${deal}/media/${crop2}?release=${release}` }],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const { document } = new JSDOM(html).window;
+  const stops = [...document.querySelectorAll(".portal-tours ol > li")];
+  assert.equal(stops.length, 2);
+  assert.match(stops[0]?.textContent ?? "", /2,400 SF/);
+  assert.match(stops[1]?.textContent ?? "", /3,100 SF/);
+  assert.deepEqual(
+    [...document.images].map((img) => img.getAttribute("src")),
+    [`/deals/${deal}/media/${crop1}?release=${release}`, `/deals/${deal}/media/${crop2}?release=${release}`],
+  );
+});
+
 test("Client Portal shell allows scoped presentation media and tour packet routes and blocks malformed queries", async () => {
   const origin = "https://portal.example.test";
   const forwarded: string[] = [];
@@ -423,7 +497,12 @@ test("Composed Manage builder shell supports media approval, website sharing app
           projection: {
             schemaVersion: 1,
             templateVersion: 1,
-            brand: { name: "DoctorCRE", primaryColor: "#14213d", accentColor: "#d97706" },
+            brand: {
+              name: "Example Practice Advisors",
+              disclosure: "Independent brokerage disclosure.",
+              primaryColor: "#1b4332",
+              accentColor: "#c97a2b",
+            },
             assets: [],
             kind: "website",
             candidates: [
@@ -549,7 +628,7 @@ test("Composed Manage builder shell supports media approval, website sharing app
   try {
     await controller.workspace.load();
 
-    // 1. Partner approves crop via setMediaApproval
+    // 1. Partner approves crop via setMediaApproval and Website preview shows approved crop URL and approved brand
     const approvalSelect = host.querySelector<HTMLSelectElement>(`[data-media-approval="${crop1}"]`);
     assert.ok(approvalSelect);
     assert.equal(approvalSelect.value, "held");
@@ -558,6 +637,24 @@ test("Composed Manage builder shell supports media approval, website sharing app
     await waitFor(() => cropApproval === "both", "media approval save");
     assert.equal(cropApproval, "both");
     assert.equal(editCalls.length, 1);
+
+    controller.selectTab("website");
+    await waitFor(
+      () =>
+        host.querySelector('[data-builder-panel="website"] .website-brand')?.textContent ===
+        "Example Practice Advisors",
+      "approved brand in website preview",
+    );
+    const websitePanel = host.querySelector('[data-builder-panel="website"]');
+    assert.equal(
+      websitePanel?.querySelector(".website-card img")?.getAttribute("src"),
+      `/api/engine/deals/${deal}/presentation/crops/${crop1}`,
+    );
+    assert.equal(
+      websitePanel?.querySelector<HTMLElement>(".presentation-website")?.style.getPropertyValue("--website-brand"),
+      "#1b4332",
+    );
+    assert.doesNotMatch(websitePanel?.querySelector(".website-brand")?.textContent ?? "", /DoctorCRE/);
 
     // 2. Website review requires explicit sharing approval before Publish is enabled
     controller.selectTab("publish");
@@ -577,12 +674,13 @@ test("Composed Manage builder shell supports media approval, website sharing app
     publishWebsiteBtn.click();
     await waitFor(
       () =>
-        publishedWebsite &&
-        /Published website · rev 1/.test(host.querySelector("[data-version-banner]")?.textContent ?? ""),
+        publishedWebsite && /Published website/.test(host.querySelector("[data-version-banner]")?.textContent ?? ""),
       "website publish",
     );
     assert.equal(publishedWebsite, true);
-    assert.match(host.querySelector("[data-version-banner]")?.textContent ?? "", /Published website · rev 1/);
+    const bannerText = host.querySelector("[data-version-banner]")?.textContent ?? "";
+    assert.match(bannerText, /Published website/);
+    assert.doesNotMatch(bannerText, /rev \d|\/w\//i);
 
     // 3. Tour packet preview unlocks Tour review & publish
     const reviewTourBtn = host.querySelector<HTMLButtonElement>("[data-review-tour]");
@@ -645,13 +743,118 @@ test("Composed Manage builder shell supports media approval, website sharing app
     const summaryHost = window.document.createElement("div");
     summaryHost.append(...clientViewNodes(sharedState));
     const summaryText = summaryHost.textContent ?? "";
-    assert.match(summaryText, /Website rev 1/);
+    assert.match(summaryText, /Published/);
     assert.match(summaryText, /1 feedback property/);
-    assert.match(summaryText, /Tour packet PDF \(aaaaaaaa\)/);
+    assert.match(summaryText, /Tour packet ready/);
+    assert.doesNotMatch(summaryText, /aaaaaaaa|rev \d/i);
   } finally {
     controller.dispose();
     window.URL.createObjectURL = prevCreateUrl;
     window.URL.revokeObjectURL = prevRevokeUrl;
+    Object.defineProperty(globalThis, "document", { configurable: true, value: prevDoc });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: prevWin });
+    Object.defineProperty(globalThis, "Element", { configurable: true, value: prevEl });
+    Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: prevHtmlEl });
+    Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: prevEvent });
+  }
+});
+
+test("Builder tour preview flags overlapping appointment times consistently with tour-editor", async () => {
+  const { window } = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://app.example.test/deals" });
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEl = globalThis.Element;
+  const prevHtmlEl = globalThis.HTMLElement;
+  const prevEvent = globalThis.CustomEvent;
+  Object.defineProperty(globalThis, "document", { configurable: true, value: window.document });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: window });
+  Object.defineProperty(globalThis, "Element", { configurable: true, value: window.Element });
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: window.HTMLElement });
+  Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: window.CustomEvent });
+
+  const stop1 = "00000000-0000-4000-8000-000000000401";
+  const stop2 = "00000000-0000-4000-8000-000000000402";
+  const fetchImpl = async (path: string): Promise<Response> => {
+    if (path.endsWith("/presentation")) {
+      return Response.json({
+        revision: 1,
+        properties: [{ id: propertyA, address: "100 Medical Park", name: "Medical Park" }],
+        presentation: {
+          brand: { kind: "practice" },
+          websiteOrder: [suite1Id, suite2Id],
+          candidates: {
+            [suite1Id]: {
+              id: suite1Id,
+              propertyId: propertyA,
+              source: { kind: "partner", rowKey: "s1", attestation: "Partner entry" },
+              identity: { address: { street: "100 Medical Park" }, suite: "200" },
+              offering: "lease",
+              facts: {},
+              media: [],
+            },
+            [suite2Id]: {
+              id: suite2Id,
+              propertyId: propertyA,
+              source: { kind: "partner", rowKey: "s2", attestation: "Partner entry" },
+              identity: { address: { street: "100 Medical Park" }, suite: "310" },
+              offering: "lease",
+              facts: {},
+              media: [],
+            },
+          },
+          tour: {
+            target: { date: "2026-12-22", timeZone: "America/Chicago" },
+            stops: [
+              {
+                id: stop1,
+                candidateId: suite1Id,
+                appointmentLocal: "09:00",
+                visitMinutes: 30,
+                destination: { state: "pending" },
+              },
+              {
+                id: stop2,
+                candidateId: suite2Id,
+                appointmentLocal: "09:15",
+                visitMinutes: 30,
+                destination: { state: "pending" },
+              },
+            ],
+          },
+        },
+      });
+    }
+    if (path.endsWith("/presentation/guidance")) return Response.json({ suggestions: [], reviews: [], current: [] });
+    if (path.endsWith("/presentation/publication"))
+      return Response.json({ website: null, tours: [], sharedProperties: [] });
+    if (path.includes("/api/engine/doc/")) {
+      return Response.json({
+        skill: "presentation",
+        title: "Presentation",
+        conversation_id: null,
+        state: "not_started",
+      });
+    }
+    return Response.json({}, { status: 404 });
+  };
+
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  const controller = mountPresentationBuilderShell(host, { deal, fetchImpl });
+  try {
+    await controller.workspace.load();
+    controller.selectTab("tour");
+    const refreshBtn = host.querySelector<HTMLButtonElement>("[data-refresh-route]");
+    assert.ok(refreshBtn);
+    refreshBtn.click();
+    for (let step = 0; step < 100; step += 1) {
+      if (host.querySelector(".ptour-alert")) break;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    assert.match(host.querySelector(".ptour-alert")?.textContent ?? "", /Schedule issues/);
+    assert.match(host.querySelector(".ptour-alert")?.textContent ?? "", /overlap/i);
+  } finally {
+    controller.dispose();
     Object.defineProperty(globalThis, "document", { configurable: true, value: prevDoc });
     Object.defineProperty(globalThis, "window", { configurable: true, value: prevWin });
     Object.defineProperty(globalThis, "Element", { configurable: true, value: prevEl });

@@ -1,6 +1,7 @@
-import type { Candidate, Presentation, PresentationPublicationState } from "../../../../shared/presentation-wire.ts";
-import type { TourItineraryProjection, TourPlanningOptions } from "../../../../shared/tours.ts";
+import type { Presentation, PresentationPublicationState } from "../../../../shared/presentation-wire.ts";
 import { dom } from "../dom.ts";
+import { reportAppFailure } from "../failure-report.ts";
+import { type Brand, checkBrand } from "./brand.ts";
 import {
   type LatestPacketReceipt,
   mountMediaApprovalPanel,
@@ -8,6 +9,7 @@ import {
   type PresentationFetch,
   readPresentationGuidance,
   readPublicationState,
+  readWebsitePreviewBrand,
   stagePresentationLessonRequest,
 } from "./builder-shell-publish.ts";
 import { mountPresentationDocPanel } from "./doc-panel.ts";
@@ -16,8 +18,7 @@ import { mountPresentationGuidance } from "./guidance.ts";
 import type { HeadingAlias } from "./listing.ts";
 import { mountPresentationParcelPanel } from "./parcel-panel.ts";
 import { type ListingReader, mountListingImport, workerListingReader } from "./pdf-import.ts";
-import { type EditableTourPlanSummary, mountPresentationTourEditor } from "./tour-editor.ts";
-import { computeTourMapBounds } from "./tour-map.ts";
+import { type EditableTourPlanSummary, localFallbackProjection, mountPresentationTourEditor } from "./tour-editor.ts";
 import { mountTourPacketControl } from "./tour-packet.ts";
 import { createTourPacketClient, type TourPacketClient } from "./tour-packet-contract.ts";
 import { mountWebsitePreview } from "./website-preview.ts";
@@ -41,150 +42,24 @@ const TAB_LABELS: [BuilderTab, string][] = [
   ["doc", "Ask Doc"],
 ];
 
-const DEFAULT_BRAND = {
-  name: "DoctorCRE",
-  primaryColor: "#14213d",
-  accentColor: "#d97706",
-};
-
-function candidateAddress(candidate: Candidate): string {
-  const { street, city, region, postalCode } = candidate.identity.address;
-  const locality = [city, region].filter(Boolean).join(", ");
-  return [street, [locality, postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+function approvedWebsiteAssets(deal: string, presentation: Presentation | undefined): Map<string, string> {
+  const assets = new Map<string, string>();
+  if (!presentation) return assets;
+  const cropBase = `/api/engine/deals/${encodeURIComponent(deal)}/presentation/crops/`;
+  for (const id of presentation.websiteOrder) {
+    const candidate = presentation.candidates[id];
+    if (!candidate) continue;
+    for (const media of candidate.media) {
+      if (media.approval === "website" || media.approval === "both") {
+        assets.set(media.cropId, `${cropBase}${encodeURIComponent(media.cropId)}`);
+      }
+    }
+  }
+  return assets;
 }
 
-function candidateTitle(candidate: Candidate): string {
-  return candidate.identity.suite
-    ? `${candidate.identity.address.street}, Suite ${candidate.identity.suite}`
-    : candidate.identity.address.street;
-}
-
-function parseClockMinutes(clock: string | undefined): number | null {
-  const match = /^(\d{2}):(\d{2})$/.exec(clock ?? "");
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
-function formatClockMinutes(total: number): string {
-  const normalized = ((total % 1440) + 1440) % 1440;
-  return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`;
-}
-
-function defaultPrepareTour({
-  tour,
-  options,
-  candidates,
-}: {
-  tour: NonNullable<Presentation["tour"]>;
-  options: TourPlanningOptions;
-  candidates: Presentation["candidates"];
-}): Promise<TourItineraryProjection> {
-  const buffer = options.buffer_minutes ?? 10;
-  const date = "date" in tour.target ? tour.target.date : new Date().toISOString().slice(0, 10);
-  const timeZone = "timeZone" in tour.target ? tour.target.timeZone : "America/Chicago";
-  let cursor: number | null = null;
-  const stops = tour.stops.map((stop, index) => {
-    const position = index + 1;
-    const candidate = candidates[stop.candidateId];
-    const stopOpt = options.stops?.[String(position)];
-    const visitMinutes = stopOpt?.duration_minutes ?? stop.visitMinutes ?? 30;
-    const explicitStart = parseClockMinutes(stop.appointmentLocal);
-    const start = explicitStart ?? (cursor !== null ? cursor + buffer : null);
-    const end = start !== null ? start + visitMinutes : null;
-    cursor = end;
-    const address =
-      stop.destination.state === "reviewed"
-        ? stop.destination.address
-        : candidate
-          ? candidateAddress(candidate)
-          : "Address pending";
-    const point = stop.destination.state === "reviewed" ? stop.destination.point : null;
-    return {
-      position,
-      stop_id: stop.id,
-      candidate_id: stop.candidateId,
-      property_id: candidate?.propertyId ?? null,
-      label: candidate ? candidateTitle(candidate) : `Stop ${position}`,
-      address,
-      suite: candidate?.identity.suite ?? null,
-      appointment_local: stop.appointmentLocal ?? null,
-      scheduled_start_local: start !== null ? formatClockMinutes(start) : null,
-      scheduled_end_local: end !== null ? formatClockMinutes(end) : null,
-      visit_minutes: visitMinutes,
-      opens_at: stopOpt?.opens_at ?? null,
-      closes_at: stopOpt?.closes_at ?? null,
-      access_note: stopOpt?.access_note ?? null,
-      destination_state: stop.destination.state,
-      destination_point: point,
-      directions_url: address
-        ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`
-        : null,
-      fingerprint: `${stop.id}:${stop.appointmentLocal ?? ""}:${visitMinutes}`,
-    };
-  });
-  const legs = stops.slice(1).map((stop, index) => {
-    const previous = stops[index];
-    const stopOpt = options.stops?.[String(stop.position)];
-    const manual = stopOpt?.travel_minutes;
-    return {
-      from_stop_id: previous?.stop_id ?? "",
-      to_stop_id: stop.stop_id,
-      from_position: index + 1,
-      to_position: stop.position,
-      status: manual !== undefined ? ("manual" as const) : ("provider_unavailable" as const),
-      source: manual !== undefined ? ("manual" as const) : ("unavailable" as const),
-      minutes: manual ?? null,
-      buffer_minutes: buffer,
-      distance_meters: null,
-      duration_seconds: null,
-      label: manual !== undefined ? `${manual} min entered travel` : "Driving time not loaded",
-    };
-  });
-  const missingPins = stops.some((stop) => stop.destination_state !== "reviewed");
-  const routeStatus = stops.length <= 1 ? "none" : missingPins ? "missing_coordinates" : "provider_unavailable";
-  const pins = stops.map((stop) => ({
-    stop_id: stop.stop_id,
-    candidate_id: stop.candidate_id,
-    position: stop.position,
-    label: stop.label,
-    address: stop.address,
-    destination_state: stop.destination_state,
-    point: stop.destination_point,
-  }));
-  const points = pins.flatMap((pin) => (pin.point ? [pin.point] : []));
-  const bounds = points.length > 0 ? computeTourMapBounds(points) : null;
-  const itineraryLines = stops.map((stop) => `${stop.position}. ${stop.scheduled_start_local ?? "TBD"} ${stop.label}`);
-  return Promise.resolve({
-    schema_version: 1,
-    date,
-    time_zone: timeZone,
-    source_plan:
-      "planId" in tour.target ? { plan_id: tour.target.planId, base_revision: tour.target.baseRevision } : null,
-    buffer_minutes: buffer,
-    can_finalize: true,
-    suggested_order: stops.map(({ position }) => position),
-    issues: [],
-    route_binding_key: stops.map(({ stop_id }) => stop_id).join(","),
-    route_status: routeStatus,
-    route_provider: null,
-    route_retrieved_at: null,
-    route_map_data_version: null,
-    stops,
-    legs,
-    map: {
-      mode: bounds ? "mapped" : "no_pin_fallback",
-      bounds,
-      pins,
-      route_geometry: null,
-      route_status: routeStatus,
-      basemap: {
-        kind: "tigerweb_transportation",
-        attribution: "U.S. Census Bureau TIGERweb",
-        export_url: null,
-      },
-    },
-    map_sheet: itineraryLines.join("\n"),
-    client_itinerary: itineraryLines.join("\n"),
-  });
+function brandKey(brand: Presentation["brand"]): string {
+  return brand.kind === "approved" ? `approved:${brand.brandId}` : "practice";
 }
 
 export type PresentationBuilderShellOptions = {
@@ -195,6 +70,7 @@ export type PresentationBuilderShellOptions = {
   packetClient?: TourPacketClient | undefined;
   existingPlans?: readonly EditableTourPlanSummary[] | undefined;
   title?: string | undefined;
+  brand?: unknown;
 };
 
 export function mountPresentationBuilderShell(host: HTMLElement, options: PresentationBuilderShellOptions) {
@@ -207,6 +83,12 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
   let approvedAliases: HeadingAlias[] = [];
   let latestPacket: LatestPacketReceipt | undefined;
   let publicationState: PresentationPublicationState | undefined;
+  let previewBrand: Brand | undefined = checkBrand(options.brand);
+  let resolvedBrandKey: string | undefined;
+  let attemptedBrandKey: string | undefined;
+  let brandRequestSeq = 0;
+  let disposed = false;
+  let disposeWebsite = () => {};
 
   const versionBanner = el("div", { class: "presentation-builder-versions", "data-version-banner": "" });
   const tabButtons = new Map<BuilderTab, HTMLButtonElement>();
@@ -274,6 +156,40 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
     el("div", { class: "presentation-builder-grid" }, mainStage, docAside),
   );
 
+  function mountPreview() {
+    disposeWebsite();
+    disposeWebsite = mountWebsitePreview(websitePanel, workspace, {
+      title: options.title ?? "Client presentation",
+      brand: previewBrand,
+      assets: approvedWebsiteAssets(options.deal, workspace.draft?.presentation),
+    });
+  }
+
+  function applyPreviewBrand(nextBrand: Brand | undefined, key?: string) {
+    if (!nextBrand) return;
+    if (key) resolvedBrandKey = key;
+    if (JSON.stringify(previewBrand) === JSON.stringify(nextBrand)) return;
+    previewBrand = nextBrand;
+    mountPreview();
+  }
+
+  async function refreshPreviewBrand() {
+    const draft = workspace.draft;
+    if (disposed || !draft || draft.revision === 0) return;
+    const key = brandKey(draft.presentation.brand);
+    const attempt = `${key}:${draft.revision}`;
+    if (resolvedBrandKey === key || attemptedBrandKey === attempt) return;
+    attemptedBrandKey = attempt;
+    const seq = ++brandRequestSeq;
+    try {
+      const resolved = await readWebsitePreviewBrand(options.deal, fetchImpl);
+      if (disposed || seq !== brandRequestSeq || !resolved) return;
+      applyPreviewBrand(resolved, key);
+    } catch (error) {
+      reportAppFailure("Could not load presentation brand.", error);
+    }
+  }
+
   function selectTab(next: BuilderTab) {
     activeTab = next;
     shell.dataset.activeTab = next;
@@ -288,18 +204,24 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
         panel.hidden = tab !== next;
       }
     }
+    if (next === "website") void refreshPreviewBrand();
   }
 
   function renderVersionBanner() {
     const draftRev = workspace.draft?.revision;
-    const stagedText = draftRev ? `Staged draft · rev ${draftRev}` : "Staged draft · none yet";
+    const stagedText = draftRev ? "Draft saved" : "No staged draft yet";
     const site = publicationState?.website;
     const siteNode = site
       ? el(
           "span",
           { class: "presentation-version-pill", "data-published-website": String(site.websiteRevision) },
-          `Published website · rev ${site.websiteRevision}`,
-          site.url ? [" · ", el("a", { href: site.url, target: "_blank", rel: "noopener noreferrer" }, "Open")] : "",
+          "Published website",
+          site.url
+            ? [
+                " · ",
+                el("a", { href: site.url, target: "_blank", rel: "noopener noreferrer" }, "Open published website"),
+              ]
+            : "",
         )
       : el("span", { class: "deal-client-portal-none" }, "Website not published");
     const tour = publicationState?.tours[0];
@@ -307,7 +229,7 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
       ? el(
           "span",
           { class: "presentation-version-pill", "data-published-tour": String(tour.planRevision) },
-          `Published tour · rev ${tour.planRevision}${tour.pdf ? ` · PDF ${tour.pdf.slice(0, 8)}` : ""}`,
+          tour.pdf ? "Published tour · Tour packet ready" : "Published tour",
         )
       : null;
     versionBanner.replaceChildren(
@@ -329,14 +251,21 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
     getAliases: () => approvedAliases,
   });
   const parcelPanel = mountPresentationParcelPanel(parcelSlot, workspace, { fetchParcel: fetchImpl });
-  const disposeWebsite = mountWebsitePreview(websitePanel, workspace, {
-    title: options.title ?? "Client presentation",
-    brand: DEFAULT_BRAND,
-    assets: new Map(),
-  });
+  mountPreview();
   const tourEditor = mountPresentationTourEditor(tourEditorSlot, {
     workspace,
-    prepareTour: defaultPrepareTour,
+    prepareTour: ({ tour, options: tourOptions, candidates }) =>
+      Promise.resolve(
+        localFallbackProjection(
+          tour,
+          tourOptions,
+          candidates,
+          options.existingPlans ?? [],
+          tour.stops.some((stop) => stop.destination.state !== "reviewed")
+            ? "missing_coordinates"
+            : "provider_unavailable",
+        ),
+      ),
     existingPlans: options.existingPlans,
   });
 
@@ -367,6 +296,10 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
     onPublished(state) {
       publicationState = state;
       renderVersionBanner();
+    },
+    onWebsiteBrand(brand) {
+      const currentKey = workspace.draft ? brandKey(workspace.draft.presentation.brand) : undefined;
+      applyPreviewBrand(brand, currentKey);
     },
   });
 
@@ -403,6 +336,7 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
   const unsubscribeDraft = workspace.subscribe((draft) => {
     packetControl.notifyDraftRevision(draft.revision);
     renderVersionBanner();
+    if (activeTab === "website") void refreshPreviewBrand();
   });
 
   void refreshGuidance();
@@ -414,6 +348,8 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
     refreshGuidance,
     refreshPublication,
     dispose() {
+      disposed = true;
+      brandRequestSeq += 1;
       unsubscribeDraft();
       disposeMedia();
       listingImport.close();

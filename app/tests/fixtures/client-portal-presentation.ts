@@ -109,7 +109,12 @@ export function makeWebsiteReview(revision: number): Json {
     projection: {
       schemaVersion: 1,
       templateVersion: 1,
-      brand: { name: "DoctorCRE", primaryColor: "#14213d", accentColor: "#d97706" },
+      brand: {
+        name: "Example Practice Advisors",
+        disclosure: "Independent brokerage disclosure.",
+        primaryColor: "#1b4332",
+        accentColor: "#c97a2b",
+      },
       assets: [{ id: cropOneId, sha256: digestSha }],
       kind: "website",
       candidates: [

@@ -1,6 +1,6 @@
 import type { Candidate, CandidateInput, PresentationDraft } from "../../../../shared/presentation-wire.ts";
 import { dom } from "../dom.ts";
-import { createPresentationWorkspace, PresentationRequestError, type PresentationWorkspace } from "./workspace.ts";
+import { PresentationRequestError, type PresentationWorkspace } from "./workspace.ts";
 
 const offerings = [
   ["lease", "Lease"],
@@ -200,35 +200,4 @@ export function mountPresentationDraft(host: HTMLElement, workspace: Presentatio
   host.append(rows, status, reload, form);
   workspace.subscribe(showDraft);
   void load();
-}
-
-if (typeof customElements !== "undefined" && !customElements.get("deal-presentation-draft")) {
-  customElements.define(
-    "deal-presentation-draft",
-    class extends HTMLElement {
-      #workspace: PresentationWorkspace | undefined;
-
-      connectedCallback() {
-        const deal = this.dataset.deal;
-        if (!deal || this.#workspace) return;
-        const details = dom(this.ownerDocument).el(
-          "details",
-          { class: "deal-client-portal" },
-          dom(this.ownerDocument).el("summary", null, "Build presentation"),
-        );
-        details.addEventListener("toggle", () => {
-          if (!details.open || this.#workspace) return;
-          this.#workspace = createPresentationWorkspace(deal);
-          mountPresentationDraft(details, this.#workspace);
-        });
-        this.append(details);
-      }
-
-      disconnectedCallback() {
-        this.#workspace?.close();
-        this.#workspace = undefined;
-        this.replaceChildren();
-      }
-    },
-  );
 }

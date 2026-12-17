@@ -5,8 +5,8 @@ import {
 	presentationGuidanceSchema,
 } from "../../../shared/presentation-guidance.ts";
 import {
-	guidanceBodySchema,
 	presentationGuidanceReader,
+	readLivePresentationGuidance,
 } from "../../knowledge/presentation.ts";
 import type { DB } from "../../next-database.d.ts";
 import {
@@ -36,39 +36,14 @@ export function setPresentationGuidanceReader(
 function presentationGuidanceTxReader(
 	tx: Transaction<DB>,
 ): PresentationGuidanceReader {
-	return async ({ dealId, partnerId, effectiveOn }) => {
+	return async (scope) => {
 		const {
 			rows: [prior],
 		} = await sql<{ userId: string | null }>`
 			select current_setting('engine.user_id', true) as "userId"
 		`.execute(tx);
-		await sql`select set_config('engine.user_id', id::text, true)
-			from app_user where id = ${partnerId}::uuid and is_account_partner`.execute(
-			tx,
-		);
 		try {
-			const { rows } = await sql<{
-				itemId: string;
-				version: number;
-				body: unknown;
-			}>`
-				select r.item_id as "itemId", r.version,
-					case when r.notes is json object then r.notes::jsonb end as body
-				from knowledge_item i
-				cross join lateral live_knowledge_revision(i.id, ${effectiveOn}::date) r
-				where i.kind = 'doctrine'
-					and exists (
-						select from knowledge_revision_topic t
-						where (t.item_id, t.version, t.topic) = (r.item_id, r.version, 'doc_behavior')
-					)
-					and r.last_checked_on + 365 > ${effectiveOn}::date
-					and exists (select from deal where id = ${dealId}::uuid)
-				order by r.item_id
-			`.execute(tx);
-			return rows.flatMap(({ body, ...ref }) => {
-				const parsed = guidanceBodySchema.safeParse(body).data;
-				return parsed ? [{ ...parsed, ...ref }] : [];
-			});
+			return await readLivePresentationGuidance(tx, scope);
 		} finally {
 			await sql`select set_config('engine.user_id', ${prior?.userId ?? ""}, true)`.execute(
 				tx,

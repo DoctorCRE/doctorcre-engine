@@ -167,15 +167,22 @@ test(
 
     // Approve media crop from held -> both
     await browser.locator(`[data-media-approval="${cropOneId}"]`).selectOption("Approved for website & tour");
-    await expect(browser.locator("[data-staged-revision]")).toContainText("rev 2");
+    await expect(browser.locator("[data-staged-revision]")).toHaveAttribute("data-staged-revision", "2");
 
-    // Verify Website preview renders both suites
+    // Verify Website preview renders both suites, approved brand, and approved crop URL
     await browser.locator('[data-builder-tab="website"]').click();
     await expect(browser.locator('[data-builder-panel="website"]')).toContainText(
       "100 Example Medical Park, Suite 200",
     );
     await expect(browser.locator('[data-builder-panel="website"]')).toContainText(
       "100 Example Medical Park, Suite 310",
+    );
+    await expect(browser.locator('[data-builder-panel="website"] .website-brand')).toContainText(
+      "Example Practice Advisors",
+    );
+    await expect(browser.locator('[data-builder-panel="website"] .website-card img')).toHaveAttribute(
+      "src",
+      `${presBase}/crops/${cropOneId}`,
     );
 
     // Verify Tour & packet preview generates verified PDF digest
@@ -191,13 +198,15 @@ test(
     await browser.locator("[data-approve-sharing]").check();
     await expect(browser.locator("[data-publish-website]")).toBeEnabled();
     await browser.locator("[data-publish-website]").click();
-    await expect(browser.locator("[data-published-website]")).toContainText("rev 1");
+    await expect(browser.locator("[data-published-website]")).toContainText("Published website");
+    await expect(browser.locator("[data-published-website]")).toHaveAttribute("data-published-website", "1");
 
     // Review & Publish tour
     await browser.locator("[data-review-tour]").click();
     await expect(browser.locator("[data-publish-tour]")).toBeEnabled();
     await browser.locator("[data-publish-tour]").click();
-    await expect(browser.locator("[data-published-tour]")).toContainText("rev 1");
+    await expect(browser.locator("[data-published-tour]")).toContainText("Published tour");
+    await expect(browser.locator("[data-published-tour]")).toHaveAttribute("data-published-tour", "1");
 
     await settled(browser);
     const overflow = await browser.evaluate(

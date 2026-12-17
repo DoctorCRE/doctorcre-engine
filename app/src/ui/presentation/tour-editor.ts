@@ -1,5 +1,10 @@
 import type { Candidate, Presentation, PresentationDraft, Stop } from "../../../../shared/presentation-wire.ts";
-import type { TourItineraryProjection, TourPlanningOptions, TourStopPlanning } from "../../../../shared/tours.ts";
+import type {
+  TourItineraryProjection,
+  TourPlanningIssue,
+  TourPlanningOptions,
+  TourStopPlanning,
+} from "../../../../shared/tours.ts";
 import { dom } from "../dom.ts";
 import { computeTourMapBounds } from "./tour-map.ts";
 import { renderTourPreview } from "./tour-preview.ts";
@@ -105,7 +110,91 @@ function clearChangedOverrides(
   };
 }
 
-function localFallbackProjection(
+function parseClockMinutes(clock: string | null | undefined): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(clock ?? "");
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour >= 0 && hour < 24 && minute >= 0 && minute < 60 ? hour * 60 + minute : null;
+}
+
+function formatClockMinutes(total: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.floor(total)));
+  return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+type ScheduledVisit = { position: number; label: string; start: number; end: number };
+
+function fallbackLegIssue(
+  previous: ScheduledVisit,
+  current: ScheduledVisit,
+  needed: number,
+): TourPlanningIssue | undefined {
+  const gap = current.start - previous.end;
+  if (gap < 0) {
+    return {
+      kind: "overlap",
+      from: previous.position,
+      to: current.position,
+      message: `${previous.label} and ${current.label} overlap or are out of time order.`,
+    };
+  }
+  if (gap < needed) {
+    return {
+      kind: "travel",
+      from: previous.position,
+      to: current.position,
+      message: `${previous.label} to ${current.label} has ${gap} min available and needs ${needed} min with buffer.`,
+    };
+  }
+  return undefined;
+}
+
+function fallbackScheduleIssues(
+  stops: readonly TourItineraryProjection["stops"][number][],
+  legs: readonly TourItineraryProjection["legs"][number][],
+  buffer: number,
+): TourPlanningIssue[] {
+  const issues: TourPlanningIssue[] = [];
+  const scheduled: ScheduledVisit[] = [];
+  for (const [index, stop] of stops.entries()) {
+    const start = parseClockMinutes(stop.scheduled_start_local);
+    if (start === null) continue;
+    const visit: ScheduledVisit = {
+      position: stop.position,
+      label: stop.label,
+      start,
+      end: start + stop.visit_minutes,
+    };
+    const opens = parseClockMinutes(stop.opens_at);
+    const closes = parseClockMinutes(stop.closes_at);
+    if ((opens !== null && visit.start < opens) || (closes !== null && visit.end > closes)) {
+      issues.push({
+        kind: "access",
+        from: null,
+        to: visit.position,
+        message: `${visit.label} falls outside its access window.`,
+      });
+    }
+    const previous = index > 0 ? scheduled.find((item) => item.position === index) : undefined;
+    const legIssue = previous && fallbackLegIssue(previous, visit, (legs[index - 1]?.minutes ?? 0) + buffer);
+    if (legIssue) issues.push(legIssue);
+    for (const prior of scheduled) {
+      if (prior !== previous && visit.start < prior.end && prior.start < visit.end) {
+        issues.push({
+          kind: "overlap",
+          from: prior.position,
+          to: visit.position,
+          message: `${prior.label} and ${visit.label} overlap.`,
+        });
+      }
+    }
+    scheduled.push(visit);
+  }
+  return issues;
+}
+
+export function localFallbackProjection(
   tour: NonNullable<Presentation["tour"]>,
   options: TourPlanningOptions,
   candidates: Presentation["candidates"],
@@ -128,6 +217,8 @@ function localFallbackProjection(
           ? candidateAddress(candidate)
           : label;
     const stopOpt = options.stops?.[String(index + 1)];
+    const visitMinutes = stopOpt?.duration_minutes ?? stop.visitMinutes ?? 30;
+    const startMin = parseClockMinutes(stop.appointmentLocal);
     return {
       stop_id: stop.id,
       candidate_id: stop.candidateId,
@@ -138,8 +229,8 @@ function localFallbackProjection(
       suite: candidate?.identity.suite ?? null,
       appointment_local: stop.appointmentLocal ?? null,
       scheduled_start_local: stop.appointmentLocal ?? null,
-      scheduled_end_local: null,
-      visit_minutes: stopOpt?.duration_minutes ?? stop.visitMinutes ?? 30,
+      scheduled_end_local: startMin !== null ? formatClockMinutes(startMin + visitMinutes) : null,
+      visit_minutes: visitMinutes,
       opens_at: stopOpt?.opens_at ?? null,
       closes_at: stopOpt?.closes_at ?? null,
       access_note: stopOpt?.access_note ?? null,
@@ -185,6 +276,7 @@ function localFallbackProjection(
       },
     ];
   });
+  const issues = fallbackScheduleIssues(stops, legs, buffer);
   const pins = stops.map((stop) => ({
     stop_id: stop.stop_id,
     candidate_id: stop.candidate_id,
@@ -203,8 +295,8 @@ function localFallbackProjection(
     time_zone: timeZone,
     source_plan: sourcePlan,
     buffer_minutes: buffer,
-    can_finalize: true,
-    issues: [],
+    can_finalize: issues.length === 0,
+    issues,
     suggested_order: stops.map((stop) => stop.position),
     route_binding_key: "",
     route_status: stops.length < 2 ? "none" : status,

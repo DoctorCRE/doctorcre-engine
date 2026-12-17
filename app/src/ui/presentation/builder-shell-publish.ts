@@ -8,6 +8,7 @@ import type {
 } from "../../../../shared/presentation-wire.ts";
 import { dom } from "../dom.ts";
 import { readAppResponseJson, reportAppFailure } from "../failure-report.ts";
+import { type Brand, checkBrand } from "./brand.ts";
 import type { GuidanceLessons, StagedLesson } from "./guidance.ts";
 import type { HeadingAlias } from "./listing.ts";
 import { PresentationRequestError, type PresentationWorkspace } from "./workspace.ts";
@@ -264,6 +265,18 @@ export async function readPublicationState(
   return publicationStateSchema.parse(await readAppResponseJson(response, "Could not read publication state."));
 }
 
+export async function readWebsitePreviewBrand(deal: string, fetchImpl: PresentationFetch): Promise<Brand | undefined> {
+  const response = await fetchImpl(`/api/engine/deals/${encodeURIComponent(deal)}/presentation/review`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "website" }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) return undefined;
+  const parsed = reviewSchema.safeParse(await response.json().catch(() => undefined));
+  return parsed.success && parsed.data.kind === "website" ? checkBrand(parsed.data.projection.brand) : undefined;
+}
+
 export function mountMediaApprovalPanel(host: HTMLElement, workspace: PresentationWorkspace) {
   const { el } = dom(host.ownerDocument);
   const status = el("p", { role: "status", class: "deal-client-portal-none" });
@@ -350,6 +363,7 @@ export function mountPublishPanel(
     fetchImpl: PresentationFetch;
     getLatestPacket: () => LatestPacketReceipt | undefined;
     onPublished: (state: PresentationPublicationState) => void;
+    onWebsiteBrand?: ((brand: Brand) => void) | undefined;
   },
 ) {
   const { el } = dom(host.ownerDocument);
@@ -447,7 +461,10 @@ export function mountPublishPanel(
           if (published.kind !== "website") throw new Error("Unexpected publication kind");
           websiteReview = undefined;
           websitePublishKey = undefined;
-          websiteStatus.textContent = `Published website revision ${published.websiteRevision} (${published.url}).`;
+          websiteStatus.replaceChildren(
+            "Website published. ",
+            el("a", { href: published.url, target: "_blank", rel: "noopener noreferrer" }, "Open published website"),
+          );
           await notifyPublicationState();
         })
         .catch((error) => {
@@ -482,16 +499,22 @@ export function mountPublishPanel(
         ? el(
             "p",
             { role: "alert", class: "deal-client-portal-warning" },
-            `Draft changed to revision ${draft?.revision ?? 0}. Review website again before publishing.`,
+            "Draft changed. Review website again before publishing.",
           )
         : "",
       el(
         "p",
         null,
-        `Draft revision ${review.target.revision} · ${review.projection.candidates.length} ${review.projection.candidates.length === 1 ? "property" : "properties"}`,
+        `${review.projection.candidates.length} ${review.projection.candidates.length === 1 ? "property" : "properties"} ready to publish`,
       ),
       el("p", { class: "deal-client-portal-none" }, `Audience: ${audienceText}`),
-      review.url ? el("p", { class: "deal-client-portal-none" }, `URL: ${review.url}`) : "",
+      review.url
+        ? el(
+            "p",
+            { class: "deal-client-portal-none" },
+            el("a", { href: review.url, target: "_blank", rel: "noopener noreferrer" }, "Open published website"),
+          )
+        : "",
       el("h5", null, "Properties shared for feedback"),
       sharingRows,
       el("label", null, approveBox, " Approve sharing these properties for client feedback"),
@@ -509,7 +532,7 @@ export function mountPublishPanel(
     if (!hasStops) {
       tourStatus.textContent = "Stage tour stops before reviewing a tour publication.";
     } else if (!packetReady && !tourReview) {
-      tourStatus.textContent = "Preview tour packet first to verify its PDF digest.";
+      tourStatus.textContent = "Preview tour packet first so it is ready to publish.";
     }
     if (!tourReview) {
       tourReviewBox.replaceChildren();
@@ -549,7 +572,7 @@ export function mountPublishPanel(
           if (published.kind !== "tour") throw new Error("Unexpected publication kind");
           tourReview = undefined;
           tourPublishKey = undefined;
-          tourStatus.textContent = `Published tour revision ${published.planRevision} (PDF ${published.pdf.slice(0, 12)}).`;
+          tourStatus.textContent = "Tour published with tour packet ready.";
           await notifyPublicationState();
         })
         .catch((error) => {
@@ -574,16 +597,12 @@ export function mountPublishPanel(
         ? el(
             "p",
             { role: "alert", class: "deal-client-portal-warning" },
-            `Draft changed to revision ${draft?.revision ?? 0}. Regenerate packet and review tour again.`,
+            "Draft changed. Preview tour packet and review tour again.",
           )
         : "",
-      el(
-        "p",
-        null,
-        `Draft revision ${review.target.revision} · ${review.stops.length} ${review.stops.length === 1 ? "stop" : "stops"} · ${review.timeZone}`,
-      ),
+      el("p", null, `${review.stops.length} ${review.stops.length === 1 ? "stop" : "stops"} · ${review.timeZone}`),
       el("p", { class: "deal-client-portal-none" }, `Audience: ${audienceText}`),
-      el("p", { class: "deal-client-portal-none" }, `Verified PDF digest: ${review.target.pdf.slice(0, 12)}`),
+      el("p", { class: "deal-client-portal-none" }, "Tour packet ready"),
       el(
         "ol",
         { class: "deal-client-portal-list" },
@@ -619,6 +638,8 @@ export function mountPublishPanel(
         if (parsed.kind !== "website") throw new Error("Unexpected review kind");
         websiteReview = parsed;
         websitePublishKey = undefined;
+        const resolvedBrand = checkBrand(parsed.projection.brand);
+        if (resolvedBrand) options.onWebsiteBrand?.(resolvedBrand);
         websiteStatus.textContent = "Website review ready. Confirm sharing approval to publish.";
       })
       .catch(() => {
@@ -657,7 +678,7 @@ export function mountPublishPanel(
         tourStatus.textContent = "Tour review ready.";
       })
       .catch(() => {
-        tourStatus.textContent = "Could not prepare tour review. Check stops, times, and packet digest.";
+        tourStatus.textContent = "Could not prepare tour review. Check stops, times, and tour packet.";
       })
       .finally(() => {
         busy = false;
