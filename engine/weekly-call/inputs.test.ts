@@ -865,3 +865,145 @@ test("expired recorder reservation is displaced on read/write and read-only part
 	);
 	assert.equal(unauth.status, 401);
 });
+
+test("storage calls run while no save holds the call or its inputs", async (t) => {
+	const f = await setupFixture(t);
+	const { bucket } = f.storage;
+	const calls: string[] = [];
+	const unlocked = async (name: string) => {
+		calls.push(name);
+		await f.db.query("begin");
+		try {
+			await f.db.query(
+				"select from weekly_call where id = $1 for update nowait",
+				[f.call],
+			);
+			await f.db.query(
+				"select from weekly_call_input where call_id = $1 for update nowait",
+				[f.call],
+			);
+		} finally {
+			await f.db.query("rollback");
+		}
+	};
+	const { createMultipartUpload, head, put, resumeMultipartUpload } = bucket;
+	bucket.createMultipartUpload = async (key, options) => {
+		await unlocked("createMultipartUpload");
+		return createMultipartUpload(key, options);
+	};
+	bucket.head = async (key) => {
+		await unlocked("head");
+		return head(key);
+	};
+	bucket.put = async (key, value, options) => {
+		await unlocked("put");
+		return put(key, value, options);
+	};
+	bucket.resumeMultipartUpload = (key, uploadId) => {
+		const upload = resumeMultipartUpload(key, uploadId);
+		return {
+			...upload,
+			complete: async (parts) => {
+				await unlocked("complete");
+				return upload.complete(parts);
+			},
+		};
+	};
+
+	const media = await f.sendJson("POST", `/weekly-calls/${f.call}/inputs`, {
+		idempotency_key: randomUUID(),
+		attempt_id: randomUUID(),
+		source_kind: "media",
+		consent_confirmed: true,
+	});
+	assert.equal(media.status, 201);
+	const { input_id: mediaId } = await media.json<{ input_id: string }>();
+	const bytes = new Uint8Array([1, 2, 3, 4]);
+	assert.equal((await f.sendPart(f.call, mediaId, 1, bytes)).status, 201);
+	const sealed = await f.sendJson(
+		"POST",
+		`/weekly-calls/${f.call}/inputs/${mediaId}/complete`,
+		{
+			idempotency_key: randomUUID(),
+			content_sha256: sha256Hex(bytes),
+			byte_count: bytes.byteLength,
+			part_count: 1,
+		},
+	);
+	assert.equal(sealed.status, 200, await sealed.clone().text());
+
+	const pasted = await f.sendJson("POST", `/weekly-calls/${f.call}/inputs`, {
+		idempotency_key: randomUUID(),
+		attempt_id: randomUUID(),
+		source_kind: "text",
+		consent_confirmed: true,
+		text: "Joe: Example Clinic asked for the floor plan.",
+	});
+	assert.equal(pasted.status, 201, await pasted.clone().text());
+	assert.deepEqual(calls, ["createMultipartUpload", "head", "complete", "put"]);
+});
+
+test("a refused or replayed create aborts the upload it staged", async (t) => {
+	const f = await setupFixture(t);
+	const recording = {
+		idempotency_key: randomUUID(),
+		attempt_id: randomUUID(),
+		source_kind: "recording",
+		consent_confirmed: true,
+	};
+	const create = (body: object) =>
+		f.sendJson("POST", `/weekly-calls/${f.call}/inputs`, body);
+	assert.equal((await create(recording)).status, 201);
+	assert.equal((await create(recording)).status, 201);
+	const second = await create({
+		...recording,
+		idempotency_key: randomUUID(),
+		attempt_id: randomUUID(),
+	});
+	assert.equal(second.status, 409);
+	const uploads = [...f.storage.uploads.values()];
+	assert.equal(uploads.length, 3);
+	assert.deepEqual(
+		uploads.map(({ aborted }) => aborted),
+		[false, true, true],
+	);
+});
+
+test("completing over a stored object of another size is refused", async (t) => {
+	const f = await setupFixture(t);
+	const created = await f.sendJson("POST", `/weekly-calls/${f.call}/inputs`, {
+		idempotency_key: randomUUID(),
+		attempt_id: randomUUID(),
+		source_kind: "text",
+		consent_confirmed: true,
+	});
+	const { input_id: inputId } = await created.json<{ input_id: string }>();
+	const {
+		rows: [input],
+	} = await f.db.query<{ object_key: string }>(
+		"select object_key from weekly_call_input where id = $1",
+		[inputId],
+	);
+	assert.ok(input);
+	f.storage.objects.set(input.object_key, {
+		bytes: new Uint8Array(3),
+		contentType: "text/plain",
+	});
+	const text = "Joe: Example Clinic wants a second tour.";
+	const bytes = new TextEncoder().encode(text);
+	const completed = await f.sendJson(
+		"POST",
+		`/weekly-calls/${f.call}/inputs/${inputId}/complete`,
+		{
+			idempotency_key: randomUUID(),
+			content_sha256: sha256Hex(bytes),
+			byte_count: bytes.byteLength,
+			text,
+		},
+	);
+	assert.equal(completed.status, 409);
+	assert.equal(
+		(await completed.json<{ error: string }>()).error,
+		"object_mismatch",
+	);
+});

@@ -7,12 +7,13 @@ import type {
 	weeklyInputProgress,
 } from "../../shared/weekly-call.ts";
 import { isoMillis, Refusal } from "../answer.ts";
-import { isDealNextStep } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 import { readCallNotes } from "./notes.ts";
 import { asDocWorkJob } from "./review.ts";
 import { readRoster } from "./roster.ts";
+
+const isDealNextStep = sql<boolean>`status = 'open' and item_title is null and call_activity_id is null`;
 
 type Snapshot = z.infer<typeof weeklyCallSnapshot>;
 type Partner = Snapshot["viewer"];

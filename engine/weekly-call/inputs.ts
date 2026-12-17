@@ -15,6 +15,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, stampNextSave } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
+import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
 import {
 	WEEKLY_MAX_PARTS,
@@ -429,6 +430,224 @@ function parsePartQuery(
 	return { sha256, byteCount };
 }
 
+function parseCreateRequest(callId: string, body: JsonObject) {
+	const parsed = createInputSchema.safeParse(body);
+	if (!parsed.success) {
+		const fields = [
+			...new Set(parsed.error.issues.map(({ path }) => String(path[0]))),
+		];
+		return new Refusal(422, "invalid_field_value", { fields });
+	}
+	const { source_kind, text } = parsed.data;
+	if (text !== undefined && source_kind !== "text") {
+		return new Refusal(422, "invalid_field_value", { fields: ["text"] });
+	}
+	if (text !== undefined && !validateTextInput(text)) {
+		return new Refusal(422, "invalid_field_value", { fields: ["text"] });
+	}
+	return {
+		call_id: callId,
+		idempotency_key: parsed.data.idempotency_key.toLowerCase(),
+		attempt_id: parsed.data.attempt_id.toLowerCase(),
+		source_kind,
+		consent_confirmed: true as const,
+		...(parsed.data.content_type !== undefined && {
+			content_type: parsed.data.content_type,
+		}),
+		...(text !== undefined && { text }),
+	};
+}
+
+type CreateInputRequest = Exclude<
+	ReturnType<typeof parseCreateRequest>,
+	Refusal
+>;
+
+// R2 holds the object before the save opens, so no transaction waits on storage.
+type StagedInput = {
+	objectKey: string;
+	uploadId: string | null;
+	text: { bytes: Uint8Array; sha256: string } | null;
+};
+
+async function stageInputObject(
+	bucket: WeeklyMediaBucket,
+	req: CreateInputRequest,
+): Promise<StagedInput | Refusal> {
+	const objectKey = weeklyObjectKey();
+	try {
+		if (req.source_kind !== "text") {
+			const { uploadId } = await bucket.createMultipartUpload(objectKey, {
+				httpMetadata: {
+					contentType: req.content_type ?? "application/octet-stream",
+				},
+			});
+			return { objectKey, uploadId, text: null };
+		}
+		const text = req.text === undefined ? null : validateTextInput(req.text);
+		if (!text) return { objectKey, uploadId: null, text };
+		const stored = await bucket.put(objectKey, text.bytes, {
+			httpMetadata: {
+				contentType: req.content_type ?? "text/plain; charset=utf-8",
+			},
+			onlyIf: { etagDoesNotMatch: "*" },
+			sha256: text.sha256,
+		});
+		if (!stored) return new Refusal(503, "database_unavailable");
+		return { objectKey, uploadId: null, text };
+	} catch (error) {
+		console.warn("Weekly call input staging failed:", failureKind(error));
+		return new Refusal(503, "database_unavailable");
+	}
+}
+
+function discardStaged(
+	bucket: WeeklyMediaBucket,
+	staged: StagedInput | Refusal,
+): Promise<void> {
+	if (staged instanceof Refusal) return Promise.resolve();
+	const { objectKey: key, uploadId } = staged;
+	return cleanupR2(
+		bucket,
+		staged.text ? [key] : [],
+		uploadId ? [{ key, uploadId }] : [],
+	);
+}
+
+async function assertInputAllowed(
+	tx: Transaction<DB>,
+	req: CreateInputRequest,
+	ownerId: string,
+	now: Date,
+): Promise<void> {
+	const call = await tx
+		.selectFrom("weekly_call")
+		.select(["id", "ended_at"])
+		.where("id", "=", req.call_id)
+		.forShare()
+		.executeTakeFirst();
+	if (!call) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (req.source_kind !== "recording") return;
+	if (call.ended_at !== null) {
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { reason: "call_ended" }),
+		);
+	}
+	await expireOwnRecorders(tx, req.call_id, ownerId, now);
+	const active = await tx
+		.selectFrom("weekly_call_input")
+		.select(["id", "consented_by_user_id"])
+		.where("call_id", "=", req.call_id)
+		.where("recorder_until", "is not", null)
+		.executeTakeFirst();
+	if (active) {
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { reason: "recorder_active" }),
+		);
+	}
+}
+
+async function insertInput(
+	tx: Transaction<DB>,
+	req: CreateInputRequest,
+	staged: StagedInput,
+	now: Date,
+) {
+	const consentedAt = now.toISOString();
+	const expiresAt = new Date(now.getTime() + WEEKLY_RETENTION_MS).toISOString();
+	const recorderUntil =
+		req.source_kind === "recording"
+			? new Date(now.getTime() + RECORDER_LEASE_MS).toISOString()
+			: null;
+	const {
+		rows: [inserted],
+	} = await sql<{
+		id: string;
+		expires_at: string;
+		recorder_until: string | null;
+	}>`
+		insert into weekly_call_input (
+			call_id, attempt_id, source_kind, consented_by_user_id,
+			consented_at, expires_at, recorder_until, object_key, upload_id
+		) values (
+			${req.call_id}::uuid, ${req.attempt_id}::uuid, ${req.source_kind},
+			${ACTING_USER}, ${consentedAt}::timestamptz, ${expiresAt}::timestamptz,
+			${recorderUntil}::timestamptz, ${staged.objectKey}, ${staged.uploadId}
+		)
+		returning id, ${isoMillis(sql.ref("expires_at"))} as expires_at,
+			case when recorder_until is not null then ${isoMillis(sql.ref("recorder_until"))} end as recorder_until
+	`.execute(tx);
+	if (!inserted) {
+		throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+	}
+	return inserted;
+}
+
+async function createInput(
+	tx: Transaction<DB>,
+	req: CreateInputRequest,
+	staged: StagedInput | Refusal,
+	now: Date,
+	notices: NoticeInput[],
+	duplicateDeleteKeys: string[],
+): Promise<JsonObject> {
+	const ownerId = await actingPartnerId(tx);
+	await assertInputAllowed(tx, req, ownerId, now);
+	if (staged instanceof Refusal) throw new SaveRefusal(staged);
+	const inserted = await insertInput(tx, req, staged, now);
+	if (staged.text) {
+		return sealOrDeduplicate(
+			tx,
+			{
+				id: inserted.id,
+				call_id: req.call_id,
+				consented_by_user_id: ownerId,
+				expires_at: inserted.expires_at,
+				object_key: staged.objectKey,
+			},
+			staged.text.sha256,
+			staged.text.bytes.byteLength,
+			now,
+			notices,
+			duplicateDeleteKeys,
+		);
+	}
+	notices.push({
+		topic: "weekly_call",
+		id: req.call_id,
+		version: null,
+		audience: { kind: "tabs" },
+	});
+	return {
+		input_id: inserted.id,
+		call_id: req.call_id,
+		source_kind: req.source_kind,
+		status: "open",
+		expires_at: inserted.expires_at,
+		recorder_until: inserted.recorder_until,
+		part_max_bytes: WEEKLY_PART_MAX_BYTES,
+	};
+}
+
+// Store only opaque references in save_receipt; never persist raw transcript text.
+function createReceipt(req: CreateInputRequest): JsonObject {
+	const textInfo = req.text !== undefined ? validateTextInput(req.text) : null;
+	return {
+		idempotency_key: req.idempotency_key,
+		call_id: req.call_id,
+		attempt_id: req.attempt_id,
+		source_kind: req.source_kind,
+		consent_confirmed: req.consent_confirmed,
+		...(req.content_type !== undefined && {
+			content_type: req.content_type,
+		}),
+		...(textInfo !== null && {
+			text_sha256: textInfo.sha256,
+			text_bytes: textInfo.bytes.byteLength,
+		}),
+	};
+}
+
 export const weeklyCallInputs = new Hono<WeeklyCallInputsEnv>();
 
 weeklyCallInputs.post("/weekly-calls/:id/inputs", async (c) => {
@@ -441,196 +660,39 @@ weeklyCallInputs.post("/weekly-calls/:id/inputs", async (c) => {
 
 	const now = nowOf(c);
 	const notices: NoticeInput[] = [];
-	const stagedKeys: string[] = [];
-	const stagedUploads: { key: string; uploadId: string }[] = [];
 	const duplicateDeleteKeys: string[] = [];
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const request = isArguments(body) && parseCreateRequest(callId, body);
+	// answerNextSave refuses a body that fails here, so createInput never sees this placeholder.
+	const staged =
+		request && !(request instanceof Refusal)
+			? await stageInputObject(bucket, request)
+			: new Refusal(400, "invalid_json");
 	let committed = false;
 
 	const response = await answerNextSave(
 		c,
 		"weekly-call-input-create",
-		(body) => {
-			const parsed = createInputSchema.safeParse(body);
-			if (!parsed.success) {
-				const fields = [
-					...new Set(parsed.error.issues.map(({ path }) => String(path[0]))),
-				];
-				return new Refusal(422, "invalid_field_value", { fields });
-			}
-			const { source_kind, text } = parsed.data;
-			if (text !== undefined && source_kind !== "text") {
-				return new Refusal(422, "invalid_field_value", { fields: ["text"] });
-			}
-			if (text !== undefined && !validateTextInput(text)) {
-				return new Refusal(422, "invalid_field_value", { fields: ["text"] });
-			}
-			return {
-				call_id: callId,
-				idempotency_key: parsed.data.idempotency_key.toLowerCase(),
-				attempt_id: parsed.data.attempt_id.toLowerCase(),
-				source_kind,
-				consent_confirmed: true as const,
-				...(parsed.data.content_type !== undefined && {
-					content_type: parsed.data.content_type,
-				}),
-				...(text !== undefined && { text }),
-			};
-		},
+		(json) => parseCreateRequest(callId, json),
 		async (tx, req) => {
-			const ownerId = await actingPartnerId(tx);
-			const call = await tx
-				.selectFrom("weekly_call")
-				.select(["id", "ended_at"])
-				.where("id", "=", req.call_id)
-				.forShare()
-				.executeTakeFirst();
-			if (!call) throw new SaveRefusal(new Refusal(404, "not_found"));
-			if (req.source_kind === "recording") {
-				if (call.ended_at !== null) {
-					throw new SaveRefusal(
-						new Refusal(409, "version_conflict", { reason: "call_ended" }),
-					);
-				}
-				await expireOwnRecorders(tx, req.call_id, ownerId, now);
-				const active = await tx
-					.selectFrom("weekly_call_input")
-					.select(["id", "consented_by_user_id"])
-					.where("call_id", "=", req.call_id)
-					.where("recorder_until", "is not", null)
-					.executeTakeFirst();
-				if (active) {
-					throw new SaveRefusal(
-						new Refusal(409, "version_conflict", {
-							reason: "recorder_active",
-						}),
-					);
-				}
-			}
-
-			const objectKey = weeklyObjectKey();
-			const consentedAt = now.toISOString();
-			const expiresAt = new Date(
-				now.getTime() + WEEKLY_RETENTION_MS,
-			).toISOString();
-			const recorderUntil =
-				req.source_kind === "recording"
-					? new Date(now.getTime() + RECORDER_LEASE_MS).toISOString()
-					: null;
-
-			let uploadId: string | null = null;
-			let inlineText: { bytes: Uint8Array; sha256: string } | null = null;
-			if (req.source_kind === "text" && req.text !== undefined) {
-				inlineText = validateTextInput(req.text);
-				if (!inlineText) {
-					throw new SaveRefusal(
-						new Refusal(422, "invalid_field_value", { fields: ["text"] }),
-					);
-				}
-				const stored = await bucket.put(objectKey, inlineText.bytes, {
-					httpMetadata: {
-						contentType: req.content_type ?? "text/plain; charset=utf-8",
-					},
-					onlyIf: { etagDoesNotMatch: "*" },
-					sha256: inlineText.sha256,
-				});
-				if (!stored) {
-					throw new SaveRefusal(new Refusal(503, "database_unavailable"));
-				}
-				stagedKeys.push(objectKey);
-			} else if (req.source_kind !== "text") {
-				const multipart = await bucket.createMultipartUpload(objectKey, {
-					httpMetadata: {
-						contentType: req.content_type ?? "application/octet-stream",
-					},
-				});
-				uploadId = multipart.uploadId;
-				stagedUploads.push({ key: objectKey, uploadId });
-			}
-
-			const {
-				rows: [inserted],
-			} = await sql<{
-				id: string;
-				expires_at: string;
-				recorder_until: string | null;
-			}>`
-				insert into weekly_call_input (
-					call_id, attempt_id, source_kind, consented_by_user_id,
-					consented_at, expires_at, recorder_until, object_key, upload_id
-				) values (
-					${req.call_id}::uuid, ${req.attempt_id}::uuid, ${req.source_kind},
-					${ACTING_USER}, ${consentedAt}::timestamptz, ${expiresAt}::timestamptz,
-					${recorderUntil}::timestamptz, ${objectKey}, ${uploadId}
-				)
-				returning id, ${isoMillis(sql.ref("expires_at"))} as expires_at,
-					case when recorder_until is not null then ${isoMillis(sql.ref("recorder_until"))} end as recorder_until
-			`.execute(tx);
-			if (!inserted) {
-				throw new SaveRefusal(new Refusal(503, "database_unavailable"));
-			}
-
-			if (inlineText) {
-				const sealed = await sealOrDeduplicate(
-					tx,
-					{
-						id: inserted.id,
-						call_id: req.call_id,
-						consented_by_user_id: ownerId,
-						expires_at: inserted.expires_at,
-						object_key: objectKey,
-					},
-					inlineText.sha256,
-					inlineText.bytes.byteLength,
-					now,
-					notices,
-					duplicateDeleteKeys,
-				);
-				committed = true;
-				return sealed;
-			}
-
-			notices.push({
-				topic: "weekly_call",
-				id: req.call_id,
-				version: null,
-				audience: { kind: "tabs" },
-			});
+			const created = await createInput(
+				tx,
+				req,
+				staged,
+				now,
+				notices,
+				duplicateDeleteKeys,
+			);
 			committed = true;
-			return {
-				input_id: inserted.id,
-				call_id: req.call_id,
-				source_kind: req.source_kind,
-				status: "open",
-				expires_at: inserted.expires_at,
-				recorder_until: inserted.recorder_until,
-				part_max_bytes: WEEKLY_PART_MAX_BYTES,
-			};
+			return created;
 		},
 		201,
-		// Store only opaque references in save_receipt; never persist raw transcript text.
-		(req) => {
-			const textInfo =
-				req.text !== undefined ? validateTextInput(req.text) : null;
-			return {
-				idempotency_key: req.idempotency_key,
-				call_id: req.call_id,
-				attempt_id: req.attempt_id,
-				source_kind: req.source_kind,
-				consent_confirmed: req.consent_confirmed,
-				...(req.content_type !== undefined && {
-					content_type: req.content_type,
-				}),
-				...(textInfo !== null && {
-					text_sha256: textInfo.sha256,
-					text_bytes: textInfo.bytes.byteLength,
-				}),
-			};
-		},
+		createReceipt,
 		{ partnerReceipt: true },
 	);
 
 	if (!committed || response.status >= 400) {
-		await cleanupR2(bucket, stagedKeys, stagedUploads);
+		await discardStaged(bucket, staged);
 		return response;
 	}
 	await cleanupR2(bucket, duplicateDeleteKeys, []);
@@ -858,6 +920,127 @@ weeklyCallInputs.get("/weekly-calls/:id/inputs/:input/parts", async (c) => {
 	return c.json(result, 200, { "Cache-Control": "private, no-store" });
 });
 
+type PartTarget = { callId: string; inputId: string; number: number };
+type PartQuery = { sha256: string; byteCount: number };
+type PendingPart = { replayed: false; object_key: string; upload_id: string };
+
+async function readWritableUpload(
+	tx: Transaction<DB>,
+	target: PartTarget,
+	ownerId: string,
+	now: Date,
+): Promise<PendingPart> {
+	await assertOwnedInput(tx, target.callId, target.inputId, ownerId);
+	const {
+		rows: [input],
+	} = await sql<{
+		source_kind: string;
+		consented_by_user_id: string;
+		status: string;
+		expires_at: string;
+		recorder_until: string | null;
+		object_key: string;
+		upload_id: string | null;
+	}>`
+		select source_kind, consented_by_user_id, status,
+			${isoMillis(sql.ref("expires_at"))} as expires_at,
+			case when recorder_until is not null then ${isoMillis(sql.ref("recorder_until"))} end as recorder_until,
+			object_key, upload_id
+		from weekly_call_input
+		where id = ${target.inputId}::uuid and call_id = ${target.callId}::uuid
+		for share
+	`.execute(tx);
+	if (!input) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (input.consented_by_user_id !== ownerId) {
+		throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+	}
+	if (input.source_kind === "text" || !input.upload_id) {
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", { fields: ["source_kind"] }),
+		);
+	}
+	if (input.status !== "open" && input.status !== "incomplete") {
+		throw new SaveRefusal(new Refusal(409, "version_conflict"));
+	}
+	if (weeklyObjectExpired(input.expires_at, now)) {
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { reason: "input_expired" }),
+		);
+	}
+	if (
+		input.source_kind === "recording" &&
+		input.status === "open" &&
+		input.recorder_until !== null &&
+		Date.parse(input.recorder_until) <= now.getTime()
+	) {
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { reason: "recorder_expired" }),
+		);
+	}
+	return {
+		replayed: false,
+		object_key: input.object_key,
+		upload_id: input.upload_id,
+	};
+}
+
+// A reserved part must carry the same bytes; its ETag means the upload already landed.
+function reservedPart(
+	part: { sha256: string; byte_count: number; etag: string | null },
+	query: PartQuery,
+): { replayed: true; etag: string } | null {
+	if (part.sha256 !== query.sha256 || part.byte_count !== query.byteCount) {
+		throw new SaveRefusal(
+			new Refusal(409, "object_mismatch", { reason: "part_conflict" }),
+		);
+	}
+	return part.etag === null ? null : { replayed: true, etag: part.etag };
+}
+
+async function reservePart(
+	tx: Transaction<DB>,
+	target: PartTarget,
+	query: PartQuery,
+	ownerId: string,
+	now: Date,
+): Promise<{ replayed: true; etag: string } | PendingPart> {
+	const pending = await readWritableUpload(tx, target, ownerId, now);
+	const findPart = tx
+		.selectFrom("weekly_call_part")
+		.select(["sha256", "byte_count", "etag"])
+		.where("input_id", "=", target.inputId)
+		.where("number", "=", target.number);
+	const existing = await findPart.executeTakeFirst();
+	if (existing) return reservedPart(existing, query) ?? pending;
+
+	const {
+		rows: [totals],
+	} = await sql<{ total_bytes: number }>`
+		select coalesce(sum(byte_count), 0)::float8 as total_bytes
+		from weekly_call_part
+		where input_id = ${target.inputId}::uuid
+	`.execute(tx);
+	if ((totals?.total_bytes ?? 0) + query.byteCount > WEEKLY_MEDIA_MAX_BYTES) {
+		throw new SaveRefusal(new Refusal(422, "too_large"));
+	}
+
+	const inserted = await tx
+		.insertInto("weekly_call_part")
+		.values({
+			input_id: target.inputId,
+			number: target.number,
+			sha256: query.sha256,
+			byte_count: query.byteCount,
+		})
+		.onConflict((oc) => oc.columns(["input_id", "number"]).doNothing())
+		.returning(["number"])
+		.executeTakeFirst();
+	if (inserted) return pending;
+	return (
+		reservedPart(await findPart.executeTakeFirstOrThrow(), query) ?? pending
+	);
+}
+
 weeklyCallInputs.post(
 	"/weekly-calls/:id/inputs/:input/parts/:number",
 	async (c) => {
@@ -903,137 +1086,10 @@ weeklyCallInputs.post(
 		}
 
 		const now = nowOf(c);
-		const reserved = await runPartnerTx(c, async (tx, ownerId) => {
-			await assertOwnedInput(tx, callId, inputId, ownerId);
-			const {
-				rows: [input],
-			} = await sql<{
-				id: string;
-				call_id: string;
-				source_kind: string;
-				consented_by_user_id: string;
-				status: string;
-				expires_at: string;
-				recorder_until: string | null;
-				object_key: string;
-				upload_id: string | null;
-			}>`
-				select id, call_id, source_kind, consented_by_user_id, status,
-					${isoMillis(sql.ref("expires_at"))} as expires_at,
-					case when recorder_until is not null then ${isoMillis(sql.ref("recorder_until"))} end as recorder_until,
-					object_key, upload_id
-				from weekly_call_input
-				where id = ${inputId}::uuid and call_id = ${callId}::uuid
-				for share
-			`.execute(tx);
-			if (!input) throw new SaveRefusal(new Refusal(404, "not_found"));
-			if (input.consented_by_user_id !== ownerId) {
-				throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
-			}
-			if (input.source_kind === "text" || !input.upload_id) {
-				throw new SaveRefusal(
-					new Refusal(422, "invalid_field_value", { fields: ["source_kind"] }),
-				);
-			}
-			if (input.status !== "open" && input.status !== "incomplete") {
-				throw new SaveRefusal(new Refusal(409, "version_conflict"));
-			}
-			if (weeklyObjectExpired(input.expires_at, now)) {
-				throw new SaveRefusal(
-					new Refusal(409, "version_conflict", { reason: "input_expired" }),
-				);
-			}
-			if (
-				input.source_kind === "recording" &&
-				input.status === "open" &&
-				input.recorder_until !== null &&
-				Date.parse(input.recorder_until) <= now.getTime()
-			) {
-				throw new SaveRefusal(
-					new Refusal(409, "version_conflict", {
-						reason: "recorder_expired",
-					}),
-				);
-			}
-
-			const existing = await tx
-				.selectFrom("weekly_call_part")
-				.select(["sha256", "byte_count", "etag"])
-				.where("input_id", "=", inputId)
-				.where("number", "=", partNumber)
-				.executeTakeFirst();
-			if (existing) {
-				if (
-					existing.sha256 !== query.sha256 ||
-					existing.byte_count !== query.byteCount
-				) {
-					throw new SaveRefusal(
-						new Refusal(409, "object_mismatch", { reason: "part_conflict" }),
-					);
-				}
-				if (existing.etag !== null) {
-					return {
-						replayed: true as const,
-						etag: existing.etag,
-					};
-				}
-				return {
-					replayed: false as const,
-					object_key: input.object_key,
-					upload_id: input.upload_id,
-				};
-			}
-
-			const {
-				rows: [totals],
-			} = await sql<{ total_bytes: number }>`
-				select coalesce(sum(byte_count), 0)::float8 as total_bytes
-				from weekly_call_part
-				where input_id = ${inputId}::uuid
-			`.execute(tx);
-			if (
-				(totals?.total_bytes ?? 0) + query.byteCount >
-				WEEKLY_MEDIA_MAX_BYTES
-			) {
-				throw new SaveRefusal(new Refusal(422, "too_large"));
-			}
-
-			const inserted = await tx
-				.insertInto("weekly_call_part")
-				.values({
-					input_id: inputId,
-					number: partNumber,
-					sha256: query.sha256,
-					byte_count: query.byteCount,
-				})
-				.onConflict((oc) => oc.columns(["input_id", "number"]).doNothing())
-				.returning(["number"])
-				.executeTakeFirst();
-			if (!inserted) {
-				const raced = await tx
-					.selectFrom("weekly_call_part")
-					.select(["sha256", "byte_count", "etag"])
-					.where("input_id", "=", inputId)
-					.where("number", "=", partNumber)
-					.executeTakeFirstOrThrow();
-				if (
-					raced.sha256 !== query.sha256 ||
-					raced.byte_count !== query.byteCount
-				) {
-					throw new SaveRefusal(
-						new Refusal(409, "object_mismatch", { reason: "part_conflict" }),
-					);
-				}
-				if (raced.etag !== null) {
-					return { replayed: true as const, etag: raced.etag };
-				}
-			}
-			return {
-				replayed: false as const,
-				object_key: input.object_key,
-				upload_id: input.upload_id,
-			};
-		});
+		const target = { callId, inputId, number: partNumber };
+		const reserved = await runPartnerTx(c, (tx, ownerId) =>
+			reservePart(tx, target, query, ownerId, now),
+		);
 
 		if (reserved instanceof Response) return reserved;
 		if (reserved.replayed) {
@@ -1119,6 +1175,284 @@ weeklyCallInputs.post(
 	},
 );
 
+function parseCompleteRequest(
+	callId: string,
+	inputId: string,
+	body: JsonObject,
+) {
+	const parsed = completeInputSchema.safeParse(body);
+	if (!parsed.success) {
+		const fields = [
+			...new Set(parsed.error.issues.map(({ path }) => String(path[0]))),
+		];
+		return new Refusal(422, "invalid_field_value", { fields });
+	}
+	return {
+		call_id: callId,
+		input_id: inputId,
+		idempotency_key: parsed.data.idempotency_key.toLowerCase(),
+		content_sha256: parsed.data.content_sha256,
+		byte_count: parsed.data.byte_count,
+		...(parsed.data.part_count !== undefined && {
+			part_count: parsed.data.part_count,
+		}),
+		...(parsed.data.text !== undefined && { text: parsed.data.text }),
+	};
+}
+
+type CompleteRequest = Exclude<
+	ReturnType<typeof parseCompleteRequest>,
+	Refusal
+>;
+
+type CompletingInput = {
+	id: string;
+	call_id: string;
+	source_kind: string;
+	consented_by_user_id: string;
+	status: string;
+	expires_at: string;
+	object_key: string;
+	upload_id: string | null;
+	content_sha256: string | null;
+	byte_count: number | null;
+	extraction_work_id: string | null;
+};
+
+type Assembly =
+	| { objectKey: string; uploadId: null }
+	| {
+			objectKey: string;
+			uploadId: string;
+			parts: { partNumber: number; etag: string }[];
+	  };
+
+// No plan means the planning read failed or found nothing left to assemble.
+type Assembled = "assembled" | "unplanned" | Refusal;
+
+async function readCompletingInput(
+	tx: Transaction<DB>,
+	req: CompleteRequest,
+	ownerId: string,
+	forUpdate: boolean,
+): Promise<CompletingInput> {
+	const {
+		rows: [input],
+	} = await sql<CompletingInput>`
+		select id, call_id, source_kind, consented_by_user_id, status,
+			${isoMillis(sql.ref("expires_at"))} as expires_at,
+			object_key, upload_id, content_sha256, byte_count::float8 as byte_count,
+			extraction_work_id
+		from weekly_call_input
+		where id = ${req.input_id}::uuid and call_id = ${req.call_id}::uuid
+		${forUpdate ? sql`for update` : sql``}
+	`.execute(tx);
+	if (!input) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (input.consented_by_user_id !== ownerId) {
+		throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+	}
+	return input;
+}
+
+// A finished input answers its own retry, or refuses a different one.
+function settledCompletion(
+	input: CompletingInput,
+	req: CompleteRequest,
+): JsonObject | Refusal | null {
+	if (input.status === "discarded") return new Refusal(409, "version_conflict");
+	if (input.status !== "sealed" && input.status !== "excluded") return null;
+	if (
+		input.content_sha256 !== req.content_sha256 ||
+		input.byte_count !== req.byte_count
+	) {
+		return new Refusal(409, "version_conflict");
+	}
+	const sealed = input.status === "sealed";
+	return {
+		input_id: input.id,
+		call_id: input.call_id,
+		status: input.status,
+		duplicate: !sealed,
+		replayed: true,
+		content_sha256: input.content_sha256,
+		byte_count: input.byte_count,
+		extraction_work_id: sealed ? input.extraction_work_id : null,
+		expires_at: input.expires_at,
+	};
+}
+
+function uploadedParts(
+	parts: readonly { number: number; byte_count: number; etag: string | null }[],
+	req: CompleteRequest,
+): { partNumber: number; etag: string }[] | Refusal {
+	if (!parts.length)
+		return new Refusal(409, "file_not_uploaded", { reason: "no_parts" });
+	if (req.part_count !== undefined && parts.length !== req.part_count) {
+		return new Refusal(409, "file_not_uploaded", { reason: "part_gap" });
+	}
+	let totalBytes = 0;
+	const completed: { partNumber: number; etag: string }[] = [];
+	for (const [index, part] of parts.entries()) {
+		if (part.number !== index + 1) {
+			return new Refusal(409, "file_not_uploaded", { reason: "part_gap" });
+		}
+		if (!part.etag) {
+			return new Refusal(409, "file_not_uploaded", { reason: "aborted_part" });
+		}
+		if (
+			index < parts.length - 1 &&
+			part.byte_count < WEEKLY_PART_MIN_NONFINAL_BYTES
+		) {
+			return new Refusal(409, "object_mismatch", {
+				reason: "nonfinal_part_too_small",
+			});
+		}
+		totalBytes += part.byte_count;
+		completed.push({ partNumber: part.number, etag: part.etag });
+	}
+	if (totalBytes !== req.byte_count) {
+		return new Refusal(409, "object_mismatch", { reason: "length_mismatch" });
+	}
+	return completed;
+}
+
+async function planAssembly(
+	tx: Transaction<DB>,
+	req: CompleteRequest,
+	ownerId: string,
+	now: Date,
+): Promise<Assembly | Refusal | null> {
+	await assertOwnedInput(tx, req.call_id, req.input_id, ownerId);
+	const input = await readCompletingInput(tx, req, ownerId, false);
+	if (
+		settledCompletion(input, req) ||
+		weeklyObjectExpired(input.expires_at, now)
+	) {
+		return null;
+	}
+	const objectKey = input.object_key;
+	if (input.source_kind === "text") {
+		return req.byte_count > WEEKLY_TEXT_MAX_BYTES
+			? new Refusal(422, "too_large")
+			: { objectKey, uploadId: null };
+	}
+	if (!input.upload_id) return new Refusal(409, "version_conflict");
+	const parts = await tx
+		.selectFrom("weekly_call_part")
+		.select(["number", "byte_count", "etag"])
+		.where("input_id", "=", input.id)
+		.orderBy("number", "asc")
+		.execute();
+	const uploaded = uploadedParts(parts, req);
+	return uploaded instanceof Refusal
+		? uploaded
+		: { objectKey, uploadId: input.upload_id, parts: uploaded };
+}
+
+async function putCompletedText(
+	bucket: WeeklyMediaBucket,
+	objectKey: string,
+	req: CompleteRequest,
+): Promise<Refusal | null> {
+	const validated = req.text !== undefined ? validateTextInput(req.text) : null;
+	if (
+		!validated ||
+		validated.bytes.byteLength !== req.byte_count ||
+		validated.sha256 !== req.content_sha256
+	) {
+		return new Refusal(422, "invalid_field_value", { fields: ["text"] });
+	}
+	const stored = await bucket.put(objectKey, validated.bytes, {
+		httpMetadata: { contentType: "text/plain; charset=utf-8" },
+		onlyIf: { etagDoesNotMatch: "*" },
+		sha256: validated.sha256,
+	});
+	return stored ? null : new Refusal(503, "database_unavailable");
+}
+
+async function assemble(
+	bucket: WeeklyMediaBucket,
+	assembly: Assembly,
+	req: CompleteRequest,
+): Promise<Refusal | null> {
+	try {
+		// Reconcile a lost completion response by HEADing the unique immutable object first.
+		const existing = await bucket.head(assembly.objectKey);
+		if (existing) {
+			return existing.size === req.byte_count
+				? null
+				: new Refusal(409, "object_mismatch");
+		}
+		if (assembly.uploadId === null) {
+			return await putCompletedText(bucket, assembly.objectKey, req);
+		}
+		const assembled = await bucket
+			.resumeMultipartUpload(assembly.objectKey, assembly.uploadId)
+			.complete(assembly.parts);
+		return assembled.size === req.byte_count
+			? null
+			: new Refusal(409, "object_mismatch");
+	} catch (error) {
+		console.warn("Weekly call input assembly failed:", failureKind(error));
+		return new Refusal(503, "database_unavailable");
+	}
+}
+
+async function assembleCompletion(
+	c: Context<WeeklyCallInputsEnv>,
+	bucket: WeeklyMediaBucket,
+	req: CompleteRequest,
+	now: Date,
+): Promise<Assembled> {
+	const plan = await runPartnerTx(c, (tx, ownerId) =>
+		planAssembly(tx, req, ownerId, now),
+	);
+	if (plan instanceof Response || !plan) return "unplanned";
+	if (plan instanceof Refusal) return plan;
+	return (await assemble(bucket, plan, req)) ?? "assembled";
+}
+
+async function sealCompletion(
+	tx: Transaction<DB>,
+	req: CompleteRequest,
+	assembled: Assembled,
+	now: Date,
+	notices: NoticeInput[],
+	cleanupKeys: string[],
+	abortUploads: { key: string; uploadId: string }[],
+): Promise<JsonObject> {
+	const ownerId = await actingPartnerId(tx);
+	await assertOwnedInput(tx, req.call_id, req.input_id, ownerId);
+	await sql`select pg_advisory_xact_lock(hashtextextended('weekly_input:' || ${req.input_id}::text, 0))`.execute(
+		tx,
+	);
+	const input = await readCompletingInput(tx, req, ownerId, true);
+	const settled = settledCompletion(input, req);
+	if (settled instanceof Refusal) throw new SaveRefusal(settled);
+	if (settled) return settled;
+	if (weeklyObjectExpired(input.expires_at, now)) {
+		if (input.upload_id) {
+			abortUploads.push({ key: input.object_key, uploadId: input.upload_id });
+		}
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { reason: "input_expired" }),
+		);
+	}
+	if (assembled === "unplanned") {
+		throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+	}
+	if (assembled instanceof Refusal) throw new SaveRefusal(assembled);
+	return sealOrDeduplicate(
+		tx,
+		input,
+		req.content_sha256,
+		req.byte_count,
+		now,
+		notices,
+		cleanupKeys,
+	);
+}
+
 weeklyCallInputs.post("/weekly-calls/:id/inputs/:input/complete", async (c) => {
 	const ro = rejectReadOnly(c);
 	if (ro) return ro;
@@ -1134,227 +1468,28 @@ weeklyCallInputs.post("/weekly-calls/:id/inputs/:input/complete", async (c) => {
 	const notices: NoticeInput[] = [];
 	const cleanupKeys: string[] = [];
 	const abortUploads: { key: string; uploadId: string }[] = [];
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const request =
+		isArguments(body) && parseCompleteRequest(callId, inputId, body);
+	const assembled =
+		request && !(request instanceof Refusal)
+			? await assembleCompletion(c, bucket, request, now)
+			: "unplanned";
 
 	const response = await answerNextSave(
 		c,
 		"weekly-call-input-complete",
-		(body) => {
-			const parsed = completeInputSchema.safeParse(body);
-			if (!parsed.success) {
-				const fields = [
-					...new Set(parsed.error.issues.map(({ path }) => String(path[0]))),
-				];
-				return new Refusal(422, "invalid_field_value", { fields });
-			}
-			return {
-				call_id: callId,
-				input_id: inputId,
-				idempotency_key: parsed.data.idempotency_key.toLowerCase(),
-				content_sha256: parsed.data.content_sha256,
-				byte_count: parsed.data.byte_count,
-				...(parsed.data.part_count !== undefined && {
-					part_count: parsed.data.part_count,
-				}),
-				...(parsed.data.text !== undefined && { text: parsed.data.text }),
-			};
-		},
-		async (tx, req) => {
-			const ownerId = await actingPartnerId(tx);
-			await assertOwnedInput(tx, req.call_id, req.input_id, ownerId);
-			await sql`select pg_advisory_xact_lock(hashtextextended('weekly_input:' || ${req.input_id}::text, 0))`.execute(
+		(json) => parseCompleteRequest(callId, inputId, json),
+		(tx, req) =>
+			sealCompletion(
 				tx,
-			);
-			const {
-				rows: [input],
-			} = await sql<{
-				id: string;
-				call_id: string;
-				source_kind: string;
-				consented_by_user_id: string;
-				status: string;
-				expires_at: string;
-				object_key: string;
-				upload_id: string | null;
-				content_sha256: string | null;
-				byte_count: number | null;
-				extraction_work_id: string | null;
-			}>`
-				select id, call_id, source_kind, consented_by_user_id, status,
-					${isoMillis(sql.ref("expires_at"))} as expires_at,
-					object_key, upload_id, content_sha256, byte_count::float8 as byte_count,
-					extraction_work_id
-				from weekly_call_input
-				where id = ${req.input_id}::uuid and call_id = ${req.call_id}::uuid
-				for update
-			`.execute(tx);
-			if (!input) throw new SaveRefusal(new Refusal(404, "not_found"));
-			if (input.consented_by_user_id !== ownerId) {
-				throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
-			}
-			if (input.status === "sealed") {
-				if (
-					input.content_sha256 === req.content_sha256 &&
-					input.byte_count === req.byte_count
-				) {
-					return {
-						input_id: input.id,
-						call_id: input.call_id,
-						status: "sealed",
-						duplicate: false,
-						replayed: true,
-						content_sha256: input.content_sha256,
-						byte_count: input.byte_count,
-						extraction_work_id: input.extraction_work_id,
-						expires_at: input.expires_at,
-					};
-				}
-				throw new SaveRefusal(new Refusal(409, "version_conflict"));
-			}
-			if (input.status === "excluded") {
-				if (
-					input.content_sha256 === req.content_sha256 &&
-					input.byte_count === req.byte_count
-				) {
-					return {
-						input_id: input.id,
-						call_id: input.call_id,
-						status: "excluded",
-						duplicate: true,
-						replayed: true,
-						content_sha256: input.content_sha256,
-						byte_count: input.byte_count,
-						extraction_work_id: null,
-						expires_at: input.expires_at,
-					};
-				}
-				throw new SaveRefusal(new Refusal(409, "version_conflict"));
-			}
-			if (input.status === "discarded") {
-				throw new SaveRefusal(new Refusal(409, "version_conflict"));
-			}
-			if (weeklyObjectExpired(input.expires_at, now)) {
-				if (input.upload_id) {
-					abortUploads.push({
-						key: input.object_key,
-						uploadId: input.upload_id,
-					});
-				}
-				throw new SaveRefusal(
-					new Refusal(409, "version_conflict", { reason: "input_expired" }),
-				);
-			}
-
-			if (input.source_kind === "text") {
-				if (req.byte_count > WEEKLY_TEXT_MAX_BYTES) {
-					throw new SaveRefusal(new Refusal(422, "too_large"));
-				}
-				const existingHead = await bucket.head(input.object_key);
-				if (existingHead) {
-					if (existingHead.size !== req.byte_count) {
-						throw new SaveRefusal(new Refusal(409, "object_mismatch"));
-					}
-				} else {
-					const validated =
-						req.text !== undefined ? validateTextInput(req.text) : null;
-					if (
-						!validated ||
-						validated.bytes.byteLength !== req.byte_count ||
-						validated.sha256 !== req.content_sha256
-					) {
-						throw new SaveRefusal(
-							new Refusal(422, "invalid_field_value", { fields: ["text"] }),
-						);
-					}
-					const stored = await bucket.put(input.object_key, validated.bytes, {
-						httpMetadata: { contentType: "text/plain; charset=utf-8" },
-						onlyIf: { etagDoesNotMatch: "*" },
-						sha256: validated.sha256,
-					});
-					if (!stored) {
-						throw new SaveRefusal(new Refusal(503, "database_unavailable"));
-					}
-				}
-			} else {
-				if (!input.upload_id) {
-					throw new SaveRefusal(new Refusal(409, "version_conflict"));
-				}
-				const parts = await tx
-					.selectFrom("weekly_call_part")
-					.select(["number", "byte_count", "etag"])
-					.where("input_id", "=", input.id)
-					.orderBy("number", "asc")
-					.execute();
-				if (!parts.length) {
-					throw new SaveRefusal(
-						new Refusal(409, "file_not_uploaded", { reason: "no_parts" }),
-					);
-				}
-				if (req.part_count !== undefined && parts.length !== req.part_count) {
-					throw new SaveRefusal(
-						new Refusal(409, "file_not_uploaded", { reason: "part_gap" }),
-					);
-				}
-				let totalBytes = 0;
-				const completedParts: { partNumber: number; etag: string }[] = [];
-				for (let index = 0; index < parts.length; index += 1) {
-					const part = parts[index];
-					if (!part || part.number !== index + 1) {
-						throw new SaveRefusal(
-							new Refusal(409, "file_not_uploaded", { reason: "part_gap" }),
-						);
-					}
-					if (!part.etag) {
-						throw new SaveRefusal(
-							new Refusal(409, "file_not_uploaded", {
-								reason: "aborted_part",
-							}),
-						);
-					}
-					if (
-						index < parts.length - 1 &&
-						part.byte_count < WEEKLY_PART_MIN_NONFINAL_BYTES
-					) {
-						throw new SaveRefusal(
-							new Refusal(409, "object_mismatch", {
-								reason: "nonfinal_part_too_small",
-							}),
-						);
-					}
-					totalBytes += part.byte_count;
-					completedParts.push({ partNumber: part.number, etag: part.etag });
-				}
-				if (totalBytes !== req.byte_count) {
-					throw new SaveRefusal(
-						new Refusal(409, "object_mismatch", { reason: "length_mismatch" }),
-					);
-				}
-
-				// Reconcile a lost completion response by HEADing the unique immutable object first.
-				const existingHead = await bucket.head(input.object_key);
-				if (existingHead) {
-					if (existingHead.size !== totalBytes) {
-						throw new SaveRefusal(new Refusal(409, "object_mismatch"));
-					}
-				} else {
-					const assembled = await bucket
-						.resumeMultipartUpload(input.object_key, input.upload_id)
-						.complete(completedParts);
-					if (assembled.size !== totalBytes) {
-						throw new SaveRefusal(new Refusal(409, "object_mismatch"));
-					}
-				}
-			}
-
-			return sealOrDeduplicate(
-				tx,
-				input,
-				req.content_sha256,
-				req.byte_count,
+				req,
+				assembled,
 				now,
 				notices,
 				cleanupKeys,
-			);
-		},
+				abortUploads,
+			),
 		200,
 		(req) => ({
 			idempotency_key: req.idempotency_key,
