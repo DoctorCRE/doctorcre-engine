@@ -223,8 +223,12 @@ type AiPatternRule = {
 	readonly patterns: readonly RegExp[];
 };
 
-const emojiBulletLine =
-	/^[ \t]*(?:\p{Extended_Pictographic}[\uFE0E\uFE0F\p{Emoji_Modifier}]?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F\p{Emoji_Modifier}]?)*|[0-9#*]\uFE0F?\u20E3)[ \t]+\S/mu;
+const emojiBulletLine = String.raw`[ \t]*(?:(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}[\uFE0E\uFE0F\p{Emoji_Modifier}]?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F\p{Emoji_Modifier}]?)*|[0-9#*]\uFE0F?\u20E3)[ \t]+\S`;
+
+const emojiBulletList = new RegExp(
+	`^${emojiBulletLine}[^\\r\\n]*\\r?\\n${emojiBulletLine}`,
+	"mu",
+);
 
 const aiSlopTokens =
 	/\b(?:delv(?:e[ds]?|ing)|tapestr(?:y|ies)|myriads?|plethora|game[- ]chang(?:ers?|ing)|supercharg(?:e[ds]?|ing)|skyrocket(?:s|ed|ing)?|paradigm\s+shifts?|ever[- ]evolving|cutting[- ]edge|seamless(?:ly)?)\b/gi;
@@ -233,9 +237,9 @@ const aiPatternRules: readonly AiPatternRule[] = [
 	{
 		category: "contrast-reframe template",
 		patterns: [
-			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+just\b[^.!?\n;:—]{1,100}[,;.:\u2014]\s*(?:it's|it is|they're|they are)\b/i,
-			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+about\b[^.!?\n;:—]{1,100}[,;.:\u2014]\s*(?:it's|it is|they're|they are)\s+about\b/i,
-			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+(?:optional|a luxury|a perk|a nice-to-have)\b[^.!?\n;:—]{0,40}[,;.:\u2014]\s*(?:it's|it is|they're|they are)\s+(?:essential|mandatory|critical|required|non-negotiable|a necessity|a must)\b/i,
+			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+just\b[^.!?\n;:\u2013\u2014]{1,100}(?:[,;.:\u2013\u2014]\s*|[ \t]+-[ \t]+)(?:it's|it is|they're|they are)\b/i,
+			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+about\b[^.!?\n;:\u2013\u2014]{1,100}(?:[,;.:\u2013\u2014]\s*|[ \t]+-[ \t]+)(?:it's|it is|they're|they are)\s+about\b/i,
+			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+(?:optional|a luxury|a perk|a nice-to-have)\b[^.!?\n;:\u2013\u2014]{0,40}(?:[,;.:\u2013\u2014]\s*|[ \t]+-[ \t]+)(?:it's|it is|they're|they are)\s+(?:essential|mandatory|critical|required|non-negotiable|a necessity|a must)\b/i,
 		],
 	},
 	{
@@ -258,7 +262,7 @@ const aiPatternRules: readonly AiPatternRule[] = [
 		patterns: [
 			/\bin\s+today's\s+fast[- ]paced\b/i,
 			/\bin\s+(?:the|an?)\s+ever[- ]evolving\b/i,
-			/\bin\s+an\s+era\s+(?:where|of)\b/i,
+			/\bin\s+an\s+era\s+where\b/i,
 			/\blet(?:'s|\s+us)\s+dive\s+into\b/i,
 			/\blet(?:'s|\s+us)\s+take\s+a\s+closer\s+look\b/i,
 		],
@@ -276,7 +280,7 @@ const aiPatternRules: readonly AiPatternRule[] = [
 	},
 	{
 		category: "emoji-prefixed bullet line",
-		patterns: [emojiBulletLine],
+		patterns: [emojiBulletList],
 	},
 ];
 

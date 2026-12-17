@@ -89,6 +89,30 @@ test("aiPatternFindings flags structural AI writing patterns with block labels a
 			"It\u2019s not just rent, it\u2019s your practice\u2019s runway.",
 			"contrast-reframe template",
 		],
+		[
+			"It's not just a lease \u2013 it's a growth plan.",
+			"contrast-reframe template",
+		],
+		[
+			"It's not just a lease - it's a growth plan.",
+			"contrast-reframe template",
+		],
+		[
+			"It's not about square footage \u2013 it's about patient flow.",
+			"contrast-reframe template",
+		],
+		[
+			"It's not about square footage - it's about patient flow.",
+			"contrast-reframe template",
+		],
+		[
+			"A lease audit isn't a nice-to-have \u2013 it's essential.",
+			"contrast-reframe template",
+		],
+		[
+			"A lease audit isn't a nice-to-have - it's essential.",
+			"contrast-reframe template",
+		],
 		["No fluff. No jargon. Just clear lease terms.", "slogan fragment triplet"],
 		["No hype, no pressure, just numbers.", "slogan fragment triplet"],
 		["The result? Higher base rent for five years.", "teaser transition"],
@@ -142,10 +166,6 @@ test("aiPatternFindings flags structural AI writing patterns with block labels a
 		],
 		[
 			"Check these before renewal:\n✅ Renewal notice deadline\n✅ CAM cap terms",
-			"emoji-prefixed bullet line",
-		],
-		[
-			"👉 Read the assignment clause before signing.",
 			"emoji-prefixed bullet line",
 		],
 		[
@@ -211,8 +231,15 @@ test("aiPatternFindings has zero false positives on plainspoken healthcare CRE c
 		"The notice isn't about rent. It's due in 90 days.",
 		"We had no broker. No lease was signed. Just a quick tour.",
 		"Here's why the 180-day notice window matters for dental tenants.",
+		"In an era of 7% rates, renewal terms matter.",
 		"Check your renewal notice deadline before comparing a move. 😊",
 		"Happy to walk through the CAM reconciliation anytime! 🙌",
+		"📍 Plano, TX: 4,200 SF second-generation dental suite now available.",
+		"🦷 New dental suite available near the hospital.",
+		"👉 Read the assignment clause before signing.",
+		"© 2026 Example Realty",
+		"© 2026 Example Realty\n® Registered brokerage mark\n™ Practice Realty",
+		"📍 Plano, TX: 4,200 SF suite available.\n\n👉 Message us for the floor plan.",
 		"Checklist:\n• Renewal notice deadline\n• CAM cap\n• Parking ratio",
 		"Steps:\n- Pull the original lease\n- Calendar the notice date",
 		"Steps:\n1. Pull the original lease\n2. Calendar the notice date",
