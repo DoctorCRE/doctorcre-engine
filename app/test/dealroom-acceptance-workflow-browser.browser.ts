@@ -1672,7 +1672,8 @@ for (const [name, query, message] of [
       PARTNER_APP: {
         fetch: async (request: Request) => {
           const path = new URL(request.url).pathname;
-          if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-qa-joe" });
+          if (path === "/auth/session")
+            return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-qa-joe" });
           if (path === "/api/engine/weekly-reviews") return Response.json({ items: [] });
           return Response.json(bootProspect);
         },
@@ -3227,7 +3228,8 @@ for (const width of [1440, 390]) {
       PARTNER_APP: {
         fetch: async (request: Request) => {
           const path = new URL(request.url).pathname;
-          if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-qa-joe" });
+          if (path === "/auth/session")
+            return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-qa-joe" });
           return Response.json(path === "/api/engine/weekly-reviews" ? { items: [] } : board);
         },
       },
