@@ -40,7 +40,7 @@ import {
   scenarioInputsFromOffer,
   TERM_FIELD_ROWS,
 } from "./offer-rounds.ts";
-import { modeledFromScenario, NegotiationBrief } from "./offer-rounds-negotiation.tsx";
+import { modeledFromScenario, NegotiationBrief, VisualComparisonStrip } from "./offer-rounds-negotiation.tsx";
 
 export { mountDealRfpLoi } from "./deal-rfp-loi";
 
@@ -497,7 +497,7 @@ function CounterofferModeler({
       {emailPreview && (
         <section className="offer-draft-preview" aria-label="Counteroffer email draft">
           <h4>Counter email draft (unsent)</h4>
-          <p>Review recipients and terms before sending. Nothing is sent from Documents.</p>
+          <p>Review recipients and terms before sending. Nothing is sent from Deal Analysis.</p>
           <p>
             <strong>Subject:</strong> {emailPreview.subject}
           </p>
@@ -575,6 +575,8 @@ export function OfferRoundsPanel({
         <p>Highlights show changes from the previous round. — means omitted. 0 means zero.</p>
       </div>
 
+      <VisualComparisonStrip groups={groups} />
+
       {groups.map((group) => (
         <article className="offer-property-group" key={group.propertyId} data-offer-property={group.propertyId}>
           <header className="offer-property-header">
@@ -622,11 +624,12 @@ export function OfferRoundsPanel({
 
                     <dl className="offer-terms-list">
                       {TERM_FIELD_ROWS.map((field) => {
-                        const formatted = formatTermValue(field.key, offer);
                         const change = entry.changes[field.key];
                         const isChanged =
                           change.kind === "changed" || change.kind === "added" || change.kind === "cleared";
-                        const isUnknown = formatted === "—";
+                        const isOtherTerms = field.key === "other_terms";
+                        const formatted = isOtherTerms ? "—" : formatTermValue(field.key, entry.displayOffer);
+                        const isUnknown = isOtherTerms ? entry.otherTermsBullets.length === 0 : formatted === "—";
                         return (
                           <div
                             className="offer-term-row"
@@ -636,16 +639,29 @@ export function OfferRoundsPanel({
                           >
                             <dt>{field.label}</dt>
                             <dd>
-                              <span className="offer-term-value" data-unknown={isUnknown ? "true" : "false"}>
-                                {isUnknown ? (
-                                  <>
-                                    <span aria-hidden="true">{formatted}</span>
-                                    <span className="sr-only">Not stated</span>
-                                  </>
-                                ) : (
-                                  formatted
-                                )}
-                              </span>
+                              {isOtherTerms && !isUnknown ? (
+                                <ul className="offer-other-terms-list">
+                                  {entry.otherTermsBullets.map((bullet) => (
+                                    <li key={`${bullet.label ?? "note"}:${bullet.text}`}>
+                                      {bullet.label && (
+                                        <strong className="offer-other-term-label">{bullet.label}: </strong>
+                                      )}
+                                      <span>{bullet.text}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <span className="offer-term-value" data-unknown={isUnknown ? "true" : "false"}>
+                                  {isUnknown ? (
+                                    <>
+                                      <span aria-hidden="true">—</span>
+                                      <span className="sr-only">Not stated</span>
+                                    </>
+                                  ) : (
+                                    formatted
+                                  )}
+                                </span>
+                              )}
                               {isChanged && (
                                 <span
                                   className="offer-change-badge"
@@ -735,7 +751,7 @@ export function OfferRoundsPanel({
       ))}
 
       <NegotiationBrief
-        offers={parsed}
+        groups={groups}
         propertyLabels={labelMap}
         documentNames={docNameMap}
         modeled={modeled?.offer_id === selectedContext?.offer.id ? modeled : null}

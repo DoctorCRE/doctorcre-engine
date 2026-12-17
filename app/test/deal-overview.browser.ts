@@ -1076,7 +1076,13 @@ for (const height of [599, 640])
       phase_change: automaticMove,
     });
     const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
-    assert.deepEqual(await tabs.getByRole("tab").allTextContents(), ["Overview", "Plan", "Documents", "Client portal"]);
+    assert.deepEqual(await tabs.getByRole("tab").allTextContents(), [
+      "Overview",
+      "Plan",
+      "Documents",
+      "Client portal",
+      "Deal Analysis",
+    ]);
     const outer = page.locator("#appMainSlot");
     const fits = () => outer.evaluate((node) => node.scrollHeight <= node.clientHeight && node.scrollTop === 0);
     const signing = page.getByRole("button", { name: "Signing expected Dec 5" });
@@ -1115,7 +1121,7 @@ test("an expanded sidebar keeps the deal header on a single row at 1440px", asyn
     { theme: "light" },
   );
   const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
-  await expect(tabs.getByRole("tab")).toHaveCount(4);
+  await expect(tabs.getByRole("tab")).toHaveCount(5);
   const fill = await tabs.evaluate((node) => {
     const probe = document.createElement("span");
     probe.style.backgroundColor = "var(--bg-raised)";
@@ -1480,8 +1486,8 @@ for (const [width, height] of [
     await expect(tab).toHaveAttribute("aria-selected", "true");
     assert.deepEqual(
       await strip.getByRole("tab").allTextContents(),
-      ["Overview", "Plan", "Documents", "Client portal"],
-      "all four tabs are offered",
+      ["Overview", "Plan", "Documents", "Client portal", "Deal Analysis"],
+      "all five tabs are offered",
     );
     const [tabBox, stripBox] = [await tab.boundingBox(), await strip.boundingBox()];
     assert.ok(tabBox && stripBox);
@@ -1505,9 +1511,9 @@ for (const [width, height] of [
         }, end);
       await expect.poll(cue).toEqual({
         selected: "tab-client-portal",
-        overflows: width < 390,
+        overflows: true,
         atEndpoint: true,
-        display: end || width >= 390 ? "none" : "grid",
+        display: end ? "none" : "grid",
       });
     }
   });

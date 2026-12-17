@@ -23,6 +23,7 @@ const options = { tags: ["regression", "spatial"], requires: ["browser"], retrie
 // filed or open. Files scroll above the drop zone, offer rounds scroll beside them, and a file's text splits evenly
 // between its pages and its comments inside one screen-tall view.
 const documentsPath = (id: string) => `/deals?deal=${id}&tab=documents&mode=live`;
+const analysisPath = (id: string) => `/deals?deal=${id}&tab=analysis&mode=live`;
 const states = [
   ["sparse", sparseDocumentsId, sparseDocumentsRoom],
   ["populated", populatedDealId, populatedDealRoom],
@@ -49,18 +50,17 @@ for (const [state, id, room] of states)
         await app.open(documentsPath(id));
         await expect(browser.locator("#workspace-documents .deal-document-list li").first()).toBeVisible();
         await expect(browser.locator("#workspace-documents .deal-file-drop")).toBeVisible();
-        if (state === "rich") await expect(browser.locator("#workspace-documents .offer-rounds")).toBeVisible();
+        await expect(browser.locator("#workspace-documents .offer-rounds")).toHaveCount(0);
         await settled(browser);
         const list = await documentsFit(browser);
         const report = `${state} ${viewport.width}x${viewport.height}`;
         expectDocumentsFit(list, `${report} list: ${JSON.stringify(list)}`);
         expect(list.firstRecord, report).toBeLessThanOrEqual(viewport.width >= 1280 ? 200 : 220);
-        // Filed files precede the drop zone, which stays in view at the foot of their column.
+        // Filed files precede the drop zone, which stays in view at the foot of the full-width pane.
         expect(list.dropBelowFiles, report).toBe(true);
         if (state !== "rich") continue;
-        expect(list.offersShare, report).toBeGreaterThanOrEqual(0.45);
 
-        // A long upload queue scrolls inside its tray; the drop zone stays in view and clear of the rounds.
+        // A long upload queue scrolls inside its tray; the drop zone stays in view.
         await dropRefusedFiles(browser, 8);
         await expect(browser.locator("#workspace-documents .deal-upload-queue li")).toHaveCount(8);
         await settled(browser);
@@ -85,10 +85,17 @@ for (const [state, id, room] of states)
         await browser.keyboard.press("Escape");
         await expect(browser.locator(".deal-document-text[open]")).toHaveCount(0);
 
-        await browser.locator("#workspace-documents .offer-try-btn").first().click();
-        await expect(browser.locator("#workspace-documents .offer-counter-modeler")).toBeVisible();
+        // Deal Analysis hosts offer rounds full-width in its own tab.
+        await browser.locator("#tab-analysis").click();
+        await expect(browser.locator("#workspace-analysis .offer-rounds")).toBeVisible();
         await settled(browser);
-        const trying = await documentsFit(browser);
+        const analysis = await documentsFit(browser, "workspace-analysis");
+        expectDocumentsFit(analysis, `${report} analysis: ${JSON.stringify(analysis)}`);
+        expect(analysis.offersShare, report).toBeGreaterThanOrEqual(0.9);
+        await browser.locator("#workspace-analysis .offer-try-btn").first().click();
+        await expect(browser.locator("#workspace-analysis .offer-counter-modeler")).toBeVisible();
+        await settled(browser);
+        const trying = await documentsFit(browser, "workspace-analysis");
         expectDocumentsFit(trying, `${report} trying: ${JSON.stringify(trying)}`);
         // Opening the working copy brings it into the rounds' pane.
         expect(trying.modelerInView, report).toBe(true);
@@ -136,7 +143,8 @@ test("B3 Deal Documents reads top to bottom on a phone and a small touch screen"
     await browser.setViewport(viewport);
     await app.open(documentsPath(richDocumentsId));
     await expect(browser.locator("#workspace-documents .deal-document-list li").first()).toBeVisible();
-    await expect(browser.locator("#workspace-documents .offer-rounds")).toBeVisible();
+    await expect(browser.locator("#workspace-documents .deal-file-drop")).toBeVisible();
+    await expect(browser.locator("#workspace-documents .offer-rounds")).toHaveCount(0);
     await expectTouch(browser);
     await settled(browser);
     const phone = await documentsPhone(browser);
@@ -185,7 +193,8 @@ for (const [theme, assist] of [
       await stubDocuments(app, browser, richDocumentsId, richDocumentsRoom);
       if (!(await isPhone(browser))) await browser.setViewport({ width: 1440, height: 900 });
       await app.open(documentsPath(richDocumentsId));
-      await expect(browser.locator("#workspace-documents .offer-rounds")).toBeVisible();
+      await expect(browser.locator("#workspace-documents .deal-document-list li").first()).toBeVisible();
+      await expect(browser.locator("#workspace-documents .deal-file-drop")).toBeVisible();
       await browser.evaluate(
         ([theme, assist]) => {
           document.documentElement.dataset.theme = theme;
@@ -194,19 +203,33 @@ for (const [theme, assist] of [
         },
         [theme, assist] as const,
       );
-      await browser.locator("#workspace-documents .offer-try-btn").first().click();
-      await expect(browser.locator("#workspace-documents .offer-counter-modeler input").first()).toBeVisible();
       await settled(browser);
-      const filed = await documentsContrast(browser);
+      const filed = await documentsContrast(browser, "workspace-documents");
       await browser.locator("#workspace-documents [data-open-document-text]").first().click();
       await expect(browser.locator(".deal-document-text[open] .clause-page-surface")).toBeVisible();
       await settled(browser);
-      const text = await documentsContrast(browser);
-      for (const [state, { text: words, marks }] of Object.entries({ filed, text })) {
+      const text = await documentsContrast(browser, "workspace-documents");
+      await browser.keyboard.press("Escape");
+      await expect(browser.locator(".deal-document-text[open]")).toHaveCount(0);
+      await app.open(analysisPath(richDocumentsId));
+      await expect(browser.locator("#workspace-analysis .offer-rounds")).toBeVisible();
+      await browser.evaluate(
+        ([theme, assist]) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.colorAssist = assist;
+          return null;
+        },
+        [theme, assist] as const,
+      );
+      await browser.locator("#workspace-analysis .offer-try-btn").first().click();
+      await expect(browser.locator("#workspace-analysis .offer-counter-modeler input").first()).toBeVisible();
+      await settled(browser);
+      const analysis = await documentsContrast(browser, "workspace-analysis");
+      for (const [state, { text: words, marks }] of Object.entries({ filed, text, analysis })) {
         expect(words, `text under 4.5:1 in the ${state}`).toEqual([]);
         expect(marks, `fields, buttons, pills, marks and fold cues under 3:1 in the ${state}`).toEqual([]);
       }
-      expect(filed.measured, "the open controls were measured").toEqual(
+      expect([...filed.measured, ...analysis.measured], "the open controls were measured").toEqual(
         expect.arrayContaining([
           "Open text edge",
           "drop zone edge",
@@ -218,7 +241,7 @@ for (const [theme, assist] of [
           "focus ring",
         ]),
       );
-      expect(filed.measured, "the unstated term's placeholder was measured").toEqual(
+      expect(analysis.measured, "the unstated term's placeholder was measured").toEqual(
         expect.arrayContaining(["Not stated placeholder"]),
       );
       expect(text.measured, "the text view's controls were measured").toEqual(
@@ -316,10 +339,10 @@ function dropRefusedFiles(browser: Browser, count: number) {
 }
 
 type DocumentsFit = Awaited<ReturnType<typeof documentsFit>>;
-function documentsFit(browser: Browser) {
-  return browser.evaluate(() => {
+function documentsFit(browser: Browser, rootId = "workspace-documents") {
+  return browser.evaluate((id) => {
     const slot = document.getElementById("appMainSlot");
-    const root = document.getElementById("workspace-documents");
+    const root = document.getElementById(id);
     const surface = root?.getBoundingClientRect();
     const files = root?.querySelector('[data-detail-read="filed-documents"]');
     const offers = root?.querySelector("#dealOfferRounds:not(:empty)");
@@ -391,7 +414,7 @@ function documentsFit(browser: Browser) {
         .filter((node) => node.checkVisibility() && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
     };
-  });
+  }, rootId);
 }
 function expectDocumentsFit(fit: DocumentsFit, report: string) {
   expect(fit.page, report).toBeLessThanOrEqual(0);
@@ -459,8 +482,8 @@ function documentsPhone(browser: Browser) {
 }
 
 /** Text against what is behind it; fields, buttons, pills, the changed and chosen marks and fold cues against their pane. */
-function documentsContrast(browser: Browser) {
-  return browser.evaluate(() => {
+function documentsContrast(browser: Browser, rootId = "workspace-documents") {
+  return browser.evaluate((id) => {
     const channels = (color: string) => {
       const probe = document.createElement("canvas").getContext("2d");
       if (!probe) return [0, 0, 0, 0];
@@ -493,7 +516,7 @@ function documentsContrast(browser: Browser) {
       return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
     };
     const dialog = document.querySelector(".deal-document-text[open]");
-    const root = dialog ?? document.getElementById("workspace-documents");
+    const root = dialog ?? document.getElementById(id);
     const text = [...(root?.querySelectorAll("*") ?? [])]
       .filter(
         (node) =>
@@ -579,5 +602,5 @@ function documentsContrast(browser: Browser) {
       marks: marks.filter(([, value]) => value < 3).map(([name, value]) => `${name} ${value.toFixed(2)}`),
       measured: [...new Set([...marks, ...placeholders].map(([name]) => name))],
     };
-  });
+  }, rootId);
 }

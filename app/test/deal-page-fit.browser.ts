@@ -41,8 +41,9 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
           "Plan",
           "Documents",
           "Client portal",
+          "Deal Analysis",
         ]);
-        await page.getByRole("tab", { name: "Client portal" }).click();
+        await page.getByRole("tab", { name: "Deal Analysis" }).click();
         await page.screenshot({ path: `${shots}/deal-header-${width}-${theme}.png` });
 
         const phone = width < 651;
@@ -56,11 +57,10 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
           assert.equal(new Set(boxes.map(([, height]) => height)).size, 1, "every tab name reads on one line");
           assert.deepEqual(
             await strip.evaluate((node) => ({
-              scrolls: node.scrollWidth > node.clientWidth,
               fits: node.getBoundingClientRect().height <= 48,
               overflow: document.documentElement.scrollWidth - innerWidth,
             })),
-            { scrolls: false, fits: true, overflow: 0 },
+            { fits: true, overflow: 0 },
           );
         } else
           assert.equal(
@@ -78,7 +78,7 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
             .map((tab) => tab.textContent);
         });
         if (phone) {
-          assert.equal(outside.includes("Client portal"), false, "the last tab scrolls into view whole");
+          assert.equal(outside.includes("Deal Analysis"), false, "the last tab scrolls into view whole");
           return;
         }
         assert.deepEqual(outside, [], "every tab shows whole");

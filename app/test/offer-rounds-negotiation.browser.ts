@@ -51,10 +51,14 @@ const offers = [
   }),
   offer(3, {
     rent_per_sf_yr: 28.5,
-    other_terms: "Landlord may relocate tenant with notice",
+    ti_per_sf: 15,
+    free_rent_months: 3,
+    term_months: 60,
+    other_terms:
+      "Escalator: 3% annual Options: three 5-year renewal options Note: Landlord may relocate tenant with notice (open-loops #83)",
     documents: [{ document_id: comparisonFile, version: 2 }],
   }),
-  offer(4, { property_id: propB, from_role: "landlord", rent_per_sf_yr: 22.75 }),
+  offer(4, { property_id: propB, from_role: "landlord", status: "unknown", rent_per_sf_yr: 22.75 }),
   offer(5, {
     property_id: propB,
     from_party_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
@@ -126,6 +130,36 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
       );
       const grid = page.getByRole("region", { name: "Negotiation grid", exact: true });
       await grid.waitFor();
+
+      // Visual comparison summary strip renders above rounds with proportional bars and no ambiguous All-properties headline.
+      const visual = page.getByRole("region", { name: "Visual comparison", exact: true });
+      await visual.waitFor();
+      assert.equal(await visual.locator("[data-visual-metric]").count(), 4);
+      assert.equal(await visual.locator(".offer-visual-headline").count(), 0);
+      assert.ok((await visual.locator('[data-visual-metric="rent_per_sf_yr"] [data-visual-bar]').count()) >= 3);
+      await visual.getByRole("button", { name: internalLabel }).click();
+      assert.match(
+        (await visual.locator('[data-visual-metric="rent_per_sf_yr"] .offer-visual-figure').textContent()) ?? "",
+        /\$28\.50\/SF\/yr/,
+      );
+      await visual.getByRole("button", { name: "All properties" }).click();
+      assert.equal(await visual.locator(".offer-visual-headline").count(), 0);
+
+      // Other terms render as clean <ul><li> bullets, backfill Annual escalation, and strip internal tracking tags.
+      const round3 = page.locator('[data-offer-round="3"]');
+      const bullets = round3.locator('[data-term-field="other_terms"] ul li');
+      assert.equal(await bullets.count(), 2);
+      assert.match((await bullets.nth(0).textContent()) ?? "", /^Options:\s*three 5-year renewal options$/);
+      assert.match((await bullets.nth(1).textContent()) ?? "", /^Note:\s*Landlord may relocate tenant with notice$/);
+      assert.match((await round3.locator('[data-term-field="escalation_pct"]').textContent()) ?? "", /3%\/yr/);
+      assert.doesNotMatch((await page.locator("main").textContent()) ?? "", /open-loops/i);
+
+      // Unknown round status uses quiet muted label instead of "Status not recorded".
+      assert.match(
+        (await page.locator('[data-offer-round="4"] .offer-status-pill').textContent()) ?? "",
+        /^No status$/,
+      );
+      assert.doesNotMatch((await page.locator("main").textContent()) ?? "", /Status not recorded/);
       const table = grid.locator(`[data-negotiation-property="${propA}"]`);
       assert.deepEqual(
         await table
@@ -137,6 +171,9 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
         (await table.locator('[data-term="rent_per_sf_yr"]').textContent()) ?? "",
         /\$28\.50\/SF\/yr\$26\.00\/SF\/yr/,
       );
+      // Negotiation grid agrees with Round 3's backfilled escalation and does not duplicate Escalator as a custom clause.
+      assert.match((await table.locator('[data-term="escalation_pct"]').textContent()) ?? "", /Annual escalation3%—/);
+      assert.doesNotMatch((await table.textContent()) ?? "", /Escalator:\s*3% annual/);
       assert.equal(await table.locator('[data-clause="relocation"]').getAttribute("data-clause-status"), "redline");
       assert.equal(await table.locator('[data-clause="exclusive"]').getAttribute("data-clause-status"), "requested");
       assert.match(

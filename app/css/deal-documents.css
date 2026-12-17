@@ -1,9 +1,9 @@
 /*
- * A deal's Documents (flows B3): the filed files, the drop zone and filed offer rounds.
- * Offer rounds read as one ledger: each property's rounds sit side by side on hairline seams and each term is one
- * line, so rounds compare across without a card per term.
+ * A deal's Documents and Deal Analysis tabs (flows B3): filed files live full-width on Documents,
+ * while filed offer rounds, visual LOI comparison, and counteroffer modeling live full-width on Deal Analysis.
  */
 #workspace-documents,
+#workspace-analysis,
 .deal-document-text,
 .offer-rounds {
   /* A field, button, pill or drop zone edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
@@ -37,6 +37,168 @@
 .offer-rounds-header p {
   color: var(--fg-2);
   font-size: var(--font-size-small);
+}
+
+.offer-visual-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line-1);
+  min-width: 0;
+}
+
+.offer-visual-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.offer-visual-head h3 {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-strong);
+}
+
+.offer-visual-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.offer-visual-filters .btn[aria-pressed="true"] {
+  background: var(--selected);
+  border: 1px solid var(--ring);
+  color: var(--fg-1);
+  font-weight: var(--font-weight-medium);
+}
+
+.offer-visual-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.offer-visual-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+  min-width: 0;
+}
+
+.offer-visual-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.offer-visual-label {
+  color: var(--fg-2);
+  font-weight: var(--font-weight-medium);
+}
+
+.offer-visual-unit {
+  color: var(--fg-2);
+}
+
+.offer-visual-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.offer-visual-figure {
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-strong);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-1);
+}
+
+.offer-visual-delta {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+
+.offer-visual-delta[data-delta-direction="better"] {
+  color: var(--ok-ink);
+}
+
+.offer-visual-delta[data-delta-direction="worse"] {
+  color: var(--danger-ink);
+}
+
+.offer-visual-bars {
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.offer-visual-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.offer-visual-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+
+.offer-visual-bar-row[data-latest="true"] .offer-visual-bar-label {
+  color: var(--fg-1);
+  font-weight: var(--font-weight-medium);
+}
+
+.offer-visual-bar-track {
+  display: block;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.offer-visual-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-round);
+  background: var(--data-1);
+}
+
+.offer-visual-bar-row[data-latest="true"] .offer-visual-bar-fill {
+  background: var(--accent);
+}
+
+.offer-visual-bar-value {
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+
+.offer-visual-bar-row[data-latest="true"] .offer-visual-bar-value {
+  color: var(--fg-1);
+  font-weight: var(--font-weight-strong);
 }
 
 .offer-property-group {
@@ -128,7 +290,7 @@
 @media (min-width: 720px) {
   .offer-rounds-columns {
     grid-auto-flow: column;
-    grid-auto-columns: minmax(13.5rem, 1fr);
+    grid-auto-columns: minmax(18.5rem, 1fr);
     grid-template-columns: none;
     grid-template-rows: repeat(14, auto);
     min-width: min-content;
@@ -220,10 +382,38 @@
   font-weight: var(--font-weight-strong);
 }
 
+.offer-status-pill[data-status="accepted"] {
+  border-color: var(--ok-ink);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok-ink);
+}
+
 .offer-status-pill[data-status="open"] {
   border-color: var(--info-ink);
   background: color-mix(in srgb, var(--info) 14%, transparent);
   color: var(--info-ink);
+}
+
+.offer-status-pill[data-status="countered"] {
+  border-color: var(--warn-ink);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn-ink);
+}
+
+.offer-status-pill[data-status="rejected"],
+.offer-status-pill[data-status="withdrawn"] {
+  border-color: var(--danger-ink);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger-ink);
+}
+
+.offer-status-pill[data-status="superseded"],
+.offer-status-pill[data-status="unknown"] {
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  font-weight: var(--font-weight-regular);
 }
 
 .offer-round-meta {
@@ -272,6 +462,27 @@
   gap: 2px;
   margin: 0;
   font-weight: var(--font-weight-strong);
+}
+
+.offer-term-row[data-term-field="other_terms"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+
+.offer-other-terms-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: 1.15rem;
+  color: var(--fg-1);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-regular);
+  line-height: 1.45;
+}
+
+.offer-other-term-label {
+  font-weight: var(--font-weight-strong);
+  color: var(--fg-1);
 }
 
 .offer-term-value[data-unknown="true"] {
@@ -324,7 +535,7 @@
   padding: 0;
 }
 
-#workspace-documents :is(.offer-doc-btn, .offer-try-btn):focus-visible {
+:is(#workspace-documents, #workspace-analysis) :is(.offer-doc-btn, .offer-try-btn):focus-visible {
   outline-offset: calc(-1 * 2px);
 }
 
@@ -752,21 +963,21 @@
   }
 }
 
-#workspace-documents :is(.btn:not(.btn-quiet, .btn-primary), .clause-btn:not(.clause-btn-primary)) {
+:is(#workspace-documents, #workspace-analysis) :is(.btn:not(.btn-quiet, .btn-primary), .clause-btn:not(.clause-btn-primary)) {
   border-color: var(--documents-edge);
 }
 
 /* Upload, the viewer's main actions and Open clause keep a 3:1 edge where their fill or tint alone would not. */
-#workspace-documents :is(.btn-primary, .clause-btn-primary) {
+:is(#workspace-documents, #workspace-analysis) :is(.btn-primary, .clause-btn-primary) {
   border-color: var(--accent-ink);
 }
 
-:is(#workspace-documents, .deal-document-text) .clause-quote-open {
+:is(#workspace-documents, #workspace-analysis, .deal-document-text) .clause-quote-open {
   border-color: var(--documents-edge);
 }
 
 /* The browser's grey placeholder, such as an unstated term's "Not stated", reads under 4.5:1. */
-:is(#workspace-documents, .deal-document-text) :is(input, textarea)::placeholder {
+:is(#workspace-documents, #workspace-analysis, .deal-document-text) :is(input, textarea)::placeholder {
   color: var(--fg-2);
   opacity: 1;
 }
@@ -785,25 +996,25 @@
   overflow-wrap: anywhere;
 }
 
-:root #recordPanel #workspace-documents .deal-document-text :is(input, textarea) {
+:root #recordPanel :is(#workspace-documents, #workspace-analysis) .deal-document-text :is(input, textarea) {
   border-color: var(--documents-edge);
 }
 
 /* A file's text reads as one page: no box around the viewer, its panes or the page itself. */
-#workspace-documents .deal-document-text .clause-viewer {
+:is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-viewer {
   padding: 0;
   border-radius: 0;
   background: transparent;
 }
 
-#workspace-documents .deal-document-text :is(.clause-text-pane, .clause-comments-pane) {
+:is(#workspace-documents, #workspace-analysis) .deal-document-text :is(.clause-text-pane, .clause-comments-pane) {
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 
-#workspace-documents .deal-document-text .clause-panel-section {
+:is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-panel-section {
   padding: 0 0 var(--space-3);
   border: 0;
   border-block-end: 1px solid var(--line-1);
@@ -811,11 +1022,11 @@
   background: transparent;
 }
 
-#workspace-documents .deal-document-text .clause-panel-section:last-child {
+:is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-panel-section:last-child {
   border-block-end: 0;
 }
 
-#workspace-documents .deal-document-text .clause-page-surface {
+:is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-page-surface {
   padding: var(--space-2) 0;
   border: 0;
   border-radius: 0;
@@ -823,19 +1034,29 @@
 }
 
 /*
- * Computer: Documents is one flush surface under the deal header, like Overview, Plan and Activity (owner,
- * 2026-12-04), and the page never scrolls. The heading bar spans the top; the filed list scrolls itself above the
- * drop zone, and filed offer rounds take the right half on a seam and scroll beside them.
+ * Computer: Documents and Deal Analysis each fill the full width under the deal header without outer page scroll.
+ * Documents keeps the filed list above the drop zone; Deal Analysis gives LOI comparison and counteroffer modeling
+ * the full viewport width.
  */
 @media (min-width: 1024px) {
-  .app-layout-main:has(#workspace-documents:not([hidden]) > :is([data-detail-read="filed-documents"], .deal-documents))
+  .app-layout-main:has(
+      :is(
+        #workspace-documents:not([hidden]) > :is([data-detail-read="filed-documents"], .deal-documents),
+        #workspace-analysis:not([hidden])
+      )
+    )
     > #recordPanel {
     display: flex;
     flex-direction: column;
     height: 100%;
   }
 
-  #recordPanel:has(#workspace-documents:not([hidden]) > :is([data-detail-read="filed-documents"], .deal-documents))
+  #recordPanel:has(
+      :is(
+        #workspace-documents:not([hidden]) > :is([data-detail-read="filed-documents"], .deal-documents),
+        #workspace-analysis:not([hidden])
+      )
+    )
     > #panelBody {
     display: flex;
     flex-direction: column;
@@ -856,18 +1077,23 @@
     overflow: clip;
   }
 
-  #panelBody > #workspace-documents:not([hidden]):has(> #dealOfferRounds:not(:empty)):has(> [data-detail-read="filed-documents"] .deal-document-list):not(:has(.deal-document-list > li:nth-child(5))) {
-    grid-template-rows: auto auto minmax(0, max-content) minmax(0, 1fr);
+  #panelBody > #workspace-analysis:not([hidden]) {
+    display: grid;
+    flex: 1;
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+    min-height: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--bg-sheet);
+    overflow: clip;
   }
 
-  #workspace-documents:has(> [data-detail-read="filed-documents"]) > :where(:not(dialog)) {
+  #workspace-documents:has(> [data-detail-read="filed-documents"]) > :where(:not(dialog)),
+  #workspace-analysis > :where(:not(dialog)) {
     grid-column: 1 / -1;
     min-width: 0;
     margin: 0;
-  }
-
-  #panelBody > #workspace-documents:not([hidden]):has(> #dealOfferRounds:not(:empty)) {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
   }
 
   /* Searchable files, an open file's quoted lines included, fill the surface and scroll inside it. */
@@ -893,7 +1119,7 @@
     margin: 0;
   }
 
-  #workspace-documents > .workspace-tab-heading {
+  :is(#workspace-documents, #workspace-analysis) > .workspace-tab-heading {
     flex-wrap: nowrap;
     box-sizing: border-box;
     block-size: 48px;
@@ -902,27 +1128,27 @@
     border-block-end: 1px solid var(--line-1);
   }
 
-  #workspace-documents > .workspace-tab-heading > h2 {
+  :is(#workspace-documents, #workspace-analysis) > .workspace-tab-heading > h2 {
     flex: none;
     margin: 0;
   }
 
-  #workspace-documents .deal-freshness {
+  :is(#workspace-documents, #workspace-analysis) .deal-freshness {
     gap: 0;
     color: var(--fg-3);
   }
 
-  #workspace-documents .deal-freshness > button {
+  :is(#workspace-documents, #workspace-analysis) .deal-freshness > button {
     min-inline-size: 24px;
     inline-size: 24px;
     color: var(--fg-3);
   }
 
-  #workspace-documents .deal-freshness > button:is(:hover, :focus-visible) {
+  :is(#workspace-documents, #workspace-analysis) .deal-freshness > button:is(:hover, :focus-visible) {
     color: var(--fg-1);
   }
 
-  #workspace-documents .deal-freshness time {
+  :is(#workspace-documents, #workspace-analysis) .deal-freshness time {
     position: static;
     order: 1;
     width: auto;
@@ -932,12 +1158,13 @@
     color: var(--fg-3);
   }
 
-  #workspace-documents > #detailReadStatus:not(:empty) {
+  :is(#workspace-documents, #workspace-analysis) > #detailReadStatus:not(:empty) {
     padding: var(--space-2) var(--space-3);
     border-block-end: 1px solid var(--line-1);
   }
 
-  #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds:not(:empty)) {
+  #workspace-documents > [data-detail-read="filed-documents"],
+  #workspace-analysis > #dealOfferRounds {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -948,13 +1175,14 @@
     container-type: scroll-state;
   }
 
-  #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds) > * {
+  #workspace-documents > [data-detail-read="filed-documents"] > *,
+  #workspace-analysis > #dealOfferRounds > * {
     flex: none;
   }
 
   #workspace-documents > [data-detail-read="filed-documents"] {
     grid-area: 3 / 1;
-    padding-inline-end: var(--space-4);
+    padding-inline-end: 0;
   }
 
   #workspace-documents > [data-detail-read="filed-documents"] > p {
@@ -975,11 +1203,11 @@
     }
   }
 
-  /* The drop zone closes the files' column: a slim bar with the default type on its line, under the upload queue. */
+  /* The drop zone closes the full-width files pane: a slim bar with the default type on its line, under the upload queue. */
   #workspace-documents > #deal-document-upload {
     grid-area: 4 / 1;
     align-self: start;
-    padding: var(--space-3) var(--space-4) var(--space-2) 0;
+    padding: var(--space-3) 0 var(--space-2);
     border-block-start: 1px solid var(--line-1);
     container-type: inline-size;
   }
@@ -997,7 +1225,6 @@
     gap: var(--space-2);
   }
 
-  /* Beside offer rounds the column is narrow: the drop zone takes its own line above the default type. */
   @container (width < 44rem) {
     #workspace-documents .deal-document-upload {
       grid-template-columns: minmax(0, 1fr) minmax(0, 12rem);
@@ -1037,29 +1264,28 @@
     align-self: stretch;
   }
 
-  #workspace-documents > #dealOfferRounds:not(:empty) {
-    grid-area: 3 / 2 / 5 / 3;
-    padding: var(--space-3) 0 var(--space-4) var(--space-4);
-    border-inline-start: 1px solid var(--line-1);
+  #workspace-analysis > #dealOfferRounds {
+    grid-area: 3 / 1;
+    padding: var(--space-3) 0 var(--space-4);
   }
 
-  #workspace-documents .offer-rounds {
+  #workspace-analysis .offer-rounds {
     margin: 0;
     padding: 0;
     border: 0;
   }
 
   /* A file's text opens over the deal at the screen's full height: its pages and its comments split it evenly, each scrolling itself. */
-  .has-app-layout #workspace-documents .deal-document-text[open]:has(.clause-viewer) {
+  .has-app-layout :is(#workspace-documents, #workspace-analysis) .deal-document-text[open]:has(.clause-viewer) {
     height: calc(100dvh - 2 * var(--space-4));
     max-height: none;
   }
 
-  #workspace-documents .deal-document-text[open]:has(.clause-viewer) {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text[open]:has(.clause-viewer) {
     overflow: hidden;
   }
 
-  #workspace-documents .deal-document-text[open]:has(.clause-viewer) > article {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text[open]:has(.clause-viewer) > article {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -1067,17 +1293,17 @@
     overflow: hidden;
   }
 
-  #workspace-documents .deal-document-text:has(.clause-viewer) > article > header {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text:has(.clause-viewer) > article > header {
     align-items: center;
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   }
 
-  #workspace-documents .deal-document-text:has(.clause-viewer) > article > header h2 {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text:has(.clause-viewer) > article > header h2 {
     font-size: var(--font-size-title);
     overflow-wrap: anywhere;
   }
 
-  #workspace-documents .deal-document-text:has(.clause-viewer) .dialog-body {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text:has(.clause-viewer) .dialog-body {
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -1085,11 +1311,11 @@
     padding: 0;
   }
 
-  #workspace-documents .deal-document-text .dialog-body > :not([data-clause-viewer-host]) {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .dialog-body > :not([data-clause-viewer-host]) {
     flex: none;
   }
 
-  #workspace-documents .deal-document-text :is([data-clause-viewer-host], .clause-viewer) {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text :is([data-clause-viewer-host], .clause-viewer) {
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -1097,15 +1323,15 @@
     min-height: 0;
   }
 
-  #workspace-documents .deal-document-text .clause-viewer > :not(.clause-viewer-grid) {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-viewer > :not(.clause-viewer-grid) {
     flex: none;
   }
 
-  #workspace-documents .deal-document-text .clause-viewer-banner {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-viewer-banner {
     margin: var(--space-2) var(--space-3) 0;
   }
 
-  #workspace-documents .deal-document-text .clause-viewer-grid {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-viewer-grid {
     flex: 1;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0;
@@ -1113,34 +1339,34 @@
     align-items: stretch;
   }
 
-  #workspace-documents .deal-document-text :is(.clause-text-pane, .clause-comments-pane) {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text :is(.clause-text-pane, .clause-comments-pane) {
     min-height: 0;
     padding: var(--space-3);
   }
 
-  #workspace-documents .deal-document-text .clause-text-pane {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-text-pane {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
   }
 
-  #workspace-documents .deal-document-text .clause-text-pane > * {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-text-pane > * {
     flex: none;
   }
 
-  #workspace-documents .deal-document-text .clause-comments-pane {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-comments-pane {
     align-content: start;
     border-inline-start: 1px solid var(--line-1);
   }
 
-  #workspace-documents .deal-document-text :is(.clause-page-surface, .clause-comments-pane) {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text :is(.clause-page-surface, .clause-comments-pane) {
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     container-type: scroll-state;
   }
 
-  #workspace-documents .deal-document-text .clause-page-surface {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-page-surface {
     flex: 1 1 0;
     min-height: 0;
     padding-block-end: 0;
@@ -1148,7 +1374,7 @@
   }
 
   /* The page and the comments each mark text hidden below their frame with a hairline fold. */
-  #workspace-documents .deal-document-text :is(.clause-page-surface, .clause-comments-pane)::after {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text :is(.clause-page-surface, .clause-comments-pane)::after {
     content: "";
     position: sticky;
     bottom: 0;
@@ -1157,13 +1383,13 @@
     border-block-start: 1px solid var(--fg-3);
   }
 
-  #workspace-documents .deal-document-text .clause-comments-pane::after {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-comments-pane::after {
     bottom: calc(-1 * var(--space-3));
     margin-inline: calc(-1 * var(--space-3));
   }
 
   @container scroll-state(scrollable: bottom) {
-    #workspace-documents .deal-document-text :is(.clause-page-surface, .clause-comments-pane)::after {
+    :is(#workspace-documents, #workspace-analysis) .deal-document-text :is(.clause-page-surface, .clause-comments-pane)::after {
       display: block;
     }
   }
@@ -1171,12 +1397,18 @@
 
 /* Phone and small touch screen: the page scrolls and each part follows the one before it. */
 @media (width < 1024px) {
-  #workspace-documents > .workspace-tab-heading {
+  :is(#workspace-documents, #workspace-analysis) > .workspace-tab-heading {
     flex-wrap: nowrap;
   }
 
-  #workspace-documents > .workspace-tab-heading > h2 {
+  :is(#workspace-documents, #workspace-analysis) > .workspace-tab-heading > h2 {
     margin-block: 0;
+  }
+
+  #workspace-analysis .offer-rounds {
+    margin-block-start: var(--space-2);
+    padding-block-start: var(--space-2);
+    border-block-start: 0;
   }
 
   #workspace-documents .deal-file-drop {
@@ -1192,27 +1424,35 @@
     max-block-size: 26rem;
   }
 
-  #workspace-documents .deal-document-text:has(.clause-viewer) .dialog-body {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text:has(.clause-viewer) .dialog-body {
     padding: var(--space-3);
   }
 
-  #workspace-documents .deal-document-text .clause-comments-pane {
+  :is(#workspace-documents, #workspace-analysis) .deal-document-text .clause-comments-pane {
     padding-block-start: var(--space-3);
     border-block-start: 1px solid var(--line-1);
   }
 }
 
-/* A turned phone is too short for a pinned deal header: it scrolls away so the files and the drop zone have the room. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  :root:has(.workspace-open #workspace-analysis:not([hidden])) {
+    scroll-padding-block-start: calc(
+      var(--mobile-topbar-height) + var(--deal-header-clearance, var(--deal-header-rows, 2) * max(44px, var(--touch)) + 2 * var(--space-1)) + 2px
+    );
+  }
+}
+
+/* A turned phone is too short for a pinned deal header: it scrolls away so the files and analysis have the room. */
 @media (width < 1024px) and (height <= 500px) {
-  :root:has(#workspace-documents:not([hidden])) { --deal-header-clearance: 0px; }
-  #recordPanel:has(#workspace-documents:not([hidden])) > .workspace-header {
+  :root:has(:is(#workspace-documents, #workspace-analysis):not([hidden])) { --deal-header-clearance: 0px; }
+  #recordPanel:has(:is(#workspace-documents, #workspace-analysis):not([hidden])) > .workspace-header {
     position: static;
   }
 }
 
-/* A touch screen's every control in Documents, file names and the viewer's actions included, is a 44px target. */
+/* A touch screen's every control in Documents and Deal Analysis is a 44px target. */
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {
-  #workspace-documents :is(.btn, .clause-btn, .clause-quote-open, select, input:not(.sr-only), textarea, summary),
+  :is(#workspace-documents, #workspace-analysis) :is(.btn, .clause-btn, .clause-quote-open, select, input:not(.sr-only), textarea, summary),
   .deal-document-text :is(.btn, .clause-btn, .clause-quote-open, input, textarea) {
     min-height: 44px;
   }
@@ -1423,7 +1663,6 @@
 #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > button { margin-block-start: auto; }
 @media (min-width: 1024px) {
   #workspace-documents .deal-document-list[data-document-view="grid"] { row-gap: 4px; margin-inline: calc(-1 * var(--space-2)); padding-block-start: 0; }
-  #workspace-documents:has(> #dealOfferRounds:not(:empty)) .deal-document-list[data-document-view="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -1466,7 +1705,8 @@
 #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: var(--space-2); }
 @media (min-width: 1024px) {
   #workspace-documents > .workspace-tab-heading > .deal-doc-views { margin-inline-start: var(--space-3); }
-  #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: auto; }
+  #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness,
+  #workspace-analysis > .workspace-tab-heading > .deal-freshness { margin-inline-start: auto; }
 }
 #workspace-documents:not(:has(.deal-document-list)) > .workspace-tab-heading > .deal-doc-views { display: none; }
 @media (pointer: coarse) { .deal-doc-views > .btn { min-height: 44px; } }
