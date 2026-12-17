@@ -1949,3 +1949,170 @@ test("a full address with its city and state still reads as ruled out", () => {
 		[other.id, leased.id],
 	);
 });
+
+test("Deal Overview properties include suites, active contacts with platform source, website facts, and latest tour plan notes", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const owner = id(970);
+	const client = id(971);
+	const agent = id(972);
+	const landlordRep = id(973);
+	const formerOwner = id(974);
+	const deal = id(975);
+	const plaza = id(976);
+	const bare = id(977);
+	const slug = "example-tour-packet-site";
+	const pastPlan = id(978);
+	const latestPlan = id(979);
+	const cancelledPlan = id(980);
+	await fixture.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into phase (slug, label) values ('touring', 'Touring') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${owner}', 'person', 'Example Partner', null),
+			('${client}', 'person', 'Example Client', 'referral'),
+			('${agent}', 'person', 'Example Listing Agent', null),
+			('${landlordRep}', 'person', 'Example Landlord Rep', null),
+			('${formerOwner}', 'company', 'Example Former Owner', null);
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_one', true);
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into party_email (party_id, address, label, is_primary, created_at) values
+			('${agent}', 'personal@example.test', 'personal', false, '2025-01-02'),
+			('${agent}', 'agent@example.test', 'work', false, '2025-01-01'),
+			('${landlordRep}', 'primary@example.test', 'personal', true, '2025-01-01'),
+			('${landlordRep}', 'other@example.test', 'work', false, '2025-01-03');
+		insert into party_phone (party_id, number, label, is_primary, created_at) values
+			('${agent}', '+12025550111', 'mobile', false, '2025-01-02'),
+			('${agent}', '+12025550110', 'work', true, '2025-01-01');
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Tour Packet Deal', 'lease', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
+		insert into property (id, name, address, building_class, building_type, year_built, stories, latitude, longitude) values
+			('${plaza}', 'Example Medical Plaza', '100 Example Parkway, Austin, TX', 'A', 'Medical Office', 2018, 3, 30.267153, -97.743057),
+			('${bare}', null, '200 Example Lane, Austin, TX', null, null, null, null, null, null);
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${plaza}'), ('${deal}', '${bare}');
+		insert into suite (id, property_id, label, floor, area_sf, area_basis, condition) values
+			('${id(981)}', '${plaza}', 'Suite 210', 2, 2450.5, 'rentable', '2nd gen dental'),
+			('${id(982)}', '${plaza}', 'Suite 105', 1, 1800, 'usable', 'Shell');
+		insert into building_ownership (property_id, party_id, kind, started_on, ended_on, source) values
+			('${plaza}', '${landlordRep}', 'landlord_rep', '2025-01-01', current_date + 30, 'LoopNet'),
+			('${plaza}', '${agent}', 'listing_agent', '2025-01-01', null, 'CoStar'),
+			('${plaza}', '${formerOwner}', 'owner', '2020-01-01', '2021-12-31', 'County roll');
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash)
+			values ('${slug}', '${deal}', '${client}', '$2a$12$${"D".repeat(53)}');
+		insert into deal_client_website_revision (slug, revision) values ('${slug}', 1);
+		insert into deal_client_website_property (slug, revision, property_id, position, name, address, size_sf, rate)
+			values ('${slug}', 1, '${plaza}', 1, 'Example Medical Plaza', '100 Example Parkway, Austin, TX', 2450, '$34/SF NNN');
+		update deal_client_website_revision set published_at = '2025-02-01T12:00:00Z' where slug = '${slug}' and revision = 1;
+		insert into tour_plan (id, deal_id, planned_on, planned_start_time, notes) values
+			('${pastPlan}', '${deal}', '2025-02-10', '09:00', 'Old gate code 1111'),
+			('${latestPlan}', '${deal}', '2025-02-20', '10:00', 'Lockbox 4421 on east entry; check Suite 210 plumbing'),
+			('${cancelledPlan}', '${deal}', '2025-02-25', '11:00', 'Cancelled tour note');
+		insert into tour_stop (tour_plan_id, property_id, position, planned_start_time) values
+			('${pastPlan}', '${plaza}', 1, '09:15'),
+			('${latestPlan}', '${plaza}', 1, '10:30'),
+			('${cancelledPlan}', '${plaza}', 1, '11:15');
+		update tour_plan set cancelled_at = '2025-02-21T15:00:00Z' where id = '${cancelledPlan}';
+		commit;
+	`);
+
+	const overview = await nextPartnerRead(
+		fixture.connectionString,
+		"partner_one",
+		(tx, viewer) => {
+			assert.ok(viewer);
+			return readNextDealPage(tx, deal, viewer);
+		},
+	);
+	assert.ok(!("error" in overview));
+	const plazaRead = overview.properties.find(
+		({ id: propId }) => propId === plaza,
+	);
+	const bareRead = overview.properties.find(
+		({ id: propId }) => propId === bare,
+	);
+	assert.ok(plazaRead && bareRead);
+	assert.partialDeepStrictEqual(plazaRead, {
+		id: plaza,
+		latitude: 30.267153,
+		longitude: -97.743057,
+		suites: [
+			{
+				label: "Suite 105",
+				floor: 1,
+				area_sf: 1800,
+				area_basis: "usable",
+				condition: "Shell",
+			},
+			{
+				label: "Suite 210",
+				floor: 2,
+				area_sf: 2450.5,
+				area_basis: "rentable",
+				condition: "2nd gen dental",
+			},
+		],
+		contacts: [
+			{
+				party_id: agent,
+				name: "Example Listing Agent",
+				kind: "listing_agent",
+				source: "CoStar",
+				email: "agent@example.test",
+				phone: "+12025550110",
+			},
+			{
+				party_id: landlordRep,
+				name: "Example Landlord Rep",
+				kind: "landlord_rep",
+				source: "LoopNet",
+				email: "primary@example.test",
+				phone: null,
+			},
+		],
+		website_facts: { size_sf: 2450, rate: "$34/SF NNN" },
+		tour_plan_notes: {
+			tour_id: latestPlan,
+			planned_on: "2025-02-20",
+			planned_start_time: "10:30",
+			notes: "Lockbox 4421 on east entry; check Suite 210 plumbing",
+		},
+	});
+	assert.equal(
+		"contacts" in plazaRead && Array.isArray(plazaRead.contacts)
+			? plazaRead.contacts.length
+			: -1,
+		2,
+		"ended building_ownership rows are excluded",
+	);
+	assert.partialDeepStrictEqual(bareRead, {
+		id: bare,
+		latitude: null,
+		longitude: null,
+		suites: [],
+		contacts: [],
+		website_facts: null,
+		tour_plan_notes: null,
+	});
+
+	const lean = await nextPartnerRead(
+		fixture.connectionString,
+		"partner_one",
+		(tx, viewer) => readNextDealDetail(tx, deal, viewer),
+	);
+	assert.ok(!("error" in lean));
+	const leanPlaza = lean.properties.find(({ id: propId }) => propId === plaza);
+	assert.ok(leanPlaza);
+	for (const key of [
+		"suites",
+		"contacts",
+		"website_facts",
+		"tour_plan_notes",
+	]) {
+		assert.equal(key in leanPlaza, false, `non-overview detail omits ${key}`);
+	}
+});

@@ -2140,3 +2140,247 @@ for (const [width, height] of [
     ]);
   });
 }
+
+const samplePng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+for (const [width, height, theme] of [
+  [1440, 900, "dark"],
+  [1440, 900, "light"],
+  [390, 844, "dark"],
+] as const) {
+  test(`Deal Overview opens full tour-packet property sheet and dismisses cleanly at ${width}x${height} (${theme})`, async (t) => {
+    const plazaId = "00000000-0000-4000-8000-00000000f701";
+    const bareId = "00000000-0000-4000-8000-00000000f702";
+    const tourId = "00000000-0000-4000-8000-00000000f710";
+    const { page } = await openDeal(
+      t,
+      width,
+      height,
+      [],
+      fourDates(),
+      {
+        properties: [
+          {
+            id: plazaId,
+            name: "Example Medical Plaza",
+            address: "100 Example Parkway, Austin, TX",
+            building_type: "Medical Office",
+            building_class: "A",
+            year_built: 2018,
+            stories: 3,
+            latitude: 30.267153,
+            longitude: -97.743057,
+            has_photo: true,
+            toured: true,
+            toured_at: "2026-11-20T16:30:00.000Z",
+            last_tour_id: tourId,
+            suites: [
+              { label: "Suite 105", floor: 1, area_sf: 1800, area_basis: "usable", condition: "Shell" },
+              { label: "Suite 210", floor: 2, area_sf: 2450.5, area_basis: "rentable", condition: "2nd gen dental" },
+            ],
+            contacts: [
+              {
+                party_id: "00000000-0000-4000-8000-00000000f720",
+                name: "Example Listing Agent",
+                kind: "listing_agent",
+                source: "CoStar",
+                email: "agent@example.test",
+                phone: "+12025550110",
+              },
+              {
+                party_id: "00000000-0000-4000-8000-00000000f721",
+                name: "Example Landlord Rep",
+                kind: "landlord_rep",
+                source: "CREXi",
+                email: "rep@example.test",
+                phone: null,
+              },
+            ],
+            website_facts: { size_sf: 2450, rate: "$34/SF NNN" },
+            tour_plan_notes: {
+              tour_id: tourId,
+              planned_on: "2026-11-20",
+              planned_start_time: "10:30",
+              notes: "Lockbox 4421 on east entry\nCheck Suite 210 plumbing",
+            },
+            tour_feedback: ["Easy surface parking near east entrance."],
+            notes: ["Lobby needs wider entry doors."],
+            lease_terms: {
+              version: 1,
+              executed_on: "2026-11-18",
+              rent_per_sf_yr: 32,
+              nnn_per_sf_yr: 11.5,
+              term_months: 120,
+              ti_per_sf: 50,
+              free_rent_months: 3,
+              escalation_pct: 3,
+              expense_structure: "NNN",
+              other_terms: "Two 5-year renewal options.",
+            },
+          },
+          {
+            id: bareId,
+            name: null,
+            address: "200 Example Lane, Austin, TX",
+            has_photo: false,
+            toured: false,
+            toured_at: null,
+            suites: [],
+            contacts: [],
+            website_facts: null,
+            tour_plan_notes: null,
+            tour_feedback: [],
+            notes: [],
+            lease_terms: null,
+          },
+        ],
+        offers: [
+          {
+            id: "00000000-0000-4000-8000-00000000f730",
+            property_id: plazaId,
+            round: 2,
+            status: "countered",
+            from_party_name: "Example Listing Agent",
+            from_role_label: "Listing agent",
+            offered_at: "2026-11-22T15:00:00.000Z",
+            rent_per_sf_yr: 34,
+            nnn_per_sf_yr: 12,
+            term_months: 120,
+            ti_per_sf: 55,
+            free_rent_months: 4,
+            other_terms: "Dental exclusivity included.",
+          },
+        ],
+      },
+      { theme, touch: width === 390 },
+      {
+        actor: () => "joe",
+        async respond(request) {
+          const path = new URL(request.url).pathname;
+          if (path === `/api/engine/deals/${dealId}/client-website/photos/${plazaId}`) {
+            return new Response(samplePng, { headers: { "content-type": "image/png" } });
+          }
+          if (path === `/api/engine/deals/${dealId}/tours/${tourId}/debrief`) {
+            return Response.json({
+              stops: [
+                {
+                  property_id: plazaId,
+                  notes: [{ note: "Strong corner visibility." }, { note: "Lobby needs wider entry doors." }],
+                  reactions: [
+                    {
+                      respondent: "Dr. Example",
+                      reaction: "love",
+                      note: "Great patient drop-off",
+                      tags: ["Parking", "Natural light"],
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+        },
+      },
+    );
+
+    const plazaButton = page.getByRole("button", { name: /Example Medical Plaza/ });
+    await plazaButton.scrollIntoViewIfNeeded();
+    await plazaButton.click();
+
+    const dialog = page.getByRole("dialog", { name: "Example Medical Plaza" });
+    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`property=${plazaId}`));
+
+    const dialogBox = await box(dialog);
+    if (width >= 1024) {
+      assert.ok(dialogBox.width >= 960, `desktop property sheet expands near full width (${dialogBox.width}px)`);
+      assert.ok(dialogBox.height >= 640, `desktop property sheet expands vertically (${dialogBox.height}px)`);
+    } else {
+      assert.ok(dialogBox.width >= width - 2 && dialogBox.height >= height - 2, "mobile property sheet fills viewport");
+    }
+
+    await expect(dialog.locator("img.dps-photo")).toHaveJSProperty("naturalWidth", 1);
+    for (const expected of [
+      "100 Example Parkway, Austin, TX",
+      "Medical Office",
+      "2,450 SF",
+      "$34/SF NNN",
+      "Example Listing Agent",
+      "CoStar",
+      "CREXi",
+      "Suite 210",
+      "2nd gen dental",
+      "10:30 AM",
+      "Lockbox 4421 on east entry",
+      "Strong corner visibility.",
+      "Dr. Example",
+      "Great patient drop-off",
+      "Current lease",
+      "Dental exclusivity included.",
+      "Lobby needs wider entry doors.",
+    ]) {
+      await expect(dialog.getByText(expected, { exact: false }).first()).toBeVisible();
+    }
+    await expect(dialog.locator('a[href="mailto:agent@example.test"]')).toBeVisible();
+    await expect(dialog.locator('a[href="tel:+12025550110"]')).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Open in Maps" })).toHaveAttribute(
+      "href",
+      "https://www.google.com/maps/search/?api=1&query=30.267153,-97.743057",
+    );
+
+    await expect(dialog.getByText("100 Example Parkway, Austin, TX", { exact: true })).toHaveCount(1);
+    await expect(dialog.getByText("Toured Nov 20, 2026", { exact: true })).toHaveCount(1);
+    await expect(dialog.getByText("Round 2 · Countered", { exact: true })).toHaveCount(1);
+    assert.deepEqual(
+      await dialog.locator(".dps-specs dt").allTextContents(),
+      ["Building type", "Class", "Year built", "Stories", "Published size", "Asking rate", "Suites"],
+      "key specifications do not duplicate toured date or offer status pills",
+    );
+
+    assert.equal(
+      await dialog.locator(".dps-body").evaluate((node) => node.scrollWidth - node.clientWidth),
+      0,
+      "no horizontal overflow inside property sheet",
+    );
+
+    await page.screenshot({ path: `${shots}/property-sheet-${width}-${theme}.png` });
+
+    // Dismiss via X Close button returns to Deal Overview with ?property= removed.
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL((url) => !url.searchParams.has("property"));
+
+    // Re-open and dismiss via Escape.
+    await plazaButton.click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL((url) => !url.searchParams.has("property"));
+
+    // Open bare property without photo/suites/contacts/offers to verify honest empty states.
+    const bareButton = page.getByRole("button", { name: /200 Example Lane/ });
+    await bareButton.scrollIntoViewIfNeeded();
+    await bareButton.click();
+    const bareDialog = page.getByRole("dialog", { name: "200 Example Lane, Austin, TX" });
+    await expect(bareDialog).toBeVisible();
+    await expect(bareDialog.locator("img")).toHaveCount(0);
+    await expect(bareDialog.locator(".dps-hero")).toHaveAttribute("data-no-photo", "true");
+    await expect(bareDialog.getByText("200 Example Lane, Austin, TX", { exact: true })).toHaveCount(1);
+    await expect(bareDialog.getByText("Not toured yet", { exact: true })).toHaveCount(1);
+    await expect(bareDialog.getByText("No offer yet", { exact: true })).toHaveCount(1);
+    await expect(bareDialog.getByText("No published photo", { exact: true })).toBeVisible();
+    await expect(bareDialog.getByText("No building specifications recorded.", { exact: true })).toBeVisible();
+    await expect(bareDialog.getByText("No listing contacts recorded.", { exact: true })).toBeVisible();
+    await page.screenshot({ path: `${shots}/property-sheet-no-photo-${width}-${theme}.png` });
+    if (width >= 1024) {
+      // Clicking the backdrop closes the dialog cleanly on desktop.
+      await page.mouse.click(8, 8);
+    } else {
+      await bareDialog.getByRole("button", { name: "Close", exact: true }).click();
+    }
+    await expect(bareDialog).toBeHidden();
+    await expect(page).toHaveURL((url) => !url.searchParams.has("property"));
+  });
+}

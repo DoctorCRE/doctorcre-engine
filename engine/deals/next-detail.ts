@@ -101,6 +101,35 @@ type TodoHistoryEntry = {
 	reason: string | null;
 };
 
+type PropertySuite = {
+	label: string | null;
+	floor: number | null;
+	area_sf: number | null;
+	area_basis: string | null;
+	condition: string | null;
+};
+
+type PropertyContact = {
+	party_id: string;
+	name: string;
+	kind: string;
+	source: string;
+	email: string | null;
+	phone: string | null;
+};
+
+type PropertyWebsiteFacts = {
+	size_sf: number | null;
+	rate: string | null;
+};
+
+type PropertyTourPlanNotes = {
+	tour_id: string;
+	planned_on: string;
+	planned_start_time: string | null;
+	notes: string | null;
+};
+
 type ImportedDealEvent = Omit<
 	NextDealChangeEvent,
 	"activity_id" | "old_value" | "new_value"
@@ -292,6 +321,8 @@ export function nextDealDetailQuery(
 									"p.building_type",
 									"p.year_built",
 									"p.stories",
+									sql<number | null>`p.latitude::float8`.as("latitude"),
+									sql<number | null>`p.longitude::float8`.as("longitude"),
 									"latest_visit.tour_id as last_tour_id",
 									sql<boolean>`exists (
 							select from deal_client_website_published_contents website
@@ -299,6 +330,75 @@ export function nextDealDetailQuery(
 							where website.deal_id = dp.deal_id and item->>'property_id' = p.id::text
 								and item->>'photo_url' is not null
 						)`.as("has_photo"),
+									sql<PropertySuite[]>`coalesce((
+							select json_agg(json_build_object(
+								'label', s.label,
+								'floor', s.floor,
+								'area_sf', s.area_sf::float8,
+								'area_basis', s.area_basis,
+								'condition', s.condition
+							) order by s.label, s.id)
+							from suite s
+							where s.property_id = p.id
+						), '[]'::json)`.as("suites"),
+									sql<PropertyContact[]>`coalesce((
+							select json_agg(json_build_object(
+								'party_id', bo.party_id,
+								'name', contact.name,
+								'kind', bo.kind,
+								'source', bo.source,
+								'email', (
+									select pe.address from party_email pe
+									where pe.party_id = bo.party_id
+									order by pe.is_primary desc, (pe.label = 'work') desc, pe.created_at desc, pe.id desc
+									limit 1
+								),
+								'phone', (
+									select pp.number from party_phone pp
+									where pp.party_id = bo.party_id
+									order by pp.is_primary desc, pp.created_at desc, pp.id desc
+									limit 1
+								)
+							) order by case bo.kind
+								when 'listing_agent' then 1
+								when 'landlord_rep' then 2
+								when 'property_manager' then 3
+								when 'owner' then 4
+								else 5
+							end, contact.name, bo.id)
+							from building_ownership bo
+							join party contact on contact.id = bo.party_id
+							where bo.property_id = p.id
+								and (bo.ended_on is null or bo.ended_on >= current_date)
+								and bo.kind in ('listing_agent', 'landlord_rep', 'owner', 'property_manager')
+						), '[]'::json)`.as("contacts"),
+									sql<PropertyWebsiteFacts | null>`(
+							select json_build_object(
+								'size_sf', item -> 'size_sf',
+								'rate', item ->> 'rate'
+							)
+							from deal_client_website_published_contents website
+							cross join lateral jsonb_array_elements(website.properties) item
+							where website.deal_id = dp.deal_id
+								and item ->> 'property_id' = p.id::text
+							order by website.published_at desc nulls last, website.revision desc
+							limit 1
+						)`.as("website_facts"),
+									sql<PropertyTourPlanNotes | null>`(
+							select json_build_object(
+								'tour_id', tp.id,
+								'planned_on', tp.planned_on::text,
+								'planned_start_time', coalesce(ts.planned_start_time, tp.planned_start_time),
+								'notes', tp.notes
+							)
+							from tour_stop ts
+							join tour_plan tp on tp.id = ts.tour_plan_id
+							where tp.deal_id = dp.deal_id
+								and ts.property_id = p.id
+								and tp.cancelled_at is null
+							order by tp.planned_on desc, tp.created_at desc, tp.id desc, ts.position
+							limit 1
+						)`.as("tour_plan_notes"),
 									sql<string[]>`array(
 							select note.summary from activity_about link
 							join activity note on note.id = link.activity_id
