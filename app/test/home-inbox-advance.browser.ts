@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import test, { after, before, type TestContext } from "node:test";
+import test, { afterEach, before, beforeEach, type TestContext } from "node:test";
 import type { Page } from "playwright";
 import type { HomeDocNotes, HomeWarmReply } from "../../shared/home.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
@@ -8,13 +8,18 @@ import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
+let site: string;
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
 before(async () => {
   const outDir = temporaryDirectory("home-inbox-advance-");
   await buildArtifact({ root: process.cwd(), outDir });
-  server = await ownedFixtureServer({ root: join(outDir, "site") });
+  site = join(outDir, "site");
 });
-after(() => server?.close());
+// One server per test: its request budget would otherwise be shared by every page this file opens.
+beforeEach(async () => {
+  server = await ownedFixtureServer({ root: site });
+});
+afterEach(() => server?.close());
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 type Card = Record<string, unknown> & { item_id: string; suggestions?: { id: string }[] };
