@@ -131,11 +131,19 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
       const grid = page.getByRole("region", { name: "Negotiation grid", exact: true });
       await grid.waitFor();
 
-      // Visual comparison summary strip renders above rounds with proportional bars.
+      // Visual comparison summary strip renders above rounds with proportional bars and no ambiguous All-properties headline.
       const visual = page.getByRole("region", { name: "Visual comparison", exact: true });
       await visual.waitFor();
       assert.equal(await visual.locator("[data-visual-metric]").count(), 4);
+      assert.equal(await visual.locator(".offer-visual-headline").count(), 0);
       assert.ok((await visual.locator('[data-visual-metric="rent_per_sf_yr"] [data-visual-bar]').count()) >= 3);
+      await visual.getByRole("button", { name: internalLabel }).click();
+      assert.match(
+        (await visual.locator('[data-visual-metric="rent_per_sf_yr"] .offer-visual-figure').textContent()) ?? "",
+        /\$28\.50\/SF\/yr/,
+      );
+      await visual.getByRole("button", { name: "All properties" }).click();
+      assert.equal(await visual.locator(".offer-visual-headline").count(), 0);
 
       // Other terms render as clean <ul><li> bullets, backfill Annual escalation, and strip internal tracking tags.
       const round3 = page.locator('[data-offer-round="3"]');
@@ -163,6 +171,9 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
         (await table.locator('[data-term="rent_per_sf_yr"]').textContent()) ?? "",
         /\$28\.50\/SF\/yr\$26\.00\/SF\/yr/,
       );
+      // Negotiation grid agrees with Round 3's backfilled escalation and does not duplicate Escalator as a custom clause.
+      assert.match((await table.locator('[data-term="escalation_pct"]').textContent()) ?? "", /Annual escalation3%—/);
+      assert.doesNotMatch((await table.textContent()) ?? "", /Escalator:\s*3% annual/);
       assert.equal(await table.locator('[data-clause="relocation"]').getAttribute("data-clause-status"), "redline");
       assert.equal(await table.locator('[data-clause="exclusive"]').getAttribute("data-clause-status"), "requested");
       assert.match(

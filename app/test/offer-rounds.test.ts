@@ -558,6 +558,27 @@ test("parseOtherTermsBullets splits labeled sections, semicolons, and newlines i
   assert.deepEqual(parseOtherTermsBullets("Two 5-year renewal options"), [
     { label: null, text: "Two 5-year renewal options" },
   ]);
+  assert.deepEqual(
+    parseOtherTermsBullets(
+      "Lease Term: 10 years; Permitted Use: medical office; Monument Signage: yes; Rent Escalation: 3%",
+    ),
+    [
+      { label: "Lease Term", text: "10 years" },
+      { label: "Permitted Use", text: "medical office" },
+      { label: "Monument Signage", text: "yes" },
+      { label: "Rent Escalation", text: "3%" },
+    ],
+  );
+  assert.deepEqual(
+    parseOtherTermsBullets(
+      "Patient Parking: 20 stalls; Base Rent Start: 90 days after delivery; Landlord Work / TI: $20/SF",
+    ),
+    [
+      { label: "Patient Parking", text: "20 stalls" },
+      { label: "Base Rent Start", text: "90 days after delivery" },
+      { label: "Landlord Work / TI", text: "$20/SF" },
+    ],
+  );
 });
 
 test("resolveOfferDisplayTerms backfills null structured fields and omits pure duplicates while keeping nuance", () => {
@@ -703,10 +724,118 @@ test("buildVisualComparison produces proportional bars and Round 1 -> latest imp
   assert.equal(termCard.latestValue, "5 yr (60 mo)");
   assert.equal(termCard.delta?.direction, "neutral");
 
-  // Multi-property comparison includes bars from both properties and omits null values.
+  // Multi-property comparison includes bars from both properties, omits null values, and omits an ambiguous single headline.
   const allCards = buildVisualComparison(groups, null);
+  const allRent = allCards.find((card) => card.key === "rent_per_sf_yr");
   const allTi = allCards.find((card) => card.key === "ti_per_sf");
-  assert.ok(allTi);
+  assert.ok(allRent && allTi);
+  assert.equal(allRent.latestValue, null);
+  assert.equal(allRent.delta, null);
+  assert.equal(allTi.latestValue, null);
   // Prop B Round 2 has ti_per_sf: null -> excluded from bars (3 bars total: A R1=0, A R3=12.5, B R4=0).
   assert.equal(allTi.bars.length, 3);
+});
+
+test("buildVisualComparison reports Not stated when the latest round leaves a metric blank", () => {
+  const rounds = parseDealOfferRounds(
+    [
+      {
+        id: "00000000-0000-4000-8000-000000000031",
+        deal_id: DEAL_ID,
+        property_id: PROP_A,
+        round: 1,
+        answers_round: null,
+        from_party_id: PARTY_LANDLORD,
+        from_party_name: "Example Landlord",
+        from_role: "landlord",
+        from_role_label: "Landlord",
+        offered_at: "2026-03-01T15:00:00Z",
+        expires_on: null,
+        status: "countered",
+        rent_per_sf_yr: 30,
+        nnn_per_sf_yr: null,
+        term_months: 60,
+        ti_per_sf: 15,
+        free_rent_months: null,
+        escalation_pct: null,
+        commencement_on: null,
+        commencement_days_after_delivery: null,
+        other_terms: null,
+        submarket_condition: null,
+        documents: [],
+        claims: [],
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000032",
+        deal_id: DEAL_ID,
+        property_id: PROP_A,
+        round: 2,
+        answers_round: 1,
+        from_party_id: PARTY_CLIENT,
+        from_party_name: "Example Clinic",
+        from_role: "client",
+        from_role_label: "Client",
+        offered_at: "2026-03-05T15:00:00Z",
+        expires_on: null,
+        status: "countered",
+        rent_per_sf_yr: 25,
+        nnn_per_sf_yr: null,
+        term_months: 60,
+        ti_per_sf: null,
+        free_rent_months: null,
+        escalation_pct: null,
+        commencement_on: null,
+        commencement_days_after_delivery: null,
+        other_terms: null,
+        submarket_condition: null,
+        documents: [],
+        claims: [],
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000033",
+        deal_id: DEAL_ID,
+        property_id: PROP_A,
+        round: 3,
+        answers_round: 2,
+        from_party_id: PARTY_LANDLORD,
+        from_party_name: "Example Landlord",
+        from_role: "landlord",
+        from_role_label: "Landlord",
+        offered_at: "2026-03-10T15:00:00Z",
+        expires_on: null,
+        status: "open",
+        rent_per_sf_yr: null,
+        nnn_per_sf_yr: null,
+        term_months: 72,
+        ti_per_sf: null,
+        free_rent_months: null,
+        escalation_pct: null,
+        commencement_on: null,
+        commencement_days_after_delivery: null,
+        other_terms: null,
+        submarket_condition: null,
+        documents: [],
+        claims: [],
+      },
+    ],
+    DEAL_ID,
+  );
+  const groups = groupAndCompareOfferRounds(rounds, DEAL_ID, new Map([[PROP_A, "100 Example Road"]]));
+  const cards = buildVisualComparison(groups, PROP_A);
+  const rentCard = cards.find((card) => card.key === "rent_per_sf_yr");
+  const tiCard = cards.find((card) => card.key === "ti_per_sf");
+  const termCard = cards.find((card) => card.key === "term_months");
+  assert.ok(rentCard && tiCard && termCard);
+
+  // Latest round (Round 3) omitted rent and TI: never present older rounds as the latest figure or delta.
+  assert.equal(rentCard.latestValue, "Not stated");
+  assert.equal(rentCard.delta, null);
+  assert.equal(rentCard.bars.length, 2);
+  assert.equal(tiCard.latestValue, "Not stated");
+  assert.equal(tiCard.delta, null);
+  assert.equal(tiCard.bars.length, 1);
+  // Term was stated in Round 3: still shows latest value and delta vs Round 1.
+  assert.equal(termCard.latestValue, "6 yr (72 mo)");
+  assert.equal(termCard.delta?.fromRound, 1);
+  assert.equal(termCard.delta?.toRound, 3);
 });

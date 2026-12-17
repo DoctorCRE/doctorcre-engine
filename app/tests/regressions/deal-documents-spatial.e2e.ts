@@ -143,6 +143,7 @@ test("B3 Deal Documents reads top to bottom on a phone and a small touch screen"
     await browser.setViewport(viewport);
     await app.open(documentsPath(richDocumentsId));
     await expect(browser.locator("#workspace-documents .deal-document-list li").first()).toBeVisible();
+    await expect(browser.locator("#workspace-documents .deal-file-drop")).toBeVisible();
     await expect(browser.locator("#workspace-documents .offer-rounds")).toHaveCount(0);
     await expectTouch(browser);
     await settled(browser);
@@ -193,6 +194,7 @@ for (const [theme, assist] of [
       if (!(await isPhone(browser))) await browser.setViewport({ width: 1440, height: 900 });
       await app.open(documentsPath(richDocumentsId));
       await expect(browser.locator("#workspace-documents .deal-document-list li").first()).toBeVisible();
+      await expect(browser.locator("#workspace-documents .deal-file-drop")).toBeVisible();
       await browser.evaluate(
         ([theme, assist]) => {
           document.documentElement.dataset.theme = theme;
@@ -239,7 +241,7 @@ for (const [theme, assist] of [
           "focus ring",
         ]),
       );
-      expect(filed.measured, "the unstated term's placeholder was measured").toEqual(
+      expect(analysis.measured, "the unstated term's placeholder was measured").toEqual(
         expect.arrayContaining(["Not stated placeholder"]),
       );
       expect(text.measured, "the text view's controls were measured").toEqual(

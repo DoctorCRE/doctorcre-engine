@@ -252,6 +252,7 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         "Plan",
         "Documents",
         "Client portal",
+        "Deal Analysis",
       ]);
       assert.equal(await panel.getByText("Dated events", { exact: true }).count(), 0);
       assert.equal(await panel.getByText("Phase timeline", { exact: true }).count(), 0);

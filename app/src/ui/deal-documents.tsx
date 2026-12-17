@@ -751,7 +751,7 @@ export function OfferRoundsPanel({
       ))}
 
       <NegotiationBrief
-        offers={parsed}
+        groups={groups}
         propertyLabels={labelMap}
         documentNames={docNameMap}
         modeled={modeled?.offer_id === selectedContext?.offer.id ? modeled : null}

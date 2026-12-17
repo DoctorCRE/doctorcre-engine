@@ -106,7 +106,7 @@ export type VisualMetricCard = {
   readonly key: VisualMetricKey;
   readonly label: string;
   readonly unitHint: string;
-  readonly latestValue: string;
+  readonly latestValue: string | null;
   readonly delta: VisualMetricDelta | null;
   readonly bars: readonly VisualMetricBar[];
 };
@@ -264,11 +264,14 @@ const LABEL_PREFIX_PATTERN = /^([A-Za-z][A-Za-z0-9 ./-]{1,24}):\s*(.+)$/;
 
 function splitLabeledSections(segment: string): string[] {
   const starts: number[] = [];
+  let lastStart = 0;
   for (const match of segment.matchAll(SECTION_LABEL_PATTERN)) {
     const rawIndex = match.index ?? 0;
     const offset = match[0].length - match[0].trimStart().length;
     const labelStart = rawIndex + offset;
-    if (labelStart > 0) starts.push(labelStart);
+    if (labelStart <= lastStart || !segment.slice(lastStart, labelStart).includes(":")) continue;
+    starts.push(labelStart);
+    lastStart = labelStart;
   }
   if (!starts.length) return [segment];
   const slices: string[] = [];
@@ -741,7 +744,7 @@ function compareCommencement(previous: Commencement, current: Commencement): Ter
   return { kind: "changed", delta: null, detail: "Updated" };
 }
 
-function bulletsSignature(bullets: readonly OtherTermBullet[]): string | null {
+export function formatOtherTermsBullets(bullets: readonly OtherTermBullet[]): string | null {
   if (!bullets.length) return null;
   return bullets.map((bullet) => (bullet.label ? `${bullet.label}: ${bullet.text}` : bullet.text)).join("; ");
 }
@@ -777,8 +780,8 @@ function buildRoundChanges(
     expires_on: compareTextField(prev.expires_on, curr.expires_on),
     submarket_condition: compareTextField(prev.submarket_condition, curr.submarket_condition),
     other_terms: compareTextField(
-      bulletsSignature(previous.otherTermsBullets),
-      bulletsSignature(current.otherTermsBullets),
+      formatOtherTermsBullets(previous.otherTermsBullets),
+      formatOtherTermsBullets(current.otherTermsBullets),
     ),
   };
 }
@@ -919,15 +922,17 @@ export function buildVisualComparison(
 ): readonly VisualMetricCard[] {
   const scoped = propertyId ? groups.filter((group) => group.propertyId === propertyId) : groups;
   const activeGroups = scoped.length ? scoped : groups;
+  const singleProperty = activeGroups.length === 1;
   return VISUAL_METRIC_SPECS.map((spec) => {
     const bars = collectVisualBars(activeGroups, spec);
-    const latestBar = [...bars].reverse().find((bar) => bar.isLatest) ?? bars.at(-1) ?? null;
+    const latestBar = singleProperty ? (bars.find((bar) => bar.isLatest) ?? null) : null;
+    const latestValue = singleProperty ? (latestBar ? latestBar.formatted : "Not stated") : null;
     return {
       key: spec.key,
       label: spec.label,
       unitHint: spec.unitHint,
-      latestValue: latestBar ? latestBar.formatted : UNKNOWN_DISPLAY,
-      delta: activeGroups.length === 1 ? computeVisualDelta(bars, spec) : null,
+      latestValue,
+      delta: singleProperty && latestBar ? computeVisualDelta(bars, spec) : null,
       bars,
     };
   });

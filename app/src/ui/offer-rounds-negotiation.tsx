@@ -17,10 +17,9 @@ import { centralToday } from "./central-time.ts";
 import {
   buildVisualComparison,
   type FiledOfferRound,
+  formatOtherTermsBullets,
   type OfferScenarioInputs,
   type PropertyOfferGroup,
-  parseOtherTermsBullets,
-  stripInternalTags,
 } from "./offer-rounds.ts";
 
 const STATES: readonly PositionState[] = ["quoted", "countered", "modeled", "agreed"];
@@ -92,14 +91,16 @@ export function VisualComparisonStrip({ groups }: { groups: readonly PropertyOff
               <span className="offer-visual-label">{card.label}</span>
               <span className="offer-visual-unit">{card.unitHint}</span>
             </header>
-            <div className="offer-visual-headline">
-              <strong className="offer-visual-figure">{card.latestValue}</strong>
-              {card.delta && (
-                <span className="offer-visual-delta" data-delta-direction={card.delta.direction}>
-                  {card.delta.summary}
-                </span>
-              )}
-            </div>
+            {card.latestValue !== null && (
+              <div className="offer-visual-headline">
+                <strong className="offer-visual-figure">{card.latestValue}</strong>
+                {card.delta && (
+                  <span className="offer-visual-delta" data-delta-direction={card.delta.direction}>
+                    {card.delta.summary}
+                  </span>
+                )}
+              </div>
+            )}
             {card.bars.length > 0 ? (
               <ol className="offer-visual-bars">
                 {card.bars.map((bar) => (
@@ -133,31 +134,29 @@ export function VisualComparisonStrip({ groups }: { groups: readonly PropertyOff
 }
 
 export function NegotiationBrief({
-  offers,
+  groups,
   propertyLabels,
   documentNames,
   modeled,
 }: {
-  offers: readonly NegotiationRound[];
+  groups: readonly PropertyOfferGroup[];
   propertyLabels: ReadonlyMap<string, string>;
   documentNames: ReadonlyMap<string, string>;
   modeled: ModeledTerms | null;
 }) {
-  const sanitizedOffers = useMemo(
+  const resolvedRounds = useMemo<readonly NegotiationRound[]>(
     () =>
-      offers.map((offer) => {
-        if (!offer.other_terms) return offer;
-        const bullets = parseOtherTermsBullets(offer.other_terms);
-        const cleaned = bullets.length
-          ? bullets.map((bullet) => (bullet.label ? `${bullet.label}: ${bullet.text}` : bullet.text)).join("; ")
-          : stripInternalTags(offer.other_terms);
-        return cleaned === offer.other_terms ? offer : { ...offer, other_terms: cleaned || null };
-      }),
-    [offers],
+      groups.flatMap((group) =>
+        group.rounds.map((entry) => ({
+          ...entry.displayOffer,
+          other_terms: formatOtherTermsBullets(entry.otherTermsBullets),
+        })),
+      ),
+    [groups],
   );
   const grid = useMemo(
-    () => buildNegotiationGrid({ rounds: sanitizedOffers, modeled, propertyLabels, today: centralToday(new Date()) }),
-    [sanitizedOffers, modeled, propertyLabels],
+    () => buildNegotiationGrid({ rounds: resolvedRounds, modeled, propertyLabels, today: centralToday(new Date()) }),
+    [resolvedRounds, modeled, propertyLabels],
   );
   const [focusId, setFocusId] = useState<string | null>(null);
   const [output, setOutput] = useState<Output>("client");
