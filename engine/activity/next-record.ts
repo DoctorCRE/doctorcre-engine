@@ -15,6 +15,11 @@ import { Refusal, unregisteredFields } from "../answer.ts";
 import { assignProposalRelease } from "../attention-sweeps.ts";
 import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
+import {
+	dealNoteEvent,
+	docEventChangeId,
+	recordDocEvents,
+} from "../doc-events.ts";
 import { lockReplyReviewConversation } from "../home-email-thread.ts";
 import {
 	askRecord,
@@ -874,6 +879,39 @@ export async function recordActivity(
 	};
 }
 
+// Doc triages a partner's own note; a replayed save returns its receipt without running again.
+async function queueDealNoteTriage(
+	tx: Transaction<DB>,
+	activity_id: string,
+	stamp: Stamp,
+) {
+	const byPartner =
+		stamp.user !== undefined ||
+		(stamp.job === "agent" && stamp.for_user !== undefined);
+	if (!byPartner) return;
+	const { rows } = await sql<Parameters<typeof dealNoteEvent>[0]>`
+		select a.id as activity_id, link.deal_id, u.id as owner_user_id,
+			coalesce(${docEventChangeId(sql`'activity'`, sql.ref("a.id"))}, a.id::text) as source_version
+		from activity a join activity_about link on link.activity_id = a.id and link.deal_id is not null
+		join app_user u on u.id = ${ACTING_USER} and u.is_account_partner
+		where a.id = ${activity_id} and a.kind = 'note' and a.summary ~ '\\S'
+		order by link.deal_id
+	`.execute(tx);
+	if (!rows.length) return;
+	await sql`select set_config('engine.job', 'doc_work', true)`.execute(tx);
+	const events = rows.map(dealNoteEvent);
+	await recordDocEvents(tx, events, new Date());
+	const { rows: queued } = await sql<{ job_id: string }>`
+		select job_id from doc_event
+		where occurrence_key = any(${events.map((event) => event.occurrence_key)}::text[]) and job_id is not null
+		order by occurrence_key
+	`.execute(tx);
+	for (const { job_id } of queued) recordDocWorkReady(tx, job_id);
+	await sql`select set_config('engine.job', ${stamp.job ?? ""}, true)`.execute(
+		tx,
+	);
+}
+
 async function requireAskRecipient(tx: Transaction<DB>, recipient: string) {
 	const {
 		rows: [partners],
@@ -1011,13 +1049,16 @@ export const activityDoor = new Hono<
 				return parseActivity(body, stamp);
 			},
 			live.watch(async (tx, activity) => {
+				const stamp = c.get("stamp");
 				try {
-					return await recordActivity(
+					const receipt = await recordActivity(
 						tx,
 						activity,
-						c.get("stamp").job === "mail_capture",
+						stamp.job === "mail_capture",
 						c.env.EMAIL_FILING_JUDGMENT === "true",
 					);
+					await queueDealNoteTriage(tx, receipt.activity_id, stamp);
+					return receipt;
 				} catch (error) {
 					const { email } = activity;
 					if (

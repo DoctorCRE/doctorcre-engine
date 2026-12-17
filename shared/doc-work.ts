@@ -45,6 +45,7 @@ const docEventKind = z.enum([
 	"weekly_practice_list",
 	"weekly_call",
 	"weekly_update",
+	"deal_note_added",
 ]);
 export type DocEventKind = z.infer<typeof docEventKind>;
 // The preceding App reads every listed kind as ordinary work it may approve or reject.
@@ -122,6 +123,19 @@ const docWorkContext = z.strictObject({
 	collector_last_ok_at: time.optional(),
 	practice_name: z.string().optional(),
 	inquiry_name: z.string().optional(),
+	note_activity_id: z.uuid().optional(),
+	note_summary: text.optional(),
+	note_happened_at: time.optional(),
+	note_author_name: z.string().optional(),
+	open_steps: z
+		.array(
+			z.strictObject({
+				next_step_id: z.uuid(),
+				what: text,
+				due_on: z.iso.date().optional(),
+			}),
+		)
+		.optional(),
 });
 
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";

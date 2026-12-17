@@ -97,6 +97,22 @@ export const weeklyUpdateEvent = (update: {
 	expires_at: null,
 });
 
+// The note's author triages it once per linked deal; the claim reads the deal from the key.
+export const dealNoteEvent = (note: {
+	activity_id: string;
+	deal_id: string;
+	owner_user_id: string;
+	source_version: string;
+}): DocEvent => ({
+	occurrence_key: `deal_note:${note.activity_id}:${note.deal_id}`,
+	kind: "deal_note_added",
+	owner_user_id: note.owner_user_id,
+	record_kind: "activity",
+	record_id: note.activity_id,
+	source_version: note.source_version,
+	expires_at: null,
+});
+
 export const portalUploadVersion = (alias: string) => sql`md5(jsonb_build_array(
 	${sql.ref(alias + ".state")}, ${sql.ref(alias + ".document_id")}, ${sql.ref(alias + ".review_note")}
 )::text)`;

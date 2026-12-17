@@ -103,7 +103,16 @@ test("a committed assignment or confirmed mention reaches only the recipient's M
 		{ type: "notice", topic: "partner_ping", version: null, id: assigned },
 		{ type: "notice", topic: "partner_ping", version: null, id: mentioned },
 	]);
-	assert.deepEqual(author.frames.slice(1), []);
+	// The author's own Mac may still be woken for Doc triage of the note.
+	const pings = (frames: unknown[] = []) =>
+		frames.filter(
+			(frame) =>
+				typeof frame === "object" &&
+				frame !== null &&
+				"topic" in frame &&
+				frame.topic === "partner_ping",
+		);
+	assert.deepEqual(pings(author.frames), []);
 
 	const read = await recipientMac(`partner-pings/${mentioned}`);
 	assert.equal(read.status, 200);
@@ -133,7 +142,7 @@ test("a committed assignment or confirmed mention reaches only the recipient's M
 			.status,
 		101,
 	);
-	assert.equal(channel.lastPair()[1]?.frames.length, 1);
+	assert.deepEqual(pings(channel.lastPair()[1]?.frames), []);
 });
 
 test("an ask rolled back to a savepoint emits no ping", async () => {

@@ -6,6 +6,7 @@ import { fileDealVersion } from "./attachments.ts";
 import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
 import {
 	type DocEventSetting,
+	dealNoteEvent,
 	recordDocEvents,
 	sweepDocEvents,
 } from "./doc-events.ts";
@@ -135,6 +136,60 @@ test("recording is atomic and respects owner switches, pause, expiry and rejecti
 		1,
 	);
 	assert.equal((await db.query("select from doc_work")).rowCount, 4);
+});
+
+test("a deal note queues one triage per note and deal and honors switches and pause", async (t) => {
+	const { db, owner, deal, writerUrl } = await fixture(t);
+	const note = randomUUID();
+	const event = dealNoteEvent({
+		activity_id: note,
+		deal_id: deal,
+		owner_user_id: owner,
+		source_version: "7",
+	});
+	assert.deepEqual(event, {
+		occurrence_key: `deal_note:${note}:${deal}`,
+		kind: "deal_note_added",
+		owner_user_id: owner,
+		record_kind: "activity",
+		record_id: note,
+		source_version: "7",
+		expires_at: null,
+	});
+	const record = (setting?: "switched_off" | "kind_paused") =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job='doc_work'`.execute(tx);
+			return recordDocEvents(tx, [event], new Date(), (user, kind) =>
+				user === owner && kind === "deal_note_added" ? setting : undefined,
+			);
+		});
+	assert.equal((await record("switched_off"))[0]?.result, "switched_off");
+	assert.equal((await record("kind_paused"))[0]?.result, "kind_paused");
+	assert.equal((await record())[0]?.result, "already_recorded");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select kind, job_id from doc_event where occurrence_key = $1",
+				[event.occurrence_key],
+			)
+		).rows,
+		[{ kind: "deal_note_added", job_id: null }],
+	);
+	const second = { ...event, occurrence_key: `deal_note:${note}:${owner}` };
+	const queued = await nextTransaction(writerUrl, "save", async (tx) => {
+		await sql`set local engine.job='doc_work'`.execute(tx);
+		return recordDocEvents(tx, [second], new Date());
+	});
+	assert.equal(queued[0]?.result, "queued");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select w.run_ceiling_seconds, w.expires_at from doc_work w join doc_event e on e.id = w.event_id where e.occurrence_key = $1",
+				[second.occurrence_key],
+			)
+		).rows,
+		[{ run_ceiling_seconds: 1200, expires_at: null }],
+	);
 });
 
 test("only confirmed open dates enter their Central windows and carry the deadline and ceilings", async (t) => {

@@ -661,6 +661,67 @@ test("a deadline claim skips newer activities that cannot source a next step", a
 	);
 });
 
+test("a deal note claim carries the note and its own deal's open steps for triage", async (t) => {
+	const f = await fixture(t);
+	const note = randomUUID(),
+		event = randomUUID(),
+		step = randomUUID();
+	// The highest id, so the claim cannot fall back to the note's first linked deal.
+	const noted = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		set local engine.user_id = '${f.owner}';
+		insert into deal (id, name, owner_user_id) values ('${noted}', 'Example Noted Deal', '${f.owner}');
+		insert into activity (id, kind, happened_at, summary)
+			values ('${note}', 'note', '2026-12-16T15:00:00Z', 'Example tenant signed the lease');
+		insert into activity_about (activity_id, deal_id) values ('${note}', '${f.deal}'), ('${note}', '${noted}');
+		insert into next_step (id, deal_id, what, due_on) values ('${step}', '${noted}', 'Collect the signed lease', '2026-12-18');
+		insert into next_step (deal_id, what, owner_party_id) values ('${f.deal}', 'Other deal step', '${f.owner}');
+		insert into next_step (deal_id, what, item_title, source_ref, owner_party_id)
+			values ('${noted}', 'Checklist entry', 'Lease review items', 'example-source', '${f.other}');
+		insert into next_step (deal_id, what, owner_party_id, resolution, done_at)
+			values ('${noted}', 'Finished step', '${f.other}', 'done', now());
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		select '${event}', 'deal_note:${note}:${noted}', 'deal_note_added', '${f.owner}', 'activity', '${note}', max(id)::text
+		from change where table_name = 'activity' and record = jsonb_build_object('id', '${note}'::uuid);
+	`);
+	await f.queue(event);
+	const { claim_id, context, event: facts } = await f.claim();
+	assert.partialDeepStrictEqual(context, {
+		deal_id: noted,
+		deal_name: "Example Noted Deal",
+		note_activity_id: note,
+		note_summary: "Example tenant signed the lease",
+		note_happened_at: "2026-12-16T15:00:00+00:00",
+		note_author_name: "Example One",
+	});
+	assert.deepEqual(context.open_steps, [
+		{
+			next_step_id: step,
+			what: "Collect the signed lease",
+			due_on: "2026-12-18",
+		},
+	]);
+	assert.partialDeepStrictEqual(
+		await f.finish(claim_id, {
+			outcome: "ready",
+			source_version: facts.source_version,
+			title: "Mark the lease step done",
+			why_now: "The note says the lease is signed",
+			proposals: [
+				{
+					kind: "next_step_done",
+					deal_id: noted,
+					activity_id: note,
+					next_step_id: step,
+					evidence: "Example tenant signed the lease",
+				},
+			],
+		}),
+		{ state: "ready", dropped: [] },
+	);
+});
+
 test("an unanswered email claim keeps its triggering correspondent when newer mail arrives", async (t) => {
 	const f = await fixture(t);
 	await f.queue(await f.event());
