@@ -188,6 +188,11 @@ import {
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { routerQueue } from "./router-queue.ts";
 import { search } from "./search/routes.ts";
+import {
+	formatServerTiming,
+	runWithServerTiming,
+	suppressServerTiming,
+} from "./server-timing.ts";
 import { sessionRefusals } from "./session.ts";
 import { type SignInFixtureEnv, signInFixtures } from "./sign-in-fixtures.ts";
 import { territoryRadarJobs } from "./territory-radar/jobs.ts";
@@ -252,7 +257,23 @@ function workerRouter() {
 		recordWorkerStart();
 		// A rejected request can finish before it opens a lazy binding.
 		c.env = Object.create(c.env ?? null, nextReads);
-		return livePublishContext.run(c.env, next);
+		return runWithServerTiming((timing) =>
+			livePublishContext.run(c.env, async () => {
+				await next();
+				if (timing.suppressed || !c.finalized || c.res.status === 101) return;
+				const header = formatServerTiming(
+					timing,
+					performance.now(),
+					c.res.headers.get("Server-Timing"),
+				);
+				try {
+					c.res.headers.set("Server-Timing", header);
+				} catch (error) {
+					if (!(error instanceof TypeError)) throw error;
+					if (!c.res.bodyUsed) c.header("Server-Timing", header);
+				}
+			}),
+		);
 	});
 	router.notFound((c) => c.json({ error: "not_found" }, 404));
 	return router;
@@ -445,6 +466,10 @@ partnerApp.use("/api/engine/*", requirePartnerSession);
 partnerApp.route("/api/engine/doc", docBriefRoutes);
 partnerApp.route("/api/engine/doc", docPreferenceRoutes);
 partnerApp.route("/api/engine/doc", docVoiceRoutes);
+partnerApp.use("/api/engine/action-links/*", (_c, next) => {
+	suppressServerTiming();
+	return next();
+});
 partnerApp.route("/api/engine", actionLinks);
 partnerApp.route("/api/engine", activityDealAttribution);
 partnerApp.route("/api/engine", dealCallOutcomes);

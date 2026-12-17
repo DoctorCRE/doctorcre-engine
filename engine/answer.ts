@@ -4,6 +4,7 @@ import { failureKind, sqlState } from "./failure.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import type { DB as NextDB } from "./next-database.d.ts";
 import { type DatabaseEnv, type Reader, readSnapshot } from "./reader.ts";
+import { getServerTimingStore, suppressServerTiming } from "./server-timing.ts";
 
 // The hints are the old system's public ones, so a refusal body is exactly
 // the error payload it returned.
@@ -455,11 +456,13 @@ async function answerRead<E extends DatabaseEnv>(
 	read: (url: string, partner: string) => Promise<unknown>,
 	{ timing = true } = {},
 ) {
+	if (!timing) suppressServerTiming();
 	const failed = (status: 500 | 503) =>
 		refuse(c, new Refusal(status, "unhandled_verb_failure", { verb }));
 	const database = c.env.DATABASE;
 	if (!database) return failed(503);
-	const started = performance.now();
+	const fallbackStart =
+		timing && !getServerTimingStore() ? performance.now() : undefined;
 	let result: unknown;
 	try {
 		result = await read(database.connectionString, c.get("partner").slug);
@@ -473,8 +476,13 @@ async function answerRead<E extends DatabaseEnv>(
 			return failed(500);
 		}
 	} finally {
-		if (timing)
-			c.header("Server-Timing", `db;dur=${performance.now() - started}`);
+		if (fallbackStart !== undefined) {
+			const elapsed = performance.now() - fallbackStart;
+			c.header(
+				"Server-Timing",
+				`db;dur=${Math.round(Math.max(0, elapsed) * 10) / 10}`,
+			);
+		}
 	}
 	return result instanceof Refusal ? refuse(c, result) : c.json(result);
 }

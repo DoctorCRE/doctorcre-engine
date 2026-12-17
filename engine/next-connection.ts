@@ -4,6 +4,7 @@ import { livePublishContext, publishLiveNotices } from "./live/publish.ts";
 import { changeNotices, type LiveChange } from "./live/topics.ts";
 import type { DB } from "./next-database.d.ts";
 import { connect } from "./reader.ts";
+import { recordDbTiming } from "./server-timing.ts";
 
 const modes = {
 	read: {
@@ -62,6 +63,7 @@ async function runNextTransaction<T>(
 	run: (db: Transaction<DB>, userId: string | undefined) => Promise<T>,
 	slug?: string,
 ): Promise<T> {
+	const started = performance.now();
 	const db = connect<DB>(connectionString);
 	const settings = modes[mode];
 	const live = mode === "save" ? livePublishContext.getStore() : undefined;
@@ -102,7 +104,13 @@ async function runNextTransaction<T>(
 				partnerPings: start ? await collectPartnerPings(tx) : [],
 			};
 		})
-		.finally(() => db.destroy());
+		.finally(async () => {
+			try {
+				await db.destroy();
+			} finally {
+				recordDbTiming(performance.now() - started);
+			}
+		});
 	if (live) {
 		const replyDueAt = changes.reduce(
 			(earliest, change) =>

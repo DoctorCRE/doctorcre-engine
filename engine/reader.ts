@@ -8,6 +8,7 @@ import {
 } from "kysely";
 import pg from "pg";
 import type { DB } from "./database.d.ts";
+import { recordDbTiming } from "./server-timing.ts";
 import type { SessionEnv } from "./session.ts";
 import { borrowTestPool, useTestPool } from "./test-pool.ts";
 
@@ -84,6 +85,7 @@ export async function readSnapshot<T>(
 	connectionString: string,
 	read: (db: Reader) => Promise<T>,
 ): Promise<T> {
+	const started = performance.now();
 	const db = connect(connectionString);
 	try {
 		return await db
@@ -97,6 +99,10 @@ export async function readSnapshot<T>(
 				return read(tx);
 			});
 	} finally {
-		await db.destroy();
+		try {
+			await db.destroy();
+		} finally {
+			recordDbTiming(performance.now() - started);
+		}
 	}
 }
