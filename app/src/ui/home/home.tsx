@@ -3879,6 +3879,7 @@ function Inbox({
               }
               void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-daily-outreach"], exact: true, type: "active" });
+              void cache.refetchQueries({ queryKey: ["home-deals"], exact: true, type: "active" });
             }}
           />
           <AskDocLaunch />

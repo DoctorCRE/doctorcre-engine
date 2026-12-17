@@ -57,6 +57,10 @@ const routes = {
 				);
 			},
 		},
+		home: {
+			path: "/deals/home-context",
+			reads: /\b(deal|next_step|activity)\b/,
+		},
 		detail: {
 			path: `/deals/${deal}`,
 			reads: /\b(deal|activity|next_step)\b/,

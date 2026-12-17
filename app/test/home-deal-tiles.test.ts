@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type BoardRules, comingUp, dealContext, parseCriticalDates } from "../src/ui/home/deal-tiles.ts";
+import { comingUp, dealContext, parseCriticalDates, parseHomeDeals } from "../src/ui/home/deal-tiles.ts";
 
-const rules: BoardRules = {
-  ...(await import("../js/" + "deal-review-model.js")),
-  ...(await import("../js/" + "pipeline-model.js")),
-};
+const { columnBySlug } = await import("../js/" + "pipeline-model.js");
+const columnLabel = (phase: string): string | undefined => columnBySlug(phase)?.label;
 
 const TODAY = "2026-11-25";
 const date = (id: string, due_on: string, deal_name = "Example Dental") => ({
@@ -46,42 +44,42 @@ const deal = (id: string, fields: Record<string, unknown> = {}) => ({
   id,
   name: `Example ${id}`,
   owner: "joe",
-  phase: "Research",
-  attention: null,
-  open_actions: [{ id: `step-${id}`, owner: "joe", due_on: "2026-11-01", description: "Call the landlord" }],
+  phase: "research",
+  next: null,
+  last: null,
   ...fields,
 });
 
-test("Home gets move context from the open Local Deals columns", () => {
-  const glance = dealContext(
+test("Home gets move context for the deals in Local Deals columns, under the board's labels", () => {
+  const deals = parseHomeDeals(
     {
       deals: [
         deal("site", {
-          phase: "Site selection",
-          open_actions: [
-            null,
-            { description: " " },
-            { description: "Call the landlord", due_on: "2026-11-27" },
-            { description: "Send the plans" },
-          ],
-          last_step: { summary: "Reviewed the plans.", occurred_at: "2026-11-25T02:30:00Z" },
-          last_touch: "2026-11-21",
+          phase: "site_selection",
+          next: { text: "Call the landlord", due: "2026-11-27" },
+          last: { text: "Reviewed the plans.", day: "2026-11-24" },
         }),
         deal("prospect", {
-          phase: "On Deck",
-          open_actions: [{ description: "Send the plans", due_on: "tomorrow" }],
-          last_step: { summary: {}, occurred_at: null },
-          last_touch: "2026-11-20",
+          phase: "pending",
+          next: { text: "Send the plans", due: null },
+          last: { text: null, day: "2026-11-20" },
         }),
-        deal("legal", { phase: "Legal", open_actions: [], last_touch: "unknown" }),
-        deal("parked", { operating_state: "parked" }),
-        deal("closed", { phase: "Closed" }),
-        deal("national", { workspace_kind: "national_account" }),
+        deal("diligence", { phase: "due_diligence" }),
+        deal("national", { phase: null, owner: "dell" }),
       ],
     },
-    rules,
+    columnLabel,
   );
-  assert.deepEqual(glance, {
+  assert.deepEqual(
+    deals.map(({ id, stage }) => [id, stage]),
+    [
+      ["site", "Site Selection"],
+      ["prospect", "Prospective Client"],
+      ["diligence", "Due Diligence"],
+      ["national", null],
+    ],
+  );
+  assert.deepEqual(dealContext(deals), {
     site: {
       stage: "Site Selection",
       next: { text: "Call the landlord", due: "2026-11-27" },
@@ -92,8 +90,13 @@ test("Home gets move context from the open Local Deals columns", () => {
       next: { text: "Send the plans", due: null },
       last: { text: null, day: "2026-11-20" },
     },
-    legal: { stage: "Legal", next: null, last: null },
+    diligence: { stage: "Due Diligence", next: null, last: null },
   });
+});
+
+test("Home refuses a malformed deals read", () => {
+  for (const answer of [null, { deals: null }, { deals: [deal("bad", { next: { text: 1, due: null } })] }])
+    assert.throws(() => parseHomeDeals(answer, columnLabel), /Deals unavailable/);
 });
 
 test("Coming up keeps earlier commitments first and breaks same-day ties for the viewer", () => {

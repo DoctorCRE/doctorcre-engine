@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { before, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
+import type { HomeDeal } from "../../shared/deals.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
@@ -158,6 +159,21 @@ const deals = [
   deal(4, "Research", { operating_state: "parked", attention: true }),
   deal(5, "Research", { workspace_kind: "national_account" }),
 ];
+const homeDeals = deals.flatMap((row): HomeDeal[] => {
+  if (row.operating_state !== "active") return [];
+  const [step] = row.open_actions;
+  const touched = "last_touch" in row && typeof row.last_touch === "string" ? row.last_touch : null;
+  return [
+    {
+      id: row.id,
+      name: row.name,
+      owner: row.owner,
+      phase: row.workspace_kind === "team" ? row.phase.toLowerCase() : null,
+      next: step ? { text: step.description, due: step.due_on } : null,
+      last: touched ? { text: null, day: touched } : null,
+    },
+  ];
+});
 const criticalDate = (n: number, due_on: string) => ({
   id: id(300 + n),
   deal_id: id(101),
@@ -232,6 +248,7 @@ async function openHome(
     route.fulfill({ json: home }),
   );
   await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
+  await page.route("**/api/engine/deals/home-context", (route) => route.fulfill({ json: { deals: homeDeals } }));
   await page.route("**/api/engine/lead-management/outreach/partner-cc", (route) =>
     route.fulfill({ json: { cc: "partner+copy@example.test" } }),
   );

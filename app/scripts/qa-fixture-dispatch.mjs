@@ -192,6 +192,7 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       '/api/engine/doc/work/pause-offers': { offers: [] },
       '/api/engine/calendar/critical-dates': { schema_version: 'calendar-critical-dates.v1', critical_dates: [] },
       '/api/engine/weekly-reviews': { items: [] },
+      '/api/engine/deals/home-context': { deals: [] },
       '/api/engine/calendar/meetings': { ok: true, schema_version: 'calendar-meetings.v1', meetings: [] },
       '/api/engine/lead-management/outreach/daily-batch': { schema_version: 'lead-daily-outreach.v1', date: businessDay(), state: 'settled', preview_fingerprint: null, approved: 0, drafts: [] },
       '/api/engine/territory-radar': { schema_version: 'territory-radar-feed.v1', items: [], next_before: null, sources: { enabled: 0, ok_last_run: 0, failed_last_run: 0, last_run_finished_at: null } },

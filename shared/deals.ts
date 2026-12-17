@@ -48,6 +48,19 @@ export type DealBoard = {
 	} | null;
 };
 
+/** An active open deal as Home shows it, without the board's history and plan. */
+export type HomeDeal = {
+	id: string;
+	name: string;
+	owner: string;
+	/** The Local Deals column, or null for a National Accounts deal or a phase no column shows. */
+	phase: string | null;
+	next: { text: string; due: string | null } | null;
+	last: { text: string | null; day: string } | null;
+};
+
+export type HomeDeals = { deals: HomeDeal[] };
+
 type PhaseChange = {
 	event_id: NullableText;
 	phase: NullableText;
