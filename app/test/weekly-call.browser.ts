@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { expect } from "@playwright/test";
+import type { Page, Route, WebSocketRoute } from "playwright";
+import { buildArtifact } from "../scripts/artifact.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { scenario } from "./browser-scenario.ts";
+
+const week = "2026-12-14";
+const callId = "11111111-1111-4111-8111-111111111101";
+const deal = "22222222-2222-4222-8222-222222222201";
+const prospect = "33333333-3333-4333-8333-333333333301";
+const reviewId = "44444444-4444-4444-8444-444444444401";
+const inputId = "55555555-5555-4555-8555-555555555501";
+
+let outDir = "";
+before(async () => {
+  outDir = temporaryDirectory("weekly-call-");
+  await buildArtifact({ root: process.cwd(), outDir });
+});
+after(() => rm(outDir, { recursive: true, force: true }));
+
+type Note = { id: string; by: "joe" | "dell"; at: string; text: string };
+type Post = { path: string; body: Record<string, unknown>; csrf: string | null };
+
+// A stand-in for the Engine's weekly routes and Monday marks, holding what each save changed.
+function engine() {
+  let started = false;
+  let marked = false;
+  let reads = 0;
+  const notes: Note[] = [];
+  const inputs: Record<string, unknown>[] = [];
+  const posts: Post[] = [];
+  const snapshot = () => ({
+    viewer: "joe",
+    call: {
+      id: callId,
+      week_of: week,
+      opened_by: "joe",
+      started_at: "2026-12-14T16:00:00.000Z",
+      ended_at: null,
+      window_start: null,
+      revision: 1,
+      prepared_revision: null,
+    },
+    roster: [
+      {
+        id: deal,
+        name: "Example Northside Clinic",
+        owner: "joe",
+        phase: "negotiation",
+        scope: "local",
+        account_name: null,
+        active: true,
+        next_step: "Confirm counter terms",
+        due_on: "2026-12-18",
+        notes,
+        evidence_revision: 1 + notes.length,
+      },
+    ],
+    inputs,
+    excerpts: [],
+    coverage: [{ deal_id: deal, status: "pending", discussed: notes.length > 0, preparation: null }],
+  });
+  const review = () => ({
+    items: [
+      {
+        deal_id: deal,
+        name: "Example Northside Clinic",
+        owner: "joe",
+        phase: "negotiation",
+        next_step: "Confirm counter terms",
+        seen: 1,
+        seen_change_id: marked ? 2 : 1,
+        reviewed: marked ? { by: "joe", at: "2026-12-14T16:05:00Z", review_id: reviewId } : null,
+      },
+      { party_id: prospect, name: "Example Bayside Pediatrics", seen_change_id: 1, reviewed: null, state: "open" },
+    ],
+  });
+  async function weekly(route: Route) {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (request.method() === "GET") {
+      reads += 1;
+      return started
+        ? route.fulfill({ json: snapshot() })
+        : route.fulfill({ status: 404, json: { error: "not_found" } });
+    }
+    const body = request.postDataJSON();
+    posts.push({ path: pathname, body, csrf: request.headers()["x-carr-csrf"] ?? null });
+    if (pathname === "/api/engine/weekly-calls") {
+      started = true;
+      return route.fulfill({ status: 201, json: snapshot().call });
+    }
+    if (pathname.endsWith("/notes")) {
+      notes.push({ id: crypto.randomUUID(), by: "joe", at: "2026-12-14T16:10:00.000Z", text: body.text });
+      return route.fulfill({ status: 201, json: { deal_id: deal, revision: 1 + notes.length } });
+    }
+    if (pathname.endsWith("/inputs")) {
+      inputs.push({
+        id: inputId,
+        source_kind: "text",
+        status: "sealed",
+        progress: "waiting_for_mac",
+        consented_by: "joe",
+        expires_at: "2026-12-21T16:00:00.000Z",
+        failure: null,
+      });
+      return route.fulfill({ status: 201, json: { input_id: inputId, status: "sealed", extraction_work_id: null } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  }
+  async function marks(route: Route) {
+    const request = route.request();
+    if (request.method() === "POST") {
+      posts.push({ path: new URL(request.url()).pathname, body: request.postDataJSON(), csrf: null });
+      marked = true;
+      return route.fulfill({ json: { review_id: reviewId } });
+    }
+    return route.fulfill({ json: review(), headers: { "x-doctorcre-deal-saves": "on" } });
+  }
+  return { weekly, marks, posts, notes, reads: () => reads };
+}
+
+// The hub: one socket per tab, Dell present on the same deal, and every frame the tab sent.
+function hub() {
+  const sockets: WebSocketRoute[] = [];
+  const sent: Record<string, unknown>[] = [];
+  const closed = new Set<WebSocketRoute>();
+  const handle = (socket: WebSocketRoute) => {
+    sockets.push(socket);
+    socket.onClose(() => closed.add(socket));
+    socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+    socket.onMessage((data) => {
+      if (data === "ping") return socket.send("pong");
+      const message = JSON.parse(String(data));
+      sent.push(message);
+      if (message.type === "call_join")
+        socket.send(
+          JSON.stringify({
+            type: "call_presence",
+            sessionId: message.sessionId,
+            peers: [{ partner: "dell", dealId: deal, field: "note" }],
+          }),
+        );
+    });
+  };
+  return {
+    handle,
+    sockets,
+    sent,
+    closed: () => closed.size,
+    joins: () => sent.filter(({ type }) => type === "call_join"),
+  };
+}
+
+async function openMonday(page: Page, fake: ReturnType<typeof engine>, live: ReturnType<typeof hub>) {
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    '<html lang="en" data-first-paint>',
+    '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+  );
+  await page.route("**/deals?view=review&mode=live", (route) =>
+    route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/weekly-reviews**", fake.marks);
+  await page.route("**/api/engine/weekly-calls**", fake.weekly);
+  // A reconnect carries its cursor in the query.
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, live.handle);
+}
+
+for (const width of [1440, 1024, 390]) {
+  test(`Monday review runs the weekly call at ${width}px on the tab's one socket`, { timeout: 120_000 }, async (t) => {
+    const { page, open } = await scenario(t, {
+      root: join(outDir, "site"),
+      now: "2026-12-14T16:00:00Z",
+      page: { viewport: { width, height: 900 } },
+    });
+    const fake = engine();
+    const live = hub();
+    await openMonday(page, fake, live);
+    await open("/deals?view=review&mode=live");
+
+    const main = page.locator("#mondayReview");
+    await expect(main.getByRole("link", { name: "Example Bayside Pediatrics" })).toBeVisible();
+    await expect(main.getByRole("link", { name: "Example Northside Clinic" })).toBeVisible();
+    await main.getByRole("button", { name: "Start weekly call" }).click();
+
+    // The call holds the deal row; the prospect stays in Monday review; no row is drawn twice.
+    const row = main.locator(`[data-call-deal="${deal}"]`);
+    await expect(row).toBeVisible();
+    await expect(main.locator(`#deal-${deal}`)).toHaveCount(1);
+    await expect(main.getByRole("link", { name: "Example Bayside Pediatrics" })).toBeVisible();
+    await expect.poll(() => live.joins().length).toBe(1);
+    assert.deepEqual(live.joins()[0], { type: "call_join", sessionId: callId });
+    assert.equal(live.sockets.length, 1, "presence rides the shell's socket");
+    await expect(main.getByText("Dell here")).toBeVisible();
+
+    // Dell's pointer lands on Joe's copy of the row.
+    await row.scrollIntoViewIfNeeded();
+    live.sockets[0]?.send(
+      JSON.stringify({
+        type: "call_pointer",
+        sessionId: callId,
+        partner: "dell",
+        dealId: deal,
+        anchor: "row",
+        x: 0.5,
+        y: 0.5,
+      }),
+    );
+    await expect(page.locator("[data-call-pointer='dell']")).toBeVisible();
+
+    // A note saved in the call persists, and a hub notice rereads the call.
+    await row.getByLabel(/Add note for Example Northside Clinic/).fill("Landlord sent the redline.");
+    await row.getByRole("button", { name: "Save note" }).click();
+    await expect(row.locator(`[data-latest-note="${deal}"]`)).toContainText("Landlord sent the redline.");
+    assert.deepEqual(
+      fake.posts.find(({ path }) => path.endsWith("/notes"))?.body.revision,
+      1,
+      "the note names the deal's evidence revision",
+    );
+    const before = fake.reads();
+    live.sockets[0]?.send(JSON.stringify({ type: "notice", topic: "weekly_call", id: callId, version: null, seq: 1 }));
+    await expect.poll(() => fake.reads()).toBeGreaterThan(before);
+
+    // Monday marks keep working from the call row.
+    await row.getByRole("button", { name: "Reviewed" }).click();
+    await expect(row.getByText("Reviewed by Joe")).toBeVisible();
+    assert.equal(fake.posts.find(({ path }) => path === "/api/engine/weekly-reviews")?.body.deal_id, deal);
+
+    // Pasted transcript text goes up with the partner's own CSRF token.
+    await main.getByLabel("Everyone on this call agreed to record or import it").check();
+    await main.getByLabel("Paste transcript text").fill("Joe: Northside wants the redline by Friday.");
+    await main.getByRole("button", { name: "Import pasted text" }).click();
+    await expect(main.getByText("Transcript uploaded for excerpt review.")).toBeVisible();
+    const imported = fake.posts.find(({ path }) => path.endsWith("/inputs"));
+    assert.equal(imported?.body.source_kind, "text");
+    assert.equal(imported?.csrf, "synthetic");
+
+    if (width === 390) {
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(overflow <= 0, `phone layout overflows by ${overflow}px`);
+    }
+
+    // A dropped socket reconnects and rejoins; leaving the page closes it, which ends presence at the hub.
+    await live.sockets[0]?.close();
+    // The scenario's fixed clock holds the retry timer until it is advanced.
+    await page.clock.fastForward(2_000);
+    await expect.poll(() => live.joins().length).toBe(2);
+    assert.equal(live.sockets.length, 2);
+    await open("/?mode=live");
+    await expect.poll(() => live.closed()).toBe(2);
+  });
+}

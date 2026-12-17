@@ -1,10 +1,73 @@
 import { z } from "zod";
 import { undoRequest } from "../../../../shared/capture.ts";
-import { request } from "./dashboard-read.ts";
+import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../../../shared/doc-work-wire.ts";
+import {
+  WEEKLY_CLIENT_ROLES,
+  WEEKLY_SOURCE_KINDS,
+  WEEKLY_VENDOR_ROLES,
+  type WeeklyAudience,
+  type WeeklyRole,
+} from "../../../../shared/weekly-update-wire.ts";
 
 const path = "/api/engine/doc/work";
 const uuid = z.uuid();
 const day = z.iso.date();
+
+// Its own session fetch, so these parsers load without the Home screen.
+async function request(route: string, init: RequestInit): Promise<Response> {
+  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  return sessionFetch(route, {
+    ...init,
+    signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init.signal ? [init.signal] : [])]),
+  });
+}
+
+const weeklyUpdateSource = z.object({
+  kind: z.enum(WEEKLY_SOURCE_KINDS),
+  id: uuid,
+  revision: z.string().regex(/^\S{1,128}$/u),
+  label: z.string().optional(),
+  summary: z.string().optional(),
+  happened_on: z.string().nullish(),
+  filed_on: z.string().nullish(),
+  excerpt: z.string().nullish(),
+  href: z
+    .string()
+    .regex(/^\/(?![\\/])/u)
+    .nullish(),
+  status: z.enum(["current", "changed", "contradicted", "withdrawn", "unavailable"]).optional(),
+});
+export type WeeklyUpdateSource = z.infer<typeof weeklyUpdateSource>;
+const weeklyCopy = {
+  call_id: uuid,
+  update_id: uuid,
+  deal_id: uuid,
+  conversation_id: uuid,
+  turn_id: uuid,
+  audience: z.enum(["client", "vendor"]),
+  role: z.enum([...WEEKLY_CLIENT_ROLES, ...WEEKLY_VENDOR_ROLES]),
+  recipient_name: z.string().min(1),
+  address: z.string().min(1),
+  revision: z.int().positive(),
+};
+const fitsAudience = ({ audience, role }: { audience: WeeklyAudience; role: WeeklyRole }) =>
+  audience === "client"
+    ? WEEKLY_CLIENT_ROLES.some((name) => name === role)
+    : WEEKLY_VENDOR_ROLES.some((name) => name === role);
+const weeklyWorkRef = z
+  .object({ ...weeklyCopy, deal_name: z.string().min(1), draft_version: z.int().positive() })
+  .refine(fitsAudience) satisfies z.ZodType<WeeklyWorkRef>;
+// The call screen opens the same review from its own copy, which knows whether it was skipped.
+export const weeklyUpdateRef = z
+  .object({
+    ...weeklyCopy,
+    deal_name: z.string().optional(),
+    sources: z.array(weeklyUpdateSource).optional(),
+    skipped: z.boolean().optional(),
+    stale: z.boolean().optional(),
+  })
+  .refine(fitsAudience);
+export type WeeklyUpdateRef = z.infer<typeof weeklyUpdateRef>;
 const proposal = z.object({
   id: uuid,
   kind: z.string(),
@@ -24,14 +87,32 @@ const ready = z.object({
   version: z.string(),
   proposals: z.array(proposal),
   drafts: z.array(draft),
+  weekly_update: weeklyWorkRef.optional(),
 });
+const readyList = z.object({ items: z.array(ready) });
 const count = z.int().nonnegative();
+const workListItem = z.object({
+  id: uuid,
+  kind: z.string(),
+  state: z.string().optional(),
+  title: z.string().nullable(),
+  why_now: z.string().nullable().optional(),
+  failure: z.string().nullable().optional(),
+});
 const workStatus = z.object({
+  items: z.array(workListItem).default([]),
   strip: z.object({
     working_count: count,
     waiting_count: count,
     failed_count: count,
-    failed_items: z.array(z.object({ id: uuid, title: z.string().nullable(), kind: z.string() })),
+    failed_items: z.array(
+      z.object({
+        id: uuid,
+        title: z.string().nullable(),
+        kind: z.string(),
+        failure: z.string().nullable().optional(),
+      }),
+    ),
   }),
 });
 const editText = z
@@ -104,7 +185,7 @@ type RankedDeskSnapshot = {
 };
 
 export async function readHomeRanking(signal: AbortSignal) {
-  const data = await readDocWork("/ranked", signal);
+  const data = await readDocWork("/ranked", signal, true);
   return data === null ? null : rankedHome.parse(data);
 }
 
@@ -134,8 +215,11 @@ export async function readRankedDesk(signal: AbortSignal, previous?: RankedDeskS
   };
 }
 
-async function readDocWork(pathSuffix: string, signal: AbortSignal) {
-  const response = await request(path + pathSuffix, { signal });
+async function readDocWork(pathSuffix: string, signal: AbortSignal, weekly = false) {
+  const response = await request(`${path}${pathSuffix}`, {
+    signal,
+    ...(weekly && { headers: { Accept: docWorkWeeklyMediaType } }),
+  });
   if (response.status === 404) return null;
   if (!response.ok) throw Error("Doc work unavailable.");
   const data: unknown = await response.json();
@@ -143,17 +227,22 @@ async function readDocWork(pathSuffix: string, signal: AbortSignal) {
 }
 
 async function readReadyDocWork(signal: AbortSignal) {
-  const data = await readDocWork("/ready", signal);
-  return data === null ? [] : z.object({ items: z.array(ready) }).parse(data).items;
+  const data = await readDocWork("/ready", signal, true);
+  return data === null ? [] : readyList.parse(data).items;
 }
 
 export async function readDocStrip(signal: AbortSignal) {
   const [work, offers] = await Promise.allSettled([
-    readDocWork("", signal).then((data) => (data === null ? null : workStatus.parse(data).strip)),
+    readDocWork("", signal, true).then((data) => (data === null ? null : workStatus.parse(data))),
     readDocWork("/pause-offers", signal).then((data) => (data === null ? [] : pauseOffers.parse(data).offers)),
   ]);
+  const parsed = work.status === "fulfilled" ? work.value : null;
   return {
-    status: work.status === "fulfilled" ? work.value : null,
+    status: parsed?.strip ?? null,
+    extractions:
+      parsed?.items.filter(
+        ({ kind, state }) => kind === "weekly_call" && (state === "queued" || state === "working"),
+      ) ?? [],
     offers: offers.status === "fulfilled" ? offers.value : [],
     unavailable: work.status === "rejected" || offers.status === "rejected",
   };

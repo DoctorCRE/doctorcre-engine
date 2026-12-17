@@ -169,7 +169,7 @@ type Match = {
 	depth: number;
 };
 
-async function styleFor(
+export async function styleFor(
 	tx: Tx,
 	owner: string,
 	match: Match | null,
@@ -600,7 +600,7 @@ export async function firstReply(
 	return { basis, writing, mail, guidance, deals, clarify };
 }
 
-async function draftLength(tx: Tx): Promise<Writing["draft_length"]> {
+export async function draftLength(tx: Tx): Promise<Writing["draft_length"]> {
 	const value = (await readDocClaimPreferences(tx)).find(
 		(p) => p.key === "draft_length",
 	)?.value;

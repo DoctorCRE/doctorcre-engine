@@ -44,6 +44,12 @@ import type { PartnerSessionEnv } from "./partner-session.ts";
 import { replyEvidence } from "./reply-drafts.ts";
 import { SaveRefusal } from "./save.ts";
 import { isUuid } from "./uuid.ts";
+import {
+	checkWeeklyText,
+	isWeeklyRewrite,
+	weeklyDraft,
+	weeklyRewrite,
+} from "./weekly-call/composition.ts";
 
 type Tx = Transaction<DB>;
 const uuid = z.string().refine(isUuid).toLowerCase();
@@ -95,6 +101,13 @@ async function restriction(
 	email: boolean,
 ) {
 	if (target.kind === "local") return null;
+	// The plain rewrite sends a weekly copy's text to a model without its units.
+	if (
+		target.kind === "doc_email" &&
+		!email &&
+		(await weeklyDraft(tx, target.draft_id))
+	)
+		return changed;
 	if (target.kind === "doc_email")
 		return docEmailRewriteRestriction(
 			tx,
@@ -159,16 +172,19 @@ async function restriction(
 	);
 }
 
-function resolveWriting(
+async function resolveWriting(
 	tx: Tx,
 	owner: string,
 	target: EmailRewrite["target"],
 	input: z.infer<typeof emailInput>,
 	claim = false,
 ) {
-	return target.kind === "proposal"
-		? proposalBasis(tx, owner, target.turn_id, input, claim)
-		: writingBasis(tx, owner, target, input, claim);
+	if (target.kind === "proposal")
+		return proposalBasis(tx, owner, target.turn_id, input, claim);
+	const weekly =
+		target.kind === "doc_email" &&
+		(await weeklyRewrite(tx, owner, target, input, claim));
+	return weekly || writingBasis(tx, owner, target, input, claim);
 }
 
 type Stored = {
@@ -203,12 +219,17 @@ async function review(
 	if (!request) return missing;
 	const input = emailInput.parse(row.input);
 	const owner = row.owner_user_id;
-	const current = writer
-		? await nextTransaction(writer, "job", async (snapshot) => {
-				await setNextReadViewer(snapshot, owner);
-				return resolveWriting(snapshot, owner, request, input, true);
-			})
-		: await resolveWriting(tx, owner, request, input);
+	// A weekly copy locks its prepared projection, which a read-only snapshot cannot.
+	const weekly =
+		request.kind === "doc_email" && (await weeklyDraft(tx, request.draft_id));
+	const current = weekly
+		? await resolveWriting(tx, owner, request, input, !!writer)
+		: writer
+			? await nextTransaction(writer, "job", async (snapshot) => {
+					await setNextReadViewer(snapshot, owner);
+					return resolveWriting(snapshot, owner, request, input, true);
+				})
+			: await resolveWriting(tx, owner, request, input);
 	if (current instanceof Refusal) return current;
 
 	return current.stamp.basis === stamp.basis &&
@@ -499,6 +520,7 @@ export async function finishRewrite(
 		result &&
 		"body" in result &&
 		(!validCopy(result, current.writing.facts) ||
+			(isWeeklyRewrite(current) && !checkWeeklyText(current.units, result)) ||
 			(current.ref &&
 				(await emailTemplate(
 					tx,

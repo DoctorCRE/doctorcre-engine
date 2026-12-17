@@ -1,6 +1,27 @@
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { businessDay } from "../../js/business-date.js";
 import { dealsPageOrigin, returnToDealsPage } from "../../js/routes.js";
+import type { WeeklyMondaySession } from "./weekly-call/monday.tsx";
+
+type PartnerSession = {
+  fetch: WeeklyMondaySession["fetch"];
+  verify(): Promise<{ actor?: { slug?: unknown }; csrf_token?: unknown; read_only?: unknown }>;
+};
+
+// Only a partner's session opens the weekly call; anyone else keeps plain Monday review.
+async function weeklyCall(weekOf: string) {
+  const { privateSession }: { privateSession(): PartnerSession | null } = await import(
+    new URL("./private-session.js", import.meta.url).href
+  );
+  const session = privateSession();
+  const verified = await session?.verify();
+  const viewer = verified?.actor?.slug;
+  if (!session || (viewer !== "joe" && viewer !== "dell") || typeof verified?.csrf_token !== "string") return null;
+  return {
+    weekOf,
+    session: { viewer, csrfToken: verified.csrf_token, readOnly: verified.read_only === true, fetch: session.fetch },
+  } as const;
+}
 
 async function boot(host: HTMLElement) {
   if (resolveDealroomBoot(location).mode !== "live") {
@@ -33,7 +54,8 @@ async function boot(host: HTMLElement) {
       ]);
       const day = new Date(`${businessDay()}T00:00:00Z`);
       day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
-      mountMondayReview(host, createWeeklyReviewClient(day.toISOString().slice(0, 10)));
+      const weekOf = day.toISOString().slice(0, 10);
+      mountMondayReview(host, createWeeklyReviewClient(weekOf), await weeklyCall(weekOf));
     }
   }
   document.documentElement.removeAttribute("data-first-paint");

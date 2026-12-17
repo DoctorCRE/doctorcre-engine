@@ -1,4 +1,8 @@
-import type { LiveFrame, LiveNotice } from "../../shared/live.ts";
+import type {
+	CallHubMessage,
+	LiveFrame,
+	LiveNotice,
+} from "../../shared/live.ts";
 import { failureKind } from "../failure.ts";
 import type { DealPresenceSnapshot } from "./deal-presence.ts";
 import type { TimerRequest, WorkTimer } from "./timers.ts";
@@ -29,7 +33,7 @@ type StoredNotice = LiveNotice & {
 type PendingNotice = NoticeInput & {
 	readonly flushAt: number;
 };
-export type ServerMessage = LiveFrame | DealPresenceSnapshot;
+export type ServerMessage = LiveFrame | DealPresenceSnapshot | CallHubMessage;
 
 export type WorkDue = (
 	| TimerRequest

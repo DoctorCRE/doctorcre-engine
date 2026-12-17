@@ -15,6 +15,7 @@ type WorkerEnvironment<T extends Response | Upgrade = Response> = {
   MARKETING_INQUIRY?: Binding;
   PARTNER_SIGN_IN?: string;
   ENGINE_ROUTING?: { get(): Promise<unknown> };
+  WORKSPACE_COMMAND_CENTER_READ_ENABLED?: string;
   CARR_ERRORS?: { capture(): Promise<void> };
 };
 type WorkerModule = {
@@ -936,4 +937,102 @@ test("marketing media forwards byte ranges and returns the partial response inta
   assert.equal(response.headers.get("content-range"), "bytes 0-1/10");
   assert.equal(response.headers.get("accept-ranges"), "bytes");
   assert.equal(await response.text(), "ab");
+});
+
+test("weekly call review view allows same-origin microphone and display capture only on view=review", async () => {
+  const session = { fetch: async () => new Response(null, { status: 200 }) };
+  const routingOn = { get: async () => "on" };
+  const routingOff = { get: async () => "off" };
+  const htmlAssets = {
+    fetch: async (assetRequest: Request) =>
+      new Response(`<!doctype html><html><body>${new URL(assetRequest.url).pathname}</body></html>`, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+  };
+  const enabledEnv: WorkerEnvironment = {
+    ...environment({ partnerApp: session, assets: htmlAssets }),
+    ENGINE_ROUTING: routingOn,
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+  };
+  const disabledEnv: WorkerEnvironment = {
+    ...environment({ partnerApp: session, assets: htmlAssets }),
+    ENGINE_ROUTING: routingOff,
+  };
+
+  const review = await handleDoctorcreRequest(request("/deals?view=review"), enabledEnv);
+  assert.equal(review.status, 200);
+  const reviewPolicy = required(review.headers.get("permissions-policy"));
+  assert.match(reviewPolicy, /\bmicrophone=\(self\)/);
+  assert.match(reviewPolicy, /\bdisplay-capture=\(self\)/);
+  assert.match(reviewPolicy, /\bcamera=\(\)/);
+  assert.match(required(review.headers.get("content-security-policy")), /media-src 'self' blob:/);
+
+  const dropped = await handleDoctorcreRequest(request("/deals?view=dropped-prospect"), enabledEnv);
+  assert.equal(dropped.status, 200);
+  const droppedPolicy = required(dropped.headers.get("permissions-policy"));
+  assert.match(droppedPolicy, /\bmicrophone=\(\)/);
+  assert.match(droppedPolicy, /\bdisplay-capture=\(\)/);
+  assert.match(droppedPolicy, /\bcamera=\(\)/);
+  assert.doesNotMatch(required(dropped.headers.get("content-security-policy")), /media-src 'self' blob:/);
+
+  const deals = await handleDoctorcreRequest(request("/deals"), enabledEnv);
+  assert.equal(deals.status, 200);
+  assert.equal(deals.headers.get("permissions-policy"), "camera=(), geolocation=(), microphone=(), payment=(), usb=()");
+
+  const marketing = await handleDoctorcreRequest(request("/marketing"), enabledEnv);
+  assert.equal(marketing.status, 200);
+  assert.equal(
+    marketing.headers.get("permissions-policy"),
+    "camera=(), geolocation=(), microphone=(self), payment=(), usb=()",
+  );
+
+  const switchedOff = await handleDoctorcreRequest(request("/deals?view=review"), disabledEnv);
+  assert.equal(switchedOff.status, 302);
+  assert.equal(switchedOff.headers.get("location"), "/deals");
+});
+
+test("weekly call binary parts use POST with query metadata and reject PUT", async () => {
+  const callId = "00000000-0000-4000-8000-000000000021";
+  const inputId = "00000000-0000-4000-8000-000000000022";
+  const digest = "a".repeat(64);
+  const path = `/api/engine/weekly-calls/${callId}/inputs/${inputId}/parts/1?sha256=${digest}&byte_count=4`;
+  const payload = new Uint8Array([1, 2, 3, 4]);
+  const forwarded: { method: string; url: string; cookie: string | null; csrf: string | null; bytes: number[] }[] = [];
+  const env = environment({
+    partnerApp: {
+      async fetch(req: Request) {
+        const parsed = new URL(req.url);
+        forwarded.push({
+          method: req.method,
+          url: parsed.pathname + parsed.search,
+          cookie: req.headers.get("cookie"),
+          csrf: req.headers.get("x-carr-csrf"),
+          bytes: [...new Uint8Array(await req.arrayBuffer())],
+        });
+        return Response.json({ number: 1, etag: '"part-1"' }, { status: 201 });
+      },
+    },
+  });
+  const headers = {
+    cookie: "__Host-doctorcre_session=fixture",
+    "x-carr-csrf": "fixture-csrf",
+    "content-type": "application/octet-stream",
+  };
+  assert.equal(
+    (await handleDoctorcreRequest(request(path, { method: "PUT", headers, body: payload }), env)).status,
+    405,
+  );
+  assert.equal(forwarded.length, 0);
+
+  const response = await handleDoctorcreRequest(request(path, { method: "POST", headers, body: payload }), env);
+  assert.equal(response.status, 201);
+  assert.deepEqual(forwarded, [
+    {
+      method: "POST",
+      url: path,
+      cookie: "__Host-doctorcre_session=fixture",
+      csrf: "fixture-csrf",
+      bytes: [1, 2, 3, 4],
+    },
+  ]);
 });

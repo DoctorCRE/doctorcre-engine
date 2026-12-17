@@ -13,6 +13,8 @@ const jobNames: Record<string, string> = {
   website_inquiry: "website inquiries",
   collector_failed: "source checks",
   weekly_practice_list: "weekly practice suggestions",
+  weekly_call: "weekly call extraction",
+  weekly_update: "weekly deal updates",
 };
 
 export type DocWorkNotice = { message: string; undo: DocWorkUndo[] };
@@ -84,14 +86,23 @@ export function DocStrip({
     }
   }
 
-  if (!counts.length && !notice && !data?.offers.length && !data?.unavailable) return null;
+  const extractions = data?.extractions ?? [];
+  if (!counts.length && !extractions.length && !notice && !data?.offers.length && !data?.unavailable) return null;
   return (
     <section className="home-doc-strip" aria-label="Doc work status">
       {counts.length > 0 && <div role="status">{counts.join(" · ")}</div>}
+      {extractions.map(({ id, title, state }) => (
+        <div key={id} role="status">
+          {title ?? "Weekly call extraction"} · {state === "working" ? "Working" : "Waiting for Mac"}
+        </div>
+      ))}
       {!readOnly &&
-        status?.failed_items.map(({ id, title, kind }) => (
+        status?.failed_items.map(({ id, title, kind, failure }) => (
           <div className="home-doc-strip-action" key={id}>
-            <span>{title ?? jobNames[kind] ?? "Doc work"}</span>
+            <span>
+              {title ?? jobNames[kind] ?? "Doc work"}
+              {failure ? ` · ${failure}` : ""}
+            </span>
             <button
               type="button"
               className="v2-btn v2-btn--quiet"

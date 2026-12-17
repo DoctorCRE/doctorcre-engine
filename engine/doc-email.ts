@@ -21,8 +21,11 @@ import {
 } from "./doc-deal-mail.ts";
 import {
 	createDocEmailDraft,
+	type DocEmailDraft,
 	docEmailValues,
+	draftRow,
 	emailRecord,
+	lockDraftAdvisory,
 	targetRef,
 	uuid,
 } from "./doc-email-draft.ts";
@@ -39,8 +42,16 @@ import { type ReplySenderBindings, senderHold } from "./reply-sender.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
+import {
+	bindWeeklyUpdateWork,
+	checkWeeklyDraftApproval,
+	checkWeeklyDraftEdit,
+	checkWeeklyRewrite,
+	findWeeklyUpdateForDraft,
+	settleWeeklyWorkApproved,
+} from "./weekly-call/review.ts";
 
-export { createDocEmailDraft, docEmailValues };
+export { createDocEmailDraft, type DocEmailDraft, docEmailValues, draftRow };
 
 const version = z.int().positive().max(2147483647);
 const edits = docEmailValues
@@ -172,20 +183,6 @@ export function requireFilledEmail(
 		});
 }
 
-export async function draftRow(tx: Transaction<DB>, id: string) {
-	return tx
-		.selectFrom("doc_email_draft")
-		.selectAll()
-		.select([
-			sql<string[]>`recipients::text[]`.as("recipients"),
-			sql<string[]>`document_ids::text[]`.as("document_ids"),
-		])
-		.where("id", "=", id)
-		.where("owner_user_id", "=", ACTING_USER)
-		.executeTakeFirst();
-}
-export type DocEmailDraft = NonNullable<Awaited<ReturnType<typeof draftRow>>>;
-
 const exactVersion = (draft: DocEmailDraft, wanted: number) => {
 	if (draft.version !== wanted)
 		fail(409, "version_conflict", { version: draft.version });
@@ -193,9 +190,7 @@ const exactVersion = (draft: DocEmailDraft, wanted: number) => {
 };
 
 async function lockDraft(tx: Transaction<DB>, id: string) {
-	await sql`select pg_advisory_xact_lock(hashtextextended(${`Doc email draft ${id}`}, 0))`.execute(
-		tx,
-	);
+	await lockDraftAdvisory(tx, id);
 	const draft = await draftRow(tx, id);
 	return draft ?? fail(404, "not_found");
 }
@@ -215,6 +210,11 @@ export async function requireDocEmailRevision(
 	)
 		fail(404, "not_found");
 	exactVersion(draft, revision.version);
+	if (await findWeeklyUpdateForDraft(tx, draft.id))
+		fail(409, "draft_changed", {
+			reason: "weekly_review_required",
+			version: draft.version,
+		});
 	const ref = {
 		kind: "doc_email",
 		turn_id: draft.id,
@@ -256,6 +256,7 @@ export async function saveDocEmailResult(
 		...fields
 	} = proposal;
 	await createDocEmailDraft(tx, turn, ref, fields);
+	await bindWeeklyUpdateWork(tx, turn, fields);
 }
 
 export async function applyDocEmailRevision(
@@ -620,6 +621,8 @@ export async function docEmailRewriteRestriction(
 	if (!draft) return new Refusal(404, "not_found");
 	if (draft.approval_id || draft.version !== version)
 		return new Refusal(409, "draft_changed", { version: draft.version });
+	const weeklyRefusal = await checkWeeklyRewrite(tx, draft);
+	if (weeklyRefusal) return weeklyRefusal;
 	const ref = { kind: "doc_email", turn_id: id, version } as const;
 	const checked = await checkDecisionDraft(
 		tx,
@@ -670,6 +673,26 @@ async function requireDocApproval(
 	}
 }
 
+async function requireDocEdit(
+	tx: Transaction<DB>,
+	draft: DocEmailDraft,
+	content: {
+		recipients?: string[] | undefined;
+		subject?: string | undefined;
+		body?: string | undefined;
+	},
+	version: number,
+) {
+	await checkWeeklyDraftEdit(tx, draft, content);
+	if (draft.target_kind !== "deal") return;
+	const comments = await projectClauseEmailDraftComments(tx, draft.id);
+	if (comments && isClauseCommentsUnavailable(comments))
+		fail(409, "draft_changed", {
+			reason: "destination_unavailable",
+			version,
+		});
+}
+
 export function changeDocEmail(action: "edit" | "approve") {
 	return (c: Context<AttachmentEnv & { Bindings: ReplySenderBindings }>) =>
 		answerNextSave(
@@ -714,21 +737,25 @@ export function changeDocEmail(action: "edit" | "approve") {
 				);
 				const decisionRefusal = decisionDraftRefusal(checked, ref);
 				if (decisionRefusal) throw new SaveRefusal(decisionRefusal);
+				const weekly =
+					action === "approve"
+						? await checkWeeklyDraftApproval(tx, draft, {
+								cc,
+								recipients,
+								subject: content.subject ?? "",
+								body: content.body ?? "",
+							})
+						: null;
 				if (action === "approve") {
 					await requireDocApproval(
 						tx,
 						draft,
 						{ cc, recipients, content },
 						c.env,
-						checked.kind === "current",
+						checked.kind === "current" || Boolean(weekly),
 					);
-				} else if (draft.target_kind === "deal") {
-					const comments = await projectClauseEmailDraftComments(tx, draft.id);
-					if (comments && isClauseCommentsUnavailable(comments))
-						fail(409, "draft_changed", {
-							reason: "destination_unavailable",
-							version,
-						});
+				} else {
+					await requireDocEdit(tx, draft, content, version);
 				}
 				const saved = await tx
 					.updateTable("doc_email_draft")
@@ -742,12 +769,14 @@ export function changeDocEmail(action: "edit" | "approve") {
 					.returning(sql<string[]>`recipients::text[]`.as("recipients"))
 					.executeTakeFirstOrThrow();
 				if (cc) {
-					const attachments = await checkedAttachments(
-						tx,
-						c.env,
-						saved.owner_user_id,
-						draft.document_ids,
-					);
+					const attachments = weekly
+						? []
+						: await checkedAttachments(
+								tx,
+								c.env,
+								saved.owner_user_id,
+								draft.document_ids,
+							);
 					for (const recipient of saved.recipients)
 						await freezeDocEmailCopy(tx, saved, {
 							id: crypto.randomUUID(),
@@ -757,6 +786,7 @@ export function changeDocEmail(action: "edit" | "approve") {
 							attachments,
 						});
 				}
+				if (weekly) await settleWeeklyWorkApproved(tx, weekly.work_id);
 				await learnDraft(
 					tx,
 					{ kind: "doc_email", draft_id: draft.id, version },
