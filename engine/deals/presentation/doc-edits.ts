@@ -514,7 +514,7 @@ function existingFieldChoices(
 	const entries =
 		existing.state === "sourced" ? [existing] : [...existing.choices];
 	return entries.map((entry) => ({
-		valueHash: sortedHash(entry.value),
+		valueHash: sortedHash({ value: entry.value }),
 		evidenceHashes: new Set(entry.evidence.map((ref) => sortedHash(ref))),
 	}));
 }
@@ -554,7 +554,7 @@ function assertVerifiedDocFactEvidence(
 		);
 		const entries = fact.state === "sourced" ? [fact] : [...fact.choices];
 		for (const entry of entries) {
-			const valueHash = sortedHash(entry.value);
+			const valueHash = sortedHash({ value: entry.value });
 			for (const ref of entry.evidence) {
 				assertVerifiedEvidenceRef(ref, valueHash, existing);
 			}
