@@ -13,8 +13,37 @@ type Status = "draft" | "proposed" | "approved" | "declined" | "retired";
 
 const refs = { itemId: true, version: true } as const;
 const [aliasSchema, copySchema] = presentationGuidanceSchema.options;
+const aliasBodySchema = aliasSchema.omit(refs);
+type Alias = z.infer<typeof aliasBodySchema>;
+
+// An alias can only name a unit its field already accepts.
+const fieldUnits: Record<Alias["field"], readonly Alias["unit"][]> = {
+	buildingArea: ["sq_ft", "acre"],
+	offeredArea: ["sq_ft", "acre"],
+	leasedArea: ["sq_ft", "acre"],
+	landArea: ["sq_ft", "acre"],
+	salePrice: ["USD"],
+	leaseRate: ["USD_per_sq_ft", "USD"],
+	operatingExpenses: ["USD_per_sq_ft", "USD"],
+	tenantAllowance: ["USD", "USD_per_sq_ft"],
+	yearBuilt: ["year"],
+	use: ["text"],
+	parking: ["text"],
+	availability: ["text"],
+	parcelId: ["text"],
+	ownerOfRecord: ["text"],
+	assessedValue: ["USD"],
+	marketValue: ["USD"],
+	taxableValue: ["USD"],
+	landUse: ["text"],
+	zoning: ["text"],
+};
+
+export const fits = ({ field, unit }: Pick<Alias, "field" | "unit">) =>
+	fieldUnits[field].includes(unit);
+
 export const guidanceBodySchema = z.discriminatedUnion("kind", [
-	aliasSchema.omit(refs),
+	aliasBodySchema.refine(fits, { path: ["unit"] }),
 	copySchema.omit(refs),
 ]);
 export type GuidanceBody = z.infer<typeof guidanceBodySchema>;
@@ -40,18 +69,18 @@ function titleOf(body: GuidanceBody) {
 		: `Presentation copy: ${body.text}`.slice(0, 300);
 }
 
-const guidanceItems = sql`
-	select i.id, i.private_to_user_id from knowledge_item i
-	where i.kind = ${kind} and exists (
-		select from knowledge_revision_topic t where t.item_id = i.id and t.topic = ${topic}
-	)`;
+const guidanceTopic = sql`exists (
+	select from knowledge_revision_topic t
+	where (t.item_id, t.version, t.topic) = (r.item_id, r.version, ${topic})
+)`;
 const latestGuidance = sql`
-	select i.id as item_id, i.private_to_user_id, r.version, r.status, r.notes, r.body
-	from (${guidanceItems}) i
+	select r.item_id, i.private_to_user_id, r.version, r.status, r.notes, r.body
+	from knowledge_item i
 	cross join lateral (
-		select version, status, notes, ${typedNotes} as body from knowledge_revision where item_id = i.id
+		select item_id, version, status, notes, ${typedNotes} as body from knowledge_revision where item_id = i.id
 		order by version desc limit 1
-	) r`;
+	) r
+	where i.kind = ${kind} and ${guidanceTopic}`;
 
 export type GuidanceReview = GuidanceRef & {
 	status: Status;
@@ -148,9 +177,10 @@ export function presentationGuidanceReader(
 			);
 			const { rows } = await sql<GuidanceRef & { body: unknown }>`
 				select r.item_id as "itemId", r.version, ${typedNotes} as body
-				from (${guidanceItems}) i
+				from knowledge_item i
 				cross join lateral live_knowledge_revision(i.id, ${effectiveOn}::date) r
-				where r.last_checked_on + 365 > ${effectiveOn}::date
+				where i.kind = ${kind} and ${guidanceTopic}
+					and r.last_checked_on + 365 > ${effectiveOn}::date
 					and exists (select from deal where id = ${dealId}::uuid)
 				order by r.item_id
 			`.execute(tx);

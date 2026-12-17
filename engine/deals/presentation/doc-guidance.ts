@@ -3,9 +3,13 @@ import {
 	type Presentation,
 	presentationSchema,
 } from "../../../shared/presentation.ts";
-import type { PresentationGuidanceReader } from "../../../shared/presentation-guidance.ts";
+import {
+	type PresentationGuidanceReader,
+	presentationGuidanceSchema,
+} from "../../../shared/presentation-guidance.ts";
 import { Refusal } from "../../answer.ts";
 import {
+	fits,
 	type GuidanceBody,
 	guidanceBodySchema,
 	type PresentationGuidance,
@@ -17,33 +21,7 @@ import { SaveRefusal } from "../../save.ts";
 import { readPresentation } from "./store.ts";
 
 type Alias = Extract<GuidanceBody, { kind: "heading_alias" }>;
-type Field = Alias["field"];
 type Unit = Alias["unit"];
-
-// An alias can only name a unit its field already accepts.
-const fieldUnits: Record<Field, readonly Unit[]> = {
-	buildingArea: ["sq_ft", "acre"],
-	offeredArea: ["sq_ft", "acre"],
-	leasedArea: ["sq_ft", "acre"],
-	landArea: ["sq_ft", "acre"],
-	salePrice: ["USD"],
-	leaseRate: ["USD_per_sq_ft", "USD"],
-	operatingExpenses: ["USD_per_sq_ft", "USD"],
-	tenantAllowance: ["USD", "USD_per_sq_ft"],
-	yearBuilt: ["year"],
-	use: ["text"],
-	parking: ["text"],
-	availability: ["text"],
-	parcelId: ["text"],
-	ownerOfRecord: ["text"],
-	assessedValue: ["USD"],
-	marketValue: ["USD"],
-	taxableValue: ["USD"],
-	landUse: ["text"],
-	zoning: ["text"],
-};
-
-const fits = (field: Field, unit: Unit) => fieldUnits[field].includes(unit);
 
 export function resolveHeadingAlias(
 	guidance: readonly PresentationGuidance[],
@@ -53,7 +31,7 @@ export function resolveHeadingAlias(
 		rule.kind === "heading_alias" &&
 		rule.provider === provider &&
 		rule.heading === heading &&
-		fits(rule.field, rule.unit)
+		fits(rule)
 			? [rule]
 			: [],
 	);
@@ -96,13 +74,12 @@ export async function requireCurrentGuidance(
 
 type Correction = { deal: string; alias: Alias };
 
-const units = new Set<unknown>(Object.values(fieldUnits).flat());
-const isUnit = (unit: unknown): unit is Unit => units.has(unit);
+const unitSchema = presentationGuidanceSchema.options[0].shape.unit;
 
 function factUnit(value: unknown): Unit {
 	if (typeof value === "number") return "year";
 	if (value && typeof value === "object" && "unit" in value)
-		return isUnit(value.unit) ? value.unit : "text";
+		return unitSchema.safeParse(value.unit).data ?? "text";
 	return "text";
 }
 
@@ -240,6 +217,10 @@ export async function stagePresentationLesson(
 		body,
 	}: { dealId: string; scope: "personal" | "shared"; body: GuidanceBody },
 ) {
+	if (body.kind === "heading_alias" && !fits(body))
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", { fields: ["unit"] }),
+		);
 	const deal = await tx
 		.selectFrom("deal")
 		.select("name")

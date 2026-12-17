@@ -132,6 +132,38 @@ test("only approved effective guidance reaches a turn, at its exact revision, an
 	assert.notEqual(restaged.itemId, declined.itemId);
 });
 
+test("guidance follows the topic of the revision in force, never an earlier or declined one", async (t) => {
+	const f = await guidanceFixture(t);
+	const read = presentationGuidanceReader(f.connectionString);
+	const turn = () =>
+		read({ dealId: f.deal, partnerId: f.joe, effectiveOn: f.today });
+	const stage = () =>
+		f.as("joe", (tx) =>
+			stagePresentationGuidance(tx, { body: alias, scope: "shared" }),
+		);
+	const first = await stage();
+	await f.decide("dell", first, "proposed", "approved");
+	const notes = JSON.stringify(alias);
+	await f.revise("dell", first.itemId, notes, "approved", "client_education");
+	assert.deepEqual(
+		await turn(),
+		[],
+		"a revision retagged away from Doc behavior stops guiding turns",
+	);
+	const again = await stage();
+	assert.equal(
+		again.staged,
+		true,
+		"a retagged item no longer blocks staging the rule",
+	);
+	await f.revise("joe", first.itemId, notes, "declined");
+	assert.deepEqual(
+		await turn(),
+		[],
+		"a declined Doc behavior revision never promotes the approved one",
+	);
+});
+
 test("concurrent saves of one lesson stage it once", async (t) => {
 	const f = await guidanceFixture(t);
 	const saves = await Promise.all(
@@ -280,6 +312,7 @@ test("rows whose stored guidance would widen its typed shape never reach a turn"
 	for (const widened of [
 		{ ...alias, required: false },
 		{ ...alias, unit: "percent" },
+		{ ...alias, unit: "USD" },
 		{ ...alias, field: "accessRole" },
 		{ kind: "layout", template: "wide" },
 		"Plain prose that is not typed guidance",

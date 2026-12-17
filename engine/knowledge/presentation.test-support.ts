@@ -51,7 +51,8 @@ export async function guidanceFixture(t: TestContext) {
 		user: "joe" | "dell",
 		itemId: string,
 		notes: string,
-		status: "proposed" | "retired" | "approved",
+		status: "proposed" | "retired" | "approved" | "declined",
+		topic = "doc_behavior",
 	) =>
 		as(user, async (tx) => {
 			const {
@@ -63,7 +64,7 @@ export async function guidanceFixture(t: TestContext) {
 			);
 			if (!saved) throw new Error("No revision");
 			await sql`insert into knowledge_revision_topic (item_id, version, topic)
-				values (${itemId}::uuid, ${saved.version}, 'doc_behavior')`.execute(tx);
+				values (${itemId}::uuid, ${saved.version}, ${topic})`.execute(tx);
 			await sql`insert into knowledge_source (item_id, version, locator, observed_on)
 				values (${itemId}::uuid, ${saved.version}, 'Example revision source', ${today}::date)`.execute(
 				tx,

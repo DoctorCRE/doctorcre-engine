@@ -249,6 +249,23 @@ test("a lesson naming the deal's client facts is refused for every scope", async
 	]);
 });
 
+test("an alias whose field never takes its unit is refused", async (t) => {
+	const f = await guidanceFixture(t);
+	await assert.rejects(
+		f.as("joe", (tx) =>
+			stagePresentationLesson(tx, {
+				dealId: f.deal,
+				scope: "shared",
+				body: { ...aliasBody, unit: "USD" },
+			}),
+		),
+		(error) =>
+			error instanceof SaveRefusal &&
+			error.refusal.status === 422 &&
+			error.refusal.error === "invalid_field_value",
+	);
+});
+
 const ref = (version: number) => ({ itemId: randomUUID(), version });
 const approvedAlias = (overrides: Partial<typeof aliasBody> = {}) => ({
 	...aliasBody,
