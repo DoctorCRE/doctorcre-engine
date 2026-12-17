@@ -1507,6 +1507,11 @@ for (const width of [390, 1440])
       }
       return route.fulfill({ json: { choices: [choice], items: writes.length ? [item] : [] } });
     });
+    if (width === 390)
+      await page
+        .getByRole("region", { name: "Your Moves" })
+        .getByRole("button", { name: new RegExp(overdue.title) })
+        .click();
     await page.keyboard.press("Alt+j");
     const panel = page.locator("#docCompanion");
     const path = page.url();
