@@ -193,6 +193,15 @@ import {
 	vendorOutreachSession,
 	vendorOutreachSource,
 } from "./vendors/read.ts";
+import {
+	bindWeeklyTurn,
+	currentWeekly,
+	isWeeklyConversation,
+	lockWeeklyCopy,
+	type WeeklyComposition,
+	weeklyCompose,
+	weeklyContext,
+} from "./weekly-call/composition.ts";
 
 type DocEnv = WriterEnv & {
 	Variables: Partial<NextSaveEnv["Variables"]>;
@@ -914,7 +923,8 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 			from doc_turn t
 			where t.owner_user_id = ${ACTING_USER} and t.id = ${sourceId}
 		`.execute(tx);
-		if (!source) return reject(404, "not_found");
+		if (!source || (await isWeeklyConversation(tx, source.conversation_id)))
+			return reject(404, "not_found");
 		if (
 			source.state !== "answered" ||
 			!source.answered_by ||
@@ -1348,6 +1358,60 @@ async function submitHomeNote(c: Context<DocEnv>) {
 	return c.json(result, 202);
 }
 
+const compositionTitles = {
+	email: "Reply draft",
+	deal: "New email",
+	lead: "New email",
+	vendor: "New email",
+	weekly_update: "Weekly update",
+} as const;
+
+// One turn per weekly copy: a retry reopens it, never a second draft.
+async function reserveWeekly(tx: DocTransaction, request: WeeklyComposition) {
+	await lockDocQueue(tx, ACTING_USER);
+	const owner = await ownerIdForProjection(tx);
+	const copy = await lockWeeklyCopy(tx, owner, request.target.id);
+	if (!copy) return reject(404, "not_found");
+	if (!copy.turn_id) {
+		const reserved = await reserve(
+			tx,
+			{ key: request.idempotency_key, args: { question: request.instruction } },
+			{ composition: request },
+		);
+		await bindWeeklyTurn(tx, request.target.id, reserved.turn.id);
+		return reserved;
+	}
+	const {
+		rows: [bound],
+	} = await sql<{
+		conversation_id: string;
+		state: string;
+		context: unknown;
+		question: string;
+	}>`select conversation_id, state, context, question from doc_turn
+		where id = ${copy.turn_id} and owner_user_id = ${ACTING_USER} for update`.execute(
+		tx,
+	);
+	const context = weeklyContext.safeParse(bound?.context).data;
+	if (!bound || !context) return reject(404, "not_found");
+	if (bound.state === "failed") {
+		const current = await currentWeekly(tx, owner, context, bound.question);
+		if (current instanceof Refusal) throw new SaveRefusal(current);
+		await sql`update doc_turn set state = 'queued'
+			where id = ${copy.turn_id} and owner_user_id = ${ACTING_USER}`.execute(
+			tx,
+		);
+		recordDocTurnChange(tx, copy.turn_id, "queued");
+	}
+	return {
+		conversation_id: bound.conversation_id,
+		turn: await projectTurnContext(
+			tx,
+			await reservedTurn(tx, bound.conversation_id, copy.turn_id),
+		),
+	};
+}
+
 const nextPosition = (conversation_id: string) => sql<number>`(
 	select coalesce(max(position), 0) + 1 from doc_turn
 	where conversation_id = ${conversation_id} and owner_user_id = ${ACTING_USER}
@@ -1379,7 +1443,7 @@ async function reserve(
 		standing = false,
 		composition,
 	}: {
-		composition?: Compose;
+		composition?: Compose | WeeklyComposition;
 		skillLaunch?: "button" | "composer";
 		staged?: StagedQuestionFiles | undefined;
 		standing?: boolean;
@@ -1400,6 +1464,8 @@ async function reserve(
 
 	const existing = prior?.conversation_id ?? args.conversation_id;
 	if (existing) await lockChat(tx, existing);
+	if (!prior && existing && (await isWeeklyConversation(tx, existing)))
+		reject(400, "invalid_field_value", ["conversation_id"]);
 	const fork =
 		existing && edit && !prior
 			? await forkChat(tx, existing, edit, key, request_hash)
@@ -1413,8 +1479,7 @@ async function reserve(
 				.values({
 					owner_user_id: ACTING_USER,
 					...(composition && {
-						title:
-							composition.target.kind === "email" ? "Reply draft" : "New email",
+						title: compositionTitles[composition.target.kind],
 					}),
 				})
 				.returning("id")
@@ -2011,6 +2076,7 @@ async function previewOrCreateShare(
 		: await shareRequest(c, shareRecipient);
 	return transact(c, async (tx) => {
 		await lockChat(tx, id);
+		if (await isWeeklyConversation(tx, id)) return reject(404, "not_found");
 		const recipient = await tx
 			.selectFrom("app_user")
 			.select(["id", ACTING_USER.as("sender")])
@@ -2680,9 +2746,9 @@ export function docRoutes() {
 			);
 		})
 		.post("/email-compositions", async (c) => {
-			const composition = compose.safeParse(
-				await c.req.json().catch(() => null),
-			).data;
+			const body: unknown = await c.req.json().catch(() => null);
+			const weekly = weeklyCompose.safeParse(body).data;
+			const composition = weekly ?? compose.safeParse(body).data;
 			if (!composition) return reject(400, "invalid_field_value");
 			const { replayed, ...result } = await transact(c, async (tx) => {
 				// Retain only IDs outside Doc. A replay must recheck access to the answer.
@@ -2695,20 +2761,29 @@ export function docRoutes() {
 						partnerReceipt: true,
 					},
 					async (tx) => {
-						const { conversation_id, turn } = await reserve(
-							tx,
-							{
-								key: composition.idempotency_key,
-								args: { question: composition.instruction },
-							},
-							{ composition },
-						);
+						const { conversation_id, turn } = weekly
+							? await reserveWeekly(tx, weekly)
+							: await reserve(
+									tx,
+									{
+										key: composition.idempotency_key,
+										args: { question: composition.instruction },
+									},
+									{ composition },
+								);
 						return { conversation_id, turn_id: turn.id };
 					},
 				);
 				const { conversation_id, turn_id } = receipt;
 				const { target } = composition;
-				if (receipt.replayed && target.kind !== "email") {
+				if (receipt.replayed && weekly) {
+					const copy = await lockWeeklyCopy(
+						tx,
+						await ownerIdForProjection(tx),
+						weekly.target.id,
+					);
+					if (copy?.turn_id !== turn_id) return reject(409, "draft_changed");
+				} else if (receipt.replayed && "recipient" in target) {
 					const record = await emailRecord(
 						tx,
 						await ownerIdForProjection(tx),
