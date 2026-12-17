@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
-import { handleDoctorcreRequest } from "../src/worker.js";
+import type { Page, Route } from "playwright";
 import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
+import { moduleExports, required } from "./test-values.ts";
+
+const { handleDoctorcreRequest } = moduleExports<{
+  handleDoctorcreRequest(request: Request, env: Record<string, unknown>): Promise<Response>;
+}>(await import("../src/worker.js"), { handleDoctorcreRequest: "function" });
 
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"])
+  for (const theme of ["light", "dark"] as const)
     test(`national creation reviews duplicate candidates and existing sub-clients at ${width}px in ${theme}`, async (t) => {
       const server = await fixtureServer();
       t.after(() => server.close());
@@ -15,7 +20,7 @@ for (const width of [390, 1440])
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
       // Keep board reads synthetic; exercise the real live writer at the form seam.
       const source = await readFile(new URL("../js/client.js", import.meta.url), "utf8");
-      await page.route("**/js/client.js", (route) =>
+      await page.route("**/js/client.js", (route: Route) =>
         route.fulfill({
           contentType: "text/javascript",
           body: `${source}
@@ -30,14 +35,14 @@ for (const width of [390, 1440])
     };`,
         }),
       );
-      const sent = [],
-        errors = [];
+      const sent: { name: unknown; args: Record<string, unknown> }[] = [],
+        errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.route("**/auth/session", (route) =>
+      await page.route("**/auth/session", (route: Route) =>
         route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } }),
       );
-      await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-      await page.route("**/mcp", async (route) => {
+      await page.route("**/api/**", (route: Route) => route.fulfill({ json: {} }));
+      await page.route("**/mcp", async (route: Route) => {
         const { name, arguments: args } = route.request().postDataJSON().params;
         sent.push({ name, args });
         const payload =
@@ -71,9 +76,10 @@ for (const width of [390, 1440])
       await page.locator('[name="confirm_separate"]').check();
       await page.locator("#dialogSubmit").click();
       await page.locator("#formDialog").waitFor({ state: "hidden" });
-      assert.equal(sent[1].args.force_new, true);
-      assert.notEqual(sent[1].args.idempotency_key, sent[0].args.idempotency_key);
-      assert.deepEqual(sent[1].args.research_evidence, sent[0].args.research_evidence);
+      const [created, retried] = [required(sent[0]).args, required(sent[1]).args];
+      assert.equal(retried.force_new, true);
+      assert.notEqual(retried.idempotency_key, created.idempotency_key);
+      assert.deepEqual(retried.research_evidence, created.research_evidence);
 
       await page.keyboard.press("Escape");
       await page.locator(".account-card").first().click();
@@ -87,22 +93,23 @@ for (const width of [390, 1440])
       await page.locator("#marketCity").fill("Demo City");
       await page.locator("#dialogSubmit").click();
       await page.locator("#formError").waitFor();
-      assert.match(await page.locator("#formError").textContent(), /Research evidence is required/);
+      assert.match(required(await page.locator("#formError").textContent()), /Research evidence is required/);
       assert.equal(await page.locator("#formDialog").isVisible(), true);
       await page.locator("#marketClient").fill("Demo Existing");
       await page.locator("#dialogSubmit").click();
       await page.locator("#formDialog").waitFor({ state: "hidden" });
-      assert.equal(Object.hasOwn(sent.at(-1).args, "research_evidence"), false);
-      assert.equal(Object.hasOwn(sent.at(-1).args, "client_mode"), false);
+      const market = required(sent.at(-1)).args;
+      assert.equal(Object.hasOwn(market, "research_evidence"), false);
+      assert.equal(Object.hasOwn(market, "client_mode"), false);
       assert.deepEqual(errors, []);
     });
 
-async function routeAccountRequests(page, env) {
-  await page.route("**/auth/session", (route) =>
+async function routeAccountRequests(page: Page, env: Record<string, unknown>) {
+  await page.route("**/auth/session", (route: Route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } }),
   );
-  await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-  await page.route("**/mcp", async (route) => {
+  await page.route("**/api/**", (route: Route) => route.fulfill({ json: {} }));
+  await page.route("**/mcp", async (route: Route) => {
     const request = route.request();
     if (
       !["deal-room-board", "create-national-account", "set-national-account-owner"].includes(
@@ -129,16 +136,15 @@ for (const width of [390, 1440])
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 900 } });
-    const [missing, existing, chosen, fresh, promoted] = [31, 32, 33, 34, 35].map(
-      (n) => `00000000-0000-4000-8000-0000000000${n}`,
-    );
+    const demoId = (n: number) => `00000000-0000-4000-8000-0000000000${n}`;
+    const [missing, existing, chosen, fresh, promoted] = [demoId(31), demoId(32), demoId(33), demoId(34), demoId(35)];
     const candidates = [
       { id: missing, name: "Demo Company", city: "Austin", deal_count: 3, is_national_account: false },
       { id: existing, name: "Demo Company", city: null, deal_count: 1, is_national_account: true },
       { id: chosen, name: "Demo Company", city: "Waco", deal_count: 0, is_national_account: false },
       { id: promoted, name: "Demo Company", city: "Denton", deal_count: 2, is_national_account: false },
-    ];
-    const account = (id, name) => ({
+    ] as const;
+    const account = (id: string, name: string) => ({
       account_client_id: id,
       account_name: name,
       account_owner: "dell",
@@ -148,11 +154,11 @@ for (const width of [390, 1440])
       parked_deals: 0,
     });
     const accounts = [account(existing, candidates[1].name)],
-      writes = [];
+      writes: Record<string, unknown>[] = [];
     const env = {
       ENGINE_ROUTING: { get: async () => "on" },
       PARTNER_APP: {
-        fetch: async (request) => {
+        fetch: async (request: Request) => {
           if (new URL(request.url).pathname === "/api/engine/deals")
             return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [], accounts });
           const args = await request.json();
@@ -184,7 +190,7 @@ for (const width of [390, 1440])
     const submit = page.getByRole("button", { name: "Create account", exact: true });
     const companyName = page.getByLabel("Company name", { exact: true });
     const owner = page.getByLabel("Account owner", { exact: true });
-    const start = async (name) => {
+    const start = async (name: string) => {
       await add();
       await companyName.fill(name);
       await owner.selectOption("dell");
@@ -193,7 +199,7 @@ for (const width of [390, 1440])
     const pick = page.getByRole("button", { name: "Make this company a national account", exact: true });
     await start(candidates[0].name);
     const matches = page.locator("#nationalCandidates");
-    const row = (details) =>
+    const row = (details: string) =>
       matches.getByRole("listitem").filter({
         has: page.getByText(`Demo Company · ${details}`, { exact: true }),
       });
@@ -251,11 +257,11 @@ for (const width of [390, 1440])
       name: candidates[0].name,
       owner: "dell",
       company_id: chosen,
-      idempotency_key: writes[4].idempotency_key,
+      idempotency_key: required(writes[4]).idempotency_key,
     });
-    assert.notEqual(writes[4].idempotency_key, writes[3].idempotency_key);
-    assert.equal(writes[1].company_id, missing);
-    assert.equal(writes[2].company_id, promoted);
+    assert.notEqual(required(writes[4]).idempotency_key, required(writes[3]).idempotency_key);
+    assert.equal(required(writes[1]).company_id, missing);
+    assert.equal(required(writes[2]).company_id, promoted);
 
     await start("Demo New Company");
     await page.locator(`[data-account="${fresh}"]`).getByText("Demo New Company", { exact: true }).waitFor();
@@ -278,13 +284,13 @@ test("engine-backed national accounts confirm separate companies and save owner 
     overdue_deals: 0,
     parked_deals: 0,
   };
-  const accounts = [],
-    writes = [];
+  const accounts: (typeof account)[] = [],
+    writes: { path: string; args: Record<string, unknown> }[] = [];
   let ownerAttempts = 0;
   const env = {
     ENGINE_ROUTING: { get: async () => "on" },
     PARTNER_APP: {
-      fetch: async (request) => {
+      fetch: async (request: Request) => {
         const path = new URL(request.url).pathname;
         if (path === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [], accounts });
@@ -327,14 +333,15 @@ test("engine-backed national accounts confirm separate companies and save owner 
   await card.waitFor();
   assert.equal(await card.count(), 1);
   await card.getByText("Late deals", { exact: true }).waitFor();
-  assert.equal((await card.textContent()).includes(account.account_client_ref), false);
-  assert.deepEqual(writes[1].args, {
+  assert.equal(required(await card.textContent()).includes(account.account_client_ref), false);
+  const forced = required(writes[1]).args;
+  assert.deepEqual(forced, {
     name: account.account_name,
     owner: "joe",
     force_new: true,
-    idempotency_key: writes[1].args.idempotency_key,
+    idempotency_key: forced.idempotency_key,
   });
-  assert.notEqual(writes[0].args.idempotency_key, writes[1].args.idempotency_key);
+  assert.notEqual(required(writes[0]).args.idempotency_key, forced.idempotency_key);
   await card.click();
   await page.locator("#ownerButton").click();
   await page.getByLabel("Account owner", { exact: true }).selectOption("dell");
@@ -345,7 +352,7 @@ test("engine-backed national accounts confirm separate companies and save owner 
   assert.equal(await refusal.textContent(), "Choose Joe or Dell as the owner.");
   await saveOwner.click();
   await page.locator("#ownerButton").getByText("Owned by Dell").waitFor();
-  const savedOwner = writes.at(-1);
+  const savedOwner = required(writes.at(-1));
   assert.equal(savedOwner.path, `/api/engine/national-accounts/${accountId}/owner`);
   assert.deepEqual(savedOwner.args, {
     owner: "dell",
@@ -367,15 +374,23 @@ test("engine-backed market deals use account locations and an optional existing 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-  const [account, market, location, agent] = [1, 2, 3, 4].map(id);
-  const deals = [],
-    writes = [];
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const [account, market, location, agent] = [id(1), id(2), id(3), id(4)];
+  const deals: {
+      id: string;
+      name: unknown;
+      phase: string;
+      owner: string;
+      account_client_id: string;
+      market: string;
+      market_agent: string | null;
+    }[] = [],
+    writes: Record<string, unknown>[] = [];
   let marketReadFailed = false;
   const env = {
     ENGINE_ROUTING: { get: async () => "on" },
     PARTNER_APP: {
-      fetch: async (request) => {
+      fetch: async (request: Request) => {
         const { pathname, search } = new URL(request.url);
         if (pathname === "/api/engine/deals" && request.method === "GET")
           return Response.json({
@@ -409,14 +424,14 @@ test("engine-backed market deals use account locations and an optional existing 
           });
         }
         if (pathname.startsWith("/api/engine/deals/")) {
-          const row = deals.find((deal) => pathname.endsWith(deal.id));
+          const row = required(deals.find((deal) => pathname.endsWith(deal.id)));
           return Response.json({ ...row, deal_id: row.id, actor: "joe" });
         }
         assert.equal(pathname, "/api/engine/deals");
         const args = await request.json();
         const prior = writes.find((write) => write.idempotency_key === args.idempotency_key);
         writes.push(args);
-        if (prior) return Response.json({ deal_id: deals[0].id, change_id: 24, replayed: true });
+        if (prior) return Response.json({ deal_id: required(deals[0]).id, change_id: 24, replayed: true });
         if (!args.client_id && args.new_location.name === "Demo Existing Location")
           return Response.json({ error: "location_name_exists" }, { status: 409 });
         const dealId = id(10 + writes.length);
@@ -435,11 +450,11 @@ test("engine-backed market deals use account locations and an optional existing 
     },
   };
   const marketReads = /\/api\/engine\/(markets|national-accounts\/[^/]+\/locations)$/;
-  await page.route("**/auth/session", (route) =>
+  await page.route("**/auth/session", (route: Route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } }),
   );
-  await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-  const answerThroughWorker = async (route) => {
+  await page.route("**/api/**", (route: Route) => route.fulfill({ json: {} }));
+  const answerThroughWorker = async (route: Route) => {
     const request = route.request();
     const response = await handleDoctorcreRequest(
       new Request(request.url(), {
@@ -451,14 +466,14 @@ test("engine-backed market deals use account locations and an optional existing 
     );
     return route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
   };
-  await page.route("**/deals?deal=*", (route) => {
+  await page.route("**/deals?deal=*", (route: Route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has("mode")) return route.continue();
     url.searchParams.set("mode", "live");
     return route.fulfill({ status: 302, headers: { location: url.href } });
   });
   await page.route(marketReads, answerThroughWorker);
-  await page.route("**/mcp", async (route) => {
+  await page.route("**/mcp", async (route: Route) => {
     if (
       ["deal-room-board", "get-deal-room", "create-national-market-deal", "search-parties-v1"].includes(
         route.request().postDataJSON().params.name,
@@ -490,12 +505,12 @@ test("engine-backed market deals use account locations and an optional existing 
   await first.waitFor();
   assert.equal(await first.count(), 1);
   assert.deepEqual(writes[1], writes[0]);
-  assert.match(await first.locator("xpath=ancestor::article").textContent(), /Demo Metro/);
+  assert.match(required(await first.locator("xpath=ancestor::article").textContent()), /Demo Metro/);
   await page.locator("#search").fill("Demo First Market Deal");
   await page.locator("#rows").getByText("Demo Agent", { exact: true }).waitFor();
   await page.locator("#search").fill("");
   assert.deepEqual(writes[0], {
-    idempotency_key: writes[0].idempotency_key,
+    idempotency_key: required(writes[0]).idempotency_key,
     name: "Demo First Market Deal",
     national_account_id: account,
     market_id: market,
@@ -525,7 +540,7 @@ test("engine-backed market deals use account locations and an optional existing 
   await submit.click();
   await page.locator("#accountKanban").getByRole("button", { name: "Demo Second Market Deal", exact: true }).waitFor();
   assert.deepEqual(writes.at(-1), {
-    idempotency_key: writes.at(-1).idempotency_key,
+    idempotency_key: required(writes.at(-1)).idempotency_key,
     name: "Demo Second Market Deal",
     national_account_id: account,
     market_id: market,
@@ -543,8 +558,8 @@ test("engine-backed market deals use account locations and an optional existing 
   await page.getByLabel("Name", { exact: true }).fill("Demo New Person");
   await submit.click();
   await page.locator("#accountKanban").getByRole("button", { name: "Demo Third Market Deal", exact: true }).waitFor();
-  assert.deepEqual(writes.at(-1).new_location, { name: "Demo New Person", kind: "person" });
-  assert.notEqual(writes.at(-2).idempotency_key, writes.at(-1).idempotency_key);
+  assert.deepEqual(required(writes.at(-1)).new_location, { name: "Demo New Person", kind: "person" });
+  assert.notEqual(required(writes.at(-2)).idempotency_key, required(writes.at(-1)).idempotency_key);
   await page.locator("#accountBack").click();
   await page.getByRole("button", { name: /Demo National Company.*3 Open deals/ }).waitFor();
 });

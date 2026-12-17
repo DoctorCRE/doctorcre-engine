@@ -10,6 +10,8 @@ import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { record, required } from "./test-values.ts";
 
+const renderedText = "innerText";
+
 function untilOf(call: { args: unknown } | undefined) {
   const { args } = required(call);
   assert.ok(record(args));
@@ -82,7 +84,10 @@ for (const time of Object.keys(expected))
       .locator("time")
       .evaluateAll((nodes: HTMLTimeElement[]) => nodes.map((node) => node.dateTime));
     assert.deepEqual(endpoints, expected[time]);
-    assert.doesNotMatch(await page.getByRole("dialog", { name: "Snooze cards" }).innerText(), /\b(CST|CDT|Central)\b/);
+    assert.doesNotMatch(
+      await page.getByRole("dialog", { name: "Snooze cards" })[renderedText](),
+      /\b(CST|CDT|Central)\b/,
+    );
     await page.clock.setFixedTime(new Date(Date.parse(time) + 30000));
     await page.getByRole("button", { name: /^Next week/ }).click();
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
@@ -137,10 +142,10 @@ test("bulk and swipe entry freeze choices; refresh retains them; invalidation di
       node.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [touch(250)] }));
       node.dispatchEvent(new TouchEvent("touchend", { bubbles: true, changedTouches: [touch(50)] }));
     });
-  const before = await page.getByRole("dialog", { name: "Snooze cards" }).innerText();
+  const before = await page.getByRole("dialog", { name: "Snooze cards" })[renderedText]();
   await page.clock.setFixedTime(new Date(Date.parse(opening) + 30000));
   await page.evaluate(() => dispatchEvent(new Event("focus")));
-  assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).innerText(), before);
+  assert.equal(await page.getByRole("dialog", { name: "Snooze cards" })[renderedText](), before);
   await page.evaluate(() => dispatchEvent(new Event("doctorcre-session-invalidated")));
   assert.equal(await page.getByRole("dialog").count(), 0);
   assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 0);

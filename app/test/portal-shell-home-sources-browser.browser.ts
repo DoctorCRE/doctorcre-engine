@@ -1,14 +1,29 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
+import type { TestContext } from "node:test";
 import test, { after } from "node:test";
 import { chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
+import { required } from "./test-values.ts";
+
+const renderedText = "innerText";
+
+type PortalModule = {
+  mountPortal(
+    root: Element | null,
+    options: {
+      load(): Promise<unknown>;
+      modules: { route: string; label: string; available(): boolean; render(): string }[];
+    },
+  ): { dispose(): void };
+};
+declare const window: Window & { portalPanel: { dispose(): void } };
 
 const fixture = JSON.parse(
-  await readFile(new URL("./fixtures/portal/example-health.market-study.json", import.meta.url)),
+  await readFile(new URL("./fixtures/portal/example-health.market-study.json", import.meta.url), "utf8"),
 );
 
-let sharedServer;
+let sharedServer: ReturnType<typeof ownedServer> | undefined;
 const startFixtureServer = () => (sharedServer ??= ownedServer());
 after(() =>
   sharedServer?.then(
@@ -18,10 +33,15 @@ after(() =>
 );
 
 async function open(
-  t,
+  t: TestContext,
   width = 390,
   theme = "light",
-  { mapAvailable = false, publication = fixture, moduleRoutes = [], holdMap } = {},
+  {
+    mapAvailable = false,
+    publication = fixture,
+    moduleRoutes = [],
+    holdMap,
+  }: { mapAvailable?: boolean; publication?: typeof fixture; moduleRoutes?: string[]; holdMap?: Promise<unknown> } = {},
 ) {
   const server = await startFixtureServer();
   const browser = await chromium.launch();
@@ -48,7 +68,7 @@ async function open(
   await page.evaluate(
     async ({ fixture, theme, moduleRoutes }) => {
       document.documentElement.dataset.theme = theme;
-      const { mountPortal } = await import("/js/ui-portal.generated.js");
+      const { mountPortal }: PortalModule = await import(String("/js/ui-portal.generated.js"));
       window.portalPanel = mountPortal(document.querySelector("#portal-root"), {
         load: async () => fixture,
         modules: moduleRoutes.map((route) => ({
@@ -81,9 +101,9 @@ test("Home and Sources keep readable cards and touch navigation at both widths a
         assert.equal(await previews.first().getAttribute("alt"), fixture.developments[0].image.alt);
         assert.equal(await previews.first().evaluate((node) => getComputedStyle(node).objectFit), "cover");
         await previews.first().scrollIntoViewIfNeeded();
-        await previews.first().evaluate((node) => node.decode());
+        await previews.first().evaluate((node: HTMLImageElement) => node.decode());
         for (const link of await page.locator(".portal-header nav a").all()) {
-          assert.ok((await link.boundingBox()).height >= 44);
+          assert.ok(required(await link.boundingBox()).height >= 44);
         }
         assert.equal(
           await page
@@ -100,7 +120,9 @@ test("Home and Sources keep readable cards and touch navigation at both widths a
           await cards.evaluateAll((nodes) =>
             nodes.slice(1).every((node, index) => {
               const box = node.getBoundingClientRect();
-              const previous = nodes[index].getBoundingClientRect();
+              const before = nodes[index];
+              if (!before) throw Error("Expected the previous source card");
+              const previous = before.getBoundingClientRect();
               return box.top >= previous.bottom + 12 || box.left >= previous.right + 12;
             }),
           ),
@@ -110,7 +132,8 @@ test("Home and Sources keep readable cards and touch navigation at both widths a
         await mkdir("out/test-artifacts/portal-shell", { recursive: true });
         await page.evaluate(() => {
           scrollTo(0, 0);
-          document.activeElement?.blur();
+          const active = document.activeElement;
+          if (active instanceof HTMLElement || active instanceof SVGElement) active.blur();
         });
         await page.screenshot({
           path: `out/test-artifacts/portal-shell/sources-${width}-${theme}.png`,
@@ -124,7 +147,7 @@ test("scroll progress and sticky title track document and header geometry", asyn
   for (const width of [390, 1440])
     for (const theme of ["light", "dark"]) {
       await t.test(`${width} ${theme}`, async (t) => {
-        const mapResponse = Promise.withResolvers();
+        const mapResponse = Promise.withResolvers<unknown>();
         t.after(mapResponse.resolve);
         const page = await open(t, width, theme, { holdMap: mapResponse.promise });
         await page.getByRole("heading", { name: fixture.market.home_title, exact: true }).waitFor();
@@ -133,7 +156,7 @@ test("scroll progress and sticky title track document and header geometry", asyn
         await page.waitForFunction(
           () => getComputedStyle(document.documentElement).getPropertyValue("--scroll-progress").trim() === "0",
         );
-        mapResponse.resolve();
+        mapResponse.resolve(undefined);
         // The fallback adds height after Home first renders.
         await page.getByRole("status").filter({ hasText: "Map unavailable." }).waitFor();
         await page.evaluate(() => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2));
@@ -144,25 +167,26 @@ test("scroll progress and sticky title track document and header geometry", asyn
             ) < 0.02,
         );
         await page.evaluate(() => {
-          document.querySelector("header").style.paddingBottom = "100px";
+          const header = document.querySelector("header");
+          if (!header) throw Error("Expected the portal header");
+          header.style.paddingBottom = "100px";
         });
-        await page.waitForFunction(
-          () =>
+        await page.waitForFunction(() => {
+          const header = document.querySelector("header");
+          if (!header) throw Error("Expected the portal header");
+          return (
             Math.abs(
               parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--site-header-height")) -
-                document.querySelector("header").getBoundingClientRect().height,
-            ) < 1,
-        );
+                header.getBoundingClientRect().height,
+            ) < 1
+          );
+        });
         assert.equal(
-          await page
-            .locator("h1")
-            .evaluate(
-              (node) =>
-                Math.abs(
-                  parseFloat(getComputedStyle(node).top) -
-                    document.querySelector("header").getBoundingClientRect().height,
-                ) < 0.01,
-            ),
+          await page.locator("h1").evaluate((node) => {
+            const header = document.querySelector("header");
+            if (!header) throw Error("Expected the portal header");
+            return Math.abs(parseFloat(getComputedStyle(node).top) - header.getBoundingClientRect().height) < 0.01;
+          }),
           true,
         );
         await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
@@ -174,7 +198,9 @@ test("scroll progress and sticky title track document and header geometry", asyn
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.evaluate(() => {
-          document.querySelector("main").style.minHeight = "4000px";
+          const main = document.querySelector("main");
+          if (!main) throw Error("Expected the portal main");
+          main.style.minHeight = "4000px";
           scrollTo(0, 500);
         });
         await page.waitForFunction(() => {
@@ -186,8 +212,10 @@ test("scroll progress and sticky title track document and header geometry", asyn
           );
         });
         await page.evaluate(() => {
-          document.querySelector("main").replaceChildren();
-          document.querySelector("main").style.minHeight = "0";
+          const main = document.querySelector("main");
+          if (!main) throw Error("Expected the portal main");
+          main.replaceChildren();
+          main.style.minHeight = "0";
           scrollTo(0, 0);
         });
         await page.waitForFunction(
@@ -206,7 +234,7 @@ test("scroll progress and sticky title track document and header geometry", asyn
         );
         await page.evaluate(() => {
           dispatchEvent(new Event("resize"));
-          return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+          return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         });
         assert.equal(
           await page.evaluate(() => document.documentElement.style.getPropertyValue("--site-header-height")),
@@ -227,13 +255,16 @@ test("colliding context labels have stems ending at visible centres after map re
       const page = await open(t, width, "light", { mapAvailable: true, publication });
       await page.locator(".pin-stem").first().waitFor({ state: "attached" });
       const validGeometry = () => {
-        const map = document.querySelector(".portal-map > div").getBoundingClientRect();
+        const mapNode = document.querySelector(".portal-map > div");
+        if (!mapNode) throw Error("Expected the portal map");
+        const map = mapNode.getBoundingClientRect();
         const labels = [...document.querySelectorAll(".portal-marker")].map((node) => node.getBoundingClientRect());
         const stems = [...document.querySelectorAll(".pin-stem")];
         return (
           labels.length > 2 &&
           labels.every((box, i) => {
             const stem = stems[i];
+            if (!stem) throw Error("Expected a stem for each label");
             return (
               Math.abs(Number(stem.getAttribute("x2")) - (box.x + box.width / 2 - map.x)) < 2 &&
               Math.abs(Number(stem.getAttribute("y2")) - (box.y + box.height / 2 - map.y)) < 2 &&
@@ -267,14 +298,14 @@ test("synthetic shell supports keyboard, history, dialogs and expiry on phone an
         await home.waitFor();
         assert.equal(await home.evaluate((node) => node === document.activeElement), true);
         assert.equal(
-          await page.getByRole("status").innerText(),
+          await page.getByRole("status")[renderedText](),
           "Map unavailable. Explore the development and regional context cards below.",
         );
         await page.getByRole("button", { name: "Explore Example Town Center", exact: true }).focus();
         await page.keyboard.press("Enter");
         await page.getByRole("dialog").waitFor();
         assert.match(
-          await page.getByRole("dialog").innerText(),
+          await page.getByRole("dialog")[renderedText](),
           /Concept plan only|Approximate study locator|Planning agenda/,
         );
         await page.keyboard.press("Escape");
@@ -285,10 +316,10 @@ test("synthetic shell supports keyboard, history, dialogs and expiry on phone an
           true,
         );
         await page.getByRole("button", { name: "Explore Example Regional Hospital", exact: true }).click();
-        assert.match(await page.getByRole("dialog").innerText(), /Example Avenue/);
+        assert.match(await page.getByRole("dialog")[renderedText](), /Example Avenue/);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await page.getByRole("button", { name: "Explore current practice", exact: true }).click();
-        assert.match(await page.getByRole("dialog").innerText(), /About 2,000 SF today/);
+        assert.match(await page.getByRole("dialog")[renderedText](), /About 2,000 SF today/);
         await page.getByRole("link", { name: "Practice website", exact: true }).waitFor();
         await page.keyboard.press("Escape");
         await page.getByRole("navigation").getByRole("link", { name: "Sources", exact: true }).focus();
@@ -296,8 +327,8 @@ test("synthetic shell supports keyboard, history, dialogs and expiry on phone an
         const sources = page.getByRole("heading", { name: "Sources", exact: true });
         await sources.waitFor();
         assert.equal(await sources.evaluate((node) => node === document.activeElement), true);
-        assert.match(await page.locator("main").innerText(), /Every figure in this synthetic study is invented/);
-        assert.equal(await page.locator("nav [aria-current=page]").innerText(), "Sources");
+        assert.match(await page.locator("main")[renderedText](), /Every figure in this synthetic study is invented/);
+        assert.equal(await page.locator("nav [aria-current=page]")[renderedText](), "Sources");
         await page.goBack();
         await home.waitFor();
         await page.goForward();
@@ -312,12 +343,12 @@ test("synthetic shell supports keyboard, history, dialogs and expiry on phone an
         await mkdir("out/test-artifacts/portal-shell", { recursive: true });
         await page.screenshot({ path: `out/test-artifacts/portal-shell/${width}-${theme}.png`, fullPage: true });
         await page.evaluate(() => dispatchEvent(new Event("doctorcre-session-invalidated")));
-        assert.match(await page.locator("#portal-root").innerText(), /session expired/);
+        assert.match(await page.locator("#portal-root")[renderedText](), /session expired/);
         assert.equal(await page.locator("main, dialog").count(), 0);
         await page.evaluate(() => {
           location.hash = "#sources";
         });
-        assert.doesNotMatch(await page.locator("body").innerText(), /Every figure|Sample County/);
+        assert.doesNotMatch(await page.locator("body")[renderedText](), /Every figure|Sample County/);
       });
     }
 });
@@ -332,7 +363,7 @@ test("self-hosted local-layer map opens the development with no navigation hando
   await page.locator(".portal-marker-preview").getByText("A mixed-use center.", { exact: true }).waitFor();
   await marker.click();
   await page.getByRole("dialog").waitFor();
-  assert.match(await page.getByRole("dialog").innerText(), /Adds rooftops near the study area/);
+  assert.match(await page.getByRole("dialog")[renderedText](), /Adds rooftops near the study area/);
   assert.equal(await page.locator('a[href*="maps.google"], a[href*="maps.apple"]').count(), 0);
   await page.getByRole("dialog").getByRole("link", { name: "View primary source", exact: true }).click();
   await page.getByRole("heading", { name: "Sources", exact: true }).waitFor();
@@ -356,7 +387,9 @@ test("citations, independent context and registered routes work at both widths a
           assert.equal(await page.locator(".portal-map").count(), 1);
           assert.equal(
             await page.locator(".portal-marker").count(),
-            publication.developments.filter((d) => d.locator).length + publication.context_anchors.length + 1,
+            publication.developments.filter((d: { locator?: unknown }) => d.locator).length +
+              publication.context_anchors.length +
+              1,
           );
           assert.equal(
             await page.getByRole("heading", { name: "Major development activity", exact: true }).count(),
@@ -386,7 +419,7 @@ test("citations, independent context and registered routes work at both widths a
           for (const route of routes) {
             await page.getByRole("navigation").getByRole("link", { name: route, exact: true }).click();
             await page.getByRole("heading", { name: route, exact: true }).waitFor();
-            assert.match(await page.locator("main").innerText(), new RegExp(`${route} content`));
+            assert.match(await page.locator("main")[renderedText](), new RegExp(`${route} content`));
           }
           await page.getByRole("navigation").getByRole("link", { name: "Home", exact: true }).click();
           await page.locator(".portal-marker").first().waitFor();

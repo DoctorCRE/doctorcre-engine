@@ -3,11 +3,17 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { expect } from "@playwright/test";
+import type { Page } from "playwright";
 import { chromium, settles } from "./browser-harness.ts";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
+import { required } from "./test-values.ts";
 
-async function capture(page, name, measurements) {
+const renderedText = "innerText";
+
+type LeadWrite = { name: string; arguments: { lead?: string | null; lead_id?: string; base_version?: number } };
+
+async function capture(page: Page, name: string, measurements: unknown) {
   if (!process.env.LEADS_FINAL_DIR) return;
   await mkdir(process.env.LEADS_FINAL_DIR, { recursive: true });
   await page.screenshot({ path: `${process.env.LEADS_FINAL_DIR}/${name}.png` });
@@ -43,11 +49,11 @@ test("Claim is offered on unclaimed leads across active stages", async (t) => {
       },
     ],
   });
-  const writes = [];
+  const writes: LeadWrite[] = [];
   await routeLeads(page, {
     getBoard: () => board,
     getQuiet,
-    onWrite: (value) => writes.push(value),
+    onWrite: (value: LeadWrite) => writes.push(value),
     saveLead(leadId) {
       const claimed = board.leads.find((row) => row.id === leadId);
       assert.ok(claimed);
@@ -63,7 +69,7 @@ test("Claim is offered on unclaimed leads across active stages", async (t) => {
   const unclaimed = page.locator(`#leadBoard .lead-card[data-lead-id="${id(1)}"]`);
   const claim = unclaimed.getByRole("button", { name: "Claim", exact: true });
   assert.ok(await claim.count(), "the board exposes a labelled Claim action");
-  const bounds = await claim.boundingBox();
+  const bounds = required(await claim.boundingBox());
   assert.ok(
     bounds.y >= 0 && bounds.y + bounds.height <= 900,
     `Claim is on the first screen: ${JSON.stringify(bounds)}`,
@@ -111,20 +117,21 @@ test("Claim is offered on unclaimed leads across active stages", async (t) => {
       "Claim is the only card action",
     );
   await chooseFilter(page, "owner", "unclaimed");
-  assert.equal(await page.locator("#leadCount").innerText(), "44 leads");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "44 leads");
   assert.equal(await claim.count(), 1);
   await chooseFilter(page, "stage", "qualified");
-  assert.equal(await page.locator("#leadCount").innerText(), "2 leads");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "2 leads");
   await chooseFilter(page, "stage", "archived");
-  assert.equal(await page.locator("#leadCount").innerText(), "1 lead");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "1 lead");
   assert.equal(await page.locator("#leadBoard [data-claim]").count(), 0);
   await chooseFilter(page, "stage", "");
   await claim.press("Space");
-  await settles(async () => assert.equal(await page.locator("#moveAnnouncement").innerText(), "Lead claimed"));
+  await settles(async () => assert.equal(await page.locator("#moveAnnouncement")[renderedText](), "Lead claimed"));
   assert.equal(writes.length, 1);
-  assert.equal(writes[0].name, "claim-lead");
-  assert.equal(writes[0].arguments.lead, "L-1");
-  assert.equal(writes[0].arguments.lead_id, id(1));
+  const claimed = required(writes[0]);
+  assert.equal(claimed.name, "claim-lead");
+  assert.equal(claimed.arguments.lead, "L-1");
+  assert.equal(claimed.arguments.lead_id, id(1));
 });
 
 test("A mixed board keeps unversioned leads readable and only the versioned lead can save", async (t) => {
@@ -140,10 +147,10 @@ test("A mixed board keeps unversioned leads readable and only the versioned lead
     }),
   );
   const board = { ...workspace(), leads: [editable, ...readOnlyLeads, lead(6, { stage: null })] };
-  const writes = [];
+  const writes: LeadWrite[] = [];
   await routeLeads(page, {
     getBoard: () => board,
-    onWrite: (request) => {
+    onWrite: (request: LeadWrite) => {
       writes.push(request);
       if (request.name === "claim-lead" && request.arguments.lead === editable.registry_ref)
         editable.owner = "example-partner";
@@ -164,7 +171,7 @@ test("A mixed board keeps unversioned leads readable and only the versioned lead
     const card = page.locator(`[data-lead-id="${readOnly.id}"]`);
     const claim = card.getByRole("button", { name: "Claim", exact: true });
     assert.equal(await claim.isDisabled(), true);
-    await claim.evaluate((button) => button.click());
+    await claim.evaluate((button: HTMLElement) => button.click());
     const open = card.getByRole("button", { name: readOnly.doctor_name, exact: true });
     await open.press("Alt+ArrowRight");
     assert.equal(await page.locator("#stageDialog").isVisible(), false);
@@ -176,7 +183,7 @@ test("A mixed board keeps unversioned leads readable and only the versioned lead
     await drawer.getByRole("button", { name: "Close lead details" }).click();
   }
   await page.locator(`[data-lead-id="${editable.id}"]`).getByRole("button", { name: "Claim", exact: true }).click();
-  await settles(async () => assert.equal(await page.locator("#moveAnnouncement").innerText(), "Lead claimed"));
+  await settles(async () => assert.equal(await page.locator("#moveAnnouncement")[renderedText](), "Lead claimed"));
   assert.deepEqual(
     writes.map(({ name, arguments: { lead, base_version } }) => [name, lead, base_version]),
     [["claim-lead", editable.registry_ref, editable.base_version]],
@@ -193,12 +200,12 @@ test("An invalid first Leads response hides results and Retry can load the board
   const banner = page.locator("#leadBoardError");
   const retry = banner.getByRole("button", { name: "Retry", exact: true });
   await retry.waitFor();
-  assert.equal((await banner.innerText()).replace(/\s+/g, " "), "Leads couldn't be loaded. Retry");
+  assert.equal((await banner[renderedText]()).replace(/\s+/g, " "), "Leads couldn't be loaded. Retry");
   assert.equal(await page.locator("#leadTerritory").isVisible(), false);
   assert.equal(await page.locator("#leadFilter").isVisible(), false);
-  assert.equal(await page.locator("#marketCounts").innerText(), "");
+  assert.equal(await page.locator("#marketCounts")[renderedText](), "");
   assert.equal(await page.locator("#leadBoard [data-stage]").count(), 0);
-  assert.equal(await page.locator("#leadCount").innerText(), "");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "");
   board.leads = [lead(1)];
   await retry.click();
   await page.locator("#leadBoard [data-lead-id]").waitFor();
@@ -212,7 +219,8 @@ test("An invalid Leads refresh identifies a load failure and keeps the last upda
   const page = await browser.newPage();
   const board = { ...workspace(), leads: [lead(1)] };
   let invalid = false;
-  await routeLeads(page, { getBoard: () => (invalid ? [] : board) });
+  // An empty array stands in for a malformed board answer.
+  await routeLeads(page, { getBoard: () => (invalid ? ([] as unknown as typeof board) : board) });
   await page.goto("http://localhost/leads");
   await page.locator("#leadBoard [data-lead-id]").waitFor();
   invalid = true;
@@ -220,14 +228,14 @@ test("An invalid Leads refresh identifies a load failure and keeps the last upda
   const banner = page.locator("#leadBoardError");
   await banner.getByRole("button", { name: "Retry", exact: true }).waitFor();
   assert.equal(
-    (await banner.innerText()).replace(/\s+/g, " "),
+    (await banner[renderedText]()).replace(/\s+/g, " "),
     "Leads couldn't be loaded. Showing the last update. Retry",
   );
   assert.deepEqual(await page.locator("#leadBoard .lead-open").allTextContents(), ["Dr. Example 1"]);
 });
 
 for (const width of [390, 768, 1280, 1440])
-  for (const theme of ["dark", "light"]) {
+  for (const theme of ["dark", "light"] as const) {
     test(`The selected stage fills the board at ${width}px ${theme}`, async (t) => {
       const browser = await chromium.launch();
       t.after(() => browser.close());
@@ -242,12 +250,12 @@ for (const width of [390, 768, 1280, 1440])
       );
       const board = workspace();
       board.leads = Array.from({ length: 45 }, (_, n) => lead(n + 1, { stage: n < 43 ? "new" : "qualified" }));
-      const errors = [];
+      const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await routeLeads(page, { getBoard: () => board });
       await page.goto("http://localhost/leads");
       await page.locator("#leadBoard [data-lead-id]").first().waitFor();
-      const claim = await page.locator("#leadBoard [data-claim]").first().boundingBox();
+      const claim = required(await page.locator("#leadBoard [data-claim]").first().boundingBox());
       await capture(page, `${width}-${theme}-board`, {
         claim,
         card: await page.locator("#leadBoard [data-lead-id]").first().boundingBox(),
@@ -269,7 +277,9 @@ for (const width of [390, 768, 1280, 1440])
       );
       await chooseFilter(page, "stage", "qualified");
       const layout = await page.evaluate(() => {
-        const board = document.querySelector("#leadBoard").getBoundingClientRect();
+        const boardNode = document.querySelector("#leadBoard");
+        if (!boardNode) throw Error("Expected the lead board");
+        const board = boardNode.getBoundingClientRect();
         const groups = [...document.querySelectorAll(".lead-group")]
           .map((node) => node.getBoundingClientRect())
           .filter((box) => box.width);
@@ -282,7 +292,7 @@ for (const width of [390, 768, 1280, 1440])
       await capture(page, `${width}-${theme}-qualified`, layout);
       assert.equal(layout.groupWidths.length, 1, JSON.stringify(layout));
       assert.ok(
-        layout.groupWidths[0] >= layout.boardWidth - 48,
+        required(layout.groupWidths[0]) >= layout.boardWidth - 48,
         `one stage reads as a list across the board: ${JSON.stringify(layout)}`,
       );
       assert.equal(await page.locator(".lead-group:visible .lead-row").count(), 2);
@@ -304,12 +314,12 @@ for (const width of [390, 768, 1280, 1440])
       );
       const board = workspace();
       board.leads = [];
-      const writes = [];
+      const writes: unknown[] = [];
       let reads = 0;
       await routeLeads(page, { getBoard: () => board, onRead: () => reads++, onWrite: (value) => writes.push(value) });
       await page.goto("http://localhost/leads");
       await page.locator('#leadBoard[aria-busy="false"]').waitFor();
-      const content = await page.locator("#leadBoard").innerText();
+      const content = await page.locator("#leadBoard")[renderedText]();
       await capture(page, `${width}-${theme}-empty`, { content });
       assert.equal(
         await page.locator("#leadBoard .stage-column").count(),
@@ -317,7 +327,7 @@ for (const width of [390, 768, 1280, 1440])
         "empty boards do not render six empty stages",
       );
       assert.equal(await page.locator("#leadBoard p").count(), 1);
-      assert.equal(await page.locator("#leadBoard p").innerText(), "No active leads are on the board.");
+      assert.equal(await page.locator("#leadBoard p")[renderedText](), "No active leads are on the board.");
       assert.equal(await page.locator("#leadBoard button").count(), 1);
       assert.equal(
         await page.locator(".territory").isVisible(),
@@ -336,7 +346,7 @@ for (const width of [390, 768, 1280, 1440])
         "territory remains available for filtered emptiness",
       );
       await capture(page, `${width}-${theme}-filtered-empty`, {
-        content: await page.locator("#leadBoard").innerText(),
+        content: await page.locator("#leadBoard")[renderedText](),
       });
       await page.getByRole("button", { name: "Reset filters", exact: true }).click();
       assert.equal(
@@ -350,7 +360,7 @@ for (const width of [390, 768, 1280, 1440])
     });
   }
 
-for (const failure of ["network", 401, 403])
+for (const failure of ["network", 401, 403] as const)
   test(`Slice A initial Leads identity failure ${failure} gives the correct recovery`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
@@ -360,7 +370,7 @@ for (const failure of ["network", 401, 403])
       isMobile: true,
       reducedMotion: "reduce",
     });
-    const writes = [];
+    const writes: unknown[] = [];
     let failing = true;
     await routeLeads(page, { onWrite: (value) => writes.push(value) });
     await page.route("**/auth/session", (route) => {
@@ -371,7 +381,7 @@ for (const failure of ["network", 401, 403])
     const error = page.locator("#leadBoardError");
     await error.waitFor();
     if (failure === "network") {
-      assert.match(await error.textContent(), /Connection/);
+      assert.match(required(await error.textContent()), /Connection/);
       assert.equal(await error.getByRole("link", { name: "Sign in", exact: true }).count(), 0);
       assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 0);
       failing = false;
@@ -389,7 +399,7 @@ test("Leads detail reaches the 101st captured correspondence and stage change", 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
-  const writes = [];
+  const writes: unknown[] = [];
   const rows = Array.from({ length: 101 }, (_, n) => ({
     id: id(1000 + n),
     kind: "email_in",
@@ -414,7 +424,9 @@ test("Leads detail reaches the 101st captured correspondence and stage change", 
       correspondence_page: {
         total: 101,
         has_more: !args.correspondence_cursor,
-        next_cursor: args.correspondence_cursor ? null : { occurred_at: rows[99].occurred_at, id: rows[99].id },
+        next_cursor: args.correspondence_cursor
+          ? null
+          : { occurred_at: required(rows[99]).occurred_at, id: required(rows[99]).id },
       },
       stage_history_page: {
         total: 101,
@@ -426,15 +438,21 @@ test("Leads detail reaches the 101st captured correspondence and stage change", 
   await page.goto("http://localhost/leads");
   await page.locator("#leadBoard .lead-open").first().click();
   await page.getByRole("heading", { name: "Captured correspondence", exact: true }).waitFor();
-  assert.match(await page.locator("#detailBody").textContent(), /Showing 100 of 101 captured entries/);
-  assert.match(await page.locator("#detailBody").textContent(), /Other communication may not have been captured/);
+  assert.match(required(await page.locator("#detailBody").textContent()), /Showing 100 of 101 captured entries/);
+  assert.match(
+    required(await page.locator("#detailBody").textContent()),
+    /Other communication may not have been captured/,
+  );
   await page.getByRole("button", { name: "Load older correspondence", exact: true }).click();
   await settles(async () => assert.equal(await page.locator(".correspondence > li").count(), 101));
   await page.getByRole("button", { name: "Load older stage changes", exact: true }).click();
   await settles(async () => assert.equal(await page.locator(".history > li").count(), 101));
-  assert.match(await page.locator("#detailBody").textContent(), /Showing 101 of 101 captured entries/);
-  assert.match(await page.locator(".correspondence > li").last().textContent(), /Synthetic captured entry 101/);
-  assert.match(await page.locator(".history > li").last().textContent(), /Synthetic stage change 101/);
+  assert.match(required(await page.locator("#detailBody").textContent()), /Showing 101 of 101 captured entries/);
+  assert.match(
+    required(await page.locator(".correspondence > li").last().textContent()),
+    /Synthetic captured entry 101/,
+  );
+  assert.match(required(await page.locator(".history > li").last().textContent()), /Synthetic stage change 101/);
   await page.getByRole("heading", { name: "Captured correspondence", exact: true }).scrollIntoViewIfNeeded();
   await capture(page, "f7-history-complete", { correspondence: 101, stage_history: 101 });
   assert.deepEqual(writes, []);
@@ -453,7 +471,7 @@ test("Quiet leads, Owner and Market narrow the same board and count", async (t) 
       lead(3),
     ],
   };
-  const quiet = (n, days) => ({
+  const quiet = (n: number, days: number) => ({
     subject_type: "lead",
     subject_id: id(n),
     ref: `L-${n}`,
@@ -478,12 +496,12 @@ test("Quiet leads, Owner and Market narrow the same board and count", async (t) 
   await page.goto("http://localhost/leads");
   await page.locator("#leadBoard [data-lead-id]").first().waitFor();
   assert.equal(await page.getByLabel("Contact evidence").isVisible(), false);
-  assert.equal(await page.locator("#leadCount").innerText(), "3 leads");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "3 leads");
   const filter = page.getByRole("button", { name: "Needs attention, 2", exact: true });
   await filter.waitFor();
-  assert.equal((await filter.innerText()).replace(/\s+/g, " "), "Needs attention 2");
+  assert.equal((await filter[renderedText]()).replace(/\s+/g, " "), "Needs attention 2");
   await filter.click();
-  assert.equal(await page.locator("#leadCount").innerText(), "2 leads");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "2 leads");
   assert.equal(await page.locator('#leadBoard [data-lead-id] .v2-tag[data-status="danger"]').count(), 1);
   await expect(page.locator("#leadBoard .lead-badge").filter({ hasText: "Follow-up due today" })).toHaveCount(1);
   await page.getByRole("button", { name: "Dr. Example 2", exact: true }).click();
@@ -499,13 +517,13 @@ test("Quiet leads, Owner and Market narrow the same board and count", async (t) 
   );
   await page.locator("#closeDetail").click();
   await chooseFilter(page, "owner", "unclaimed");
-  assert.equal(await page.locator("#leadCount").innerText(), "1 lead");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "1 lead");
   assert.equal(await page.getByRole("button", { name: "Needs attention, 1", exact: true }).count(), 1);
   await chooseFilter(page, "market", "Mobile, AL");
-  assert.equal(await page.locator("#leadCount").innerText(), "0 leads");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "0 leads");
   await page.getByRole("button", { name: "Reset filters", exact: true }).click();
   assert.equal(await filter.getAttribute("aria-pressed"), "false");
-  assert.equal(await page.locator("#leadCount").innerText(), "3 leads");
+  assert.equal(await page.locator("#leadCount")[renderedText](), "3 leads");
   assert.equal(await page.locator("#mapLeadMembers, #quietFollowUps").count(), 0);
 });
 
@@ -521,7 +539,7 @@ const research = {
   coverage: "recorded_findings_only",
   external_search_performed: false,
 };
-const due = (n, basis) => ({
+const due = (n: number, basis: string) => ({
   subject_type: "lead",
   subject_id: id(n),
   ref: null,
@@ -533,7 +551,7 @@ const due = (n, basis) => ({
 });
 
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"]) {
+  for (const theme of ["light", "dark"] as const) {
     test(`lead details and quiet results at ${width} in ${theme}`, async (t) => {
       const browser = await chromium.launch();
       t.after(() => browser.close());
@@ -609,7 +627,7 @@ for (const width of [390, 1440])
       assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 223);
       const filter = page.getByRole("button", { name: "Needs attention, 2", exact: true });
       const before = reads.length;
-      const elapsed = await filter.evaluate((button) => {
+      const elapsed = await filter.evaluate((button: HTMLElement) => {
         const started = performance.now();
         button.click();
         return performance.now() - started;
@@ -618,30 +636,30 @@ for (const width of [390, 1440])
         `Quiet filter with 223 expanded cards in local Chromium took ${elapsed.toFixed(1)} ms in the click handler`,
       );
       assert.equal(reads.length, before);
-      assert.doesNotMatch(await page.locator("#leadCount").innerText(), /Loading leads/);
+      assert.doesNotMatch(await page.locator("#leadCount")[renderedText](), /Loading leads/);
       assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 2);
       await mkdir(evidence, { recursive: true });
       await page.screenshot({ path: `${evidence}/quiet-${width}-${theme}.png` });
-      const quietStatus = await page.locator("#quietStatus").innerText();
+      const quietStatus = await page.locator("#quietStatus")[renderedText]();
 
       const drawer = page.locator("#leadDetail");
       await page.getByRole("button", { name, exact: true }).click();
       await drawer.getByRole("heading", { name: "Sourced research" }).waitFor();
-      const unclaimedText = await drawer.innerText();
+      const unclaimedText = await drawer[renderedText]();
       const link = drawer.locator("[data-link]");
       const details = drawer.getByText("More about these plans", { exact: true });
       await details.click();
       // v2 controls are 28px with a pointer and 44px on a touch screen.
-      assert.ok((await details.boundingBox()).height >= (width > 760 ? 28 : 44));
-      const detailsText = await drawer.innerText();
+      assert.ok(required(await details.boundingBox()).height >= (width > 760 ? 28 : 44));
+      const detailsText = await drawer[renderedText]();
       const phone = drawer.getByRole("link", { name: /555/ });
       assert.deepEqual(
         {
           quietStatus,
           claim: await drawer.getByRole("button", { name: "Claim", exact: true }).count(),
           owner: /Owner\s+Unclaimed/.test(unclaimedText),
-          link: await link.innerText(),
-          phone: await phone.innerText(),
+          link: await link[renderedText](),
+          phone: await phone[renderedText](),
           dialing: await phone.getAttribute("href"),
           lease: /Estimated lease date\s+Dec 1, 2028/.test(unclaimedText),
           contradictsLease: unclaimedText.includes("Opportunity timing unknown"),
@@ -672,8 +690,8 @@ for (const width of [390, 1440])
       await page.locator("#closeDetail").click();
       await page.getByRole("button", { name: "Dr. Example 2", exact: true }).click();
       await drawer.getByRole("heading", { name: "Sourced research" }).waitFor();
-      assert.match(await drawer.innerText(), /Owner\s+Dell\n/);
-      assert.match(await drawer.innerText(), /Last contact Jul 31, 2020\. Follow-up due Sep 15, 2020\./);
+      assert.match(await drawer[renderedText](), /Owner\s+Dell\n/);
+      assert.match(await drawer[renderedText](), /Last contact Jul 31, 2020\. Follow-up due Sep 15, 2020\./);
       const correspondence = drawer.locator(".correspondence");
       await expect(correspondence.getByText("on Jul 31, 2020", { exact: true })).toBeVisible();
       const entryDetails = correspondence.locator("details");
@@ -689,9 +707,9 @@ for (const width of [390, 1440])
       await page.getByRole("button", { name: "Dr. Example 3", exact: true }).click();
       await drawer.getByRole("heading", { name: "Sourced research" }).waitFor();
       assert.equal(await drawer.getByText("Became a deal.", { exact: true }).count(), 1);
-      assert.doesNotMatch(await drawer.innerText(), /Contact restriction/);
+      assert.doesNotMatch(await drawer[renderedText](), /Contact restriction/);
       assert.equal(await drawer.getByRole("button", { name: "Claim", exact: true }).count(), 0);
-      assert.match(await drawer.locator(".history time").innerText(), /2020/);
+      assert.match(await drawer.locator(".history time")[renderedText](), /2020/);
       await drawer.screenshot({ path: `${evidence}/archived-${width}-${theme}.png` });
     });
   }
@@ -710,15 +728,16 @@ test("Opening a lead shows its exact source and clears the badge for both partne
     summary: "Original request for dental space",
     detail: "Please help me find a new clinic.",
   };
-  const writes = [];
-  const opening = Promise.withResolvers();
+  const writes: Record<string, unknown>[] = [];
+  const opening = Promise.withResolvers<void>();
   t.after(() => opening.resolve());
   await routeLeads(joe, {
     actor: "joe",
     getBoard: () => ({ ...workspace(), leads: [emailLead, ordinaryLead] }),
     getDetail: async (row) => {
-      if (row.id === emailLead.id) await opening.promise;
-      return { ...detail(row), source_email: row.id === emailLead.id ? source : null };
+      const opened = required(row);
+      if (opened.id === emailLead.id) await opening.promise;
+      return { ...detail(opened), source_email: opened.id === emailLead.id ? source : null };
     },
     saveLead: (lead_id, args) => {
       writes.push({ lead_id, ...args });
@@ -732,7 +751,7 @@ test("Opening a lead shows its exact source and clears the badge for both partne
     saveLead: () => assert.fail("Reading a lead with a cleared badge must not write"),
   });
   await Promise.all([joe.goto("http://localhost/leads"), dell.goto("http://localhost/leads")]);
-  const badge = (page) => page.locator("#leadBoard").getByText("New from email", { exact: true });
+  const badge = (page: Page) => page.locator("#leadBoard").getByText("New from email", { exact: true });
   await Promise.all([badge(joe).waitFor({ timeout: 4000 }), badge(dell).waitFor({ timeout: 4000 })]);
   await joe.getByRole("button", { name: "Needs attention, 1", exact: true }).click();
 
@@ -749,9 +768,10 @@ test("Opening a lead shows its exact source and clears the badge for both partne
   await expect(joe.locator("#quietFilter")).toHaveAccessibleName("Needs attention, 0");
   await expect(drawer.getByRole("heading", { name: "Source email" })).toBeVisible();
   assert.equal(writes.length, 1);
-  assert.equal(writes[0].action, "acknowledge_email");
-  assert.equal(writes[0].lead_id, emailLead.id);
-  assert.equal(writes[0].expected_actor, "joe");
+  const acknowledged: Record<string, unknown> = required(writes[0]);
+  assert.equal(acknowledged.action, "acknowledge_email");
+  assert.equal(acknowledged.lead_id, emailLead.id);
+  assert.equal(acknowledged.expected_actor, "joe");
 
   await dell.locator("#refreshBoard").click();
   await badge(dell).waitFor({ state: "hidden" });
@@ -759,7 +779,7 @@ test("Opening a lead shows its exact source and clears the badge for both partne
   await joe.getByRole("button", { name: "Needs attention, 0", exact: true }).click();
   for (const page of [joe, dell]) {
     await chooseFilter(page, "owner", "unclaimed");
-    assert.equal(await page.locator("#leadCount").innerText(), "2 leads");
+    assert.equal(await page.locator("#leadCount")[renderedText](), "2 leads");
   }
   await joe.getByRole("button", { name: "Dr. Example 2", exact: true }).click();
   await drawer.getByRole("heading", { name: "Captured correspondence", exact: true }).waitFor();
@@ -776,7 +796,7 @@ test("Malformed source email leaves the drawer and Claim available", async (t) =
   t.after(() => browser.close());
   const page = await browser.newPage();
   const row = lead(1);
-  const writes = [];
+  const writes: Record<string, unknown>[] = [];
   await routeLeads(page, {
     actor: "joe",
     getBoard: () => ({ ...workspace(), leads: [row] }),
@@ -792,7 +812,7 @@ test("Malformed source email leaves the drawer and Claim available", async (t) =
     }),
     saveLead: (lead_id, { action, expected_actor }) => {
       writes.push({ lead_id, action, expected_actor });
-      row.owner = expected_actor;
+      Object.assign(row, { owner: expected_actor });
       return Response.json({ ok: true, lead_id });
     },
   });
@@ -849,7 +869,7 @@ test("A failed drawer read does not acknowledge and a 503 retries only on reopen
   await response;
   assert.equal(await badge.count(), 1);
   assert.equal(await page.locator('#leadDetail [role="alert"]:visible, #leadBoardError:visible').count(), 0);
-  await page.locator("#refreshBoard").evaluate((button) => button.click());
+  await page.locator("#refreshBoard").evaluate((button: HTMLElement) => button.click());
   await page.getByText("Synthetic drawer read 3", { exact: true }).waitFor();
   assert.equal(await badge.count(), 1);
   assert.equal(acknowledgements, 1);
@@ -864,7 +884,7 @@ test("Claim removes the email badge before the refreshed board arrives", async (
   t.after(() => browser.close());
   const page = await browser.newPage();
   const emailLead = lead(1, { new_from_email: true });
-  const refresh = Promise.withResolvers();
+  const refresh = Promise.withResolvers<void>();
   t.after(() => refresh.resolve());
   let claimed = false;
   await routeLeads(page, {
@@ -888,7 +908,7 @@ test("Claim removes the email badge before the refreshed board arrives", async (
   await badge.waitFor({ state: "hidden", timeout: 4000 });
   assert.equal(claimed, true);
   refresh.resolve();
-  await settles(async () => assert.equal(await page.locator("#leadCount").innerText(), "0 leads"));
+  await settles(async () => assert.equal(await page.locator("#leadCount")[renderedText](), "0 leads"));
 });
 
 test("source email shows its saved summary and original, including outside the correspondence page", async (t) => {

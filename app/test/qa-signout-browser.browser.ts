@@ -55,7 +55,7 @@ test("QA real Sign out redirects, revokes only its session, and ends the workspa
         page.on("request", (request) => {
           if (new URL(request.url()).pathname === "/auth/signout") signouts.push(request.method());
         });
-        let replayStatus;
+        let replayStatus: number | undefined;
         // A background request can confirm revocation before the sign-out check returns.
         await page.route(sessionEnded, async (route) => {
           const replay = await other.request.get(`${origin}/auth/session`, {

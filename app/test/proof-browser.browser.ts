@@ -1,18 +1,21 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import type { TestContext } from "node:test";
 import test from "node:test";
+import type { LaunchOptions } from "playwright";
 import { launchProofBrowser } from "../scripts/app-release-reader.mjs";
 import { chromium } from "../scripts/proof-browser.mjs";
 import { ownedBrowserProcesses } from "./proof-browser-harness.ts";
+import { required } from "./test-values.ts";
 
-const required = ["--use-mock-keychain", "--password-store=basic"];
-async function stubLaunch(t, launch) {
+const mandatory = ["--use-mock-keychain", "--password-store=basic"];
+async function stubLaunch(t: TestContext, launch: (options: LaunchOptions) => Promise<unknown>) {
   const { chromium: raw } = await import("playwright");
   t.mock.method(raw, "launch", launch);
 }
 
 test("mandatory flags cannot be replaced; caller flags and environment survive", async (t) => {
-  let seen;
+  let seen: LaunchOptions | undefined;
   await stubLaunch(t, async (options) => {
     seen = options;
     return { close: async () => {} };
@@ -22,22 +25,24 @@ test("mandatory flags cannot be replaced; caller flags and environment survive",
     env: { PROOF_TEST: "kept", TMPDIR: "/not-owned" },
     timeout: 1234,
   });
+  const options = required(seen);
+  const env = required(options.env);
   try {
-    assert.deepEqual(seen.args, [...required, "--disable-gpu"]);
-    assert.equal(seen.timeout, 1234);
-    assert.equal(seen.env.PROOF_TEST, "kept");
-    assert.notEqual(seen.env.TMPDIR, "/not-owned");
-    assert.equal(seen.env.TMPDIR, seen.env.TEMP);
-    assert.equal(seen.env.TMPDIR, seen.env.TMP);
-    assert.ok(existsSync(seen.env.TMPDIR));
+    assert.deepEqual(options.args, [...mandatory, "--disable-gpu"]);
+    assert.equal(options.timeout, 1234);
+    assert.equal(env.PROOF_TEST, "kept");
+    assert.notEqual(env.TMPDIR, "/not-owned");
+    assert.equal(env.TMPDIR, env.TEMP);
+    assert.equal(env.TMPDIR, env.TMP);
+    assert.ok(existsSync(String(env.TMPDIR)));
   } finally {
     await browser.close();
   }
-  assert.equal(existsSync(seen.env.TMPDIR), false);
+  assert.equal(existsSync(String(env.TMPDIR)), false);
 });
 
 test("reserved switch spelling table cannot override mandatory flags", async (t) => {
-  let seen;
+  let seen: string[] | undefined;
   await stubLaunch(t, async (options) => {
     seen = options.args;
     return { close: async () => {} };
@@ -57,7 +62,7 @@ test("reserved switch spelling table cannot override mandatory flags", async (t)
             try {
               assert.deepEqual(
                 seen,
-                [...required, "--disable-gpu", "-unrelated=value", "--password-store-extra=kept"],
+                [...mandatory, "--disable-gpu", "-unrelated=value", "--password-store-extra=kept"],
                 JSON.stringify(argument),
               );
             } finally {
@@ -89,10 +94,10 @@ test("real Chromium cannot receive the single-dash password-store override", asy
 });
 
 test("each launch owns a unique directory; close and double close dispose once", async (t) => {
-  const roots = [];
+  const roots: string[] = [];
   let closes = 0;
   await stubLaunch(t, async (options) => {
-    roots.push(options.env.TMPDIR);
+    roots.push(String(required(options.env).TMPDIR));
     return {
       close: async () => {
         closes++;
@@ -106,39 +111,40 @@ test("each launch owns a unique directory; close and double close dispose once",
   assert.equal(await first.newPage(), "full API");
   await Promise.all([first.close(), first.close()]);
   assert.equal(closes, 1);
-  assert.equal(existsSync(roots[0]), false);
-  assert.ok(existsSync(roots[1]));
+  assert.equal(existsSync(String(roots[0])), false);
+  assert.ok(existsSync(String(roots[1])));
   await second.close();
-  assert.equal(existsSync(roots[1]), false);
+  assert.equal(existsSync(String(roots[1])), false);
 });
 
 test("launch rejection removes its directory and preserves the error", async (t) => {
-  let root;
+  let root: unknown;
   const reason = Error("launch rejected");
   await stubLaunch(t, async (options) => {
-    root = options.env.TMPDIR;
+    root = required(options.env).TMPDIR;
     throw reason;
   });
   await assert.rejects(chromium.launch(), (error) => error === reason);
-  assert.equal(existsSync(root), false);
+  assert.equal(existsSync(String(root)), false);
 });
 
 test("launch budget stays bounded even when callers request unlimited or excessive time", async (t) => {
-  const budgets = [];
+  const budgets: (number | undefined)[] = [];
   await stubLaunch(t, async (options) => {
     budgets.push(options.timeout);
     return { close: async () => {} };
   });
-  for (const timeout of [undefined, 0, 90000]) await (await chromium.launch({ timeout })).close();
+  // The budget check passes an explicit undefined timeout as a caller could.
+  for (const timeout of [undefined, 0, 90000]) await (await chromium.launch({ timeout } as LaunchOptions)).close();
   assert.deepEqual(budgets, [30000, 30000, 30000]);
 });
 
 test("failed close reports failure and retains the directory until exit fallback", async (t) => {
-  let root,
+  let root: unknown,
     closes = 0;
   const reason = Error("close failed");
   await stubLaunch(t, async (options) => {
-    root = options.env.TMPDIR;
+    root = required(options.env).TMPDIR;
     return {
       close: async () => {
         closes++;
@@ -150,10 +156,10 @@ test("failed close reports failure and retains the directory until exit fallback
   await assert.rejects(browser.close(), (error) => error === reason);
   await assert.rejects(browser.close(), (error) => error === reason);
   assert.equal(closes, 1);
-  assert.ok(existsSync(root));
+  assert.ok(existsSync(String(root)));
 });
 
-function assertNoOwnedProcesses(root, pids) {
+function assertNoOwnedProcesses(root: string | undefined, pids: number[]) {
   assert.ok(root);
   const survivors = [
     ...new Set([
@@ -163,7 +169,7 @@ function assertNoOwnedProcesses(root, pids) {
           process.kill(pid, 0);
           return true;
         } catch (error) {
-          if (error.code === "ESRCH") return false;
+          if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
           throw error;
         }
       }),
@@ -177,10 +183,10 @@ for (const mode of ["success", "rejection", "abort", "setup exception"])
   test(`real dedicated browser ${mode} disposes owned resources`, async (t) => {
     const { chromium: raw } = await import("playwright");
     const launch = raw.launch.bind(raw);
-    let root;
-    let pids = [];
-    t.mock.method(raw, "launch", (options) => {
-      root = options.env.TMPDIR;
+    let root: string | undefined;
+    let pids: number[] = [];
+    t.mock.method(raw, "launch", (options: LaunchOptions) => {
+      root = String(required(options.env).TMPDIR);
       return launch(options);
     });
     if (mode === "rejection") {
@@ -191,7 +197,7 @@ for (const mode of ["success", "rejection", "abort", "setup exception"])
       const observe = async () => {
         try {
           const page = await browser.newPage();
-          pids = ownedBrowserProcesses(root, process.pid).filter((pid) => pid !== process.pid);
+          pids = ownedBrowserProcesses(required(root), process.pid).filter((pid) => pid !== process.pid);
           assert.ok(pids.length > 0);
           if (mode === "success") assert.equal(await page.evaluate(() => 6 * 7), 42);
           if (mode === "setup exception") throw Error("proof setup failed");
@@ -211,11 +217,11 @@ for (const mode of ["success", "rejection", "abort", "setup exception"])
   });
 
 test("diagnostic setup failure closes the acquired browser and removes its directory", async (t) => {
-  let root,
+  let root: unknown,
     closes = 0;
   const reason = Error("diagnostic collector unavailable");
   await stubLaunch(t, async (options) => {
-    root = options.env.TMPDIR;
+    root = required(options.env).TMPDIR;
     return {
       close: async () => {
         closes++;
@@ -229,5 +235,5 @@ test("diagnostic setup failure closes the acquired browser and removes its direc
   });
   await assert.rejects(chromium.launch(), (error) => error === reason);
   assert.equal(closes, 1);
-  assert.equal(existsSync(root), false);
+  assert.equal(existsSync(String(root)), false);
 });

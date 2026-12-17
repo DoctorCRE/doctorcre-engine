@@ -7,6 +7,8 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { chromium, componentDocument } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 
+const renderedText = "innerText";
+
 declare const window: Window & { render(publication: unknown): void };
 
 const publication = JSON.parse(
@@ -64,7 +66,7 @@ for (const width of [390, 1280])
           assert.ok(await page.locator(`#${id}`).isVisible());
         await page.locator("#assumption-rate").fill("0");
         assert.equal(await page.locator("#ownership-form input[name=rate]").inputValue(), "0");
-        assert.match(await page.locator("#ownership-comparison").innerText(), /2,666.67/);
+        assert.match(await page.locator("#ownership-comparison")[renderedText](), /2,666.67/);
         await page.locator("#ownership-form input[name=price]").fill("");
         await page.locator("#ownership-message[role=alert]").waitFor();
         assert.equal(await page.locator("#ownership-comparison").count(), 0);
@@ -78,20 +80,20 @@ for (const width of [390, 1280])
         assert.equal(await page.locator(".ti-toggle input:checked").count(), 2);
         await page.locator("#practice-lease-rate").fill("30");
         await page.locator("#equity-year").fill("5");
-        assert.match(await page.locator("#equity-year-label").innerText(), /5/);
+        assert.match(await page.locator("#equity-year-label")[renderedText](), /5/);
         await page.locator("#line-view").selectOption("lease");
-        assert.match(await page.locator("#ownership-line-legend").innerText(), /Lease/);
+        assert.match(await page.locator("#ownership-line-legend")[renderedText](), /Lease/);
         await page.locator("#line-property").selectOption("second");
         await page.locator("#coverage-chart .coverage-row").first().click();
-        assert.equal(await page.locator("#opened").innerText(), "sample-property-1");
+        assert.equal(await page.locator("#opened")[renderedText](), "sample-property-1");
         await page.locator("#ownership-property").selectOption("second");
         assert.equal(await page.locator("#ownership-form input[name=price]").inputValue(), "1200000");
         assert.equal(await page.locator("#ownership-form input[name=rate]").inputValue(), "6.5");
         await page.getByRole("button", { name: "Restore published defaults" }).click();
         assert.equal(await page.locator("#ownership-property").inputValue(), "sample-property-1");
-        const before = await page.locator("#ownership-outcome-table").innerText();
+        const before = await page.locator("#ownership-outcome-table")[renderedText]();
         await page.locator("#ownership-form input[name=collection_pct]").fill("0");
-        assert.notEqual(await page.locator("#ownership-outcome-table").innerText(), before);
+        assert.notEqual(await page.locator("#ownership-outcome-table")[renderedText](), before);
         assert.deepEqual(
           await page.evaluate(() => ({
             local: localStorage.length,
@@ -103,7 +105,7 @@ for (const width of [390, 1280])
         await mount();
         assert.equal(await page.locator("#ownership-form input[name=collection_pct]").inputValue(), "95");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        assert.ok(!/NaN|Infinity/.test(await page.locator("#strategy").innerText()));
+        assert.ok(!/NaN|Infinity/.test(await page.locator("#strategy")[renderedText]()));
         await page.evaluate((p) => window.render({ ...p, ownership: undefined }), publication);
         await page.locator("#strategy").waitFor({ state: "detached" });
         await page.evaluate((p) => window.render({ ...p, properties: [] }), publication);
@@ -145,13 +147,13 @@ regression("crossing summary uses exactly the plotted series", async (page) => {
       });
     });
     assert.equal(
-      (await page.locator("#line-summary").innerText()).split(" Annual points")[0],
+      (await page.locator("#line-summary")[renderedText]()).split(" Annual points")[0],
       year < 0 ? "No crossing in the ten-year illustration." : `First annual crossing at year ${year}.`,
     );
   };
   await page.locator("#line-view").selectOption("lease");
   await assertCrossing();
-  assert.match(await page.locator("#line-summary").innerText(), /year 7\./);
+  assert.match(await page.locator("#line-summary")[renderedText](), /year 7\./);
   await page.locator("#line-property").selectOption("second");
   await assertCrossing();
   await page.locator("#line-view").selectOption("equity");

@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import type { TestContext } from "node:test";
 import test, { after, before } from "node:test";
-import { createFixtureClient } from "../js/fixture-client.js";
-import { chromium, returnToTab, settles, waitForAsync } from "./browser-harness.ts";
+import type { Page } from "playwright";
+import { chromium, waitForAsync } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 
-let server, origin;
+type ChatView = { list: { state: string; rows: unknown[] }; conversation: { state: string } };
+type ConversationsModule = { view: ChatView };
+declare const window: Window & { chatView: ChatView; holdChats: boolean; chatResponses: (() => void)[] };
+
+let server: Awaited<ReturnType<typeof fixtureServer>> | undefined;
+let origin: string;
 before(async () => {
   server = await fixtureServer();
   origin = server.origin;
 });
 after(() => server?.close());
-async function open(t, { smallChats = false, clientHooks = "" } = {}) {
+async function open(t: TestContext, { smallChats = false, clientHooks = "" } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.clock.install({ time: new Date("2026-10-01T15:00:00Z") });
-  const errors = [];
+  const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/auth/session", (r) => r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }));
   if (smallChats || clientHooks)
@@ -28,7 +34,7 @@ async function open(t, { smallChats = false, clientHooks = "" } = {}) {
     });
   return { page, errors };
 }
-const online = (page) => page.evaluate(() => window.dispatchEvent(new Event("online")));
+const online = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("online")));
 test("PR119 finding 8: loaded Doc Chats traversal expires as a whole and can recover", async (t) => {
   const hooks = `const read=c.listDocConversations;
  window.chatResponses=[];window.chatReadCount=0;
@@ -51,18 +57,27 @@ test("PR119 finding 8: loaded Doc Chats traversal expires as a whole and can rec
     );
   }
   await page.evaluate(async () => {
-    window.chatView = (await import("/js/conversations.js")).view;
+    const { view }: ConversationsModule = await import(String("/js/conversations.js"));
+    window.chatView = view;
     window.holdChats = true;
   });
   await online(page);
   for (let n = 0; n < 3; n++) {
     await page.waitForFunction(() => window.chatResponses.length === 1);
     await page.clock.fastForward(9000);
-    await page.evaluate(() => window.chatResponses.shift()());
+    await page.evaluate(() => {
+      const respond = window.chatResponses.shift();
+      if (!respond) throw Error("Expected a held chat response");
+      respond();
+    });
   }
   await page.waitForFunction(() => window.chatResponses.length === 1);
   await page.clock.fastForward(9000);
-  await page.evaluate(() => window.chatResponses.shift()());
+  await page.evaluate(() => {
+    const respond = window.chatResponses.shift();
+    if (!respond) throw Error("Expected a held chat response");
+    respond();
+  });
   await page.evaluate(() => (window.holdChats = false));
   // Give any uncancelled final response a chance to apply before checking.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
@@ -93,13 +108,19 @@ test("PR119 finding 5: Doc Chats refresh keeps loaded conversations and turns", 
   await page.locator("#showMoreConversations").click();
   await page.waitForFunction(() => document.querySelectorAll("#conversationList [data-conversation]").length === 2);
   await online(page);
-  await waitForAsync(page, async () => (await import("/js/conversations.js")).view.list.state === "read");
+  await waitForAsync(page, async () => {
+    const { view }: ConversationsModule = await import(String("/js/conversations.js"));
+    return view.list.state === "read";
+  });
   assert.equal(await page.locator("#conversationList [data-conversation]").count(), 2);
   await page.locator("#conversationList [data-conversation] button[data-open]").first().click();
   await page.locator("#showMore").click();
   await page.waitForFunction(() => document.querySelectorAll("#turnList .turn").length === 2);
   await online(page);
-  await waitForAsync(page, async () => (await import("/js/conversations.js")).view.conversation.state === "read");
+  await waitForAsync(page, async () => {
+    const { view }: ConversationsModule = await import(String("/js/conversations.js"));
+    return view.conversation.state === "read";
+  });
   assert.equal(await page.locator("#turnList .turn").count(), 2);
   assert.deepEqual(errors, []);
 });
