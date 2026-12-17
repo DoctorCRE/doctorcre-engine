@@ -2451,7 +2451,7 @@ test("Needs a reply fits its sender, ask and action inside Where we stand", { ti
     });
     assert.ok(fit.inside && fit.overflow <= 0, `${width} ${theme} ${JSON.stringify(fit)}`);
     assert.equal((await overflow(page)).horizontal, 0);
-    await reply.screenshot({ path: `${shots}/needs-reply-${width}-${theme}.png` });
+    await stand.screenshot({ path: `${shots}/needs-reply-${width}-${theme}.png` });
     assert.deepEqual(errors, []);
   }
 });

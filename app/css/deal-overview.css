@@ -198,7 +198,7 @@ dialog.deal-overview-dialog:has(.deal-property-facts, .deal-unanswered-source) .
 .dcc .dcc-reply h3 { margin: 0; color: var(--info-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); }
 .dcc .dcc-reply-age { font-weight: var(--font-weight-medium); }
 .dcc .dcc-reply p { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dcc .dcc-reply-ask { color: var(--fg-2); font-size: var(--font-size-small); }
+.dcc .dcc-reply p.dcc-reply-ask { display: -webkit-box; color: var(--fg-2); font-size: var(--font-size-small); white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dcc .dcc-reply > .btn { padding-inline: var(--space-3); border-color: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet)); }
 @media (max-width: 760px) {
   .dcc .dcc-reply { grid-template-columns: auto minmax(0, 1fr); }
