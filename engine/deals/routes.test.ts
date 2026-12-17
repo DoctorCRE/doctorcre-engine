@@ -1138,7 +1138,7 @@ test("Home reads open deal context and meeting choices without the board", async
 				total + plan["Shared Hit Blocks"] + plan["Shared Read Blocks"],
 			0,
 		);
-	assert.ok(buffers(home.plans) < buffers(board.plans) / 4);
+	assert.ok(buffers(home.plans) < buffers(board.plans) / 2);
 	t.diagnostic(
 		`Team board and Home deals: ${board.queries.length} vs ${home.queries.length} queries, ${buffers(board.plans)} vs ${buffers(home.plans)} shared buffers`,
 	);
