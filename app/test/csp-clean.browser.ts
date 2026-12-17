@@ -94,6 +94,10 @@ test("Charts and Deals run under the Worker CSP", async (t) => {
           if (message.type() === "error") consoleErrors.push(message.text());
         });
         page.on("pageerror", (error) => pageErrors.push(error.message));
+        const sessionReads: string[] = [];
+        page.on("request", (request) => {
+          if (new URL(request.url()).pathname === "/auth/session") sessionReads.push(request.url());
+        });
         t.after(async () => {
           await page.close();
           assert.deepEqual(
@@ -109,6 +113,13 @@ test("Charts and Deals run under the Worker CSP", async (t) => {
         assert.match(policy, /script-src 'self'/);
         assert.match(policy, /style-src 'self'/);
         assert.doesNotMatch(policy, /'unsafe-inline'|'unsafe-eval'/);
+
+        await page
+          .getByRole("button", { name: screen === "Charts" ? "Research" : deal.name, exact: true })
+          .first()
+          .waitFor();
+        assert.equal(await page.locator("#doctorcre-session").count(), 0);
+        assert.deepEqual(sessionReads, [], "boot read the session the page already carried");
 
         if (screen === "Charts") {
           const phase = page.getByRole("region", { name: "By phase" });
