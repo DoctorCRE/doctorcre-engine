@@ -981,7 +981,7 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
         });
 });
 
-test("the deal header's tabs, facts and signing date never overlap, with all four workspace tabs", async (t) => {
+test("the deal header's tabs, facts and signing date never overlap, with all five workspace tabs", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [width, height] of [
@@ -998,7 +998,7 @@ test("the deal header's tabs, facts and signing date never overlap, with all fou
       await t.test(`${width}x${height} ${name}`, async (t) => {
         const { page } = await openDeal(t, browser, dealId, { width, height });
         const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" }).getByRole("tab");
-        await expect(tabs).toHaveText(["Overview", "Plan", "Documents", "Client portal"]);
+        await expect(tabs).toHaveText(["Overview", "Plan", "Documents", "Client portal", "Deal Analysis"]);
         const overlap = await page.evaluate(() => {
           const boxes = [
             ...document.querySelectorAll(
@@ -1228,20 +1228,30 @@ test("the desktop right rail has 24px between sections and a hairline between co
   assert.ok(plan.x + plan.width < seam.x && seam.x < context.x, JSON.stringify(seam));
 });
 
-test("at 390px all four deal tabs stay on one line with full touch targets", async (t) => {
+test("at 390px all five deal tabs stay on one line with full touch targets", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, separateClientDeal, { width: 390, height: 844, touch: true });
   const tabs = page.locator("#workspaceTabs");
-  await expect(tabs.getByRole("tab")).toHaveText(["Overview", "Plan", "Documents", "Client portal"]);
+  await expect(tabs.getByRole("tab")).toHaveText(["Overview", "Plan", "Documents", "Client portal", "Deal Analysis"]);
   const fit = await tabs.getByRole("tab").evaluateAll((items) =>
     items.map((tab) => {
-      const { top, height, width, right } = tab.getBoundingClientRect();
-      return { top, height, width, right };
+      const { top, height, width } = tab.getBoundingClientRect();
+      return { top, height, width };
     }),
   );
   assert.equal(new Set(fit.map(({ top }) => top)).size, 1);
-  assert.ok(fit.every(({ width, height, right }) => width >= 44 && height >= 44 && right <= 390));
+  assert.ok(fit.every(({ width, height }) => width >= 44 && height >= 44));
+  const strip = await tabs.boundingBox();
+  assert.ok(strip && strip.x + strip.width <= 390);
+  assert.equal((await overflow(page)).horizontal, 0);
+  const analysis = tabs.getByRole("tab", { name: "Deal Analysis" });
+  await analysis.click();
+  await expect(analysis).toHaveAttribute("aria-selected", "true");
+  const analysisBox = await analysis.boundingBox();
+  assert.ok(
+    analysisBox && analysisBox.x >= strip.x - 1 && analysisBox.x + analysisBox.width <= strip.x + strip.width + 1,
+  );
 });
 
 test("the active phase shares the track's baseline on a computer", async (t) => {
@@ -1645,13 +1655,13 @@ test("the Command Center's actions reach the deal's real handlers", async (t) =>
     await page.locator("#callReviewClose").click();
   });
 
-  await t.test("All activity opens a dialog and Compare LOIs opens Documents", async () => {
+  await t.test("All activity opens a dialog and Compare LOIs opens Deal Analysis", async () => {
     await page.getByRole("button", { name: "All activity" }).click();
     const activity = page.getByRole("dialog", { name: "Activity" });
     await expect(activity).toBeVisible();
     await activity.getByRole("button", { name: "Close", exact: true }).click();
     await plan.getByRole("button", { name: "Compare LOIs" }).click();
-    await expect(page.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Deal Analysis" })).toHaveAttribute("aria-selected", "true");
     await page.getByRole("tab", { name: "Overview" }).click();
   });
 
@@ -2332,7 +2342,7 @@ test("Overview property dialog keeps the scroll position and Deal tabs retain th
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, actionsDeal, { width: 1440, height: 800 });
   const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" }).getByRole("tab");
-  await expect(tabs).toHaveText(["Overview", "Plan", "Documents", "Client portal"], { timeout: 2000 });
+  await expect(tabs).toHaveText(["Overview", "Plan", "Documents", "Client portal", "Deal Analysis"], { timeout: 2000 });
   await expect(page.getByRole("button", { name: /Preview portal/ })).toHaveCount(0);
   const property = page.getByRole("button", { name: /Example Plaza/ });
   await property.scrollIntoViewIfNeeded();
