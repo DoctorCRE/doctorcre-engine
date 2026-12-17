@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { afterEach, describe, test } from "node:test";
 import { Hono } from "hono";
 import type {
 	ComposeClaim,
@@ -202,15 +202,8 @@ async function prepared() {
 	return { client: copyFor(CASEY), vendor: copyFor(BANKER), facts, request };
 }
 
-// A bound copy would block the shared turn cleanup, so each test removes its copies first.
-const weeklyTest = (name: string, run: () => Promise<void>) =>
-	test(name, async () => {
-		try {
-			await run();
-		} finally {
-			await db.query("delete from weekly_update");
-		}
-	});
+// A bound copy would block the shared turn cleanup, which runs after this suite's.
+const clearCopies = () => db.query("delete from weekly_update");
 
 function poll(token: string) {
 	return mac.request(
@@ -302,9 +295,10 @@ const drafts = async () =>
 		)
 	).rows;
 
-weeklyTest(
-	"each reader gets one isolated draft in the house voice and replays reopen the same turn",
-	async () => {
+describe("weekly composition", () => {
+	afterEach(clearCopies);
+
+	test("each reader gets one isolated draft in the house voice and replays reopen the same turn", async () => {
 		const { client, vendor, request } = await prepared();
 		const clientRequest = request(client);
 		const vendorRequest = request(vendor);
@@ -426,12 +420,9 @@ weeklyTest(
 			409,
 			"a replay never reaches a retired copy",
 		);
-	},
-);
+	});
 
-weeklyTest(
-	"only the prepared facts and the allowed steering reach a weekly composition",
-	async () => {
+	test("only the prepared facts and the allowed steering reach a weekly composition", async () => {
 		const { vendor, request } = await prepared();
 		const before = (await db.query("select from doc_turn")).rowCount;
 		for (const body of [
@@ -463,12 +454,9 @@ weeklyTest(
 			404,
 			"another partner cannot draft the owner's copy",
 		);
-	},
-);
+	});
 
-weeklyTest(
-	"a stale basis, a question or an unsafe answer never becomes a draft",
-	async () => {
+	test("a stale basis, a question or an unsafe answer never becomes a draft", async () => {
 		const { client, request } = await prepared();
 		const { turn } = await reserve(request(client));
 		const token = await issue(owner);
@@ -515,12 +503,9 @@ weeklyTest(
 		assert.deepEqual(await drafts(), []);
 		assert.equal((await leaked.finish(safe)).status, 204);
 		assert.equal((await drafts()).length, 1);
-	},
-);
+	});
 
-weeklyTest(
-	"a claim that times out leaves the copy without a draft",
-	async () => {
+	test("a claim that times out leaves the copy without a draft", async () => {
 		const { vendor, request } = await prepared();
 		const { turn } = await reserve(request(vendor));
 		const token = await issue(owner);
@@ -534,12 +519,9 @@ weeklyTest(
 			204,
 		);
 		assert.deepEqual(await drafts(), []);
-	},
-);
+	});
 
-weeklyTest(
-	"rewrites, chat, sharing and second opinions never widen a weekly copy",
-	async () => {
+	test("rewrites, chat, sharing and second opinions never widen a weekly copy", async () => {
 		const { client, request } = await prepared();
 		const { turn, conversation_id } = await reserve(request(client));
 		const token = await issue(owner);
@@ -658,12 +640,9 @@ weeklyTest(
 			404,
 		);
 		assert.equal((await db.query("select from doc_turn")).rowCount, 1);
-	},
-);
+	});
 
-weeklyTest(
-	"an unmarked email to the same reader keeps the ordinary writer",
-	async () => {
+	test("an unmarked email to the same reader keeps the ordinary writer", async () => {
 		await seed();
 		const response = await send(path, {
 			idempotency_key: randomUUID(),
@@ -677,12 +656,9 @@ weeklyTest(
 			"MARKER-EXAMPLE copied example",
 		]);
 		assert.equal(claim.writing.facts.signoff, "Example One");
-	},
-);
+	});
 
-weeklyTest(
-	"a newly published house voice stales the claimed writing and holds the copy",
-	async () => {
+	test("a newly published house voice stales the claimed writing and holds the copy", async () => {
 		const { client, request } = await prepared();
 		const { turn } = await reserve(request(client));
 		const job = await started(await issue(owner));
@@ -698,13 +674,10 @@ weeklyTest(
 		} finally {
 			await publish(HOUSE);
 		}
-	},
-);
+	});
 
-// Last: a live company rule stays in place for the rest of the file.
-weeklyTest(
-	"a mandatory company rule holds a weekly copy before any turn",
-	async () => {
+	// Last: a live company rule stays in place for the rest of the file.
+	test("a mandatory company rule holds a weekly copy before any turn", async () => {
 		const { client, request } = await prepared();
 		const rule = randomUUID();
 		await db.query(`begin; select set_config('engine.user_id', '${owner}', true);
@@ -720,5 +693,5 @@ weeklyTest(
 			commit;`);
 		assert.equal((await send(path, request(client))).status, 409);
 		assert.equal((await db.query("select from doc_turn")).rowCount, 0);
-	},
-);
+	});
+});
