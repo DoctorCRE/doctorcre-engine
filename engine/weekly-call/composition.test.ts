@@ -372,6 +372,12 @@ weeklyTest(
 		assert.ok(has(vendorFacts.allowed, "December 22, 2026"));
 		assert.ok(!has(vendorFacts.allowed, "tour"));
 		assert.ok(!has(vendorFacts.allowed, "December 18, 2026"));
+		assert.deepEqual(clientFacts.required, [
+			"We need your decision by December 18, 2026.",
+		]);
+		assert.deepEqual(vendorFacts.required, [
+			"Please complete the item we requested by December 22, 2026.",
+		]);
 
 		const clientCopy = safeCopy(clientClaim.writing);
 		assert.deepEqual(
@@ -411,6 +417,15 @@ weeklyTest(
 		const replayed = await send(path, clientRequest);
 		assert.equal(replayed.status, 200);
 		assert.equal((await replayed.json<Reserved>()).turn.id, first.turn.id);
+		await db.query(
+			"update weekly_update set retired_at = now() where turn_id = $1",
+			[first.turn.id],
+		);
+		assert.equal(
+			(await send(path, clientRequest)).status,
+			409,
+			"a replay never reaches a retired copy",
+		);
 	},
 );
 
@@ -662,5 +677,48 @@ weeklyTest(
 			"MARKER-EXAMPLE copied example",
 		]);
 		assert.equal(claim.writing.facts.signoff, "Example One");
+	},
+);
+
+weeklyTest(
+	"a newly published house voice stales the claimed writing and holds the copy",
+	async () => {
+		const { client, request } = await prepared();
+		const { turn } = await reserve(request(client));
+		const job = await started(await issue(owner));
+		const publish = (sample: string) =>
+			db.query(`delete from doc_voice_house where kind = 'profile';
+				insert into doc_voice_house (kind, sample) values ('profile', '${sample}')`);
+		await publish("A newer house voice.");
+		try {
+			assert.equal((await job.finish(safeCopy(job.claim.writing))).status, 409);
+			assert.equal(await turnState(turn.id), "failed");
+			assert.equal((await send(path, request(client))).status, 409);
+			assert.deepEqual(await drafts(), []);
+		} finally {
+			await publish(HOUSE);
+		}
+	},
+);
+
+// Last: a live company rule stays in place for the rest of the file.
+weeklyTest(
+	"a mandatory company rule holds a weekly copy before any turn",
+	async () => {
+		const { client, request } = await prepared();
+		const rule = randomUUID();
+		await db.query(`begin; select set_config('engine.user_id', '${owner}', true);
+			insert into knowledge_item (id, kind) values ('${rule}', 'company_rule');
+			insert into knowledge_revision (item_id, version, title, notes, gate_on)
+				values ('${rule}', 1, 'Example rule', 'Example full rule text.', array['email_draft']);
+			insert into knowledge_source (item_id, version, locator) values ('${rule}', 1, 'Example rules');
+			insert into knowledge_scope (item_id, version, phase) values ('${rule}', 1, 'research');
+			insert into knowledge_topic (slug, label) values ('example_gate', 'Example gate') on conflict do nothing;
+			insert into knowledge_revision_topic (item_id, version, topic) values ('${rule}', 1, 'example_gate');
+			select decide_knowledge_revision('${rule}', 1, 'draft', 'proposed');
+			select decide_knowledge_revision('${rule}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+			commit;`);
+		assert.equal((await send(path, request(client))).status, 409);
+		assert.equal((await db.query("select from doc_turn")).rowCount, 0);
 	},
 );

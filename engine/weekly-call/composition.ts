@@ -159,11 +159,7 @@ export async function weeklyWriting(
 			length,
 			styleIds: ids,
 		}),
-		clarify:
-			rules.length > 0 ||
-			["review", "ambiguous", "stale", "narrow"].includes(
-				guidance.packet.task_guidance?.status ?? "",
-			),
+		clarify: rules.length > 0,
 	};
 }
 
@@ -221,7 +217,6 @@ export async function weeklyDraft(tx: Tx, draft_id: string) {
 		.selectFrom("doc_turn")
 		.select("context")
 		.where("id", "=", draft_id)
-		.where("owner_user_id", "=", sql<string>`knowledge_partner()`)
 		.where(({ exists, selectFrom }) =>
 			exists(
 				selectFrom("weekly_update")
