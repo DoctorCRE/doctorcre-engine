@@ -1108,6 +1108,8 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
   );
 }
 
+export { mountDealPropertySheet } from "./deal-property-sheet.tsx";
+
 export function mountDealCommandCenter(host: HTMLElement, ports: CommandCenterPorts) {
   const root = createRoot(host);
   return {

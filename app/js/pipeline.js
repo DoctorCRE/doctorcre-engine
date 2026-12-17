@@ -76,14 +76,14 @@ let repeatDateMessage, repeatOptionNodes, writeStep, createSharedNote, sharedNot
   mountCommissionInstallment, invoiceInstallmentVersion, projectInvoices,
   emailConversation, redactEmailAddresses, suggestionEmail,
   clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy,
-  mountDealItemSheet, foldEmailBody, filedSendOutcome, mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering,
+  mountDealItemSheet, foldEmailBody, filedSendOutcome, mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering, mountDealPropertySheet,
   mountActivityEmailQuote, openActivityFind, renderDealActivity, renderOverviewNoteForm, showActivityFilter,
   dealInvoiceSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices;
 let dealAskLoad = null, dealPaneLoad = null;
 // The Reading pane needs only Ask Doc, so it loads Command Center alone.
 function loadDealAsk() {
   dealAskLoad ??= import('./ui-deal-command-center.generated.js').then(commandCenter => {
-    ({ mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering } = commandCenter);
+    ({ mountDealCommandCenter, mountDealPaneAsk, mountDealReplySteering, mountDealPropertySheet } = commandCenter);
   }, error => {
     dealAskLoad = null;
     throw error;
@@ -3402,85 +3402,87 @@ function propertyFacts(pairs) {
   );
 }
 
-function propertyTerms(terms, title) {
-  const dollars = value => value == null ? null : Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-  const day = value => value ? formatCalendarDate(value) : null;
-  return el('section', null,
-    el('h3', null, title),
-    propertyFacts([
-      ['Rent / SF / year', dollars(terms.rent_per_sf_yr)], ['NNN / SF / year', dollars(terms.nnn_per_sf_yr)],
-      ['Term (months)', terms.term_months], ['TI / SF', dollars(terms.ti_per_sf)],
-      ['Free rent (months)', terms.free_rent_months], ['Escalation (%)', terms.escalation_pct],
-      ['Executed', day(terms.executed_on)], ['Commencement', day(terms.commencement_on)],
-      ['Commencement days after delivery', terms.commencement_days_after_delivery],
-      ['Expires', day(terms.expires_on ?? terms.expiration_on)],
-      ['Rent starts', day(terms.rent_starts_on)], ['Rent days after delivery', terms.rent_days_after_delivery],
-      ['Expense structure', terms.expense_structure], ['Submarket', terms.submarket_condition],
-    ]),
-    terms.other_terms ? el('p', null, terms.other_terms) : '',
-    (terms.claims ?? []).map(claim => el('p', null,
-      [claim.claim_type_label, claim.quote, claim.note].filter(Boolean).join(' · '))),
-  );
-}
-
 function openOverviewProperty(id) {
   const detail = state.panelDetail;
   if (!detail || $('dealPropertyDialog')?.open) return;
   const property = detail.properties?.find(item => item.id.toLowerCase() === id.toLowerCase());
-  const offers = (detail.offers ?? []).filter(offer => offer.property_id === property?.id).toReversed();
   const url = new URL(location.href);
   url.searchParams.set('tab', 'overview');
   url.searchParams.set('property', id);
   url.searchParams.delete('tour');
   writeWorkspaceHistory(workspaceHistory, url);
-  const photo = property?.has_photo
-    ? `/api/engine/deals/${detail.deal.id}/client-website/photos/${property.id}`
-    : null;
-  const section = (heading, items) => items.length
-    ? el('section', null, el('h3', null, heading), items.map(text => el('p', null, text)))
-    : '';
-  const dialog = openDealOverlay('dealPropertyDialog', property?.name || property?.address || 'Property',
-    property ? [
-      propertyFacts([
-        ['Address', property.address], ['Building type', property.building_type], ['Class', property.building_class],
-        ['Year built', property.year_built], ['Stories', property.stories],
-        ['Last toured', property.toured_at ? sourceTime(property.toured_at) : null],
-        ['Offer status', offers[0]?.status ?? 'No offer yet'],
-      ]),
-      photo ? el('img', { class: 'deal-property-photo', src: photo, alt: property.name || property.address }) : '',
-      property.lease_terms ? propertyTerms(property.lease_terms, 'Current lease') : '',
-      offers.map(offer => propertyTerms(offer, `Round ${offer.round} · ${offer.status}`)),
-      section('Notes', property.notes ?? []),
-      section('Tour feedback', property.tour_feedback ?? []),
-    ] : el('p', null, 'This property is no longer on this deal.'),
-  );
-  dialog.addEventListener('close', () => {
+  const cleanupUrl = () => {
     const current = new URL(location.href);
     if (current.searchParams.get('deal') !== detail.deal.id || current.searchParams.get('property') !== id) return;
     current.searchParams.delete('property');
     writeWorkspaceHistory(workspaceHistory, current);
+  };
+  if (!property) {
+    const dialog = openDealOverlay('dealPropertyDialog', 'Property',
+      el('p', null, 'This property is no longer on this deal.'));
+    dialog.addEventListener('close', cleanupUrl, { once: true });
+    if (!privateSession()?.engineSignIn) void loadLegacyProperty(dialog, id);
+    return;
+  }
+  const opener = focusedOpener();
+  const offers = (detail.offers ?? []).filter(offer => offer.property_id === property.id).toReversed();
+  const photoUrl = property.has_photo
+    ? `/api/engine/deals/${detail.deal.id}/client-website/photos/${property.id}`
+    : null;
+  const host = el('div', { class: 'dps-host' });
+  const dialog = el('dialog', {
+    id: 'dealPropertyDialog',
+    class: 'dialog deal-dialog deal-overview-dialog deal-property-sheet-dialog',
+    'aria-labelledby': 'dealPropertyDialogTitle',
+  }, host);
+  $('panelBody').append(dialog);
+  let sheet = null;
+  const loadDebrief = property.last_tour_id && dealToursFromEngine()
+    ? async signal => {
+      const data = await readOverviewJson(
+        `/api/engine/deals/${detail.deal.id}/tours/${property.last_tour_id}/debrief`,
+        signal,
+      );
+      const stop = data.stops.find(entry => entry.property_id === property.id);
+      if (!stop) return null;
+      return {
+        notes: (stop.notes ?? []).map(({ note }) => note).filter(Boolean),
+        reactions: (stop.reactions ?? []).map(({ respondent, reaction, note, tags }) => ({
+          respondent: respondent ?? null,
+          reaction: reaction ?? '',
+          note: note ?? null,
+          tags: Array.isArray(tags) ? tags : [],
+        })),
+      };
+    }
+    : undefined;
+  const mount = () => {
+    if (!dialog.isConnected || !mountDealPropertySheet) return;
+    sheet = mountDealPropertySheet(host, {
+      titleId: 'dealPropertyDialogTitle',
+      property,
+      offers,
+      photoUrl,
+      onClose: () => dialog.close(),
+      loadDebrief,
+    });
+  };
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    sheet?.dispose();
+    sheet = null;
+    dialog.remove();
+    cleanupUrl();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
   }, { once: true });
-  if (property?.last_tour_id && dealToursFromEngine()) void loadOverviewTourFeedback(dialog, detail.deal.id, property);
-  else if (!property && !privateSession()?.engineSignIn) void loadLegacyProperty(dialog, id);
-}
-
-async function loadOverviewTourFeedback(dialog, deal, property) {
-  const status = el('p', { role: 'status' }, 'Loading tour debrief…');
-  dialog.querySelector('.dialog-body').append(status);
-  const controller = new AbortController();
-  dialog.addEventListener('close', () => controller.abort(), { once: true });
-  try {
-    const data = await readOverviewJson(`/api/engine/deals/${deal}/tours/${property.last_tour_id}/debrief`, controller.signal);
-    const stop = data.stops.find(stop => stop.property_id === property.id);
-    const notes = stop ? [...new Set(stop.notes.map(({ note }) => note))].filter(note => !property.notes?.includes(note)) : [];
-    const reactions = stop?.reactions?.map(({ respondent, reaction, note, tags }) =>
-      [respondent, { love: 'Love', maybe: 'Maybe', pass: 'Pass' }[reaction], note, ...tags].filter(Boolean).join(' · ')) ?? [];
-    const feedback = [...notes, ...reactions];
-    if (feedback.length) status.replaceWith(el('section', null, el('h3', null, 'Tour debrief'),
-      feedback.map(text => el('p', null, text))));
-    else status.remove();
-  } catch {
-    if (!controller.signal.aborted) status.textContent = 'The tour debrief could not be loaded.';
+  if (mountDealPropertySheet) {
+    mount();
+    dialog.showModal();
+  } else {
+    dialog.showModal();
+    void loadDealAsk().then(() => { if (dialog.open) mount(); });
   }
 }
 
