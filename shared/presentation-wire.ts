@@ -178,3 +178,122 @@ export type PresentationDraft = {
 	presentation: Presentation;
 	properties: { id: string; address: string; name: string | null }[];
 };
+
+type Citation = {
+	provider: string;
+	reportDate?: string | undefined;
+	page?: number | undefined;
+};
+type ReleaseCandidate = {
+	id: string;
+	propertyId?: string | undefined;
+	identity: Omit<CandidateIdentity, "listingKey">;
+	offering: Offering;
+	facts: ListingFacts<Citation>;
+	locator?:
+		| { point: Point; precision: "approximate" | "reviewed_destination" }
+		| undefined;
+	media: { cropId: string; kind: "photo" | "floor_plan" }[];
+	websiteNote?: string | undefined;
+};
+type ReleaseFields = {
+	schemaVersion: 1;
+	templateVersion: number;
+	brand: {
+		name: string;
+		disclosure?: string | undefined;
+		primaryColor: string;
+		accentColor: string;
+		logoAssetId?: string | undefined;
+	};
+	assets: { id: string; sha256: string }[];
+};
+type WebsiteProjection = ReleaseFields & {
+	kind: "website";
+	candidates: ReleaseCandidate[];
+	compatibility: {
+		propertyId: string;
+		candidateId: string;
+		photoCropId?: string | undefined;
+	}[];
+};
+
+type WebsiteTarget = Extract<ReviewTarget, { kind: "website" }>;
+type TourTarget = Extract<ReviewTarget, { kind: "tour" }>;
+export type PresentationReviewRequest =
+	| { kind: "website" }
+	| { kind: "tour"; pdf: string; timeZone?: string | undefined };
+type PresentationAudienceMember = { partyId: string; name: string };
+type PresentationSharedProperty = {
+	propertyId: string;
+	label: string;
+	alreadyShared: boolean;
+};
+type PresentationReviewStop = {
+	stopId: string;
+	candidateId: string;
+	propertyId: string;
+	appointmentLocal: string | null;
+};
+export type PresentationReview =
+	| {
+			kind: "website";
+			target: WebsiteTarget;
+			projection: WebsiteProjection;
+			audience: PresentationAudienceMember[];
+			sharing: PresentationSharedProperty[];
+			url: string | null;
+	  }
+	| {
+			kind: "tour";
+			target: TourTarget;
+			timeZone: string;
+			stops: PresentationReviewStop[];
+			candidates: ReleaseCandidate[];
+			audience: PresentationAudienceMember[];
+	  };
+export type PresentationPublishRequest =
+	| {
+			idempotencyKey: string;
+			target: WebsiteTarget;
+			sharing: { propertyIds: string[]; audience: string[] };
+	  }
+	| {
+			idempotencyKey: string;
+			target: TourTarget;
+			timeZone?: string | undefined;
+	  };
+export type PresentationPublication = { replayed?: true | undefined } & (
+	| {
+			kind: "website";
+			releaseId: string;
+			websiteRevision: number;
+			url: string;
+			propertyReleaseIds: string[];
+	  }
+	| {
+			kind: "tour";
+			releaseId: string;
+			itineraryId: string;
+			planId: string;
+			planRevision: number;
+			pdf: string;
+	  }
+);
+export type PresentationPublicationState = {
+	website: {
+		releaseId: string;
+		websiteRevision: number;
+		draftRevision: number | null;
+		url: string | null;
+	} | null;
+	tours: {
+		planId: string;
+		releaseId: string;
+		itineraryId: string;
+		planRevision: number;
+		draftRevision: number | null;
+		pdf: string | null;
+	}[];
+	sharedProperties: { propertyId: string; releaseId: string }[];
+};

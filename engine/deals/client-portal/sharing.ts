@@ -1,7 +1,8 @@
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { sendPortalInvite } from "../../client-portal/notices.ts";
 import { nextTransaction } from "../../next-connection.ts";
+import type { DB } from "../../next-database.d.ts";
 import { isUuid } from "../../uuid.ts";
 import {
 	notFound,
@@ -169,6 +170,28 @@ function endEnrollment(stamp: Stamp, party: string) {
 }
 
 /** SH-3 and SH-4. Sharing the same subject again returns the live release. */
+export async function releaseSubject(
+	tx: Transaction<DB>,
+	{ deal, user }: Pick<Stamp, "deal" | "user">,
+	kind: ReleaseKind,
+	subject: string,
+) {
+	const { rows } = await sql<{ id: string }>`
+		with subject as (${releasable[kind](deal, subject)}),
+		added as (
+			insert into portal_release (deal_id, kind, subject_id, released_by)
+			select ${deal}, ${kind}, id, ${user} from subject
+			on conflict (deal_id, kind, subject_id) where withdrawn_at is null and subject_id is not null do nothing
+			returning id
+		)
+		select id from added
+		union all
+		select r.id from portal_release r join subject s on s.id = r.subject_id
+		where (r.deal_id, r.kind) = (${deal}, ${kind}) and r.withdrawn_at is null
+		limit 1`.execute(tx);
+	return rows[0]?.id;
+}
+
 export function releaseItem(
 	stamp: Stamp,
 	kind: ReleaseKind,
@@ -176,20 +199,7 @@ export function releaseItem(
 	facts?: z.output<typeof propertyFacts>,
 ) {
 	return asPartner(stamp, async (tx) => {
-		const { rows } = await sql<{ id: string }>`
-			with subject as (${releasable[kind](stamp.deal, subject)}),
-			added as (
-				insert into portal_release (deal_id, kind, subject_id, released_by)
-				select ${stamp.deal}, ${kind}, id, ${stamp.user} from subject
-				on conflict (deal_id, kind, subject_id) where withdrawn_at is null and subject_id is not null do nothing
-				returning id
-			)
-			select id from added
-			union all
-			select r.id from portal_release r join subject s on s.id = r.subject_id
-			where (r.deal_id, r.kind) = (${stamp.deal}, ${kind}) and r.withdrawn_at is null
-			limit 1`.execute(tx);
-		const id = rows[0]?.id;
+		const id = await releaseSubject(tx, stamp, kind, subject);
 		if (id && kind === "property" && facts && Object.keys(facts).length)
 			await tx
 				.updateTable("portal_release")

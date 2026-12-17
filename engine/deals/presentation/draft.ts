@@ -7,6 +7,7 @@ import { presentationCrops } from "./crop.ts";
 import { type PresentationEnv, presentationRoute } from "./draft-route.ts";
 import { createPresentationPacketRoute } from "./packet/route.ts";
 import { createPresentationParcelRoute } from "./parcel/route.ts";
+import { presentationPublishing } from "./partner-routes.ts";
 import {
 	linkedPresentationProperties,
 	readPresentation,
@@ -66,4 +67,5 @@ export const dealPresentation = new Hono<PresentationEnv>()
 	)
 	.route("/deals/:deal/presentation", presentationCrops)
 	.route("/deals/:deal/presentation", createPresentationParcelRoute())
-	.route("/deals/:deal/presentation", createPresentationPacketRoute());
+	.route("/deals/:deal/presentation", createPresentationPacketRoute())
+	.route("/deals/:deal/presentation", presentationPublishing);

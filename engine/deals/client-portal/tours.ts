@@ -22,7 +22,7 @@ type PartnerToursEnv = PartnerSessionEnv & {
 };
 type Db = Transaction<DB>;
 
-const publishInput = z
+export const tourItineraryInput = z
 	.object({
 		time_zone: z.string().refine((zone) => {
 			try {
@@ -210,25 +210,42 @@ async function listTours(db: Db, deal: string) {
 }
 
 async function publishTour(db: Db, request: Request, deal: string, id: string) {
-	const input = publishInput.safeParse(
+	const input = tourItineraryInput.safeParse(
 		await request.json().catch(() => undefined),
 	);
 	if (!input.success)
 		return Response.json({ error: "invalid_request" }, { status: 400 });
+	const published = await publishItinerary(db, deal, id, input.data);
+	if ("refused" in published) return published.refused;
+	const { tour_revision_id, plan_revision, created } = published;
+	return Response.json(
+		{ tour_revision_id, plan_revision },
+		{ status: created ? 201 : 200 },
+	);
+}
 
+type TourItinerary = z.output<typeof tourItineraryInput>;
+
+/** TR-3. Publishes the plan's current itinerary, or returns the live release when nothing changed. */
+export async function publishItinerary(
+	db: Db,
+	deal: string,
+	id: string,
+	input: TourItinerary,
+) {
+	const refused = (response: Response) => ({ refused: response });
 	const plan = await plannedTours(db, deal)
 		.where("id", "=", id)
 		.select(["id", "revision", "planned_on", "planned_start_time"])
 		.forUpdate()
 		.executeTakeFirst();
-	if (!plan) return portalNotFound();
-	if (
-		input.data.revision !== undefined &&
-		input.data.revision !== plan.revision
-	)
-		return Response.json(
-			{ error: "version_conflict", current_revision: plan.revision },
-			{ status: 409 },
+	if (!plan) return refused(portalNotFound());
+	if (input.revision !== undefined && input.revision !== plan.revision)
+		return refused(
+			Response.json(
+				{ error: "version_conflict", current_revision: plan.revision },
+				{ status: 409 },
+			),
 		);
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`portal-tour:${id}`}, 0))`.execute(
 		db,
@@ -242,7 +259,7 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 		planning,
 		broker_confirmations = {},
 		stops: details,
-	} = input.data;
+	} = input;
 	const positions = new Map(stops.map((stop) => [String(stop.position), stop]));
 	if (
 		[
@@ -251,7 +268,9 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 			...Object.keys(broker_confirmations),
 		].some((position) => !positions.has(position))
 	)
-		return Response.json({ error: "invalid_request" }, { status: 400 });
+		return refused(
+			Response.json({ error: "invalid_request" }, { status: 400 }),
+		);
 	const latest = await publishedTours(db, deal)
 		.where("v.tour_plan_id", "=", id)
 		.orderBy("v.plan_revision", "desc")
@@ -260,7 +279,7 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 	const options = planning ?? itineraryOptions(stops, previous);
 	const planningPlan = planningFor({ ...plan, stops }, options);
 	const feasibility = planTour(planningPlan);
-	const fingerprints = input.data.review_fingerprints;
+	const fingerprints = input.review_fingerprints;
 	if (
 		fingerprints &&
 		(fingerprints.length !== feasibility.stops.length ||
@@ -268,14 +287,18 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 				({ fingerprint }, index) => fingerprint !== fingerprints[index],
 			))
 	)
-		return Response.json(
-			{ error: "version_conflict", current_revision: plan.revision },
-			{ status: 409 },
+		return refused(
+			Response.json(
+				{ error: "version_conflict", current_revision: plan.revision },
+				{ status: 409 },
+			),
 		);
 	if (!feasibility.can_finalize)
-		return Response.json(
-			{ error: "tour_infeasible", issues: feasibility.issues },
-			{ status: 409 },
+		return refused(
+			Response.json(
+				{ error: "tour_infeasible", issues: feasibility.issues },
+				{ status: 409 },
+			),
 		);
 	const reviewed = new Map(
 		planningPlan.stops.map((stop) => [String(stop.position), stop]),
@@ -293,9 +316,11 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 			);
 		})
 	)
-		return Response.json(
-			{ error: "version_conflict", current_revision: plan.revision },
-			{ status: 409 },
+		return refused(
+			Response.json(
+				{ error: "version_conflict", current_revision: plan.revision },
+				{ status: 409 },
+			),
 		);
 	const confirmedBrokers = Object.fromEntries(
 		Object.entries(broker_confirmations).map(([position, confirmations]) => [
@@ -314,10 +339,12 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 		),
 	);
 	if (latest?.release_id && data === JSON.stringify(previous))
-		return Response.json({
+		return {
 			tour_revision_id: latest.id,
 			plan_revision: latest.plan_revision,
-		});
+			release_id: latest.release_id,
+			created: false,
+		};
 	const revision = await db
 		.insertInto("portal_tour_revision")
 		.values({
@@ -333,7 +360,7 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 		where deal_id = ${deal}::uuid and kind = 'tour_revision' and withdrawn_at is null
 			and subject_id in (select id from portal_tour_revision where tour_plan_id = ${id}::uuid)
 	`.execute(db);
-	await db
+	const release = await db
 		.insertInto("portal_release")
 		.values({
 			deal_id: deal,
@@ -341,11 +368,14 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 			subject_id: revision.id,
 			released_by: sql<string>`current_setting('engine.user_id')::uuid`,
 		})
-		.execute();
-	return Response.json(
-		{ tour_revision_id: revision.id, plan_revision: revision.plan_revision },
-		{ status: 201 },
-	);
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	return {
+		tour_revision_id: revision.id,
+		plan_revision: revision.plan_revision,
+		release_id: release.id,
+		created: true,
+	};
 }
 
 export async function partnerPortalTours(c: Context<PartnerToursEnv>) {

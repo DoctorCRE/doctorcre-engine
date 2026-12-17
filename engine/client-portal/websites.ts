@@ -2,6 +2,11 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "../answer.ts";
 import { isWebsiteSlug } from "../deals/client-website.ts";
+import {
+	clientPresentation,
+	presentationCropKey,
+	releaseAsset,
+} from "../deals/presentation/client-projection.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 import { isUuid } from "../uuid.ts";
@@ -19,7 +24,7 @@ export async function portalWebsite(ctx: PortalRouteContext) {
 		.executeTakeFirst();
 	if (!website) return portalNotFound();
 
-	const [properties, viewer] = await Promise.all([
+	const [properties, viewer, presentation] = await Promise.all([
 		db
 			.selectFrom("portal_website_properties")
 			.select([
@@ -34,11 +39,23 @@ export async function portalWebsite(ctx: PortalRouteContext) {
 			.orderBy("position")
 			.execute(),
 		portalViewer(ctx),
+		db
+			.selectFrom("portal_presentation_releases")
+			.select("projection")
+			.where("release_id", "=", website.release_id)
+			.executeTakeFirst(),
 	]);
+	const release = website.release_id;
 	return Response.json({
 		deal_id: deal,
 		viewer,
-		release_id: website.release_id,
+		release_id: release,
+		presentation:
+			presentation && release
+				? clientPresentation(presentation.projection, release, (crop) =>
+						presentationMediaHref(ctx, crop, release),
+					)
+				: null,
 		properties: properties.map(({ photo_url, ...property }) => ({
 			...property,
 			photo_href: photo_url
@@ -46,6 +63,38 @@ export async function portalWebsite(ctx: PortalRouteContext) {
 				: null,
 		})),
 	});
+}
+
+export const presentationMediaHref = (
+	ctx: Pick<PortalRouteContext, "session" | "deal">,
+	crop: string,
+	release: string,
+) => `${portalBase(ctx)}/deals/${ctx.deal}/media/${crop}?release=${release}`;
+
+export async function portalPresentationMedia({
+	db,
+	deal,
+	id,
+	env,
+	url,
+}: Pick<PortalRouteContext, "db" | "deal" | "id" | "url"> & {
+	env: { DEAL_DOCUMENTS?: PhotoBucket };
+}) {
+	const release = url.searchParams.get("release");
+	if (!isUuid(release) || !deal) return portalNotFound();
+	const row = await db
+		.selectFrom("portal_presentation_releases")
+		.select("projection")
+		.where("deal_id", "=", deal)
+		.where("release_id", "=", release)
+		.executeTakeFirst();
+	const asset = row && releaseAsset(row.projection, id);
+	return asset
+		? readWebsitePhoto(
+				env.DEAL_DOCUMENTS,
+				`/${presentationCropKey(deal, asset.sha256)}`,
+			)
+		: portalNotFound();
 }
 
 export async function portalWebsiteLink({
@@ -294,7 +343,7 @@ export async function releaseWebsiteRevision(
 		.where("kind", "=", "website_revision")
 		.where("withdrawn_at", "is", null)
 		.execute();
-	await tx
+	const { id } = await tx
 		.insertInto("portal_release")
 		.values({
 			kind: "website_revision",
@@ -303,7 +352,9 @@ export async function releaseWebsiteRevision(
 			website_revision: revision,
 			released_by: broker,
 		})
-		.execute();
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	return id;
 }
 
 export async function registerPortalWebsite(
