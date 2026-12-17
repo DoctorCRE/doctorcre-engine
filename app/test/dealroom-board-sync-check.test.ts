@@ -101,6 +101,7 @@ type BoardSyncModule = {
     captured: T | null | undefined,
     rows: readonly Deal[] | ReadonlyMap<string, Deal> | null,
   ) => T | null;
+  createLiveRefreshGate: () => { shouldRefresh: (notice?: unknown) => boolean; markConnected: () => void };
   SYNC_STATES: Record<string, string>;
   HEALTH: Record<string, string>;
 };
@@ -118,6 +119,8 @@ function isBoardSyncModule(value: unknown): value is BoardSyncModule {
     typeof value.batchTouchesBoard === "function" &&
     "resolveCurrentRow" in value &&
     typeof value.resolveCurrentRow === "function" &&
+    "createLiveRefreshGate" in value &&
+    typeof value.createLiveRefreshGate === "function" &&
     "SYNC_STATES" in value &&
     isLabels(value.SYNC_STATES) &&
     "HEALTH" in value &&
@@ -126,8 +129,16 @@ function isBoardSyncModule(value: unknown): value is BoardSyncModule {
 }
 const boardSyncModule: unknown = await import(import.meta.resolve("../js/board-sync.mjs"));
 if (!isBoardSyncModule(boardSyncModule)) throw new Error("Missing expected exports from ../js/board-sync.mjs");
-const { createBoardSync, createHolds, mergeBoardSnapshot, batchTouchesBoard, resolveCurrentRow, SYNC_STATES, HEALTH } =
-  boardSyncModule;
+const {
+  createBoardSync,
+  createHolds,
+  mergeBoardSnapshot,
+  batchTouchesBoard,
+  resolveCurrentRow,
+  createLiveRefreshGate,
+  SYNC_STATES,
+  HEALTH,
+} = boardSyncModule;
 
 function deferred<T>() {
   return Promise.withResolvers<T>();
@@ -1078,6 +1089,25 @@ test("a long history drains without touching values, and one burst of news costs
   assert.equal(h.sync.stats().board_reads, 2, "two events, one read");
   assert.equal(required(h.dealById("d1")).phase, "Legal");
   assert.equal(h.sync.status().state, SYNC_STATES.READY);
+});
+
+test("the live refresh gate skips the initial handshake and passes notices and later resets", () => {
+  const fromHello = createLiveRefreshGate();
+  assert.equal(
+    fromHello.shouldRefresh(undefined),
+    false,
+    "initial connect handshake does not trigger a duplicate read",
+  );
+  assert.equal(fromHello.shouldRefresh(undefined), true, "a later reset refreshes");
+  assert.equal(fromHello.shouldRefresh({ type: "notice", topic: "deal", id: "d1" }), true);
+
+  const fromNotice = createLiveRefreshGate();
+  assert.equal(fromNotice.shouldRefresh({ type: "notice", topic: "deal", id: "d1" }), true);
+  assert.equal(fromNotice.shouldRefresh(undefined), true, "a reset after a live notice refreshes");
+
+  const fromResume = createLiveRefreshGate();
+  fromResume.markConnected();
+  assert.equal(fromResume.shouldRefresh(undefined), true, "a reset after a resumed cursor refreshes");
 });
 
 function required<T>(value: T): NonNullable<T> {
