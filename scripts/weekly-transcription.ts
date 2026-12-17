@@ -167,21 +167,28 @@ async function resolveModel(
 		);
 	}
 	for (const dir of dirs) {
-		for (const file of PREFERRED_MODELS) {
-			const candidate = join(dir, file);
+		const model = await modelIn(dir);
+		if (model) return model;
+	}
+	return null;
+}
+
+// A preferred model first, then any other ggml model in name order.
+async function modelIn(dir: string): Promise<string | null> {
+	for (const file of PREFERRED_MODELS) {
+		const candidate = join(dir, file);
+		if (await isRegularFile(candidate)) return candidate;
+	}
+	try {
+		const entries = (await readdir(dir))
+			.filter((entry) => /^ggml-.*\.bin$/.test(entry))
+			.sort();
+		for (const entry of entries) {
+			const candidate = join(dir, entry);
 			if (await isRegularFile(candidate)) return candidate;
 		}
-		try {
-			const entries = (await readdir(dir))
-				.filter((entry) => /^ggml-.*\.bin$/.test(entry))
-				.sort();
-			for (const entry of entries) {
-				const candidate = join(dir, entry);
-				if (await isRegularFile(candidate)) return candidate;
-			}
-		} catch (error) {
-			if (!unreachable(error)) throw error;
-		}
+	} catch (error) {
+		if (!unreachable(error)) throw error;
 	}
 	return null;
 }

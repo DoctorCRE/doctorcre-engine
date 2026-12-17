@@ -208,6 +208,25 @@ export type Comparison = {
 	complete: boolean;
 };
 
+// How one source reads this week, or null when it neither changed nor stays in view.
+function evidenceState(
+	{ source, detail, recent }: Pick<SourceRow, "source" | "detail" | "recent">,
+	seen: SourceRef | undefined,
+	compared: boolean,
+	own: boolean,
+): EvidenceState | null {
+	const fresh =
+		compared && !isNote(detail) ? seen?.revision !== source.revision : recent;
+	const ongoing =
+		(detail.kind === "next_step" && detail.status === "open") ||
+		detail.kind === "weekly_call_excerpt" ||
+		own;
+	if (!fresh && !ongoing) return null;
+	if (unresolved(detail)) return "contradicted";
+	if (!fresh) return "current";
+	return seen && !isNote(detail) ? "changed" : "added";
+}
+
 // The week's evidence for one visibility: changes against the last complete
 // preparation, or the window itself when there is none. A note enters the week
 // by its filing time; the call's own notes always do, and keep the entry the
@@ -226,23 +245,15 @@ export function compareSources(
 	);
 	const earlier = new Map(prior?.map((ref) => [keyOf(ref), ref]));
 	const evidence: Evidence[] = [];
-	for (const { source, recent, detail } of before) {
-		const seen = earlier.get(keyOf(source));
-		const fresh =
-			prior && !isNote(detail) ? seen?.revision !== source.revision : recent;
-		const ongoing =
-			(detail.kind === "next_step" && detail.status === "open") ||
-			detail.kind === "weekly_call_excerpt" ||
-			own.has(keyOf(source));
-		if (!fresh && !ongoing) continue;
-		const state: EvidenceState = unresolved(detail)
-			? "contradicted"
-			: !fresh
-				? "current"
-				: seen && !isNote(detail)
-					? "changed"
-					: "added";
-		evidence.push({ source, state, detail });
+	for (const { source, detail, recent } of before) {
+		const key = keyOf(source);
+		const state = evidenceState(
+			{ source, detail, recent },
+			earlier.get(key),
+			prior !== null,
+			own.has(key),
+		);
+		if (state) evidence.push({ source, state, detail });
 	}
 	const present = new Set(rows.map(({ source }) => keyOf(source)));
 	for (const ref of prior ?? [])

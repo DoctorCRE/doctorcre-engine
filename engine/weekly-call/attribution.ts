@@ -275,33 +275,28 @@ function countDistinctNamedDeals(
 	return matched.size;
 }
 
-export function verifyAttributionSpans(
-	segment: Pick<BoundedSegment, "start_offset" | "text" | "time">,
-	rawAnswer: unknown,
-	candidates: readonly AttributionCandidate[],
-): VerifiedAttribution {
-	const parsed = modelAnswer.safeParse(rawAnswer);
-	if (!parsed.success) return { ok: false, reason: "invalid_shape" };
-
-	const segStart = segment.start_offset;
-	const segEnd = segStart + segment.text.length;
-
-	// Reject any forged, out-of-range, non-integer, inverted, or overlapping offsets.
+// Reject any forged, out-of-range, non-integer, inverted, or overlapping offsets.
+function offsetsInOrder(
+	spans: readonly z.infer<typeof modelSpan>[],
+	segStart: number,
+	segEnd: number,
+): boolean {
 	let prevEnd = segStart;
-	for (const item of parsed.data.spans) {
-		if (
-			!Number.isSafeInteger(item.start) ||
-			!Number.isSafeInteger(item.end) ||
-			item.start < segStart ||
-			item.end > segEnd ||
-			item.start >= item.end ||
-			item.start < prevEnd
-		) {
-			return { ok: false, reason: "forged_offsets" };
-		}
+	for (const item of spans) {
+		const valid =
+			Number.isSafeInteger(item.start) &&
+			Number.isSafeInteger(item.end) &&
+			item.start >= Math.max(segStart, prevEnd) &&
+			item.end <= segEnd &&
+			item.start < item.end;
+		if (!valid) return false;
 		prevEnd = item.end;
 	}
+	return true;
+}
 
+// A span keeps its deal only when that deal's name is unique and no other deal is named in it.
+function dealAttribution(candidates: readonly AttributionCandidate[]) {
 	const byId = new Map<string, AttributionCandidate>();
 	const nameCounts = new Map<string, number>();
 	for (const candidate of candidates) {
@@ -318,9 +313,70 @@ export function verifyAttributionSpans(
 				"iu",
 			),
 		}));
+	return (dealId: string | null, slice: string): string | null => {
+		const candidate =
+			dealId === null ? undefined : byId.get(dealId.toLowerCase());
+		if (!candidate) return null;
+		const duplicate = (nameCounts.get(normalizeName(candidate.name)) ?? 0) > 1;
+		const mixed = countDistinctNamedDeals(slice, uniqueMatchers) >= 2;
+		return duplicate || mixed ? null : candidate.deal_id;
+	};
+}
 
+// Fill every uncovered non-whitespace gap with an unassigned span so no words are lost.
+function coverGaps(
+	text: string,
+	segStart: number,
+	spans: readonly AttributionSpan[],
+): AttributionSpan[] {
+	const covered: AttributionSpan[] = [];
+	const unassigned = (from: number, to: number) => {
+		const gap = from < to ? trimSpanBounds(text, segStart, from, to) : null;
+		if (gap) covered.push({ ...gap, deal_id: null });
+	};
+	let cursor = segStart;
+	for (const span of spans) {
+		unassigned(cursor, span.start);
+		covered.push(span);
+		cursor = span.end;
+	}
+	unassigned(cursor, segStart + text.length);
+	return covered;
+}
+
+// Stay within weeklySegment's 256-span ceiling by merging adjacent unassigned spans if needed.
+function mergeUnassigned(covered: AttributionSpan[]): void {
+	while (covered.length > MAX_SPANS_PER_SEGMENT) {
+		const index = covered.findIndex(
+			(item, i) => item.deal_id === null && covered[i + 1]?.deal_id === null,
+		);
+		const cur = covered[index];
+		const next = covered[index + 1];
+		if (!cur || !next) return;
+		covered.splice(index, 2, {
+			start: cur.start,
+			end: next.end,
+			deal_id: null,
+		});
+	}
+}
+
+export function verifyAttributionSpans(
+	segment: Pick<BoundedSegment, "start_offset" | "text" | "time">,
+	rawAnswer: unknown,
+	candidates: readonly AttributionCandidate[],
+): VerifiedAttribution {
+	const parsed = modelAnswer.safeParse(rawAnswer);
+	if (!parsed.success) return { ok: false, reason: "invalid_shape" };
+	const segStart = segment.start_offset;
+	const { spans } = parsed.data;
+	if (!offsetsInOrder(spans, segStart, segStart + segment.text.length)) {
+		return { ok: false, reason: "forged_offsets" };
+	}
+
+	const attributed = dealAttribution(candidates);
 	const cleaned: AttributionSpan[] = [];
-	for (const item of parsed.data.spans) {
+	for (const item of spans) {
 		const trimmed = trimSpanBounds(
 			segment.text,
 			segStart,
@@ -328,56 +384,14 @@ export function verifyAttributionSpans(
 			item.end,
 		);
 		if (!trimmed) continue;
-		let dealId: string | null = null;
-		if (item.deal_id !== null) {
-			const candidate = byId.get(item.deal_id.toLowerCase());
-			if (candidate) {
-				const norm = normalizeName(candidate.name);
-				const duplicate = (nameCounts.get(norm) ?? 0) > 1;
-				const slice = segment.text.slice(
-					trimmed.start - segStart,
-					trimmed.end - segStart,
-				);
-				const mixed = countDistinctNamedDeals(slice, uniqueMatchers) >= 2;
-				if (!duplicate && !mixed) {
-					dealId = candidate.deal_id;
-				}
-			}
-		}
-		cleaned.push({ ...trimmed, deal_id: dealId });
-	}
-
-	// Fill every uncovered non-whitespace gap with an unassigned span so no words are lost.
-	const covered: AttributionSpan[] = [];
-	let cursor = segStart;
-	for (const span of cleaned) {
-		if (span.start > cursor) {
-			const gap = trimSpanBounds(segment.text, segStart, cursor, span.start);
-			if (gap) covered.push({ ...gap, deal_id: null });
-		}
-		covered.push(span);
-		cursor = span.end;
-	}
-	if (cursor < segEnd) {
-		const tail = trimSpanBounds(segment.text, segStart, cursor, segEnd);
-		if (tail) covered.push({ ...tail, deal_id: null });
-	}
-
-	// Stay within weeklySegment's 256-span ceiling by merging adjacent unassigned spans if needed.
-	while (covered.length > MAX_SPANS_PER_SEGMENT) {
-		const index = covered.findIndex(
-			(item, i) => item.deal_id === null && covered[i + 1]?.deal_id === null,
+		const slice = segment.text.slice(
+			trimmed.start - segStart,
+			trimmed.end - segStart,
 		);
-		if (index < 0) break;
-		const next = covered[index + 1];
-		const cur = covered[index];
-		if (!cur || !next) break;
-		covered.splice(index, 2, {
-			start: cur.start,
-			end: next.end,
-			deal_id: null,
-		});
+		cleaned.push({ ...trimmed, deal_id: attributed(item.deal_id, slice) });
 	}
+	const covered = coverGaps(segment.text, segStart, cleaned);
+	mergeUnassigned(covered);
 
 	const valid = weeklySegment.safeParse({
 		start_offset: segment.start_offset,

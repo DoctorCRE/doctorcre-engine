@@ -89,11 +89,46 @@ const memberships = (tx: Transaction<DB>, deal_id: string) =>
 		order by dp.party_id, dp.role, c.id, e.address
 	`.execute(tx);
 
-function chooseAddress(rows: Row[]) {
+function chooseAddress(rows: readonly Row[]) {
 	const addressed = rows.filter((row) => row.address !== null);
 	const primary = addressed.filter((row) => row.is_primary);
 	if (addressed.length === 1) return addressed[0];
 	return primary.length === 1 ? primary[0] : undefined;
+}
+
+type Contact = Pick<Reader, "contact_id" | "name" | "address" | "cc">;
+
+// The one contact a relationship names for the role, or why it names none.
+function chooseContact(
+	people: readonly Row[],
+	role: string,
+	roleCount: ReadonlyMap<string, number>,
+	record: Awaited<ReturnType<typeof emailRecord>>,
+): Contact | Refusal["reason"] {
+	const contacts = new Set(people.map((row) => row.contact_id));
+	contacts.delete(null);
+	if (contacts.size === 0) return "no_contact";
+	if (contacts.size > 1) return "ambiguous";
+	const chosen = chooseAddress(people);
+	if (!chosen?.contact_id || !chosen.address || !chosen.name) {
+		return chosen ? "no_contact" : "ambiguous";
+	}
+	if ((roleCount.get(chosen.contact_id) ?? 0) > 1) return "mixed_role";
+	if (chosen.owners > 1) return "shared_address";
+	const eligible = record?.contacts.some(
+		(contact) =>
+			contact.id === chosen.contact_id &&
+			contact.address === chosen.address &&
+			contact.role === role,
+	);
+	if (!eligible) return "held";
+	if (!record?.cc) return "no_cc";
+	return {
+		contact_id: chosen.contact_id,
+		name: chosen.name,
+		address: chosen.address,
+		cc: record.cc,
+	};
 }
 
 // One named external contact per client or vendor relationship. A person in two
@@ -117,52 +152,12 @@ export async function readReaders(
 		const { party_id, role } = first;
 		result.memberships.push({ party_id, role });
 		if (!isClientRole(role) && !isVendorRole(role)) continue;
-		const refuse = (reason: Refusal["reason"]) =>
-			result.refused.push({ party_id, role, reason });
-		const contacts = new Set(people.map((row) => row.contact_id));
-		contacts.delete(null);
-		if (contacts.size === 0) {
-			refuse("no_contact");
+		const contact = chooseContact(people, role, roleCount, record);
+		if (typeof contact === "string") {
+			result.refused.push({ party_id, role, reason: contact });
 			continue;
 		}
-		if (contacts.size > 1) {
-			refuse("ambiguous");
-			continue;
-		}
-		const chosen = chooseAddress(people);
-		if (!chosen?.contact_id || !chosen.address || !chosen.name) {
-			refuse(chosen ? "no_contact" : "ambiguous");
-			continue;
-		}
-		if ((roleCount.get(chosen.contact_id) ?? 0) > 1) {
-			refuse("mixed_role");
-			continue;
-		}
-		if (chosen.owners > 1) {
-			refuse("shared_address");
-			continue;
-		}
-		const eligible = record?.contacts.some(
-			(contact) =>
-				contact.id === chosen.contact_id &&
-				contact.address === chosen.address &&
-				contact.role === role,
-		);
-		if (!eligible) {
-			refuse("held");
-			continue;
-		}
-		if (!record?.cc) {
-			refuse("no_cc");
-			continue;
-		}
-		const reader = {
-			party_id,
-			contact_id: chosen.contact_id,
-			name: chosen.name,
-			address: chosen.address,
-			cc: record.cc,
-		};
+		const reader = { party_id, ...contact };
 		result.readers.push(
 			isClientRole(role)
 				? { ...reader, audience: "client", role }
