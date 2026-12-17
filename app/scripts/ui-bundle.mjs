@@ -133,6 +133,8 @@ export const UI_ENTRIES = {
   'ui-lead-management': 'lead-management/hub',
   'ui-lead-profile': 'lead-management/profile-entry',
 };
+const LIVE_CHANNEL_ENTRY = 'ui-live-channel';
+const LIVE_CHANNEL = `${UI_SOURCE}/${UI_ENTRIES[LIVE_CHANNEL_ENTRY]}`;
 export const isUiAsset = path => path === 'public-shell/sw.js' || /^js\/ui-[^/]*\.generated\.js$/.test(path);
 
 export async function uiBundle(readSource, entry = UI_ENTRY) {
@@ -185,6 +187,10 @@ async function buildUi(readSource, options) {
         const base = args.kind === "entry-point" ? posix.normalize(args.path)
           : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
         if (base === 'js/live-client.js') return { path: './live-client.js', external: true };
+        // The shell owns the tab's one socket; a bundled copy would hold an empty second tab map.
+        if (args.kind !== 'entry-point' && base.replace(/\.ts$/, '') === LIVE_CHANNEL) {
+          return { path: `./${LIVE_CHANNEL_ENTRY}.generated.js`, external: true };
+        }
         if (UI_SOURCE_EXTRAS.has(base)) {
           const contents = await read(base);
           if (contents !== null) return { path: base, namespace: 'ui-source', pluginData: contents };
