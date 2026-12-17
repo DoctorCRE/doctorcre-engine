@@ -450,6 +450,55 @@ test("quiet vendor and date defer privately, update snoozes, vendor step changes
 	);
 });
 
+test("Home Doc date sources come only from active open deals", async (t) => {
+	const f = await fixture(t);
+	const closed = randomUUID(),
+		lost = randomUUID(),
+		parked = randomUUID();
+	const dates = {
+		open: [f.deal, "lease_commencement", "2026-12-20"],
+		wonCommencement: [closed, "lease_commencement", "2026-12-20"],
+		wonRentStart: [closed, "rent_start", "2026-12-20"],
+		wonOption: [closed, "option_notice", "2026-12-20"],
+		wonLeaseEnd: [closed, "lease_end", "2026-12-15"],
+		lost: [lost, "lease_end", "2026-12-20"],
+		parked: [parked, "lease_end", "2026-12-20"],
+	} as const;
+	const ids = Object.fromEntries(
+		Object.keys(dates).map((key) => [key, randomUUID()]),
+	);
+	await f.write(`insert into phase(slug,label) values ('closed','Closed') on conflict do nothing;
+ insert into deal(id,name,owner_user_id) values ('${closed}','Example won','${f.owner}'),('${lost}','Example lost','${f.owner}'),('${parked}','Example paused','${f.owner}');
+ insert into deal_phase_change(deal_id,phase,happened_at) values ('${closed}','closed','2026-12-01T12:00Z');
+ insert into deal_phase_change(deal_id,phase,happened_at,reason) values ('${lost}','dead','2026-12-01T12:00Z','Example withdrawal');
+ update deal set parking_reason='client_paused' where id='${parked}';
+ insert into critical_date(id,deal_id,kind,due_on,source) values ${Object.entries(
+		dates,
+ )
+		.map(
+			([key, [deal, kind, due]]) =>
+				`('${ids[key]}','${deal}','${kind}','${due}','Demo schedule')`,
+		)
+		.join(",")};
+ update critical_date set status='open'`);
+	const sources = await f.run((tx) =>
+		readHomeDocSources(
+			tx,
+			Object.entries(dates).map(([key, [deal_id, , due_on]]) => ({
+				kind: "date",
+				id: String(ids[key]),
+				deal_id,
+				due_on,
+			})),
+			now,
+		),
+	);
+	assert.deepEqual(
+		Object.keys(dates).filter((_, i) => sources[i]),
+		["open"],
+	);
+});
+
 test("deferring a lone filing leaves a later filing in the same thread in the inbox", async (t) => {
 	const f = await fixture(t);
 	const first = await f.mail();
