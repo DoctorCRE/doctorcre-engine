@@ -201,6 +201,13 @@ test("property sheet renders tour-packet sections, contacts, suites, lockbox not
     false,
     "debrief notes already in property.notes are deduplicated",
   );
+
+  // Header status pills are the single home for toured date and latest offer; specs grid does not repeat them.
+  const specLabels = [...document.querySelectorAll(".dps-specs dt")].map((node) => node.textContent?.trim());
+  assert.equal(specLabels.includes("Last toured"), false, "Last toured is not duplicated in key specifications");
+  assert.equal(specLabels.includes("Latest offer"), false, "Latest offer is not duplicated in key specifications");
+  assert.equal(text.match(/Round 2 · Countered/g)?.length, 1, "latest offer summary is not repeated");
+  assert.equal(text.match(/100 Example Parkway, Austin, TX/g)?.length, 1, "address appears once");
 });
 
 test("property sheet renders honest empty states without broken img or fabricated facts", async () => {
@@ -244,12 +251,62 @@ test("property sheet renders honest empty states without broken img or fabricate
     "Not toured yet",
     "No offer yet",
     "No published photo",
+    "No building specifications recorded.",
     "No listing contacts recorded.",
     "No tour notes or debrief recorded.",
     "No lease terms or offers recorded.",
   ]) {
     assert.ok(text.includes(expected), `expected honest empty state "${expected}"`);
   }
+
+  assert.equal(
+    text.match(/200 Example Lane, Austin, TX/g)?.length,
+    1,
+    "unnamed no-photo property shows its address only once",
+  );
+  assert.equal(text.match(/Not toured yet/g)?.length, 1, "Not toured yet appears only once");
+  assert.equal(text.match(/No offer yet/g)?.length, 1, "No offer yet appears only once");
+  assert.equal(document.querySelector(".dps-hero-placeholder"), null, "no redundant placeholder box when photo absent");
+});
+
+test("named property without a photo does not repeat its address or architectural specs", async () => {
+  const { DealPropertySheet } = await loadSheetModule();
+  const markup = renderToStaticMarkup(
+    createElement(DealPropertySheet, {
+      titleId: "dealPropertyDialogTitle",
+      photoUrl: null,
+      onClose: () => {},
+      property: {
+        id: "prop-3",
+        name: "Example Clinic",
+        address: "10 Example Way",
+        building_type: "Medical Office",
+        building_class: "A",
+        year_built: 2019,
+        stories: 2,
+        has_photo: false,
+        toured: false,
+        toured_at: null,
+        suites: [],
+        contacts: [],
+        website_facts: null,
+        tour_plan_notes: null,
+        tour_feedback: [],
+        notes: [],
+        lease_terms: null,
+      },
+      offers: [],
+    }),
+  );
+  const { document } = new JSDOM(markup).window;
+  const text = document.body.textContent ?? "";
+  assert.equal(text.match(/10 Example Way/g)?.length, 1, "named no-photo property shows its address only once");
+  assert.equal(text.match(/Medical Office/g)?.length, 1, "building type is shown only once in specifications");
+  assert.equal(
+    document.querySelector(".dps-hero")?.getAttribute("data-no-photo"),
+    "true",
+    "no-photo hero collapses cleanly to full-width specs",
+  );
 });
 
 test("formatters handle 24-hour clock times, suite totals, and safe map links", async () => {

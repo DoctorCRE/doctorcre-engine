@@ -319,7 +319,7 @@ dialog.deal-property-sheet-dialog::backdrop { background: var(--scrim); }
 .dps-pill[data-tone="ok"] { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok-ink); }
 .dps-pill[data-tone="ok"]::before { background: var(--ok); }
 .dps-pill[data-tone="info"] { background: color-mix(in srgb, var(--info) 15%, transparent); color: var(--info-ink); }
-.dps-pill[data-tone="info"]::before { background: var(--info); border-radius: 1px; }
+.dps-pill[data-tone="info"]::before { background: var(--info); border-radius: 0; }
 .dps-pill[data-tone="warn"] { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn-ink); }
 .dps-pill[data-tone="warn"]::before { background: var(--warn); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .dps-pill[data-tone="danger"] { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger-ink); }
@@ -342,6 +342,9 @@ dialog.deal-property-sheet-dialog::backdrop { background: var(--scrim); }
   gap: var(--space-5);
   align-items: start;
 }
+.dps-hero[data-no-photo="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
 .dps-hero-media {
   overflow: hidden;
   border: 1px solid var(--line-1);
@@ -356,28 +359,9 @@ dialog.deal-property-sheet-dialog::backdrop { background: var(--scrim); }
   object-fit: cover;
   background: var(--bg-well);
 }
-.dps-hero-placeholder {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 148px;
-  padding: var(--space-5);
-  background: var(--bg-well);
-}
-.dps-placeholder-eyebrow {
-  color: var(--fg-3);
-  font-size: var(--font-size-small);
-  font-weight: var(--font-weight-medium);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.dps-placeholder-title { margin: 0; color: var(--fg-1); font-size: var(--font-size-title); font-weight: var(--font-weight-strong); }
-.dps-placeholder-meta { margin: 0; color: var(--fg-2); font-size: var(--font-size-body); }
-.dps-placeholder-caption { color: var(--fg-3); font-size: var(--font-size-small); }
 
 .dps-hero-specs { display: grid; gap: var(--space-3); align-content: start; min-width: 0; }
-.dps-hero-specs > h3, .dps-section-head > h3 {
+.dps-section-head > h3 {
   margin: 0;
   color: var(--fg-1);
   font-size: var(--font-size-title);
@@ -393,6 +377,9 @@ dialog.deal-property-sheet-dialog::backdrop { background: var(--scrim); }
   border: 1px solid var(--line-1);
   border-radius: var(--radius-2);
   background: var(--bg-well);
+}
+.dps-hero[data-no-photo="true"] .dps-specs {
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
 }
 .dps-specs > div, .dps-terms-grid > div { display: grid; gap: 2px; min-width: 0; }
 .dps-specs dt, .dps-terms-grid dt { color: var(--fg-3); font-size: var(--font-size-small); }

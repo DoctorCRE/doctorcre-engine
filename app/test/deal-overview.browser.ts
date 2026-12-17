@@ -2330,6 +2330,15 @@ for (const [width, height, theme] of [
       "https://www.google.com/maps/search/?api=1&query=30.267153,-97.743057",
     );
 
+    await expect(dialog.getByText("100 Example Parkway, Austin, TX", { exact: true })).toHaveCount(1);
+    await expect(dialog.getByText("Toured Nov 20, 2026", { exact: true })).toHaveCount(1);
+    await expect(dialog.getByText("Round 2 · Countered", { exact: true })).toHaveCount(1);
+    assert.deepEqual(
+      await dialog.locator(".dps-specs dt").allTextContents(),
+      ["Building type", "Class", "Year built", "Stories", "Published size", "Asking rate", "Suites"],
+      "key specifications do not duplicate toured date or offer status pills",
+    );
+
     assert.equal(
       await dialog.locator(".dps-body").evaluate((node) => node.scrollWidth - node.clientWidth),
       0,
@@ -2357,8 +2366,14 @@ for (const [width, height, theme] of [
     const bareDialog = page.getByRole("dialog", { name: "200 Example Lane, Austin, TX" });
     await expect(bareDialog).toBeVisible();
     await expect(bareDialog.locator("img")).toHaveCount(0);
+    await expect(bareDialog.locator(".dps-hero")).toHaveAttribute("data-no-photo", "true");
+    await expect(bareDialog.getByText("200 Example Lane, Austin, TX", { exact: true })).toHaveCount(1);
+    await expect(bareDialog.getByText("Not toured yet", { exact: true })).toHaveCount(1);
+    await expect(bareDialog.getByText("No offer yet", { exact: true })).toHaveCount(1);
     await expect(bareDialog.getByText("No published photo", { exact: true })).toBeVisible();
+    await expect(bareDialog.getByText("No building specifications recorded.", { exact: true })).toBeVisible();
     await expect(bareDialog.getByText("No listing contacts recorded.", { exact: true })).toBeVisible();
+    await page.screenshot({ path: `${shots}/property-sheet-no-photo-${width}-${theme}.png` });
     if (width >= 1024) {
       // Clicking the backdrop closes the dialog cleanly on desktop.
       await page.mouse.click(8, 8);

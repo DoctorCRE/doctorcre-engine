@@ -31,22 +31,33 @@ export type PropertySheetTourPlanNotes = {
   notes: string | null;
 };
 
-export type PropertySheetLeaseTerms = {
-  version?: number | null;
-  executed_on?: string | null;
-  commencement_on?: string | null;
-  expiration_on?: string | null;
+type PropertySheetFinancialTerms = {
   rent_per_sf_yr?: number | null;
   nnn_per_sf_yr?: number | null;
   term_months?: number | null;
   ti_per_sf?: number | null;
   free_rent_months?: number | null;
   escalation_pct?: number | null;
-  rent_starts_on?: string | null;
-  rent_days_after_delivery?: number | null;
-  expense_structure?: string | null;
   other_terms?: string | null;
 };
+
+type PropertySheetLeaseExecution = {
+  executed_on?: string | null;
+  expiration_on?: string | null;
+};
+
+type PropertySheetLeaseCommencement = {
+  commencement_on?: string | null;
+  rent_starts_on?: string | null;
+  rent_days_after_delivery?: number | null;
+};
+
+export type PropertySheetLeaseTerms = PropertySheetFinancialTerms &
+  PropertySheetLeaseExecution &
+  PropertySheetLeaseCommencement & {
+    version?: number | null;
+    expense_structure?: string | null;
+  };
 
 export type PropertySheetOfferClaim = {
   claim_type?: string | null;
@@ -56,26 +67,27 @@ export type PropertySheetOfferClaim = {
   note?: string | null;
 };
 
-export type PropertySheetOffer = {
-  id: string;
-  round: number;
-  status: string | null;
-  from_party_name?: string | null;
-  from_role_label?: string | null;
+type PropertySheetOfferWindow = {
   offered_at?: string | null;
   expires_on?: string | null;
-  rent_per_sf_yr?: number | null;
-  nnn_per_sf_yr?: number | null;
-  term_months?: number | null;
-  ti_per_sf?: number | null;
-  free_rent_months?: number | null;
-  escalation_pct?: number | null;
+};
+
+type PropertySheetOfferCommencement = {
   commencement_on?: string | null;
   commencement_days_after_delivery?: number | null;
-  submarket_condition?: string | null;
-  other_terms?: string | null;
-  claims?: readonly PropertySheetOfferClaim[];
 };
+
+export type PropertySheetOffer = PropertySheetFinancialTerms &
+  PropertySheetOfferWindow &
+  PropertySheetOfferCommencement & {
+    id: string;
+    round: number;
+    status: string | null;
+    from_party_name?: string | null;
+    from_role_label?: string | null;
+    submarket_condition?: string | null;
+    claims?: readonly PropertySheetOfferClaim[];
+  };
 
 export type PropertySheetProperty = {
   id: string;
@@ -347,6 +359,454 @@ function TermsBlock({
   );
 }
 
+function formatSuiteFact(suites: readonly PropertySheetSuite[]): string | null {
+  const { count, totalSf } = summarizeSuites(suites);
+  if (count === 0) return null;
+  const unit = count === 1 ? "suite" : "suites";
+  return totalSf ? `${count} ${unit} · ${formatSf(totalSf)}` : `${count} ${unit}`;
+}
+
+function touredBadge(property: PropertySheetProperty): { label: string; tone: "ok" | "info" | "neutral" } {
+  if (property.toured_at) return { label: `Toured ${formatSheetDate(property.toured_at)}`, tone: "ok" };
+  if (property.tour_plan_notes?.planned_on) {
+    return { label: `Tour planned ${formatSheetDate(property.tour_plan_notes.planned_on)}`, tone: "info" };
+  }
+  return { label: "Not toured yet", tone: "neutral" };
+}
+
+function PropertySheetHeader({
+  titleId,
+  title,
+  property,
+  latestOffer,
+  onClose,
+}: {
+  titleId: string;
+  title: string;
+  property: PropertySheetProperty;
+  latestOffer: PropertySheetOffer | null;
+  onClose(): void;
+}) {
+  const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
+  const showSubtitle = Boolean(property.name && property.address && property.name !== property.address);
+  const mapUrl = propertyMapUrl(property);
+  const toured = touredBadge(property);
+  const offerSummary = latestOffer
+    ? `Round ${latestOffer.round} · ${offerStatusLabel(latestOffer.status)}`
+    : "No offer yet";
+  const trimmedAddress = property.address.trim();
+  const copied = copiedAddress === trimmedAddress && copiedAddress !== "";
+
+  const handleCopyAddress = async () => {
+    if (!trimmedAddress || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(trimmedAddress);
+      setCopiedAddress(trimmedAddress);
+    } catch {
+      setCopiedAddress(null);
+    }
+  };
+
+  return (
+    <header className="dps-header">
+      <div className="dps-heading">
+        <h2 id={titleId}>{title}</h2>
+        {showSubtitle && <p className="dps-address">{property.address}</p>}
+        <div className="dps-badges">
+          <span className="dps-pill" data-tone={toured.tone}>
+            {toured.label}
+          </span>
+          <span className="dps-pill" data-tone={latestOffer ? offerTone(latestOffer.status) : "neutral"}>
+            {offerSummary}
+          </span>
+        </div>
+      </div>
+      <div className="dps-actions">
+        {trimmedAddress && (
+          <button type="button" className="btn btn-quiet dps-action" onClick={() => void handleCopyAddress()}>
+            {copied ? "Copied" : "Copy address"}
+          </button>
+        )}
+        {mapUrl && (
+          <a
+            className="btn btn-quiet dps-action"
+            href={mapUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open in Maps"
+          >
+            Map
+          </a>
+        )}
+        <button type="button" className="btn btn-quiet dps-close" aria-label="Close" title="Close" onClick={onClose}>
+          <svg
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          >
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function PropertyOverviewSection({
+  title,
+  property,
+  photoUrl,
+  suiteFact,
+}: {
+  title: string;
+  property: PropertySheetProperty;
+  photoUrl: string | null;
+  suiteFact: string | null;
+}) {
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
+  const showPhoto = Boolean(photoUrl && failedPhotoUrl !== photoUrl);
+  const specPairs: [string, string | null][] = [
+    ["Building type", property.building_type ?? null],
+    ["Class", property.building_class ?? null],
+    ["Year built", property.year_built != null ? String(property.year_built) : null],
+    ["Stories", property.stories != null ? String(property.stories) : null],
+    ["Published size", formatSf(property.website_facts?.size_sf)],
+    ["Asking rate", property.website_facts?.rate ?? null],
+    ["Suites", suiteFact],
+  ];
+  const hasSpecs = specPairs.some(([, value]) => Boolean(value));
+
+  return (
+    <section className="dps-hero" data-no-photo={showPhoto ? undefined : "true"} aria-label="Property overview">
+      {showPhoto && photoUrl && (
+        <div className="dps-hero-media">
+          <img className="dps-photo" src={photoUrl} alt={title} onError={() => setFailedPhotoUrl(photoUrl)} />
+        </div>
+      )}
+      <div className="dps-hero-specs">
+        <div className="dps-section-head">
+          <h3>Key specifications</h3>
+          {!showPhoto && <span className="dps-meta">No published photo</span>}
+        </div>
+        {hasSpecs ? (
+          <FactPairs pairs={specPairs} className="dps-specs" />
+        ) : (
+          <p className="dps-empty">No building specifications recorded.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ListingContactsSection({ contacts }: { contacts: readonly PropertySheetContact[] }) {
+  return (
+    <section className="dps-section" aria-label="Listing contacts">
+      <div className="dps-section-head">
+        <h3>Listing contacts</h3>
+        {contacts.length > 0 && (
+          <span className="dps-count">
+            {contacts.length} {contacts.length === 1 ? "contact" : "contacts"}
+          </span>
+        )}
+      </div>
+      {contacts.length > 0 ? (
+        <ul className="dps-contacts">
+          {contacts.map((contact) => (
+            <li key={`${contact.party_id}:${contact.kind}:${contact.source}`} className="dps-contact-row">
+              <div className="dps-contact-main">
+                <span className="dps-pill" data-tone="neutral">
+                  {contactRoleLabel(contact.kind)}
+                </span>
+                <span className="dps-contact-name">{contact.name}</span>
+                {contact.source && <span className="dps-source-tag">{contact.source}</span>}
+              </div>
+              {(contact.email || contact.phone) && (
+                <div className="dps-contact-channels">
+                  {contact.email && (
+                    <a className="dps-channel" href={`mailto:${contact.email}`}>
+                      {contact.email}
+                    </a>
+                  )}
+                  {contact.phone && (
+                    <a className="dps-channel" href={`tel:${contact.phone}`}>
+                      {contact.phone}
+                    </a>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="dps-empty">No listing contacts recorded.</p>
+      )}
+    </section>
+  );
+}
+
+function formatSuiteArea(suite: PropertySheetSuite): string {
+  const areaText = formatSf(suite.area_sf);
+  const basis = areaBasisLabel(suite.area_basis);
+  if (areaText) return basis ? `${areaText} · ${basis}` : areaText;
+  return basis ?? "—";
+}
+
+function SuitesSection({ suites, suiteFact }: { suites: readonly PropertySheetSuite[]; suiteFact: string | null }) {
+  if (!suites.length) return null;
+  return (
+    <section className="dps-section" aria-label="Suites">
+      <div className="dps-section-head">
+        <h3>Suites</h3>
+        <span className="dps-count">{suiteFact}</span>
+      </div>
+      <div className="dps-table-wrap">
+        <table className="dps-suites-table">
+          <thead>
+            <tr>
+              <th scope="col">Suite</th>
+              <th scope="col">Floor</th>
+              <th scope="col">Area</th>
+              <th scope="col">Condition</th>
+            </tr>
+          </thead>
+          <tbody>
+            {keyedItems(suites, (suite) => `${suite.label ?? "suite"}:${suite.floor ?? ""}:${suite.area_sf ?? ""}`).map(
+              ({ key, item: suite }) => (
+                <tr key={key}>
+                  <td className="dps-strong">{suite.label ?? "Suite"}</td>
+                  <td className="dps-num">{suite.floor != null ? `Floor ${suite.floor}` : "—"}</td>
+                  <td className="dps-num">{formatSuiteArea(suite)}</td>
+                  <td>{suite.condition ?? "—"}</td>
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function TourPlanCard({ tourPlan }: { tourPlan: PropertySheetTourPlanNotes }) {
+  const schedule = [formatSheetDate(tourPlan.planned_on), formatClockTime(tourPlan.planned_start_time)]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="dps-access-card">
+      <div className="dps-access-head">
+        <span className="dps-access-label">Tour plan</span>
+        <span className="dps-meta">{schedule}</span>
+      </div>
+      {tourPlan.notes?.trim() ? (
+        <p className="dps-prose">{tourPlan.notes}</p>
+      ) : (
+        <p className="dps-empty">No access or prep notes on this tour plan.</p>
+      )}
+    </div>
+  );
+}
+
+function DebriefReactionsList({ reactions }: { reactions: readonly PropertyDebriefReaction[] }) {
+  return (
+    <ul className="dps-reactions">
+      {keyedItems(reactions, (entry) => `${entry.respondent ?? ""}:${entry.reaction}:${entry.note ?? ""}`).map(
+        ({ key, item: entry }) => {
+          const reaction = REACTION_META[entry.reaction] ?? { label: entry.reaction, tone: "neutral" as const };
+          return (
+            <li key={key} className="dps-reaction-row">
+              <div className="dps-reaction-head">
+                <span className="dps-pill" data-tone={reaction.tone}>
+                  {reaction.label}
+                </span>
+                {entry.respondent && <span className="dps-strong">{entry.respondent}</span>}
+                {entry.tags.map((tag) => (
+                  <span key={tag} className="dps-source-tag">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+              {entry.note && <p className="dps-prose">{entry.note}</p>}
+            </li>
+          );
+        },
+      )}
+    </ul>
+  );
+}
+
+function TourDebriefSection({
+  tourPlan,
+  tourFeedback,
+  debriefStatus,
+  debriefNotes,
+  debriefReactions,
+}: {
+  tourPlan: PropertySheetTourPlanNotes | null | undefined;
+  tourFeedback: readonly string[];
+  debriefStatus: PropertyDebriefState["status"];
+  debriefNotes: readonly string[];
+  debriefReactions: readonly PropertyDebriefReaction[];
+}) {
+  const hasDebriefItems = debriefNotes.length > 0 || debriefReactions.length > 0;
+  const hasTourContent =
+    Boolean(tourPlan) ||
+    tourFeedback.length > 0 ||
+    debriefStatus === "loading" ||
+    debriefStatus === "error" ||
+    hasDebriefItems;
+
+  return (
+    <section className="dps-section" aria-label="Tour logistics and debrief">
+      <div className="dps-section-head">
+        <h3>Tour logistics, access &amp; debrief</h3>
+      </div>
+      {hasTourContent ? (
+        <div className="dps-tour-stack">
+          {tourPlan && <TourPlanCard tourPlan={tourPlan} />}
+          {tourFeedback.length > 0 && (
+            <div className="dps-subblock">
+              <h4>Tour feedback</h4>
+              <ul className="dps-note-list">
+                {keyedItems(tourFeedback, (entry) => entry).map(({ key, item: entry }) => (
+                  <li key={key}>{entry}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {debriefStatus === "loading" && (
+            <p className="dps-status" role="status">
+              Loading tour debrief…
+            </p>
+          )}
+          {debriefStatus === "error" && (
+            <p className="dps-status" role="status">
+              The tour debrief could not be loaded.
+            </p>
+          )}
+          {hasDebriefItems && (
+            <div className="dps-subblock">
+              <h4>Tour debrief</h4>
+              {debriefNotes.length > 0 && (
+                <ul className="dps-note-list">
+                  {keyedItems(debriefNotes, (entry) => entry).map(({ key, item: entry }) => (
+                    <li key={key}>{entry}</li>
+                  ))}
+                </ul>
+              )}
+              {debriefReactions.length > 0 && <DebriefReactionsList reactions={debriefReactions} />}
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="dps-empty">No tour notes or debrief recorded.</p>
+      )}
+    </section>
+  );
+}
+
+function leaseTermPairs(lease: PropertySheetLeaseTerms): [string, string | null][] {
+  return [
+    ["Rent / SF / yr", formatDollars(lease.rent_per_sf_yr)],
+    ["NNN / SF / yr", formatDollars(lease.nnn_per_sf_yr)],
+    ["Term", formatMonths(lease.term_months)],
+    ["TI / SF", formatDollars(lease.ti_per_sf)],
+    ["Free rent", formatMonths(lease.free_rent_months)],
+    ["Escalation", formatPercent(lease.escalation_pct)],
+    ["Executed", formatSheetDate(lease.executed_on)],
+    ["Commencement", formatSheetDate(lease.commencement_on)],
+    ["Expires", formatSheetDate(lease.expiration_on)],
+    ["Rent starts", formatSheetDate(lease.rent_starts_on)],
+    ["Rent after delivery", formatDays(lease.rent_days_after_delivery)],
+    ["Expense structure", lease.expense_structure ?? null],
+  ];
+}
+
+function offerTermPairs(offer: PropertySheetOffer): [string, string | null][] {
+  return [
+    ["Rent / SF / yr", formatDollars(offer.rent_per_sf_yr)],
+    ["NNN / SF / yr", formatDollars(offer.nnn_per_sf_yr)],
+    ["Term", formatMonths(offer.term_months)],
+    ["TI / SF", formatDollars(offer.ti_per_sf)],
+    ["Free rent", formatMonths(offer.free_rent_months)],
+    ["Escalation", formatPercent(offer.escalation_pct)],
+    ["Expires", formatSheetDate(offer.expires_on)],
+    ["Commencement", formatSheetDate(offer.commencement_on)],
+    ["Commencement after delivery", formatDays(offer.commencement_days_after_delivery)],
+    ["Submarket", offer.submarket_condition ?? null],
+  ];
+}
+
+function LeaseAndOffersSection({
+  leaseTerms,
+  offers,
+}: {
+  leaseTerms: PropertySheetLeaseTerms | null | undefined;
+  offers: readonly PropertySheetOffer[];
+}) {
+  return (
+    <section className="dps-section" aria-label="Lease and offers">
+      <div className="dps-section-head">
+        <h3>Current lease &amp; offer rounds</h3>
+      </div>
+      {leaseTerms || offers.length > 0 ? (
+        <div className="dps-terms-stack">
+          {leaseTerms && (
+            <TermsBlock
+              title="Current lease"
+              badge={leaseTerms.version != null ? `v${leaseTerms.version}` : null}
+              badgeTone="ok"
+              pairs={leaseTermPairs(leaseTerms)}
+              otherTerms={leaseTerms.other_terms}
+            />
+          )}
+          {offers.map((offer) => (
+            <TermsBlock
+              key={offer.id}
+              title={`Round ${offer.round}`}
+              badge={offerStatusLabel(offer.status)}
+              badgeTone={offerTone(offer.status)}
+              meta={[
+                offer.from_party_name,
+                offer.from_role_label,
+                offer.offered_at ? formatSheetDate(offer.offered_at) : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              pairs={offerTermPairs(offer)}
+              otherTerms={offer.other_terms}
+              claims={offer.claims}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="dps-empty">No lease terms or offers recorded.</p>
+      )}
+    </section>
+  );
+}
+
+function PropertyNotesSection({ notes }: { notes: readonly string[] }) {
+  if (!notes.length) return null;
+  return (
+    <section className="dps-section" aria-label="Property notes">
+      <div className="dps-section-head">
+        <h3>Property notes</h3>
+        <span className="dps-count">{notes.length}</span>
+      </div>
+      <ul className="dps-note-list">
+        {keyedItems(notes, (note) => note).map(({ key, item: note }) => (
+          <li key={key}>{note}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function DealPropertySheet({
   titleId,
   property,
@@ -356,8 +816,6 @@ export function DealPropertySheet({
   loadDebrief,
   initialDebrief,
 }: DealPropertySheetProps) {
-  const [photoFailed, setPhotoFailed] = useState(false);
-  const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
   const [debrief, setDebrief] = useState<PropertyDebriefState>(
     () => initialDebrief ?? (loadDebrief ? { status: "loading" } : { status: "idle" }),
   );
@@ -378,25 +836,9 @@ export function DealPropertySheet({
   }, [loadDebrief]);
 
   const title = property.name || property.address || "Property";
-  const showSubtitle = Boolean(property.name && property.address && property.name !== property.address);
-  const mapUrl = propertyMapUrl(property);
   const suites = property.suites ?? [];
-  const contacts = property.contacts ?? [];
   const propertyNotes = property.notes ?? [];
-  const tourFeedback = property.tour_feedback ?? [];
-  const suiteSummary = summarizeSuites(suites);
-  const latestOffer = offers[0] ?? null;
-
-  const touredLabel = property.toured_at
-    ? `Toured ${formatSheetDate(property.toured_at)}`
-    : property.tour_plan_notes?.planned_on
-      ? `Tour planned ${formatSheetDate(property.tour_plan_notes.planned_on)}`
-      : "Not toured yet";
-  const touredTone = property.toured_at ? "ok" : property.tour_plan_notes?.planned_on ? "info" : "neutral";
-  const offerSummary = latestOffer
-    ? `Round ${latestOffer.round} · ${offerStatusLabel(latestOffer.status)}`
-    : "No offer yet";
-
+  const suiteFact = formatSuiteFact(suites);
   const existingNotes = new Set(propertyNotes);
   const debriefNotes =
     debrief.status === "ready"
@@ -404,374 +846,28 @@ export function DealPropertySheet({
       : [];
   const debriefReactions = debrief.status === "ready" ? debrief.reactions : [];
 
-  const suiteFact =
-    suiteSummary.count > 0
-      ? `${suiteSummary.count} ${suiteSummary.count === 1 ? "suite" : "suites"}${suiteSummary.totalSf ? ` · ${formatSf(suiteSummary.totalSf)}` : ""}`
-      : null;
-
-  const specPairs: [string, string | null][] = [
-    ["Building type", property.building_type ?? null],
-    ["Class", property.building_class ?? null],
-    ["Year built", property.year_built != null ? String(property.year_built) : null],
-    ["Stories", property.stories != null ? String(property.stories) : null],
-    ["Published size", formatSf(property.website_facts?.size_sf)],
-    ["Asking rate", property.website_facts?.rate ?? null],
-    ["Suites", suiteFact],
-    ["Last toured", property.toured_at ? formatSheetDate(property.toured_at) : "Not toured yet"],
-    ["Latest offer", offerSummary],
-  ];
-
-  const copied = copiedAddress === property.address.trim() && copiedAddress !== "";
-  const handleCopyAddress = async () => {
-    const address = property.address.trim();
-    if (!address || !navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopiedAddress(address);
-    } catch {
-      setCopiedAddress(null);
-    }
-  };
-
-  const architecturalSummary = [
-    property.building_type,
-    property.building_class ? `Class ${property.building_class}` : null,
-    property.year_built != null ? `Built ${property.year_built}` : null,
-    property.stories != null ? `${property.stories} ${property.stories === 1 ? "story" : "stories"}` : null,
-  ].filter(Boolean);
-
-  const hasTourContent =
-    Boolean(property.tour_plan_notes) ||
-    tourFeedback.length > 0 ||
-    debrief.status === "loading" ||
-    debrief.status === "error" ||
-    debriefNotes.length > 0 ||
-    debriefReactions.length > 0;
-
   return (
     <article className="dps-sheet">
-      <header className="dps-header">
-        <div className="dps-heading">
-          <h2 id={titleId}>{title}</h2>
-          {showSubtitle && <p className="dps-address">{property.address}</p>}
-          <div className="dps-badges">
-            <span className="dps-pill" data-tone={touredTone}>
-              {touredLabel}
-            </span>
-            <span className="dps-pill" data-tone={latestOffer ? offerTone(latestOffer.status) : "neutral"}>
-              {offerSummary}
-            </span>
-          </div>
-        </div>
-        <div className="dps-actions">
-          {property.address.trim() && (
-            <button type="button" className="btn btn-quiet dps-action" onClick={() => void handleCopyAddress()}>
-              {copied ? "Copied" : "Copy address"}
-            </button>
-          )}
-          {mapUrl && (
-            <a
-              className="btn btn-quiet dps-action"
-              href={mapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Open in Maps"
-            >
-              Map
-            </a>
-          )}
-          <button type="button" className="btn btn-quiet dps-close" aria-label="Close" title="Close" onClick={onClose}>
-            <svg
-              viewBox="0 0 16 16"
-              width="16"
-              height="16"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-            >
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
-        </div>
-      </header>
-
+      <PropertySheetHeader
+        titleId={titleId}
+        title={title}
+        property={property}
+        latestOffer={offers[0] ?? null}
+        onClose={onClose}
+      />
       <div className="dps-body">
-        <section className="dps-hero" aria-label="Property overview">
-          <div className="dps-hero-media">
-            {photoUrl && !photoFailed ? (
-              <img className="dps-photo" src={photoUrl} alt={title} onError={() => setPhotoFailed(true)} />
-            ) : (
-              <div className="dps-hero-placeholder">
-                <span className="dps-placeholder-eyebrow">Tour packet</span>
-                <p className="dps-placeholder-title">{property.address || title}</p>
-                {architecturalSummary.length > 0 && (
-                  <p className="dps-placeholder-meta">{architecturalSummary.join(" · ")}</p>
-                )}
-                <span className="dps-placeholder-caption">No published photo</span>
-              </div>
-            )}
-          </div>
-          <div className="dps-hero-specs">
-            <h3>Key specifications</h3>
-            <FactPairs pairs={specPairs} className="dps-specs" />
-          </div>
-        </section>
-
-        <section className="dps-section" aria-label="Listing contacts">
-          <div className="dps-section-head">
-            <h3>Listing contacts</h3>
-            {contacts.length > 0 && (
-              <span className="dps-count">
-                {contacts.length} {contacts.length === 1 ? "contact" : "contacts"}
-              </span>
-            )}
-          </div>
-          {contacts.length > 0 ? (
-            <ul className="dps-contacts">
-              {contacts.map((contact) => (
-                <li key={`${contact.party_id}:${contact.kind}:${contact.source}`} className="dps-contact-row">
-                  <div className="dps-contact-main">
-                    <span className="dps-pill" data-tone="neutral">
-                      {contactRoleLabel(contact.kind)}
-                    </span>
-                    <span className="dps-contact-name">{contact.name}</span>
-                    {contact.source && <span className="dps-source-tag">{contact.source}</span>}
-                  </div>
-                  {(contact.email || contact.phone) && (
-                    <div className="dps-contact-channels">
-                      {contact.email && (
-                        <a className="dps-channel" href={`mailto:${contact.email}`}>
-                          {contact.email}
-                        </a>
-                      )}
-                      {contact.phone && (
-                        <a className="dps-channel" href={`tel:${contact.phone}`}>
-                          {contact.phone}
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="dps-empty">No listing contacts recorded.</p>
-          )}
-        </section>
-
-        {suites.length > 0 && (
-          <section className="dps-section" aria-label="Suites">
-            <div className="dps-section-head">
-              <h3>Suites</h3>
-              <span className="dps-count">{suiteFact}</span>
-            </div>
-            <div className="dps-table-wrap">
-              <table className="dps-suites-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Suite</th>
-                    <th scope="col">Floor</th>
-                    <th scope="col">Area</th>
-                    <th scope="col">Condition</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {keyedItems(
-                    suites,
-                    (suite) => `${suite.label ?? "suite"}:${suite.floor ?? ""}:${suite.area_sf ?? ""}`,
-                  ).map(({ key, item: suite }) => {
-                    const areaText = formatSf(suite.area_sf);
-                    const basis = areaBasisLabel(suite.area_basis);
-                    return (
-                      <tr key={key}>
-                        <td className="dps-strong">{suite.label ?? "Suite"}</td>
-                        <td className="dps-num">{suite.floor != null ? `Floor ${suite.floor}` : "—"}</td>
-                        <td className="dps-num">
-                          {areaText ? `${areaText}${basis ? ` · ${basis}` : ""}` : (basis ?? "—")}
-                        </td>
-                        <td>{suite.condition ?? "—"}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-
-        <section className="dps-section" aria-label="Tour logistics and debrief">
-          <div className="dps-section-head">
-            <h3>Tour logistics, access &amp; debrief</h3>
-          </div>
-          {hasTourContent ? (
-            <div className="dps-tour-stack">
-              {property.tour_plan_notes && (
-                <div className="dps-access-card">
-                  <div className="dps-access-head">
-                    <span className="dps-access-label">Tour plan</span>
-                    <span className="dps-meta">
-                      {[
-                        formatSheetDate(property.tour_plan_notes.planned_on),
-                        formatClockTime(property.tour_plan_notes.planned_start_time),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </div>
-                  {property.tour_plan_notes.notes?.trim() ? (
-                    <p className="dps-prose">{property.tour_plan_notes.notes}</p>
-                  ) : (
-                    <p className="dps-empty">No access or prep notes on this tour plan.</p>
-                  )}
-                </div>
-              )}
-
-              {tourFeedback.length > 0 && (
-                <div className="dps-subblock">
-                  <h4>Tour feedback</h4>
-                  <ul className="dps-note-list">
-                    {keyedItems(tourFeedback, (entry) => entry).map(({ key, item: entry }) => (
-                      <li key={key}>{entry}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {debrief.status === "loading" && (
-                <p className="dps-status" role="status">
-                  Loading tour debrief…
-                </p>
-              )}
-              {debrief.status === "error" && (
-                <p className="dps-status" role="status">
-                  The tour debrief could not be loaded.
-                </p>
-              )}
-              {(debriefNotes.length > 0 || debriefReactions.length > 0) && (
-                <div className="dps-subblock">
-                  <h4>Tour debrief</h4>
-                  {debriefNotes.length > 0 && (
-                    <ul className="dps-note-list">
-                      {keyedItems(debriefNotes, (entry) => entry).map(({ key, item: entry }) => (
-                        <li key={key}>{entry}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {debriefReactions.length > 0 && (
-                    <ul className="dps-reactions">
-                      {keyedItems(
-                        debriefReactions,
-                        (entry) => `${entry.respondent ?? ""}:${entry.reaction}:${entry.note ?? ""}`,
-                      ).map(({ key, item: entry }) => {
-                        const reaction = REACTION_META[entry.reaction] ?? {
-                          label: entry.reaction,
-                          tone: "neutral" as const,
-                        };
-                        return (
-                          <li key={key} className="dps-reaction-row">
-                            <div className="dps-reaction-head">
-                              <span className="dps-pill" data-tone={reaction.tone}>
-                                {reaction.label}
-                              </span>
-                              {entry.respondent && <span className="dps-strong">{entry.respondent}</span>}
-                              {entry.tags.map((tag) => (
-                                <span key={tag} className="dps-source-tag">
-                                  {tag}
-                                </span>
-                              ))}
-                            </div>
-                            {entry.note && <p className="dps-prose">{entry.note}</p>}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="dps-empty">No tour notes or debrief recorded.</p>
-          )}
-        </section>
-
-        <section className="dps-section" aria-label="Lease and offers">
-          <div className="dps-section-head">
-            <h3>Current lease &amp; offer rounds</h3>
-          </div>
-          {property.lease_terms || offers.length > 0 ? (
-            <div className="dps-terms-stack">
-              {property.lease_terms && (
-                <TermsBlock
-                  title="Current lease"
-                  badge={property.lease_terms.version != null ? `v${property.lease_terms.version}` : null}
-                  badgeTone="ok"
-                  pairs={[
-                    ["Rent / SF / yr", formatDollars(property.lease_terms.rent_per_sf_yr)],
-                    ["NNN / SF / yr", formatDollars(property.lease_terms.nnn_per_sf_yr)],
-                    ["Term", formatMonths(property.lease_terms.term_months)],
-                    ["TI / SF", formatDollars(property.lease_terms.ti_per_sf)],
-                    ["Free rent", formatMonths(property.lease_terms.free_rent_months)],
-                    ["Escalation", formatPercent(property.lease_terms.escalation_pct)],
-                    ["Executed", formatSheetDate(property.lease_terms.executed_on)],
-                    ["Commencement", formatSheetDate(property.lease_terms.commencement_on)],
-                    ["Expires", formatSheetDate(property.lease_terms.expiration_on)],
-                    ["Rent starts", formatSheetDate(property.lease_terms.rent_starts_on)],
-                    ["Rent after delivery", formatDays(property.lease_terms.rent_days_after_delivery)],
-                    ["Expense structure", property.lease_terms.expense_structure ?? null],
-                  ]}
-                  otherTerms={property.lease_terms.other_terms}
-                />
-              )}
-              {offers.map((offer) => (
-                <TermsBlock
-                  key={offer.id}
-                  title={`Round ${offer.round}`}
-                  badge={offerStatusLabel(offer.status)}
-                  badgeTone={offerTone(offer.status)}
-                  meta={[
-                    offer.from_party_name,
-                    offer.from_role_label,
-                    offer.offered_at ? formatSheetDate(offer.offered_at) : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  pairs={[
-                    ["Rent / SF / yr", formatDollars(offer.rent_per_sf_yr)],
-                    ["NNN / SF / yr", formatDollars(offer.nnn_per_sf_yr)],
-                    ["Term", formatMonths(offer.term_months)],
-                    ["TI / SF", formatDollars(offer.ti_per_sf)],
-                    ["Free rent", formatMonths(offer.free_rent_months)],
-                    ["Escalation", formatPercent(offer.escalation_pct)],
-                    ["Expires", formatSheetDate(offer.expires_on)],
-                    ["Commencement", formatSheetDate(offer.commencement_on)],
-                    ["Commencement after delivery", formatDays(offer.commencement_days_after_delivery)],
-                    ["Submarket", offer.submarket_condition ?? null],
-                  ]}
-                  otherTerms={offer.other_terms}
-                  claims={offer.claims}
-                />
-              ))}
-            </div>
-          ) : (
-            <p className="dps-empty">No lease terms or offers recorded.</p>
-          )}
-        </section>
-
-        {propertyNotes.length > 0 && (
-          <section className="dps-section" aria-label="Property notes">
-            <div className="dps-section-head">
-              <h3>Property notes</h3>
-              <span className="dps-count">{propertyNotes.length}</span>
-            </div>
-            <ul className="dps-note-list">
-              {keyedItems(propertyNotes, (note) => note).map(({ key, item: note }) => (
-                <li key={key}>{note}</li>
-              ))}
-            </ul>
-          </section>
-        )}
+        <PropertyOverviewSection title={title} property={property} photoUrl={photoUrl} suiteFact={suiteFact} />
+        <ListingContactsSection contacts={property.contacts ?? []} />
+        <SuitesSection suites={suites} suiteFact={suiteFact} />
+        <TourDebriefSection
+          tourPlan={property.tour_plan_notes}
+          tourFeedback={property.tour_feedback ?? []}
+          debriefStatus={debrief.status}
+          debriefNotes={debriefNotes}
+          debriefReactions={debriefReactions}
+        />
+        <LeaseAndOffersSection leaseTerms={property.lease_terms} offers={offers} />
+        <PropertyNotesSection notes={propertyNotes} />
       </div>
     </article>
   );
