@@ -2629,6 +2629,7 @@ function commandCenterInput(detail) {
     suggested: $('panelBody').querySelectorAll('[data-detail-read="suggested"] .deal-suggestion').length,
     focus_step: state.panelStepId,
     can_park: Boolean($('panelBody').querySelector('#detailParkDialog, [data-detail-read="parked"] [data-revive]')),
+    viewer: state.selfActor,
   };
 }
 // A control the Command Center does not show waits in an Overview dialog; reaching it opens that dialog.
@@ -2677,7 +2678,7 @@ function commandCenterPorts(engineMode) {
       return result;
     },
     editDeal: () => openOverviewDialog('dealDetailsDialog'),
-    draftEmail: step => askDocAboutDeal(step ? `Draft an email that moves this step forward: ${step.title}.` : 'Draft an email for this deal.'),
+    draftEmail: prompt => askDocAboutDeal(prompt),
     logUpdate: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
     addNote: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
     markDone(target) {
