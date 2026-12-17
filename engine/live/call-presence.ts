@@ -4,13 +4,13 @@ import { type LiveSocket, safeSend } from "./core.ts";
 import { LEASE_MS } from "./deal-presence.ts";
 
 const MOTION_MS = 60;
-export type CallPartner = "joe" | "dell";
 type CallAccess = { readonly deal_ids: readonly string[] } | null;
 type Message<T extends CallTabMessage["type"]> = Extract<
 	CallTabMessage,
 	{ type: T }
 >;
 type Peer = Extract<CallHubMessage, { type: "call_presence" }>["peers"][number];
+export type CallPartner = Peer["partner"];
 type Focus = Omit<Peer, "partner">;
 
 type Lease = {
