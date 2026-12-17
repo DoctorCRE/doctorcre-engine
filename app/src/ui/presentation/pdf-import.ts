@@ -3,6 +3,7 @@ import { dom } from "../dom.ts";
 import {
   type Box,
   extractListings,
+  type HeadingAlias,
   type ListingCrop,
   type ListingExtraction,
   type ListingFile,
@@ -150,7 +151,11 @@ function stagingMessage(error: unknown) {
 export function mountListingImport(
   host: HTMLElement,
   workspace: PresentationWorkspace,
-  { request, createReader }: { request: Request; createReader: () => ListingReader },
+  {
+    request,
+    createReader,
+    getAliases,
+  }: { request: Request; createReader: () => ListingReader; getAliases?: () => readonly HeadingAlias[] },
 ) {
   const { el } = dom(host.ownerDocument);
   const readers = new Set<ListingReader>();
@@ -508,7 +513,7 @@ export function mountListingImport(
         card.append(handEntry);
         return;
       }
-      const extraction = extractListings(read.pages, filed);
+      const extraction = extractListings(read.pages, filed, getAliases?.() ?? []);
       const found = extraction.rows.length;
       status.textContent = extraction.textless
         ? `This PDF has no readable text. Show the source pages and enter each property by hand below.`

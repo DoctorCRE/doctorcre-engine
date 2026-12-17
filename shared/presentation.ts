@@ -289,6 +289,12 @@ const presentationEditSchema = z.discriminatedUnion("op", [
 		candidateId: id,
 		note: note.nullable(),
 	}),
+	z.strictObject({
+		op: z.literal("setMediaApproval"),
+		candidateId: id,
+		cropId: id,
+		approval: media.shape.approval,
+	}),
 ]) satisfies z.ZodType<PresentationEdit>;
 
 export const presentationCommandSchema = z.discriminatedUnion("command", [

@@ -24,6 +24,8 @@ const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 
 export const FORM_ENTRY = `${UI_SOURCE}/deal-room-forms.tsx`;
 const ACTIVITY_PHRASING_ENTRY = 'ui-activity-phrasing';
+const PRESENTATION_PDF_WORKER_ENTRY = 'ui-presentation-pdf-worker';
+const STANDALONE_UI_ENTRIES = new Set([ACTIVITY_PHRASING_ENTRY, PRESENTATION_PDF_WORKER_ENTRY]);
 export const UI_ENTRIES = {
   'ui-dom': 'dom',
   'ui-plain-activity': 'plain-activity',
@@ -103,6 +105,8 @@ export const UI_ENTRIES = {
   'ui-client-deals': 'client-deals',
   'ui-vendor-relationships': 'vendor-relationships',
   'ui-deal-client-portal': 'deal-client-portal',
+  'ui-presentation-builder': 'presentation/builder-shell',
+  [PRESENTATION_PDF_WORKER_ENTRY]: 'presentation/pdf-worker',
   'ui-client-portal-sign-in': 'client-portal/sign-in',
   'ui-timeline': 'timeline',
   'ui-deal-plan': 'deal-plan',
@@ -137,23 +141,37 @@ const LIVE_CHANNEL_ENTRY = 'ui-live-channel';
 const LIVE_CHANNEL = `${UI_SOURCE}/${UI_ENTRIES[LIVE_CHANNEL_ENTRY]}`;
 export const isUiAsset = path => path === 'public-shell/sw.js' || /^js\/ui-[^/]*\.generated\.js$/.test(path);
 
-export async function uiBundle(readSource, entry = UI_ENTRY) {
-  const result = await buildUi(readSource, { entryPoints: [entry] });
+export async function uiBundle(readSource, entry = UI_ENTRY, options = {}) {
+  const result = await buildUi(readSource, { entryPoints: [entry], ...options });
   return Buffer.from(result.outputFiles[0].contents);
 }
 
 export async function uiAssets(readSource) {
-  const result = await buildUi(readSource, {
-    entryPoints: Object.fromEntries(Object.entries(UI_ENTRIES)
-      .filter(([name]) => name !== ACTIVITY_PHRASING_ENTRY)
-      .map(([name, path]) => [name, `${UI_SOURCE}/${path}`])),
-    splitting: true, outdir: 'js', entryNames: '[name].generated', chunkNames: 'ui-shared-[hash].generated',
-  });
+  const standaloneNames = [...STANDALONE_UI_ENTRIES];
+  // Run independent esbuild passes concurrently; the PDF worker bundles pre-minified pdfjs-dist so skipping esbuild minify avoids stalling cold fixture builds.
+  const [result, standaloneResults, portalDeal, worker] = await Promise.all([
+    buildUi(readSource, {
+      entryPoints: Object.fromEntries(Object.entries(UI_ENTRIES)
+        .filter(([name]) => !STANDALONE_UI_ENTRIES.has(name))
+        .map(([name, path]) => [name, `${UI_SOURCE}/${path}`])),
+      splitting: true, outdir: 'js', entryNames: '[name].generated', chunkNames: 'ui-shared-[hash].generated',
+    }),
+    Promise.all(standaloneNames.map((name) =>
+      uiBundle(
+        readSource,
+        `${UI_SOURCE}/${UI_ENTRIES[name]}`,
+        name === PRESENTATION_PDF_WORKER_ENTRY ? { minify: false, minifyWhitespace: true } : {},
+      ),
+    )),
+    uiBundle(readSource, PORTAL_DEAL),
+    buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: 'iife' }),
+  ]);
   const assets = new Map(result.outputFiles.map(file => [posix.relative(INSTALL, file.path), Buffer.from(file.contents)]));
-  // Deal deadlines read the static dependency graph under a bounded request budget.
-  assets.set(`js/${ACTIVITY_PHRASING_ENTRY}.generated.js`, await uiBundle(readSource, `${UI_SOURCE}/${UI_ENTRIES[ACTIVITY_PHRASING_ENTRY]}`));
-  assets.set(PORTAL_DEAL_ASSET, await uiBundle(readSource, PORTAL_DEAL));
-  const worker = await buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: 'iife' });
+  // Deal deadlines read the static dependency graph under a bounded request budget; the PDF worker runs in a dedicated Worker context.
+  standaloneNames.forEach((name, index) => {
+    assets.set(`js/${name}.generated.js`, standaloneResults[index]);
+  });
+  assets.set(PORTAL_DEAL_ASSET, portalDeal);
   assets.set('public-shell/sw.js', Buffer.from(worker.outputFiles[0].contents));
   return assets;
 }
@@ -177,6 +195,13 @@ async function buildUi(readSource, options) {
     tsconfigRaw: "{}", define: { "process.env.NODE_ENV": '"production"' },
     ...options,
     plugins: [{ name: "ui-source", setup(builder) {
+      builder.onResolve({ filter: /^pdfjs-dist(?:\/build\/pdf\.worker\.mjs)?$/ }, (args) => ({
+        path: fileURLToPath(
+          import.meta.resolve(
+            args.path === "pdfjs-dist" ? "pdfjs-dist/build/pdf.min.mjs" : "pdfjs-dist/build/pdf.worker.min.mjs",
+          ),
+        ),
+      }));
       builder.onLoad({ filter: /[\/]elkjs[\/]lib[\/]elk\.bundled\.js$/, namespace: "file" }, async ({ path }) => {
         // ELK bundles its own modules. Its Browserify fallback has no Node loader in the browser.
         const { code } = await transform(await readFile(path, "utf8"), { define: { require: "undefined" } });

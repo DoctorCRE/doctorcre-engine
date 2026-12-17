@@ -924,7 +924,11 @@ export async function applyDocSkillPresentationEdit(
 				}
 				if (
 					!(await verifyPresentationGuidanceRefs(
-						{ dealId: edits.deal_id, partnerId: owner },
+						{
+							dealId: edits.deal_id,
+							partnerId: owner,
+							database: writer.connectionString,
+						},
 						proposal.guidance_refs,
 					))
 				)

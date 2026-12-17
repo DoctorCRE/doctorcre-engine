@@ -481,3 +481,46 @@ details p + p, .portal-content article > ul > li + li { margin-top: var(--space-
   .portal-sections a { font-size: 12px; }
   .deal-links a > svg { display: none; }
 }
+
+/* Published presentation websites and enriched tours */
+.portal-presentation-brand {
+  color: var(--accent-ink);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: var(--space-1);
+}
+.portal-presentation-head { display: grid; gap: var(--space-1); }
+.portal-presentation-note { color: var(--fg); }
+.portal-presentation-facts {
+  display: grid;
+  gap: var(--space-2);
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--space-3);
+  margin-top: var(--space-2);
+}
+.portal-presentation-facts > div { display: grid; gap: 2px; }
+.portal-presentation-facts dt { color: var(--fg-muted); font-size: var(--font-size-small); }
+.portal-presentation-facts dd { font-weight: var(--font-weight-medium); }
+.portal-presentation-facts small { display: block; font-weight: var(--font-weight-regular); }
+.portal-fact-choice { display: block; margin-top: var(--space-1); }
+.portal-presentation-sources,
+.portal-presentation-feedback { margin-top: var(--space-5); display: grid; gap: var(--space-3); }
+.portal-presentation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.portal-presentation-grid .portal-media,
+.portal-tours .portal-media {
+  margin: 0 0 var(--space-2);
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-2);
+}
+.portal-presentation-grid .portal-media img,
+.portal-tours .portal-media img { display: block; width: 100%; max-width: 100%; height: auto; max-height: 18rem; object-fit: cover; }
+.portal-presentation-sources ul { display: grid; gap: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-small); }
+.portal-presentation-disclosure { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+.portal-packet-bar { margin-block: var(--space-2); }
+.portal-packet-download { width: fit-content; max-width: 100%; }
+@media (max-width: 420px) {
+  .portal-packet-download { width: 100%; }
+}

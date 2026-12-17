@@ -72,10 +72,13 @@ const dealWrite = new RegExp(
   `^${dealPath}/(?:messages|requests/${resource}/upload|properties/${resource}/reaction|tours/${resource}/response)$`,
 );
 const websitePhoto = new RegExp(`^${dealPath}/website/photos/${resource}$`);
+const presentationMedia = new RegExp(`^${dealPath}/media/${resource}$`);
+const tourPacket = new RegExp(`^${dealPath}/tours/${resource}/packet$`);
 const exactRelease = new RegExp(`^${resource}$`);
+const exactSha256 = /^[0-9a-f]{64}$/;
 const linkedRead = new RegExp(`^/(files|w|m)/${resource}$`);
 const linkLanding = /^\/l\/[^/]+$/;
-const fileTransfer = /\/upload$|^\/(?:preview\/)?files\/|\/website\/photos\//;
+const fileTransfer = /\/upload$|^\/(?:preview\/)?files\/|\/website\/photos\/|\/media\/|\/packet$/;
 const sections = {
   home: homeSection,
   documents: documentsSection,
@@ -102,6 +105,8 @@ function allowRoute({ pathname: path, searchParams }: URL, method: string) {
     resource === "/" ||
     dealRead.test(resource) ||
     (websitePhoto.test(resource) && exactRelease.test(searchParams.get("release") ?? "")) ||
+    (presentationMedia.test(resource) && exactRelease.test(searchParams.get("release") ?? "")) ||
+    (tourPacket.test(resource) && exactSha256.test(searchParams.get("pdf") ?? "")) ||
     linkedRead.test(resource)
   );
 }

@@ -58,6 +58,8 @@ test("generated UI files bypass source checks even after their entry is retired"
   assert.ok(assets.has("js/ui-activity-attribution.generated.js"));
   assert.ok(assets.has("js/ui-relationship-kind-filter.generated.js"));
   assert.ok(assets.has("js/ui-ideal-client-profile.generated.js"));
+  assert.ok(assets.has("js/ui-presentation-builder.generated.js"));
+  assert.ok(assets.has("js/ui-presentation-pdf-worker.generated.js"));
   assert.ok(!assets.has("js/ui-workspace.js"));
   const lint = new ClientLint();
   const retired = "js/ui-retired-screen.generated.js";
@@ -102,7 +104,12 @@ test("Home critical imports keep other panels behind the lazy boundary", async (
   }
   await visit("js/app-shell.js");
   await visit("js/ui-inbox.generated.js");
-  for (const path of ["js/home-dashboard-model.js", "js/home-call-tasks.js"]) {
+  for (const path of [
+    "js/home-dashboard-model.js",
+    "js/home-call-tasks.js",
+    "js/ui-presentation-builder.generated.js",
+    "js/ui-presentation-pdf-worker.generated.js",
+  ]) {
     assert.ok(!found.has(path), `${path} must load only when its UI is requested`);
   }
 });

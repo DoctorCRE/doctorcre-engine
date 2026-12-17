@@ -14,8 +14,8 @@ export type WebsiteCandidate = {
   websiteNote?: string | undefined;
 };
 
-type Field = { label: string; view(facts: WebsiteFacts): FactView | undefined };
-type FactView =
+type Field = { label: string; view(facts: WebsiteFacts, includeMissing?: boolean): FactView | undefined };
+export type FactView =
   | { state: "sourced"; value: string; sources: string[] }
   | { state: "conflict"; choices: { value: string; sources: string[] }[] }
   | { state: "unknown"; value: string };
@@ -45,9 +45,9 @@ function rate({ amount, unit, period }: Rate) {
 }
 
 export function citationLabel({ provider, reportDate, page }: WebsiteCitation) {
-  return [provider, reportDate && day.format(new Date(`${reportDate}T00:00:00Z`)), page && `Page ${page}`]
-    .filter(Boolean)
-    .join(" · ");
+  const parsed = reportDate ? new Date(`${reportDate}T00:00:00Z`) : null;
+  const formattedDate = parsed && Number.isFinite(parsed.getTime()) ? day.format(parsed) : reportDate;
+  return [provider, formattedDate, page && `Page ${page}`].filter(Boolean).join(" · ");
 }
 
 function field<T>(
@@ -62,9 +62,9 @@ function field<T>(
   });
   return {
     label,
-    view(facts) {
+    view(facts, includeMissing = true) {
       const fact = read(facts);
-      if (!fact) return required ? { state: "unknown", value: unknown.not_reported } : undefined;
+      if (!fact) return includeMissing && required ? { state: "unknown", value: unknown.not_reported } : undefined;
       switch (fact.state) {
         case "sourced":
           return { state: "sourced", ...sourced(fact) };
@@ -142,15 +142,24 @@ const headline = {
   sale_and_lease: [salePrice, leaseRate, buildingArea],
 } as const;
 
+const allFields: readonly Field[] = groups.flatMap(({ fields }) => fields);
+
+export function presentationFactRows(facts: WebsiteFacts): { label: string; view: FactView }[] {
+  return allFields.flatMap(({ label, view: read }) => {
+    const view = read(facts, false);
+    return view ? [{ label, view }] : [];
+  });
+}
+
 export const offers = (offering: Candidate["offering"], kind: "sale" | "lease") =>
   offering === kind || offering === "sale_and_lease";
 export const offeringLabel = { sale: "For sale", lease: "For lease", sale_and_lease: "For sale or lease" } as const;
 
-export function candidateTitle({ identity: { address, suite } }: WebsiteCandidate) {
+export function candidateTitle({ identity: { address, suite } }: Pick<WebsiteCandidate, "identity">) {
   return suite ? `${address.street}, Suite ${suite}` : address.street;
 }
 
-export function candidateLocality({ identity: { address } }: WebsiteCandidate) {
+export function candidateLocality({ identity: { address } }: Pick<WebsiteCandidate, "identity">) {
   return [address.city, [address.region, address.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
 }
 

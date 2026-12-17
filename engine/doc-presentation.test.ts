@@ -1312,3 +1312,210 @@ test("setSourcedFact allows existing candidate research facts while blocking reu
 		},
 	]);
 });
+
+test("Doc reads live approved Knowledge presentation guidance without stubbing, blocks stale guidance on apply, and excludes setMediaApproval", async () => {
+	setPresentationGuidanceReader(defaultPresentationGuidanceReader);
+	const deal = (await sharedDeal("Example Live Guidance Deal")).ref.id;
+	const seeded = await seedPresentation(deal);
+	const [c1] = seeded.candidateIds;
+	assert.ok(c1);
+	const { bindings } = fakeBucket();
+	const credential = await issue(owner);
+	const joe = client("joe", connectionString, bindings);
+
+	const { stagePresentationGuidance } = await import(
+		"./knowledge/presentation.ts"
+	);
+	const { stampNextSave } = await import("./next-save.ts");
+	const { sql } = await import("kysely");
+	const guidance = await nextTransaction(
+		connectionString,
+		"save",
+		async (tx) => {
+			await stampNextSave(tx, { user: "joe" });
+			const staged = await stagePresentationGuidance(tx, {
+				scope: "personal",
+				dealId: deal,
+				body: {
+					kind: "presentation_copy",
+					text: "Lead medical office notes with parking availability and suite access.",
+				},
+			});
+			await sql`select decide_knowledge_revision(${staged.itemId}::uuid, ${staged.version}, 'proposed', 'approved', current_date, current_date)`.execute(
+				tx,
+			);
+			return staged;
+		},
+	);
+
+	await joe("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Add a website note following approved guidance",
+		context: { kind: "deal", id: deal, skill: "presentation" },
+	});
+	const claimed = await claim(credential);
+	const readRes = (await skillTool(
+		credential,
+		claimed.claim_id,
+		"read",
+		{ source: `deal:${deal}` },
+		bindings,
+	)) as {
+		presentation: {
+			guidance: { itemId: string; version: number; kind: string }[];
+		};
+	};
+	assert.ok(
+		readRes.presentation.guidance.some(
+			(item) =>
+				item.itemId === guidance.itemId && item.version === guidance.version,
+		),
+		"live approved Knowledge guidance appears in Doc snapshot without stubbing",
+	);
+
+	// Doc remains strictly forbidden from approving media crops.
+	await skillToolFails(
+		credential,
+		claimed.claim_id,
+		"stage_skill_result",
+		{
+			kind: "presentation_edit",
+			base_revision: seeded.revision,
+			summary: "Approve crop",
+			operations: [
+				{
+					op: "setMediaApproval",
+					candidateId: c1,
+					cropId: randomUUID(),
+					approval: "both",
+				},
+			],
+		},
+		bindings,
+	);
+
+	const artifact = (await skillTool(
+		credential,
+		claimed.claim_id,
+		"stage_skill_result",
+		{
+			kind: "presentation_edit",
+			base_revision: seeded.revision,
+			summary: "Highlight covered patient parking",
+			operations: [
+				{
+					op: "setWebsiteNote",
+					candidateId: c1,
+					note: "Covered patient parking and ground-floor suite access.",
+				},
+			],
+			guidance_refs: [{ itemId: guidance.itemId, version: guidance.version }],
+		},
+		bindings,
+	)) as { sha256: string; base_revision: number };
+	const done1 = await complete(credential, {
+		claim_id: claimed.claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "Proposed a parking note using approved presentation guidance.",
+			sources: [`deal:${deal}`],
+			proposal: artifact,
+		},
+	});
+	assert.equal(done1.status, 204, await done1.text());
+
+	const confirmed = await joe(`/turns/${claimed.turn.id}/confirmation`, 200, {
+		idempotency_key: randomUUID(),
+		edits: {
+			kind: "presentation_edit",
+			deal_id: deal,
+			sha256: artifact.sha256,
+			base_revision: artifact.base_revision,
+		},
+	});
+	const confirmedResult = z
+		.object({ revision: z.number() })
+		.parse(confirmed.result);
+	assert.equal(confirmedResult.revision, seeded.revision + 1);
+
+	// Retiring the guidance before confirming a second proposal blocks apply with 409 guidance_changed.
+	await joe("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Refine note with guidance",
+		context: { kind: "deal", id: deal, skill: "presentation" },
+	});
+	const claimed2 = await claim(credential);
+	await skillTool(
+		credential,
+		claimed2.claim_id,
+		"read",
+		{ source: `deal:${deal}` },
+		bindings,
+	);
+	const artifact2 = (await skillTool(
+		credential,
+		claimed2.claim_id,
+		"stage_skill_result",
+		{
+			kind: "presentation_edit",
+			base_revision: seeded.revision + 1,
+			summary: "Update parking note",
+			operations: [
+				{
+					op: "setWebsiteNote",
+					candidateId: c1,
+					note: "Direct covered parking adjacent to suite entrance.",
+				},
+			],
+			guidance_refs: [{ itemId: guidance.itemId, version: guidance.version }],
+		},
+		bindings,
+	)) as { sha256: string; base_revision: number };
+	const done2 = await complete(credential, {
+		claim_id: claimed2.claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "Updated note using approved guidance.",
+			sources: [`deal:${deal}`],
+			proposal: artifact2,
+		},
+	});
+	assert.equal(done2.status, 204, await done2.text());
+	await nextTransaction(connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { user: "joe" });
+		const {
+			rows: [nextRev],
+		} = await sql<{ version: number }>`
+			insert into knowledge_revision (item_id, title, notes)
+			values (${guidance.itemId}::uuid, 'Retire parking copy rule', 'Retired after partner review')
+			returning version
+		`.execute(tx);
+		assert.ok(nextRev);
+		await sql`insert into knowledge_revision_topic (item_id, version, topic)
+			values (${guidance.itemId}::uuid, ${nextRev.version}, 'doc_behavior')`.execute(
+			tx,
+		);
+		await sql`insert into knowledge_source (item_id, version, deal_id, observed_on)
+			values (${guidance.itemId}::uuid, ${nextRev.version}, ${deal}::uuid, knowledge_business_day())`.execute(
+			tx,
+		);
+		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'draft', 'proposed')`.execute(
+			tx,
+		);
+		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'proposed', 'retired', current_date, current_date)`.execute(
+			tx,
+		);
+	});
+	const stale = await joe(`/turns/${claimed2.turn.id}/confirmation`, 409, {
+		idempotency_key: randomUUID(),
+		edits: {
+			kind: "presentation_edit",
+			deal_id: deal,
+			sha256: artifact2.sha256,
+			base_revision: artifact2.base_revision,
+		},
+	});
+	assert.equal(stale.error, "guidance_changed");
+});

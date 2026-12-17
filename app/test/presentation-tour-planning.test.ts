@@ -3,8 +3,13 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import type { PresentationDraft } from "../../shared/presentation-wire.ts";
+import { planningFor, planTour } from "../../shared/tour-plan.ts";
 import type { TourItineraryProjection } from "../../shared/tours.ts";
-import { type EditableTourPlanSummary, mountPresentationTourEditor } from "../src/ui/presentation/tour-editor.ts";
+import {
+  type EditableTourPlanSummary,
+  localFallbackProjection,
+  mountPresentationTourEditor,
+} from "../src/ui/presentation/tour-editor.ts";
 import { renderTourMap } from "../src/ui/presentation/tour-map.ts";
 import { renderTourPreview } from "../src/ui/presentation/tour-preview.ts";
 import { createPresentationWorkspace } from "../src/ui/presentation/workspace.ts";
@@ -755,6 +760,77 @@ test("tour editor keeps road preview intact when saving after setting an appoint
   assert.match(host.querySelector(".ptour-preview")?.textContent ?? "", /Route needs refresh after reorder/);
 
   workspace.close();
+});
+
+test("localFallbackProjection schedules unappointed stops after prior visits and flags access-window conflicts", () => {
+  const draft = sampleDraft();
+  const projection = localFallbackProjection(
+    {
+      target: { date: "2030-05-01", timeZone: "America/Chicago" },
+      stops: [
+        {
+          id: stop1,
+          candidateId: candA,
+          appointmentLocal: "09:00",
+          visitMinutes: 30,
+          destination: { state: "pending" },
+        },
+        {
+          id: stop2,
+          candidateId: candB,
+          visitMinutes: 30,
+          destination: { state: "pending" },
+        },
+      ],
+    },
+    { buffer_minutes: 10, stops: { "2": { closes_at: "09:20" } } },
+    draft.presentation.candidates,
+    [],
+    "missing_coordinates",
+  );
+
+  const expected = planTour(
+    planningFor(
+      {
+        planned_on: "2030-05-01",
+        planned_start_time: null,
+        stops: [
+          {
+            stop_id: stop1,
+            position: 1,
+            property_id: propA,
+            name: "Suite 100",
+            address: "100 Example Plaza, Austin, TX",
+            planned_start_time: "09:00",
+            duration_minutes: 30,
+            latitude: null,
+            longitude: null,
+          },
+          {
+            stop_id: stop2,
+            position: 2,
+            property_id: propB,
+            name: null,
+            address: "200 Sample Park, Austin, TX",
+            planned_start_time: null,
+            duration_minutes: 30,
+            latitude: null,
+            longitude: null,
+          },
+        ],
+      },
+      { buffer_minutes: 10, stops: { "2": { closes_at: "09:20" } } },
+    ),
+  );
+
+  assert.equal(projection.can_finalize, false);
+  assert.equal(projection.can_finalize, expected.can_finalize);
+  assert.deepEqual(projection.issues, expected.issues);
+  assert.equal(projection.stops[1]?.scheduled_start_local, "09:40");
+  assert.equal(projection.stops[1]?.scheduled_end_local, "10:10");
+  assert.equal(projection.issues[0]?.kind, "access");
+  assert.equal(projection.issues[0]?.from, null);
+  assert.equal(projection.issues[0]?.to, 2);
 });
 
 test("presentation-tour.css uses only 4px-grid --space-* tokens and zero raw colors or gradients", async () => {

@@ -1,9 +1,13 @@
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	type PresentationGuidanceReader,
 	presentationGuidanceSchema,
 } from "../../../shared/presentation-guidance.ts";
+import {
+	presentationGuidanceReader,
+	readLivePresentationGuidance,
+} from "../../knowledge/presentation.ts";
 import type { DB } from "../../next-database.d.ts";
 import {
 	candidateLabel,
@@ -28,7 +32,35 @@ export function setPresentationGuidanceReader(
 	activeGuidanceReader = reader;
 }
 
-export function getPresentationGuidanceReader(): PresentationGuidanceReader {
+// Reads approved, effective, unexpired presentation guidance inside an open partner transaction without clobbering its stamped viewer.
+function presentationGuidanceTxReader(
+	tx: Transaction<DB>,
+): PresentationGuidanceReader {
+	return async (scope) => {
+		const {
+			rows: [prior],
+		} = await sql<{ userId: string | null }>`
+			select current_setting('engine.user_id', true) as "userId"
+		`.execute(tx);
+		try {
+			return await readLivePresentationGuidance(tx, scope);
+		} finally {
+			await sql`select set_config('engine.user_id', ${prior?.userId ?? ""}, true)`.execute(
+				tx,
+			);
+		}
+	};
+}
+
+export function resolvePresentationGuidanceReader(
+	source?: Transaction<DB> | string,
+	explicit?: PresentationGuidanceReader,
+): PresentationGuidanceReader {
+	if (explicit) return explicit;
+	if (activeGuidanceReader !== defaultPresentationGuidanceReader)
+		return activeGuidanceReader;
+	if (typeof source === "string") return presentationGuidanceReader(source);
+	if (source) return presentationGuidanceTxReader(source);
 	return activeGuidanceReader;
 }
 
@@ -54,13 +86,13 @@ export async function readPresentationGuidance(
 export async function readPresentationDocSnapshot(
 	tx: Transaction<DB>,
 	scope: { dealId: string; partnerId: string; effectiveOn?: string },
-	reader: PresentationGuidanceReader = activeGuidanceReader,
+	reader?: PresentationGuidanceReader,
 ) {
 	const { revision, presentation } = await readPresentation(tx, scope.dealId);
 	const effectiveOn = scope.effectiveOn ?? currentCentralDate();
 	const guidance = await readPresentationGuidance(
 		{ dealId: scope.dealId, partnerId: scope.partnerId, effectiveOn },
-		reader,
+		resolvePresentationGuidanceReader(tx, reader),
 	);
 	const candidates = presentation.websiteOrder.flatMap((id, index) => {
 		const candidate = presentation.candidates[id];

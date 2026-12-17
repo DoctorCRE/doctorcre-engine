@@ -27,6 +27,7 @@ import {
 } from "../../client-portal/uploads.test-support.ts";
 import { SESSION_COOKIE } from "../../partner-auth.ts";
 import { readSchema } from "../../test-copy.ts";
+import { applyEdits } from "./contract.ts";
 
 const origin = "https://app.example.test";
 const route = (deal: string, suffix = "") =>
@@ -575,5 +576,191 @@ test("the migrated release view reads under both portal roles while draft and as
 			tx.selectFrom("portal_presentation_releases").selectAll().execute(),
 		),
 		[],
+	);
+});
+
+test("partners can approve and hold candidate crops via setMediaApproval and invalid crops are rejected", async (t) => {
+	const f = await fixture(t);
+	const metadata: CropUpload = {
+		documentId: f.pdf,
+		documentDigest: f.pdfHash,
+		page: 1,
+		pageWidth: 612,
+		pageHeight: 792,
+		bounds: { x: 20, y: 20, width: 20, height: 20 },
+		contentType: "image/png",
+		sha256: digest(samplePng),
+		bytes: samplePng.length,
+		pixelWidth: 1,
+		pixelHeight: 1,
+	};
+	const uploadForm = new FormData();
+	uploadForm.set("metadata", JSON.stringify(metadata));
+	uploadForm.set(
+		"image",
+		new Blob([Uint8Array.from(samplePng)], { type: "image/png" }),
+		"crop.png",
+	);
+	const uploaded = await f.dispatch(route(f.deal, "/crops"), {
+		method: "POST",
+		body: uploadForm,
+	});
+	assert.equal(uploaded.status, 201);
+	const { cropId } = cropReadSchema.parse(await uploaded.json());
+
+	const withCrop: CandidateInput = {
+		source: {
+			kind: "listing",
+			documentId: f.pdf,
+			digest: f.pdfHash,
+			page: 1,
+			anchor: "row crop A",
+			provider: "Example survey",
+		},
+		identity: { address: { street: "100 Crop Plaza" }, suite: "101" },
+		propertyId: f.property,
+		offering: "lease",
+		facts: {},
+		media: [{ cropId, kind: "photo", approval: "held" }],
+	};
+	const withoutCrop: CandidateInput = {
+		source: {
+			kind: "listing",
+			documentId: f.pdf,
+			digest: f.pdfHash,
+			page: 1,
+			anchor: "row crop B",
+			provider: "Example survey",
+		},
+		identity: { address: { street: "100 Crop Plaza" }, suite: "102" },
+		propertyId: f.property,
+		offering: "lease",
+		facts: {},
+		media: [],
+	};
+	const staged = presentationSaveSchema.parse(
+		await (await f.post(stage(0, [withCrop, withoutCrop]))).json(),
+	);
+	const [candA, candB] = staged.presentation.websiteOrder;
+	assert.ok(candA && candB);
+
+	const missingCrop = await f.post({
+		command: "applyPresentationEdits",
+		baseRevision: 1,
+		idempotencyKey: randomUUID(),
+		operations: [
+			{
+				op: "setMediaApproval",
+				candidateId: candA,
+				cropId: randomUUID(),
+				approval: "both",
+			},
+		],
+	});
+	assert.equal(missingCrop.status, 422);
+
+	const wrongCandidate = await f.post({
+		command: "applyPresentationEdits",
+		baseRevision: 1,
+		idempotencyKey: randomUUID(),
+		operations: [
+			{
+				op: "setMediaApproval",
+				candidateId: candB,
+				cropId,
+				approval: "both",
+			},
+		],
+	});
+	assert.equal(wrongCandidate.status, 422);
+
+	const approved = await f.post({
+		command: "applyPresentationEdits",
+		baseRevision: 1,
+		idempotencyKey: randomUUID(),
+		operations: [
+			{
+				op: "setMediaApproval",
+				candidateId: candA,
+				cropId,
+				approval: "both",
+			},
+		],
+	});
+	assert.equal(approved.status, 200);
+	const afterApprove = presentationSaveSchema.parse(await approved.json());
+	assert.equal(
+		afterApprove.presentation.candidates[candA]?.media[0]?.approval,
+		"both",
+	);
+
+	const heldAgain = await f.post({
+		command: "applyPresentationEdits",
+		baseRevision: 2,
+		idempotencyKey: randomUUID(),
+		operations: [
+			{
+				op: "setMediaApproval",
+				candidateId: candA,
+				cropId,
+				approval: "held",
+			},
+		],
+	});
+	assert.equal(heldAgain.status, 200);
+	const afterHold = presentationSaveSchema.parse(await heldAgain.json());
+	assert.equal(
+		afterHold.presentation.candidates[candA]?.media[0]?.approval,
+		"held",
+	);
+
+	// Direct contract caller also applies setMediaApproval via editCandidate and rejects missing crops.
+	const directCrop = randomUUID();
+	const directCand = randomUUID();
+	const directDraft = {
+		candidates: {
+			[directCand]: {
+				id: directCand,
+				source: {
+					kind: "partner" as const,
+					rowKey: "direct",
+					attestation: "Partner entry",
+				},
+				identity: { address: { street: "200 Direct Way" } },
+				offering: "lease" as const,
+				facts: {},
+				media: [
+					{
+						cropId: directCrop,
+						kind: "photo" as const,
+						approval: "held" as const,
+					},
+				],
+			},
+		},
+		websiteOrder: [directCand],
+		brand: { kind: "practice" as const },
+	};
+	applyEdits(directDraft, [
+		{
+			op: "setMediaApproval",
+			candidateId: directCand,
+			cropId: directCrop,
+			approval: "website",
+		},
+	]);
+	assert.equal(
+		directDraft.candidates[directCand]?.media[0]?.approval,
+		"website",
+	);
+	assert.throws(() =>
+		applyEdits(directDraft, [
+			{
+				op: "setMediaApproval",
+				candidateId: directCand,
+				cropId: randomUUID(),
+				approval: "both",
+			},
+		]),
 	);
 });

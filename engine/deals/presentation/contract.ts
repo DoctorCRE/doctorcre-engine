@@ -97,6 +97,14 @@ function editCandidate(
 			if (operation.note === null) delete candidate.websiteNote;
 			else candidate.websiteNote = operation.note;
 			break;
+		case "setMediaApproval": {
+			const asset = candidate.media.find(
+				({ cropId }) => cropId === operation.cropId,
+			);
+			if (!asset) invalidPresentation("media");
+			asset.approval = operation.approval;
+			break;
+		}
 	}
 }
 

@@ -24,8 +24,8 @@ import { SaveRefusal, sortedHash } from "../../save.ts";
 import { applyEdits } from "./contract.ts";
 import {
 	currentCentralDate,
-	getPresentationGuidanceReader,
 	readPresentationGuidance,
+	resolvePresentationGuidanceReader,
 } from "./doc-context.ts";
 import { requireCurrentGuidance } from "./doc-guidance.ts";
 import { projectPresentationTour } from "./route/projection.ts";
@@ -635,13 +635,15 @@ export async function verifyPresentationGuidanceRefs(
 		dealId: string;
 		partnerId: string;
 		effectiveOn?: string | undefined;
+		database?: string | undefined;
 	},
 	refs: readonly DocPresentationGuidanceRef[],
-	reader: PresentationGuidanceReader = getPresentationGuidanceReader(),
+	reader?: PresentationGuidanceReader,
 ): Promise<true> {
 	if (refs.length === 0) return true;
+	const resolved = resolvePresentationGuidanceReader(scope.database, reader);
 	const current: PresentationGuidanceReader = async (wanted) =>
-		(await readPresentationGuidance(wanted, reader)).map((rule) => ({
+		(await readPresentationGuidance(wanted, resolved)).map((rule) => ({
 			...rule,
 			itemId: rule.itemId.toLowerCase(),
 		}));
@@ -771,7 +773,7 @@ export async function preparePresentationEditPayload(
 		effectiveOn?: string;
 		input: PresentationEditStageInput;
 	},
-	reader: PresentationGuidanceReader = getPresentationGuidanceReader(),
+	reader?: PresentationGuidanceReader,
 ) {
 	const parsed = presentationEditStageInput.parse(input);
 	const draft = await readPresentation(tx, dealId);
@@ -784,7 +786,7 @@ export async function preparePresentationEditPayload(
 	await verifyPresentationGuidanceRefs(
 		{ dealId, partnerId, effectiveOn },
 		guidance_refs,
-		reader,
+		resolvePresentationGuidanceReader(tx, reader),
 	).catch((error: unknown) => {
 		if (!(error instanceof SaveRefusal)) throw error;
 		throw new Error(

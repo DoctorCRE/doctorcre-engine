@@ -7,7 +7,6 @@ import { toursSection } from "./client-portal/tours.ts";
 import { websiteParitySection } from "./client-portal/website-parity.ts";
 import { dom } from "./dom.ts";
 import { reportAppFailure } from "./failure-report.ts";
-import "./presentation/draft.ts";
 
 export {
   type DocumentView,
@@ -305,6 +304,75 @@ function mountPortalAccess(host: HTMLElement, deal: string) {
   void render();
 }
 
+async function mountComposedBuilder(host: HTMLElement, deal: string): Promise<() => void> {
+  const {
+    mountDealPresentationBuilder,
+  }: { mountDealPresentationBuilder(container: HTMLElement, dealId: string): () => void } = await import(
+    new URL("./ui-presentation-builder.generated.js", import.meta.url).href
+  );
+  return mountDealPresentationBuilder(host, deal);
+}
+
+function mountPresentationHost(host: HTMLElement, deal: string) {
+  const { el } = dom(host.ownerDocument);
+  let dispose: (() => void) | undefined;
+  let loading = false;
+  const content = el("div", { class: "presentation-builder-host" });
+  const details = el("details", { class: "deal-client-portal" }, el("summary", null, "Build presentation"), content);
+  details.addEventListener("toggle", () => {
+    if (!details.open || dispose || loading) return;
+    loading = true;
+    content.replaceChildren(
+      el("p", { role: "status", class: "deal-client-portal-none" }, "Loading presentation builder…"),
+    );
+    void mountComposedBuilder(content, deal)
+      .then((cleanup) => {
+        if (!host.isConnected) {
+          cleanup();
+          return;
+        }
+        content.firstElementChild?.remove();
+        dispose = cleanup;
+      })
+      .catch((error) => {
+        reportAppFailure("Could not load presentation builder.", error);
+        if (host.isConnected) {
+          content.replaceChildren(
+            el("p", { role: "status", class: "deal-client-portal-none" }, "Could not load presentation builder."),
+          );
+        }
+      })
+      .finally(() => {
+        loading = false;
+      });
+  });
+  host.replaceChildren(details);
+  return () => {
+    dispose?.();
+    dispose = undefined;
+  };
+}
+
+if (typeof customElements !== "undefined" && !customElements.get("deal-presentation-draft")) {
+  customElements.define(
+    "deal-presentation-draft",
+    class extends HTMLElement {
+      #cleanup: (() => void) | undefined;
+
+      connectedCallback() {
+        const deal = this.dataset.deal;
+        if (!deal || this.#cleanup) return;
+        this.#cleanup = mountPresentationHost(this, deal);
+      }
+
+      disconnectedCallback() {
+        this.#cleanup?.();
+        this.#cleanup = undefined;
+        this.replaceChildren();
+      }
+    },
+  );
+}
 defineSection("deal-client-portal-access", mountPortalAccess);
 defineSection("deal-client-portal-client-view", mountClientView);
 if (typeof document !== "undefined") followDocumentViewChoices(document);

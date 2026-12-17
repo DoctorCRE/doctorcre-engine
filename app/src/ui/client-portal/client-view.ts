@@ -1,3 +1,6 @@
+import type { PresentationPublicationState } from "../../../../shared/presentation-wire.ts";
+import { readAppResponseJson } from "../failure-report.ts";
+import { publicationStateSchema } from "../presentation/builder-shell-publish.ts";
 import { documentThumb, documentView, documentViewToggle, websiteCard } from "./document-view.ts";
 import { directionsLinks, sharedFileHref, uploadHref } from "./links.ts";
 import { portalElement as el, requestStatus } from "./requests.ts";
@@ -9,8 +12,9 @@ type ClientViewState = {
   website: { deal: string; url: string } | null;
   sharing: SharingState | null;
   requests: { label: string; due: string; state: string; contact: string; upload: string }[] | null;
-  tours: { day: string; stops: { address: string; suite: string; time: string; note: string }[] }[] | null;
+  tours: { id?: string; day: string; stops: { address: string; suite: string; time: string; note: string }[] }[] | null;
   messages: { author: string; broker: boolean; body: string }[] | null;
+  publication?: PresentationPublicationState | null;
 };
 
 const sharedKinds: Record<string, string> = {
@@ -64,14 +68,65 @@ function sharedNodes(deal: string, shared: SharingState["shareable"]): HTMLEleme
     ...(rest.length ? [rows(rest.map(row))] : []),
   ];
 }
+function publishedSiteNode(
+  deal: string,
+  website: ClientViewState["website"],
+  publication: PresentationPublicationState | null | undefined,
+) {
+  const publishedSite = publication?.website;
+  const siteUrl =
+    website?.url ?? (publishedSite?.url && /^https:\/\/[^/]/i.test(publishedSite.url) ? publishedSite.url : null);
+  if (!siteUrl) return note("No website yet.");
+  const sharedCount = publication?.sharedProperties.length ?? 0;
+  const meta = [
+    publishedSite ? "Published" : "",
+    sharedCount > 0 ? `${sharedCount} feedback ${sharedCount === 1 ? "property" : "properties"}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return websiteCard(document, deal, siteUrl, "", meta || undefined);
+}
+
+function releasedTourList(
+  tours: ClientViewState["tours"],
+  publication: PresentationPublicationState | null | undefined,
+) {
+  if (!tours) return unavailable("tours");
+  if (!tours.length) return note("No tours shared yet.");
+  const packetByItinerary = new Map((publication?.tours ?? []).map((entry) => [entry.itineraryId, entry]));
+  return rows(
+    tours.map(({ id, day, stops }) => {
+      const packet = id ? packetByItinerary.get(id) : undefined;
+      return el(
+        "li",
+        {},
+        el("span", {}, packet?.pdf ? `${day} · Tour packet ready` : day),
+        el(
+          "ol",
+          { class: "deal-client-portal-stops" },
+          ...stops.map(({ address, suite, time, note: stopNote }) =>
+            el(
+              "li",
+              {},
+              el("span", {}, [time, address, suite].filter(Boolean).join(" · ")),
+              stopNote ? el("p", {}, stopNote) : "",
+              address ? directionsLinks(address) : "",
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+}
+
 /** The partner's summary includes requests addressed to different contacts. */
 export function clientViewNodes(view: ClientViewState) {
-  const { deal, website, sharing, requests, tours, messages } = view;
+  const { deal, website, sharing, requests, tours, messages, publication } = view;
   const seenBy = sharing?.contacts.filter(({ enrolled }) => enrolled).map(({ name }) => name) ?? [];
   const shared = sharing?.shareable.filter((item) =>
     sharing.releases.some((release) => release.kind === item.kind && release.subject === item.subject),
   );
-  const site = website ? websiteCard(document, website.deal, website.url, "") : note("No website yet.");
+  const site = publishedSiteNode(deal, website, publication);
   return [
     el(
       "p",
@@ -118,36 +173,7 @@ export function clientViewNodes(view: ClientViewState) {
               )
             : note("No documents requested."),
       ),
-      section(
-        "client-view-tours",
-        "Tours",
-        !tours
-          ? unavailable("tours")
-          : tours.length
-            ? rows(
-                tours.map(({ day, stops }) =>
-                  el(
-                    "li",
-                    {},
-                    el("span", {}, day),
-                    el(
-                      "ol",
-                      { class: "deal-client-portal-stops" },
-                      ...stops.map(({ address, suite, time, note: stopNote }) =>
-                        el(
-                          "li",
-                          {},
-                          el("span", {}, [time, address, suite].filter(Boolean).join(" · ")),
-                          stopNote ? el("p", {}, stopNote) : "",
-                          address ? directionsLinks(address) : "",
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            : note("No tours shared yet."),
-      ),
+      section("client-view-tours", "Tours", releasedTourList(tours, publication)),
       section(
         "client-view-messages",
         "Messages",
@@ -177,7 +203,13 @@ function settled<T>(result: PromiseSettledResult<T>): T | null {
   return result.status === "fulfilled" ? result.value : null;
 }
 
-type ClientViewReads = [sharing: SharingState | null, requests: unknown, tours: unknown, thread: unknown];
+type ClientViewReads = [
+  sharing: SharingState | null,
+  requests: unknown,
+  tours: unknown,
+  thread: unknown,
+  publication?: PresentationPublicationState | null,
+];
 
 /** The latest released revision of each tour is the itinerary the client sees; drafts stay with the partners. */
 function releasedTours(tours: unknown): NonNullable<ClientViewState["tours"]> {
@@ -185,8 +217,10 @@ function releasedTours(tours: unknown): NonNullable<ClientViewState["tours"]> {
     const released = list(tour.revisions).find((revision) => text(revision.release_id));
     if (!released) return [];
     const itinerary = fields(released.itinerary);
+    const id = text(released.id);
     return [
       {
+        ...(id ? { id } : {}),
         day: text(itinerary.date) || text(tour.planned_on),
         stops: list(itinerary.stops).map((stop) => ({
           address: text(stop.address),
@@ -202,11 +236,16 @@ function releasedTours(tours: unknown): NonNullable<ClientViewState["tours"]> {
 export function clientViewState(
   deal: string,
   url: string,
-  [sharing, requests, tours, thread]: ClientViewReads,
+  [sharing, requests, tours, thread, publication = null]: ClientViewReads,
 ): ClientViewState {
+  const siteUrl = /^https:\/\/[^/]/i.test(url)
+    ? url
+    : publication?.website?.url && /^https:\/\/[^/]/i.test(publication.website.url)
+      ? publication.website.url
+      : null;
   return {
     deal,
-    website: /^https:\/\/[^/]/i.test(url) ? { deal, url } : null,
+    website: siteUrl ? { deal, url: siteUrl } : null,
     sharing,
     requests:
       requests === null
@@ -227,7 +266,20 @@ export function clientViewState(
             broker: message.author_kind === "broker",
             body: text(message.body),
           })),
+    publication,
   };
+}
+
+async function readPresentationPublication(deal: string): Promise<PresentationPublicationState | null> {
+  const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
+    new URL("./private-session.js", import.meta.url).href
+  );
+  const response = await sessionFetch(`/api/engine/deals/${encodeURIComponent(deal)}/presentation/publication`, {
+    method: "GET",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) return null;
+  return publicationStateSchema.parse(await readAppResponseJson(response, "Could not read presentation publication."));
 }
 
 async function readClientView(deal: string, url: string): Promise<ClientViewState> {
@@ -236,8 +288,15 @@ async function readClientView(deal: string, url: string): Promise<ClientViewStat
     portalRequest(deal, "requests/list"),
     portalRequest(deal, "tours/list"),
     portalRequest(deal, "messages/thread"),
+    readPresentationPublication(deal),
   ]);
-  return clientViewState(deal, url, [settled(reads[0]), settled(reads[1]), settled(reads[2]), settled(reads[3])]);
+  return clientViewState(deal, url, [
+    settled(reads[0]),
+    settled(reads[1]),
+    settled(reads[2]),
+    settled(reads[3]),
+    settled(reads[4]),
+  ]);
 }
 
 export function mountClientView(host: HTMLElement, deal: string) {
