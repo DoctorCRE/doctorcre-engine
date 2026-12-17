@@ -220,6 +220,7 @@ export type WorkerEnv = NextSaveEnv &
 		Bindings: DocSkillBindings &
 			PhonePushBindings & {
 				CF_VERSION_METADATA: { id: string; tag?: string };
+				APP_DOOR_KEY?: string;
 			};
 	};
 

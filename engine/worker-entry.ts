@@ -1,5 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { routeAppDoor } from "./app-door.ts";
 import { partnerPortal } from "./client-portal/entrypoint.ts";
+import { type PortalBindings, routePortal } from "./client-portal/router.ts";
 import {
 	redeemWebsiteGrant,
 	verifyWebsitePassword,
@@ -28,6 +30,8 @@ import {
 import { runPaidAds } from "./marketing/ads/guard.ts";
 import { runPublisher } from "./marketing/bridge.ts";
 import { runDirectPublisher } from "./marketing/direct-publisher.ts";
+import type { InquiryBindings } from "./marketing/inquiries/page.ts";
+import { routeInquiry } from "./marketing/inquiries/router.ts";
 import { type MetaSyncBindings, runMetaSync } from "./marketing/meta-sync.ts";
 import { runReviewClose } from "./marketing/review-close.ts";
 import {
@@ -65,7 +69,45 @@ const chicagoTime = new Intl.DateTimeFormat("en-US", {
 const warnScheduledFailure = (job: string) => (error: unknown) =>
 	console.warn(`${job} failed:`, failureKind(error));
 
-export default Object.assign(worker, {
+type FetchEnv = WorkerEnv["Bindings"] & PortalBindings & InquiryBindings;
+type FetchContext = Parameters<typeof worker.fetch>[2];
+
+function routePartnerApp(
+	request: Request,
+	env: Parameters<typeof partnerApp.fetch>[1],
+	ctx?: FetchContext,
+) {
+	const { pathname } = new URL(request.url);
+	if (
+		/^\/api\/engine\/deals\/[^/]+\/client-portal(?:\/|$)/.test(pathname) ||
+		(request.method === "POST" && pathname === "/auth/signout")
+	) {
+		recordWorkerStart();
+		return livePublishContext.run(env ?? {}, () =>
+			partnerPortal.fetch(request, env, ctx),
+		);
+	}
+	return partnerApp.fetch(request, env, ctx);
+}
+
+export default {
+	...worker,
+	fetch(
+		request: Request,
+		env?: FetchEnv | Parameters<typeof worker.fetch>[1],
+		ctx?: FetchContext,
+	) {
+		const waitUntil = (work: Promise<unknown>) => ctx?.waitUntil(work);
+		return (
+			routeAppDoor(request, env, {
+				partner: (forwarded) => routePartnerApp(forwarded, env, ctx),
+				portal: (forwarded) =>
+					routePortal(forwarded, env as PortalBindings, waitUntil),
+				inquiry: (forwarded) =>
+					routeInquiry(forwarded, env as InquiryBindings, { waitUntil }),
+			}) ?? worker.fetch(request, env, ctx)
+		);
+	},
 	scheduled(
 		controller: ScheduledController,
 		env: DocBackupBindings &
@@ -173,7 +215,7 @@ export default Object.assign(worker, {
 			]),
 		);
 	},
-});
+};
 
 export class LiveDoor extends WorkerEntrypoint<
 	DocBackupBindings & PhonePushBindings
@@ -215,17 +257,7 @@ export class LiveDoor extends WorkerEntrypoint<
 
 export class PartnerApp extends WorkerEntrypoint<WorkerEnv["Bindings"]> {
 	fetch(request: Request) {
-		const { pathname } = new URL(request.url);
-		if (
-			/^\/api\/engine\/deals\/[^/]+\/client-portal(?:\/|$)/.test(pathname) ||
-			(request.method === "POST" && pathname === "/auth/signout")
-		) {
-			recordWorkerStart();
-			return livePublishContext.run(this.env, () =>
-				partnerPortal.fetch(request, this.env, this.ctx),
-			);
-		}
-		return partnerApp.fetch(request, this.env, this.ctx);
+		return routePartnerApp(request, this.env, this.ctx);
 	}
 }
 

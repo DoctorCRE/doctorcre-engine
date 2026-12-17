@@ -22,6 +22,8 @@
 
 **211. Verify Engine changes against the actual behavior.** The repo's Foreman verifier is an owner-approved targeted skill. Use synthetic requests and report anything that requires the running deployment. [Engine verification](../.claude/skills/verify-engine/SKILL.md)
 
+**App traffic enters the Engine's placed default door with a door key (#3629).** Cloudflare placement applies only to the default `fetch()` handler and drops `ctx.props`. The default entrypoint checks `x-doctorcre-door` against `APP_DOOR_KEY` in constant time and matches the request URL origin to `PARTNER_APP_ORIGIN`, `CLIENT_PORTAL_ORIGIN` or `MARKETING_INQUIRY_ORIGIN`, stripping the header before dispatching. Requests without the header keep using the public router, and invalid keys or unmatched origins return 404 without falling through.
+
 ## Brokerage records
 
 **People and companies stay in one list.** A single person or firm can have several roles and relationships. Keep a stable identity wherever one of those roles appears.
