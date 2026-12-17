@@ -43,6 +43,7 @@ import { scheduledAlertSenders } from "./phone-push/scheduled.ts";
 import { phonePushConfig } from "./phone-push/web-push.ts";
 import type { WriterEnv } from "./save.ts";
 import { runTerritoryRadar } from "./territory-radar/delivery.ts";
+import { weeklyCallAccess } from "./weekly-call/session.ts";
 import worker, {
 	partnerApp,
 	recordWorkerStart,
@@ -196,6 +197,13 @@ export class LiveDoor extends WorkerEntrypoint<
 				groupQuiet: true,
 			}),
 		);
+	}
+
+	// The live hub's check on each call join and renewal, never per motion.
+	callAccess(partner: string, callId: string) {
+		const connection = this.env.DATABASE_WRITER?.connectionString;
+		if (!connection) throw new Error("Weekly call database unavailable");
+		return weeklyCallAccess(connection, partner, callId);
 	}
 
 	macGone(userId: string) {

@@ -172,6 +172,7 @@ test("partner live upgrades and session revocation", async (t) => {
 						.update(chosen.session.id)
 						.digest("hex"),
 					"x-live-expiry": String(chosen.session.expiresAt.getTime()),
+					"x-live-partner": "joe",
 				});
 				const siblingTab = await openTab(sibling.headers);
 				const ended =
@@ -240,4 +241,42 @@ test("partner live upgrades and session revocation", async (t) => {
 			},
 		);
 	}
+
+	await t.test(
+		"a read-only session's tab cannot join a weekly call",
+		async (t) => {
+			t.after(() => db.query("delete from doctorcre_auth.session"));
+			const lookups: string[] = [];
+			const channel = channelTest(t, {
+				LIVE_DOOR: {
+					async callAccess(partner, callId) {
+						lookups.push(partner);
+						return { partner, deal_ids: [callId] };
+					},
+				},
+			});
+			const env = {
+				...authBindings,
+				LIVE_CHANNEL: { getByName: () => ({ fetch: channel.fetch }) },
+			};
+			const viewer = await makeSession();
+			await db.query(
+				`update doctorcre_auth.session set read_only = true,
+				"expiresAt" = "createdAt" + interval '30 minutes' where token = $1`,
+				[viewer.session.token],
+			);
+			const writer = await makeSession("other");
+			for (const { headers } of [viewer, writer]) {
+				const response = await partnerApp.request(liveURL, { headers }, env);
+				assert.equal(response.status, 101);
+				const [, socket] = channel.lastPair();
+				assert.ok(socket);
+				await channel.message(
+					socket,
+					JSON.stringify({ type: "call_join", sessionId: userId }),
+				);
+			}
+			assert.deepEqual(lookups, ["dell"]);
+		},
+	);
 });

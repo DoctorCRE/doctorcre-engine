@@ -45,6 +45,7 @@ export function channelTest(
 			due: async () => false,
 			phonePush: async () => {},
 			dueReplies: async () => ({ notices: [], nextReadyAt: undefined }),
+			callAccess: async () => null,
 			...overrides?.LIVE_DOOR,
 		},
 	};
@@ -52,12 +53,14 @@ export function channelTest(
 	const pairs: FakeSocket[] = [];
 	const values = new Map<string, string>();
 	const autoResponses: { request: string; response: string }[] = [];
+	let writes = 0;
 	const kv = {
 		get<T>(key: string): T | undefined {
 			const entry = values.get(key);
 			return entry === undefined ? undefined : JSON.parse(entry);
 		},
 		put<T>(key: string, value: T) {
+			writes++;
 			values.set(key, JSON.stringify(value));
 		},
 	};
@@ -133,6 +136,8 @@ export function channelTest(
 		autoResponses,
 		seed: (state: ChannelState) => kv.put("channel", state),
 		alarmAt: () => alarmAt,
+		writes: () => writes,
+		stored: () => JSON.stringify([...values]),
 		async settleBackground() {
 			await Promise.all(background.splice(0));
 		},
@@ -140,8 +145,9 @@ export function channelTest(
 			channel = new LiveChannel(context, env);
 		},
 		fetch: (request: Request) => channel.fetch(request),
-		message: (socket: FakeSocket, message: string) =>
+		message: (socket: FakeSocket, message: string | ArrayBuffer) =>
 			channel.webSocketMessage(socket, message),
+		close: (socket: FakeSocket) => channel.webSocketClose(socket),
 		lastPair: () => pairs.slice(-2),
 		alarm() {
 			alarmAt = null;
