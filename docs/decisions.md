@@ -180,6 +180,12 @@
 
 **Interpret evidence once, where it enters the system.** Use explicit records and exact calculations whenever they answer the question. Interpret free text in an authorized background job and keep the source revision and supporting passage. A missing match never proves absence, completion, consent or a change. Reads show current permitted results and keep unresolved work visible. A partner's correction governs the same decision across reprocessing. New evidence can raise a new question without overwriting the prior decision. Keep private replay cases outside the public repository and test the failure with invented examples.
 
+**Weekly call week (#3569).** A call covers the previous wrap through its own wrap. The first call starts seven Central calendar days before its wrap. Each call is labeled by its Monday, and a late upload joins the selected call. [Approved drawing](https://github.com/DoctorCRE/doctorcre-engine/issues/3569)
+
+**Weekly call consent and retention (#3569).** Everyone on the call agrees before a recording or import starts, and the screen shows when it expires. The Mac transcribes locally. Raw media and unfiled transcripts expire after seven days. Confirmed excerpts stay as shared deal notes.
+
+**Weekly update edits stay within verified facts (#3569).** Partners and Doc may change tone and length using safe wording for facts already verified. A sentence without a verified fact is checked or removed before a weekly draft saves.
+
 **Review weekly opportunities together (#3346).** Use one Central week review that remains available after the shared marks are saved. A confirmed reminder can return early on new practice-linked evidence relevant to its action. Credit follows the dated evidence through signed representation and received fees. Competing origins stay unknown. [Approved drawing](weekly-opportunities/README.md)
 
 **Keep Tuesday vendor choices private (#3449).** The partner hosts each proposed meeting solo. Home computes candidates from current evidence and stores only explicit partner choices in an additive table. Row security binds access to the direct partner, and the Engine can update only the choice column to advance an exit to a wrap. [Migration](../schema/add-home-vendor-focus.sql)
