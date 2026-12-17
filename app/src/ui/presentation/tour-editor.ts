@@ -1,10 +1,11 @@
 import type { Candidate, Presentation, PresentationDraft, Stop } from "../../../../shared/presentation-wire.ts";
-import type {
-  TourItineraryProjection,
-  TourPlanningIssue,
-  TourPlanningOptions,
-  TourStopPlanning,
-} from "../../../../shared/tours.ts";
+import {
+  clearChangedLegOverrides,
+  evaluateTourPlan,
+  type PlanningStop,
+  planningFor,
+} from "../../../../shared/tour-plan.ts";
+import type { TourItineraryProjection, TourPlanningOptions, TourStopPlanning } from "../../../../shared/tours.ts";
 import { dom } from "../dom.ts";
 import { computeTourMapBounds } from "./tour-map.ts";
 import { renderTourPreview } from "./tour-preview.ts";
@@ -80,118 +81,44 @@ function defaultDestinationFor(candidate: Candidate): Stop["destination"] {
   return { state: "pending" };
 }
 
-function clearChangedOverrides(
-  previousStopIds: readonly string[],
-  nextStopIds: readonly string[],
-  options: TourPlanningOptions,
-): TourPlanningOptions {
-  const byStopId = new Map<string, TourStopPlanning>();
-  const priorPred = new Map<string, string | null>();
-  previousStopIds.forEach((id, index) => {
-    priorPred.set(id, previousStopIds[index - 1] ?? null);
-    const entry = options.stops?.[String(index + 1)];
-    if (entry) byStopId.set(id, entry);
-  });
-  const stops: Record<string, TourStopPlanning> = {};
-  nextStopIds.forEach((id, index) => {
-    const entry = byStopId.get(id);
-    if (!entry) return;
-    const { travel_minutes, ...rest } = entry;
-    const sameAdjacency = index > 0 && priorPred.get(id) === nextStopIds[index - 1];
-    const nextEntry: TourStopPlanning = {
-      ...rest,
-      ...(sameAdjacency && travel_minutes !== undefined ? { travel_minutes } : {}),
-    };
-    if (Object.keys(nextEntry).length > 0) stops[String(index + 1)] = nextEntry;
-  });
-  return {
-    ...(options.buffer_minutes !== undefined ? { buffer_minutes: options.buffer_minutes } : {}),
-    ...(Object.keys(stops).length > 0 ? { stops } : {}),
-  };
-}
-
-function parseClockMinutes(clock: string | null | undefined): number | null {
-  const match = /^(\d{2}):(\d{2})$/.exec(clock ?? "");
-  if (!match) return null;
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  return hour >= 0 && hour < 24 && minute >= 0 && minute < 60 ? hour * 60 + minute : null;
-}
-
-function formatClockMinutes(total: number): string {
-  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.floor(total)));
-  return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
-}
-
-type ScheduledVisit = { position: number; label: string; start: number; end: number };
-
-function fallbackLegIssue(
-  previous: ScheduledVisit,
-  current: ScheduledVisit,
-  needed: number,
-): TourPlanningIssue | undefined {
-  const gap = current.start - previous.end;
-  if (gap < 0) {
-    return {
-      kind: "overlap",
-      from: previous.position,
-      to: current.position,
-      message: `${previous.label} and ${current.label} overlap or are out of time order.`,
-    };
-  }
-  if (gap < needed) {
-    return {
-      kind: "travel",
-      from: previous.position,
-      to: current.position,
-      message: `${previous.label} to ${current.label} has ${gap} min available and needs ${needed} min with buffer.`,
-    };
-  }
-  return undefined;
-}
-
-function fallbackScheduleIssues(
-  stops: readonly TourItineraryProjection["stops"][number][],
-  legs: readonly TourItineraryProjection["legs"][number][],
+function buildFallbackLeg(
+  from: TourItineraryProjection["stops"][number],
+  stop: TourItineraryProjection["stops"][number],
+  manual: number | undefined,
+  estimatedMinutes: number | null,
   buffer: number,
-): TourPlanningIssue[] {
-  const issues: TourPlanningIssue[] = [];
-  const scheduled: ScheduledVisit[] = [];
-  for (const [index, stop] of stops.entries()) {
-    const start = parseClockMinutes(stop.scheduled_start_local);
-    if (start === null) continue;
-    const visit: ScheduledVisit = {
-      position: stop.position,
-      label: stop.label,
-      start,
-      end: start + stop.visit_minutes,
-    };
-    const opens = parseClockMinutes(stop.opens_at);
-    const closes = parseClockMinutes(stop.closes_at);
-    if ((opens !== null && visit.start < opens) || (closes !== null && visit.end > closes)) {
-      issues.push({
-        kind: "access",
-        from: null,
-        to: visit.position,
-        message: `${visit.label} falls outside its access window.`,
-      });
-    }
-    const previous = index > 0 ? scheduled.find((item) => item.position === index) : undefined;
-    const legIssue = previous && fallbackLegIssue(previous, visit, (legs[index - 1]?.minutes ?? 0) + buffer);
-    if (legIssue) issues.push(legIssue);
-    for (const prior of scheduled) {
-      if (prior !== previous && visit.start < prior.end && prior.start < visit.end) {
-        issues.push({
-          kind: "overlap",
-          from: prior.position,
-          to: visit.position,
-          message: `${prior.label} and ${visit.label} overlap.`,
-        });
-      }
-    }
-    scheduled.push(visit);
+  status: TourItineraryProjection["route_status"],
+): TourItineraryProjection["legs"][number] {
+  const base = {
+    from_stop_id: from.stop_id,
+    to_stop_id: stop.stop_id,
+    from_position: from.position,
+    to_position: stop.position,
+    buffer_minutes: buffer,
+    distance_meters: null,
+    duration_seconds: null,
+  };
+  if (manual !== undefined) {
+    return { ...base, status: "manual", source: "manual", minutes: manual, label: `${manual} min (manual)` };
   }
-  return issues;
+  if (from.destination_state !== "reviewed" || stop.destination_state !== "reviewed") {
+    return {
+      ...base,
+      status: "missing_coordinates",
+      source: "unavailable",
+      minutes: null,
+      label: "Travel time unavailable (unverified destination)",
+    };
+  }
+  const legStatus = status === "reordered" ? "reordered" : "provider_unavailable";
+  const prefix = legStatus === "reordered" ? "Route needs refresh after reorder" : "Road route unavailable";
+  return {
+    ...base,
+    status: legStatus,
+    source: estimatedMinutes !== null ? "straight_line_fallback" : "unavailable",
+    minutes: estimatedMinutes,
+    label: estimatedMinutes !== null ? `${prefix} (${estimatedMinutes} min straight-line estimate)` : prefix,
+  };
 }
 
 export function localFallbackProjection(
@@ -206,19 +133,39 @@ export function localFallbackProjection(
   const planMatch = sourcePlan ? existingPlans.find((plan) => plan.id === sourcePlan.plan_id) : undefined;
   const date = "date" in tour.target ? tour.target.date : (planMatch?.planned_on ?? "");
   const timeZone = "timeZone" in tour.target ? tour.target.timeZone : "America/Chicago";
-  const buffer = options.buffer_minutes ?? 10;
-  const stops = tour.stops.map((stop, index) => {
+  const resolved = tour.stops.map((stop, index) => {
     const candidate = candidates[stop.candidateId];
+    const reviewed = stop.destination.state === "reviewed" ? stop.destination : null;
     const label = candidate ? candidateLabel(candidate) : "Staged property";
-    const address =
-      stop.destination.state === "reviewed"
-        ? stop.destination.address
-        : candidate
-          ? candidateAddress(candidate)
-          : label;
+    const address = reviewed ? reviewed.address : candidate ? candidateAddress(candidate) : label;
+    const planningStop: PlanningStop = {
+      stop_id: stop.id,
+      position: index + 1,
+      property_id: candidate?.propertyId ?? stop.candidateId,
+      name: candidate?.identity.suite ? `Suite ${candidate.identity.suite}` : null,
+      address,
+      planned_start_time: stop.appointmentLocal ?? null,
+      ...(stop.visitMinutes !== undefined ? { duration_minutes: stop.visitMinutes } : {}),
+      latitude: reviewed ? reviewed.point[1] : null,
+      longitude: reviewed ? reviewed.point[0] : null,
+    };
+    return { stop, candidate, reviewed, label, address, planningStop };
+  });
+  const evaluated = evaluateTourPlan(
+    planningFor(
+      {
+        planned_on: date,
+        planned_start_time: planMatch?.planned_start_time ?? null,
+        stops: resolved.map((item) => item.planningStop),
+      },
+      options,
+    ),
+  );
+  const buffer = evaluated.planning.buffer_minutes;
+  const stops = resolved.map(({ stop, candidate, reviewed, label, address }, index) => {
     const stopOpt = options.stops?.[String(index + 1)];
-    const visitMinutes = stopOpt?.duration_minutes ?? stop.visitMinutes ?? 30;
-    const startMin = parseClockMinutes(stop.appointmentLocal);
+    const visit = evaluated.visits[index];
+    const planningRow = evaluated.planning.stops[index];
     return {
       stop_id: stop.id,
       candidate_id: stop.candidateId,
@@ -228,55 +175,25 @@ export function localFallbackProjection(
       address,
       suite: candidate?.identity.suite ?? null,
       appointment_local: stop.appointmentLocal ?? null,
-      scheduled_start_local: stop.appointmentLocal ?? null,
-      scheduled_end_local: startMin !== null ? formatClockMinutes(startMin + visitMinutes) : null,
-      visit_minutes: visitMinutes,
+      scheduled_start_local: visit?.scheduledStartLocal ?? null,
+      scheduled_end_local: visit?.scheduledEndLocal ?? null,
+      visit_minutes: visit?.visitMinutes ?? stop.visitMinutes ?? 30,
       opens_at: stopOpt?.opens_at ?? null,
       closes_at: stopOpt?.closes_at ?? null,
       access_note: stopOpt?.access_note ?? null,
       destination_state: stop.destination.state,
-      destination_point: stop.destination.state === "reviewed" ? stop.destination.point : null,
+      destination_point: reviewed ? reviewed.point : null,
       directions_url: null,
-      fingerprint: "",
+      fingerprint: planningRow?.fingerprint ?? "",
     };
   });
   const legs = stops.slice(1).flatMap((stop, idx) => {
     const from = stops[idx];
     if (!from) return [];
     const manual = options.stops?.[String(stop.position)]?.travel_minutes;
-    const missing = from.destination_state !== "reviewed" || stop.destination_state !== "reviewed";
-    const legStatus =
-      manual !== undefined
-        ? ("manual" as const)
-        : missing
-          ? ("missing_coordinates" as const)
-          : status === "reordered"
-            ? ("reordered" as const)
-            : ("provider_unavailable" as const);
-    return [
-      {
-        from_stop_id: from.stop_id,
-        to_stop_id: stop.stop_id,
-        from_position: from.position,
-        to_position: stop.position,
-        status: legStatus,
-        source: manual !== undefined ? ("manual" as const) : ("unavailable" as const),
-        minutes: manual ?? null,
-        buffer_minutes: buffer,
-        distance_meters: null,
-        duration_seconds: null,
-        label:
-          manual !== undefined
-            ? `${manual} min (manual)`
-            : missing
-              ? "Travel time unavailable (unverified destination)"
-              : legStatus === "reordered"
-                ? "Route needs refresh after reorder"
-                : "Road route unavailable",
-      },
-    ];
+    const estimated = evaluated.legs[idx]?.minutes ?? null;
+    return [buildFallbackLeg(from, stop, manual, estimated, buffer, status)];
   });
-  const issues = fallbackScheduleIssues(stops, legs, buffer);
   const pins = stops.map((stop) => ({
     stop_id: stop.stop_id,
     candidate_id: stop.candidate_id,
@@ -295,9 +212,9 @@ export function localFallbackProjection(
     time_zone: timeZone,
     source_plan: sourcePlan,
     buffer_minutes: buffer,
-    can_finalize: issues.length === 0,
-    issues,
-    suggested_order: stops.map((stop) => stop.position),
+    can_finalize: evaluated.planning.can_finalize,
+    issues: evaluated.planning.issues,
+    suggested_order: evaluated.planning.suggested_order,
     route_binding_key: "",
     route_status: stops.length < 2 ? "none" : status,
     route_provider: null,
@@ -317,8 +234,8 @@ export function localFallbackProjection(
         export_url: null,
       },
     },
-    map_sheet: date,
-    client_itinerary: date,
+    map_sheet: evaluated.planning.map_sheet,
+    client_itinerary: evaluated.planning.client_itinerary,
   };
 }
 
@@ -421,7 +338,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
           if (nextStops.length !== tour.stops.length) return;
           cancelInFlightRoute();
           tour = { ...tour, stops: nextStops };
-          planningOptions = clearChangedOverrides(
+          planningOptions = clearChangedLegOverrides(
             previousIds,
             nextStops.map((stop) => stop.id),
             planningOptions,
@@ -466,7 +383,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
     if (!moved) return;
     nextStops.splice(targetIndex, 0, moved);
     tour = { ...tour, stops: nextStops };
-    planningOptions = clearChangedOverrides(
+    planningOptions = clearChangedLegOverrides(
       previousIds,
       nextStops.map((stop) => stop.id),
       planningOptions,
@@ -481,7 +398,7 @@ export function mountPresentationTourEditor(host: HTMLElement, config: MountPres
     const previousIds = tour.stops.map((stop) => stop.id);
     const nextStops = tour.stops.filter((_, i) => i !== index);
     tour = { ...tour, stops: nextStops };
-    planningOptions = clearChangedOverrides(
+    planningOptions = clearChangedLegOverrides(
       previousIds,
       nextStops.map((stop) => stop.id),
       planningOptions,

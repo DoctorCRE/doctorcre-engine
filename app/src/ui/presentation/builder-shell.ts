@@ -42,22 +42,6 @@ const TAB_LABELS: [BuilderTab, string][] = [
   ["doc", "Ask Doc"],
 ];
 
-function approvedWebsiteAssets(deal: string, presentation: Presentation | undefined): Map<string, string> {
-  const assets = new Map<string, string>();
-  if (!presentation) return assets;
-  const cropBase = `/api/engine/deals/${encodeURIComponent(deal)}/presentation/crops/`;
-  for (const id of presentation.websiteOrder) {
-    const candidate = presentation.candidates[id];
-    if (!candidate) continue;
-    for (const media of candidate.media) {
-      if (media.approval === "website" || media.approval === "both") {
-        assets.set(media.cropId, `${cropBase}${encodeURIComponent(media.cropId)}`);
-      }
-    }
-  }
-  return assets;
-}
-
 function brandKey(brand: Presentation["brand"]): string {
   return brand.kind === "approved" ? `approved:${brand.brandId}` : "practice";
 }
@@ -161,7 +145,7 @@ export function mountPresentationBuilderShell(host: HTMLElement, options: Presen
     disposeWebsite = mountWebsitePreview(websitePanel, workspace, {
       title: options.title ?? "Client presentation",
       brand: previewBrand,
-      assets: approvedWebsiteAssets(options.deal, workspace.draft?.presentation),
+      assets: new Map(),
     });
   }
 
