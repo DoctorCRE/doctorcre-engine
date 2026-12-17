@@ -2325,7 +2325,7 @@ function Inbox({
   const queueRows = deskRows ?? moves.map((move) => ({ id: move.id, kind: "move" as const, move }));
   const filterCount = (value: MoveFilter | "leads") => queueCount(queueRows, value, outreachDraftCount);
   // Home's badge, tab title, Doc's read and All tab share one count; the standalone Inbox keeps its ranked count.
-  const homeCount = home ? (settled && homeLoaded ? filterCount("all") : undefined) : inboxRank.data?.items.length;
+  const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRank.data?.items.length;
   useEffect(() => {
     if (homeCount !== undefined) document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: homeCount }));
   }, [homeCount]);

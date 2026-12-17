@@ -157,7 +157,7 @@ export function paneHeader(move: QueueMove) {
   return null;
 }
 
-/** The work a tile asks for when its title names the contact or only restates the step. */
+/** The work a tile asks for when its title names the contact, or a non-deal step its own reason explains. */
 export function moveSummary(move: QueueMove): string | null {
   if (move.kind === "quiet")
     return move.quiet.last_contact_on || move.quiet.established
@@ -166,8 +166,9 @@ export function moveSummary(move: QueueMove): string | null {
   if (move.kind === "warm_reply") return "Follow up. They replied to your outreach.";
   if (move.kind !== "item") return null;
   const { item } = move;
-  const summary = move.contact ? item.title : move.filter === "tasks" ? firstSentence(item.taskWhy) : null;
-  return summary && summary !== move.title ? summary : null;
+  const deal = item.deal_id || item.display_deal;
+  const summary = move.contact ? item.title : move.filter === "tasks" && !deal ? firstSentence(item.taskWhy) : null;
+  return summary && !summary.toLowerCase().startsWith(move.title.toLowerCase()) ? summary : null;
 }
 
 const firstSentence = (text: string | undefined) => text?.trim().split(/(?<=[.!?])\s+(?=[A-Z])/u, 1)[0] || null;

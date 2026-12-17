@@ -409,8 +409,9 @@ test("A tile says what to do when its title only names the contact or restates t
     "Check in. The usual check-in date has passed.",
   ]);
   const [vendorMove] = queued;
-  assert.ok(vendorMove);
-  assert.equal(moveSummary({ ...vendorMove, title: "First contact with the sample lending desk." }), null);
+  assert.ok(vendorMove?.kind === "item");
+  assert.equal(moveSummary({ ...vendorMove, title: "First contact" }), null);
+  assert.equal(moveSummary({ ...vendorMove, item: { ...vendorMove.item, deal_id: deal.id } }), null);
 });
 
 test("An outreach draft says what a contact does without calling a job title a field of work", () => {

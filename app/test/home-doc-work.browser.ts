@@ -412,7 +412,11 @@ test("QA Home hides an empty ranking and Settings never requests it", async (t) 
   });
   await page.goto(server.origin + "/");
   await expect(page.locator("#navUnreadBadge")).toHaveCount(1);
-  await expect(page.locator("#navUnreadBadge")).toBeHidden();
+  await expect(page.locator(".home-move-list .home-rank-reason")).toHaveCount(0);
+  const allCount = page.locator(".v2-segment", { hasText: "All" }).locator(".v2-count");
+  await expect(allCount).toHaveText(/^\d+$/);
+  const all = await allCount.textContent();
+  await expect(page.locator("#navUnreadBadge")).toHaveText(all === "0" ? "" : (all ?? ""));
   await page.goto(server.origin + "/settings");
   await expect(page.locator('[data-app-nav-item][href="/"]').first()).toBeAttached();
   assert.equal(reads.length, 1);
