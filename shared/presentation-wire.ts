@@ -158,7 +158,13 @@ export type PresentationEdit =
 	| { op: "setTourOrder"; stopIds: string[] }
 	| { op: "setTour"; tour: Tour }
 	| { op: "setSourcedFact"; candidateId: string; facts: ListingFacts }
-	| { op: "setWebsiteNote"; candidateId: string; note: string | null };
+	| { op: "setWebsiteNote"; candidateId: string; note: string | null }
+	| {
+			op: "setMediaApproval";
+			candidateId: string;
+			cropId: string;
+			approval: "held" | "website" | "tour" | "both";
+	  };
 
 type Command = { baseRevision: number; idempotencyKey: string };
 export type PresentationCommand =

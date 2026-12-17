@@ -1,9 +1,24 @@
 import { z } from "zod";
 import { closedNotice, esc, icon } from "./home.ts";
+import {
+  type PortalPresentationCandidate,
+  portalPresentationBrandSchema,
+  portalPresentationCandidateSchema,
+  renderPresentationFacts,
+  verifiedMediaHref,
+} from "./website.ts";
 
 const text = z.string().nullable();
 const rsvp = z.enum(["confirmed", "needs_reschedule"]);
 const status = { confirmed: "Confirmed", needs_reschedule: "Needs to reschedule" };
+
+const tourPresentationSchema = z.object({
+  release_id: z.guid(),
+  template_version: z.number().int().positive(),
+  brand: portalPresentationBrandSchema,
+  candidates: z.array(portalPresentationCandidateSchema),
+  packet_href: z.string(),
+});
 
 const dataSchema = z.object({
   deal: z.guid(),
@@ -28,6 +43,7 @@ const dataSchema = z.object({
           stop_notes: z.record(z.string(), z.string()).nullable(),
         }),
       ),
+      presentation: tourPresentationSchema.nullish(),
     }),
   ),
 });
@@ -47,6 +63,31 @@ function displayTime(time: string | null) {
   return `${hour % 12 || 12}:${match[2]} ${hour < 12 ? "AM" : "PM"}`;
 }
 
+function verifiedPacketHref(prefix: string, deal: string, itineraryId: string, href: string): string | null {
+  const expectedPrefix = `${prefix}/deals/${deal}/tours/${itineraryId}/packet?pdf=`;
+  if (!href.startsWith(expectedPrefix)) return null;
+  const digest = href.slice(expectedPrefix.length);
+  return /^[0-9a-f]{64}$/.test(digest) ? href : null;
+}
+
+function matchStopCandidate(
+  candidates: readonly PortalPresentationCandidate[],
+  stop: { property_id: string | null; address: string | null; suite: string | null },
+  index: number,
+): PortalPresentationCandidate | undefined {
+  if (stop.property_id) {
+    const exact = candidates.find(
+      (candidate) =>
+        candidate.propertyId === stop.property_id &&
+        (stop.suite ? candidate.identity.suite?.toLowerCase() === stop.suite.toLowerCase() : true),
+    );
+    if (exact) return exact;
+    const byProperty = candidates.find((candidate) => candidate.propertyId === stop.property_id);
+    if (byProperty) return byProperty;
+  }
+  return candidates[index];
+}
+
 export function toursSection(data: unknown) {
   const result = dataSchema.safeParse(data);
   if (!result.success) return "";
@@ -56,20 +97,45 @@ export function toursSection(data: unknown) {
     ${
       tours.length
         ? tours
-            .map(({ id, tour_plan_id, itinerary, responses }) => {
+            .map(({ id, tour_plan_id, itinerary, responses, presentation }) => {
               const { date, time_zone, stops } = itinerary;
               const mine = responses.find((item) => item.mine);
               const zone = time_zone && time_zone !== "America/Chicago" ? time_zone.replaceAll("_", " ") : "";
+              const packetHref = presentation ? verifiedPacketHref(prefix, deal, id, presentation.packet_href) : null;
               return `<article>
+        ${presentation ? `<p class="portal-presentation-brand">${esc(presentation.brand.name)}</p>` : ""}
         <div class="request-title"><h2>${icon("date")}${esc(displayDay(date))}</h2>
         ${mine ? `<span class="portal-badge">${status[mine.response]}</span>` : ""}</div>
         <p class="muted">${stops.length} ${stops.length === 1 ? "stop" : "stops"}${zone ? ` · ${esc(zone)}` : ""}</p>
+        ${
+          packetHref
+            ? `<p class="portal-packet-bar"><a class="portal-primary portal-packet-download" href="${esc(packetHref)}" download>${icon("download")}Download tour packet (PDF)</a></p>`
+            : ""
+        }
         <ol>${stops
-          .map(({ time, address, suite, note }) => {
+          .map((stop, index) => {
+            const { time, address, suite, note } = stop;
             const destination = encodeURIComponent(address ?? "");
+            const matched = presentation ? matchStopCandidate(presentation.candidates, stop, index) : undefined;
+            const mediaHtml =
+              presentation && matched
+                ? matched.media
+                    .flatMap(({ cropId, kind, href }) => {
+                      const safeSrc = verifiedMediaHref(prefix, deal, presentation.release_id, cropId, href);
+                      if (!safeSrc) return [];
+                      const alt = `${address ?? `Stop ${index + 1}`} ${kind === "photo" ? "photo" : "floor plan"}`;
+                      return [
+                        `<figure class="portal-media"><img src="${esc(safeSrc)}" alt="${esc(alt)}" loading="lazy"></figure>`,
+                      ];
+                    })
+                    .join("")
+                : "";
+            const factsHtml = matched ? renderPresentationFacts(matched.facts, true) : "";
             return `<li>
             <p><strong>${displayTime(time)}</strong> ${esc(address ?? "")}${suite ? ` · ${esc(suite)}` : ""}</p>
             ${note ? `<p>${esc(note)}</p>` : ""}
+            ${mediaHtml}
+            ${factsHtml}
             ${
               address
                 ? `<p><a href="https://www.google.com/maps/dir/?api=1&amp;destination=${destination}" rel="noreferrer">Directions</a>
@@ -112,6 +178,7 @@ export function toursSection(data: unknown) {
                 .join("")}</ul>`
             : ""
         }
+        ${presentation?.brand.disclosure ? `<p class="muted portal-presentation-disclosure">${esc(presentation.brand.disclosure)}</p>` : ""}
       </article>`;
             })
             .join("")

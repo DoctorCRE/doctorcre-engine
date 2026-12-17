@@ -6,7 +6,7 @@ const siteAddress = (url: string) => url.replace(/^https:\/\//i, "").replace(/\/
  * The client's website as a card: a drawn browser window with the site's address and name, then the address and an
  * Open link. It opens the site in a new tab through the same one-use grant as before.
  */
-export function websiteCard(document: Document, deal: string, url: string, clientName: string) {
+export function websiteCard(document: Document, deal: string, url: string, clientName: string, meta?: string) {
   const { el } = dom(document);
   const address = siteAddress(url);
   return el(
@@ -42,6 +42,7 @@ export function websiteCard(document: Document, deal: string, url: string, clien
       { class: "deal-client-portal-site-text" },
       el("span", { class: "deal-client-portal-site-title" }, clientName ? `${clientName} website` : "Client website"),
       el("span", { class: "deal-client-portal-site-host" }, address),
+      meta ? el("span", { class: "deal-client-portal-site-host" }, meta) : null,
       el(
         "span",
         { class: "deal-client-portal-site-open" },

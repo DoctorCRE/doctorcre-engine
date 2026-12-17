@@ -26,7 +26,10 @@ const read = (path: string) => readFile(new URL(path, ROOT), "utf8");
 const STYLE_ATTR = /\bstyle\s*=\s*["'`]/;
 
 test("no js/ module writes a style= attribute into markup (the Worker's CSP has no 'unsafe-inline')", async () => {
-  const files = (await readdir(new URL("js/", ROOT))).filter((name) => name.endsWith(".js"));
+  // The PDF import worker bundles vendored pdfjs-dist in a DOM-less Web Worker where .style= assignments cannot touch page markup.
+  const files = (await readdir(new URL("js/", ROOT))).filter(
+    (name) => name.endsWith(".js") && name !== "ui-presentation-pdf-worker.generated.js",
+  );
   assert.ok(files.length > 0, "sanity check: js/ should list files");
   const offenders = [];
   for (const name of files) {

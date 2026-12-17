@@ -1,5 +1,6 @@
 import {
 	type CandidateBatch,
+	type Presentation,
 	type PresentationCommand,
 	type PresentationEdit,
 	presentationCommandSchema,
@@ -46,6 +47,26 @@ export function applyPresentationEdits(
 	});
 }
 
+function applyCommandOperations(
+	draft: Presentation,
+	operations: readonly PresentationEdit[],
+): Presentation {
+	for (const operation of operations) {
+		if (operation.op === "setMediaApproval") {
+			const candidate = draft.candidates[operation.candidateId];
+			if (!candidate) invalidPresentation("candidateId");
+			const asset = candidate.media.find(
+				({ cropId }) => cropId === operation.cropId,
+			);
+			if (!asset) invalidPresentation("media");
+			asset.approval = operation.approval;
+		} else {
+			applyEdits(draft, [operation]);
+		}
+	}
+	return draft;
+}
+
 async function savePresentation(
 	{ database, user, deal }: SaveScope,
 	input: PresentationCommand,
@@ -78,7 +99,7 @@ async function savePresentation(
 			const presentation =
 				command.command === "stageCandidates"
 					? stageBatch(draft.presentation, command.batch)
-					: applyEdits(draft.presentation, command.operations);
+					: applyCommandOperations(draft.presentation, command.operations);
 			await validatePresentation(tx, deal, presentation);
 			const revision = baseRevision + 1;
 			await tx

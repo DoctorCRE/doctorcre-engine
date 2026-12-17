@@ -36,6 +36,13 @@ export type ListingExtraction = {
   textless: boolean;
 };
 export type ListingFile = { documentId: string; digest: string };
+type HeadingAliasUnit = "sq_ft" | "acre" | "USD" | "USD_per_sq_ft" | "year" | "text";
+export type HeadingAlias = {
+  provider: string;
+  heading: string;
+  field: keyof ListingFacts;
+  unit: HeadingAliasUnit;
+};
 
 type Sourced<K extends FactKey> = Extract<NonNullable<ListingFacts[K]>, { state: "sourced" }>["value"];
 type FactKey =
@@ -49,8 +56,44 @@ type FactKey =
   | "parking"
   | "availability";
 type Field = FactKey | "address" | "suite" | "basis";
+type ResolvedField = { field: Field; unit?: HeadingAliasUnit | undefined };
 type Cell = { text: string; box: Box };
 type Line = { page: number; y: number; height: number; cells: Cell[] };
+
+const aliasFieldUnits: Record<FactKey, readonly HeadingAliasUnit[]> = {
+  offeredArea: ["sq_ft", "acre"],
+  buildingArea: ["sq_ft", "acre"],
+  landArea: ["sq_ft", "acre"],
+  leaseRate: ["USD_per_sq_ft", "USD"],
+  salePrice: ["USD"],
+  yearBuilt: ["year"],
+  use: ["text"],
+  parking: ["text"],
+  availability: ["text"],
+};
+
+function isFactKey(field: keyof ListingFacts): field is FactKey {
+  return Object.hasOwn(aliasFieldUnits, field);
+}
+
+function resolveAlias(
+  aliases: readonly HeadingAlias[],
+  provider: string,
+  heading: string,
+): { field: FactKey; unit: HeadingAliasUnit } | null {
+  const exact = heading.trim();
+  const matches = aliases.flatMap((alias) =>
+    alias.provider === provider &&
+    alias.heading === exact &&
+    isFactKey(alias.field) &&
+    aliasFieldUnits[alias.field].includes(alias.unit)
+      ? [{ field: alias.field, unit: alias.unit }]
+      : [],
+  );
+  const [first] = matches;
+  if (!first || matches.some((entry) => entry.field !== first.field || entry.unit !== first.unit)) return null;
+  return first;
+}
 
 const providers: [string, RegExp][] = [
   ["CoStar", /\bcostar\b/i],
@@ -80,7 +123,12 @@ const basisWords: [Sourced<"leaseRate">["basis"], RegExp][] = [
 ];
 
 const words = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
-const fieldOf = (label: string) => fieldLabels.find(([, pattern]) => pattern.test(words(label)))?.[0];
+const fieldOf = (label: string, provider = "", aliases: readonly HeadingAlias[] = []): ResolvedField | undefined => {
+  const builtin = fieldLabels.find(([, pattern]) => pattern.test(words(label)))?.[0];
+  if (builtin) return { field: builtin };
+  const aliased = aliases.length && provider ? resolveAlias(aliases, provider, label) : null;
+  return aliased ? { field: aliased.field, unit: aliased.unit } : undefined;
+};
 const number = (text: string) => Number(text.replace(/,/g, ""));
 
 function basisOf(text: string) {
@@ -185,8 +233,8 @@ function lines(page: SourcePage): Line[] {
   return rows;
 }
 
-type Value = { text: string; label: string; cells: Cell[]; page: number };
-type Column = { field: Field | undefined; label: string; x: number };
+type Value = { text: string; label: string; cells: Cell[]; page: number; unit?: HeadingAliasUnit | undefined };
+type Column = { field: Field | undefined; unit?: HeadingAliasUnit | undefined; label: string; x: number };
 type RawRow = {
   anchor: string;
   page: number;
@@ -195,8 +243,11 @@ type RawRow = {
   columns: Column[];
 };
 
-function columnsOf(line: Line): Column[] | undefined {
-  const columns = line.cells.map(({ text, box }) => ({ field: fieldOf(text), label: text, x: box.x }));
+function columnsOf(line: Line, provider: string, aliases: readonly HeadingAlias[]): Column[] | undefined {
+  const columns = line.cells.map(({ text, box }) => {
+    const resolved = fieldOf(text, provider, aliases);
+    return { field: resolved?.field, unit: resolved?.unit, label: text, x: box.x };
+  });
   const labeled = columns.filter(({ field }) => field).length;
   const identifying = columns.some(({ field }) => field === "address" || field === "suite");
   return identifying && labeled >= 3 && labeled * 2 > columns.length ? columns : undefined;
@@ -212,7 +263,15 @@ function append(row: RawRow, column: Column, cell: Cell) {
   if (value) {
     value.text = `${value.text}\n${cell.text}`;
     value.cells.push(cell);
-  } else row.values.set(column.field, { text: cell.text, label: column.label, cells: [cell], page: row.page });
+  } else {
+    row.values.set(column.field, {
+      text: cell.text,
+      label: column.label,
+      cells: [cell],
+      page: row.page,
+      ...(column.unit && { unit: column.unit }),
+    });
+  }
 }
 
 type Table = { rows: RawRow[]; consumed: Set<Line>; columns: Column[] | undefined; previous: Line | undefined };
@@ -241,8 +300,8 @@ function addDataLine(table: Table, line: Line, columns: Column[]) {
   table.rows.push(row);
 }
 
-function readTableLine(table: Table, line: Line) {
-  const header = columnsOf(line);
+function readTableLine(table: Table, line: Line, provider: string, aliases: readonly HeadingAlias[]) {
+  const header = columnsOf(line, provider, aliases);
   if (header) {
     table.columns = header;
     return true;
@@ -260,13 +319,13 @@ function readTableLine(table: Table, line: Line) {
   return true;
 }
 
-function tableRows(pages: Line[][]) {
+function tableRows(pages: Line[][], provider: string, aliases: readonly HeadingAlias[]) {
   const table: Table = { rows: [], consumed: new Set(), columns: undefined, previous: undefined };
   for (const page of pages) {
     if (!page.some(({ cells }) => cells.some(({ text }) => /\(continued\)/i.test(text)))) table.columns = undefined;
     table.previous = undefined;
     for (const line of page) {
-      const inTable = readTableLine(table, line);
+      const inTable = readTableLine(table, line, provider, aliases);
       table.previous = inTable ? line : undefined;
       if (inTable) table.consumed.add(line);
     }
@@ -274,7 +333,7 @@ function tableRows(pages: Line[][]) {
   return table;
 }
 
-function keyValues(pages: Line[][], consumed: Set<Line>) {
+function keyValues(pages: Line[][], consumed: Set<Line>, provider: string, aliases: readonly HeadingAlias[]) {
   const values = new Map<Field, Value>();
   for (const line of pages.flat()) {
     if (consumed.has(line)) continue;
@@ -284,9 +343,15 @@ function keyValues(pages: Line[][], consumed: Set<Line>) {
     const [labelText, valueText] = split
       ? [split[1] ?? "", split[2] ?? ""]
       : [first.text, rest.map(({ text }) => text).join(" ")];
-    const field = fieldOf(labelText);
-    if (!field || !valueText.trim() || values.has(field)) continue;
-    values.set(field, { text: valueText, label: labelText, cells: split ? [first] : rest, page: line.page });
+    const resolved = fieldOf(labelText, provider, aliases);
+    if (!resolved || !valueText.trim() || values.has(resolved.field)) continue;
+    values.set(resolved.field, {
+      text: valueText,
+      label: labelText,
+      cells: split ? [first] : rest,
+      page: line.page,
+      ...(resolved.unit && { unit: resolved.unit }),
+    });
   }
   return values;
 }
@@ -354,6 +419,13 @@ function cropsOf(pages: SourcePage[], rows: ListingRow[]): ListingCrop[] {
   });
 }
 
+function parsedMatchesAliasUnit(parsed: unknown, expected: HeadingAliasUnit | undefined): boolean {
+  if (!expected) return true;
+  if (expected === "year") return typeof parsed === "number";
+  if (expected === "text") return typeof parsed === "string";
+  return Boolean(parsed && typeof parsed === "object" && "unit" in parsed && parsed.unit === expected);
+}
+
 function factsOf(
   anchor: string,
   value: (field: Field) => Value | undefined,
@@ -366,7 +438,7 @@ function factsOf(
     const found = value(field);
     if (!found) continue;
     const parsed = parsers[field](found.text.replace(/\n/g, " "), found.label, basis);
-    if (parsed === undefined) {
+    if (parsed === undefined || !parsedMatchesAliasUnit(parsed, found.unit)) {
       unresolved.push({ page: found.page, label: found.label, text: found.text, box: boundsOf(found.cells) });
       continue;
     }
@@ -386,13 +458,17 @@ function offeringOf(facts: ListingFacts, columns: Column[], hint: Offering | und
 }
 
 /** Turns the text, image and drawing positions of one listing PDF into review rows with evidence. */
-export function extractListings(pages: SourcePage[], file: ListingFile): ListingExtraction {
+export function extractListings(
+  pages: SourcePage[],
+  file: ListingFile,
+  aliases: readonly HeadingAlias[] = [],
+): ListingExtraction {
   const text = pages.flatMap(({ spans }) => spans.map(({ text }) => text)).join("\n");
   const signature = providers.find(([, pattern]) => pattern.test(text));
   const provider = signature?.[0] ?? generic;
   const laidOut = pages.map(lines);
-  const { rows: raw, consumed } = tableRows(laidOut);
-  const documentValues = keyValues(laidOut, consumed);
+  const { rows: raw, consumed } = tableRows(laidOut, provider, aliases);
+  const documentValues = keyValues(laidOut, consumed, provider, aliases);
   const documentAddress =
     documentValues.get("address") ??
     laidOut

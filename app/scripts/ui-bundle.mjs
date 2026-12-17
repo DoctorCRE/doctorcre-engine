@@ -24,6 +24,8 @@ const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 
 export const FORM_ENTRY = `${UI_SOURCE}/deal-room-forms.tsx`;
 const ACTIVITY_PHRASING_ENTRY = 'ui-activity-phrasing';
+const PRESENTATION_PDF_WORKER_ENTRY = 'ui-presentation-pdf-worker';
+const STANDALONE_UI_ENTRIES = new Set([ACTIVITY_PHRASING_ENTRY, PRESENTATION_PDF_WORKER_ENTRY]);
 export const UI_ENTRIES = {
   'ui-dom': 'dom',
   'ui-plain-activity': 'plain-activity',
@@ -103,6 +105,8 @@ export const UI_ENTRIES = {
   'ui-client-deals': 'client-deals',
   'ui-vendor-relationships': 'vendor-relationships',
   'ui-deal-client-portal': 'deal-client-portal',
+  'ui-presentation-builder': 'presentation/builder-shell',
+  [PRESENTATION_PDF_WORKER_ENTRY]: 'presentation/pdf-worker',
   'ui-client-portal-sign-in': 'client-portal/sign-in',
   'ui-timeline': 'timeline',
   'ui-deal-plan': 'deal-plan',
@@ -145,13 +149,15 @@ export async function uiBundle(readSource, entry = UI_ENTRY) {
 export async function uiAssets(readSource) {
   const result = await buildUi(readSource, {
     entryPoints: Object.fromEntries(Object.entries(UI_ENTRIES)
-      .filter(([name]) => name !== ACTIVITY_PHRASING_ENTRY)
+      .filter(([name]) => !STANDALONE_UI_ENTRIES.has(name))
       .map(([name, path]) => [name, `${UI_SOURCE}/${path}`])),
     splitting: true, outdir: 'js', entryNames: '[name].generated', chunkNames: 'ui-shared-[hash].generated',
   });
   const assets = new Map(result.outputFiles.map(file => [posix.relative(INSTALL, file.path), Buffer.from(file.contents)]));
-  // Deal deadlines read the static dependency graph under a bounded request budget.
-  assets.set(`js/${ACTIVITY_PHRASING_ENTRY}.generated.js`, await uiBundle(readSource, `${UI_SOURCE}/${UI_ENTRIES[ACTIVITY_PHRASING_ENTRY]}`));
+  // Deal deadlines read the static dependency graph under a bounded request budget; the PDF worker runs in a dedicated Worker context.
+  for (const name of STANDALONE_UI_ENTRIES) {
+    assets.set(`js/${name}.generated.js`, await uiBundle(readSource, `${UI_SOURCE}/${UI_ENTRIES[name]}`));
+  }
   assets.set(PORTAL_DEAL_ASSET, await uiBundle(readSource, PORTAL_DEAL));
   const worker = await buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: 'iife' });
   assets.set('public-shell/sw.js', Buffer.from(worker.outputFiles[0].contents));
