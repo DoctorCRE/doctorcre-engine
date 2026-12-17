@@ -267,12 +267,16 @@ for (const schema of [undefined, "next"]) {
 	});
 }
 
-test("Calendar keeps confirmed obligations after a win and client tasks on the party", async (t) => {
+test("Calendar keeps open-deal dates and only upcoming lease-lifecycle dates after a win, and client tasks on the party", async (t) => {
 	const fixture = copyTest();
 	await fixture.setup();
 	t.after(fixture.cleanup);
 	const lost = id(14);
 	const stepId = id(30);
+	const closedOption = id(60);
+	const closedPastOption = id(61);
+	const openPast = id(62);
+	const openCommencement = id(63);
 	await fixture.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${alex}', 'person', 'Example Partner');
@@ -298,6 +302,10 @@ test("Calendar keeps confirmed obligations after a win and client tasks on the p
 		insert into critical_date (id, deal_id, kind, due_on, source) values
 			('${pastDate}', '${closed}', 'lease_commencement', '2030-01-14', 'Example lease'),
 			('${closedDate}', '${closed}', 'rent_start', '2030-02-01', 'Example lease'),
+			('${closedOption}', '${closed}', 'option_notice', '2030-03-01', 'Example lease'),
+			('${closedPastOption}', '${closed}', 'option_notice', '2030-01-10', 'Example lease'),
+			('${openPast}', '${open}', 'rent_start', '2030-01-10', 'Example lease'),
+			('${openCommencement}', '${open}', 'lease_commencement', '2030-02-01', 'Example lease'),
 			('${automatedDate}', '${closed}', 'lease_end', '2030-02-01', 'Example draft'),
 			('${done}', '${closed}', 'other', '2030-02-01', 'Example completed'),
 			('${id(27)}', '${closed}', 'other', '2030-02-01', 'Example cancelled'),
@@ -325,14 +333,21 @@ test("Calendar keeps confirmed obligations after a win and client tasks on the p
 	);
 	assert.ok("critical_dates" in dates && "items" in list);
 	await t.test(
-		"Calendar places a passed won-deal date on its day, and the list leaves it out of Late",
+		"Calendar and its list leave out a win's execution and passed dates",
 		() => {
-			assert.deepEqual(rowIds(dates.critical_dates), [pastDate, closedDate]);
+			assert.deepEqual(rowIds(dates.critical_dates), [
+				openPast,
+				openCommencement,
+				closedOption,
+			]);
 			assert.deepEqual(
 				list.items
 					.filter((row) => row.source_kind === "critical_date")
 					.map((row) => [row.id, row.group_label]),
-				[[closedDate, "Later"]],
+				[
+					[openCommencement, "Later"],
+					[closedOption, "Later"],
+				],
 			);
 		},
 	);

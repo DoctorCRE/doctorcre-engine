@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "../answer.ts";
 import { failureKind, sqlState } from "../failure.ts";
 import { livePublishContext, publishLiveNotices } from "../live/publish.ts";
@@ -314,6 +314,13 @@ type CandidateWarning = {
 	kind: string;
 };
 
+export const POST_CLOSE_DATE_KINDS = [
+	"option_notice",
+	"option_window",
+	"lease_end",
+	"lease_expiration",
+] as const;
+
 export function selectDateDeals(db: Transaction<DB>) {
 	return db
 		.selectFrom("deal as d")
@@ -329,6 +336,27 @@ export function selectDateDeals(db: Transaction<DB>) {
 		);
 }
 
+export function selectDateCriticalDates(
+	db: Transaction<DB>,
+	today: string | RawBuilder<string>,
+) {
+	return selectDateDeals(db)
+		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")
+		.where((eb) =>
+			eb.or([
+				eb("state.cohort", "=", "open"),
+				eb.and([
+					eb("cd.kind", "in", POST_CLOSE_DATE_KINDS),
+					eb("cd.due_on", ">=", sql<string>`${today}::date`),
+				]),
+			]),
+		);
+}
+
+function centralDay(at: string) {
+	return sql<string>`(${at}::timestamptz at time zone 'America/Chicago')::date`;
+}
+
 async function sweepContractDateWarnings(
 	tx: Transaction<DB>,
 	now = new Date(),
@@ -336,22 +364,24 @@ async function sweepContractDateWarnings(
 	if (!(await hasWarningStorage(tx)))
 		return { summary: { created: 0, existing: 0 }, criticalDateIds: [] };
 	const nowIso = now.toISOString();
-	const dateDeals = selectDateDeals(tx).select(["d.id", "d.owner_user_id"]);
+	const openDates = selectDateCriticalDates(tx, centralDay(nowIso))
+		.where("cd.status", "=", "open")
+		.select(["cd.id", "cd.deal_id", "cd.due_on", "cd.kind", "d.owner_user_id"]);
 	const { rows: candidates } = await sql<CandidateWarning>`
 		with clock as (
 			select (${nowIso}::timestamptz at time zone 'America/Chicago')::date as today
 		), eligible as (
-			select cd.id as critical_date_id, d.id as deal_id, cd.due_on as applicable_due_on,
-				offsets.offset_days, d.owner_user_id as owner_id, cd.kind,
+			select cd.id as critical_date_id, cd.deal_id, cd.due_on as applicable_due_on,
+				offsets.offset_days, cd.owner_user_id as owner_id, cd.kind,
 				(cd.due_on - offsets.offset_days) as warning_on,
 				((cd.due_on - offsets.offset_days) + coalesce(pref.delivery_time, time '08:00'))
 					at time zone 'America/Chicago' as scheduled_for,
 				pref.effective_from
-			from (${dateDeals}) d
-			join app_user owner on owner.id = d.owner_user_id and owner.is_account_partner
-			join critical_date cd on cd.deal_id = d.id and cd.status = 'open' and isfinite(cd.due_on)
-			left join contract_date_warning_preference pref on pref.user_id = d.owner_user_id
+			from (${openDates}) cd
+			join app_user owner on owner.id = cd.owner_user_id and owner.is_account_partner
+			left join contract_date_warning_preference pref on pref.user_id = cd.owner_user_id
 			cross join lateral unnest(${activeOffsetsSql}) as offsets(offset_days)
+			where isfinite(cd.due_on)
 		)
 		select e.critical_date_id, e.deal_id, e.applicable_due_on::text,
 			e.offset_days::int as offset_days, e.owner_id, e.warning_on::text,
@@ -411,16 +441,15 @@ async function sweepContractDateWarnings(
 				${candidates.map((row) => row.offset_days <= 3)}::boolean[]
 			) as rows(user_id, deal_id, checklist_item_ref, due_on, what, urgent)
 		), near_deadlines as (
-			select d.owner_user_id as user_id, d.id as deal_id, 'critical-date:' || cd.id as checklist_item_ref,
+			select cd.owner_user_id as user_id, cd.deal_id, 'critical-date:' || cd.id as checklist_item_ref,
 				cd.due_on, 'Critical date needs attention' as what, true as urgent
-			from (${dateDeals}) d
-			join app_user owner on owner.id = d.owner_user_id and owner.is_account_partner
-			join critical_date cd on cd.deal_id = d.id and cd.status = 'open'
+			from (${openDates}) cd
+			join app_user owner on owner.id = cd.owner_user_id and owner.is_account_partner
 			cross join lateral (select (${nowIso}::timestamptz at time zone 'America/Chicago')::date as today) clock
 			where cd.due_on between clock.today and clock.today + 3
 				and not exists (
 					select from contract_date_warning w where w.critical_date_id = cd.id
-						and w.applicable_due_on = cd.due_on and w.owner_id = d.owner_user_id
+						and w.applicable_due_on = cd.due_on and w.owner_id = cd.owner_user_id
 						and w.offset_days <= 3 and w.warning_on <= clock.today
 				)
 		), notices as (
@@ -546,10 +575,10 @@ function buildPushPayload(
 	};
 }
 
-function currentWarningOccurrence(tx: Transaction<DB>) {
+function currentWarningOccurrence(tx: Transaction<DB>, at: string) {
 	return sql`cd.status = 'open' and cd.due_on = w.applicable_due_on
 		and d.owner_user_id = w.owner_id and owner.is_account_partner
-		and d.id in (${selectDateDeals(tx).select("d.id")})
+		and cd.id in (${selectDateCriticalDates(tx, centralDay(at)).select("cd.id")})
 		and w.offset_days = any(${activeOffsetsSql})`;
 }
 
@@ -573,7 +602,7 @@ export async function currentContractWarningPush(
 			and u.due_on = w.applicable_due_on
 		where w.id = ${id}::uuid and w.owner_id = ${userId}::uuid
 			and w.warning_on = (${at}::timestamptz at time zone 'America/Chicago')::date
-			and ${currentWarningOccurrence(tx)}
+			and ${currentWarningOccurrence(tx, at)}
 			and coalesce(pref.push_enabled, true)
 			and u.read_at is null
 			and not exists (
@@ -622,7 +651,7 @@ async function claimNextWarningPush(
 			w.owner_id, w.warning_on::text, w.effective_scheduled_for::text as scheduled_for,
 			w.dedupe_key, cd.kind, w.push_payload,
 			(w.warning_on < clock.today) as missed_day,
-			(${currentWarningOccurrence(tx)}) as still_eligible,
+			(${currentWarningOccurrence(tx, nowIso)}) as still_eligible,
 			(
 				w.push_state = 'pending'
 				and pref.effective_from is not null
@@ -876,7 +905,7 @@ export async function readCalendarDateWarnings(
 			and owner.is_account_partner
 			and w.warning_on <= ${today}::date
 			and cd.due_on >= ${today}::date
-			and d.id in (${selectDateDeals(db).select("d.id")})
+			and cd.id in (${selectDateCriticalDates(db, today).select("cd.id")})
 		order by w.warning_on, cd.due_on, w.offset_days desc, w.id
 	`.execute(db);
 

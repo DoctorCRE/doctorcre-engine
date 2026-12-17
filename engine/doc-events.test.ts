@@ -175,6 +175,40 @@ test("only confirmed open dates enter their Central windows and carry the deadli
 	);
 });
 
+test("dates ahead skip lost and parked deals and keep only lease-lifecycle dates after a win", async (t) => {
+	const { write, deal, sweep, db, owner } = await fixture(t);
+	const closed = randomUUID(),
+		lost = randomUUID(),
+		parked = randomUUID();
+	await write(`insert into phase (slug, label) values ('closed', 'Closed'), ('dead', 'Dead');
+ insert into deal (id, name, owner_user_id) values ('${closed}', 'Example Won', '${owner}'),
+  ('${lost}', 'Example Lost', '${owner}'), ('${parked}', 'Example Paused', '${owner}');
+ insert into deal_phase_change (deal_id, phase, happened_at) values ('${closed}', 'closed', '2026-03-01T20:00Z');
+ insert into deal_phase_change (deal_id, phase, happened_at, reason) values ('${lost}', 'dead', '2026-03-01T20:00Z', 'Example withdrawal');
+ update deal set parking_reason = 'client_paused' where id = '${parked}';
+ insert into critical_date (deal_id, kind, due_on, source)
+ select d.id, k, date '2026-04-08', d.label || ' ' || k
+ from (values ('${deal}'::uuid, 'open'), ('${closed}', 'won'), ('${lost}', 'lost'), ('${parked}', 'parked')) d(id, label)
+ cross join unnest(array['lease_commencement', 'rent_start', 'option_notice', 'lease_end']) k;
+ update critical_date set status = 'open'`);
+	await sweep("2026-03-09T05:00Z");
+	const { rows } = await db.query(
+		`select cd.source from doc_event e join critical_date cd on cd.id = e.record_id
+ where e.kind = 'date_ahead' order by cd.source`,
+	);
+	assert.deepEqual(
+		rows.map((r) => r.source),
+		[
+			"open lease_commencement",
+			"open lease_end",
+			"open option_notice",
+			"open rent_start",
+			"won lease_end",
+			"won option_notice",
+		],
+	);
+});
+
 test("no next step counts two Central weekdays from closure or creation and ignores open steps", async (t) => {
 	const { write, deal, sweep, db, owner } = await fixture(t);
 	const empty = randomUUID(),

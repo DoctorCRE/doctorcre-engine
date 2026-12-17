@@ -23,7 +23,12 @@ import { readOldRecordNames } from "../old-record-names.ts";
 import { asText, type Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { currentDateSource } from "./date-review.ts";
-import { readCalendarDateWarnings, selectDateDeals } from "./date-warnings.ts";
+import {
+	POST_CLOSE_DATE_KINDS,
+	readCalendarDateWarnings,
+	selectDateCriticalDates,
+	selectDateDeals,
+} from "./date-warnings.ts";
 
 const labels = new Map([
 	["loi_expiry", "LOI expiry"],
@@ -118,6 +123,8 @@ export async function readNextCalendarDates(
 			"cd.deal_id",
 			"=",
 			sql<string>`any(case when cd.status = 'open'
+					and cd.kind in (${sql.join(POST_CLOSE_DATE_KINDS)})
+					and cd.due_on >= ${viewer.today}::date
 				then array(select id from date_deals)
 				else array(select id from date_deals where cohort = 'open')
 			end)`,
@@ -341,8 +348,7 @@ async function readListRows(
 	{ owner, group, limit, cursor, source }: ListInput,
 	today: string,
 ) {
-	const criticalDates = selectDateDeals(db)
-		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")
+	const criticalDates = selectDateCriticalDates(db, today)
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.where("cd.status", "=", "open")
 		.where(sql<boolean>`isfinite(cd.due_on) and cd.due_on >= ${today}::date`)

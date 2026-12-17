@@ -211,7 +211,7 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 		"2026-06-21",
 	);
 	const rentStartId = await fx.addConfirmedDate(
-		fx.closedDeal,
+		fx.deal,
 		"rent_start",
 		"2026-06-22",
 	);
@@ -296,22 +296,25 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 	assert.equal(delivered.length, expectedHits.length);
 });
 
-test("a win with a legacy parking reason warns once per open date without a lease version", async (t) => {
+test("a win warns only for its upcoming lease-lifecycle dates, even with a legacy parking reason", async (t) => {
 	const fx = await warningFixture(t);
 	await fx.setPushPreference(partnerA, { pushToDevice: true });
-	const first = await fx.addConfirmedDate(
+	const optionNotice = await fx.addConfirmedDate(
 		closedDeal,
-		"lease_commencement",
-		"2026-06-09",
+		"option_notice",
+		"2026-07-02",
 	);
-	const second = await fx.addConfirmedDate(
+	const leaseEnd = await fx.addConfirmedDate(
 		closedDeal,
-		"rent_start",
-		"2026-06-17",
+		"lease_end",
+		"2026-09-08",
 	);
-	await fx.addProposedDate(closedDeal, "other", "2026-06-17");
+	await fx.addConfirmedDate(closedDeal, "lease_commencement", "2026-06-09");
+	await fx.addConfirmedDate(closedDeal, "rent_start", "2026-06-17");
+	await fx.addConfirmedDate(closedDeal, "option_notice", "2026-06-01");
+	await fx.addProposedDate(closedDeal, "lease_end", "2026-09-08");
 	for (const resolution of ["done", "dropped"]) {
-		const id = await fx.addConfirmedDate(closedDeal, "other", "2026-06-17");
+		const id = await fx.addConfirmedDate(closedDeal, "lease_end", "2026-09-08");
 		const [status] = await fx.save(joeCaller, `critical-dates/${id}/resolve`, {
 			idempotency_key: randomUUID(),
 			resolution,
@@ -319,6 +322,14 @@ test("a win with a legacy parking reason warns once per open date without a leas
 		});
 		assert.equal(status, 200);
 	}
+	const openPast = await fx.addConfirmedDate(deal, "rent_start", "2026-06-01");
+	const openCommencement = await fx.addConfirmedDate(
+		deal,
+		"lease_commencement",
+		"2026-06-17",
+	);
+	await fx.addConfirmedDate(fx.parkedDeal, "lease_end", "2026-09-08");
+	await fx.addConfirmedDate(lostDeal, "lease_end", "2026-09-08");
 	await fx.db.query(`begin;
 		set local engine.user_id = '${partnerA}';
 		update deal set parking_reason = 'client_paused' where id = '${closedDeal}';
@@ -332,10 +343,33 @@ test("a win with a legacy parking reason warns once per open date without a leas
 		},
 	};
 	const now = "2026-06-10T14:00:00Z";
-	await fx.runAt("2026-06-02T14:00:00Z", sender);
-	assert.equal((await fx.runAt(now, sender)).sweep.created, 1);
-	assert.equal((await fx.runAt(now, sender)).sweep.existing, 1);
-	assert.deepEqual(delivered, [first, second]);
+	assert.equal(
+		(await fx.runAt("2026-06-02T14:00:00Z", sender)).sweep.created,
+		1,
+	);
+	assert.equal((await fx.runAt(now, sender)).sweep.created, 2);
+	assert.equal((await fx.runAt(now, sender)).sweep.existing, 2);
+	assert.equal(
+		(await fx.runAt("2026-06-15T14:00:00Z", sender)).sweep.created,
+		0,
+	);
+	assert.deepEqual(delivered.slice(0, 1), [optionNotice]);
+	assert.deepEqual(
+		delivered.slice(1).sort(),
+		[leaseEnd, openCommencement].sort(),
+	);
+	const { rows: reminders } = await fx.db.query(
+		"select checklist_item_ref from home_update order by checklist_item_ref",
+	);
+	assert.deepEqual(
+		reminders.map((row) => row.checklist_item_ref),
+		[
+			`contract-date-warning:${leaseEnd}:90`,
+			`contract-date-warning:${openCommencement}:7`,
+			`contract-date-warning:${optionNotice}:30`,
+			`critical-date:${openCommencement}`,
+		].sort(),
+	);
 
 	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
 		readNextCalendarDates(tx, partnerA, now),
@@ -343,22 +377,92 @@ test("a win with a legacy parking reason warns once per open date without a leas
 	assert.ok("date_warnings" in calendar);
 	assert.deepEqual(
 		calendar.critical_dates.map((date) => date.id),
-		[first, second],
+		[openPast, openCommencement, optionNotice, leaseEnd],
 	);
 	assert.deepEqual(
 		calendar.date_warnings.map((warning) => warning.critical_date_id),
-		[second],
+		[optionNotice, openCommencement, leaseEnd],
 	);
+});
+
+test("a deal won after its warnings are created cancels execution-date pushes and keeps lease-lifecycle pushes", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(partnerA, { pushToDevice: true });
+	const rentStart = await fx.addConfirmedDate(
+		dealTwo,
+		"rent_start",
+		"2026-06-17",
+	);
+	const leaseEnd = await fx.addConfirmedDate(
+		dealTwo,
+		"lease_end",
+		"2026-09-08",
+	);
+	assert.equal((await fx.runAt("2026-06-10T12:00:00Z")).sweep.created, 2);
+	await fx.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${dealTwo}', '2026-06-10T12:30:00Z', 'closed');
+		commit;`);
+
+	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
+		readNextCalendarDates(tx, partnerA, "2026-06-10T12:45:00Z"),
+	);
+	assert.ok("date_warnings" in calendar);
+	assert.deepEqual(
+		calendar.date_warnings.map((warning) => warning.critical_date_id),
+		[leaseEnd],
+	);
+	const delivered: string[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload.critical_date_id);
+			return { status: "delivered" };
+		},
+	};
+	const at8am = await fx.runAt("2026-06-10T13:00:00Z", sender);
+	assert.equal(at8am.push.delivered, 1);
+	assert.equal(at8am.push.cancelled, 1);
+	assert.deepEqual(delivered, [leaseEnd]);
+	const { rows } = await fx.db.query(
+		"select push_state from contract_date_warning where critical_date_id = $1",
+		[rentStart],
+	);
+	assert.deepEqual(rows, [{ push_state: "cancelled" }]);
 });
 
 test("won deals release only date reminders to Updates and immediate attention", async (t) => {
 	const fx = await warningFixture(t);
+	const [, current] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{},
+		"GET",
+	);
+	const [saved] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: current.base_version,
+			offsets: { ...INITIAL_WARNING_OFFSETS, option_notice: [3] },
+		},
+	);
+	assert.equal(saved, 200);
+	await fx.db.query(
+		"update contract_date_warning_preference set effective_from = '2026-12-01T00:00:00Z' where user_id = $1",
+		[partnerA],
+	);
 	const warning = await fx.addConfirmedDate(
 		closedDeal,
-		"loi_expiry",
+		"option_notice",
 		"2026-12-05",
 	);
-	const deadline = await fx.addConfirmedDate(closedDeal, "other", "2026-12-04");
+	const deadline = await fx.addConfirmedDate(
+		closedDeal,
+		"lease_end",
+		"2026-12-04",
+	);
 	const step = randomUUID();
 	const update = randomUUID();
 	await fx.db.query(`begin;
@@ -393,9 +497,9 @@ test("won deals release only date reminders to Updates and immediate attention",
 test("date reminders leave Home at Central midnight after their date while a late step stays late", async (t) => {
 	const fx = await warningFixture(t);
 	const loi = await fx.addConfirmedDate(deal, "loi_expiry", "2026-12-05");
-	const rentStart = await fx.addConfirmedDate(
+	const leaseEnd = await fx.addConfirmedDate(
 		closedDeal,
-		"rent_start",
+		"lease_end",
 		"2026-12-04",
 	);
 	const step = randomUUID();
@@ -407,7 +511,7 @@ test("date reminders leave Home at Central midnight after their date while a lat
 	await fx.runAt("2026-12-02T14:00:00Z");
 	const dateRefs = [
 		`contract-date-warning:${loi}:3`,
-		`critical-date:${rentStart}`,
+		`critical-date:${leaseEnd}`,
 	];
 	const readAt = async (iso: string) => {
 		t.mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
