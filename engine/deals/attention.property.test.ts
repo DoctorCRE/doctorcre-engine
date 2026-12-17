@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { sql } from "kysely";
 import { connect } from "../reader.ts";
 import { copyTest } from "../test-copy.ts";
-import { unansweredBoardMail } from "./attention.ts";
+import { boardUnansweredSql } from "./next-board.ts";
 
 const options = { seed: 20261205, numRuns: 25 };
 const day = 86_400_000;
@@ -59,8 +59,11 @@ test("unanswered deal mail falls due two working days after its Chicago date", a
 						const { rows } = await sql<{ due: string }>`
 							with board_activities (deal_id, id, happened_at, kind) as (
 								values (${deal}::uuid, ${email}::uuid, ${happenedAt}::timestamptz, 'email')
+							),
+							board_active_open (deal_id) as (
+								values (${deal}::uuid)
 							)
-							select due::text from (${unansweredBoardMail}) waiting
+							select due::text from ${boardUnansweredSql} waiting
 						`.execute(tx);
 						assert.deepEqual(rows, [{ due }]);
 					},

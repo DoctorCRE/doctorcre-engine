@@ -22,7 +22,6 @@ import {
 	attentionReleaseAllows,
 	type ReleasedAttentionItem,
 } from "./attention-sweeps.ts";
-import { homeDisplayDeal } from "./home-deal-context.ts";
 import {
 	decisionPosition,
 	decisionSource,
@@ -267,11 +266,19 @@ const mailSource = sql<
 >`coalesce(${mailGroup}, 'conversation:' || lead_email.conversation_id)`;
 const sourceKey = decisionSource("p", mailSource);
 
-// Change rows are read under row security, which keeps a correlated `record = ...` lookup off the change_record index, so read each table's versions in one pass.
+// Change rows are read under row security, which keeps a correlated `record = ...` lookup off the change_record index, so materialize once and hash-join.
 const changeVersions = (table: string, records: RawBuilder<unknown>) => sql`
-	select (c.record ->> 'id')::uuid as record_id, max(c.id) as change_id from change c
-	where c.table_name = ${table}
-		and c.record = any(array(select jsonb_build_object('id', id) from ${records}))
+	with keys as materialized (
+		select distinct jsonb_build_object('id', id) as record from ${records}
+	), scoped_change as materialized (
+		select c.record, c.id
+		from change c
+		where c.table_name = ${table}
+			and exists (select from keys)
+	)
+	select (c.record ->> 'id')::uuid as record_id, max(c.id) as change_id
+	from scoped_change c
+	join keys on keys.record = c.record
 	group by c.record
 `;
 
@@ -285,10 +292,39 @@ function draftRows(
 	approvedWork?: readonly string[] | "owner-session",
 ) {
 	return sql`
-		with drafts as (
-			select r.id, r.status, r.sent_at, delivery.sent_confirmed, r.failure_reason, r.revision::text as source_version,
+		with candidate_drafts as materialized (
+			select r.id, r.status, r.sent_at, r.failure_reason, r.revision, r.changed_at, r.created_at,
+				r.owner_user_id, r.email_activity_id, r.evidence, r.to_address, r.decided_at,
+				release.outcome,
+				delivery.sent_confirmed,
 				coalesce(release.scheduled_for = release.ready_at and release.dispatched_at is null
-					and release.review_required_at is null and release.outcome = 'pending', false) as schedule_waiting,
+					and release.review_required_at is null and release.outcome = 'pending', false) as schedule_waiting
+			from reply_draft r
+			left join reply_draft_release release on release.draft_id = r.id
+				and release.approved_revision = r.revision
+			cross join lateral (select r.status = 'sent' and release.outcome is not distinct from 'confirmed_sent' as sent_confirmed) delivery
+			where r.owner_user_id = ${userId}::uuid
+				and ${standaloneReplyDraft(approvedWork)}
+				${at ? sql`and (r.status <> 'pending' or ${attentionReleaseAllows(userId, "reply_draft", sql.ref("r.id"), at)})` : sql``}
+				${draftId ? sql`and r.id = ${draftId}` : sql``}
+				${releasedIds ? sql`and r.id = any(${releasedIds}::uuid[])` : sql``}
+				and ${sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
+					requireMailbox: requireMailbox || replyDraftNeedsMailbox,
+				})}
+				and r.status in ('pending', 'approved', 'failed', 'sent')
+				and not (r.status = 'sent' and delivery.sent_confirmed and not coalesce(r.sent_at >= now() - interval '7 days', false))
+		),
+		draft_deals as (
+			select about.activity_id, (array_agg(about.deal_id))[1] as deal_id
+			from activity_about about
+			where about.activity_id in (select email_activity_id from candidate_drafts)
+				and about.deal_id is not null
+			group by about.activity_id
+			having count(*) = 1
+		),
+		drafts as (
+			select r.id, r.status, r.sent_at, r.sent_confirmed, r.failure_reason, r.revision::text as source_version,
+				r.schedule_waiting,
 				${mailGroup} as mail_group, 'email:' || md5(${mailGroup}) as mail_card_id,
 				${repliedFromOutlook} as replaced,
 				exists (select from home_mark m where m.user_id = r.owner_user_id
@@ -299,36 +335,18 @@ function draftRows(
 				coalesce(d.name, ${senderLabel("e")}) as context_label,
 				'/deals?deal=' || d.id as open_url,
 				row_number() over (
-					partition by delivery.sent_confirmed, e.conversation_id,
-						case when e.conversation_id is null or delivery.sent_confirmed then e.activity_id end
-					order by (release.outcome is not distinct from 'confirmed_sent'), (r.status = 'sent'), (r.status = 'approved') desc,
+					partition by r.sent_confirmed, e.conversation_id,
+						case when e.conversation_id is null or r.sent_confirmed then e.activity_id end
+					order by (r.outcome is not distinct from 'confirmed_sent'), (r.status = 'sent'), (r.status = 'approved') desc,
 						a.happened_at desc, a.id desc
 				) as position
-			from reply_draft r
-			left join reply_draft_release release on release.draft_id = r.id
-				and release.approved_revision = r.revision
-			cross join lateral (select r.status = 'sent' and release.outcome is not distinct from 'confirmed_sent' as sent_confirmed) delivery
+			from candidate_drafts r
 			join email e on e.activity_id = r.email_activity_id
 			join activity a on a.id = e.activity_id
-			left join deal d on d.id = (
-				select (array_agg(about.deal_id))[1]
-				from activity_about about
-				where about.activity_id = a.id and about.deal_id is not null
-				having count(*) = 1
-			)
-			where r.owner_user_id = ${userId}::uuid
-				and ${standaloneReplyDraft(approvedWork)}
-				${at ? sql`and (r.status <> 'pending' or ${attentionReleaseAllows(userId, "reply_draft", sql.ref("r.id"), at)})` : sql``}
-				${draftId ? sql`and r.id = ${draftId}` : sql``}
-				${releasedIds ? sql`and r.id = any(${releasedIds}::uuid[])` : sql``}
+			left join draft_deals dd on dd.activity_id = a.id
+			left join deal d on d.id = dd.deal_id
+			where true
 				${mailGroups ? sql`and ${mailGroup} in (${mailGroups})` : sql``}
-				and ${sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
-					requireMailbox: requireMailbox || replyDraftNeedsMailbox,
-				})}
-				and (
-					r.status in ('pending', 'approved', 'failed')
-					or (r.status = 'sent' and (not delivery.sent_confirmed or r.sent_at >= now() - interval '7 days'))
-				)
 				${
 					!draftId
 						? sql`and not exists (
@@ -347,7 +365,7 @@ function draftRows(
 				}
 		),
 		-- A replaced or dropped draft keeps its rank so an older draft in the same conversation stays hidden.
-		shown as (select * from drafts where position = 1 and not replaced and not dropped)
+		shown as materialized (select * from drafts where position = 1 and not replaced and not dropped)
 		select shown.*, coalesce(version.change_id, 0) as draft_change_id
 		from shown left join (${changeVersions("reply_draft", sql`shown`)}) version on version.record_id = shown.id
 	`;
@@ -734,6 +752,7 @@ function homeReviewGroups(
 		released,
 		requireMailbox,
 		urgentDealContext,
+		dealContext,
 		approvedWork,
 	}: {
 		dashboard?: boolean;
@@ -743,12 +762,14 @@ function homeReviewGroups(
 		released?: readonly ReleasedAttentionItem[] | undefined;
 		requireMailbox?: boolean | undefined;
 		urgentDealContext?: boolean | undefined;
+		dealContext?: boolean | undefined;
 		approvedWork?: readonly string[] | "owner-session" | undefined;
 	} = {},
 ) {
 	const mailGroups =
 		emailActivityIds &&
 		sql`select ${mailGroup} from email e where e.activity_id = any(${emailActivityIds}::uuid[])`;
+	const needDealState = Boolean(dealContext || urgentDealContext);
 	return sql`
 		with draft_groups as (${draftRows(
 			userId,
@@ -772,17 +793,27 @@ function homeReviewGroups(
 		)}),
 		suggestion_groups as (${suggestionRows(dashboard)}),
 		${
+			needDealState
+				? sql`review_deal_state as materialized (
+			select d.id, d.name::text as name, state.cohort, state.parked,
+				(state.cohort = 'open' and not state.parked) as active,
+				d.needs_attention
+			from deal d, deal_state state
+			where state.deal_id = d.id
+		),`
+				: sql``
+		}
+		${
 			urgentDealContext
 				? sql`mail_filings as materialized (
-			select f.activity_id, case when count(*) = 1 and bool_and(state.cohort = 'open' and not state.parked)
+			select f.activity_id, case when count(*) = 1 and bool_and(d.active)
 				then bool_or(d.needs_attention) end as flagged
 			from (
 				select activity_id from visible_suggestions where activity_kind = 'email' and status = 'pending'
 				union select email_activity_id from draft_groups
 			) mail
 			join activity_about f using (activity_id)
-			left join deal_state state on state.deal_id = f.deal_id
-			left join deal d on d.id = f.deal_id
+			left join review_deal_state d on d.id = f.deal_id
 			where f.deal_id is not null
 			group by f.activity_id
 		),`
@@ -835,14 +866,75 @@ const draftParty = sql<string | null>`(
 const mailDay = (at: string) =>
 	sql`(${at}::timestamptz at time zone 'America/Chicago')::date`;
 
+const reviewDecide = (
+	from: RawBuilder<unknown>,
+	sure = sql<boolean>`true`,
+) => sql<unknown>`(
+	select case when count(*) > 0 then jsonb_build_object('deal',
+		case when count(*) = 1 and bool_and(c.active) and ${sure}
+			then jsonb_build_object('id', min(c.id::text), 'name', min(c.name)) end) end
+	from (${from} limit 2) c
+)`;
+
+function reviewDisplayDeal({
+	explicit,
+	building,
+	source,
+	party,
+	hasEvidence = sql<boolean>`true`,
+}: {
+	explicit: RawBuilder<unknown>;
+	building: RawBuilder<unknown>;
+	source: Expression<string | null>;
+	party: RawBuilder<unknown>;
+	hasEvidence?: RawBuilder<boolean>;
+}) {
+	const unlinked = sql<boolean>`exists (
+		select from change removed
+		where ${source} is not null and removed.table_name = 'activity_about' and removed.action = 'delete'
+			and removed.changed_by_user_id is not null
+			and removed.old_value ->> 'activity_id' = ${source}::text
+			and removed.old_value ->> 'deal_id' is not null
+	)`;
+	return sql<HomeDisplayDeal | null>`nullif(coalesce(
+		case when ${hasEvidence} then ${reviewDecide(sql`
+			select d.id, d.name, d.active
+			from (${explicit}) ev(id)
+			join review_deal_state d on d.id = ev.id
+		`)} end,
+		case when ${hasEvidence} then ${reviewDecide(sql`
+			select d.id, d.name, d.active
+			from (${building}) ev(id)
+			join deal_property dp on dp.property_id = ev.id
+			join review_deal_state d on d.id = dp.deal_id and d.cohort = 'open'
+		`)} end,
+		case when ${source} is not null then ${reviewDecide(sql`
+			select d.id, d.name, d.active
+			from activity_about about
+			join review_deal_state d on d.id = about.deal_id
+			where about.activity_id = ${source}
+		`)} end,
+		case when ${hasEvidence} then ${reviewDecide(
+			sql`
+			select d.id, d.name, d.active
+			from (${party}) ev(id)
+			join deal_party dp on dp.party_id = ev.id and dp.role = 'client'
+			join review_deal_state d on d.id = dp.deal_id and d.cohort = 'open'
+		`,
+			sql`not ${unlinked}`,
+		)} end
+	) -> 'deal', 'null'::jsonb)`;
+}
+
 function replyDisplayDeal(
 	source = sql.ref<string | null>("card.email_activity_id"),
 ) {
-	return homeDisplayDeal({
+	return reviewDisplayDeal({
 		explicit: draftEvidence("deal_id", source),
 		building: draftEvidence("property_id", source),
 		source,
 		party: draftEvidence("party_id", source),
+		hasEvidence: sql<boolean>`card.suggestions is not null`,
 	});
 }
 
@@ -859,12 +951,13 @@ function dealMailMembers(draft: boolean) {
 				where card.status in ('pending', 'approved', 'failed')`
 					: sql`
 				union select r.id, r.email_activity_id
-				from reply_draft r where r.id = (card.fallback_reply_draft ->> 'id')::uuid and r.status in ('approved', 'failed')`
+				from reply_draft r where card.fallback_reply_draft is not null
+					and r.id = (card.fallback_reply_draft ->> 'id')::uuid and r.status in ('approved', 'failed')`
 			}
 		), deal_flags as materialized (
 			select mail.activity_id,
 				case when filed.activity_id is not null then filed.flagged
-					else (select d.needs_attention from deal d
+					else (select d.needs_attention from review_deal_state d
 						where d.id = (${replyDisplayDeal(sql.ref("mail.activity_id"))} ->> 'id')::uuid)
 				end as flagged
 			from (select distinct activity_id from members) mail
@@ -907,11 +1000,13 @@ function suggestionCards(
 	urgencyAt?: string,
 ) {
 	const target = cardDeal("card.reference");
-	const displayDeal = homeDisplayDeal({
-		explicit: target("deal_id"),
-		building: target("property_id"),
+	const one = (value: RawBuilder<string | null>) =>
+		sql`select ${value} as id where ${value} is not null`;
+	const displayDeal = reviewDisplayDeal({
+		explicit: one(target("deal_id")),
+		building: one(target("property_id")),
 		source: sql.ref("card.activity_id"),
-		party: target("party_id"),
+		party: one(target("party_id")),
 	});
 	return sql<Suggestion>`
 		select card.*, ${summaryFields},
@@ -996,18 +1091,24 @@ function markedReviews<Row extends ReviewRow>(
 				where card.activity_kind = 'email' and answered.mail_group = card.mail_group)`
 			: sql`array[card.id]`;
 	return sql<Row & ReviewMark>`select * from (
-		with cards as (${rows}), answered as materialized (
+		with cards as materialized (${rows}), answered as materialized (
 			select answered.id, ${mailGroup} as mail_group
 			from proposal answered join email e on e.activity_id = answered.activity_id
-			where ${kind} = 'proposal' and answered.status = 'pending'
+			where ${kind} = 'proposal' and exists (select from cards)
+				and answered.status = 'pending'
 				and answered.kind in ('file_to_deal', 'possible_new_deal') and ${filedDealRequest("answered")}
+		), mark_keys as materialized (
+			select distinct jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', ${kind}::text, 'item_id', member.item_id) as record
+			from cards card cross join unnest(${members}) member(item_id)
+		), mark_change_rows as materialized (
+			select h.record, h.id
+			from change h
+			where exists (select from mark_keys)
+				and h.table_name = 'home_mark'
 		), marks as materialized (
 			select (h.record ->> 'item_id')::uuid as item_id, max(h.id) as mark_version
-			from change h
-			where h.table_name = 'home_mark' and h.record = any(array(
-				select jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', ${kind}::text, 'item_id', member.item_id)
-				from cards card cross join unnest(${members}) member(item_id)
-			))
+			from mark_change_rows h
+			join mark_keys k on k.record = h.record
 			group by h.record
 		)
 		select card.*, history.mark_version::text, coalesce(history.item_id, card.id) as mark_item_id,
@@ -1143,6 +1244,7 @@ export async function lockHomeReview(
 ) {
 	const groups = homeReviewGroups(userId, {
 		dashboard: kind === "reply_draft",
+		dealContext: true,
 		approvedWork: "owner-session",
 	});
 	const query =
@@ -1502,6 +1604,7 @@ export async function readHomeReviewCards(
 		released,
 		requireMailbox,
 		urgentDealContext: urgencyAt !== undefined,
+		dealContext: true,
 		approvedWork:
 			approvedWork ??
 			(requireMailbox ? await reviewApprovalScope(db) : undefined),
