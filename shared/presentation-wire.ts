@@ -1,5 +1,3 @@
-import type { ReleaseProjection } from "./presentation-release.ts";
-
 type Box = { x: number; y: number; width: number; height: number };
 type Point = [number, number];
 
@@ -181,6 +179,45 @@ export type PresentationDraft = {
 	properties: { id: string; address: string; name: string | null }[];
 };
 
+type Citation = {
+	provider: string;
+	reportDate?: string | undefined;
+	page?: number | undefined;
+};
+type ReleaseCandidate = {
+	id: string;
+	propertyId?: string | undefined;
+	identity: Omit<CandidateIdentity, "listingKey">;
+	offering: Offering;
+	facts: ListingFacts<Citation>;
+	locator?:
+		| { point: Point; precision: "approximate" | "reviewed_destination" }
+		| undefined;
+	media: { cropId: string; kind: "photo" | "floor_plan" }[];
+	websiteNote?: string | undefined;
+};
+type ReleaseFields = {
+	schemaVersion: 1;
+	templateVersion: number;
+	brand: {
+		name: string;
+		disclosure?: string | undefined;
+		primaryColor: string;
+		accentColor: string;
+		logoAssetId?: string | undefined;
+	};
+	assets: { id: string; sha256: string }[];
+};
+type WebsiteProjection = ReleaseFields & {
+	kind: "website";
+	candidates: ReleaseCandidate[];
+	compatibility: {
+		propertyId: string;
+		candidateId: string;
+		photoCropId?: string | undefined;
+	}[];
+};
+
 type WebsiteTarget = Extract<ReviewTarget, { kind: "website" }>;
 type TourTarget = Extract<ReviewTarget, { kind: "tour" }>;
 export type PresentationReviewRequest =
@@ -202,7 +239,7 @@ export type PresentationReview =
 	| {
 			kind: "website";
 			target: WebsiteTarget;
-			projection: Extract<ReleaseProjection, { kind: "website" }>;
+			projection: WebsiteProjection;
 			audience: PresentationAudienceMember[];
 			sharing: PresentationSharedProperty[];
 			url: string | null;
@@ -212,7 +249,7 @@ export type PresentationReview =
 			target: TourTarget;
 			timeZone: string;
 			stops: PresentationReviewStop[];
-			candidates: Extract<ReleaseProjection, { kind: "tour" }>["candidates"];
+			candidates: ReleaseCandidate[];
 			audience: PresentationAudienceMember[];
 	  };
 export type PresentationPublishRequest =
