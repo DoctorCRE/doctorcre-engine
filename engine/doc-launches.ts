@@ -46,6 +46,10 @@ const launchRules = {
 		launch: { kind: "lead", skill: "lead_outreach" },
 		ownClaude: noFiles("draft the outreach"),
 	},
+	presentation: {
+		launch: { kind: "deal", skill: "presentation" },
+		ownClaude: noFiles("edit the presentation"),
+	},
 	requirement_email: {
 		launch: { kind: "deal", skill: "requirement_email" },
 		ownClaude: noFiles("draft the requirement email"),

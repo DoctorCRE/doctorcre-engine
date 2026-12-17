@@ -10,6 +10,11 @@ import {
 	documentClauseHref,
 } from "./deals/document-comments.ts";
 import { readNextDealDocumentText } from "./deals/next-detail.ts";
+import { readPresentationDocSnapshot } from "./deals/presentation/doc-context.ts";
+import {
+	preparePresentationEditPayload,
+	presentationEditStageInput,
+} from "./deals/presentation/doc-edits.ts";
 import { agreementId } from "./deals/representation.ts";
 import { type AttentionSource, readDocAttention } from "./doc-attention.ts";
 import {
@@ -121,6 +126,7 @@ import {
 import { replyBasis, validateReplyBasis } from "./doc-reply-evidence.ts";
 import {
 	type DocSkillBindings,
+	type RecordSkill,
 	recordSkill,
 	type SkillArtifact,
 	stageSkillInput,
@@ -1309,7 +1315,9 @@ export function validateDocAnswer(
 			skill.skill !==
 				(savedArtifact.kind === "loi_comparison"
 					? "compare_lois"
-					: "client_website"))
+					: savedArtifact.kind === "presentation_edit"
+						? "presentation"
+						: "client_website"))
 	)
 		throw new Error("Use the artifact from this skill");
 	const tour = tourDeal !== undefined && kind === "answer";
@@ -1942,6 +1950,82 @@ export async function compositionSources(
 		return;
 	return state;
 }
+function registerSkillStageTool(
+	server: McpServer,
+	{
+		turnId,
+		skill,
+		skillBindings,
+		ownerDb,
+		partnerId,
+		state,
+		toolResult,
+	}: {
+		turnId: string;
+		skill: RecordSkill;
+		skillBindings: DocSkillBindings;
+		ownerDb: Transaction<DB> | undefined;
+		partnerId: string;
+		state: DocTurnClaimState;
+		toolResult: (value: unknown) => {
+			content: { type: "text"; text: string }[];
+		};
+	},
+) {
+	if (skill.skill === "presentation") {
+		if (!ownerDb) return;
+		server.registerTool(
+			"stage_skill_result",
+			{
+				description:
+					"Stage a structured presentation_edit against the current base_revision using only dropCandidate, setWebsiteOrder, setTourOrder, setSourcedFact, or setWebsiteNote. Publishing, asset approval, HTML/CSS, and guidance writes are unavailable. Return this tool's result verbatim as the answer proposal.",
+				inputSchema: presentationEditStageInput,
+			},
+			async (args) => {
+				if (!state.skill_read || state.failed)
+					throw new Error("Read the exact skill record first");
+				const artifact = await stageSkillResult(
+					turnId,
+					skill,
+					skillBindings,
+					args,
+					state.skill_artifact,
+					(input) =>
+						preparePresentationEditPayload(ownerDb, {
+							dealId: skill.id,
+							partnerId,
+							input,
+						}),
+				);
+				state.skill_artifact = artifact;
+				return toolResult(artifact);
+			},
+		);
+		return;
+	}
+	server.registerTool(
+		"stage_skill_result",
+		{
+			description:
+				"Stage website_revision for exact structured website content, website_preview for HTML only, or an Excel comparison. Return this tool's result verbatim as the answer proposal.",
+			inputSchema: stageSkillInput,
+		},
+		async (args) => {
+			if (!state.skill_read || state.failed)
+				throw new Error("Read the exact skill record first");
+			const artifact = await stageSkillResult(
+				turnId,
+				skill,
+				skillBindings,
+				args,
+				state.skill_artifact,
+			);
+			state.skill_artifact = artifact;
+			return toolResult(artifact);
+		},
+	);
+}
+
 export function registerDocTools(
 	server: McpServer,
 	{
@@ -2412,57 +2496,60 @@ export function registerDocTools(
 		);
 	}
 
-	server.registerTool(
-		"search_knowledge",
-		{
-			description:
-				"Find up to eight ranked knowledge cards by query, deal, or filter. Load selected items with read_knowledge_items before citing them.",
-			inputSchema: knowledgeSearchInput,
-		},
-		(filters) =>
-			readKnowledge(
-				async (db, { observe, incomplete }) => {
-					if (filters.deal_id && !canReadDeal(filters.deal_id))
-						return { status: "unavailable" };
-					const result = await searchDocKnowledge(db, filters);
-					if (result.cards)
-						await observeKnowledge(
-							db,
-							result.cards.flatMap((card) =>
-								card.newer_peer ? [card, card.newer_peer] : [card],
-							),
-							observe,
-						);
-					else incomplete();
-					return result;
-				},
-				{ optional: true },
-			),
-	);
-	server.registerTool(
-		"read_knowledge_items",
-		{
-			description:
-				"Load one to three knowledge items in order, including their full text, typed values, and citable evidence.",
-			inputSchema: knowledgeItemsInput,
-		},
-		(args) =>
-			readKnowledge(
-				async (db, { remember, observe, incomplete }) => {
-					if (args.deal_id && !canReadDeal(args.deal_id))
-						return { status: "unavailable" };
-					const result = await readKnowledgeItems(db, args, remember);
-					rememberGuidanceFacts(result.items);
-					for (const item of result.items) {
-						if (item.vendor_party_id)
-							observe({ kind: "vendor", id: item.vendor_party_id });
-						if (item.overrides.length) incomplete();
-					}
-					return result;
-				},
-				{ optional: true },
-			),
-	);
+	const presentationSkill = skill?.skill === "presentation";
+	if (!presentationSkill) {
+		server.registerTool(
+			"search_knowledge",
+			{
+				description:
+					"Find up to eight ranked knowledge cards by query, deal, or filter. Load selected items with read_knowledge_items before citing them.",
+				inputSchema: knowledgeSearchInput,
+			},
+			(filters) =>
+				readKnowledge(
+					async (db, { observe, incomplete }) => {
+						if (filters.deal_id && !canReadDeal(filters.deal_id))
+							return { status: "unavailable" };
+						const result = await searchDocKnowledge(db, filters);
+						if (result.cards)
+							await observeKnowledge(
+								db,
+								result.cards.flatMap((card) =>
+									card.newer_peer ? [card, card.newer_peer] : [card],
+								),
+								observe,
+							);
+						else incomplete();
+						return result;
+					},
+					{ optional: true },
+				),
+		);
+		server.registerTool(
+			"read_knowledge_items",
+			{
+				description:
+					"Load one to three knowledge items in order, including their full text, typed values, and citable evidence.",
+				inputSchema: knowledgeItemsInput,
+			},
+			(args) =>
+				readKnowledge(
+					async (db, { remember, observe, incomplete }) => {
+						if (args.deal_id && !canReadDeal(args.deal_id))
+							return { status: "unavailable" };
+						const result = await readKnowledgeItems(db, args, remember);
+						rememberGuidanceFacts(result.items);
+						for (const item of result.items) {
+							if (item.vendor_party_id)
+								observe({ kind: "vendor", id: item.vendor_party_id });
+							if (item.overrides.length) incomplete();
+						}
+						return result;
+					},
+					{ optional: true },
+				),
+		);
+	}
 
 	function registerAnswerTool() {
 		server.registerTool(
@@ -2568,7 +2655,7 @@ export function registerDocTools(
 		);
 	}
 
-	if (!readOnly) {
+	if (!readOnly && !presentationSkill) {
 		server.registerTool(
 			"draft_from_template",
 			{
@@ -2761,7 +2848,18 @@ export function registerDocTools(
 					state.skill_read = true;
 					state.step = `Looking up ${record.label}`;
 					await captureRecordFacts(db, record, facts, evidence);
-					return { ...facts, ...evidence.remember(record) };
+					const presentation =
+						skill.kind === "deal" && skill.skill === "presentation" && ownerDb
+							? await readPresentationDocSnapshot(ownerDb, {
+									dealId: skill.id,
+									partnerId,
+								})
+							: undefined;
+					return {
+						...facts,
+						...(presentation && { presentation }),
+						...evidence.remember(record),
+					};
 				});
 			},
 		);
@@ -2779,27 +2877,15 @@ export function registerDocTools(
 				proposeSave,
 			);
 		} else if (!readOnly && turnId && skillBindings) {
-			server.registerTool(
-				"stage_skill_result",
-				{
-					description:
-						"Stage website_revision for exact structured website content, website_preview for HTML only, or an Excel comparison. Return this tool's result verbatim as the answer proposal.",
-					inputSchema: stageSkillInput,
-				},
-				async (args) => {
-					if (!state.skill_read || state.failed)
-						throw new Error("Read the exact skill record first");
-					const artifact = await stageSkillResult(
-						turnId,
-						skill,
-						skillBindings,
-						args,
-						state.skill_artifact,
-					);
-					state.skill_artifact = artifact;
-					return toolResult(artifact);
-				},
-			);
+			registerSkillStageTool(server, {
+				turnId,
+				skill,
+				skillBindings,
+				ownerDb,
+				partnerId,
+				state,
+				toolResult,
+			});
 		}
 		registerDocumentRead();
 		registerAnswerTool();

@@ -183,10 +183,16 @@ const emailSkill = z.discriminatedUnion("kind", [
   vendorOutreach,
 ]);
 const outreachContext = z.union([leadOutreach, vendorOutreach]);
+const docDealSkill = z.enum([...dealSkill.options, "presentation"]);
+const docDealSkillSession = dealSkillSession.extend({ skill: docDealSkill });
+const docDealSkillNames: Record<z.infer<typeof docDealSkill>, string> = {
+  ...dealSkillNames,
+  presentation: "Edit presentation",
+};
 type RecordSkillSession =
   | z.infer<typeof leadOutreachSession>
   | z.infer<typeof vendorOutreachSession>
-  | z.infer<typeof dealSkillSession>;
+  | z.infer<typeof docDealSkillSession>;
 type VendorOutreachSession = z.infer<typeof vendorOutreachSession>;
 
 const emailRevisionContext = emailSkill.and(
@@ -201,7 +207,7 @@ const emailRevisionContext = emailSkill.and(
 const documentSkill = z.discriminatedUnion("kind", [
   skillContext.omit({ documents: true }).extend({
     kind: z.literal("deal"),
-    skill: dealSkill,
+    skill: docDealSkill,
   }),
   skillContext.omit({ documents: true }).extend({ kind: z.literal("lead"), skill: z.literal("lead_outreach") }),
 ]);
@@ -211,6 +217,7 @@ const documentPrompts = {
   client_website: "Drop MLS reports or paste property links",
   compare_lois: "Ask Doc or drop LOIs",
   requirement_email: "Ask Doc or drop a document",
+  presentation: "Ask Doc to edit this presentation",
   lead_outreach: "Ask Doc or drop a document",
 };
 const filedReceipt = filedDocument.omit({ extraction_id: true }).extend({
@@ -550,12 +557,54 @@ const fileArtifact = z.object({
   supersedes_id: z.guid().optional(),
 });
 const fileReceipt = z.object({ deal_id: z.guid(), document_id: z.guid(), href: z.string() });
+const presentationEditChange = z.discriminatedUnion("op", [
+  z.object({
+    op: z.literal("dropCandidate"),
+    candidateId: z.string(),
+    label: z.string(),
+    displayNumber: z.int().positive(),
+    removedStopIds: z.array(z.string()),
+  }),
+  z.object({
+    op: z.literal("setWebsiteOrder"),
+    candidateIds: z.array(z.string()),
+    labels: z.array(z.string()),
+    movedCandidateIds: z.array(z.string()),
+  }),
+  z.object({
+    op: z.literal("setTourOrder"),
+    stopIds: z.array(z.string()),
+    labels: z.array(z.string()),
+    infeasibleWarnings: z.array(z.string()),
+  }),
+  z.object({
+    op: z.literal("setSourcedFact"),
+    candidateId: z.string(),
+    label: z.string(),
+    fields: z.array(z.string()),
+  }),
+  z.object({
+    op: z.literal("setWebsiteNote"),
+    candidateId: z.string(),
+    label: z.string(),
+    fields: z.tuple([z.literal("websiteNote")]),
+    note: z.string().nullable(),
+  }),
+]);
 const skillProposal = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("website_publish"),
     ...artifactFields,
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
     shortlist: z.literal(true).optional(),
+  }),
+  z.object({
+    kind: z.literal("presentation_edit"),
+    ...artifactFields,
+    base_revision: z.int().min(0),
+    summary: z.string(),
+    changes: z.array(presentationEditChange).min(1),
+    guidance_refs: z.array(z.object({ itemId: z.string(), version: z.int().positive() })),
   }),
   fileArtifact.extend({ kind: z.literal("loi_comparison") }),
   fileArtifact.extend({
@@ -571,6 +620,13 @@ const skillReceipt = z.discriminatedUnion("kind", [
     kind: z.literal("website_publish"),
     deal_id: z.guid(),
     client_portal_url: z.string(),
+  }),
+  z.object({
+    kind: z.literal("presentation_edit"),
+    deal_id: z.guid(),
+    sha256: artifactFields.sha256,
+    base_revision: z.int().min(0),
+    revision: z.int().positive(),
   }),
   fileReceipt.extend({ kind: z.literal("loi_comparison") }),
   fileReceipt.extend({ kind: z.literal("document_template"), operation_id: z.guid().optional() }),
@@ -977,7 +1033,7 @@ function readStartingRecord(params: URLSearchParams, initialId: string | null) {
       linkedRecordRef.safeParse({ kind: "client", id: params.get("client") }).data ??
       linkedRecordRef.safeParse({ kind: "vendor", id: params.get("vendor") }).data)
     : undefined;
-  const initialDealSkill = dealSkill.safeParse(params.get("skill")).data;
+  const initialDealSkill = docDealSkill.safeParse(params.get("skill")).data;
   const recordContext =
     initialLinkedRecord?.kind === "vendor"
       ? ({ ...initialLinkedRecord, skill: "vendor_outreach" } satisfies z.infer<typeof vendorOutreach>)
@@ -3113,8 +3169,41 @@ function TurnEmailCard({
   );
 }
 
+function presentationChangeKey(change: z.infer<typeof presentationEditChange>) {
+  if ("candidateId" in change) return `${change.op}:${change.candidateId}`;
+  if ("candidateIds" in change) return `${change.op}:${change.candidateIds.join(",")}`;
+  return `${change.op}:${change.stopIds.join(",")}`;
+}
+
+function describePresentationChange(change: z.infer<typeof presentationEditChange>) {
+  switch (change.op) {
+    case "dropCandidate": {
+      const removed = change.removedStopIds.length ? ` · Removes stops: ${change.removedStopIds.join(", ")}` : "";
+      return `Drop #${change.displayNumber} · ${change.label} (${change.candidateId})${removed}`;
+    }
+    case "setWebsiteOrder":
+      return `Website order · ${change.labels.join(" → ")} (${change.candidateIds.join(", ")})`;
+    case "setTourOrder": {
+      const warnings = change.infeasibleWarnings.length ? ` · Warnings: ${change.infeasibleWarnings.join("; ")}` : "";
+      return `Tour order · ${change.labels.join(" → ")} (${change.stopIds.join(", ")})${warnings}`;
+    }
+    case "setSourcedFact":
+      return `Update ${change.fields.join(", ")} on ${change.label} (${change.candidateId})`;
+    case "setWebsiteNote":
+      return `${change.note === null ? "Clear" : "Set"} websiteNote on ${change.label} (${change.candidateId})`;
+  }
+}
+
 function matchesArtifactReceipt(result: SkillReceipt, artifact: SkillArtifact) {
   if (result.kind !== artifact.kind || result.deal_id !== artifact.deal_id) return false;
+  if (result.kind === "presentation_edit") {
+    return (
+      artifact.kind === "presentation_edit" &&
+      result.sha256 === artifact.sha256 &&
+      result.base_revision === artifact.base_revision &&
+      result.revision > result.base_revision
+    );
+  }
   if (result.kind !== "website_publish") return result.href === `/api/engine/documents/${result.document_id}`;
   const url = URL.parse(result.client_portal_url);
   return Boolean(
@@ -3384,6 +3473,7 @@ function SkillResultCard({
   const { kind, deal_id, sha256, preview_href } = artifact;
   const workbook = kind === "loi_comparison";
   const template = kind === "document_template" ? artifact : null;
+  const presentationEdit = kind === "presentation_edit" ? artifact : null;
   const namedDeal = template?.deal_name ?? dealLabel;
   const dealName = namedDeal ?? legacyDealName;
   const publication = kind === "website_publish";
@@ -3391,16 +3481,20 @@ function SkillResultCard({
   const review = preview.kind === "ready" ? preview.review : undefined;
   const combinedKey = z.object({ id: z.guid(), approval: z.guid() }).safeParse(readDraftJson(decision)).data;
   const pendingKey = z.guid().safeParse(decision).data;
-  const canConfirm = template
-    ? Boolean(dealName && (reviewed || pendingKey))
-    : reviewed && (!shortlist || Boolean(review && (!review.photos || photosApproved)));
-  const confirmLabel = template
-    ? pendingKey
-      ? "Retry filing"
-      : "Confirm & file"
-    : workbook
-      ? "File comparison"
-      : "Publish";
+  const canConfirm = presentationEdit
+    ? true
+    : template
+      ? Boolean(dealName && (reviewed || pendingKey))
+      : reviewed && (!shortlist || Boolean(review && (!review.photos || photosApproved)));
+  const confirmLabel = presentationEdit
+    ? "Apply edit"
+    : template
+      ? pendingKey
+        ? "Retry filing"
+        : "Confirm & file"
+      : workbook
+        ? "File comparison"
+        : "Publish";
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (kind !== "document_template" || namedDeal) return;
@@ -3527,15 +3621,22 @@ function SkillResultCard({
     setDecision(key);
     storage.write(key);
     try {
-      const edits = publication
+      const edits = presentationEdit
         ? {
             kind,
             deal_id,
             sha256,
-            slug: artifact.slug,
-            ...(review && { shortlist_review: { digest: review.digest, approve_photos: photosApproved } }),
+            base_revision: presentationEdit.base_revision,
           }
-        : { kind, deal_id, sha256, ...(approval && { mode: "both", approval_id: approval }) };
+        : publication
+          ? {
+              kind,
+              deal_id,
+              sha256,
+              slug: artifact.slug,
+              ...(review && { shortlist_review: { digest: review.digest, approve_photos: photosApproved } }),
+            }
+          : { kind, deal_id, sha256, ...(approval && { mode: "both", approval_id: approval }) };
       const { result } = await docFetch(confirmationPath(turnId), skillResult, {
         body: { edits, idempotency_key },
         signal: controller.signal,
@@ -3545,6 +3646,9 @@ function SkillResultCard({
       storage.write("");
       onSaved(result);
       if (result.kind === "loi_comparison" && artifact.kind === "loi_comparison") download(result.href, artifact.name);
+      if (result.kind === "presentation_edit") {
+        window.dispatchEvent(new CustomEvent("doctorcre-presentation-doc-applied", { detail: result }));
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       if (
@@ -3553,7 +3657,7 @@ function SkillResultCard({
       ) {
         setNotice(saveUncertain);
       } else {
-        if (template || (shortlist && error.status === 409)) {
+        if (template || ((shortlist || presentationEdit) && error.status === 409)) {
           storage.write("");
           setDecision("");
           setReviewed(false);
@@ -3638,6 +3742,11 @@ function SkillResultCard({
               Open published website
             </a>
           </>
+        ) : filed.kind === "presentation_edit" ? (
+          <p className="doc-chat__saved" data-tone="ok">
+            <Icon path={icons.check} />
+            <span>Applied to draft revision {filed.revision}</span>
+          </p>
         ) : filed.kind === "document_template" ? (
           <p className="doc-chat__saved" data-tone="ok">
             <Icon path={icons.check} />
@@ -3656,7 +3765,18 @@ function SkillResultCard({
         <>
           {publication && <p>Website name · {artifact.slug}</p>}
           {workbook && <p>{artifact.name}</p>}
-          {workbook || template ? (
+          {presentationEdit && (
+            <>
+              <p>{presentationEdit.summary}</p>
+              <p className="doc-chat__note">Base draft revision {presentationEdit.base_revision}</p>
+              <ul>
+                {presentationEdit.changes.map((change) => (
+                  <li key={presentationChangeKey(change)}>{describePresentationChange(change)}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {presentationEdit ? null : workbook || template ? (
             <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={() => void openFile()}>
               {workbook ? "Open comparison workbook" : "Download preview"}
             </button>
@@ -5591,7 +5711,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       outreachKind === "vendor"
         ? docFetch(path, vendorOutreachSession, { signal })
         : outreachKind === "deal"
-          ? docFetch(path, dealSkillSession, { signal })
+          ? docFetch(path, docDealSkillSession, { signal })
           : docFetch(path, leadOutreachSession, { signal });
     void session
       .then((session) => {
@@ -6527,7 +6647,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                         <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
                           Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
                         </a>
-                        {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
+                        {origin && origin.kind === "deal" && ` · ${docDealSkillNames[origin.skill]}`}
                       </span>
                     )}
                     {id && (
@@ -6659,6 +6779,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                 const candidate = answer?.proposal;
                 const skill =
                   candidate?.kind === "website_publish" ||
+                  candidate?.kind === "presentation_edit" ||
                   candidate?.kind === "loi_comparison" ||
                   candidate?.kind === "document_template";
                 const artifact = answer?.artifact ?? (skill ? candidate : null);

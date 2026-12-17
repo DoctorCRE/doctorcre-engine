@@ -26,6 +26,7 @@ import {
 	documentClauseContext,
 	projectDocumentClauseContext,
 } from "./deals/document-comments.ts";
+import { readPresentationGuidance } from "./deals/presentation/doc-context.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
 import {
@@ -986,6 +987,17 @@ async function claimDocTurn(
 			})
 			.where("id", "=", turn.id)
 			.execute();
+	const claimSkill = recordSkill.safeParse(claimContext).data;
+	const presentation_guidance =
+		!unavailable &&
+		claimSkill?.kind === "deal" &&
+		claimSkill.skill === "presentation"
+			? await readPresentationGuidance({
+					dealId: claimSkill.id,
+					partnerId: owner_user_id,
+					effectiveOn: calendar.today,
+				})
+			: [];
 	const home =
 		opinionContext || unavailable
 			? undefined
@@ -1012,6 +1024,7 @@ async function claimDocTurn(
 				: modelTurn,
 		preference_details,
 		...packet,
+		...(presentation_guidance.length > 0 && { presentation_guidance }),
 		...(ontology_publication && { ontology_publication }),
 		...model,
 		...dispatch,
