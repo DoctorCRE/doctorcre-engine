@@ -279,6 +279,47 @@ test("a saved board never paints for another partner", async (t) => {
   assert.deepEqual([...deals.painted], [dellDeal]);
 });
 
+test("Deals scripts that arrive after the board preload ended the session start nothing", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await deals.leave();
+
+  // Dell's session check in the preload ends Joe's page before the Deals scripts arrive. The ended page reloads once
+  // its private storage is cleared, so holding that clear keeps the page open until those scripts have run.
+  Object.assign(deals.data, { actor: "dell", csrf: "synthetic-dell" });
+  const ended = Promise.withResolvers<void>();
+  const ran = Promise.withResolvers<void>();
+  await deals.page.exposeFunction("holdPrivateStorageClear", () => {
+    ended.resolve();
+    return ran.promise;
+  });
+  await deals.page.exposeFunction("recordDealsScriptRan", () => ran.resolve());
+  await deals.page.addInitScript(() => {
+    const keys = CacheStorage.prototype.keys;
+    CacheStorage.prototype.keys = async function (this: CacheStorage) {
+      await Reflect.get(window, "holdPrivateStorageClear")();
+      return keys.call(this);
+    };
+  });
+  for (const script of ["**/js/app-shell.js", "**/js/pipeline.js"])
+    await deals.page.route(
+      script,
+      async (route) => {
+        await ended.promise;
+        const response = await route.fetch();
+        const body = await response.text();
+        await route.fulfill({
+          response,
+          body: script.endsWith("pipeline.js") ? `${body}\nvoid globalThis.recordDealsScriptRan();` : body,
+        });
+      },
+      { times: 1 },
+    );
+  await deals.visit();
+  await card(deals.page, dellDeal).waitFor();
+});
+
 test("ending the session erases the saved board", async (t) => {
   const deals = await openDeals(t);
   await deals.visit();

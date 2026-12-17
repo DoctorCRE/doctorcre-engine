@@ -5493,6 +5493,8 @@ function dealItemSheet() {
   return itemSheet;
 }
 async function boot() {
+  // The board preload can end the session before this script arrives, and that already replaced the page.
+  if (privateSession()?.revoked) return;
   mountPrefs();
   const resolved = resolveDealroomBoot(globalThis.location || { hostname: '', search: '' });
   if (incomingScope.has('deal') && dealsPageOrigin('review')) {
