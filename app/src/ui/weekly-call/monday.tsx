@@ -115,7 +115,6 @@ export function mountWeeklyCallMonday(
   const motion = new AbortController();
   host.addEventListener("pointermove", (event) => call?.move(samplePointer(host, event)), motion);
   host.addEventListener("pointerleave", () => call?.move(null), motion);
-  doc.defaultView?.addEventListener("pagehide", () => call?.leave(), motion);
   const stopRefresh = mountLiveRefresh(doc, ["weekly-call"], (notice) =>
     workspace.notifyLive(notice ?? { topic: "weekly_call" }),
   );
