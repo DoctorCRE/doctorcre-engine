@@ -28,6 +28,15 @@ import {
 	shortlistReviewDigest,
 	shortlistSelection,
 } from "./deals/client-website-shortlist.ts";
+import { applyPresentationEdits } from "./deals/presentation/commands.ts";
+import {
+	type PresentationEditStageInput,
+	presentationEditArtifactSchema,
+	presentationEditConfirmSchema,
+	presentationEditPayloadSchema,
+	presentationEditStageInput,
+	verifyPresentationGuidanceRefs,
+} from "./deals/presentation/doc-edits.ts";
 import { docFileBytes, docPreviewBase64 } from "./doc-file-binding.ts";
 import {
 	documentTemplateArtifact,
@@ -35,6 +44,8 @@ import {
 	templateMime,
 } from "./doc-file-templates.ts";
 import { isCompleteWorkbook } from "./doc-workbook.ts";
+import { failureKind } from "./failure.ts";
+import { hashedUuid } from "./lead-management/campaigns.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
@@ -64,7 +75,12 @@ export const recordSkill = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("deal"),
 		id: uuid,
-		skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
+		skill: z.enum([
+			"client_website",
+			"requirement_email",
+			"compare_lois",
+			"presentation",
+		]),
 	}),
 	z.object({
 		kind: z.literal("lead"),
@@ -111,6 +127,7 @@ export const stageSkillInput = z.union([
 		...sheetMetadata,
 		content_base64: docPreviewBase64,
 	}),
+	presentationEditStageInput,
 ]);
 type StageInput = z.infer<typeof stageSkillInput>;
 const binding = { deal_id: uuid, sha256: digest };
@@ -129,6 +146,7 @@ const skillArtifact = z.discriminatedUnion("kind", [
 		...artifactFields,
 		...sheetMetadata,
 	}),
+	presentationEditArtifactSchema,
 ]);
 export type SkillArtifact = z.infer<typeof skillArtifact>;
 const skillAnswer = z.object({
@@ -156,9 +174,11 @@ export const skillEdits = z.discriminatedUnion("kind", [
 		slug,
 		shortlist_review: shortlistApproval.optional(),
 	}),
+	presentationEditConfirmSchema,
 ]);
 type SkillEdits = z.infer<typeof skillEdits>;
 type WebsiteEdits = Extract<SkillEdits, { kind: "website_publish" }>;
+type PresentationEdits = Extract<SkillEdits, { kind: "presentation_edit" }>;
 
 type Bucket = NonNullable<AttachmentEnv["Bindings"]["DEAL_DOCUMENTS"]> & {
 	put(
@@ -189,26 +209,44 @@ export async function stageSkillResult(
 	env: DocSkillBindings,
 	input: StageInput,
 	prior: SkillArtifact | undefined,
+	preparePresentation?: (
+		input: PresentationEditStageInput,
+	) => Promise<z.infer<typeof presentationEditPayloadSchema>>,
 ): Promise<SkillArtifact> {
 	const { DEAL_DOCUMENTS: bucket } = env;
 	const { kind } = input;
 	if (
 		!bucket ||
-		(kind === "loi_comparison"
-			? context.skill !== "compare_lois"
-			: context.skill !== "client_website")
+		(kind === "presentation_edit"
+			? context.kind !== "deal" ||
+				context.skill !== "presentation" ||
+				!preparePresentation
+			: kind === "loi_comparison"
+				? context.skill !== "compare_lois"
+				: context.skill !== "client_website")
 	)
 		throw new Error("This skill result cannot be staged");
-	const bytes =
-		kind === "website_revision"
-			? Buffer.from(
-					JSON.stringify(
-						"shortlist" in input ? input.shortlist : input.properties,
-					),
-				)
-			: Buffer.from(input.content_base64, "base64");
-	if (kind === "website_revision" && bytes.length > 256 * 1024)
-		throw new Error("Use up to 256 KiB for the website revision");
+	let presentationPayload:
+		| z.infer<typeof presentationEditPayloadSchema>
+		| undefined;
+	let bytes: Buffer<ArrayBuffer>;
+	if (input.kind === "presentation_edit") {
+		if (!preparePresentation)
+			throw new Error("This skill result cannot be staged");
+		presentationPayload = await preparePresentation(input);
+		bytes = Buffer.from(JSON.stringify(presentationPayload));
+	} else if (input.kind === "website_revision") {
+		bytes = Buffer.from(
+			JSON.stringify("shortlist" in input ? input.shortlist : input.properties),
+		);
+	} else {
+		bytes = Buffer.from(input.content_base64, "base64");
+	}
+	if (
+		(kind === "website_revision" || kind === "presentation_edit") &&
+		bytes.length > 256 * 1024
+	)
+		throw new Error("Use up to 256 KiB for the staged skill revision");
 	const { sha256 } = docFileBytes(bytes);
 	const fields = {
 		deal_id: context.id,
@@ -216,7 +254,16 @@ export async function stageSkillResult(
 		preview_href: artifactHref(turn, sha256),
 	};
 	let result: SkillArtifact;
-	if (input.kind === "loi_comparison") {
+	if (presentationPayload !== undefined) {
+		result = {
+			kind: "presentation_edit",
+			...fields,
+			base_revision: presentationPayload.base_revision,
+			summary: presentationPayload.summary,
+			changes: presentationPayload.changes,
+			guidance_refs: presentationPayload.guidance_refs,
+		};
+	} else if (input.kind === "loi_comparison") {
 		if (!(await isCompleteWorkbook(bytes)))
 			throw new Error("Use a complete Excel workbook for the comparison");
 		const { name, document_kind, supersedes_id } = input;
@@ -253,7 +300,8 @@ export async function stageSkillResult(
 			contentType:
 				input.kind === "loi_comparison"
 					? sheetType
-					: input.kind === "website_revision"
+					: input.kind === "website_revision" ||
+							input.kind === "presentation_edit"
 						? "application/json"
 						: "text/html; charset=utf-8",
 		},
@@ -320,9 +368,11 @@ export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 	const type =
 		artifact.kind === "document_template"
 			? templateMime[artifact.format]
-			: file
-				? sheetType
-				: "text/html; charset=utf-8";
+			: artifact.kind === "presentation_edit"
+				? "application/json; charset=utf-8"
+				: file
+					? sheetType
+					: "text/html; charset=utf-8";
 	const structured =
 		artifact.kind === "website_publish"
 			? await renderStructuredWebsite(
@@ -336,6 +386,9 @@ export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 	return new Response(structured?.html ?? bytes, {
 		headers: {
 			"Content-Type": type,
+			...(artifact.kind === "presentation_edit" && {
+				"X-Presentation-Artifact-Sha256": sha256,
+			}),
 			...(structured && {
 				"X-Website-Artifact-Sha256": sha256,
 				"X-Website-Preview-Sha256": docFileBytes(Buffer.from(structured.html))
@@ -389,7 +442,11 @@ async function requireApproval(
 			? turn.skill !== "client_website" ||
 				edits.kind !== "website_publish" ||
 				proposal.slug !== edits.slug
-			: turn.skill !== "compare_lois")
+			: proposal.kind === "presentation_edit"
+				? turn.skill !== "presentation" ||
+					edits.kind !== "presentation_edit" ||
+					proposal.base_revision !== edits.base_revision
+				: turn.skill !== "compare_lois")
 	)
 		return fail(409, "target_changed");
 	return {
@@ -822,5 +879,111 @@ export async function publishDocSkillWebsite(
 	} finally {
 		if (!keep && staged?.created.length)
 			await staged.bucket.delete(staged.created);
+	}
+}
+
+function parsePresentationBytes(bytes: Uint8Array) {
+	try {
+		return presentationEditPayloadSchema.safeParse(
+			JSON.parse(new TextDecoder().decode(bytes)),
+		).data;
+	} catch (error) {
+		console.warn("presentation_artifact_parse_failed", failureKind(error));
+		return undefined;
+	}
+}
+
+export async function applyDocSkillPresentationEdit(
+	c: Context<SkillSaveEnv>,
+	turn: string,
+	key: string,
+	edits: PresentationEdits,
+) {
+	const writer = c.env.DATABASE_WRITER;
+	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+	const stamp = c.get("stamp");
+	if (!("user" in stamp) || !stamp.user)
+		return refuse(c, new Refusal(404, "not_found"));
+	const user = stamp.user;
+	try {
+		const checked = await nextTransaction(
+			writer.connectionString,
+			"save",
+			async (tx) => {
+				await stampNextSave(tx, stamp);
+				const { proposal, confirmationKey, owner } = await requireApproval(
+					tx,
+					turn,
+					edits,
+				);
+				if (proposal.kind !== "presentation_edit")
+					return fail(409, "no_proposal");
+				if (confirmationKey) {
+					if (confirmationKey === key) return { replaying: true as const };
+					return fail(409, "already_confirmed");
+				}
+				if (
+					!(await verifyPresentationGuidanceRefs(
+						{ dealId: edits.deal_id, partnerId: owner },
+						proposal.guidance_refs,
+					))
+				)
+					return fail(409, "guidance_changed");
+				return { replaying: false as const };
+			},
+		);
+		let appliedRevision: number | undefined;
+		if (!checked.replaying) {
+			const { bytes } = await readDocSkillBytes(c.env, turn, edits.sha256);
+			const payload = parsePresentationBytes(bytes);
+			if (
+				!payload ||
+				payload.deal_id !== edits.deal_id ||
+				payload.base_revision !== edits.base_revision
+			)
+				return fail(409, "target_changed");
+			const saveKey = hashedUuid(["presentation-doc-apply", turn, key]);
+			const saved = await applyPresentationEdits(
+				{ database: writer.connectionString, user, deal: edits.deal_id },
+				edits.base_revision,
+				saveKey,
+				payload.operations,
+			);
+			appliedRevision = saved.revision;
+		}
+		const confirmed = await runNextSave(
+			writer.connectionString,
+			{
+				stamp,
+				verb: "doc-presentation-edit",
+				partnerReceipt: true,
+				args: { idempotency_key: key, turn, ...edits },
+			},
+			async (tx) => {
+				const { confirmationKey } = await requireApproval(tx, turn, edits);
+				if (confirmationKey) return fail(409, "already_confirmed");
+				if (appliedRevision === undefined) return fail(409, "target_changed");
+				await tx
+					.updateTable("doc_turn")
+					.set({ confirmation_key: key })
+					.where("id", "=", turn)
+					.where("owner_user_id", "=", ACTING_USER)
+					.execute();
+				await completeDocArtifact(tx, turn);
+				return {
+					result: {
+						kind: edits.kind,
+						deal_id: edits.deal_id,
+						sha256: edits.sha256,
+						base_revision: edits.base_revision,
+						revision: appliedRevision,
+					},
+				};
+			},
+		);
+		return c.json(confirmed);
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		throw error;
 	}
 }

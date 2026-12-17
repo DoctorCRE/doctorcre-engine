@@ -238,7 +238,12 @@ const recordContext = z.strictObject({
 const dealDocumentSkill = z.strictObject({
 	kind: z.literal("deal"),
 	id: contextId,
-	skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
+	skill: z.enum([
+		"client_website",
+		"requirement_email",
+		"compare_lois",
+		"presentation",
+	]),
 	...playbookChoiceField,
 });
 const leadDocumentSkill = z.strictObject({
@@ -305,6 +310,7 @@ const skillTitles = {
 	client_website: "Build client website",
 	requirement_email: "Draft requirement email",
 	compare_lois: "Compare LOIs",
+	presentation: "Edit presentation",
 	lead_outreach: "Reach out",
 	vendor_outreach: "Draft email",
 } satisfies Record<DocSkillContext["skill"], string>;

@@ -6,6 +6,24 @@ export type DocFocus = {
   href: string;
   suggestions: { label: string; question: string }[];
 };
+
+export function presentationDocHref(deal: string) {
+  return `/doc-chats?deal=${encodeURIComponent(deal)}&skill=presentation`;
+}
+
+export function presentationDocFocus(deal: string, label?: string): DocFocus {
+  return {
+    key: `presentation:${deal}`,
+    label: label ? `Presentation · ${label}` : "Presentation builder",
+    href: presentationDocHref(deal),
+    suggestions: [
+      { label: "Drop property 3", question: "Drop property 3" },
+      { label: "Lead with the medical park", question: "Lead with the medical park" },
+      { label: "Add a note on TI allowance", question: "Add a note on TI allowance" },
+      { label: "Reorder stops south to north", question: "Reorder stops south to north" },
+    ],
+  };
+}
 type Options = { question?: string; send?: boolean; label?: string };
 type ShowDoc = (href: string, options?: Options) => void;
 let show: ShowDoc | undefined;

@@ -317,7 +317,9 @@ const privateEmailProposal = z.object({
 const recordSkillAnswer = z.union([
 	z.object({ artifact: z.object({ kind: z.literal("website_preview") }) }),
 	z.object({
-		proposal: z.object({ kind: z.enum(["website_publish", "loi_comparison"]) }),
+		proposal: z.object({
+			kind: z.enum(["website_publish", "loi_comparison", "presentation_edit"]),
+		}),
 	}),
 ]);
 const shareAnswer = z.object({
@@ -975,7 +977,9 @@ async function recordFacts(
 							.execute()
 					: undefined;
 			const documents =
-				skill === "compare_lois" || skill === "client_website"
+				skill === "compare_lois" ||
+				skill === "client_website" ||
+				skill === "presentation"
 					? await db
 							.selectFrom("document as d")
 							.select([

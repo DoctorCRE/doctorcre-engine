@@ -44,6 +44,7 @@ import {
 	replyTarget,
 } from "./doc-reply-evidence.ts";
 import {
+	applyDocSkillPresentationEdit,
 	completeDocArtifact,
 	type DocSkillBindings,
 	fileDocSkillSheet,
@@ -201,6 +202,13 @@ export async function confirmDocSave(
 			parsed.idempotency_key.toLowerCase(),
 			parsed.edits,
 		);
+	if (isUuid(id) && parsed?.edits.kind === "presentation_edit")
+		return applyDocSkillPresentationEdit(
+			c,
+			id.toLowerCase(),
+			parsed.idempotency_key.toLowerCase(),
+			parsed.edits,
+		);
 	const [artifact] =
 		isUuid(id) && parsed
 			? await Promise.allSettled([
@@ -213,7 +221,8 @@ export async function confirmDocSave(
 		writer &&
 		isUuid(id) &&
 		parsed &&
-		parsed.edits.kind !== "website_publish"
+		parsed.edits.kind !== "website_publish" &&
+		parsed.edits.kind !== "presentation_edit"
 			? await storeDocSkillFile(
 					writer.connectionString,
 					c.get("stamp"),

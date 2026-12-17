@@ -106,6 +106,7 @@ export type DocWorkflowLaunch =
 				| "catch_me_up"
 				| "client_website"
 				| "compare_lois"
+				| "presentation"
 				| "requirement_email";
 	  }
 	| { kind: "lead"; skill: "lead_outreach" }
@@ -324,3 +325,68 @@ export type DraftRewriteStatus =
 	| { state: "queued" | "working" }
 	| ({ state: "answered" } & DraftText)
 	| { state: "failed" };
+
+export type DocPresentationGuidanceRef = {
+	itemId: string;
+	version: number;
+};
+
+export type DocPresentationFactChange = {
+	field: string;
+	value: string;
+	sources: string[];
+};
+
+export type DocPresentationEditChange =
+	| {
+			op: "dropCandidate";
+			candidateId: string;
+			label: string;
+			displayNumber: number;
+			removedStopIds: string[];
+	  }
+	| {
+			op: "setWebsiteOrder";
+			candidateIds: string[];
+			labels: string[];
+			movedCandidateIds: string[];
+	  }
+	| {
+			op: "setTourOrder";
+			stopIds: string[];
+			labels: string[];
+			infeasibleWarnings: string[];
+	  }
+	| {
+			op: "setSourcedFact";
+			candidateId: string;
+			label: string;
+			fields: string[];
+			details: DocPresentationFactChange[];
+	  }
+	| {
+			op: "setWebsiteNote";
+			candidateId: string;
+			label: string;
+			fields: ["websiteNote"];
+			note: string | null;
+	  };
+
+export type DocPresentationEditProposal = {
+	kind: "presentation_edit";
+	deal_id: string;
+	sha256: string;
+	preview_href: string;
+	base_revision: number;
+	summary: string;
+	changes: DocPresentationEditChange[];
+	guidance_refs: DocPresentationGuidanceRef[];
+};
+
+export type DocPresentationEditReceipt = {
+	kind: "presentation_edit";
+	deal_id: string;
+	sha256: string;
+	base_revision: number;
+	revision: number;
+};
