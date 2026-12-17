@@ -25,6 +25,7 @@ const UPDATE_JOE = "66666666-6666-4666-8666-666666666601";
 const UPDATE_DELL = "66666666-6666-4666-8666-666666666602";
 const TURN_JOE = "77777777-7777-4777-8777-777777777701";
 const TURN_DELL = "77777777-7777-4777-8777-777777777702";
+const CHAT = "77777777-7777-4777-8777-777777777799";
 const FACT_JOE = "99999999-9999-4999-8999-999999999901";
 const FACT_DELL = "99999999-9999-4999-8999-999999999902";
 const DIGEST = "b".repeat(64);
@@ -52,13 +53,14 @@ function wire(view: WeeklyCallSnapshot) {
       preparation: owner_preparation && {
         candidate_facts: [],
         copies: owner_preparation.copies.map(
-          ({ update_id, audience, role, recipient_name, address, turn_id, state, revision }) => ({
+          ({ update_id, audience, role, recipient_name, address, turn_id, conversation_id, state, revision }) => ({
             update_id,
             audience,
             role,
             recipient_name,
             address,
             turn_id,
+            conversation_id,
             state,
             revision,
           }),
@@ -554,6 +556,7 @@ async function mountFixture(
                     recipient_name: "Alex Rivera",
                     address: "demo-client@example.test",
                     turn_id: TURN_JOE,
+                    conversation_id: CHAT,
                     work_id: null,
                     draft_version: 1,
                     state: "review",
@@ -582,6 +585,7 @@ async function mountFixture(
                     recipient_name: "Morgan Chen",
                     address: "demo-contractor@example.test",
                     turn_id: TURN_DELL,
+                    conversation_id: CHAT,
                     work_id: null,
                     draft_version: 1,
                     state: "review",

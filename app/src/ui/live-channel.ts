@@ -95,6 +95,7 @@ const topics = {
   home_mark: ["home-inbox", "covered-home", "partner-ask", "calendar"],
   home_update: ["home-inbox"],
   weekly_review: ["home-deals"],
+  weekly_call: ["weekly-call"],
   partner_ask: ["home-inbox", "partner-ask"],
   user_preference: ["home-inbox", "calendar"],
   doc_turn: ["doc-turn"],

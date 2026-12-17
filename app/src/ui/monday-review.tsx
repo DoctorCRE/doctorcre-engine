@@ -11,6 +11,8 @@ import { privateEditorDraft } from "./private-editor-draft";
 import { NoteField, ProspectFollowUp, ProspectNote } from "./prospect-saves";
 import { renderRelationshipOutcomes } from "./relationship-views-outcomes.ts";
 import { refreshWhileVisible } from "./visible-refresh";
+import { type MountedWeeklyMonday, mountWeeklyCallMonday, type WeeklyMondayOptions } from "./weekly-call/monday.tsx";
+import type { WeeklyMondayReviewMark } from "./weekly-call/workspace.tsx";
 
 type Stamp = Pick<ReviewNote, "by" | "at">;
 type ReviewItem = {
@@ -518,7 +520,7 @@ function ReviewRelationshipOutcomes({ report }: { report: unknown }) {
   return report == null ? null : <div ref={host} />;
 }
 
-function Review({ data }: { data: ReviewData }) {
+function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOptions | null }) {
   const [url] = useState(() => new URL(location.href));
   const [list, setList] = useState(url.searchParams.get("layout") !== "single");
   const [stage, setStage] = useState(() => {
@@ -536,6 +538,9 @@ function Review({ data }: { data: ReviewData }) {
   const [revision, setRevision] = useState(0);
   const sequence = useRef(0);
   const restored = useRef(false);
+  const callHost = useRef<HTMLDivElement>(null);
+  const call = useRef<MountedWeeklyMonday | null>(null);
+  const [callActive, setCallActive] = useState(false);
   const reload = useCallback(
     async (initial = false) => {
       const request = ++sequence.current;
@@ -583,7 +588,9 @@ function Review({ data }: { data: ReviewData }) {
 
   const visible = Array.isArray(rows)
     ? rows
+        // During a weekly call its workspace holds the deal rows; prospects stay here.
         .filter((row) => (!stage || reviewStage(row) === stage) && (!unreviewed || !row.reviewed))
+        .filter((row) => !callActive || row.kind === "prospect")
         .sort((a, b) => (stageOrder.get(reviewStage(a)) ?? 0) - (stageOrder.get(reviewStage(b)) ?? 0))
     : [];
   const index = Math.max(
@@ -631,6 +638,46 @@ function Review({ data }: { data: ReviewData }) {
       window.removeEventListener("pageshow", rememberPlace, true);
     };
   }, [activeKey]);
+  useEffect(() => {
+    if (!weekly || !callHost.current) return;
+    const mounted = mountWeeklyCallMonday(callHost.current, weekly, setCallActive);
+    call.current = mounted;
+    return () => {
+      call.current = null;
+      mounted.unmount();
+    };
+  }, [weekly]);
+  const bridgeCall = useEffectEvent((rows: ReviewItem[] | "unavailable" | null, edits: ReviewEdits | null) => {
+    const deals = new Map(
+      Array.isArray(rows) ? rows.filter((row) => row.kind === "deal").map((row) => [row.id, row]) : [],
+    );
+    call.current?.bridge({
+      reviewedMarks: new Map(
+        [...deals].flatMap(([id, { reviewed }]): [string, WeeklyMondayReviewMark][] =>
+          reviewed?.at && (reviewed.by === "joe" || reviewed.by === "dell")
+            ? [[id, { by: reviewed.by, at: reviewed.at }]]
+            : [],
+        ),
+      ),
+      dealHref: (id) => `/deals?${new URLSearchParams({ deal: id, ...(mode && { mode }) })}`,
+      renderRowActions: (deal) => {
+        const row = deals.get(deal.id);
+        return (
+          row &&
+          edits && (
+            <ReviewActions
+              row={row}
+              edits={edits}
+              list
+              saved={() => void reload()}
+              marked={(item, stale) => void marked(item, stale)}
+            />
+          )
+        );
+      },
+    });
+  });
+  useEffect(() => bridgeCall(rows, edits), [rows, edits]);
   function show(nextList: boolean, nextFilter: boolean, nextItem = item) {
     setMessage("");
     setList(nextList);
@@ -695,6 +742,7 @@ function Review({ data }: { data: ReviewData }) {
         </p>
         {message && <p role="status">{message}</p>}
       </header>
+      <div ref={callHost} className="monday-review-call" />
       {rows === "unavailable" && (
         <button className="btn" type="button" onClick={load}>
           Retry
@@ -800,6 +848,6 @@ function Review({ data }: { data: ReviewData }) {
   );
 }
 
-export function mountMondayReview(root: HTMLElement, data: ReviewData) {
-  createRoot(root).render(<Review data={data} />);
+export function mountMondayReview(root: HTMLElement, data: ReviewData, weekly: WeeklyMondayOptions | null = null) {
+  createRoot(root).render(<Review data={data} weekly={weekly} />);
 }

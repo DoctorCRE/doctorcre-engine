@@ -796,6 +796,7 @@ export function WeeklyCallWorkspace({
                         tabIndex={isSelected ? 0 : -1}
                         className="wc-deal-row"
                         data-deal-id={deal.id}
+                        data-call-deal={deal.id}
                         data-selected={isSelected ? "true" : "false"}
                         data-peer-focus={isPeerHere ? peer.partner : undefined}
                         data-unavailable={deal.active ? "false" : "true"}
@@ -858,14 +859,14 @@ export function WeeklyCallWorkspace({
                           </div>
                         </div>
 
-                        <p className="wc-deal-step">
+                        <p className="wc-deal-step" data-call-anchor="next_step">
                           {deal.next_step
                             ? `${deal.next_step}${deal.due_on ? ` · Due ${deal.due_on}` : ""}`
                             : "No next step"}
                         </p>
 
                         {deal.latest_note && (
-                          <p className="wc-deal-note-preview" data-latest-note={deal.id}>
+                          <p className="wc-deal-note-preview" data-latest-note={deal.id} data-call-anchor="note">
                             <strong>{partnerLabel(deal.latest_note.by)}:</strong> {deal.latest_note.text}
                           </p>
                         )}

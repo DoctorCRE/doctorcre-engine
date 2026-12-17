@@ -1,7 +1,7 @@
-import { setImmediate } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import {
   createWeeklyUploader,
   extractClipboardInput,

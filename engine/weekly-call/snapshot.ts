@@ -208,6 +208,7 @@ async function readOwnCopies(tx: Transaction<DB>, callId: string) {
 		recipient_name: string;
 		address: string;
 		turn_id: string | null;
+		conversation_id: string | null;
 		revision: number;
 		work_state: string | null;
 		outcome: string | null;
@@ -215,11 +216,12 @@ async function readOwnCopies(tx: Transaction<DB>, callId: string) {
 		released: boolean;
 	}>`
 		select u.id as update_id, u.deal_id, u.audience, u.role, contact.name as recipient_name,
-			u.address::text as address, u.turn_id, u.revision, w.state as work_state,
+			u.address::text as address, u.turn_id, t.conversation_id, u.revision, w.state as work_state,
 			release.outcome, release.review_required_at is not null as review_required,
 			release.draft_id is not null as released
 		from weekly_update u
 		join party contact on contact.id = u.contact_id
+		left join doc_turn t on t.id = u.turn_id
 		left join doc_work w on w.event_id = u.event_id
 		left join lateral (
 			select r.draft_id, r.outcome, r.review_required_at from reply_draft_release r

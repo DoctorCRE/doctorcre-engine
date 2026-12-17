@@ -220,7 +220,11 @@ export function WeeklyCoverage({
                   <div className="wc-coverage-title-group">
                     <h3 className="wc-deal-name">{deal.name}</h3>
                     <span className="wc-pill wc-pill--neutral">{partnerLabel(deal.owner)}</span>
-                    {row && <span className="wc-pill" data-tone={coverageTone[row.status]}>{coverageStatusLabel(row)}</span>}
+                    {row && (
+                      <span className="wc-pill" data-tone={coverageTone[row.status]}>
+                        {coverageStatusLabel(row)}
+                      </span>
+                    )}
                     {row && !row.discussed && <span className="wc-pill wc-pill--quiet">Undiscussed</span>}
                   </div>
                   <span className="wc-meta">

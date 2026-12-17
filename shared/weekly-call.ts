@@ -183,6 +183,7 @@ const copy = z.strictObject({
 	recipient_name: z.string().min(1),
 	address: z.string().min(1),
 	turn_id: z.uuid().nullable(),
+	conversation_id: z.uuid().nullable(),
 	state: weeklyCopyState,
 	revision,
 });

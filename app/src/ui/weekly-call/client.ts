@@ -134,6 +134,7 @@ export const weeklyUpdateCopy = z.strictObject({
   recipient_name: z.string().min(1),
   address: z.string().min(1),
   turn_id: uuid.nullable(),
+  conversation_id: uuid.nullable(),
   work_id: uuid.nullable(),
   draft_version: revision.nullable(),
   state: weeklyUpdateState,

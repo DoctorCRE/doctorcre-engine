@@ -331,6 +331,7 @@ test("the other partner never receives a private turn reference", async (t) => {
 				recipient_name: "Example Client",
 				address: "client@example.test",
 				turn_id: turn,
+				conversation_id: chat,
 				state: "writing",
 				revision: 1,
 			},
@@ -338,7 +339,10 @@ test("the other partner never receives a private turn reference", async (t) => {
 	});
 	const dells = await read("dell", "2026-12-14");
 	assert.equal(preparation(dells, clinic), null);
-	assert.doesNotMatch(JSON.stringify(dells), new RegExp(`${turn}|${update}`));
+	assert.doesNotMatch(
+		JSON.stringify(dells),
+		new RegExp(`${turn}|${update}|${chat}`),
+	);
 });
 
 test("the hub's access reader admits only partners to an open call and writes nothing", async (t) => {
