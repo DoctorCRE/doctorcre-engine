@@ -169,6 +169,7 @@ async function withExtraction(
 							.selectFrom("doc_work")
 							.select(["id", "state", "failure"])
 							.where("id", "in", ids)
+							.limit(ids.length)
 							.execute(),
 					)
 				).map((row) => [row.id, row])

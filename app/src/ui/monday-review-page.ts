@@ -1,9 +1,10 @@
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { businessDay } from "../../js/business-date.js";
 import { dealsPageOrigin, returnToDealsPage } from "../../js/routes.js";
+import type { WeeklyMondaySession } from "./weekly-call/monday.tsx";
 
 type PartnerSession = {
-  fetch(path: string, init?: RequestInit): Promise<Response>;
+  fetch: WeeklyMondaySession["fetch"];
   verify(): Promise<{ actor?: { slug?: unknown }; csrf_token?: unknown; read_only?: unknown }>;
 };
 
