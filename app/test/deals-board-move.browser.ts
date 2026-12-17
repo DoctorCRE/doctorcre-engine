@@ -105,6 +105,8 @@ async function openBoard(
   const card = page.locator(`.kanban-card[data-id="${dealId}"]`);
   const waitForBoard = async () => {
     await page.locator("#boardAsOf[datetime]").waitFor({ state: "attached" });
+    // Prospects mount asynchronously after the first board read and repaint the lanes.
+    await page.locator("#prospectRecords:not([hidden])").waitFor({ state: "attached" });
     await card.waitFor();
   };
   await page.goto(boardUrl);
