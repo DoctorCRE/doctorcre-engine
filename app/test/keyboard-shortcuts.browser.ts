@@ -257,7 +257,7 @@ test("closing the shortcut list returns focus to the element that had it", async
   const page = await open(t, "/");
   const home = page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name: "Home", exact: true });
+    .getByRole("link", { name: /^Home( \d+)?$/ });
   await home.focus();
   await page.keyboard.press("?");
   await helpDialog(page).getByRole("button", { name: "Close keyboard shortcuts" }).click();
@@ -732,7 +732,7 @@ test("j and k do nothing on a page without cards", async (t) => {
   const page = await open(t, "/settings");
   const home = page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name: "Home", exact: true });
+    .getByRole("link", { name: /^Home( \d+)?$/ });
   await home.focus();
   const prevented = await page.evaluate(() =>
     ["j", "k"].map((key) => {

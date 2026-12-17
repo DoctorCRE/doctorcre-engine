@@ -166,10 +166,13 @@ function syncNotificationBadge(count) {
       if (link.closest("#appShellNavigation")) badge.id = "navUnreadBadge";
       link.style.position = "relative";
       Object.assign(badge.style, { position: "absolute", insetInlineEnd: "2px", insetBlockStart: "2px" });
-      link.append(badge);
+      // The space keeps the count a separate word, so the visible "Home 1" matches the link's spoken name.
+      link.append(" ", badge);
     }
     renderNotificationBadge(count, badge);
-    link.title = count ? `Home (${count})` : "Home";
+    const visible = Number.isInteger(count) && count > 0;
+    link.title = visible ? `Home (${count})` : "Home";
+    link.setAttribute("aria-label", visible ? `Home ${count}` : "Home");
   }
 }
 
