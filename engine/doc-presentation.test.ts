@@ -1494,9 +1494,13 @@ test("Doc reads live approved Knowledge presentation guidance without stubbing, 
 		`.execute(tx);
 		assert.ok(nextRev);
 		await sql`insert into knowledge_revision_topic (item_id, version, topic)
-			values (${guidance.itemId}::uuid, ${nextRev.version}, 'doc_behavior')`.execute(tx);
+			values (${guidance.itemId}::uuid, ${nextRev.version}, 'doc_behavior')`.execute(
+			tx,
+		);
 		await sql`insert into knowledge_source (item_id, version, deal_id, observed_on)
-			values (${guidance.itemId}::uuid, ${nextRev.version}, ${deal}::uuid, knowledge_business_day())`.execute(tx);
+			values (${guidance.itemId}::uuid, ${nextRev.version}, ${deal}::uuid, knowledge_business_day())`.execute(
+			tx,
+		);
 		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'draft', 'proposed')`.execute(
 			tx,
 		);
