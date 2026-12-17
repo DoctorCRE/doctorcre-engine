@@ -89,6 +89,10 @@ import {
 } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
+import {
+	checkWeeklyRelease,
+	ownerWeeklyReleaseCheck,
+} from "./weekly-call/release.ts";
 
 type ReplyEnv = AttachmentEnv & { Bindings: ReplySenderBindings };
 
@@ -1410,6 +1414,53 @@ function releaseRequest<S extends Shape>(
 const mailboxLock = (tx: Transaction<DB>, mailbox: string) =>
 	sql`select lock_reply_sent_mailbox(${mailbox}::uuid)`.execute(tx);
 
+async function retryDocEmailRelease(
+	tx: Transaction<DB>,
+	draft: Extract<ReleaseDraft, { doc: unknown }>,
+	release: Release,
+	cc: string,
+	request: { attempt_id: string; previous_attempt_id: string },
+	env: ReplyEnv["Bindings"],
+) {
+	const weekly = await checkWeeklyRelease(tx, draft.doc, release);
+	if (weekly.kind === "refused") return fail(weekly.refusal);
+	if (
+		weekly.kind === "current" &&
+		!(await currentDocEmailGuidance(tx, draft.doc))
+	)
+		return fail(new Refusal(409, "guidance_changed"));
+	const refusal = await checkDocEmailDestination(tx, draft.doc, [
+		draft.recipient,
+	]);
+	if (refusal)
+		return fail(
+			new Refusal(409, "draft_changed", {
+				version: draft.revision,
+				...refusal,
+			}),
+		);
+	await requireSender(env, draft.owner_user_id);
+	const copy = await freezeDocEmailCopy(
+		tx,
+		draft.doc,
+		{
+			id: draft.id,
+			version: draft.revision + 1,
+			recipient: draft.recipient,
+			cc,
+			attachments:
+				weekly.kind === "current"
+					? []
+					: await checkFrozenAttachments(tx, env, release),
+		},
+		{
+			attempt_id: request.attempt_id,
+			previous_attempt_id: request.previous_attempt_id,
+		},
+	);
+	return { ...copy, status: "approved", sha256: digest(draft.doc) };
+}
+
 function saveRetry(c: Context<ReplyEnv>) {
 	return answerNextSave(
 		c,
@@ -1475,35 +1526,8 @@ function saveRetry(c: Context<ReplyEnv>) {
 				return fail(draftChanged(draft.revision));
 			const cc = await currentFrozenCc(tx, release);
 			if (!cc) return fail(draftChanged(draft.revision, "partner_cc_changed"));
-			if ("doc" in draft) {
-				const refusal = await checkDocEmailDestination(tx, draft.doc, [
-					draft.recipient,
-				]);
-				if (refusal)
-					return fail(
-						new Refusal(409, "draft_changed", {
-							version: draft.revision,
-							...refusal,
-						}),
-					);
-				await requireSender(c.env, draft.owner_user_id);
-				const copy = await freezeDocEmailCopy(
-					tx,
-					draft.doc,
-					{
-						id: draft.id,
-						version: draft.revision + 1,
-						recipient: draft.recipient,
-						cc,
-						attachments: await checkFrozenAttachments(tx, c.env, release),
-					},
-					{
-						attempt_id: request.attempt_id,
-						previous_attempt_id: request.previous_attempt_id,
-					},
-				);
-				return { ...copy, status: "approved", sha256: digest(draft.doc) };
-			}
+			if ("doc" in draft)
+				return retryDocEmailRelease(tx, draft, release, cc, request, c.env);
 			if (
 				checked.kind === "current" &&
 				(await replyNeedsDocReview(c.env.DATABASE?.connectionString, draft))
@@ -1828,9 +1852,28 @@ function claimRelease(c: Context<ReplyEnv>) {
 			if (!waitingRelease(release)) return fail(draftChanged(draft.revision));
 			if (!(await currentFrozenCc(tx, release))) {
 				await closeForReview(tx, draft);
-				return { outcome: "review", version: draft.revision } as const;
+				return {
+					outcome: "review",
+					version: draft.revision,
+					reason: "partner_cc_changed",
+				} as const;
 			}
 			if (release.lease_live) return fail(draftChanged(draft.revision));
+			if ("doc" in draft && c.env.DATABASE_WRITER?.connectionString) {
+				const weekly = await ownerWeeklyReleaseCheck(
+					c.env.DATABASE_WRITER.connectionString,
+					draft.doc,
+					release,
+				);
+				if (weekly.kind === "refused") {
+					await closeForReview(tx, draft);
+					return {
+						outcome: "review",
+						version: draft.revision,
+						reason: weekly.reason,
+					} as const;
+				}
+			}
 			try {
 				await checkFrozenAttachments(tx, c.env, release);
 			} catch (error) {
@@ -1862,7 +1905,11 @@ function claimRelease(c: Context<ReplyEnv>) {
 				.executeTakeFirst();
 			if (!lease) {
 				await closeForReview(tx, draft);
-				return { outcome: "review", version: draft.revision } as const;
+				return {
+					outcome: "review",
+					version: draft.revision,
+					reason: "partner_cc_changed",
+				} as const;
 			}
 			return {
 				...lease,
@@ -1875,7 +1922,7 @@ function claimRelease(c: Context<ReplyEnv>) {
 			if (result.outcome === "review")
 				return new Refusal(409, "draft_changed", {
 					version: result.version,
-					reason: "partner_cc_changed",
+					reason: result.reason,
 				});
 			return result.outcome === "failed"
 				? new Refusal(422, "reply_attachment_unavailable")
@@ -1933,7 +1980,25 @@ async function ownerDispatchReview(
 				current.claim_token !== release.claim_token ||
 				!waitingRelease(current)
 			)
-				return { refusal: draftChanged(draft.revision), bound: false };
+				return {
+					refusal: draftChanged(draft.revision),
+					bound: false,
+					weekly: false,
+				};
+			if ("doc" in draft) {
+				const weekly = await checkWeeklyRelease(tx, draft.doc, release);
+				if (weekly.kind === "refused")
+					return { refusal: weekly.refusal, bound: true, weekly: true };
+				if (weekly.kind === "current") {
+					if (!(await currentDocEmailGuidance(tx, draft.doc)))
+						return {
+							refusal: new Refusal(409, "guidance_changed"),
+							bound: true,
+							weekly: true,
+						};
+					return { refusal: null, bound: true, weekly: true };
+				}
+			}
 			const checked = await checkDecisionDraft(
 				tx,
 				ref,
@@ -1942,14 +2007,18 @@ async function ownerDispatchReview(
 				[recipient],
 			);
 			const refusal = decisionDraftRefusal(checked, ref);
-			if (refusal) return { refusal, bound: true };
+			if (refusal) return { refusal, bound: true, weekly: false };
 			const bound = checked.kind === "current";
 			if (
 				"doc" in draft &&
 				bound &&
 				!(await currentDocEmailGuidance(tx, draft.doc))
 			)
-				return { refusal: new Refusal(409, "guidance_changed"), bound };
+				return {
+					refusal: new Refusal(409, "guidance_changed"),
+					bound,
+					weekly: false,
+				};
 			if (
 				bound &&
 				!("doc" in draft) &&
@@ -1958,8 +2027,9 @@ async function ownerDispatchReview(
 				return {
 					refusal: draftChanged(draft.revision, "review_in_doc"),
 					bound,
+					weekly: false,
 				};
-			return { refusal: null, bound };
+			return { refusal: null, bound, weekly: false };
 		},
 	);
 }
@@ -2004,6 +2074,40 @@ async function grantDispatch(
 		draft.revision,
 		!cc ? "partner_cc_changed" : bound ? "review_required" : undefined,
 	);
+}
+
+async function checkDispatchTarget(
+	tx: Transaction<DB>,
+	draft: ReleaseDraft,
+	recipient: string,
+	attemptId: string,
+	weekly: boolean,
+) {
+	if ("doc" in draft) {
+		const refusal = await checkDocEmailDestination(tx, draft.doc, [recipient]);
+		if (!refusal) return null;
+		if (weekly) await closeForReview(tx, draft);
+		else
+			await changeRelease(tx, draft)
+				.set({
+					attempt_id: attemptId,
+					outcome: "failed",
+					failure_reason: refusal.hold_reason ?? refusal.reason,
+					doc_refusal_reason: refusal.reason,
+					failed_at: sql<string>`clock_timestamp()`,
+				})
+				.execute();
+		return new Refusal(409, "draft_changed", {
+			version: draft.revision,
+			...refusal,
+		});
+	}
+	const review = await checkReview(tx, draft);
+	if (review instanceof Refusal) {
+		await closeForReview(tx, draft);
+		return review;
+	}
+	return null;
 }
 
 async function dispatchRelease(c: Context<ReplyEnv>) {
@@ -2066,33 +2170,28 @@ async function dispatchRelease(c: Context<ReplyEnv>) {
 					await closeForReview(tx, draft);
 					return ownerReview.refusal;
 				}
-				if ("doc" in draft) {
-					const refusal = await checkDocEmailDestination(tx, draft.doc, [
+				const targetRefusal = await checkDispatchTarget(
+					tx,
+					draft,
+					recipient,
+					request.attempt_id,
+					ownerReview.weekly,
+				);
+				if (targetRefusal) return targetRefusal;
+				await requireSender(c.env, draft.owner_user_id);
+				if (ownerReview.weekly) {
+					const postSender = await ownerDispatchReview(
+						writer.connectionString,
+						c.env.DATABASE?.connectionString,
+						draft,
+						release,
 						recipient,
-					]);
-					if (refusal) {
-						await changeRelease(tx, draft)
-							.set({
-								attempt_id: request.attempt_id,
-								outcome: "failed",
-								failure_reason: refusal.hold_reason ?? refusal.reason,
-								doc_refusal_reason: refusal.reason,
-								failed_at: sql<string>`clock_timestamp()`,
-							})
-							.execute();
-						return new Refusal(409, "draft_changed", {
-							version: draft.revision,
-							...refusal,
-						});
-					}
-				} else {
-					const review = await checkReview(tx, draft);
-					if (review instanceof Refusal) {
+					);
+					if (postSender.refusal) {
 						await closeForReview(tx, draft);
-						return review;
+						return postSender.refusal;
 					}
 				}
-				await requireSender(c.env, draft.owner_user_id);
 				const grant = await grantDispatch(
 					tx,
 					draft,
