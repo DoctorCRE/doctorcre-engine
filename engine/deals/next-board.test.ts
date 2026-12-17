@@ -5,13 +5,9 @@ import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
 import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
-import {
-	attentionFrom,
-	boardCardAttention,
-	boardPendingSuggestionDays,
-	unansweredBoardMail,
-} from "./attention.ts";
+import { dealAttention, unansweredDealMail } from "./attention.ts";
 import { readBoard, type Scope } from "./board.ts";
+import { documentProposal } from "./date-review.ts";
 import {
 	boardReadQuery,
 	readFlaggedBoardDeals,
@@ -1207,33 +1203,39 @@ test("batched attention, card attention and unanswered mail match attention.ts a
 			const board = await readNextBoard(tx, { partner: "partner_one" });
 			const dealsList = await readNextBoardDeals(tx, allBoards, "open");
 			const closedList = await readNextBoardDeals(tx, allBoards, "closed");
+			const today = sql`(now() at time zone 'America/Chicago')::date`;
 			const expected = await sql<{
 				deal_id: string;
 				attention: unknown;
 				card_attention: unknown;
 			}>`
-				with board_activities as materialized (
-					select ab.deal_id, a.id, a.kind, a.summary, a.happened_at, a.reached
-					from activity_about ab join activity a on a.id = ab.activity_id
-					where ab.deal_id is not null
-				),
-				unanswered as (
-					select deal_id, min(due) as due from (${unansweredBoardMail}) mail group by deal_id
-				),
-				pending as ${boardPendingSuggestionDays}
 				select d.id as deal_id,
-					${attentionFrom({
-						lastActivity: sql`(select max(happened_at) from board_activities ba where ba.deal_id = d.id)`,
-						lastPhase: sql`(state.phase_events[1]).happened_at`,
-						unansweredDue: sql`unanswered.due`,
-						oldestPendingDay: sql`pending.oldest_day`,
-					})} as attention,
-					${boardCardAttention(sql`board.id`)} as card_attention
+					${dealAttention} as attention,
+					case when not state.parked then coalesce(
+						(select jsonb_build_object(
+							'label', case
+								when critical.due = ${today} then 'Date today'
+								else concat('Date in ', critical.due - ${today}, 'd')
+							end,
+							'reason', concat('Critical date due ', critical.due, '.')
+						)
+						from (select (
+							select min(cd.due_on) from critical_date cd
+							where cd.deal_id = d.id
+								and (cd.status = 'open' or (cd.status = 'proposed' and cd.document_id is null))
+								and cd.due_on between ${today} and ${today} + 7
+						) as due) critical
+						where critical.due is not null),
+						case when (select min(waiting.due) from (${unansweredDealMail}) waiting) <= ${today}
+							then jsonb_build_object('label', 'Reply due', 'reason', 'Email unanswered · 2d'::text)
+						end,
+						(select jsonb_build_object('label', 'Date proposed', 'reason', concat('Review ', cd.due_on, ' from ', doc.name, '.'))
+							from critical_date cd join document doc on doc.id = cd.document_id
+							where cd.deal_id = d.id and ${documentProposal}
+							order by cd.due_on, cd.id limit 1)
+					) end as card_attention
 				from deal d
 				join deal_state state on state.deal_id = d.id
-				join lateral (select d.id, state.parked) board on true
-				left join unanswered on unanswered.deal_id = d.id
-				left join pending on pending.deal_id = d.id
 				where d.id = any(${dealIds}::uuid[])
 			`.execute(tx);
 
@@ -1413,6 +1415,130 @@ test("batched vendors, client portal URL, readFlaggedBoardDeals and selectDealSt
 			});
 			assert.deepEqual(teamBoard.accounts, board.accounts);
 			assert.deepEqual(natBoard.accounts, board.accounts);
+			throw rollback;
+		}),
+		rollback,
+	);
+});
+
+test("national account counts a forecast-only attention deal once across all, team and national_account boards", async () => {
+	const rollback = new Error("roll back forecast-only attention dedup fixture");
+	await assert.rejects(
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { user: "partner_one" });
+			const forecastAccount = id(780);
+			const forecastLocation = id(781);
+			const forecastDeal = id(782);
+			await sql`insert into phase (slug, label) values ('research', 'Research') on conflict do nothing`.execute(
+				tx,
+			);
+			await sql`insert into role (slug, label) values ('client', 'Client'), ('national_account', 'National account') on conflict do nothing`.execute(
+				tx,
+			);
+			await sql`insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing`.execute(
+				tx,
+			);
+			await sql`insert into typical_length (deal_kind, todo, days) values
+				('lease', 'before_research', 7),
+				('lease', 'representation', 7),
+				('lease', 'requirements', 7),
+				('lease', 'market_survey', 7),
+				('lease', 'tour_notes', 12),
+				('lease', 'loi_submission', 14),
+				('lease', 'loi_grid', 21),
+				('lease', 'business_terms', 20),
+				('lease', 'contract_draft', 10),
+				('lease', 'attorney_comments', 21),
+				('lease', 'legal_review', 10),
+				('lease', 'ti_scope', 14),
+				('lease', 'executed_lease', 14),
+				('lease', 'commencement_letter', 10)
+				on conflict do nothing`.execute(tx);
+			await sql`insert into party (id, kind, name, how_found) values
+				(${forecastAccount}, 'company', 'Example Forecast Brand', null),
+				(${forecastLocation}, 'company', 'Example Forecast Location', 'referral')`.execute(
+				tx,
+			);
+			await sql`insert into party_role (party_id, role) values
+				(${forecastAccount}, 'national_account'),
+				(${forecastLocation}, 'client')`.execute(tx);
+			await sql`insert into national_account (party_id) values (${forecastAccount})`.execute(
+				tx,
+			);
+			await sql`insert into client (party_id) values (${forecastLocation})`.execute(
+				tx,
+			);
+			await sql`insert into client_brand (location_id, brand_id, started_on)
+				values (${forecastLocation}, ${forecastAccount}, (now() at time zone 'America/Chicago')::date - 1)`.execute(
+				tx,
+			);
+			await sql`insert into deal (id, name, kind, owner_user_id, created_at)
+				values (${forecastDeal}, 'Example forecast-only lease', 'lease', ${id(1)}, now())`.execute(
+				tx,
+			);
+			await sql`insert into deal_party (deal_id, party_id, role)
+				values (${forecastDeal}, ${forecastLocation}, 'client')`.execute(tx);
+			await sql`insert into deal_phase_change (deal_id, phase, happened_at)
+				values (${forecastDeal}, 'research', now() - interval '1 day')`.execute(
+				tx,
+			);
+			await sql`insert into next_step (deal_id, owner_party_id, what, due_on)
+				values (${forecastDeal}, ${id(1)}, 'Example future step', (now() at time zone 'America/Chicago')::date + 10)`.execute(
+				tx,
+			);
+			await sql`insert into critical_date (deal_id, kind, due_on, source)
+				values (${forecastDeal}, 'lease_commencement', (now() at time zone 'America/Chicago')::date + 40, 'Example lease')`.execute(
+				tx,
+			);
+			await sql`update critical_date set status = 'open'
+				where deal_id = ${forecastDeal} and kind = 'lease_commencement'`.execute(
+				tx,
+			);
+
+			const openRows = await readNextBoardDeals(tx, allBoards, "open");
+			const rawDeal = openRows.find((d) => d.id === forecastDeal);
+			assert.ok(rawDeal, "forecast deal must appear in open board deals");
+			assert.equal(
+				rawDeal.attention,
+				null,
+				"fixture deal must have no concrete SQL attention",
+			);
+
+			const allBoard = await readNextBoard(tx, { partner: "partner_one" });
+			const teamBoard = await readNextBoard(tx, {
+				partner: "partner_one",
+				workspace: "team",
+			});
+			const natBoard = await readNextBoard(tx, {
+				partner: "partner_one",
+				workspace: "national_account",
+			});
+
+			for (const board of [allBoard, natBoard]) {
+				const card = board.deals.find((d) => d.id === forecastDeal);
+				assert.match(
+					card?.attention?.reason ?? "",
+					/^On pace to miss /,
+					"in-scope board card must carry forecast attention",
+				);
+			}
+			assert.equal(
+				teamBoard.deals.find((d) => d.id === forecastDeal),
+				undefined,
+				"team board must not include the national-account deal card",
+			);
+			for (const [label, board] of [
+				["all", allBoard],
+				["team", teamBoard],
+				["national_account", natBoard],
+			] as const) {
+				assert.equal(
+					board.accounts.find((a) => a.account_client_id === forecastAccount)
+						?.attention_deals,
+					1,
+					`${label} board must count forecast-only attention once`,
+				);
+			}
 			throw rollback;
 		}),
 		rollback,

@@ -553,7 +553,7 @@ export const selectNextDealsWithFacts = (
 	);
 
 // Single-pass CTEs shared by boardReadQuery and nextBoardQuery so multi-deal reads never loop per deal.
-const boardUnansweredSql = sql<{ deal_id: string }>`(
+export const boardUnansweredSql = sql<{ deal_id: string }>`(
 	with partner_addr as (
 		select distinct pe.address
 		from app_user u join party_email pe on pe.party_id = u.id
