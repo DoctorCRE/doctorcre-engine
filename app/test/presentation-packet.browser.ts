@@ -9,6 +9,26 @@ import {
   buildRichTourPacketFixture,
 } from "./fixtures/presentation-packet/fixtures.ts";
 
+// Linux Chromium splits kerned Inter variable-font runs into separate pdf.js TextItems.
+function squashWhitespace(text: string): string {
+  return text.replace(/\s+/g, "");
+}
+
+function assertPdfContains(actualText: string, expected: string, message?: string): void {
+  assert.ok(
+    squashWhitespace(actualText).includes(squashWhitespace(expected)),
+    message ?? `expected rendered PDF text to contain ${JSON.stringify(expected)}`,
+  );
+}
+
+function assertPdfPageNumber(pageText: string, pageNumber: number, pageCount: number): void {
+  assert.match(
+    squashWhitespace(pageText),
+    new RegExp(`Page${pageNumber}of${pageCount}(?!\\d)`),
+    `expected rendered PDF page footer "Page ${pageNumber} of ${pageCount}"`,
+  );
+}
+
 async function inspectPdfWithPdfjs(bytes: Uint8Array) {
   const task = pdfjs.getDocument({
     data: bytes.slice(),
@@ -27,8 +47,8 @@ async function inspectPdfWithPdfjs(bytes: Uint8Array) {
       const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
       const text = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ")
+        .map((item) => ("str" in item ? (item.hasEOL ? `${item.str}\n` : item.str) : ""))
+        .join("")
         .replace(/\s+/g, " ")
         .trim();
       pages.push({
@@ -144,23 +164,23 @@ test("hermetic Playwright renders Letter tour packet with pinned Inter font, ver
   for (const page of parsed.pages) {
     assert.equal(page.width, 612, `page ${page.pageNumber} must be US Letter width`);
     assert.equal(page.height, 792, `page ${page.pageNumber} must be US Letter height`);
-    assert.match(page.text, new RegExp(`Page ${page.pageNumber} of ${pageCount}`));
+    assertPdfPageNumber(page.text, page.pageNumber, pageCount);
   }
   assert.match(
     parsed.rawLatin1,
     /\/(?:BaseFont|FontName)\s*\/[A-Z]{6}\+Inter/,
     "rendered PDF font dictionary must embed subsetted Inter font",
   );
-  assert.match(parsed.fullText, /Example Practice Advisors/);
-  assert.match(parsed.fullText, /Tour Day at a Glance/);
-  assert.match(parsed.fullText, /12 min driving/);
-  assert.match(parsed.fullText, /Travel time unavailable/);
-  assert.match(parsed.fullText, /100 Example Medical Pavilion/);
-  assert.match(parsed.fullText, /200 Sample Care Plaza/);
-  assert.match(parsed.fullText, /Photo unavailable/);
-  assert.match(parsed.fullText, /Tour Notes/);
-  assert.match(parsed.fullText, /Floor Plan/);
-  assert.match(parsed.fullText, /Sources differ/);
+  assertPdfContains(parsed.fullText, "Example Practice Advisors");
+  assertPdfContains(parsed.fullText, "Tour Day at a Glance");
+  assertPdfContains(parsed.fullText, "12 min driving");
+  assertPdfContains(parsed.fullText, "Travel time unavailable");
+  assertPdfContains(parsed.fullText, "100 Example Medical Pavilion");
+  assertPdfContains(parsed.fullText, "200 Sample Care Plaza");
+  assertPdfContains(parsed.fullText, "Photo unavailable");
+  assertPdfContains(parsed.fullText, "Tour Notes");
+  assertPdfContains(parsed.fullText, "Floor Plan");
+  assertPdfContains(parsed.fullText, "Sources differ");
 });
 
 test("multi-page schedule and unavailable route fallback paginate cleanly without overflow", async () => {
@@ -180,9 +200,9 @@ test("multi-page schedule and unavailable route fallback paginate cleanly withou
   assert.ok(rendered.pageCount >= 11, `expected >= 11 pages, got ${rendered.pageCount}`);
   const parsed = await inspectPdfWithPdfjs(rendered.pdfBytes);
   assert.equal(parsed.numPages, rendered.pageCount);
-  assert.match(parsed.fullText, /Tour Day at a Glance \(continued\)/);
-  assert.match(parsed.fullText, /Road route unavailable/);
-  assert.match(parsed.fullText, /Map unavailable/);
+  assertPdfContains(parsed.fullText, "Tour Day at a Glance (continued)");
+  assertPdfContains(parsed.fullText, "Road route unavailable");
+  assertPdfContains(parsed.fullText, "Map unavailable");
 });
 
 test("many-sources tour packet paginates citations across continuation pages without clipping attribution or disclosure", async () => {
@@ -217,14 +237,14 @@ test("many-sources tour packet paginates citations across continuation pages wit
 
   const parsed = await inspectPdfWithPdfjs(rendered.pdfBytes);
   assert.equal(parsed.numPages, rendered.pageCount);
-  assert.match(parsed.fullText, /Sources & Disclosures \(continued\)/);
-  assert.match(parsed.fullText, /Routing & Map Attribution/);
-  assert.match(parsed.fullText, /Brokerage Disclosure/);
-  assert.match(parsed.fullText, /Prepared exclusively for the named client tour/);
+  assertPdfContains(parsed.fullText, "Sources & Disclosures (continued)");
+  assertPdfContains(parsed.fullText, "Routing & Map Attribution");
+  assertPdfContains(parsed.fullText, "Brokerage Disclosure");
+  assertPdfContains(parsed.fullText, "Prepared exclusively for the named client tour");
   for (const label of manySources) {
-    assert.ok(parsed.fullText.includes(label), `missing citation in rendered PDF: ${label}`);
+    assertPdfContains(parsed.fullText, label, `missing citation in rendered PDF: ${label}`);
   }
   for (const page of parsed.pages) {
-    assert.match(page.text, new RegExp(`Page ${page.pageNumber} of ${rendered.pageCount}`));
+    assertPdfPageNumber(page.text, page.pageNumber, rendered.pageCount);
   }
 });
