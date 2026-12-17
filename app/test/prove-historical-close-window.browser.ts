@@ -150,7 +150,11 @@ async function fixture(t: TestContext, mode = "equal") {
     });
     for (const [path, asset] of built) snapshot.set(path, asset);
     routes.clear();
-    if (mode === "old-route") routes.set("/", { status: 302, headers: { location: "/leads" } });
+    if (mode === "old-route") {
+      routes.set("/", { status: 302, headers: { location: "/leads" } });
+      // The real Leads page reads on mount, racing the proof's teardown into an unapproved-call exit.
+      routes.set("/leads", { contentType: "text/html", body: "<!doctype html><title>Old Leads</title>" });
+    }
   }
   const session = {
     actor: { slug: "joe", display: "Synthetic reviewer" },
