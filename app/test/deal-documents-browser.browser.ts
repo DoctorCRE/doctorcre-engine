@@ -778,3 +778,44 @@ test("Documents compares filed offer rounds per property and models editable cou
     }
   }
 });
+
+test("Deal Analysis tab mounts full-width outside Documents and opens via tab=analysis and openOffers", async (t) => {
+  const artifact = await temporaryDirectory("doctorcre-deal-analysis-tab-", t);
+  await buildArtifact({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    outDir: artifact,
+    commit: "1".repeat(40),
+  });
+  const server = await startFixtureServer({ env: { DOCTORCRE_FIXTURE_ROOT: `${artifact}/site` } });
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const seed = JSON.parse(
+    (await readFile(new URL("../data/board-seed.json", import.meta.url), "utf8")).replaceAll(
+      '"d14"',
+      JSON.stringify(deal),
+    ),
+  );
+  for (const query of ["tab=analysis", "openOffers=1"]) {
+    await t.test(`deep-link ${query}`, async () => {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      try {
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.route("**/data/board-seed.json", (route) => route.fulfill({ json: seed }));
+        await page.goto(`${server.url}/deals?deal=${deal}&${query}`);
+        const analysisTab = page.getByRole("tab", { name: "Deal Analysis", exact: true });
+        await analysisTab.waitFor({ timeout: 5000 });
+        assert.equal(await analysisTab.getAttribute("aria-selected"), "true");
+        const analysisPanel = page.locator("#workspace-analysis");
+        await analysisPanel.getByRole("region", { name: "Filed offer rounds", exact: true }).waitFor();
+        // Documents tab stays free of #dealOfferRounds.
+        assert.equal(await page.locator("#workspace-documents #dealOfferRounds").count(), 0);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        assert.deepEqual(errors, []);
+      } finally {
+        await page.close();
+      }
+    });
+  }
+});

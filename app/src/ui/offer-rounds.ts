@@ -68,8 +68,53 @@ type TermCellChange =
   | { readonly kind: "cleared"; readonly detail: string }
   | { readonly kind: "changed"; readonly delta: number | null; readonly detail: string };
 
+export type OtherTermBullet = {
+  readonly label: string | null;
+  readonly text: string;
+};
+
+export type ResolvedOfferTerms = {
+  readonly effectiveOffer: FiledOfferRound;
+  readonly otherTermsBullets: readonly OtherTermBullet[];
+};
+
+type VisualMetricKey = "rent_per_sf_yr" | "ti_per_sf" | "free_rent_months" | "term_months";
+
+type VisualMetricBar = {
+  readonly offerId: string;
+  readonly propertyId: string;
+  readonly propertyLabel: string;
+  readonly round: number;
+  readonly status: OfferStatus;
+  readonly statusLabel: string;
+  readonly value: number;
+  readonly formatted: string;
+  readonly widthPct: number;
+  readonly isLatest: boolean;
+};
+
+type VisualMetricDelta = {
+  readonly fromRound: number;
+  readonly toRound: number;
+  readonly delta: number;
+  readonly formatted: string;
+  readonly direction: "better" | "worse" | "neutral";
+  readonly summary: string;
+};
+
+export type VisualMetricCard = {
+  readonly key: VisualMetricKey;
+  readonly label: string;
+  readonly unitHint: string;
+  readonly latestValue: string;
+  readonly delta: VisualMetricDelta | null;
+  readonly bars: readonly VisualMetricBar[];
+};
+
 type ComparedOfferRound = {
   readonly offer: FiledOfferRound;
+  readonly displayOffer: FiledOfferRound;
+  readonly otherTermsBullets: readonly OtherTermBullet[];
   readonly previousRoundNumber: number | null;
   readonly senderDisplay: string;
   readonly roleDisplay: string;
@@ -172,7 +217,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const UNKNOWN_DISPLAY = "—";
 
 const STATUS_LABELS: Readonly<Record<OfferStatus, string>> = {
-  unknown: "Status not recorded",
+  unknown: "No status",
   open: "Open",
   countered: "Countered",
   accepted: "Accepted",
@@ -180,6 +225,243 @@ const STATUS_LABELS: Readonly<Record<OfferStatus, string>> = {
   withdrawn: "Withdrawn",
   superseded: "Superseded",
 };
+
+const INTERNAL_TAG_PATTERN = /(?:\(\s*open-loops\s*#\d+\s*\)|\[\s*open-loops\s*#\d+\s*\]|\bopen-loops\s*#\d+\b)/gi;
+
+const KNOWN_SECTION_LABELS = [
+  "Annual escalation",
+  "Escalation",
+  "Escalator",
+  "Renewal options",
+  "Renewal",
+  "Options",
+  "Notes",
+  "Note",
+  "Est\\. NNN",
+  "OpEx",
+  "NNN",
+  "TI allowance",
+  "TI",
+  "Free rent",
+  "Abatement",
+  "Security deposit",
+  "Deposit",
+  "Parking",
+  "Signage",
+  "Delivery",
+  "Commencement",
+  "Rent start",
+  "Exclusive use",
+  "Use",
+  "Relocation",
+  "Personal guaranty",
+  "Guaranty",
+  "Term",
+].join("|");
+
+const SECTION_LABEL_PATTERN = new RegExp(`(?:^|\\s)(${KNOWN_SECTION_LABELS})\\s*:`, "gi");
+const LABEL_PREFIX_PATTERN = /^([A-Za-z][A-Za-z0-9 ./-]{1,24}):\s*(.+)$/;
+
+function splitLabeledSections(segment: string): string[] {
+  const starts: number[] = [];
+  for (const match of segment.matchAll(SECTION_LABEL_PATTERN)) {
+    const rawIndex = match.index ?? 0;
+    const offset = match[0].length - match[0].trimStart().length;
+    const labelStart = rawIndex + offset;
+    if (labelStart > 0) starts.push(labelStart);
+  }
+  if (!starts.length) return [segment];
+  const slices: string[] = [];
+  let cursor = 0;
+  for (const start of starts) {
+    slices.push(segment.slice(cursor, start));
+    cursor = start;
+  }
+  slices.push(segment.slice(cursor));
+  return slices;
+}
+
+export function stripInternalTags(text: string): string {
+  return text
+    .replace(INTERNAL_TAG_PATTERN, " ")
+    .replace(/\s+([:;,.])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+function parseBulletPart(part: string): OtherTermBullet | null {
+  const normalized = part.replace(/^[\s\-•*]+/, "").trim();
+  if (!normalized) return null;
+  const match = LABEL_PREFIX_PATTERN.exec(normalized);
+  const label = match?.[1] && !/^https?$/i.test(match[1]) ? match[1].trim() : null;
+  const text = label && match?.[2] ? match[2].trim() : normalized;
+  return text ? Object.freeze({ label, text }) : null;
+}
+
+export function parseOtherTermsBullets(raw: string | null): readonly OtherTermBullet[] {
+  const cleaned = raw ? stripInternalTags(raw) : "";
+  if (!cleaned) return Object.freeze([]);
+  const parts = cleaned.split(/[\r\n;]+/).flatMap((segment) => splitLabeledSections(segment));
+  const bullets: OtherTermBullet[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const bullet = parseBulletPart(part);
+    if (!bullet) continue;
+    const dedupeKey = `${(bullet.label ?? "").toLowerCase()}::${bullet.text.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    bullets.push(bullet);
+  }
+  return Object.freeze(bullets);
+}
+
+function parseMoneyRate(text: string): { value: number; pure: boolean } | null {
+  const match =
+    /^\$?\s*(\d+(?:\.\d+)?)\s*(?:\/\s*sf(?:\s*\/\s*(?:yr|year))?|psf(?:\s*\/\s*(?:yr|year))?)?(\s*.*)?$/i.exec(
+      text.trim(),
+    );
+  if (!match?.[1]) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const trailing = (match[2] ?? "").trim();
+  const pure = trailing === "" || /^(?:\/\s*(?:yr|year)|per\s+year|annual(?:ly)?)$/i.test(trailing);
+  return { value, pure };
+}
+
+function parsePercentRate(text: string): { value: number; pure: boolean } | null {
+  const match = /^(\d+(?:\.\d+)?)\s*%(\s*.*)?$/i.exec(text.trim());
+  if (!match?.[1]) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const trailing = (match[2] ?? "").trim();
+  const pure = trailing === "" || /^(?:annual(?:ly)?|\/\s*(?:yr|year)|per\s+year|yearly)$/i.test(trailing);
+  return { value, pure };
+}
+
+function parseMonthsCount(text: string): { value: number; pure: boolean } | null {
+  const match = /^(\d+(?:\.\d+)?)\s*(months?|mos?\.?)(\s*.*)?$/i.exec(text.trim());
+  if (!match?.[1]) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return { value, pure: (match[3] ?? "").trim() === "" };
+}
+
+function parseTermMonths(text: string): { value: number; pure: boolean } | null {
+  const match = /^(\d+(?:\.\d+)?)\s*(months?|mos?\.?|years?|yrs?\.?)(\s*.*)?$/i.exec(text.trim());
+  if (!match?.[1] || !match[2]) return null;
+  const raw = Number(match[1]);
+  if (!Number.isFinite(raw) || raw < 0) return null;
+  const isYears = /^y/i.test(match[2]);
+  const months = isYears ? raw * 12 : raw;
+  if (!Number.isSafeInteger(months)) return null;
+  return { value: months, pure: (match[3] ?? "").trim() === "" };
+}
+
+function parseCommencementBullet(
+  text: string,
+): { kind: "days"; days: number; pure: boolean } | { kind: "date"; date: string; pure: boolean } | null {
+  const trimmed = text.trim();
+  const daysMatch = /^(\d+)\s*days?\s+after\s+delivery(\s*.*)?$/i.exec(trimmed);
+  if (daysMatch?.[1]) {
+    const days = Number(daysMatch[1]);
+    if (Number.isSafeInteger(days) && days >= 0) {
+      return { kind: "days", days, pure: (daysMatch[2] ?? "").trim() === "" };
+    }
+  }
+  const dateMatch = /^(\d{4}-\d{2}-\d{2})$/.exec(trimmed);
+  if (dateMatch?.[1]) return { kind: "date", date: dateMatch[1], pure: true };
+  return null;
+}
+
+type MutableOfferTerms = {
+  nnn_per_sf_yr: number | null;
+  escalation_pct: number | null;
+  ti_per_sf: number | null;
+  free_rent_months: number | null;
+  term_months: number | null;
+  commencement_on: string | null;
+  commencement_days_after_delivery: number | null;
+};
+
+type NumericTermKey = "nnn_per_sf_yr" | "escalation_pct" | "ti_per_sf" | "free_rent_months" | "term_months";
+
+const NUMERIC_BULLET_EXTRACTORS: Readonly<
+  Record<
+    string,
+    { readonly field: NumericTermKey; readonly parse: (text: string) => { value: number; pure: boolean } | null }
+  >
+> = {
+  opex: { field: "nnn_per_sf_yr", parse: parseMoneyRate },
+  nnn: { field: "nnn_per_sf_yr", parse: parseMoneyRate },
+  "est. nnn": { field: "nnn_per_sf_yr", parse: parseMoneyRate },
+  escalator: { field: "escalation_pct", parse: parsePercentRate },
+  escalation: { field: "escalation_pct", parse: parsePercentRate },
+  "annual escalation": { field: "escalation_pct", parse: parsePercentRate },
+  ti: { field: "ti_per_sf", parse: parseMoneyRate },
+  "ti allowance": { field: "ti_per_sf", parse: parseMoneyRate },
+  "free rent": { field: "free_rent_months", parse: parseMonthsCount },
+  abatement: { field: "free_rent_months", parse: parseMonthsCount },
+  term: { field: "term_months", parse: parseTermMonths },
+};
+
+function applyCommencementBullet(draft: MutableOfferTerms, text: string): boolean {
+  const parsed = parseCommencementBullet(text);
+  if (!parsed) return false;
+  const hasCommencement = draft.commencement_on !== null || draft.commencement_days_after_delivery !== null;
+  if (parsed.kind === "days") {
+    if (!hasCommencement) draft.commencement_days_after_delivery = parsed.days;
+    return parsed.pure && draft.commencement_days_after_delivery === parsed.days;
+  }
+  if (!hasCommencement) draft.commencement_on = parsed.date;
+  return parsed.pure && draft.commencement_on === parsed.date;
+}
+
+function applyStructuredBullet(draft: MutableOfferTerms, bullet: OtherTermBullet): boolean {
+  const key = bullet.label?.toLowerCase().trim() ?? "";
+  if (key === "rent start" || key === "commencement") return applyCommencementBullet(draft, bullet.text);
+  const extractor = NUMERIC_BULLET_EXTRACTORS[key];
+  if (!extractor) return false;
+  const parsed = extractor.parse(bullet.text);
+  if (!parsed) return false;
+  if (draft[extractor.field] === null) draft[extractor.field] = parsed.value;
+  return parsed.pure && draft[extractor.field] === parsed.value;
+}
+
+function hasOfferTermChanges(offer: FiledOfferRound, draft: MutableOfferTerms): boolean {
+  return (
+    draft.nnn_per_sf_yr !== offer.nnn_per_sf_yr ||
+    draft.escalation_pct !== offer.escalation_pct ||
+    draft.ti_per_sf !== offer.ti_per_sf ||
+    draft.free_rent_months !== offer.free_rent_months ||
+    draft.term_months !== offer.term_months ||
+    draft.commencement_on !== offer.commencement_on ||
+    draft.commencement_days_after_delivery !== offer.commencement_days_after_delivery
+  );
+}
+
+export function resolveOfferDisplayTerms(offer: FiledOfferRound): ResolvedOfferTerms {
+  const parsedBullets = parseOtherTermsBullets(offer.other_terms);
+  if (!parsedBullets.length) {
+    return { effectiveOffer: offer, otherTermsBullets: parsedBullets };
+  }
+  const draft: MutableOfferTerms = {
+    nnn_per_sf_yr: offer.nnn_per_sf_yr,
+    escalation_pct: offer.escalation_pct,
+    ti_per_sf: offer.ti_per_sf,
+    free_rent_months: offer.free_rent_months,
+    term_months: offer.term_months,
+    commencement_on: offer.commencement_on,
+    commencement_days_after_delivery: offer.commencement_days_after_delivery,
+  };
+  const remaining = parsedBullets.filter((bullet) => !applyStructuredBullet(draft, bullet));
+  const effectiveOffer: FiledOfferRound = hasOfferTermChanges(offer, draft)
+    ? Object.freeze({ ...offer, ...draft })
+    : offer;
+  return {
+    effectiveOffer,
+    otherTermsBullets: Object.freeze(remaining),
+  };
+}
 
 const SUBMARKET_LABELS: Readonly<Record<SubmarketCondition, string>> = {
   soft: "Soft",
@@ -459,9 +741,14 @@ function compareCommencement(previous: Commencement, current: Commencement): Ter
   return { kind: "changed", delta: null, detail: "Updated" };
 }
 
+function bulletsSignature(bullets: readonly OtherTermBullet[]): string | null {
+  if (!bullets.length) return null;
+  return bullets.map((bullet) => (bullet.label ? `${bullet.label}: ${bullet.text}` : bullet.text)).join("; ");
+}
+
 function buildRoundChanges(
-  previous: FiledOfferRound | null,
-  current: FiledOfferRound,
+  previous: ResolvedOfferTerms | null,
+  current: ResolvedOfferTerms,
 ): Record<TermFieldKey, TermCellChange> {
   if (!previous) {
     return {
@@ -477,17 +764,22 @@ function buildRoundChanges(
       other_terms: { kind: "initial" },
     };
   }
+  const prev = previous.effectiveOffer;
+  const curr = current.effectiveOffer;
   return {
-    rent_per_sf_yr: compareNumericField(previous.rent_per_sf_yr, current.rent_per_sf_yr, "rate_sf_yr"),
-    nnn_per_sf_yr: compareNumericField(previous.nnn_per_sf_yr, current.nnn_per_sf_yr, "rate_sf_yr"),
-    term_months: compareNumericField(previous.term_months, current.term_months, "months"),
-    ti_per_sf: compareNumericField(previous.ti_per_sf, current.ti_per_sf, "per_sf"),
-    free_rent_months: compareNumericField(previous.free_rent_months, current.free_rent_months, "months"),
-    escalation_pct: compareNumericField(previous.escalation_pct, current.escalation_pct, "pct"),
-    commencement: compareCommencement(commencementOf(previous), commencementOf(current)),
-    expires_on: compareTextField(previous.expires_on, current.expires_on),
-    submarket_condition: compareTextField(previous.submarket_condition, current.submarket_condition),
-    other_terms: compareTextField(previous.other_terms, current.other_terms),
+    rent_per_sf_yr: compareNumericField(prev.rent_per_sf_yr, curr.rent_per_sf_yr, "rate_sf_yr"),
+    nnn_per_sf_yr: compareNumericField(prev.nnn_per_sf_yr, curr.nnn_per_sf_yr, "rate_sf_yr"),
+    term_months: compareNumericField(prev.term_months, curr.term_months, "months"),
+    ti_per_sf: compareNumericField(prev.ti_per_sf, curr.ti_per_sf, "per_sf"),
+    free_rent_months: compareNumericField(prev.free_rent_months, curr.free_rent_months, "months"),
+    escalation_pct: compareNumericField(prev.escalation_pct, curr.escalation_pct, "pct"),
+    commencement: compareCommencement(commencementOf(prev), commencementOf(curr)),
+    expires_on: compareTextField(prev.expires_on, curr.expires_on),
+    submarket_condition: compareTextField(prev.submarket_condition, curr.submarket_condition),
+    other_terms: compareTextField(
+      bulletsSignature(previous.otherTermsBullets),
+      bulletsSignature(current.otherTermsBullets),
+    ),
   };
 }
 
@@ -520,9 +812,12 @@ export function groupAndCompareOfferRounds(
       propertyLabels?.get(propertyId) ??
       propertyLabels?.get(sorted[0]?.property_id ?? propertyId) ??
       (entries.length === 1 ? "Deal property" : `Property ${groupIndex + 1}`);
+    const resolvedList = sorted.map((offer) => resolveOfferDisplayTerms(offer));
     const rounds: ComparedOfferRound[] = sorted.map((offer, index) => {
+      const resolved = resolvedList[index] ?? resolveOfferDisplayTerms(offer);
       const previous = index > 0 ? (sorted[index - 1] ?? null) : null;
-      const changes = buildRoundChanges(previous, offer);
+      const previousResolved = index > 0 ? (resolvedList[index - 1] ?? null) : null;
+      const changes = buildRoundChanges(previousResolved, resolved);
       const changedFieldCount = Object.values(changes).filter(
         (change) => change.kind !== "initial" && change.kind !== "unchanged",
       ).length;
@@ -530,16 +825,111 @@ export function groupAndCompareOfferRounds(
       const senderDisplay = offer.from_party_name ?? roleDisplay;
       return {
         offer,
+        displayOffer: resolved.effectiveOffer,
+        otherTermsBullets: resolved.otherTermsBullets,
         previousRoundNumber: previous?.round ?? null,
         senderDisplay,
         roleDisplay,
         statusLabel: STATUS_LABELS[offer.status],
-        commencement: commencementOf(offer),
+        commencement: commencementOf(resolved.effectiveOffer),
         changes,
         changedFieldCount,
       };
     });
     return { propertyId, propertyLabel: label, rounds };
+  });
+}
+
+function formatVisualMetricValue(key: VisualMetricKey, value: number): string {
+  switch (key) {
+    case "rent_per_sf_yr":
+      return formatMoneyPerSf(value, "/SF/yr");
+    case "ti_per_sf":
+      return formatMoneyPerSf(value, "/SF");
+    case "free_rent_months":
+      return `${formatNumber(value, 1)} mo`;
+    case "term_months":
+      return value >= 12 && value % 12 === 0 ? `${value / 12} yr (${value} mo)` : `${value} mo`;
+  }
+}
+
+const VISUAL_METRIC_SPECS: readonly {
+  readonly key: VisualMetricKey;
+  readonly label: string;
+  readonly unitHint: string;
+  readonly deltaUnit: "rate_sf_yr" | "per_sf" | "months";
+  readonly preference: "lower" | "higher" | "neutral";
+}[] = [
+  { key: "rent_per_sf_yr", label: "Base rent", unitHint: "$/SF/yr", deltaUnit: "rate_sf_yr", preference: "lower" },
+  { key: "ti_per_sf", label: "TI allowance", unitHint: "$/SF", deltaUnit: "per_sf", preference: "higher" },
+  { key: "free_rent_months", label: "Free rent", unitHint: "months", deltaUnit: "months", preference: "higher" },
+  { key: "term_months", label: "Term", unitHint: "years / mo", deltaUnit: "months", preference: "neutral" },
+];
+
+type VisualMetricSpec = (typeof VISUAL_METRIC_SPECS)[number];
+
+function collectVisualBars(groups: readonly PropertyOfferGroup[], spec: VisualMetricSpec): VisualMetricBar[] {
+  const entries = groups.flatMap((group) => {
+    const latestRoundId = group.rounds.at(-1)?.offer.id ?? null;
+    return group.rounds.flatMap((entry) => {
+      const value = entry.displayOffer[spec.key];
+      return value === null ? [] : [{ group, entry, value, isLatest: entry.offer.id === latestRoundId }];
+    });
+  });
+  const maxVal = entries.reduce((max, item) => Math.max(max, item.value), 0);
+  return entries.map(({ group, entry, value, isLatest }) => ({
+    offerId: entry.offer.id,
+    propertyId: group.propertyId,
+    propertyLabel: group.propertyLabel,
+    round: entry.offer.round,
+    status: entry.offer.status,
+    statusLabel: entry.statusLabel,
+    value,
+    formatted: formatVisualMetricValue(spec.key, value),
+    widthPct: maxVal > 0 ? Math.round((value / maxVal) * 1000) / 10 : 0,
+    isLatest,
+  }));
+}
+
+function deltaDirection(diff: number, preference: VisualMetricSpec["preference"]): VisualMetricDelta["direction"] {
+  if (Math.abs(diff) < 1e-9 || preference === "neutral") return "neutral";
+  return (preference === "lower" ? diff < 0 : diff > 0) ? "better" : "worse";
+}
+
+function computeVisualDelta(bars: readonly VisualMetricBar[], spec: VisualMetricSpec): VisualMetricDelta | null {
+  const first = bars[0];
+  const last = bars.at(-1);
+  if (!first || !last || first.offerId === last.offerId) return null;
+  const diff = toNumber(decimal(last.value) - decimal(first.value), 4);
+  const unchanged = Math.abs(diff) < 1e-9;
+  const formatted = unchanged ? "Unchanged" : formatSignedDelta(diff, spec.deltaUnit);
+  return {
+    fromRound: first.round,
+    toRound: last.round,
+    delta: diff,
+    formatted,
+    direction: deltaDirection(diff, spec.preference),
+    summary: unchanged ? `No change vs R${first.round}` : `${formatted} vs R${first.round}`,
+  };
+}
+
+export function buildVisualComparison(
+  groups: readonly PropertyOfferGroup[],
+  propertyId: string | null = null,
+): readonly VisualMetricCard[] {
+  const scoped = propertyId ? groups.filter((group) => group.propertyId === propertyId) : groups;
+  const activeGroups = scoped.length ? scoped : groups;
+  return VISUAL_METRIC_SPECS.map((spec) => {
+    const bars = collectVisualBars(activeGroups, spec);
+    const latestBar = [...bars].reverse().find((bar) => bar.isLatest) ?? bars.at(-1) ?? null;
+    return {
+      key: spec.key,
+      label: spec.label,
+      unitHint: spec.unitHint,
+      latestValue: latestBar ? latestBar.formatted : UNKNOWN_DISPLAY,
+      delta: activeGroups.length === 1 ? computeVisualDelta(bars, spec) : null,
+      bars,
+    };
   });
 }
 

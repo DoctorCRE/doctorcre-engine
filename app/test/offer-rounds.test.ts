@@ -4,6 +4,7 @@ import { compareOptions } from "../../shared/option-comparison.ts";
 import {
   buildCounterofferEmail,
   buildCounterofferNote,
+  buildVisualComparison,
   compareCounterofferScenario,
   computeOfferEstimates,
   type FiledOfferRound,
@@ -13,7 +14,10 @@ import {
   groupAndCompareOfferRounds,
   parseDealOfferRounds,
   parseOptionalNumberInput,
+  parseOtherTermsBullets,
+  resolveOfferDisplayTerms,
   scenarioInputsFromOffer,
+  stripInternalTags,
 } from "../src/ui/offer-rounds.ts";
 
 const DEAL_ID = "11111111-1111-4111-8111-111111111111";
@@ -508,4 +512,201 @@ test("compareCounterofferScenario and handoff builders keep filed round immutabl
   assert.match(email.body, /Proposed terms/i);
   assert.match(email.body, /Round 3/);
   assert.match(email.body, /\$18\.00\/SF/);
+});
+
+test("stripInternalTags removes open-loops tracking tags without breaking punctuation", () => {
+  assert.equal(
+    stripInternalTags("Note: SETTLED terms per 2026-03-10 call (open-loops #83): base $17.00/SF"),
+    "Note: SETTLED terms per 2026-03-10 call: base $17.00/SF",
+  );
+  assert.equal(stripInternalTags("Options: two 5-year renewals [open-loops #104]"), "Options: two 5-year renewals");
+  assert.equal(
+    stripInternalTags("Escalator: 3% annual open-loops #12; Deposit: 1 month"),
+    "Escalator: 3% annual; Deposit: 1 month",
+  );
+});
+
+test("parseOtherTermsBullets splits labeled sections, semicolons, and newlines into clean bullets", () => {
+  assert.deepEqual(parseOtherTermsBullets(null), []);
+  assert.deepEqual(
+    parseOtherTermsBullets(
+      "Escalator: 3% annual Options: three 5-year renewal options Note: SETTLED terms per call (open-loops #83): base $17.00/SF",
+    ),
+    [
+      { label: "Escalator", text: "3% annual" },
+      { label: "Options", text: "three 5-year renewal options" },
+      { label: "Note", text: "SETTLED terms per call: base $17.00/SF" },
+    ],
+  );
+  assert.deepEqual(
+    parseOtherTermsBullets("OpEx: $6.50/SF; TI: $20/SF turnkey\nFree rent: 3 months; Deposit: 1 month base"),
+    [
+      { label: "OpEx", text: "$6.50/SF" },
+      { label: "TI", text: "$20/SF turnkey" },
+      { label: "Free rent", text: "3 months" },
+      { label: "Deposit", text: "1 month base" },
+    ],
+  );
+  assert.deepEqual(
+    parseOtherTermsBullets("Exclusive use: general dentistry; Security deposit: 1 month; Annual escalation: 3%"),
+    [
+      { label: "Exclusive use", text: "general dentistry" },
+      { label: "Security deposit", text: "1 month" },
+      { label: "Annual escalation", text: "3%" },
+    ],
+  );
+  assert.deepEqual(parseOtherTermsBullets("Two 5-year renewal options"), [
+    { label: null, text: "Two 5-year renewal options" },
+  ]);
+});
+
+test("resolveOfferDisplayTerms backfills null structured fields and omits pure duplicates while keeping nuance", () => {
+  const [base] = parseDealOfferRounds(
+    [
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        deal_id: DEAL_ID,
+        property_id: PROP_A,
+        round: 1,
+        answers_round: null,
+        from_party_id: PARTY_LANDLORD,
+        from_party_name: "Example Landlord",
+        from_role: "landlord",
+        from_role_label: "Landlord",
+        offered_at: "2026-03-01T15:00:00Z",
+        expires_on: null,
+        status: "unknown",
+        rent_per_sf_yr: 17,
+        nnn_per_sf_yr: null,
+        term_months: null,
+        ti_per_sf: null,
+        free_rent_months: null,
+        escalation_pct: null,
+        commencement_on: null,
+        commencement_days_after_delivery: null,
+        other_terms:
+          "OpEx: $5.25/SF/yr Escalator: 3% annual Term: 5 years TI: $20/SF turnkey Free rent: 3 months Rent start: 90 days after delivery Options: three 5-year renewal options Deposit: 1 month base Note: Settled terms (open-loops #83)",
+        submarket_condition: null,
+        documents: [],
+        claims: [],
+      },
+    ],
+    DEAL_ID,
+  );
+  assert.ok(base);
+  const resolved = resolveOfferDisplayTerms(base);
+  // Original filed offer stays untouched.
+  assert.equal(base.nnn_per_sf_yr, null);
+  assert.equal(base.escalation_pct, null);
+  // Effective display offer gets clean extracted values.
+  assert.equal(resolved.effectiveOffer.nnn_per_sf_yr, 5.25);
+  assert.equal(resolved.effectiveOffer.escalation_pct, 3);
+  assert.equal(resolved.effectiveOffer.term_months, 60);
+  assert.equal(resolved.effectiveOffer.ti_per_sf, 20);
+  assert.equal(resolved.effectiveOffer.free_rent_months, 3);
+  assert.equal(resolved.effectiveOffer.commencement_days_after_delivery, 90);
+  // Pure scalar bullets are suppressed to avoid duplication; nuanced & extra bullets remain.
+  assert.deepEqual(resolved.otherTermsBullets, [
+    { label: "TI", text: "$20/SF turnkey" },
+    { label: "Options", text: "three 5-year renewal options" },
+    { label: "Deposit", text: "1 month base" },
+    { label: "Note", text: "Settled terms" },
+  ]);
+
+  // Explicit 0 on a filed offer is never overwritten by other_terms.
+  const zeroOffer: FiledOfferRound = {
+    ...base,
+    ti_per_sf: 0,
+    free_rent_months: 0,
+    other_terms: "TI: $20/SF; Free rent: 3 months",
+  };
+  const zeroResolved = resolveOfferDisplayTerms(zeroOffer);
+  assert.equal(zeroResolved.effectiveOffer.ti_per_sf, 0);
+  assert.equal(zeroResolved.effectiveOffer.free_rent_months, 0);
+  assert.equal(zeroResolved.otherTermsBullets.length, 2);
+});
+
+test("groupAndCompareOfferRounds uses quiet status label for unknown status", () => {
+  const [unknownOffer] = parseDealOfferRounds(
+    [
+      {
+        id: "00000000-0000-4000-8000-000000000020",
+        deal_id: DEAL_ID,
+        property_id: PROP_A,
+        round: 1,
+        answers_round: null,
+        from_party_id: PARTY_CLIENT,
+        from_party_name: "Example Clinic",
+        from_role: "client",
+        from_role_label: "Client",
+        offered_at: "2026-03-01T15:00:00Z",
+        expires_on: null,
+        status: "unknown",
+        rent_per_sf_yr: 25,
+        nnn_per_sf_yr: null,
+        term_months: 60,
+        ti_per_sf: null,
+        free_rent_months: null,
+        escalation_pct: null,
+        commencement_on: null,
+        commencement_days_after_delivery: null,
+        other_terms: null,
+        submarket_condition: null,
+        documents: [],
+        claims: [],
+      },
+    ],
+    DEAL_ID,
+  );
+  assert.ok(unknownOffer);
+  const [group] = groupAndCompareOfferRounds([unknownOffer], DEAL_ID);
+  assert.ok(group?.rounds[0]);
+  assert.equal(group.rounds[0].statusLabel, "No status");
+});
+
+test("buildVisualComparison produces proportional bars and Round 1 -> latest improvement deltas", () => {
+  const parsed = parseDealOfferRounds(sampleRawOffers(), DEAL_ID);
+  const labels = new Map([
+    [PROP_A, "100 Example Road"],
+    [PROP_B, "200 Example Avenue"],
+  ]);
+  const groups = groupAndCompareOfferRounds(parsed, DEAL_ID, labels);
+
+  // Single-property focus computes Round 1 -> Round 3 deltas with tenant-rep direction.
+  const cardsA = buildVisualComparison(groups, PROP_A);
+  assert.deepEqual(
+    cardsA.map((card) => card.key),
+    ["rent_per_sf_yr", "ti_per_sf", "free_rent_months", "term_months"],
+  );
+  const rentCard = cardsA.find((card) => card.key === "rent_per_sf_yr");
+  const tiCard = cardsA.find((card) => card.key === "ti_per_sf");
+  const freeCard = cardsA.find((card) => card.key === "free_rent_months");
+  const termCard = cardsA.find((card) => card.key === "term_months");
+  assert.ok(rentCard && tiCard && freeCard && termCard);
+
+  assert.equal(rentCard.latestValue, "$24.25/SF/yr");
+  assert.equal(rentCard.delta?.direction, "better"); // 26.50 -> 24.25 is lower rent (better for tenant)
+  assert.equal(rentCard.delta?.fromRound, 1);
+  assert.equal(rentCard.delta?.toRound, 3);
+  assert.equal(rentCard.bars.length, 2);
+  assert.equal(rentCard.bars[0]?.widthPct, 100); // 26.5 is max
+  assert.ok((rentCard.bars[1]?.widthPct ?? 0) > 90 && (rentCard.bars[1]?.widthPct ?? 0) < 93);
+
+  assert.equal(tiCard.latestValue, "$12.50/SF");
+  assert.equal(tiCard.delta?.direction, "better"); // $0 -> $12.50 is higher TI (better for tenant)
+  assert.equal(tiCard.bars[0]?.widthPct, 0); // explicit 0 stays 0%
+  assert.equal(tiCard.bars[1]?.widthPct, 100);
+
+  assert.equal(freeCard.latestValue, "1.5 mo");
+  assert.equal(freeCard.delta?.direction, "better"); // 0 -> 1.5 mo is more free rent (better for tenant)
+
+  assert.equal(termCard.latestValue, "5 yr (60 mo)");
+  assert.equal(termCard.delta?.direction, "neutral");
+
+  // Multi-property comparison includes bars from both properties and omits null values.
+  const allCards = buildVisualComparison(groups, null);
+  const allTi = allCards.find((card) => card.key === "ti_per_sf");
+  assert.ok(allTi);
+  // Prop B Round 2 has ti_per_sf: null -> excluded from bars (3 bars total: A R1=0, A R3=12.5, B R4=0).
+  assert.equal(allTi.bars.length, 3);
 });

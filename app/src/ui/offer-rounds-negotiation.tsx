@@ -14,7 +14,14 @@ import {
   type PositionState,
 } from "../../../shared/negotiation.ts";
 import { centralToday } from "./central-time.ts";
-import type { FiledOfferRound, OfferScenarioInputs } from "./offer-rounds.ts";
+import {
+  buildVisualComparison,
+  type FiledOfferRound,
+  type OfferScenarioInputs,
+  type PropertyOfferGroup,
+  parseOtherTermsBullets,
+  stripInternalTags,
+} from "./offer-rounds.ts";
 
 const STATES: readonly PositionState[] = ["quoted", "countered", "modeled", "agreed"];
 const OUTPUTS = [
@@ -36,6 +43,95 @@ export function modeledFromScenario(offer: FiledOfferRound, inputs: OfferScenari
   };
 }
 
+export function VisualComparisonStrip({ groups }: { groups: readonly PropertyOfferGroup[] }) {
+  const [focusPropertyId, setFocusPropertyId] = useState<string | null>(null);
+  const effectiveFocus =
+    groups.length === 1
+      ? (groups[0]?.propertyId ?? null)
+      : groups.some((group) => group.propertyId === focusPropertyId)
+        ? focusPropertyId
+        : null;
+  const cards = useMemo(() => buildVisualComparison(groups, effectiveFocus), [groups, effectiveFocus]);
+  const showPropertyPrefix = groups.length > 1 && effectiveFocus === null;
+  if (!groups.length) return null;
+
+  return (
+    <section className="offer-visual-comparison" aria-label="Visual comparison">
+      <div className="offer-visual-head">
+        <h3>Visual comparison</h3>
+        {groups.length > 1 && (
+          <fieldset className="offer-visual-filters">
+            <legend className="sr-only">Filter visual comparison by property</legend>
+            <button
+              className="btn btn-quiet"
+              type="button"
+              aria-pressed={effectiveFocus === null}
+              onClick={() => setFocusPropertyId(null)}
+            >
+              All properties
+            </button>
+            {groups.map((group) => (
+              <button
+                key={group.propertyId}
+                className="btn btn-quiet"
+                type="button"
+                aria-pressed={effectiveFocus === group.propertyId}
+                onClick={() => setFocusPropertyId(group.propertyId)}
+              >
+                {group.propertyLabel}
+              </button>
+            ))}
+          </fieldset>
+        )}
+      </div>
+
+      <div className="offer-visual-grid">
+        {cards.map((card) => (
+          <article className="offer-visual-card" key={card.key} data-visual-metric={card.key}>
+            <header className="offer-visual-card-head">
+              <span className="offer-visual-label">{card.label}</span>
+              <span className="offer-visual-unit">{card.unitHint}</span>
+            </header>
+            <div className="offer-visual-headline">
+              <strong className="offer-visual-figure">{card.latestValue}</strong>
+              {card.delta && (
+                <span className="offer-visual-delta" data-delta-direction={card.delta.direction}>
+                  {card.delta.summary}
+                </span>
+              )}
+            </div>
+            {card.bars.length > 0 ? (
+              <ol className="offer-visual-bars">
+                {card.bars.map((bar) => (
+                  <li
+                    className="offer-visual-bar-row"
+                    key={bar.offerId}
+                    data-visual-bar={bar.offerId}
+                    data-latest={bar.isLatest ? "true" : "false"}
+                  >
+                    <span
+                      className="offer-visual-bar-label"
+                      title={showPropertyPrefix ? `Round ${bar.round} · ${bar.propertyLabel}` : `Round ${bar.round}`}
+                    >
+                      {showPropertyPrefix ? `R${bar.round} · ${bar.propertyLabel}` : `R${bar.round}`}
+                    </span>
+                    <span className="offer-visual-bar-track" aria-hidden="true">
+                      <span className="offer-visual-bar-fill" style={{ width: `${bar.widthPct}%` }} />
+                    </span>
+                    <span className="offer-visual-bar-value">{bar.formatted}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="offer-round-meta">Not stated across filed rounds.</p>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function NegotiationBrief({
   offers,
   propertyLabels,
@@ -47,9 +143,21 @@ export function NegotiationBrief({
   documentNames: ReadonlyMap<string, string>;
   modeled: ModeledTerms | null;
 }) {
+  const sanitizedOffers = useMemo(
+    () =>
+      offers.map((offer) => {
+        if (!offer.other_terms) return offer;
+        const bullets = parseOtherTermsBullets(offer.other_terms);
+        const cleaned = bullets.length
+          ? bullets.map((bullet) => (bullet.label ? `${bullet.label}: ${bullet.text}` : bullet.text)).join("; ")
+          : stripInternalTags(offer.other_terms);
+        return cleaned === offer.other_terms ? offer : { ...offer, other_terms: cleaned || null };
+      }),
+    [offers],
+  );
   const grid = useMemo(
-    () => buildNegotiationGrid({ rounds: offers, modeled, propertyLabels, today: centralToday(new Date()) }),
-    [offers, modeled, propertyLabels],
+    () => buildNegotiationGrid({ rounds: sanitizedOffers, modeled, propertyLabels, today: centralToday(new Date()) }),
+    [sanitizedOffers, modeled, propertyLabels],
   );
   const [focusId, setFocusId] = useState<string | null>(null);
   const [output, setOutput] = useState<Output>("client");

@@ -2190,7 +2190,7 @@ dealsTest(
 );
 
 dealsTest(
-  "Deals keyboard audit: Deal Documents keeps offer focus inside the row and the upload edge visible",
+  "Deals keyboard audit: Deal Documents keeps upload edge visible and Deal Analysis keeps offer focus inside the row",
   keyboardSpec,
   async ({ browser, openDeals }) => {
     const touch = await isPhone(browser);
@@ -2200,19 +2200,21 @@ dealsTest(
       tab: "documents",
       id: richDocumentsId,
     });
-    const tryTerms = page.locator("#dealOfferRounds .offer-try-btn").first();
-    await browserExpect(tryTerms).toBeVisible();
-    await tryTerms.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    await browserExpect(tryTerms).toBeFocused();
     const drop = page.locator("#deal-document-upload .deal-file-drop");
+    await browserExpect(drop).toBeVisible();
     for (const assist of ["off", "on"]) {
       await page.evaluate((value) => {
         document.documentElement.dataset.colorAssist = value;
       }, assist);
       browserExpect(await edgeContrast(drop, "borderTopColor")).toBeGreaterThanOrEqual(3);
     }
+    await page.getByRole("tab", { name: "Deal Analysis", exact: true }).click();
+    const tryTerms = page.locator("#dealOfferRounds .offer-try-btn").first();
+    await browserExpect(tryTerms).toBeVisible();
+    await tryTerms.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await browserExpect(tryTerms).toBeFocused();
     browserExpect(await focusRing(tryTerms)).toEqual([true, "2px", "-2px"]);
   },
 );

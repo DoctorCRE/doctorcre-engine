@@ -572,11 +572,7 @@ test("Deal Offer Rounds resolves property labels, mounts late-arriving offers, a
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${server.origin}/deals?deal=${DEAL_ID}&mode=live`);
 
-  await page
-    .getByRole("tab", { name: "Documents", exact: true })
-    .or(page.getByRole("button", { name: "Add a document" }))
-    .filter({ visible: true })
-    .click();
+  await page.getByRole("tab", { name: "Deal Analysis", exact: true }).filter({ visible: true }).click();
   // Offers arrive on a subsequent refresh.
   includeOffers = true;
   await page.locator("[data-refresh-detail]").click();

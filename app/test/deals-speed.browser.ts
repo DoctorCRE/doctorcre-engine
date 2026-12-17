@@ -482,8 +482,8 @@ test("the board loads without deal-pane code, and opening a deal loads it for ev
   });
   await card(deals.page, joeDeal).click();
   const tabs = deals.page.getByRole("tablist", { name: "Deal workspace tabs" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Overview", "Plan", "Documents", "Client portal"]);
-  for (const name of ["Plan", "Documents", "Client portal", "Overview"]) {
+  await expect(tabs.getByRole("tab")).toHaveText(["Overview", "Plan", "Documents", "Client portal", "Deal Analysis"]);
+  for (const name of ["Plan", "Documents", "Client portal", "Deal Analysis", "Overview"]) {
     await tabs.getByRole("tab", { name, exact: true }).click();
     await expect(deals.page.getByRole("tabpanel", { name })).toBeVisible();
   }
@@ -493,6 +493,7 @@ test("the board loads without deal-pane code, and opening a deal loads it for ev
     ["plan", "Plan"],
     ["documents", "Documents"],
     ["client-portal", "Client portal"],
+    ["analysis", "Deal Analysis"],
     ["overview", "Overview"],
   ] as const) {
     await deals.visit(`&deal=${dealId}&tab=${tab}`);

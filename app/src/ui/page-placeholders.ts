@@ -59,6 +59,7 @@ export const workspaceTabs = [
   { id: "plan", label: "Plan" },
   { id: "documents", label: "Documents" },
   { id: "client-portal", label: "Client portal" },
+  { id: "analysis", label: "Deal Analysis" },
 ] as const;
 type WorkspaceTab = (typeof workspaceTabs)[number]["id"];
 
@@ -67,12 +68,13 @@ export function requestedDealTab(params: URLSearchParams): WorkspaceTab {
   if (params.has("property")) return "overview";
   if (tab === "tours" || tab === "client-view") return "client-portal";
   if (params.has("document") || tab === "documents") return "documents";
+  if (params.has("openOffers") || tab === "analysis" || tab === "offers") return "analysis";
   return tab === "plan" || tab === "client-portal" ? tab : "overview";
 }
 
 export function dealTabs(document: Document, selected: WorkspaceTab) {
   const { el } = dom(document);
-  const isHidden = (id: WorkspaceTab) => id === "plan" || id === "client-portal";
+  const isHidden = (id: WorkspaceTab) => id === "plan" || id === "client-portal" || id === "analysis";
   const active = isHidden(selected) ? "overview" : selected;
   return workspaceTabs.map(({ id, label }) =>
     el(

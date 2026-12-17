@@ -345,7 +345,13 @@ for (const width of [390, 1440])
         await expect(header).toContainText("Demo Long Client Name Medical Practice Associates");
         await expect(header).toContainText("Legal");
         await expect(header).toContainText("Joe");
-        await expect(page.getByRole("tab")).toHaveText(["Overview", "Plan", "Documents", "Client portal"]);
+        await expect(page.getByRole("tab")).toHaveText([
+          "Overview",
+          "Plan",
+          "Documents",
+          "Client portal",
+          "Deal Analysis",
+        ]);
         await expect(page.getByRole("tab", { name: "Plan", exact: true })).toBeVisible();
         const workspaceTabs = [
           { id: "overview", label: "Overview" },

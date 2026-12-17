@@ -2476,7 +2476,7 @@ function mountClientPortal() {
 function writeDealTabUrl(id) {
   const url = new URL(location.href);
   url.searchParams.set('tab', id);
-  const stale = ['property', 'email', 'activity'];
+  const stale = ['property', 'email', 'activity', 'openOffers'];
   if (id !== 'client-portal') stale.push('tour');
   if (id !== 'documents') stale.push('document', 'extraction', 'page');
   if (id !== 'overview') stale.push('proposal', 'focus', 'step');
@@ -2503,6 +2503,7 @@ function selectWorkspaceTab(id, { updateUrl = true } = {}) {
   if (id === 'overview' || id === 'client-portal') void dealSkillsPanel?.refresh();
   if (id === 'plan') renderPlan(state.panelDetail);
   if (id === 'documents') void dealDocumentsPanel?.load();
+  if (id === 'analysis') void dealDocumentsPanel?.loadAnalysis?.();
   if (id === 'client-portal') {
     mountClientPortal();
     void dealToursPanel?.load();
@@ -2694,7 +2695,7 @@ function commandCenterPorts(engineMode) {
     openUnanswered: openUnansweredEmail,
     openProposal: openOverviewProposal,
     openStep: openOverviewStep,
-    compareOffers: () => openWorkspaceTab('documents'),
+    compareOffers: () => openWorkspaceTab('analysis'),
     addContact: () => askDocAboutDeal('Add a contact to this deal: '),
     showActivity: openDealActivity,
     reviewSuggestions: () => openOverviewDialog('dealSuggestionsDialog'),
@@ -2735,10 +2736,10 @@ function mountChecklist(detail) {
   }).catch(() => { if (!retired) host.textContent = 'Checklist unavailable. Reopen the deal to try again.'; });
 }
 
-// A phone's sideways tab strip shows the open tab; scrollIntoView would also move the page.
+// A phone's sideways tab strip shows the open tab clear of the 24px scroll-cue edges; scrollIntoView would also move the page.
 function revealSelectedTab() {
   const strip = $('workspaceTabs');
-  revealHorizontalChild(strip, strip.querySelector('[aria-selected="true"]'));
+  revealHorizontalChild(strip, strip.querySelector('[aria-selected="true"]'), 24);
 }
 // A phone's path opens on the current phase; scrollIntoView would also move the page.
 // A phone's path scrolls; it opens on the finished phase before the current one, so both read whole.
@@ -2840,7 +2841,7 @@ function filedDocumentsHtml(documents) {
 }
 
 function closeFiledDocumentText() {
-  $('workspace-documents')?.querySelector('.deal-document-text[open]')?.close();
+  $('panelBody')?.querySelector('.deal-document-text[open]')?.close();
 }
 
 async function clauseCommentsRequest(path, init = {}) {
@@ -2862,7 +2863,8 @@ function openFiledDocumentText(documentId, { fromHistory = false, initialExtract
   const normalizedId = String(documentId || '').toLowerCase();
   const file = detail.documents.find(entry => entry.id.toLowerCase() === normalizedId);
   const documents = $('workspace-documents');
-  if (!file || !documents || documents.querySelector('.deal-document-text[open]')) return;
+  const activeHost = workspaceTab === 'analysis' ? $('workspace-analysis') : documents;
+  if (!file || !documents || !activeHost || $('panelBody')?.querySelector('.deal-document-text[open]')) return;
 
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog deal-dialog deal-document-text';
@@ -2980,7 +2982,7 @@ function openFiledDocumentText(documentId, { fromHistory = false, initialExtract
   }, { once: true });
   retry.addEventListener('click', () => void load());
   if (fromHistory || fromUrl) selectWorkspaceTab('documents');
-  documents.append(dialog);
+  ((fromHistory || fromUrl) ? documents : activeHost).append(dialog);
   dialog.showModal();
   if (!fromHistory && !fromUrl) writeWorkspaceHistory({...history.state, doctorcreDocumentText: file.id}, location.href, true);
   void load();
@@ -3954,12 +3956,14 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents"), documentViewToggle(document, 'deal-documents')),
       el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)),
       detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '',
-      el("div", { "id": "dealOfferRounds" }),
       packageRoot,
     ] : '',
   ), el("section", { "id": "workspace-client-portal", "role": "tabpanel", "aria-labelledby": "tab-client-portal", "hidden": "" },
     fromEngine ? [el("div", { "data-detail-read": "client-website" }, templateNode(clientPortalNodes(document, { deal: d.id, url: d.client_portal_url, clientName: d.client_name }))), engineMode ? el("div", { "id": "dealPortalWebsiteSkill" }) : '', el("div", { "id": "deal-client-copy" })] : '',
     el("div", { "id": "workspace-tours" }, el("div", { "id": "dealToursContent" })),
+  ), el("section", { "id": "workspace-analysis", "role": "tabpanel", "aria-labelledby": "tab-analysis", "hidden": "" },
+    el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Deal Analysis")),
+    el("div", { "id": "dealOfferRounds" }),
   ), el("section", { "id": "workspace-plan", "role": "tabpanel", "aria-labelledby": "tab-plan", "hidden": "" }),
   overviewDialogHtml("dealActivityDialog", "Activity",
     el("section", { "id": "workspace-activity" },
@@ -4308,6 +4312,7 @@ async function readPanel(id) {
     updateDetailTimestamp();
     $('tab-client-portal').hidden = false;
     $('tab-plan').hidden = false;
+    $('tab-analysis').hidden = false;
     if (!$('panelBody').querySelector('.deal-opening-snapshot, #dealCommandCenter') || wasEngineDetail !== isEngineDealDetail(detail) || savesChanged) paintPanel(detail);
     else {
       if ($('detailUpdateForm')?.elements.cadence && updateDraft && !updateDraft.sending &&
@@ -4541,7 +4546,7 @@ function paintPanel(detail) {
     confirmLeave() { return toursMounted?.confirmLeave() ?? Promise.resolve(true); },
     dispose() { toursDisposed = true; toursMounted?.dispose(); },
   };
-  let documentsDisposed = false, documentsLoading = false, documentsMounted, offerRoundsMounted, rfpLoiMounted, documentsModule = null;
+  let documentsDisposed = false, documentsLoading = false, analysisLoading = false, documentsMounted, offerRoundsMounted, rfpLoiMounted, documentsModule = null;
   const fromEngine = isEngineDealDetail(detail);
   const currentOffersMeta = () => ({
     propertyLabels: new Map((state.panelDetail?.properties || []).map(prop => [prop.id, prop.name || prop.address || ''])),
@@ -4558,15 +4563,24 @@ function paintPanel(detail) {
     if (state.panelDeal === detail.deal.id) await refreshPanel({ changed: true });
   };
   const syncOfferRounds = () => {
-    if (!fromEngine || documentsDisposed || !documentsModule) return;
+    if (documentsDisposed || !documentsModule) return;
     const offersRoot = $('dealOfferRounds');
+    if (!offersRoot) return;
     const offers = Array.isArray(state.panelDetail?.offers) ? state.panelDetail.offers : [];
     const meta = currentOffersMeta();
     if (offerRoundsMounted) {
       offerRoundsMounted.update(offers, meta);
       return;
     }
-    if (!offersRoot || !offers.length) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(detail.deal.id)) {
+      offersRoot.replaceChildren(el("section", { "class": "offer-rounds", "aria-label": "Filed offer rounds" },
+        el("div", { "class": "offer-rounds-header" },
+          el("h2", null, "Filed offer rounds"),
+          el("p", null, "No offer rounds filed for this deal."),
+        ),
+      ));
+      return;
+    }
     offersRoot.replaceChildren();
     offerRoundsMounted = documentsModule.mountDealOfferRounds(offersRoot, {
       dealId: detail.deal.id,
@@ -4574,20 +4588,18 @@ function paintPanel(detail) {
       offers,
       propertyLabels: meta.propertyLabels,
       documentNames: meta.documentNames,
-      onSaveDealNote: saveCounterofferNote,
-      onOpenDocument: documentId => openFiledDocumentText(documentId),
+      onSaveDealNote: fromEngine ? saveCounterofferNote : undefined,
+      onOpenDocument: fromEngine ? documentId => openFiledDocumentText(documentId) : undefined,
     });
   };
   dealDocumentsPanel = {
     async load() {
       const needsUpload = !fromEngine || Boolean(detail.next_deal_saves);
-      const hasOffersNow = fromEngine && Array.isArray(state.panelDetail?.offers) && state.panelDetail.offers.length > 0;
       if (documentsDisposed || documentsLoading) return;
       const packageRoot = fromEngine ? $('dealRfpLoi') : null;
-      if ((!needsUpload || documentsMounted) && (!hasOffersNow || offerRoundsMounted) && (!packageRoot || rfpLoiMounted)) return;
+      if ((!needsUpload || documentsMounted) && (!packageRoot || rfpLoiMounted)) return;
       documentsLoading = true;
       const root = fromEngine ? $('deal-document-upload') : $('workspace-documents');
-      const offersRoot = fromEngine ? $('dealOfferRounds') : null;
       if (root && !documentsMounted) root.textContent = fromEngine ? 'Loading upload form…' : 'Loading documents…';
       try {
         documentsModule ??= await import('./ui-deal-documents.generated.js');
@@ -4605,28 +4617,45 @@ function paintPanel(detail) {
           }) : documentsModule.mountDealDocuments(root, { dealId: detail.deal.id, client: state.client });
         }
         if (packageRoot && !rfpLoiMounted) rfpLoiMounted = documentsModule.mountDealRfpLoi(packageRoot, { dealId: detail.deal.id, request: dealFetch, revision: state.panelDetail.deal.seen });
-        syncOfferRounds();
       } catch {
-        const errorHost = root && !documentsMounted ? root : offersRoot && !offerRoundsMounted ? offersRoot : null;
-        if (!documentsDisposed && errorHost) {
-          const uploadError = fromEngine && errorHost === root;
-          errorHost.textContent = uploadError ? 'Upload form unavailable. ' : fromEngine ? 'Offer rounds unavailable. ' : 'Documents unavailable. ';
+        if (!documentsDisposed && root && !documentsMounted) {
+          root.textContent = fromEngine ? 'Upload form unavailable. ' : 'Documents unavailable. ';
           const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn';
-          retry.textContent = uploadError ? 'Retry upload form' : fromEngine ? 'Retry offer rounds' : 'Retry documents';
-          retry.addEventListener('click', () => void dealDocumentsPanel?.load()); errorHost.append(retry);
+          retry.textContent = fromEngine ? 'Retry upload form' : 'Retry documents';
+          retry.addEventListener('click', () => void dealDocumentsPanel?.load()); root.append(retry);
         }
       } finally { documentsLoading = false; }
+    },
+    async loadAnalysis() {
+      if (documentsDisposed || analysisLoading || offerRoundsMounted) return;
+      const offersRoot = $('dealOfferRounds');
+      if (!offersRoot) return;
+      analysisLoading = true;
+      offersRoot.textContent = 'Loading deal analysis…';
+      try {
+        documentsModule ??= await import('./ui-deal-documents.generated.js');
+        if (documentsDisposed) return;
+        syncOfferRounds();
+      } catch {
+        if (!documentsDisposed && !offerRoundsMounted) {
+          offersRoot.textContent = 'Deal analysis unavailable. ';
+          const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn';
+          retry.textContent = 'Retry deal analysis';
+          retry.addEventListener('click', () => void dealDocumentsPanel?.loadAnalysis()); offersRoot.append(retry);
+        }
+      } finally { analysisLoading = false; }
     },
     refresh() {
       if (fromEngine) {
         documentsMounted?.update(state.panelDetail.documents);
         rfpLoiMounted?.refresh(state.panelDetail.deal.seen);
-        if (offerRoundsMounted || documentsModule) syncOfferRounds();
-        else if (workspaceTab === 'documents' && Array.isArray(state.panelDetail?.offers) && state.panelDetail.offers.length > 0) {
-          void dealDocumentsPanel?.load();
-        }
+        if (offerRoundsMounted) syncOfferRounds();
+        else if (workspaceTab === 'analysis') void dealDocumentsPanel?.loadAnalysis();
       }
-      else return documentsMounted?.refresh();
+      else {
+        if (offerRoundsMounted) syncOfferRounds();
+        return documentsMounted?.refresh();
+      }
     },
     hasUnsavedChanges() { return documentsMounted?.hasUnsavedChanges?.() || false; },
     confirmLeave() { return documentsMounted?.confirmLeave?.() ?? true; },
