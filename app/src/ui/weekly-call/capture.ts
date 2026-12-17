@@ -139,6 +139,36 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "";
 }
 
+function pickerFailure(error: unknown): Partial<CaptureSnapshot> {
+  const name = errorName(error);
+  const cancelled = name === "NotAllowedError" || name === "AbortError";
+  return cancelled
+    ? {
+        status: "idle",
+        reason: "picker_cancelled",
+        message: "Screen sharing was cancelled. Try again, import a recording, or add notes.",
+        needsRemoteAudioTab: false,
+      }
+    : {
+        status: "unsupported",
+        reason: "display_unsupported",
+        message: "This browser does not support screen capture with audio. Import a recording or add notes.",
+        needsRemoteAudioTab: false,
+      };
+}
+
+function microphoneFailure(error: unknown): Partial<CaptureSnapshot> {
+  const denied = errorName(error) === "NotAllowedError";
+  return {
+    status: "mic_missing",
+    reason: denied ? "mic_denied" : "mic_missing",
+    message: denied
+      ? "Microphone access was denied. Allow the microphone, import a recording, or add notes."
+      : "No microphone was found. Connect a microphone, import a recording, or add notes.",
+    needsRemoteAudioTab: false,
+  };
+}
+
 function isLiveTrack(track: CaptureTrack): boolean {
   return track.readyState === "live";
 }
@@ -478,16 +508,7 @@ export function createWeeklyCapture(options: {
           systemAudio: "include",
         });
       } catch (error) {
-        const name = errorName(error);
-        const cancelled = name === "NotAllowedError" || name === "AbortError";
-        return publish({
-          status: cancelled ? "idle" : "unsupported",
-          reason: cancelled ? "picker_cancelled" : "display_unsupported",
-          message: cancelled
-            ? "Screen sharing was cancelled. Try again, import a recording, or add notes."
-            : "This browser does not support screen capture with audio. Import a recording or add notes.",
-          needsRemoteAudioTab: false,
-        });
+        return publish(pickerFailure(error));
       }
 
       const videoTrack = displayStream.getVideoTracks().find(isLiveTrack);
@@ -507,15 +528,7 @@ export function createWeeklyCapture(options: {
         });
       } catch (error) {
         releaseAllMedia();
-        const denied = errorName(error) === "NotAllowedError";
-        return publish({
-          status: "mic_missing",
-          reason: denied ? "mic_denied" : "mic_missing",
-          message: denied
-            ? "Microphone access was denied. Allow the microphone, import a recording, or add notes."
-            : "No microphone was found. Connect a microphone, import a recording, or add notes.",
-          needsRemoteAudioTab: false,
-        });
+        return publish(microphoneFailure(error));
       }
 
       const micTrack = micStream.getAudioTracks().find(isLiveTrack);

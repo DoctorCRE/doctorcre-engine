@@ -81,6 +81,32 @@ function coverageStatusLabel(row: WeeklyCoverageRow): string {
   return "Pending";
 }
 
+// Enforce strict owner isolation: only the deal owner sees private facts, recipients, and saved copies.
+function ownPreparation(row: WeeklyCoverageRow | undefined, viewer: PartnerSlug) {
+  return row?.owner === viewer && row.owner_preparation?.owner === viewer ? row.owner_preparation : null;
+}
+
+function summarizeCoverage(
+  activeDeals: readonly WeeklyCallRosterDeal[],
+  coverageByDeal: ReadonlyMap<string, WeeklyCoverageRow>,
+  viewer: PartnerSlug,
+) {
+  const rows = activeDeals.map((deal) => coverageByDeal.get(deal.id));
+  const copies = rows
+    .flatMap((row) => ownPreparation(row, viewer)?.copies ?? [])
+    .filter((copy) => copy.owner === viewer);
+  const count = <T,>(items: readonly T[], match: (item: T) => boolean) => items.filter(match).length;
+  return {
+    total: activeDeals.length,
+    ownDeals: count(activeDeals, (deal) => deal.owner === viewer),
+    preparedDeals: count(rows, (row) => row !== undefined && row.status !== "pending"),
+    readyCopies: count(copies, ({ state }) => state === "review" || state === "editing"),
+    sentCopies: count(copies, ({ state }) => state === "sent"),
+    quietDeals: count(rows, (row) => row?.status === "quiet"),
+    heldDeals: count(rows, (row) => row?.status === "held" || row?.status === "assign_owner"),
+  };
+}
+
 export function WeeklyCoverage({
   callId,
   viewer,
@@ -97,39 +123,10 @@ export function WeeklyCoverage({
   const coverageByDeal = useMemo(() => new Map(coverage.map((row) => [row.deal_id, row])), [coverage]);
   const activeDeals = useMemo(() => roster.filter((deal) => deal.active), [roster]);
 
-  const summary = useMemo(() => {
-    let ownDeals = 0;
-    let readyCopies = 0;
-    let sentCopies = 0;
-    let quietDeals = 0;
-    let heldDeals = 0;
-    for (const deal of activeDeals) {
-      const row = coverageByDeal.get(deal.id);
-      if (deal.owner === viewer) ownDeals += 1;
-      if (row?.status === "quiet") quietDeals += 1;
-      if (row?.status === "held" || row?.status === "assign_owner") heldDeals += 1;
-      if (row && row.owner === viewer && row.owner_preparation?.owner === viewer) {
-        for (const copy of row.owner_preparation.copies) {
-          if (copy.owner !== viewer) continue;
-          if (copy.state === "review" || copy.state === "editing") readyCopies += 1;
-          if (copy.state === "sent") sentCopies += 1;
-        }
-      }
-    }
-    const preparedDeals = activeDeals.filter((deal) => {
-      const row = coverageByDeal.get(deal.id);
-      return row && row.status !== "pending";
-    }).length;
-    return {
-      total: activeDeals.length,
-      ownDeals,
-      preparedDeals,
-      readyCopies,
-      sentCopies,
-      quietDeals,
-      heldDeals,
-    };
-  }, [activeDeals, coverageByDeal, viewer]);
+  const summary = useMemo(
+    () => summarizeCoverage(activeDeals, coverageByDeal, viewer),
+    [activeDeals, coverageByDeal, viewer],
+  );
 
   function isFactConfirmed(dealId: string, factId: string, defaultValue: boolean): boolean {
     const key = `${dealId}:${factId}`;
@@ -147,9 +144,7 @@ export function WeeklyCoverage({
   function collectConfirmedFacts(): ConfirmedFactSelection[] {
     const confirmed: ConfirmedFactSelection[] = [];
     for (const deal of activeDeals) {
-      const row = coverageByDeal.get(deal.id);
-      if (!row || row.owner !== viewer || row.owner_preparation?.owner !== viewer) continue;
-      for (const fact of row.owner_preparation.candidate_facts) {
+      for (const fact of ownPreparation(coverageByDeal.get(deal.id), viewer)?.candidate_facts ?? []) {
         if (isFactConfirmed(deal.id, fact.id, fact.confirmed)) {
           confirmed.push({ deal_id: deal.id, fact_id: fact.id });
         }
@@ -205,9 +200,7 @@ export function WeeklyCoverage({
           {activeDeals.map((deal) => {
             const row = coverageByDeal.get(deal.id);
             const isViewerOwner = deal.owner === viewer && row?.owner === viewer;
-            // Enforce strict owner isolation: only the deal owner sees private facts, recipients, and saved copies.
-            const privatePrep =
-              isViewerOwner && row?.owner_preparation?.owner === viewer ? row.owner_preparation : null;
+            const privatePrep = deal.owner === viewer ? ownPreparation(row, viewer) : null;
 
             return (
               <li

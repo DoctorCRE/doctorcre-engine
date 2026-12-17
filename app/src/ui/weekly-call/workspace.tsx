@@ -1,4 +1,14 @@
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type KeyboardEvent,
+  type ReactNode,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   type ConfirmedFactSelection,
@@ -31,6 +41,7 @@ import {
   moveSelection,
   type NoteDraftMap,
   nextFocusFromKey,
+  type PeerFocusDescription,
   type RosterFilters,
   reconcileRemoteNotes,
   restoreDrafts,
@@ -158,6 +169,477 @@ function latestRecordingState(
   if (slot && slot.state !== "idle") return slot.state;
   const active = snapshot?.inputs.find((input) => input.status !== "discarded" && input.status !== "excluded");
   return active?.processing_state ?? "idle";
+}
+
+function WorkspaceHeader({
+  weekOf,
+  phase,
+  activeCount,
+  viewer: effectiveViewer,
+  partner,
+  peer,
+  peerFocus,
+  recordingState,
+  recordedBy,
+  unresolvedExcerptCount,
+  tab,
+  loading,
+  busy,
+  onShowPeer,
+  onStart,
+  onEndCall,
+  onTab,
+}: {
+  readonly weekOf: string;
+  readonly phase: WeeklyCallPhase;
+  readonly activeCount: number | null;
+  readonly viewer: PartnerSlug;
+  readonly partner: PartnerSlug;
+  readonly peer: WeeklyCallPeer | null;
+  readonly peerFocus: PeerFocusDescription | null;
+  readonly recordingState: WeeklyCallInputProcessing;
+  readonly recordedBy: PartnerSlug | null;
+  readonly unresolvedExcerptCount: number;
+  readonly tab: WorkspaceTab;
+  readonly loading: boolean;
+  readonly busy: boolean;
+  readonly onShowPeer: () => void;
+  readonly onStart: (mode: "live" | "retrospective") => Promise<void>;
+  readonly onEndCall: () => Promise<void>;
+  readonly onTab: (tab: WorkspaceTab) => void;
+}) {
+  return (
+    <header className="wc-header">
+      <div className="wc-header-main">
+        <div className="wc-title-row">
+          <h1 className="wc-title">Weekly call</h1>
+          <span className="wc-meta">Week of {formatWeekLabel(weekOf)}</span>
+          <span className="wc-pill wc-pill--phase">{phaseLabels[phase]}</span>
+          {activeCount !== null && <span className="wc-count">{activeCount} active deals</span>}
+        </div>
+
+        <section className="wc-presence-bar" aria-label="Session status">
+          <span className="wc-pill wc-pill--self">{partnerLabel(effectiveViewer)} (you)</span>
+          <span className={`wc-pill ${peer ? "wc-pill--peer" : "wc-pill--neutral"}`}>
+            {partnerLabel(partner)} {peer ? "here" : "away"}
+          </span>
+          <span
+            className="wc-pill wc-pill--recording"
+            data-tone={recordingTone[recordingState]}
+            data-recording-state={recordingState}
+          >
+            {recordingLabels[recordingState]}
+            {recordedBy ? ` · ${partnerLabel(recordedBy)}` : ""}
+          </span>
+
+          {peerFocus && (
+            <div className="wc-peer-banner" data-peer-filtered={peerFocus.isFilteredOut ? "true" : "false"}>
+              <span className="wc-meta">
+                {peerFocus.partnerLabel} on <strong>{peerFocus.dealName}</strong>
+                {peerFocus.field ? ` (${fieldLabels[peerFocus.field]})` : ""}
+                {peerFocus.isFilteredOut ? " · Filtered out" : ""}
+              </span>
+              <button type="button" className="v2-btn v2-btn--secondary" onClick={onShowPeer}>
+                {peerFocus.isFilteredOut ? "Show row" : `Show ${peerFocus.partnerLabel}'s deal`}
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="wc-header-actions">
+        {phase === "available" && (
+          <>
+            <button
+              type="button"
+              className="v2-btn v2-btn--primary"
+              disabled={loading || busy}
+              onClick={() => void onStart("live")}
+            >
+              Start weekly call
+            </button>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              disabled={loading || busy}
+              onClick={() => void onStart("retrospective")}
+            >
+              Import a past call
+            </button>
+          </>
+        )}
+
+        {phase === "together" && (
+          <button type="button" className="v2-btn v2-btn--primary" disabled={busy} onClick={() => void onEndCall()}>
+            End call
+          </button>
+        )}
+
+        {(phase === "review" || phase === "prepared") && unresolvedExcerptCount > 0 && tab !== "excerpts" && (
+          <button type="button" className="v2-btn v2-btn--primary" onClick={() => onTab("excerpts")}>
+            Review excerpts ({unresolvedExcerptCount})
+          </button>
+        )}
+
+        {(phase === "review" || phase === "prepared") && unresolvedExcerptCount === 0 && tab !== "updates" && (
+          <button type="button" className="v2-btn v2-btn--primary" onClick={() => onTab("updates")}>
+            Open updates
+          </button>
+        )}
+      </div>
+    </header>
+  );
+}
+
+function DealRow({
+  deal,
+  isSelected,
+  peer,
+  reviewedMark,
+  href,
+  renderRowActions,
+  onOpenDeal,
+  onSelect,
+  children,
+}: {
+  readonly deal: WeeklyCallRosterDeal;
+  readonly isSelected: boolean;
+  readonly peer: WeeklyCallPeer | null;
+  readonly reviewedMark: WeeklyMondayReviewMark | undefined;
+  readonly href: string;
+  readonly renderRowActions: WeeklyMondayBridge["renderRowActions"];
+  readonly onOpenDeal: WeeklyMondayBridge["onOpenDeal"];
+  readonly onSelect: (dealId: string, field?: CallField, focusRow?: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  const rowId = mondayRowId(deal.id);
+  const isPeerHere = peer?.dealId === deal.id;
+  return (
+    <li
+      id={rowId}
+      tabIndex={isSelected ? 0 : -1}
+      className="wc-deal-row"
+      data-deal-id={deal.id}
+      data-call-deal={deal.id}
+      data-selected={isSelected ? "true" : "false"}
+      data-peer-focus={isPeerHere ? peer.partner : undefined}
+      data-unavailable={deal.active ? "false" : "true"}
+      aria-current={isSelected ? "true" : undefined}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) {
+          onSelect(deal.id, "row");
+        }
+      }}
+    >
+      <div className="wc-deal-top">
+        <div className="wc-deal-identity">
+          <a
+            className="wc-deal-link"
+            href={href}
+            onClick={(event) => {
+              if (onOpenDeal) {
+                event.preventDefault();
+                onOpenDeal(deal.id);
+              }
+            }}
+          >
+            {deal.name}
+          </a>
+          <span className="wc-pill wc-pill--neutral">{stageLabels[deal.phase] ?? deal.phase}</span>
+          <span className="wc-pill wc-pill--neutral">{partnerLabel(deal.owner)}</span>
+          {deal.scope === "national_account" && (
+            <span className="wc-pill wc-pill--neutral">{deal.account_name ?? "National account"}</span>
+          )}
+          {!deal.active && (
+            <span className="wc-pill wc-pill--held">Unavailable · {deal.unavailable_reason ?? "Removed"}</span>
+          )}
+        </div>
+
+        <div className="wc-deal-markers">
+          {isPeerHere && (
+            <span className="wc-pill wc-pill--peer" data-peer-badge={peer.partner}>
+              {partnerLabel(peer.partner)}
+              {peer.field ? ` · ${fieldLabels[peer.field]}` : ""}
+            </span>
+          )}
+          {reviewedMark && (
+            <span className="wc-meta" data-reviewed-mark={deal.id}>
+              Reviewed by {partnerLabel(reviewedMark.by)}
+            </span>
+          )}
+          {!isSelected && (
+            <button type="button" className="v2-btn v2-btn--secondary" onClick={() => onSelect(deal.id, "row", true)}>
+              Select deal
+            </button>
+          )}
+        </div>
+      </div>
+
+      <p className="wc-deal-step" data-call-anchor="next_step">
+        {deal.next_step ? `${deal.next_step}${deal.due_on ? ` · Due ${deal.due_on}` : ""}` : "No next step"}
+      </p>
+
+      {deal.latest_note && (
+        <p className="wc-deal-note-preview" data-latest-note={deal.id} data-call-anchor="note">
+          <strong>{partnerLabel(deal.latest_note.by)}:</strong> {deal.latest_note.text}
+        </p>
+      )}
+
+      {renderRowActions && <div className="wc-monday-actions">{renderRowActions(deal)}</div>}
+
+      {children}
+    </li>
+  );
+}
+
+function NoteEditor({
+  deal,
+  draft,
+  partner,
+  busy,
+  callId,
+  callRevision,
+  store,
+  setDrafts,
+  onFocusNote,
+  onSave,
+}: {
+  readonly deal: WeeklyCallRosterDeal;
+  readonly draft: ReturnType<NoteDraftMap["get"]>;
+  readonly partner: PartnerSlug;
+  readonly busy: boolean;
+  readonly callId: string;
+  readonly callRevision: number;
+  readonly store: DraftStore;
+  readonly setDrafts: Dispatch<SetStateAction<NoteDraftMap>>;
+  readonly onFocusNote: () => void;
+  readonly onSave: () => void;
+}) {
+  return (
+    <div className="wc-note-editor">
+      {draft?.conflict && (
+        <section className="wc-conflict-box" aria-label={`Note conflict on ${deal.name}`}>
+          <p className="wc-conflict-title">Shared note changed while you were typing. Your unsaved draft was kept.</p>
+          <div className="wc-conflict-grid">
+            <div>
+              <span className="wc-field-label">Your unsaved note</span>
+              <p className="wc-conflict-text">{draft.localText}</p>
+            </div>
+            <div>
+              <span className="wc-field-label">Saved by {partnerLabel(draft.remoteNote?.by ?? partner)}</span>
+              <p className="wc-conflict-text">
+                {draft.remoteNote?.text ?? deal.latest_note?.text ?? "Updated on server."}
+              </p>
+            </div>
+          </div>
+          <div className="wc-action-row">
+            <button
+              type="button"
+              className="v2-btn v2-btn--primary"
+              onClick={() =>
+                setDrafts((previous) =>
+                  keepLocalAfterConflict(previous, deal.id, callRevision, deal.latest_note?.id ?? null, callId, store),
+                )
+              }
+            >
+              Keep yours
+            </button>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              onClick={() =>
+                setDrafts((previous) =>
+                  combineNotesAfterConflict(
+                    previous,
+                    deal.id,
+                    callRevision,
+                    deal.latest_note?.id ?? null,
+                    callId,
+                    store,
+                  ),
+                )
+              }
+            >
+              Combine both
+            </button>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              onClick={() => setDrafts((previous) => acceptRemoteNote(previous, deal.id, callId, store))}
+            >
+              Use saved note
+            </button>
+          </div>
+        </section>
+      )}
+
+      <label className="wc-note-field">
+        <span className="wc-field-label">Add note for {deal.name}</span>
+        <textarea
+          className="wc-textarea"
+          rows={3}
+          data-note-input={deal.id}
+          placeholder="Add a shared call note…"
+          value={draft?.localText ?? ""}
+          disabled={busy}
+          onFocus={onFocusNote}
+          onChange={(event) => {
+            const localText = event.currentTarget.value;
+            setDrafts((previous) =>
+              updateNoteDraft(previous, {
+                callId: callId,
+                dealId: deal.id,
+                localText,
+                baseRevision: deal.evidence_revision,
+                baseNoteId: deal.latest_note?.id ?? null,
+                store,
+              }),
+            );
+          }}
+        />
+      </label>
+      <div className="wc-action-row">
+        <button
+          type="button"
+          className="v2-btn v2-btn--primary"
+          disabled={busy || Boolean(draft?.conflict) || !draft?.localText.trim()}
+          onClick={onSave}
+        >
+          Save note
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function RosterFilterBar({
+  filters,
+  stages,
+  onFilters,
+}: {
+  readonly filters: RosterFilters;
+  readonly stages: readonly string[];
+  readonly onFilters: Dispatch<SetStateAction<RosterFilters>>;
+}) {
+  return (
+    <section className="wc-filters" aria-label="Filter deals">
+      <fieldset className="v2-segmented wc-fieldset" aria-label="Filter by owner">
+        {(
+          [
+            ["all", "All owners"],
+            ["joe", "Joe"],
+            ["dell", "Dell"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className="v2-segment"
+            aria-pressed={filters.owner === value}
+            onClick={() => onFilters((current) => ({ ...current, owner: value }))}
+          >
+            {label}
+          </button>
+        ))}
+      </fieldset>
+
+      <fieldset className="v2-segmented wc-fieldset" aria-label="Filter by scope">
+        {(
+          [
+            ["all", "All deals"],
+            ["local", "Local"],
+            ["national_account", "National"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className="v2-segment"
+            aria-pressed={filters.scope === value}
+            onClick={() => onFilters((current) => ({ ...current, scope: value }))}
+          >
+            {label}
+          </button>
+        ))}
+      </fieldset>
+
+      <label className="wc-search-field">
+        <span className="wc-sr-only">Filter deals by name</span>
+        <input
+          type="search"
+          className="wc-input"
+          placeholder="Find a deal…"
+          value={filters.search}
+          onChange={(event) => {
+            const nextSearch = event.currentTarget.value;
+            onFilters((current) => ({ ...current, search: nextSearch }));
+          }}
+        />
+      </label>
+
+      {stages.length > 1 && (
+        <fieldset className="wc-chip-row wc-fieldset" aria-label="Filter by stage">
+          <button
+            type="button"
+            className="v2-btn v2-btn--secondary wc-chip-btn"
+            aria-pressed={filters.stage === null}
+            onClick={() => onFilters((current) => ({ ...current, stage: null }))}
+          >
+            All stages
+          </button>
+          {stages.map((stage) => (
+            <button
+              key={stage}
+              type="button"
+              className="v2-btn v2-btn--secondary wc-chip-btn"
+              aria-pressed={filters.stage === stage}
+              onClick={() => onFilters((current) => ({ ...current, stage }))}
+            >
+              {stageLabels[stage] ?? stage}
+            </button>
+          ))}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
+function DealWalk({
+  visibleIds,
+  selectedDealId,
+  onSelect,
+}: {
+  readonly visibleIds: readonly string[];
+  readonly selectedDealId: string | null;
+  readonly onSelect: (dealId: string, field: CallField, focusRow: boolean) => void;
+}) {
+  const currentIndex = selectedDealId ? visibleIds.indexOf(selectedDealId) : -1;
+  return (
+    <fieldset className="wc-walk-controls wc-fieldset" aria-label="Walk active deals">
+      <button
+        type="button"
+        className="v2-btn v2-btn--secondary"
+        disabled={currentIndex <= 0}
+        onClick={() => {
+          const prev = moveSelection(visibleIds, selectedDealId, "prev");
+          if (prev) onSelect(prev, "row", true);
+        }}
+      >
+        Previous deal
+      </button>
+      <button
+        type="button"
+        className="v2-btn v2-btn--secondary"
+        disabled={visibleIds.length === 0 || currentIndex === visibleIds.length - 1}
+        onClick={() => {
+          const next = moveSelection(visibleIds, selectedDealId, "next");
+          if (next) onSelect(next, "row", true);
+        }}
+      >
+        Next deal
+      </button>
+    </fieldset>
+  );
 }
 
 function WeeklyCallWorkspace({
@@ -496,7 +978,6 @@ function WeeklyCallWorkspace({
     [snapshot],
   );
   const recordingState = latestRecordingState(recordingSlot, snapshot);
-  const currentIndex = selectedDealId ? visibleIds.indexOf(selectedDealId) : -1;
 
   return (
     <section
@@ -506,90 +987,25 @@ function WeeklyCallWorkspace({
       data-viewer={effectiveViewer}
       onKeyDown={handleKeyDown}
     >
-      <header className="wc-header">
-        <div className="wc-header-main">
-          <div className="wc-title-row">
-            <h1 className="wc-title">Weekly call</h1>
-            <span className="wc-meta">Week of {formatWeekLabel(weekOf)}</span>
-            <span className="wc-pill wc-pill--phase">{phaseLabels[phase]}</span>
-            {snapshot && <span className="wc-count">{activeCount} active deals</span>}
-          </div>
-
-          <section className="wc-presence-bar" aria-label="Session status">
-            <span className="wc-pill wc-pill--self">{partnerLabel(effectiveViewer)} (you)</span>
-            <span className={`wc-pill ${peer ? "wc-pill--peer" : "wc-pill--neutral"}`}>
-              {partnerLabel(partner)} {peer ? "here" : "away"}
-            </span>
-            <span
-              className="wc-pill wc-pill--recording"
-              data-tone={recordingTone[recordingState]}
-              data-recording-state={recordingState}
-            >
-              {recordingLabels[recordingState]}
-              {recordingSlot?.recordedBy ? ` · ${partnerLabel(recordingSlot.recordedBy)}` : ""}
-            </span>
-
-            {peerFocus && (
-              <div className="wc-peer-banner" data-peer-filtered={peerFocus.isFilteredOut ? "true" : "false"}>
-                <span className="wc-meta">
-                  {peerFocus.partnerLabel} on <strong>{peerFocus.dealName}</strong>
-                  {peerFocus.field ? ` (${fieldLabels[peerFocus.field]})` : ""}
-                  {peerFocus.isFilteredOut ? " · Filtered out" : ""}
-                </span>
-                <button type="button" className="v2-btn v2-btn--secondary" onClick={showPeerDeal}>
-                  {peerFocus.isFilteredOut ? "Show row" : `Show ${peerFocus.partnerLabel}'s deal`}
-                </button>
-              </div>
-            )}
-          </section>
-        </div>
-
-        <div className="wc-header-actions">
-          {phase === "available" && (
-            <>
-              <button
-                type="button"
-                className="v2-btn v2-btn--primary"
-                disabled={loading || busy}
-                onClick={() => void handleStart("live")}
-              >
-                Start weekly call
-              </button>
-              <button
-                type="button"
-                className="v2-btn v2-btn--secondary"
-                disabled={loading || busy}
-                onClick={() => void handleStart("retrospective")}
-              >
-                Import a past call
-              </button>
-            </>
-          )}
-
-          {phase === "together" && (
-            <button
-              type="button"
-              className="v2-btn v2-btn--primary"
-              disabled={busy}
-              onClick={() => void handleEndCall()}
-            >
-              End call
-            </button>
-          )}
-
-          {(phase === "review" || phase === "prepared") && unresolvedExcerptCount > 0 && tab !== "excerpts" && (
-            <button type="button" className="v2-btn v2-btn--primary" onClick={() => setTab("excerpts")}>
-              Review excerpts ({unresolvedExcerptCount})
-            </button>
-          )}
-
-          {(phase === "review" || phase === "prepared") && unresolvedExcerptCount === 0 && tab !== "updates" && (
-            <button type="button" className="v2-btn v2-btn--primary" onClick={() => setTab("updates")}>
-              Open updates
-            </button>
-          )}
-        </div>
-      </header>
+      <WorkspaceHeader
+        weekOf={weekOf}
+        phase={phase}
+        activeCount={snapshot ? activeCount : null}
+        viewer={effectiveViewer}
+        partner={partner}
+        peer={peer}
+        peerFocus={peerFocus}
+        recordingState={recordingState}
+        recordedBy={recordingSlot?.recordedBy ?? null}
+        unresolvedExcerptCount={unresolvedExcerptCount}
+        tab={tab}
+        loading={loading}
+        busy={busy}
+        onShowPeer={showPeerDeal}
+        onStart={handleStart}
+        onEndCall={handleEndCall}
+        onTab={setTab}
+      />
 
       <div className="wc-sr-only" role="status" aria-live="polite" data-focus-live>
         {focusAnnouncement}
@@ -667,327 +1083,51 @@ function WeeklyCallWorkspace({
             </div>
 
             {tab === "deals" && (
-              <fieldset className="wc-walk-controls wc-fieldset" aria-label="Walk active deals">
-                <button
-                  type="button"
-                  className="v2-btn v2-btn--secondary"
-                  disabled={currentIndex <= 0}
-                  onClick={() => {
-                    const prev = moveSelection(visibleIds, selectedDealId, "prev");
-                    if (prev) selectDeal(prev, "row", true);
-                  }}
-                >
-                  Previous deal
-                </button>
-                <button
-                  type="button"
-                  className="v2-btn v2-btn--secondary"
-                  disabled={visibleIds.length === 0 || currentIndex === visibleIds.length - 1}
-                  onClick={() => {
-                    const next = moveSelection(visibleIds, selectedDealId, "next");
-                    if (next) selectDeal(next, "row", true);
-                  }}
-                >
-                  Next deal
-                </button>
-              </fieldset>
+              <DealWalk visibleIds={visibleIds} selectedDealId={selectedDealId} onSelect={selectDeal} />
             )}
           </div>
 
           {tab === "deals" && (
             <div className="wc-deals-section" ref={listContainerRef}>
-              <section className="wc-filters" aria-label="Filter deals">
-                <fieldset className="v2-segmented wc-fieldset" aria-label="Filter by owner">
-                  {(
-                    [
-                      ["all", "All owners"],
-                      ["joe", "Joe"],
-                      ["dell", "Dell"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className="v2-segment"
-                      aria-pressed={filters.owner === value}
-                      onClick={() => setFilters((current) => ({ ...current, owner: value }))}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </fieldset>
-
-                <fieldset className="v2-segmented wc-fieldset" aria-label="Filter by scope">
-                  {(
-                    [
-                      ["all", "All deals"],
-                      ["local", "Local"],
-                      ["national_account", "National"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className="v2-segment"
-                      aria-pressed={filters.scope === value}
-                      onClick={() => setFilters((current) => ({ ...current, scope: value }))}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </fieldset>
-
-                <label className="wc-search-field">
-                  <span className="wc-sr-only">Filter deals by name</span>
-                  <input
-                    type="search"
-                    className="wc-input"
-                    placeholder="Find a deal…"
-                    value={filters.search}
-                    onChange={(event) => {
-                      const nextSearch = event.currentTarget.value;
-                      setFilters((current) => ({ ...current, search: nextSearch }));
-                    }}
-                  />
-                </label>
-
-                {stages.length > 1 && (
-                  <fieldset className="wc-chip-row wc-fieldset" aria-label="Filter by stage">
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn--secondary wc-chip-btn"
-                      aria-pressed={filters.stage === null}
-                      onClick={() => setFilters((current) => ({ ...current, stage: null }))}
-                    >
-                      All stages
-                    </button>
-                    {stages.map((stage) => (
-                      <button
-                        key={stage}
-                        type="button"
-                        className="v2-btn v2-btn--secondary wc-chip-btn"
-                        aria-pressed={filters.stage === stage}
-                        onClick={() => setFilters((current) => ({ ...current, stage }))}
-                      >
-                        {stageLabels[stage] ?? stage}
-                      </button>
-                    ))}
-                  </fieldset>
-                )}
-              </section>
+              <RosterFilterBar filters={filters} stages={stages} onFilters={setFilters} />
 
               {visibleDeals.length === 0 ? (
                 <p className="wc-empty">No deals match your current filters.</p>
               ) : (
                 <ol className="wc-deal-list" aria-label="Active call deals">
                   {visibleDeals.map((deal) => {
-                    const rowId = mondayRowId(deal.id);
                     const isSelected = selectedDealId === deal.id;
-                    const isPeerHere = peer?.dealId === deal.id;
                     const draft = drafts.get(deal.id);
-                    const reviewedMark = mondayBridge?.reviewedMarks?.get(deal.id);
-                    const href = mondayBridge?.dealHref?.(deal.id) ?? `/deals?deal=${deal.id}`;
-
                     return (
-                      <li
+                      <DealRow
                         key={deal.id}
-                        id={rowId}
-                        tabIndex={isSelected ? 0 : -1}
-                        className="wc-deal-row"
-                        data-deal-id={deal.id}
-                        data-call-deal={deal.id}
-                        data-selected={isSelected ? "true" : "false"}
-                        data-peer-focus={isPeerHere ? peer.partner : undefined}
-                        data-unavailable={deal.active ? "false" : "true"}
-                        aria-current={isSelected ? "true" : undefined}
-                        onFocus={(event) => {
-                          if (event.target === event.currentTarget) {
-                            selectDeal(deal.id, "row");
-                          }
-                        }}
+                        deal={deal}
+                        isSelected={isSelected}
+                        peer={peer}
+                        reviewedMark={mondayBridge?.reviewedMarks?.get(deal.id)}
+                        href={mondayBridge?.dealHref?.(deal.id) ?? `/deals?deal=${deal.id}`}
+                        renderRowActions={mondayBridge?.renderRowActions}
+                        onOpenDeal={mondayBridge?.onOpenDeal}
+                        onSelect={selectDeal}
                       >
-                        <div className="wc-deal-top">
-                          <div className="wc-deal-identity">
-                            <a
-                              className="wc-deal-link"
-                              href={href}
-                              onClick={(event) => {
-                                if (mondayBridge?.onOpenDeal) {
-                                  event.preventDefault();
-                                  mondayBridge.onOpenDeal(deal.id);
-                                }
-                              }}
-                            >
-                              {deal.name}
-                            </a>
-                            <span className="wc-pill wc-pill--neutral">{stageLabels[deal.phase] ?? deal.phase}</span>
-                            <span className="wc-pill wc-pill--neutral">{partnerLabel(deal.owner)}</span>
-                            {deal.scope === "national_account" && (
-                              <span className="wc-pill wc-pill--neutral">
-                                {deal.account_name ?? "National account"}
-                              </span>
-                            )}
-                            {!deal.active && (
-                              <span className="wc-pill wc-pill--held">
-                                Unavailable · {deal.unavailable_reason ?? "Removed"}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="wc-deal-markers">
-                            {isPeerHere && (
-                              <span className="wc-pill wc-pill--peer" data-peer-badge={peer.partner}>
-                                {partnerLabel(peer.partner)}
-                                {peer.field ? ` · ${fieldLabels[peer.field]}` : ""}
-                              </span>
-                            )}
-                            {reviewedMark && (
-                              <span className="wc-meta" data-reviewed-mark={deal.id}>
-                                Reviewed by {partnerLabel(reviewedMark.by)}
-                              </span>
-                            )}
-                            {!isSelected && (
-                              <button
-                                type="button"
-                                className="v2-btn v2-btn--secondary"
-                                onClick={() => selectDeal(deal.id, "row", true)}
-                              >
-                                Select deal
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <p className="wc-deal-step" data-call-anchor="next_step">
-                          {deal.next_step
-                            ? `${deal.next_step}${deal.due_on ? ` · Due ${deal.due_on}` : ""}`
-                            : "No next step"}
-                        </p>
-
-                        {deal.latest_note && (
-                          <p className="wc-deal-note-preview" data-latest-note={deal.id} data-call-anchor="note">
-                            <strong>{partnerLabel(deal.latest_note.by)}:</strong> {deal.latest_note.text}
-                          </p>
-                        )}
-
-                        {mondayBridge?.renderRowActions && (
-                          <div className="wc-monday-actions">{mondayBridge.renderRowActions(deal)}</div>
-                        )}
-
                         {isSelected && deal.active && (
-                          <div className="wc-note-editor">
-                            {draft?.conflict && (
-                              <section className="wc-conflict-box" aria-label={`Note conflict on ${deal.name}`}>
-                                <p className="wc-conflict-title">
-                                  Shared note changed while you were typing. Your unsaved draft was kept.
-                                </p>
-                                <div className="wc-conflict-grid">
-                                  <div>
-                                    <span className="wc-field-label">Your unsaved note</span>
-                                    <p className="wc-conflict-text">{draft.localText}</p>
-                                  </div>
-                                  <div>
-                                    <span className="wc-field-label">
-                                      Saved by {partnerLabel(draft.remoteNote?.by ?? partner)}
-                                    </span>
-                                    <p className="wc-conflict-text">
-                                      {draft.remoteNote?.text ?? deal.latest_note?.text ?? "Updated on server."}
-                                    </p>
-                                  </div>
-                                </div>
-                                <div className="wc-action-row">
-                                  <button
-                                    type="button"
-                                    className="v2-btn v2-btn--primary"
-                                    onClick={() =>
-                                      setDrafts((previous) =>
-                                        keepLocalAfterConflict(
-                                          previous,
-                                          deal.id,
-                                          snapshot.call.revision,
-                                          deal.latest_note?.id ?? null,
-                                          snapshot.call.id,
-                                          store,
-                                        ),
-                                      )
-                                    }
-                                  >
-                                    Keep yours
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="v2-btn v2-btn--secondary"
-                                    onClick={() =>
-                                      setDrafts((previous) =>
-                                        combineNotesAfterConflict(
-                                          previous,
-                                          deal.id,
-                                          snapshot.call.revision,
-                                          deal.latest_note?.id ?? null,
-                                          snapshot.call.id,
-                                          store,
-                                        ),
-                                      )
-                                    }
-                                  >
-                                    Combine both
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="v2-btn v2-btn--secondary"
-                                    onClick={() =>
-                                      setDrafts((previous) =>
-                                        acceptRemoteNote(previous, deal.id, snapshot.call.id, store),
-                                      )
-                                    }
-                                  >
-                                    Use saved note
-                                  </button>
-                                </div>
-                              </section>
-                            )}
-
-                            <label className="wc-note-field">
-                              <span className="wc-field-label">Add note for {deal.name}</span>
-                              <textarea
-                                className="wc-textarea"
-                                rows={3}
-                                data-note-input={deal.id}
-                                placeholder="Add a shared call note…"
-                                value={draft?.localText ?? ""}
-                                disabled={busy}
-                                onFocus={() => {
-                                  setActiveField("note");
-                                  emitFocus(deal.id, "note");
-                                }}
-                                onChange={(event) => {
-                                  const localText = event.currentTarget.value;
-                                  setDrafts((previous) =>
-                                    updateNoteDraft(previous, {
-                                      callId: snapshot.call.id,
-                                      dealId: deal.id,
-                                      localText,
-                                      baseRevision: deal.evidence_revision,
-                                      baseNoteId: deal.latest_note?.id ?? null,
-                                      store,
-                                    }),
-                                  );
-                                }}
-                              />
-                            </label>
-                            <div className="wc-action-row">
-                              <button
-                                type="button"
-                                className="v2-btn v2-btn--primary"
-                                disabled={busy || Boolean(draft?.conflict) || !draft?.localText.trim()}
-                                onClick={() => void handleSaveNote(deal)}
-                              >
-                                Save note
-                              </button>
-                            </div>
-                          </div>
+                          <NoteEditor
+                            deal={deal}
+                            draft={draft}
+                            partner={partner}
+                            busy={busy}
+                            callId={snapshot.call.id}
+                            callRevision={snapshot.call.revision}
+                            store={store}
+                            setDrafts={setDrafts}
+                            onFocusNote={() => {
+                              setActiveField("note");
+                              emitFocus(deal.id, "note");
+                            }}
+                            onSave={() => void handleSaveNote(deal)}
+                          />
                         )}
-                      </li>
+                      </DealRow>
                     );
                   })}
                 </ol>

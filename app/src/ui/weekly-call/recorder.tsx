@@ -72,6 +72,84 @@ function formatElapsed(ms: number): string {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
+function RecordControls({
+  status,
+  consentConfirmed,
+  busy,
+  activeInputId,
+  needsRemoteAudioTab,
+  onReserve,
+  onStartSources,
+  onAddRemoteAudioTab,
+  onStop,
+}: {
+  readonly status: RecorderUiStatus;
+  readonly consentConfirmed: boolean;
+  readonly busy: boolean;
+  readonly activeInputId: string | null;
+  readonly needsRemoteAudioTab: boolean;
+  readonly onReserve: () => void;
+  readonly onStartSources: () => void;
+  readonly onAddRemoteAudioTab: () => void;
+  readonly onStop: () => void;
+}) {
+  return (
+    <div className="weekly-call-record-controls">
+      {status !== "reserved" && status !== "recording" && status !== "checking" && status !== "uploading" ? (
+        <button
+          type="button"
+          disabled={!consentConfirmed || busy}
+          onClick={onReserve}
+          data-testid="reserve-recorder-btn"
+        >
+          Prepare recording
+        </button>
+      ) : null}
+
+      {status === "reserved" || status === "mic_missing" || status === "call_audio_missing" ? (
+        <button
+          type="button"
+          disabled={!consentConfirmed || !activeInputId || busy}
+          onClick={onStartSources}
+          data-testid="record-screen-audio-btn"
+        >
+          Record screen and audio
+        </button>
+      ) : null}
+
+      {needsRemoteAudioTab && activeInputId ? (
+        <button type="button" onClick={onAddRemoteAudioTab} data-testid="add-remote-audio-tab-btn">
+          Add call audio tab
+        </button>
+      ) : null}
+
+      {status === "recording" ? (
+        <button type="button" onClick={onStop} disabled={busy} data-testid="stop-recording-btn">
+          Stop recording
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function CaptureMeters({ capture }: { readonly capture: CaptureSnapshot }) {
+  return (
+    <div className="weekly-call-meters" data-testid="capture-meters">
+      <div>
+        <span>Screen: {capture.sources.displayLabel ?? "Shared screen"}</span>
+      </div>
+      <label>
+        Mic ({capture.sources.micLabel ?? "Microphone"})
+        <meter min={0} max={1} value={capture.meters.mic} data-testid="meter-mic" />
+      </label>
+      <label>
+        Call audio ({capture.sources.remoteAudioLabel ?? "Call audio"})
+        <meter min={0} max={1} value={capture.meters.remote} data-testid="meter-remote" />
+      </label>
+    </div>
+  );
+}
+
 export function WeeklyCallRecorder({
   callId,
   csrfToken,
@@ -482,58 +560,20 @@ export function WeeklyCallRecorder({
       ) : null}
 
       {!callEnded ? (
-        <div className="weekly-call-record-controls">
-          {status !== "reserved" && status !== "recording" && status !== "checking" && status !== "uploading" ? (
-            <button
-              type="button"
-              disabled={!consentConfirmed || busy}
-              onClick={() => void handleReserveRecorder()}
-              data-testid="reserve-recorder-btn"
-            >
-              Prepare recording
-            </button>
-          ) : null}
-
-          {status === "reserved" || status === "mic_missing" || status === "call_audio_missing" ? (
-            <button
-              type="button"
-              disabled={!consentConfirmed || !activeInputId || busy}
-              onClick={handleStartSources}
-              data-testid="record-screen-audio-btn"
-            >
-              Record screen and audio
-            </button>
-          ) : null}
-
-          {captureState?.needsRemoteAudioTab && activeInputId ? (
-            <button type="button" onClick={handleAddRemoteAudioTab} data-testid="add-remote-audio-tab-btn">
-              Add call audio tab
-            </button>
-          ) : null}
-
-          {status === "recording" ? (
-            <button type="button" onClick={handleStopRecording} disabled={busy} data-testid="stop-recording-btn">
-              Stop recording
-            </button>
-          ) : null}
-        </div>
+        <RecordControls
+          status={status}
+          consentConfirmed={consentConfirmed}
+          busy={busy}
+          activeInputId={activeInputId}
+          needsRemoteAudioTab={captureState?.needsRemoteAudioTab ?? false}
+          onReserve={() => void handleReserveRecorder()}
+          onStartSources={handleStartSources}
+          onAddRemoteAudioTab={handleAddRemoteAudioTab}
+          onStop={handleStopRecording}
+        />
       ) : null}
 
-      {status === "recording" && captureState ? (
-        <div className="weekly-call-meters" data-testid="capture-meters">
-          <div>
-            <span>Screen: {captureState.sources.displayLabel ?? "Shared screen"}</span>
-          </div>
-          <label>
-            Mic ({captureState.sources.micLabel ?? "Microphone"})
-            <meter min={0} max={1} value={captureState.meters.mic} data-testid="meter-mic" />
-          </label>
-          <label>
-            Call audio ({captureState.sources.remoteAudioLabel ?? "Call audio"})
-            <meter min={0} max={1} value={captureState.meters.remote} data-testid="meter-remote" />
-          </label>
-        </div>
-      ) : null}
+      {status === "recording" && captureState ? <CaptureMeters capture={captureState} /> : null}
 
       {status === "uploading" ? (
         <p data-testid="upload-progress">

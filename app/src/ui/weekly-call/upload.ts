@@ -27,15 +27,12 @@ export class IncrementalSha256 {
   private blockLen = 0;
   private totalBytes = 0;
 
-  private compress(chunk: Uint8Array, offset: number): void {
+  // Loads one big-endian 64-byte block and expands it to the sixty-four-word message schedule.
+  private schedule(chunk: Uint8Array, offset: number): Uint32Array {
     const w = this.w;
+    const block = new DataView(chunk.buffer, chunk.byteOffset + offset, 64);
     // eslint-disable-next-line no-restricted-syntax -- Fixed sixteen-word block load with cap at sixteen iterations.
-    for (let i = 0; i < 16; i += 1) {
-      const p = offset + i * 4;
-      w[i] =
-        (((chunk[p] ?? 0) << 24) | ((chunk[p + 1] ?? 0) << 16) | ((chunk[p + 2] ?? 0) << 8) | (chunk[p + 3] ?? 0)) >>>
-        0;
-    }
+    for (let i = 0; i < 16; i += 1) w[i] = block.getUint32(i * 4);
     // eslint-disable-next-line no-restricted-syntax -- Fixed message schedule expansion with cap at sixty-four words.
     for (let i = 16; i < 64; i += 1) {
       const w15 = w[i - 15] ?? 0;
@@ -44,15 +41,12 @@ export class IncrementalSha256 {
       const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
       w[i] = ((w[i - 16] ?? 0) + s0 + (w[i - 7] ?? 0) + s1) >>> 0;
     }
+    return w;
+  }
 
-    let a = this.h[0] ?? 0;
-    let b = this.h[1] ?? 0;
-    let c = this.h[2] ?? 0;
-    let d = this.h[3] ?? 0;
-    let e = this.h[4] ?? 0;
-    let f = this.h[5] ?? 0;
-    let g = this.h[6] ?? 0;
-    let h = this.h[7] ?? 0;
+  private compress(chunk: Uint8Array, offset: number): void {
+    const w = this.schedule(chunk, offset);
+    let [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0] = this.h;
 
     // eslint-disable-next-line no-restricted-syntax -- Fixed cryptographic compression rounds with cap at sixty-four steps.
     for (let i = 0; i < 64; i += 1) {
@@ -72,14 +66,9 @@ export class IncrementalSha256 {
       a = (t1 + t2) >>> 0;
     }
 
-    this.h[0] = ((this.h[0] ?? 0) + a) >>> 0;
-    this.h[1] = ((this.h[1] ?? 0) + b) >>> 0;
-    this.h[2] = ((this.h[2] ?? 0) + c) >>> 0;
-    this.h[3] = ((this.h[3] ?? 0) + d) >>> 0;
-    this.h[4] = ((this.h[4] ?? 0) + e) >>> 0;
-    this.h[5] = ((this.h[5] ?? 0) + f) >>> 0;
-    this.h[6] = ((this.h[6] ?? 0) + g) >>> 0;
-    this.h[7] = ((this.h[7] ?? 0) + h) >>> 0;
+    const rounds = [a, b, c, d, e, f, g, h];
+    // Uint32Array stores each sum modulo 2^32.
+    this.h.set(this.h.map((word, i) => word + (rounds[i] ?? 0)));
   }
 
   update(data: Uint8Array): void {
@@ -147,6 +136,13 @@ function asciiSlice(bytes: Uint8Array, start: number, end: number): string {
   return out;
 }
 
+// An ISO media file names its brand right after "ftyp".
+function isoMediaType(brand: string, declaredType: string): string {
+  if (brand === "M4A ") return "audio/mp4";
+  if (brand === "qt  ") return "video/quicktime";
+  return declaredType.startsWith("audio/") ? "audio/mp4" : "video/mp4";
+}
+
 export function validateMediaHeader(
   head: Uint8Array,
   declaredType = "",
@@ -158,10 +154,7 @@ export function validateMediaHeader(
     return { ok: true, contentType: declaredType.startsWith("audio/") ? "audio/webm" : "video/webm" };
   }
   if (head.byteLength >= 12 && asciiSlice(head, 4, 8) === "ftyp") {
-    const brand = asciiSlice(head, 8, 12);
-    if (brand === "M4A ") return { ok: true, contentType: "audio/mp4" };
-    if (brand === "qt  ") return { ok: true, contentType: "video/quicktime" };
-    return { ok: true, contentType: declaredType.startsWith("audio/") ? "audio/mp4" : "video/mp4" };
+    return { ok: true, contentType: isoMediaType(asciiSlice(head, 8, 12), declaredType) };
   }
   if (head.byteLength >= 12 && asciiSlice(head, 0, 4) === "RIFF" && asciiSlice(head, 8, 12) === "WAVE") {
     return { ok: true, contentType: "audio/wav" };

@@ -60,40 +60,108 @@ function statusBadgeLabel(status: WeeklyCallExcerpt["status"]): string {
   return "Excluded";
 }
 
-function ExcerptItem({
-  excerpt,
-  activeDeals,
-  dealById,
-  busy,
-  onDecide,
-}: {
+type ExcerptProps = {
   readonly excerpt: WeeklyCallExcerpt;
   readonly activeDeals: readonly WeeklyCallRosterDeal[];
   readonly dealById: ReadonlyMap<string, WeeklyCallRosterDeal>;
   readonly busy: boolean;
   readonly onDecide: (excerptId: string, command: WeeklyExcerptCommand) => Promise<void>;
-}) {
+};
+
+function FiledExcerpt({ excerpt, activeDeals, dealById, busy, onDecide }: ExcerptProps) {
+  const [moving, setMoving] = useState(false);
+  const [moveDealId, setMoveDealId] = useState("");
+  const filedDeal = excerpt.deal_id ? dealById.get(excerpt.deal_id) : undefined;
+  const validMoveTarget = Boolean(moveDealId && moveDealId !== excerpt.deal_id && dealById.get(moveDealId)?.active);
+
+  async function submit(command: WeeklyExcerptCommand) {
+    await onDecide(excerpt.id, command);
+    setMoving(false);
+  }
+
+  return (
+    <div className="wc-excerpt-filed">
+      <p className="wc-meta">
+        Filed on <strong>{filedDeal?.name ?? "Deal"}</strong>
+        {excerpt.decided_by ? ` by ${partnerLabel(excerpt.decided_by)}` : ""}
+      </p>
+      <div className="wc-action-row">
+        <button
+          type="button"
+          className="v2-btn v2-btn--secondary"
+          disabled={busy}
+          aria-expanded={moving}
+          onClick={() => setMoving((open) => !open)}
+        >
+          Move
+        </button>
+      </div>
+      {moving && (
+        <div className="wc-subpanel">
+          <p className="wc-meta">
+            Correcting a filed excerpt updates both affected deals and invalidates stale draft bases.
+          </p>
+          <label className="wc-select-field">
+            <span className="wc-field-label">Correct deal</span>
+            <select
+              className="wc-select"
+              value={moveDealId}
+              disabled={busy}
+              onChange={(event) => setMoveDealId(event.currentTarget.value)}
+            >
+              <option value="">Choose replacement deal…</option>
+              {activeDeals
+                .filter((deal) => deal.id !== excerpt.deal_id)
+                .map((deal) => (
+                  <option key={deal.id} value={deal.id}>
+                    {deal.name} ({partnerLabel(deal.owner)})
+                  </option>
+                ))}
+            </select>
+          </label>
+          <div className="wc-action-row">
+            <button
+              type="button"
+              className="v2-btn v2-btn--primary"
+              disabled={busy || !validMoveTarget}
+              onClick={() =>
+                void submit({
+                  decision: "correct",
+                  deal_id: moveDealId,
+                  revision: excerpt.revision,
+                  idempotency_key: crypto.randomUUID(),
+                })
+              }
+            >
+              Save correction
+            </button>
+            <button type="button" className="v2-btn v2-btn--secondary" disabled={busy} onClick={() => setMoving(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ExcerptItem({ excerpt, activeDeals, dealById, busy, onDecide }: ExcerptProps) {
   const initialSelection =
     excerpt.proposed_deal_id && dealById.get(excerpt.proposed_deal_id)?.active ? excerpt.proposed_deal_id : "";
 
   const [selectedDealId, setSelectedDealId] = useState(initialSelection);
-  const [moving, setMoving] = useState(false);
-  const [moveDealId, setMoveDealId] = useState("");
   const [splitting, setSplitting] = useState(false);
   const points = useMemo(() => splitPoints(excerpt.text), [excerpt.text]);
   const [splitRel, setSplitRel] = useState<number>(() => points[0] ?? Math.max(1, Math.floor(excerpt.text.length / 2)));
 
   const unresolved = excerpt.status === "proposed" || excerpt.status === "unassigned";
-  const filedDeal = excerpt.deal_id ? dealById.get(excerpt.deal_id) : undefined;
   const proposedDeal = excerpt.proposed_deal_id ? dealById.get(excerpt.proposed_deal_id) : undefined;
 
   const validSelected = Boolean(selectedDealId && dealById.get(selectedDealId)?.active);
-  const validMoveTarget = Boolean(moveDealId && moveDealId !== excerpt.deal_id && dealById.get(moveDealId)?.active);
   const canSplit = excerpt.text.length >= 2 && splitRel > 0 && splitRel < excerpt.text.length;
 
   async function submit(command: WeeklyExcerptCommand) {
     await onDecide(excerpt.id, command);
-    setMoving(false);
     setSplitting(false);
   }
 
@@ -235,73 +303,7 @@ function ExcerptItem({
       )}
 
       {excerpt.status === "filed" && (
-        <div className="wc-excerpt-filed">
-          <p className="wc-meta">
-            Filed on <strong>{filedDeal?.name ?? "Deal"}</strong>
-            {excerpt.decided_by ? ` by ${partnerLabel(excerpt.decided_by)}` : ""}
-          </p>
-          <div className="wc-action-row">
-            <button
-              type="button"
-              className="v2-btn v2-btn--secondary"
-              disabled={busy}
-              aria-expanded={moving}
-              onClick={() => setMoving((open) => !open)}
-            >
-              Move
-            </button>
-          </div>
-          {moving && (
-            <div className="wc-subpanel">
-              <p className="wc-meta">
-                Correcting a filed excerpt updates both affected deals and invalidates stale draft bases.
-              </p>
-              <label className="wc-select-field">
-                <span className="wc-field-label">Correct deal</span>
-                <select
-                  className="wc-select"
-                  value={moveDealId}
-                  disabled={busy}
-                  onChange={(event) => setMoveDealId(event.currentTarget.value)}
-                >
-                  <option value="">Choose replacement deal…</option>
-                  {activeDeals
-                    .filter((deal) => deal.id !== excerpt.deal_id)
-                    .map((deal) => (
-                      <option key={deal.id} value={deal.id}>
-                        {deal.name} ({partnerLabel(deal.owner)})
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <div className="wc-action-row">
-                <button
-                  type="button"
-                  className="v2-btn v2-btn--primary"
-                  disabled={busy || !validMoveTarget}
-                  onClick={() =>
-                    void submit({
-                      decision: "correct",
-                      deal_id: moveDealId,
-                      revision: excerpt.revision,
-                      idempotency_key: crypto.randomUUID(),
-                    })
-                  }
-                >
-                  Save correction
-                </button>
-                <button
-                  type="button"
-                  className="v2-btn v2-btn--secondary"
-                  disabled={busy}
-                  onClick={() => setMoving(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <FiledExcerpt excerpt={excerpt} activeDeals={activeDeals} dealById={dealById} busy={busy} onDecide={onDecide} />
       )}
 
       {excerpt.status === "excluded" && <p className="wc-meta">Excluded · Stays internal</p>}

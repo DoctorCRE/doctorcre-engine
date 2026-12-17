@@ -95,6 +95,15 @@ export function moveSelection(
   return visibleIds[Math.max(0, index - 1)] ?? null;
 }
 
+const SELECTION_KEYS = new Map<string, Parameters<typeof moveSelection>[2]>([
+  ["ArrowDown", "next"],
+  ["j", "next"],
+  ["ArrowUp", "prev"],
+  ["k", "prev"],
+  ["Home", "first"],
+  ["End", "last"],
+]);
+
 export function nextFocusFromKey({
   key,
   isEditableTarget,
@@ -115,20 +124,9 @@ export function nextFocusFromKey({
     return null;
   }
   if (isEditableTarget) return null;
-  if (key === "ArrowDown" || key === "j") {
-    const dealId = moveSelection(visibleIds, selectedDealId, "next");
-    return dealId ? { type: "select", dealId, field: "row" } : null;
-  }
-  if (key === "ArrowUp" || key === "k") {
-    const dealId = moveSelection(visibleIds, selectedDealId, "prev");
-    return dealId ? { type: "select", dealId, field: "row" } : null;
-  }
-  if (key === "Home") {
-    const dealId = moveSelection(visibleIds, selectedDealId, "first");
-    return dealId ? { type: "select", dealId, field: "row" } : null;
-  }
-  if (key === "End") {
-    const dealId = moveSelection(visibleIds, selectedDealId, "last");
+  const direction = SELECTION_KEYS.get(key);
+  if (direction) {
+    const dealId = moveSelection(visibleIds, selectedDealId, direction);
     return dealId ? { type: "select", dealId, field: "row" } : null;
   }
   if (key === "Enter" && selectedDealId) {
