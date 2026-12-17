@@ -2380,7 +2380,7 @@ test("Overview property dialog keeps the scroll position and Deal tabs retain th
   await expect(page).toHaveURL(/tab=overview$/);
 });
 
-test("Overview contacts show five rows per column with local scrolling on a phone", { timeout: 120_000 }, async (t) => {
+test("Overview contacts show five rows per column with no nested scroll", { timeout: 120_000 }, async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const width of [1440, 390]) {
@@ -2395,21 +2395,20 @@ test("Overview contacts show five rows per column with local scrolling on a phon
       }),
     );
     const [first, second, , , fifth, sixth, , , , tenth, eleventh] = boxes;
-    assert.ok(first && second && fifth && sixth && tenth && eleventh, "extra contacts are in the scrollable container");
+    assert.ok(first && second && fifth && sixth && tenth && eleventh, "more than ten contacts");
     assert.equal(first.left, fifth.left);
     assert.equal(first.top, sixth.top);
     assert.ok(sixth.left > first.left);
     assert.equal(second.left, second.waysLeft);
     assert.ok(second.waysTop && second.waysTop > second.top);
+    assert.ok(eleventh.top >= tenth.bottom - 1);
     const frame = await list.boundingBox();
     assert.ok(frame);
-    const bottom = frame.y + frame.height;
-    assert.ok(fifth.bottom <= bottom + 1 && tenth.bottom <= bottom + 1);
-    assert.ok(eleventh.top >= bottom - 1);
-    await list.evaluate((node) => {
-      node.scrollTop = node.scrollHeight;
-    });
-    assert.ok((await list.evaluate((node) => node.scrollTop)) > 0);
+    assert.ok(Math.max(...boxes.map(({ bottom }) => bottom)) <= frame.y + frame.height + 1, "no contact is clipped");
+    assert.deepEqual(
+      await list.evaluate((node) => [getComputedStyle(node).overflowY, node.scrollHeight <= node.clientHeight]),
+      ["visible", true],
+    );
     await expect(contacts.getByRole("button", { name: /more/ })).toHaveCount(0);
   }
 });
