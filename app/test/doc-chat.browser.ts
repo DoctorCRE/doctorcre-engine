@@ -1048,9 +1048,7 @@ test("Ask Doc waits for notices and catches up after a socket disconnect", async
   const live = await docSocket(page, { autoHello: false });
   await openWaitingChat(page, origin);
 
-  const initialRead = page.waitForResponse(`${origin}${optedInDetailPath}`);
   await live.hello();
-  await initialRead;
   await live.disconnect();
   waitingReason = "Doc answers when your Mac is on.";
   await live.resume("replay");
@@ -1096,9 +1094,7 @@ for (const [failure, wake] of [
     await pausedClock(page, new Date(created_at));
     const live = await docSocket(page, { autoHello: false });
     await openWaitingChat(page, origin);
-    const initialRead = page.waitForResponse(`${origin}${optedInDetailPath}`);
     await live.hello();
-    await initialRead;
 
     const composer = page.getByLabel("Question for Doc");
     await page.locator('input[type="file"]').setInputFiles(questionPdf);
@@ -1162,9 +1158,7 @@ test("Ask Doc respects Retry-After on focus and stops after three automatic retr
   await pausedClock(page, new Date(created_at));
   const live = await docSocket(page, { autoHello: false });
   await openWaitingChat(page, origin);
-  const initial = page.waitForResponse(`${origin}${optedInDetailPath}`);
   await live.hello();
-  await initial;
 
   throttled = true;
   const firstFailure = page.waitForResponse(
@@ -2939,6 +2933,7 @@ test("One sidebar read refreshes working chats from different pages", async (t) 
     (response) => new URL(response.url()).searchParams.get("ids") === first.id,
   );
   await live.hello();
+  await live.notice(first.id);
   await initialMarkRead;
   await page.getByRole("button", { name: "Older chats" }).click();
   const list = page.getByRole("complementary", { name: "Chats" });
@@ -3002,6 +2997,7 @@ test("Ask Doc waits to read the next sidebar batch until the tab is visible", as
   });
   const started = page.waitForRequest((request) => new URL(request.url()).searchParams.has("ids"));
   await live.hello();
+  await live.notice();
   await started;
 
   await page.evaluate(setHidden, true);

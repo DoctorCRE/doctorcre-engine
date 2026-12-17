@@ -37,12 +37,7 @@ async function openLead(page: Page) {
   const card = page.getByRole("button", { name, exact: true });
   await expect(card).toBeVisible();
   const socket = await connected.promise;
-  const initialLiveRead = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/mcp" && response.request().postDataJSON()?.params?.name === "lead-board",
-  );
   socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
-  await initialLiveRead;
   await expect(page.locator("#leadBoard")).toHaveAttribute("aria-busy", "false");
   await card.click();
   const drawer = page.getByRole("dialog", { name });

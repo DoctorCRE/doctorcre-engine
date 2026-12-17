@@ -99,6 +99,7 @@ test("preview bounds large groups and follows refreshed membership without stale
   await routeLeads(page, { engineSignIn: true, getBoard: () => board });
   await page.goto("http://localhost/leads?mode=live");
   const socket = await connected.promise;
+  socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
   await page.getByRole("button", { name: "Show territory", exact: true }).click();
   const marker = page.locator(".market-marker");
   await marker.focus();
@@ -108,13 +109,13 @@ test("preview bounds large groups and follows refreshed membership without stale
   await expect(preview).toContainText("+3 more");
   await expect(preview).not.toContainText("Dr. Example 4");
   board = { ...board, leads: [lead(2, { doctor_name: "Dr. Example Updated" })] };
-  socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+  socket.send(JSON.stringify({ type: "notice", topic: "lead", id: lead(2).id, version: 1, seq: 1 }));
   await expect(preview).toContainText("1 lead");
   await expect(preview).toContainText("Dr. Example Updated");
   await expect(preview).not.toContainText("Dr. Example 1");
   await expect(marker).toBeFocused();
   board = { ...board, leads: [] };
-  socket.send(JSON.stringify({ type: "notice", topic: "lead", id: lead(2).id, version: 1, seq: 1 }));
+  socket.send(JSON.stringify({ type: "notice", topic: "lead", id: lead(2).id, version: 2, seq: 2 }));
   await expect(preview).toBeHidden();
   await expect(marker).toHaveCount(0);
 });

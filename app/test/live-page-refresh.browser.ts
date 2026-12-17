@@ -157,6 +157,8 @@ async function wake(page: Page, event: (typeof wakeEvents)[number]) {
 }
 
 const hello = { type: "hello", epoch: "demo", seq: 0 };
+// A clean first hello only records the cursor, so these pages resync with an explicit reset.
+const reset = { ...hello, type: "reset" };
 const notice = (topic: string, seq: number) => ({ type: "notice", seq, topic, id: "demo-record", version: seq });
 const mcp = (id: unknown, body: unknown) => ({
   jsonrpc: "2.0",
@@ -242,6 +244,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
       await expect(page.locator("html")).toHaveAttribute("data-fixture-socket", "connected");
       name = confirmedName;
       await frame(page, hello);
+      await frame(page, reset);
       await expect(page.getByText(confirmedName, { exact: true }).first()).toBeVisible({ timeout: 2_000 });
       const reads = () => page.locator("html").getAttribute("data-fixture-reads");
       assert.equal(await reads(), "2");
@@ -401,6 +404,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
       await requested;
       refreshing = true;
       await frame(page, hello);
+      await frame(page, reset);
       aliasRead.resolve();
       await expect(
         page.locator("#leadDetail").getByText("Planning a dental relocation.", { exact: false }),
