@@ -76,7 +76,7 @@ async function actingPartner(tx: Transaction<DB>) {
 }
 
 // Both partners starting the same week get the one call; joining adds the deals that now count.
-export async function startCall(
+async function startCall(
 	tx: Transaction<DB>,
 	{ week_of, ended_at }: StartRequest,
 	at: string,
@@ -102,7 +102,7 @@ export async function startCall(
 }
 
 // Ending fixes the cutoff once; a live recorder then reads stop_requested, and imports stay open.
-export async function endCall(
+async function endCall(
 	tx: Transaction<DB>,
 	{ call_id, revision }: EndRequest,
 	at: string,
@@ -135,7 +135,7 @@ export async function endCall(
 export type CallAccess = { partner: string; deal_ids: string[] };
 
 // The live hub's check on join and renewal: an open call and the deals either partner may point at.
-export async function readCallAccess(
+async function readCallAccess(
 	tx: Transaction<DB>,
 	callId: string,
 ): Promise<CallAccess | null> {

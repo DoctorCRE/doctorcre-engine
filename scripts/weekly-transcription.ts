@@ -51,7 +51,7 @@ export type ResolvedTranscriptionTools = {
 	model: string | null;
 };
 
-export type DecodeMediaFn = (
+type DecodeMediaFn = (
 	inputPath: string,
 	outputWavPath: string,
 	options: {
@@ -61,7 +61,7 @@ export type DecodeMediaFn = (
 	},
 ) => Promise<{ ok: true } | { ok: false; failure: WeeklyTranscriptionFailure }>;
 
-export type RecognizeAudioFn = (
+type RecognizeAudioFn = (
 	wavPath: string,
 	options: {
 		whisper: string;

@@ -28,7 +28,7 @@ import {
 	weeklyObjectKey,
 } from "./media.ts";
 
-export const RECORDER_LEASE_MS = 45_000;
+const RECORDER_LEASE_MS = 45_000;
 
 export type WeeklyCallInputsEnv = NextSaveEnv & {
 	Bindings: LivePublishEnv & {

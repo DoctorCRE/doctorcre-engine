@@ -3,7 +3,7 @@ import { countsAsOpenDeal } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import { selectReviewDeals } from "../ontology/open-deals.ts";
 
-export type Workspace = "local" | "national";
+type Workspace = "local" | "national";
 export type RosterDeal = {
 	deal_id: string;
 	name: string;

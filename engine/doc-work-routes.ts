@@ -12,8 +12,8 @@ import {
 	docWorkPauseOffers,
 } from "./doc-preference-learning.ts";
 import { readRankedHome } from "./doc-rank.ts";
+import { acceptsWeeklyDocWork } from "./doc-work.ts";
 import {
-	acceptsWeeklyDocWork,
 	approveDocWork,
 	listReadyDocWork,
 	markLetterSent,

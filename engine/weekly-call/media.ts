@@ -17,20 +17,20 @@ export const WEEKLY_TEXT_MAX_BYTES = 2 * 1024 ** 2;
 export const WEEKLY_PART_MAX_BYTES = 8 * 1024 * 1024;
 export const WEEKLY_PART_MIN_NONFINAL_BYTES = 5 * 1024 * 1024;
 export const WEEKLY_MAX_PARTS = 10_000;
-export const WEEKLY_RETENTION_DAYS = 7;
+const WEEKLY_RETENTION_DAYS = 7;
 export const WEEKLY_RETENTION_MS = WEEKLY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 const WEEKLY_OBJECT_KEY = /^weekly-calls\/[0-9a-f]{32}$/;
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 
-export type WeeklyCallSource = z.infer<typeof weeklyCallSource>;
+type WeeklyCallSource = z.infer<typeof weeklyCallSource>;
 
 export type WeeklyUploadedPart = {
 	partNumber: number;
 	etag: string;
 };
 
-export type WeeklyMultipartUpload = {
+type WeeklyMultipartUpload = {
 	uploadId: string;
 	uploadPart(
 		partNumber: number,
@@ -42,12 +42,12 @@ export type WeeklyMultipartUpload = {
 	abort(): Promise<void>;
 };
 
-export type WeeklyMediaHead = {
+type WeeklyMediaHead = {
 	size: number;
 	httpMetadata?: { contentType?: string };
 };
 
-export type WeeklyMediaObject = {
+type WeeklyMediaObject = {
 	body: ReadableStream<Uint8Array>;
 	size?: number;
 	httpMetadata?: { contentType?: string };
@@ -212,7 +212,7 @@ export async function readClaimedWeeklyMedia(
 	};
 }
 
-export async function readWeeklyCallLinkSource(
+async function readWeeklyCallLinkSource(
 	c: Context<WeeklyMediaLinkEnv>,
 ): Promise<Response> {
 	if (c.req.header("Origin") !== undefined) return c.body(null, 403, NO_STORE);

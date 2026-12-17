@@ -16,7 +16,7 @@ export type CallNote = {
 	at: string;
 };
 
-export const callNoteRequest = z.strictObject({
+const callNoteRequest = z.strictObject({
 	idempotency_key: z.uuid(),
 	deal_id: z.uuid().toLowerCase(),
 	revision: z.int().positive(),

@@ -25,7 +25,7 @@ export type WeeklyCallExcerptsEnv = NextSaveEnv & {
 	};
 };
 
-export type ExcerptDecisionInput = z.infer<typeof weeklyExcerptDecision> & {
+type ExcerptDecisionInput = z.infer<typeof weeklyExcerptDecision> & {
 	call_id: string;
 	excerpt_id: string;
 };
@@ -206,7 +206,7 @@ function moveExcerpt(
 		.execute();
 }
 
-export async function decideWeeklyExcerpt(
+async function decideWeeklyExcerpt(
 	tx: Transaction<DB>,
 	request: ExcerptDecisionInput,
 	options: {

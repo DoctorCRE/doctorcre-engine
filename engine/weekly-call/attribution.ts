@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { weeklySegment } from "../../shared/weekly-call.ts";
 
-export type SegmentTime = { start_ms: number; end_ms: number };
+type SegmentTime = { start_ms: number; end_ms: number };
 export type TimedParagraph = { text: string; time: SegmentTime | null };
 export type BoundedSegment = {
 	number: number;
@@ -15,7 +15,7 @@ export type AttributionCandidate = {
 	owner?: string;
 	workspace?: "local" | "national";
 };
-export type AttributionSpan = z.infer<typeof weeklySegment>["spans"][number];
+type AttributionSpan = z.infer<typeof weeklySegment>["spans"][number];
 export type VerifiedAttribution =
 	| { ok: true; spans: AttributionSpan[] }
 	| { ok: false; reason: "invalid_shape" | "forged_offsets" };

@@ -63,7 +63,7 @@ export const weeklyContext = z.strictObject({
 });
 export type WeeklyContext = z.infer<typeof weeklyContext>;
 
-export const isWeeklyInstruction = (instruction: string) =>
+const isWeeklyInstruction = (instruction: string) =>
 	steering.safeParse(instruction).success;
 
 function allowedUnits(units: CopyUnits) {

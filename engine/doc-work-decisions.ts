@@ -1,9 +1,8 @@
 import { sql, type Transaction } from "kysely";
-import {
-	type DocEventKind,
-	type DocWorkApproveRequest,
-	type DocWorkRejectRequest,
-	docWorkWeeklyMediaType,
+import type {
+	DocEventKind,
+	DocWorkApproveRequest,
+	DocWorkRejectRequest,
 } from "../shared/doc-work.ts";
 import { lockEmail, recordActivity } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
@@ -56,18 +55,6 @@ type Draft = {
 	body: string;
 	email_activity_id: string;
 };
-export function acceptsWeeklyDocWork(accept: string | undefined): boolean {
-	if (!accept) return false;
-	return accept.split(",").some((part) => {
-		const [media, ...params] = part.split(";").map((token) => token.trim());
-		if (media?.toLowerCase() !== docWorkWeeklyMediaType) return false;
-		const quality = params.find((param) => /^q=/i.test(param));
-		if (!quality) return true;
-		const value = Number(quality.slice(2).trim());
-		return Number.isFinite(value) && value > 0;
-	});
-}
-
 type WeeklyWorkRef = {
 	call_id: string;
 	update_id: string;

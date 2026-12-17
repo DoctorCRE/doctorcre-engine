@@ -219,4 +219,3 @@ export const weeklyCallSnapshot = z.strictObject({
 	excerpts: z.array(excerpt),
 	coverage: z.array(coverage),
 });
-export type WeeklyCallSnapshot = z.infer<typeof weeklyCallSnapshot>;

@@ -4,12 +4,12 @@ import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
 import { sweepDocEvents } from "./doc-events.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { claimDocWork, finishDocWork } from "./doc-work.ts";
 import {
 	acceptsWeeklyDocWork,
-	listReadyDocWork,
-	rejectDocWork,
-} from "./doc-work-decisions.ts";
+	claimDocWork,
+	finishDocWork,
+} from "./doc-work.ts";
+import { listReadyDocWork, rejectDocWork } from "./doc-work-decisions.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { runNextSave, stampNextSave } from "./next-save.ts";
 import { SaveRefusal } from "./save.ts";
