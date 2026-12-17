@@ -24,8 +24,10 @@ import { asText, type Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { currentDateSource } from "./date-review.ts";
 import {
+	POST_CLOSE_DATE_KINDS,
 	readCalendarDateWarnings,
 	selectDateCriticalDates,
+	selectDateDeals,
 } from "./date-warnings.ts";
 
 const labels = new Map([
@@ -92,18 +94,8 @@ export async function readNextCalendarDates(
 		return new Refusal(403, "AUTHORIZATION_REFUSED");
 	// Collect eligible IDs once. Joining deal_state directly loops over dates once per deal.
 	const rows = await db
-		.with("date_ids", () =>
-			selectDateCriticalDates(db, viewer.today)
-				.where((eb) =>
-					eb.or([
-						eb("cd.status", "=", "open"),
-						eb.and([
-							eb("cd.status", "=", "proposed"),
-							eb("state.cohort", "=", "open"),
-						]),
-					]),
-				)
-				.select("cd.id"),
+		.with("date_deals", () =>
+			selectDateDeals(db).select(["d.id", "state.cohort"]),
 		)
 		.selectFrom("critical_date as cd")
 		.innerJoin("deal as d", "d.id", "cd.deal_id")
@@ -127,7 +119,16 @@ export async function readNextCalendarDates(
 				.as("status"),
 		])
 		.where("cd.status", "in", ["open", "proposed"])
-		.where("cd.id", "=", sql<string>`any(array(select id from date_ids))`)
+		.where(
+			"cd.deal_id",
+			"=",
+			sql<string>`any(case when cd.status = 'open'
+					and cd.kind in (${sql.join(POST_CLOSE_DATE_KINDS)})
+					and cd.due_on >= ${viewer.today}::date
+				then array(select id from date_deals)
+				else array(select id from date_deals where cohort = 'open')
+			end)`,
+		)
 		.where(sql<boolean>`(cd.status = 'open' or ${currentDateSource})`)
 		.distinct()
 		.orderBy("due_on")
