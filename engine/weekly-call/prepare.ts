@@ -13,6 +13,7 @@ import {
 	readDealEvidence,
 	type SourceRef,
 } from "./evidence.ts";
+import { announceCall, type WeeklyLiveEnv } from "./live.ts";
 import {
 	type Basis,
 	confirmable,
@@ -571,10 +572,12 @@ async function withPackets(
 	return { ...result, preparation: deals };
 }
 
-export const weeklyPrepare = new Hono<DatabaseEnv & NextSaveEnv>().post(
-	"/weekly-calls/:id/prepare",
-	(c) =>
-		answerNextSave(
+export const weeklyPrepare = new Hono<
+	DatabaseEnv & NextSaveEnv & WeeklyLiveEnv
+>().post("/weekly-calls/:id/prepare", async (c) =>
+	announceCall(
+		c.env,
+		await answerNextSave(
 			c,
 			"prepare-weekly-call",
 			(body) => {
@@ -592,4 +595,6 @@ export const weeklyPrepare = new Hono<DatabaseEnv & NextSaveEnv>().post(
 			{ partnerReceipt: true },
 			withPackets,
 		),
+		c.req.param("id").toLowerCase(),
+	),
 );

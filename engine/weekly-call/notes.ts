@@ -6,6 +6,7 @@ import { isoMillis, Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { SaveRefusal } from "../save.ts";
+import { announceCall, type WeeklyLiveEnv } from "./live.ts";
 import { readRoster } from "./roster.ts";
 
 export type CallNote = {
@@ -112,21 +113,25 @@ export async function saveCallNote(
 	return { activity_id, deal_id, revision: saved.evidence_revision };
 }
 
-export const weeklyCallNotes = new Hono<NextSaveEnv>().post(
+export const weeklyCallNotes = new Hono<NextSaveEnv & WeeklyLiveEnv>().post(
 	"/weekly-calls/:id/notes",
-	(c) =>
-		answerNextSave(
-			c,
-			"save-weekly-call-note",
-			(body) => {
-				const call_id = z.uuid().toLowerCase().safeParse(c.req.param("id"));
-				const request = callNoteRequest.safeParse(body);
-				if (!call_id.success) return new Refusal(404, "not_found");
-				return request.success
-					? { ...request.data, call_id: call_id.data }
-					: new Refusal(400, "invalid_field_value");
-			},
-			saveCallNote,
-			201,
+	async (c) =>
+		announceCall(
+			c.env,
+			await answerNextSave(
+				c,
+				"save-weekly-call-note",
+				(body) => {
+					const call_id = z.uuid().toLowerCase().safeParse(c.req.param("id"));
+					const request = callNoteRequest.safeParse(body);
+					if (!call_id.success) return new Refusal(404, "not_found");
+					return request.success
+						? { ...request.data, call_id: call_id.data }
+						: new Refusal(400, "invalid_field_value");
+				},
+				saveCallNote,
+				201,
+			),
+			c.req.param("id").toLowerCase(),
 		),
 );

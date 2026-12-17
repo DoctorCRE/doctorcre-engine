@@ -61,9 +61,18 @@ async function callFixture(t: TestContext, now = weekday) {
 		await next();
 	});
 	app.route("/api/engine", weeklyCalls);
+	const published: { notices: { topic: string; id: string }[] }[] = [];
 	const env = {
 		DATABASE_WRITER: { connectionString: database.connectionString },
 		DEAL_DOCUMENTS: { get: async () => null },
+		LIVE_CHANNEL: {
+			getByName: () => ({
+				fetch: async (request: Request) => {
+					published.push(await request.json());
+					return new Response(null, { status: 204 });
+				},
+			}),
+		},
 	};
 	const api = async (
 		user: string,
@@ -103,7 +112,7 @@ async function callFixture(t: TestContext, now = weekday) {
 		assert.equal(answer.status, 200, JSON.stringify(answer.body));
 		return answer.body;
 	};
-	return { ...database, api, start, end, read };
+	return { ...database, api, start, end, read, published };
 }
 
 const created = (answer: Answer) => {
@@ -381,5 +390,30 @@ test("the call leaves Monday review marks alone", async (t) => {
 	assert.doesNotMatch(
 		JSON.stringify(await read("joe", "2026-12-14")),
 		/review_id|reviewed/,
+	);
+});
+
+test("each committed start, note and end tells every tab to reread the call", async (t) => {
+	const { start, end, api, published } = await callFixture(t);
+	const call = created(await start("joe", "2026-12-14"));
+	const noted = await api("dell", `weekly-calls/${String(call.id)}/notes`, {
+		idempotency_key: randomUUID(),
+		deal_id: dental,
+		revision: 1,
+		text: "Moved to next week.",
+	});
+	assert.equal(noted.status, 201, JSON.stringify(noted.body));
+	assert.equal((await end("joe", call.id, 1)).status, 200);
+	assert.equal((await end("joe", call.id, 1)).status, 409);
+	assert.deepEqual(
+		published.map(({ notices }) => notices),
+		Array.from({ length: 3 }, () => [
+			{
+				topic: "weekly_call",
+				id: call.id,
+				version: null,
+				audience: { kind: "tabs" },
+			},
+		]),
 	);
 });

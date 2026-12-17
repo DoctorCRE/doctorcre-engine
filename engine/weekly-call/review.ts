@@ -17,6 +17,7 @@ import type { DatabaseEnv } from "../reader.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { checkWeeklyCopy, copyUnits } from "./copy.ts";
+import { announceCall, type WeeklyLiveEnv } from "./live.ts";
 import { checkPreparedCopy } from "./prepare.ts";
 import { type Fact, weeklyFact } from "./projection.ts";
 
@@ -659,10 +660,12 @@ export async function retireUnsentWeeklyUpdate(
 	};
 }
 
-export const weeklyReview = new Hono<DatabaseEnv & NextSaveEnv>().post(
-	"/weekly-calls/:id/updates/:update/skip",
-	(c) =>
-		answerNextSave(
+export const weeklyReview = new Hono<
+	DatabaseEnv & NextSaveEnv & WeeklyLiveEnv
+>().post("/weekly-calls/:id/updates/:update/skip", async (c) =>
+	announceCall(
+		c.env,
+		await answerNextSave(
 			c,
 			"weekly-update-skip",
 			(body) => {
@@ -683,4 +686,6 @@ export const weeklyReview = new Hono<DatabaseEnv & NextSaveEnv>().post(
 			undefined,
 			{ partnerReceipt: true },
 		),
+		c.req.param("id").toLowerCase(),
+	),
 );

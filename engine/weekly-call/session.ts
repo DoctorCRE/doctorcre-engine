@@ -9,6 +9,7 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
 import { centralWeek } from "../opportunities/timing.ts";
 import { SaveRefusal } from "../save.ts";
+import { announceCall, type WeeklyLiveEnv } from "./live.ts";
 import type { WeeklyMediaBucket } from "./media.ts";
 import { weeklyCallNotes } from "./notes.ts";
 import { readRoster, refreshRoster } from "./roster.ts";
@@ -208,9 +209,10 @@ function parseStart(body: unknown, at: string) {
 		: invalid("ended_at");
 }
 
-export type WeeklyCallsEnv = NextSaveEnv & {
-	Bindings: { DEAL_DOCUMENTS?: Pick<WeeklyMediaBucket, "get"> };
-};
+export type WeeklyCallsEnv = NextSaveEnv &
+	WeeklyLiveEnv & {
+		Bindings: { DEAL_DOCUMENTS?: Pick<WeeklyMediaBucket, "get"> };
+	};
 
 export const weeklyCalls = new Hono<WeeklyCallsEnv>()
 	.use("/weekly-calls/*", async (c, next) => {
@@ -224,19 +226,24 @@ export const weeklyCalls = new Hono<WeeklyCallsEnv>()
 			return refuse(c, invalid("week_of"));
 		return answerCallRead(c, week);
 	})
-	.post("/weekly-calls", (c) => {
+	.post("/weekly-calls", async (c) => {
 		const at = new Date().toISOString();
-		return answerNextSave(
+		const response = await answerNextSave(
 			c,
 			"start-weekly-call",
 			(body) => parseStart(body, at),
 			(tx, request) => startCall(tx, request, at),
 			201,
 		);
+		if (!response.ok) return response;
+		const { id } = z
+			.object({ id: z.string() })
+			.parse(await response.clone().json());
+		return announceCall(c.env, response, id);
 	})
-	.post("/weekly-calls/:id/end", (c) => {
+	.post("/weekly-calls/:id/end", async (c) => {
 		const at = new Date().toISOString();
-		return answerNextSave(
+		const response = await answerNextSave(
 			c,
 			"end-weekly-call",
 			(body) => {
@@ -249,5 +256,6 @@ export const weeklyCalls = new Hono<WeeklyCallsEnv>()
 			},
 			(tx, request) => endCall(tx, request, at),
 		);
+		return announceCall(c.env, response, c.req.param("id").toLowerCase());
 	})
 	.route("/", weeklyCallNotes);

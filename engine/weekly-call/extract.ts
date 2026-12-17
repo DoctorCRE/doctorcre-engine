@@ -5,10 +5,11 @@ import { weeklyExcerptDecision } from "../../shared/weekly-call.ts";
 import { recordActivity } from "../activity/next-record.ts";
 import { Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
-import { type LivePublishEnv, publishLiveNotices } from "../live/publish.ts";
+import type { LivePublishEnv } from "../live/publish.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { SaveRefusal } from "../save.ts";
+import { announceCall } from "./live.ts";
 import { type WeeklyMediaBucket, weeklyObjectExpired } from "./media.ts";
 import { saveCallNote } from "./notes.ts";
 import { readRoster } from "./roster.ts";
@@ -663,15 +664,5 @@ export const weeklyCallExcerpts = new Hono<WeeklyCallExcerptsEnv>()
 				}),
 			200,
 		);
-		if (response.ok) {
-			await publishLiveNotices(c.env, [
-				{
-					topic: "weekly_call",
-					id: callId.data,
-					version: null,
-					audience: { kind: "tabs" },
-				},
-			]);
-		}
-		return response;
+		return announceCall(c.env, response, callId.data);
 	});
