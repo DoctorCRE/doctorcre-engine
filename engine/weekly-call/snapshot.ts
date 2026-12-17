@@ -11,6 +11,7 @@ import { isDealNextStep } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 import { readCallNotes } from "./notes.ts";
+import { asDocWorkJob } from "./review.ts";
 import { readRoster } from "./roster.ts";
 
 type Snapshot = z.infer<typeof weeklyCallSnapshot>;
@@ -136,33 +137,56 @@ async function readInputs(tx: Transaction<DB>, callId: string, at: string) {
 		recorder_until: string | null;
 		recorder_expired: boolean;
 		call_ended: boolean;
-		work_state: string | null;
-		failure: string | null;
+		work_id: string | null;
 		excerpts: number;
 	}>`
 		select i.id, i.source_kind, i.status, by.slug as consented_by,
 			${isoMillis(sql`i.expires_at`)} as expires_at,
 			i.recorder_until::text as recorder_until,
 			coalesce(i.recorder_until <= ${at}::timestamptz, false) as recorder_expired,
-			c.ended_at is not null as call_ended,
-			w.state as work_state, w.failure,
+			c.ended_at is not null as call_ended, i.extraction_work_id as work_id,
 			(select count(*)::int from weekly_call_excerpt x where x.input_id = i.id) as excerpts
 		from weekly_call_input i
 		join weekly_call c on c.id = i.call_id
 		join app_user by on by.id = i.consented_by_user_id
-		left join doc_work w on w.id = i.extraction_work_id
 		where i.call_id = ${callId}
 		order by i.consented_at, i.id
 	`.execute(tx);
-	return rows.map((row) => ({
-		id: row.id,
-		source_kind: row.source_kind,
-		status: row.status,
-		progress: progressOf(row),
-		consented_by: row.consented_by,
-		expires_at: row.expires_at,
-		failure: row.work_state === "failed" ? row.failure : null,
-	}));
+	return rows;
+}
+
+// Both partners follow every extraction, but Doc work rows open only to their owner or the Doc work job.
+async function withExtraction(
+	tx: Transaction<DB>,
+	rows: Awaited<ReturnType<typeof readInputs>>,
+) {
+	const ids = rows.flatMap(({ work_id }) => (work_id ? [work_id] : []));
+	const work = new Map(
+		ids.length
+			? (
+					await asDocWorkJob(tx, (tx) =>
+						tx
+							.selectFrom("doc_work")
+							.select(["id", "state", "failure"])
+							.where("id", "in", ids)
+							.execute(),
+					)
+				).map((row) => [row.id, row])
+			: [],
+	);
+	return rows.map(({ work_id, ...row }) => {
+		const { state = null, failure = null } =
+			(work_id && work.get(work_id)) || {};
+		return {
+			id: row.id,
+			source_kind: row.source_kind,
+			status: row.status,
+			progress: progressOf({ ...row, work_state: state }),
+			consented_by: row.consented_by,
+			expires_at: row.expires_at,
+			failure: state === "failed" ? failure : null,
+		};
+	});
 }
 
 async function readExcerpts(tx: Transaction<DB>, callId: string) {
@@ -283,13 +307,14 @@ export async function readSnapshotRows(
 	const viewer = await readViewer(tx);
 	const call = await readCallRow(tx, week_of);
 	if (!call) return null;
-	const [roster, inputs, excerpts, copies, ownPrepared] = await Promise.all([
+	const [roster, inputRows, excerpts, copies, ownPrepared] = await Promise.all([
 		readCallRoster(tx, call.id),
 		readInputs(tx, call.id, at),
 		readExcerpts(tx, call.id),
 		readOwnCopies(tx, call.id),
 		readPrepared(tx, call.id),
 	]);
+	const inputs = await withExtraction(tx, inputRows);
 	const filed = new Set(
 		excerpts.flatMap(({ status, deal_id }) =>
 			status === "filed" && deal_id ? [deal_id] : [],

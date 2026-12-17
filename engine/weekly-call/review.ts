@@ -65,7 +65,7 @@ async function actingPartner(tx: Tx) {
 	return id;
 }
 
-async function asDocWorkJob<T>(
+export async function asDocWorkJob<T>(
 	tx: Tx,
 	run: (tx: Tx) => Promise<T>,
 ): Promise<T> {
