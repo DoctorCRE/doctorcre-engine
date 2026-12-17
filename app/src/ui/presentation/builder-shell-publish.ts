@@ -7,7 +7,7 @@ import type {
   PresentationPublishRequest,
 } from "../../../../shared/presentation-wire.ts";
 import { dom } from "../dom.ts";
-import { readAppResponseJson } from "../failure-report.ts";
+import { readAppResponseJson, reportAppFailure } from "../failure-report.ts";
 import type { GuidanceLessons, StagedLesson } from "./guidance.ts";
 import type { HeadingAlias } from "./listing.ts";
 import { PresentationRequestError, type PresentationWorkspace } from "./workspace.ts";
@@ -393,8 +393,8 @@ export function mountPublishPanel(
     try {
       const state = await readPublicationState(workspace.deal, options.fetchImpl);
       options.onPublished(state);
-    } catch {
-      // Keep the publish confirmation visible even if the follow-up state read fails.
+    } catch (error) {
+      reportAppFailure("Could not refresh publication state.", error);
     }
     host.dispatchEvent(new CustomEvent("deal-client-portal-changed", { bubbles: true }));
   }

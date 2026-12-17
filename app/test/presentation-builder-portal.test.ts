@@ -535,6 +535,15 @@ test("Composed Manage builder shell supports media approval, website sharing app
   window.URL.createObjectURL = () => "blob:tour-packet";
   window.URL.revokeObjectURL = () => {};
 
+  async function waitFor(predicate: () => boolean, label: string) {
+    for (let step = 0; step < 80; step += 1) {
+      if (predicate()) return;
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      await Promise.resolve();
+    }
+    assert.fail(`Timed out waiting for ${label}`);
+  }
+
   const host = window.document.createElement("div");
   window.document.body.append(host);
   const controller = mountPresentationBuilderShell(host, { deal, fetchImpl, packetClient, title: "Example Deal" });
@@ -547,7 +556,7 @@ test("Composed Manage builder shell supports media approval, website sharing app
     assert.equal(approvalSelect.value, "held");
     approvalSelect.value = "both";
     approvalSelect.dispatchEvent(new window.Event("change"));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitFor(() => cropApproval === "both", "media approval save");
     assert.equal(cropApproval, "both");
     assert.equal(editCalls.length, 1);
 
@@ -556,7 +565,7 @@ test("Composed Manage builder shell supports media approval, website sharing app
     const reviewWebsiteBtn = host.querySelector<HTMLButtonElement>("[data-review-website]");
     assert.ok(reviewWebsiteBtn);
     reviewWebsiteBtn.click();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitFor(() => Boolean(host.querySelector("[data-publish-website]")), "website review");
     const publishWebsiteBtn = host.querySelector<HTMLButtonElement>("[data-publish-website]");
     const approveSharing = host.querySelector<HTMLInputElement>("[data-approve-sharing]");
     assert.ok(publishWebsiteBtn && approveSharing);
@@ -567,7 +576,12 @@ test("Composed Manage builder shell supports media approval, website sharing app
     approveSharing.dispatchEvent(new window.Event("change"));
     assert.equal(publishWebsiteBtn.disabled, false);
     publishWebsiteBtn.click();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitFor(
+      () =>
+        publishedWebsite &&
+        /Published website · rev 1/.test(host.querySelector("[data-version-banner]")?.textContent ?? ""),
+      "website publish",
+    );
     assert.equal(publishedWebsite, true);
     assert.match(host.querySelector("[data-version-banner]")?.textContent ?? "", /Published website · rev 1/);
 
@@ -576,14 +590,14 @@ test("Composed Manage builder shell supports media approval, website sharing app
     assert.ok(reviewTourBtn);
     assert.equal(reviewTourBtn.disabled, true, "tour review waits for verified packet digest");
     host.querySelector<HTMLButtonElement>("[data-packet-preview]")?.click();
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await waitFor(() => !reviewTourBtn.disabled, "tour packet preview digest");
     assert.equal(reviewTourBtn.disabled, false);
     reviewTourBtn.click();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitFor(() => Boolean(host.querySelector("[data-publish-tour]")), "tour review");
     const publishTourBtn = host.querySelector<HTMLButtonElement>("[data-publish-tour]");
     assert.ok(publishTourBtn);
     publishTourBtn.click();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitFor(() => publishedTour && publishCalls.length === 2, "tour publish");
     assert.equal(publishedTour, true);
     assert.equal(publishCalls.length, 2);
 
