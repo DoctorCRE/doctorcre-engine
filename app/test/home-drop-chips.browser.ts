@@ -487,24 +487,33 @@ for (const [width, height] of [
   [1440, 900],
   [390, 844],
 ] as const)
-  test(`a long email scrolls under the pinned reply actions and Ask Doc never pins on a phone at ${width}px`, async (t) => {
+  test(`a long email scrolls clear of the pinned reply actions at ${width}px`, async (t) => {
     const threadBody = Array.from({ length: 14 }, (_, n) => `Sample paragraph ${n} about the floor plan.`).join("\n\n");
     const { page } = await openDropHome(t, { width, height, threadBody });
     await page.getByRole("button", { name: "Send your reply to Sam Example" }).click();
     const pane = page.getByRole("region", { name: "Selected move" });
     await pane.getByRole("group", { name: "Drop reasons" }).waitFor();
     await pane.getByText("Sample paragraph 13 about the floor plan.").waitFor();
-    const layout = await page.evaluate((phone) => {
-      const scroller = document.querySelector<HTMLElement>(phone ? "dialog[open]" : ".home-focus");
-      const bar = scroller?.querySelector(".v2-pane-actions");
-      const ask = scroller?.querySelector(".home-ask-doc-host");
-      if (!scroller || !bar || !ask) return null;
-      const before = ask.getBoundingClientRect().top;
+    const gap = await page.evaluate((phone) => {
+      const host = document.querySelector<HTMLElement>(phone ? "dialog[open]" : ".home-focus");
+      const scroller = phone ? host?.querySelector<HTMLElement>(".v2-pane-body") : host;
+      const bar = host?.querySelector(".v2-pane-actions");
+      if (!host || !scroller || !bar) return null;
       scroller.scrollTo(0, 400);
-      const edge = scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight;
-      return { gap: edge - bar.getBoundingClientRect().bottom, askMoved: before - ask.getBoundingClientRect().top };
+      const edge = phone
+        ? host.getBoundingClientRect().bottom - host.clientTop
+        : scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight;
+      const textEnd = scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight;
+      return {
+        underBar: edge - bar.getBoundingClientRect().bottom,
+        overlap: textEnd - bar.getBoundingClientRect().top,
+        phone,
+      };
     }, width < 600);
-    assert.ok(layout, "the reply pane scrolls with its actions inside");
-    assert.ok(Math.abs(layout.gap) <= 1, `actions meet the bottom edge, leaving ${layout.gap}px of email under them`);
-    if (width < 600) assert.ok(layout.askMoved > 300, "Ask Doc scrolls with the move instead of staying pinned");
+    assert.ok(gap, "the reply pane scrolls with its actions pinned");
+    assert.ok(
+      Math.abs(gap.underBar) <= 1,
+      `actions meet the bottom edge, leaving ${gap.underBar}px of email under them`,
+    );
+    if (gap.phone) assert.ok(gap.overlap <= 0, "the phone email ends above the pinned Ask Doc and actions");
   });

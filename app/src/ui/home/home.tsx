@@ -719,6 +719,19 @@ function moveDealId(move: HomeMove) {
   return move.kind === "item" ? (move.item.deal_id ?? move.item.display_deal?.id ?? null) : null;
 }
 
+function glanceFacts({ stage, next, last }: DealGlance, title: string, today: string) {
+  const facts: RecordDetail["facts"][number][] = [{ label: "Stage", value: stage }];
+  if (next && next.text.trim().toLowerCase() !== title.trim().toLowerCase()) {
+    const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
+    facts.push({ label: "Next step", value });
+  }
+  if (last) {
+    const value = lastContact(last.text, last.day, today, last.text ? "recorded" : null);
+    facts.push({ label: "Last contact", value, clamp: true });
+  }
+  return facts;
+}
+
 function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
   if (move.kind === "quiet") return quietRecord(move, today);
   if (move.kind === "prep") return prepRecord(move.prep, headerRecord);
@@ -728,18 +741,7 @@ function moveRecord(move: HomeMove, today: string, headerRecord: string | null, 
   const ranked = move.kind === "ranked" ? move.rank : null;
   const openHref = exact ?? ranked?.record.href ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
   const facts = ranked ? rankedFacts(ranked, today) : moveFacts(move, today, headerRecord);
-  if (glance) {
-    const { stage, next, last } = glance;
-    facts.push({ label: "Stage", value: stage });
-    if (next && next.text.trim().toLowerCase() !== (item?.title ?? move.title).trim().toLowerCase()) {
-      const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
-      facts.push({ label: "Next step", value });
-    }
-    if (last) {
-      const value = lastContact(last.text, last.day, today, last.text ? "recorded" : null);
-      facts.push({ label: "Last contact", value, clamp: true });
-    }
-  }
+  if (glance) facts.push(...glanceFacts(glance, item?.title ?? move.title, today));
   return {
     facts,
     ...(openHref && { openHref }),

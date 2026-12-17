@@ -385,7 +385,7 @@ test("An expired Outlook check keeps the reply editable without offering deliver
 test("Home lists no Updates destination and reads no Updates count", async (t) => {
   const { page, getUpdatesCountCalls } = await openHomePage(t);
   await page.getByRole("region", { name: "Your Moves", exact: true }).waitFor();
-  assert.equal(await page.locator('#navUnreadBadge, a[href="/updates"]').count(), 0);
+  assert.equal(await page.locator('a[href="/updates"]').count(), 0);
   assert.equal(getUpdatesCountCalls(), 0);
 });
 

@@ -792,10 +792,6 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-schedule { display: none; }
   .home-queue, .home-focus { overflow: visible; }
   .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); padding-block-start: 0; box-shadow: var(--shadow); }
-  /* Outside writing, the sheet scrolls as one column: Ask Doc follows the move and only the header and actions stay pinned. */
-  .home-focus-host > dialog.v2-sheet:not(:has(.home-ask-doc[data-home-note], .home-email-slot)) { grid-template-rows: none; overflow-y: auto; overscroll-behavior: contain; padding-block-end: 0; }
-  .home-focus-host > dialog.v2-sheet:not(:has(.home-ask-doc[data-home-note], .home-email-slot)) > .v2-pane-body { overflow: visible; }
-  .home-focus-host > dialog.v2-sheet:not(:has(.home-ask-doc[data-home-note], .home-email-slot)) > .v2-pane-band { position: sticky; inset-block-start: 0; z-index: 2; background-color: var(--bg-overlay); }
   :root[data-theme="light"] .home-focus-host > dialog.v2-sheet::backdrop { background-color: color-mix(in srgb, var(--fg-1) 54%, transparent); }
   :root:not([data-theme="light"]) .home-focus-host > dialog.v2-sheet { border: 1px solid var(--line-2); --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); }
   .home-focus-host .v2-pane-band { min-block-size: 44px; block-size: auto; }
