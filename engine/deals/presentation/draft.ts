@@ -5,6 +5,7 @@ import { Refusal, refuse } from "../../answer.ts";
 import { applyPresentationEdits, stageCandidates } from "./commands.ts";
 import { presentationCrops } from "./crop.ts";
 import { type PresentationEnv, presentationRoute } from "./draft-route.ts";
+import { createPresentationPacketRoute } from "./packet/route.ts";
 import { createPresentationParcelRoute } from "./parcel/route.ts";
 import {
 	linkedPresentationProperties,
@@ -64,4 +65,5 @@ export const dealPresentation = new Hono<PresentationEnv>()
 			}),
 	)
 	.route("/deals/:deal/presentation", presentationCrops)
-	.route("/deals/:deal/presentation", createPresentationParcelRoute());
+	.route("/deals/:deal/presentation", createPresentationParcelRoute())
+	.route("/deals/:deal/presentation", createPresentationPacketRoute());

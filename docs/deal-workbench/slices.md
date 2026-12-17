@@ -269,7 +269,7 @@ Implement [T3-06 and DW-01, DW-03](flows.md#documents).
 
 ### Files
 
-- App. `src/ui/deal-documents.tsx`, `test/deal-documents-browser.test.mjs`.
+- App. `src/ui/deal-documents.tsx`, `test/deal-documents-browser.browser.ts`.
 - Engine, Foreman. `engine/deals/next-detail.ts`, `engine/deals/next-detail.test.ts`, `docs/new-database.md`.
 
 ### Depends on
@@ -350,7 +350,7 @@ Implement [T3-14 and DW-03, DW-06](flows.md#documents).
 
 ### Files
 
-- App. `src/ui/deal-documents.tsx`, `src/ui/deal-offer-terms.tsx`, `test/deal-documents-browser.test.mjs`.
+- App. `src/ui/deal-documents.tsx`, `src/ui/deal-offer-terms.tsx`, `test/deal-documents-browser.browser.ts`.
 - Engine, Foreman. `engine/deals/routes.ts`, `engine/deals/routes.test.ts` if Q18 needs a separate signed-in commission read.
 
 ### Depends on
@@ -651,7 +651,7 @@ On the paired app and engine heads, seed a next-schema deal with more authorized
 
 ### Files
 
-- App, Documents. `src/ui/deal-documents.tsx`, `src/ui/deal-document-upload.tsx`, `css/deal-documents.css`, `test/deal-documents-browser.test.mjs`, `test/deal-documents-loaded-search-browser.test.mjs`.
+- App, Documents. `src/ui/deal-documents.tsx`, `src/ui/deal-document-upload.tsx`, `css/deal-documents.css`, `test/deal-documents-browser.browser.ts`, `test/deal-documents-loaded-search-browser.test.mjs`.
 - App, Deals. `js/pipeline.js` mounts the G10 viewer on the next-schema deal page and owns the signed-in walk with the coordinator.
 - Engine, Foreman. `engine/attachments.ts`, `engine/attachments.test.ts`, `engine/deals/next-detail.ts`, `engine/deals/next-detail-files-and-mail.test.ts`, `engine/deals/routes.ts`, `engine/deals/document-text.test.ts`, `docs/new-database.md` for the extraction contract. Byte changes depend on the approved preview formats.
 - App, Records. `src/worker.js` and `test/worker-check.test.ts` for the extraction read through the proxy.

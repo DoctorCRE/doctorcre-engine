@@ -4,7 +4,7 @@ The chart describes the consumer of CARR home-review.v1 at producer ce0169c9aa7a
 
 The active card stays in its original Home section until Close review. Its displayed canonical fields update after a receipt. This preserves editor focus, edits and confirmation while settlement changes the card placement.
 
-Run `node --test test/home-inline-review-check.test.ts test/home-inline-review-browser.test.mjs`.
+Run `node --test test/home-inline-review-check.test.ts test/home-inline-review-browser.browser.ts`.
 
 | Transition | Executed test |
 | --- | --- |
