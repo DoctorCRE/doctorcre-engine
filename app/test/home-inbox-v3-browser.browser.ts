@@ -5,6 +5,7 @@ import type { TestContext } from "node:test";
 import test, { after, before } from "node:test";
 import { expect } from "@playwright/test";
 import type { Route } from "playwright";
+import type { HomeDeal } from "../../shared/deals.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium, quietLiveSocket, returnToTab } from "./browser-harness.mjs";
@@ -52,9 +53,7 @@ for (const refusal of ["unknown_tool", "partner_required", "malformed"])
                 limit: 1000,
                 items: [],
               }
-            : name === "deal-room-board"
-              ? { actor: "joe", deals: [] }
-              : { items: [] };
+            : { items: [] };
       return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
     });
     await page.goto(`${server.origin}/inbox?mode=live`);
@@ -282,7 +281,14 @@ async function meetingAnswerFixture(t: TestContext) {
   await page.addInitScript(() =>
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } })),
   );
-  const deal = { id: "00000000-0000-4000-8000-000000000001", name: "Example Dental", owner: "joe" };
+  const deal: HomeDeal = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Example Dental",
+    owner: "joe",
+    phase: null,
+    next: null,
+    last: null,
+  };
   const reviews = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"].map((key, index) => ({
     key,
     title: `Example meeting ${index + 1}`,
@@ -291,10 +297,7 @@ async function meetingAnswerFixture(t: TestContext) {
     start: "2026-11-19T13:00:00Z",
     end: "2026-11-19T14:00:00Z",
   }));
-  const data: { board: { deals: (typeof deal)[] | null }; loseLog: boolean } = {
-    board: { deals: [deal] },
-    loseLog: false,
-  };
+  const data: { deals: HomeDeal[] | null; loseLog: boolean } = { deals: [deal], loseLog: false };
   const receipts = new Map<
       unknown,
       { action: string; args: Record<string, unknown>; receipt: Record<string, unknown> }
@@ -322,11 +325,10 @@ async function meetingAnswerFixture(t: TestContext) {
       },
     }),
   );
-  await page.route("**/mcp", (route) => {
-    const { name } = route.request().postDataJSON().params;
-    const body = name === "deal-room-board" ? data.board : { items: [] };
-    return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(body) }] } } });
-  });
+  await page.route("**/api/engine/deals/home-context", (route) => route.fulfill({ json: { deals: data.deals } }));
+  await page.route("**/mcp", (route) =>
+    route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify({ items: [] }) }] } } }),
+  );
   // The rolled-over agenda has neither review even while the stale Today view has both.
   await page.route("**/api/engine/calendar/agenda", (route) =>
     route.fulfill({ json: { confirmed: [], dismissed: [] } }),
@@ -415,12 +417,12 @@ test("an unconfirmed meeting log replays the original request after the title an
   const check = question(0).getByRole("button", { name: "Check meeting log" });
   await check.waitFor();
   required(reviews[0]).title = "Rescheduled example meeting";
-  data.board = { deals: [] };
+  data.deals = [];
   await refresh();
   await question(0)
     .getByRole("button", { name: `Confirm ${required(reviews[0]).title}`, exact: true })
     .waitFor();
-  assert.equal(await question(0).getByLabel("Deal").count(), 0);
+  await expect(question(0).getByLabel("Deal")).toHaveCount(0);
   await check.click();
   await notice.getByText("Meeting already logged.", { exact: true }).waitFor();
   assert.equal(attempts.length, 2);
@@ -431,11 +433,11 @@ test("malformed meeting deal results report a load failure and Refresh Home reco
   const { data, question, openReview, refresh } = await meetingAnswerFixture(t);
   await openReview(0);
   await question(0).getByLabel("Deal").waitFor();
-  data.board = { deals: null };
+  data.deals = null;
   await refresh();
   await question(0).getByText("Couldn’t load deals.", { exact: true }).waitFor();
   assert.equal(await question(0).getByText("No open deals", { exact: false }).count(), 0);
-  data.board = { deals: [] };
+  data.deals = [];
   await refresh();
   await question(0).getByText("No open deals to log this meeting on.", { exact: true }).waitFor();
 });

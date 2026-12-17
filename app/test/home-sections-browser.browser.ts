@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import test, { describe } from "node:test";
 import type { Locator, Page, Route } from "playwright";
+import type { HomeDeal } from "../../shared/deals.ts";
 import worker from "../src/worker.js";
 import { scenario } from "./browser-scenario.ts";
 import {
@@ -1341,21 +1342,13 @@ describe("test/home-sections-browser.browser.ts", () => {
     const { page, open, state } = await dashboard(t, 1440, "light", "UTC");
     setItems(state, items);
     await page.clock.install({ time });
-    const deal = { ...meetingDeal, next_step: "Send the floor plan" };
-    await page.route(
-      (request) => request.pathname === "/mcp",
-      (route) => {
-        const { id, params } = route.request().postDataJSON();
-        if (params.name !== "deal-room-board") return route.fallback();
-        return route.fulfill({
-          json: {
-            jsonrpc: "2.0",
-            id,
-            result: { content: [{ type: "text", text: JSON.stringify({ actor: "joe", deals: [deal] }) }] },
-          },
-        });
-      },
-    );
+    const deal: HomeDeal = {
+      ...meetingDeal,
+      phase: null,
+      next: { text: "Send the floor plan", due: null },
+      last: null,
+    };
+    await page.route("**/api/engine/deals/home-context", (route) => route.fulfill({ json: { deals: [deal] } }));
     await page.route("**/api/engine/home/today", (route) =>
       calendar.unavailable
         ? route.fulfill({ status: 503 })
@@ -1577,7 +1570,7 @@ describe("test/home-sections-browser.browser.ts", () => {
       end: "2026-11-03T13:00:00Z",
     }));
     calendar.items = [...earlier, scheduledMeeting];
-    deal.next_step = "Confirm the site visit";
+    deal.next = { text: "Confirm the site visit", due: null };
     await refreshOnReturn(page);
     await meetings.locator(".home-schedule-chip").nth(3).waitFor();
     assert.equal(await meetings.locator(".home-schedule-chip").count(), 4);

@@ -1080,8 +1080,9 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     const { page, open, reads, state } = await handledHome(t, { items: [first, second], pause });
     const writes: Loose[] = [];
     let dealReads = 0;
-    page.on("request", (request) => {
-      if (request.url().endsWith("/mcp") && request.postDataJSON()?.params?.name === "deal-room-board") dealReads++;
+    await page.route("**/api/engine/deals/home-context", (route) => {
+      dealReads++;
+      return route.fulfill({ json: { deals: [] } });
     });
     await page.route(`**${handledPath}/undo`, async (route) => {
       assert.equal(route.request().method(), "POST");
