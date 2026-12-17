@@ -433,8 +433,37 @@ test("decideExcerpt validates the shared command and posts it to the excerpt", a
   );
 });
 
-test("prepareUpdates sends the confirmed typed facts the Engine listed for that deal", async () => {
-  const { client, sent } = engine();
+test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft each new copy with them", async () => {
+  const copy = (update_id: string, turn_id: string | null, state = "current") => ({
+    update_id,
+    contact_id: DEAL_DELL,
+    revision: 2,
+    turn_id,
+    state,
+  });
+  const { client, sent } = engine(({ url }) => {
+    if (url.endsWith("/prepare"))
+      return jsonResponse({
+        call_id: CALL_ID,
+        revision: 4,
+        coverage: [],
+        preparation: [
+          {
+            deal_id: DEAL_JOE,
+            copies: [
+              copy(UPDATE_JOE, null),
+              copy(UPDATE_DELL, null),
+              copy(FACT_ID, TURN_JOE),
+              copy(NOTE_ID, TURN_DELL, "stale"),
+            ],
+          },
+        ],
+      });
+    // One held reader refuses its draft; the other copies still go to Doc.
+    if (url.endsWith("/email-compositions"))
+      return jsonResponse({}, sent.filter(({ url }) => url.endsWith("/email-compositions")).length === 1 ? 409 : 202);
+    return null;
+  });
   const snapshot = await client.readCall("2026-12-14");
   const fact = snapshot?.coverage[0]?.owner_preparation?.candidate_facts[0];
   assert.ok(fact);
@@ -448,7 +477,7 @@ test("prepareUpdates sends the confirmed typed facts the Engine listed for that 
       { deal_id: DEAL_JOE, fact_id: FACT_ID },
     ],
   });
-  assert.equal(prepared.status, "prepared");
+  assert.deepEqual(prepared.status === "prepared" && prepared.unstarted, 1, "the refused copy is counted, not hidden");
   assert.deepEqual(sent.find(({ url }) => url.endsWith("/prepare"))?.body, {
     revision: 3,
     idempotency_key: KEY_1,
@@ -465,6 +494,25 @@ test("prepareUpdates sends the confirmed typed facts the Engine listed for that 
       },
     ],
   });
+  const composed = sent.flatMap(({ url, body }) =>
+    url === "/api/engine/doc/email-compositions" && typeof body === "object" && body !== null ? [body] : [],
+  );
+  for (const body of composed) assert.match(String(Reflect.get(body, "idempotency_key")), /^[0-9a-f-]{36}$/u);
+  assert.deepEqual(
+    composed.map((body) => ({ ...body, idempotency_key: "key" })),
+    [UPDATE_JOE, UPDATE_DELL].map((id) => ({
+      idempotency_key: "key",
+      target: {
+        kind: "weekly_update",
+        id,
+        revision: 2,
+        facts: [{ kind: "offer", source: { kind: "offer", id: DEAL_JOE, revision: "rev-2" }, status: "countered" }],
+      },
+      instruction: "Write this week's update.",
+    })),
+    "only current copies without a turn are drafted, and a refused one stops nothing",
+  );
+  assert.equal(sent.at(-1)?.method, "GET", "the screen shows the Engine's fresh read");
 });
 
 test("canPrepareUpdates blocks on open call, unfinished input, or unresolved excerpt and partnerLabel formats Joe and Dell", () => {

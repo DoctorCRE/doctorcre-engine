@@ -340,12 +340,15 @@ test("weekly email enforces unsafe edit local block, server refusal, conflict co
   await page.route(`**/api/engine/doc/email-drafts/${client.weekly.turn_id}/edit`, (route) => {
     const input = route.request().postDataJSON();
     if (editRefuse) {
+      // The Engine's own refusal for wording no confirmed fact supports.
       return route.fulfill({
-        status: 422,
+        status: 409,
         json: {
-          error: "unsafe_copy",
+          error: "draft_changed",
+          reason: "unsafe_weekly_copy",
+          copy_reason: "unsupported_sentence",
           sentence: "Our confidential commission is 4%.",
-          explanation: "Remove confidential commission language before saving.",
+          version: client.draft.version,
         },
       });
     }
@@ -388,7 +391,7 @@ test("weekly email enforces unsafe edit local block, server refusal, conflict co
   await expect(save).toBeEnabled();
   await expect(approve).toBeDisabled();
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("Remove confidential commission language");
+  await expect(page.getByRole("alert")).toContainText("No confirmed fact supports this sentence");
   await expect(page.getByRole("alert")).toContainText("Our confidential commission is 4%.");
   await expect(approve).toBeDisabled();
   await page.getByRole("button", { name: "Restore last safe copy", exact: true }).click();

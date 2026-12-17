@@ -368,6 +368,41 @@ test("a stale revision, open inputs and a foreign deal are refused before any wr
 	assert.equal(await busy.revision(), current);
 });
 
+test("preparation waits for each sealed input's extraction and each unresolved excerpt", async () => {
+	const [input, work, event, excerpt] = [id(60), id(61), id(62), id(63)];
+	await busy.owner(`insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, job_id)
+		values ('${event}', 'weekly_call:${input}', 'weekly_call', '${DELL}', 'weekly_call_input', '${input}', '${"c".repeat(64)}', '${work}');
+		insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents)
+		values ('${work}', '${event}', '${DELL}', 'queued', 1200, 25);
+		insert into weekly_call_input (id, call_id, attempt_id, source_kind, consented_by_user_id, expires_at, object_key)
+		values ('${input}', '${CALL}', '${id(64)}', 'text', '${DELL}', '2999-01-01', 'weekly-calls/${"c".repeat(32)}');
+		update weekly_call_input set status = 'sealed', content_sha256 = '${"c".repeat(64)}', byte_count = 42,
+			extraction_work_id = '${work}' where id = '${input}'`);
+	const refused = async (reason: string, label: string) => {
+		const [status, body] = await busy.prepare("joe", CALL, {
+			revision: await busy.revision(),
+		});
+		assert.equal(status, 409, `${label}: ${JSON.stringify(body)}`);
+		assert.equal(body.reason, reason, label);
+	};
+	await refused("inputs_pending", "Dell's import still waits for the Mac");
+	await busy.owner(
+		`update doc_work set state = 'failed', failure = 'no_speech', finished_at = now() where id = '${work}'`,
+	);
+	await refused("inputs_pending", "a failed extraction needs a partner");
+	await busy.owner(`update doc_work set state = 'nothing_to_do', failure = null where id = '${work}';
+		insert into weekly_call_excerpt (id, input_id, call_id, start_offset, end_offset, status)
+		values ('${excerpt}', '${input}', '${CALL}', 0, 10, 'unassigned')`);
+	await refused("excerpts_unresolved", "an unassigned excerpt stays internal");
+	await busy.owner(
+		`update weekly_call_excerpt set status = 'excluded', revision = 2 where id = '${excerpt}'`,
+	);
+	const [status, body] = await busy.prepare("joe", CALL, {
+		revision: await busy.revision(),
+	});
+	assert.equal(status, 200, JSON.stringify(body));
+});
+
 test("rerunning keeps copies, retires an ended relationship and never replaces a drafted copy", async () => {
 	const facts = await confirm([lenderDeadline, siteAccess]);
 	const run = async (key = randomUUID(), revision?: number) => {
@@ -479,6 +514,31 @@ test("a fresh projection under lock refuses tampered facts, a hold and an ended 
 	await busy.owner(`delete from do_not_contact where party_id = '${BANKER}';
 		delete from deal_party where party_id = '${LENDER}'`);
 	assert.deepEqual(await check(facts), { state: "stale" });
+});
+
+test("a deal parked after the wrap takes no new mail from its prepared copy", async () => {
+	const [, body] = await busy.prepare("joe", CALL, {
+		revision: await busy.revision(),
+	});
+	const builder = preparationOf(body)[0]?.copies.find(
+		({ contact_id }) => contact_id === BUILDER_A,
+	);
+	assert.ok(builder?.packet);
+	const check = () =>
+		nextTransaction(busy.copy.connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { user: "joe" });
+			return checkPreparedCopy(tx, builder.update_id, []);
+		});
+	assert.equal((await check()).state, "current");
+	const park = (reason: string) =>
+		busy.owner(`select set_config('engine.user_id', '${JOE}', true);
+			update deal set parking_reason = ${reason} where id = '${DEAL}'`);
+	await park("'client_paused'");
+	try {
+		assert.deepEqual(await check(), { state: "stale" });
+	} finally {
+		await park("null");
+	}
 });
 
 // The same week with and without the owner's private filings. The other

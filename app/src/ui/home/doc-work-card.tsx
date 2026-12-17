@@ -120,10 +120,10 @@ function WeeklyWorkCard({
         </h2>
         <p className="home-rank-reason">{rankReason}</p>
         <WhyNow work={work} />
-        {work.weekly ? (
+        {work.weekly_update ? (
           <WeeklyEmailReview
-            key={`${work.weekly.call_id}:${work.weekly.update_id}:${work.weekly.turn_id}`}
-            weekly={work.weekly}
+            key={`${work.weekly_update.call_id}:${work.weekly_update.update_id}:${work.weekly_update.turn_id}`}
+            weekly={work.weekly_update}
             actor={actor}
             readOnly={readOnly}
             request={docLinkRequest}

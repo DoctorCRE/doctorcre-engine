@@ -1,26 +1,22 @@
 import { sql, type Transaction } from "kysely";
-import type { z } from "zod";
 import { PARTNERS } from "../../shared/directory.ts";
 import type {
-	weeklyCallSnapshot,
-	weeklyCopyState,
-	weeklyInputProgress,
-} from "../../shared/weekly-call.ts";
+	WeeklyCopyState as CopyState,
+	WeeklyInputProgress as Progress,
+	WeeklyCallSnapshot as Snapshot,
+} from "../../shared/weekly-call-wire.ts";
 import { isoMillis, Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
+import { asDocWorkJob } from "./doc-work-job.ts";
 import { readCallNotes } from "./notes.ts";
-import { asDocWorkJob } from "./review.ts";
 import { readRoster } from "./roster.ts";
 
 const isDealNextStep = sql<boolean>`status = 'open' and item_title is null and call_activity_id is null`;
 
-type Snapshot = z.infer<typeof weeklyCallSnapshot>;
 type Partner = Snapshot["viewer"];
 const isPartner = (slug: string | null): slug is Partner =>
 	PARTNERS.some((partner) => partner === slug);
-type Progress = z.infer<typeof weeklyInputProgress>;
-type CopyState = z.infer<typeof weeklyCopyState>;
 type ExcerptRow = Omit<Snapshot["excerpts"][number], "text"> & {
 	object_key: string;
 	expires_at: string;
@@ -191,6 +187,14 @@ async function withExtraction(
 	});
 }
 
+export async function readInputProgress(
+	tx: Transaction<DB>,
+	callId: string,
+	at: string,
+) {
+	return withExtraction(tx, await readInputs(tx, callId, at));
+}
+
 async function readExcerpts(tx: Transaction<DB>, callId: string) {
 	const { rows } = await sql<ExcerptRow>`
 		select x.id, x.input_id, x.start_offset, x.end_offset, x.start_ms, x.end_ms,
@@ -207,12 +211,16 @@ async function readExcerpts(tx: Transaction<DB>, callId: string) {
 
 const copyState = (row: {
 	turn_id: string | null;
+	turn_state: string | null;
 	work_state: string | null;
 	outcome: string | null;
 	review_required: boolean;
 	released: boolean;
 }): CopyState => {
 	if (row.turn_id === null) return "gathering";
+	// A question, an unsafe answer or a timeout fails the turn before any draft or work exists.
+	if (row.turn_state === "failed" || row.turn_state === "cancelled")
+		return "held";
 	if (row.work_state === "ready") return "review";
 	if (row.work_state === "rejected") return "skipped";
 	if (row.work_state === "failed" || row.work_state === "expired")
@@ -236,13 +244,15 @@ async function readOwnCopies(tx: Transaction<DB>, callId: string) {
 		turn_id: string | null;
 		conversation_id: string | null;
 		revision: number;
+		turn_state: string | null;
 		work_state: string | null;
 		outcome: string | null;
 		review_required: boolean;
 		released: boolean;
 	}>`
 		select u.id as update_id, u.deal_id, u.audience, u.role, contact.name as recipient_name,
-			u.address::text as address, u.turn_id, t.conversation_id, u.revision, w.state as work_state,
+			u.address::text as address, u.turn_id, t.conversation_id, u.revision, t.state as turn_state,
+			w.state as work_state,
 			release.outcome, release.review_required_at is not null as review_required,
 			release.draft_id is not null as released
 		from weekly_update u
@@ -260,6 +270,7 @@ async function readOwnCopies(tx: Transaction<DB>, callId: string) {
 	const copies = new Map<string, Snapshot["coverage"][number]["preparation"]>();
 	for (const {
 		deal_id,
+		turn_state,
 		work_state,
 		outcome,
 		review_required,
@@ -271,6 +282,7 @@ async function readOwnCopies(tx: Transaction<DB>, callId: string) {
 			...copy,
 			state: copyState({
 				...copy,
+				turn_state,
 				work_state,
 				outcome,
 				review_required,
@@ -309,14 +321,13 @@ export async function readSnapshotRows(
 	const viewer = await readViewer(tx);
 	const call = await readCallRow(tx, week_of);
 	if (!call) return null;
-	const [roster, inputRows, excerpts, copies, ownPrepared] = await Promise.all([
+	const [roster, inputs, excerpts, copies, ownPrepared] = await Promise.all([
 		readCallRoster(tx, call.id),
-		readInputs(tx, call.id, at),
+		readInputProgress(tx, call.id, at),
 		readExcerpts(tx, call.id),
 		readOwnCopies(tx, call.id),
 		readPrepared(tx, call.id),
 	]);
-	const inputs = await withExtraction(tx, inputRows);
 	const filed = new Set(
 		excerpts.flatMap(({ status, deal_id }) =>
 			status === "filed" && deal_id ? [deal_id] : [],

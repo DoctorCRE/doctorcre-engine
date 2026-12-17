@@ -104,10 +104,15 @@ async function noteFixture(t: TestContext) {
 
 test("two saves on one revision keep one note and show the other partner a conflict to compare", async (t) => {
 	const { note, deal, db } = await noteFixture(t);
-	const answers = await Promise.all([
-		note("joe", clinic, 1, "Tour moved to Thursday."),
-		note("dell", clinic, 1, "Lender wants the rent roll."),
-	]);
+	const writes = [
+		{ user: "joe", text: "Tour moved to Thursday." },
+		{ user: "dell", text: "Lender wants the rent roll." },
+	];
+	const answers = await Promise.all(
+		writes.map(({ user, text }) => note(user, clinic, 1, text)),
+	);
+	// Either partner can win the row lock; the other compares and saves again.
+	const loser = writes[answers.findIndex(({ status }) => status === 409)];
 	const [saved, refused] = answers.sort((a, b) => a.status - b.status);
 	assert.equal(saved?.status, 201, JSON.stringify(saved?.body));
 	assert.equal(refused?.status, 409, JSON.stringify(refused?.body));
@@ -116,8 +121,9 @@ test("two saves on one revision keep one note and show the other partner a confl
 	assert.ok(Array.isArray(refused?.body.notes));
 	assert.equal(refused.body.notes.length, 1);
 	assert.equal(saved.body.revision, 2);
+	assert.ok(loser);
 
-	const retried = await note("dell", clinic, 2, "Lender wants the rent roll.");
+	const retried = await note(loser.user, clinic, 2, loser.text);
 	assert.equal(retried.status, 201, JSON.stringify(retried.body));
 	const shared = await deal("joe", clinic);
 	assert.equal(shared.evidence_revision, 3);

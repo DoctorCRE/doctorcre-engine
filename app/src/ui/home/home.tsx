@@ -3437,8 +3437,8 @@ function Inbox({
           >
             <span className="v2-row-meta">
               <span className="v2-tag home-move-tag">
-                {row.kind === "doc_work" && row.work?.kind === "weekly_update" && row.work.weekly
-                  ? weeklyAudienceLabel(row.work.weekly.audience, row.work.weekly.role)
+                {row.kind === "doc_work" && row.work?.kind === "weekly_update" && row.work.weekly_update
+                  ? weeklyAudienceLabel(row.work.weekly_update.audience, row.work.weekly_update.role)
                   : "Doc work"}
               </span>
               <DocSpark />

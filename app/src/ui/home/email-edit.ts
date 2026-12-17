@@ -8,7 +8,12 @@ import type {
   EmailStatus,
   NewRecord,
 } from "../../../../shared/doc-writing.ts";
-import { weeklyUpdateSkip } from "../../../../shared/weekly-update.ts";
+import {
+  WEEKLY_COPY_REASONS,
+  WEEKLY_UNSAFE_COPY,
+  type WeeklyCopyReason,
+  type WeeklyUpdateSkip,
+} from "../../../../shared/weekly-update-wire.ts";
 import type { DocLinkRequest } from "../doc-link.ts";
 import { pollRewrite, RewriteRefusal, UnconfirmedRewrite, WritingChanged, wait } from "../draft-steering.ts";
 import { isRecord } from "./record.ts";
@@ -110,13 +115,23 @@ export function checkWeeklyLocalCopy(draft: DraftText): WeeklyCopyIssue | null {
   return null;
 }
 
-const unsafeRefusalCodes = new Set([
-  "unsafe_copy",
-  "unsupported_claim",
-  "unsafe_edit",
-  "invalid_weekly_copy",
-  "review_facts",
-]);
+const unsafeCopyExplanations: Record<WeeklyCopyReason, string> = {
+  hidden_character: "Remove the hidden character before saving.",
+  markup: "Remove markup before saving.",
+  link: "Remove links before saving.",
+  subject: "Use one of the offered subject lines.",
+  unsupported_sentence: "No confirmed fact supports this sentence. Remove it or restore the last safe copy.",
+  ambiguous_sentence: "This sentence could describe more than one fact. Reword it to match one.",
+  repeated_sentence: "This sentence appears twice. Remove the repeat.",
+  missing_request: "Keep this reader’s request in the email.",
+  no_fact: "Keep at least one confirmed fact in the email.",
+  shape: "Keep the greeting, closing and signature.",
+};
+const unsafeRefusal = z.object({
+  reason: z.literal(WEEKLY_UNSAFE_COPY),
+  copy_reason: z.enum(WEEKLY_COPY_REASONS).optional(),
+  sentence: z.string().optional(),
+});
 
 export type UnsafeCopyNotice = {
   explanation: string;
@@ -124,19 +139,20 @@ export type UnsafeCopyNotice = {
 };
 
 export function parseUnsafeCopyRefusal(payload: unknown): UnsafeCopyNotice | null {
-  if (!isRecord(payload)) return null;
-  const error = typeof payload.error === "string" ? payload.error : "";
-  const reason = typeof payload.reason === "string" ? payload.reason : "";
-  if (!unsafeRefusalCodes.has(error) && !unsafeRefusalCodes.has(reason)) return null;
-  const sentence =
-    typeof payload.sentence === "string" && payload.sentence.trim() ? payload.sentence.trim() : undefined;
-  const explanation =
-    (typeof payload.explanation === "string" && payload.explanation.trim()) ||
-    (typeof payload.hint === "string" && payload.hint.trim()) ||
-    (typeof payload.message === "string" && payload.message.trim()) ||
-    "Review facts before saving this wording.";
-  return { explanation, sentence };
+  const refusal = unsafeRefusal.safeParse(payload).data;
+  if (!refusal) return null;
+  return {
+    explanation: refusal.copy_reason
+      ? unsafeCopyExplanations[refusal.copy_reason]
+      : "Review facts before saving this wording.",
+    sentence: refusal.sentence?.trim() || undefined,
+  };
 }
+
+const weeklyUpdateSkip = z.strictObject({
+  idempotency_key: z.uuid(),
+  version: z.int().positive(),
+}) satisfies z.ZodType<WeeklyUpdateSkip>;
 
 export class WeeklySkipRefusal extends Error {}
 export class UnconfirmedWeeklySkip extends Error {}
@@ -151,7 +167,7 @@ export async function skipWeeklyUpdate(
   request: DocLinkRequest,
   callId: string,
   updateId: string,
-  command: z.infer<typeof weeklyUpdateSkip>,
+  command: WeeklyUpdateSkip,
   signal: AbortSignal,
 ) {
   const payload = weeklyUpdateSkip.parse(command);

@@ -3,6 +3,7 @@ import type {
 	DocEventKind,
 	DocWorkApproveRequest,
 	DocWorkRejectRequest,
+	WeeklyWorkRef,
 } from "../shared/doc-work.ts";
 import { lockEmail, recordActivity } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
@@ -55,20 +56,6 @@ type Draft = {
 	body: string;
 	email_activity_id: string;
 };
-type WeeklyWorkRef = {
-	call_id: string;
-	update_id: string;
-	deal_id: string;
-	turn_id: string;
-	draft_version: number;
-	revision: number;
-	audience: "client" | "vendor";
-	role: string;
-	party_id: string;
-	contact_id: string;
-	address: string;
-	basis_digest: string;
-};
 type ReadyWork = {
 	owner_user_id: string;
 	id: string;
@@ -114,15 +101,15 @@ function readyWork(tx: Tx, id?: string, includeWeekly = false) {
 						'call_id', wu.call_id,
 						'update_id', wu.id,
 						'deal_id', wu.deal_id,
+						'deal_name', wdeal.name,
+						'conversation_id', wt.conversation_id,
 						'turn_id', wu.turn_id,
 						'draft_version', wd.version,
 						'revision', wu.revision,
 						'audience', wu.audience,
 						'role', wu.role,
-						'party_id', wu.party_id,
-						'contact_id', wu.contact_id,
-						'address', wu.address::text,
-						'basis_digest', wu.basis_digest
+						'recipient_name', wcontact.name,
+						'address', wu.address::text
 					) end`
 					: sql`null::jsonb`
 			} as weekly_update
@@ -131,7 +118,10 @@ function readyWork(tx: Tx, id?: string, includeWeekly = false) {
 			includeWeekly
 				? sql`left join weekly_update wu on e.kind = 'weekly_update'
 					and wu.event_id = e.id and wu.owner_user_id = w.owner_user_id and wu.retired_at is null
-				left join doc_email_draft wd on wd.id = wu.turn_id and wd.owner_user_id = wu.owner_user_id`
+				left join doc_email_draft wd on wd.id = wu.turn_id and wd.owner_user_id = wu.owner_user_id
+				left join doc_turn wt on wt.id = wu.turn_id
+				left join deal wdeal on wdeal.id = wu.deal_id
+				left join party wcontact on wcontact.id = wu.contact_id`
 				: sql``
 		}
 		where w.owner_user_id = knowledge_partner() and w.state = 'ready'

@@ -172,6 +172,7 @@ test("weeklyUpdateRef enforces matching audience and role, and formats audience 
     deal_id: id(203),
     conversation_id: id(204),
     turn_id: id(205),
+    recipient_name: "Sam Builder",
     address: "contractor@example.test",
     revision: 1,
   };
@@ -198,27 +199,19 @@ test("weekly update DocWorkCard omits generic Approve/Reject and hides private c
     why_now: "Contractor site access confirmed for Thursday.",
     proposals: [],
     drafts: [],
-    weekly: {
+    weekly_update: {
       call_id: id(302),
       update_id: id(303),
       deal_id: id(304),
       deal_name: "Oak Plaza",
       conversation_id: id(305),
       turn_id: id(306),
+      draft_version: 1,
       audience: "vendor",
       role: "contractor",
       recipient_name: "Sam Builder",
       address: "contractor@example.test",
       revision: 1,
-      sources: [
-        {
-          kind: "weekly_call_excerpt",
-          id: id(307),
-          revision: "rev-1",
-          label: "Monday call note",
-          excerpt: "Site access confirmed for Thursday.",
-        },
-      ],
     },
   };
   const ownerHtml = renderToStaticMarkup(

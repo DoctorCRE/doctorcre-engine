@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { weeklyUpdateSkip } from "../../shared/weekly-update.ts";
+import {
+	WEEKLY_UNSAFE_COPY,
+	weeklyUpdateSkip,
+} from "../../shared/weekly-update.ts";
 import { Refusal } from "../answer.ts";
 import {
 	type DocEmailDraft,
@@ -12,11 +15,12 @@ import { weeklyUpdateEvent } from "../doc-events.ts";
 import { docRunCeilings } from "../doc-run-ceilings.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { ACTING_USER, stampNextSave } from "../next-save.ts";
+import { ACTING_USER } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { checkWeeklyCopy, copyUnits } from "./copy.ts";
+import { asDocWorkJob } from "./doc-work-job.ts";
 import { announceCall, type WeeklyLiveEnv } from "./live.ts";
 import { checkPreparedCopy } from "./prepare.ts";
 import { type Fact, weeklyFact } from "./projection.ts";
@@ -63,26 +67,6 @@ async function actingPartner(tx: Tx) {
 		.executeTakeFirstOrThrow();
 	if (!id) throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
 	return id;
-}
-
-export async function asDocWorkJob<T>(
-	tx: Tx,
-	run: (tx: Tx) => Promise<T>,
-): Promise<T> {
-	const {
-		rows: [current],
-	} = await sql<{ job: string }>`
-		select coalesce(current_setting('engine.job', true), '') as job
-	`.execute(tx);
-	const previous = current?.job ?? "";
-	await stampNextSave(tx, { job: "doc_work" });
-	try {
-		return await run(tx);
-	} finally {
-		await sql`select set_config('engine.job', ${previous}, true)`
-			.execute(tx)
-			.catch(() => undefined); // Best-effort reset: an aborted transaction refuses it, and run's own error must surface.
-	}
 }
 
 export async function findWeeklyUpdateForDraft(
@@ -350,7 +334,7 @@ async function verifyWeeklyProjectionAndCopy(
 	if (verdict.state === "blocked")
 		throw new SaveRefusal(
 			new Refusal(409, "draft_changed", {
-				reason: "unsafe_weekly_copy",
+				reason: WEEKLY_UNSAFE_COPY,
 				copy_reason: verdict.reason,
 				...(verdict.sentence !== undefined && { sentence: verdict.sentence }),
 				version: draft.version,

@@ -246,7 +246,7 @@ export type WeeklyCardConfig = {
   callId: string;
   updateId: string;
   revision: number;
-  sources: readonly WeeklyUpdateSource[];
+  sources?: readonly WeeklyUpdateSource[] | undefined;
   stale?: boolean | undefined;
   skipped?: boolean | undefined;
   skip: (version: number, idempotencyKey: string, signal: AbortSignal) => Promise<void>;
@@ -287,7 +287,7 @@ function computeWeeklyGuards(
   const recipientMismatch =
     card.recipients.length !== 1 || card.recipients[0]?.toLowerCase() !== weekly.address.toLowerCase();
   const hasStaleSources =
-    !!weekly.stale || weekly.sources.some((source) => source.status !== undefined && source.status !== "current");
+    !!weekly.stale || !!weekly.sources?.some((source) => source.status !== undefined && source.status !== "current");
   return { weeklyDirty, localUnsafe, hasForbiddenAttachments, recipientMismatch, hasStaleSources };
 }
 
@@ -1039,7 +1039,7 @@ export function EmailDraftCard(props: EmailDraftProps) {
           ))}
         </ul>
       ) : null}
-      {weekly && <WeeklySourcesDrawer sources={weekly.sources} />}
+      {weekly?.sources && <WeeklySourcesDrawer sources={weekly.sources} />}
       {editable && editor.changedRecipients && <p role="status">Save and review the recipients before rewriting.</p>}
       {editable && <DraftSteeringSlot Polish={Polish} card={card} edits={edits} steering={editor.steering} />}
       <WeeklyNotices

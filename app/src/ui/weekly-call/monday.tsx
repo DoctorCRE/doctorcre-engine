@@ -37,7 +37,6 @@ function emailSlot(session: WeeklyMondaySession): WeeklyEmailSlot {
         ...copy,
         call_id: callId,
         deal_id: dealId,
-        sources: [],
         skipped: copy.state === "skipped",
       });
       if (!weekly.success) return <p role="status">Doc is still writing this email.</p>;

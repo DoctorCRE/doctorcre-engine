@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import { docWorkWeeklyMediaType } from "../../shared/doc-work.ts";
+import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../shared/doc-work-wire.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { chromium, quietLiveSocket } from "./browser-harness.mjs";
 import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
@@ -481,29 +481,20 @@ test("Home sends the weekly media type on all three work reads, reviews and skip
     version: "weekly-v1",
     proposals: [],
     drafts: [],
-    weekly: {
+    weekly_update: {
       call_id: callId,
       update_id: contractorUpdate,
       deal_id: dealId,
       deal_name: "Oak Plaza",
       conversation_id: contractorConv,
       turn_id: contractorTurn,
+      draft_version: 1,
       audience: "vendor",
       role: "contractor",
       recipient_name: "Sam Builder",
       address: "contractor@example.test",
       revision: 1,
-      sources: [
-        {
-          kind: "weekly_call_excerpt",
-          id: id(411),
-          revision: "rev-1",
-          label: "Monday call excerpt",
-          excerpt: "Site access confirmed for Thursday at 2:00 PM.",
-          href: `/deals?deal=${dealId}`,
-        },
-      ],
-    },
+    } satisfies WeeklyWorkRef,
   };
   const clientWork = {
     id: id(412),
@@ -513,20 +504,20 @@ test("Home sends the weekly media type on all three work reads, reviews and skip
     version: "weekly-v2",
     proposals: [],
     drafts: [],
-    weekly: {
+    weekly_update: {
       call_id: callId,
       update_id: clientUpdate,
       deal_id: dealId,
       deal_name: "Oak Plaza",
       conversation_id: clientConv,
       turn_id: clientTurn,
+      draft_version: 1,
       audience: "client",
       role: "client",
       recipient_name: "Dr. Avery",
       address: "client@example.test",
       revision: 1,
-      sources: [],
-    },
+    } satisfies WeeklyWorkRef,
   };
 
   for (const width of [1440, 390] as const) {
@@ -737,8 +728,7 @@ test("Home sends the weekly media type on all three work reads, reviews and skip
       await expect(host.getByLabel("To", { exact: true })).toHaveValue("contractor@example.test");
       await expect(host.getByLabel("Cc", { exact: true })).toHaveValue(partnerCc);
 
-      await host.getByText(/Review sources/).click();
-      await expect(host).toContainText("Site access confirmed for Thursday at 2:00 PM.");
+      await expect(host.getByText(/Review sources/)).toHaveCount(0);
       const screenshots = process.env.UI_SCREENSHOT_DIR;
       if (screenshots) {
         await page.screenshot({ path: `${screenshots}/home-weekly-${width}.png`, animations: "disabled" });

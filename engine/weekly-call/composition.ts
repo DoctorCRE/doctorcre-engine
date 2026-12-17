@@ -6,6 +6,7 @@ import type {
 	Facts,
 	WeeklyCompose,
 } from "../../shared/doc-writing.ts";
+import { WEEKLY_FIRST_DRAFT } from "../../shared/weekly-update-wire.ts";
 import { Refusal } from "../answer.ts";
 import { emailRecord } from "../doc-email-draft.ts";
 import { checkMandatoryActionRules } from "../doc-knowledge-gates.ts";
@@ -26,7 +27,7 @@ const unsafe = new Refusal(422, "invalid_field_value");
 // The only steering a weekly copy accepts. Each reaches the writer as is, so a
 // partner's own words never become model input.
 const STEERING = [
-	"Write this week's update.",
+	WEEKLY_FIRST_DRAFT,
 	"Shorter",
 	"Warmer",
 	"More direct",

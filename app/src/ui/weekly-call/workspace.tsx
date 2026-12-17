@@ -398,7 +398,6 @@ function NoteEditor({
   partner,
   busy,
   callId,
-  callRevision,
   store,
   setDrafts,
   onFocusNote,
@@ -409,7 +408,6 @@ function NoteEditor({
   readonly partner: PartnerSlug;
   readonly busy: boolean;
   readonly callId: string;
-  readonly callRevision: number;
   readonly store: DraftStore;
   readonly setDrafts: Dispatch<SetStateAction<NoteDraftMap>>;
   readonly onFocusNote: () => void;
@@ -438,7 +436,14 @@ function NoteEditor({
               className="v2-btn v2-btn--primary"
               onClick={() =>
                 setDrafts((previous) =>
-                  keepLocalAfterConflict(previous, deal.id, callRevision, deal.latest_note?.id ?? null, callId, store),
+                  keepLocalAfterConflict(
+                    previous,
+                    deal.id,
+                    deal.evidence_revision,
+                    deal.latest_note?.id ?? null,
+                    callId,
+                    store,
+                  ),
                 )
               }
             >
@@ -452,7 +457,7 @@ function NoteEditor({
                   combineNotesAfterConflict(
                     previous,
                     deal.id,
-                    callRevision,
+                    deal.evidence_revision,
                     deal.latest_note?.id ?? null,
                     callId,
                     store,
@@ -961,7 +966,11 @@ function WeeklyCallWorkspace({
         setStatusMessage("Call state changed before preparing updates. Reloaded.");
       } else {
         applySnapshot(result.snapshot);
-        setStatusMessage("Weekly updates prepared.");
+        setStatusMessage(
+          result.unstarted
+            ? `Weekly updates prepared. Doc couldn’t start ${result.unstarted === 1 ? "1 draft" : `${result.unstarted} drafts`}. Prepare updates again to retry.`
+            : "Weekly updates prepared.",
+        );
       }
     } catch {
       setErrorMessage("Could not prepare weekly updates.");
@@ -1117,7 +1126,6 @@ function WeeklyCallWorkspace({
                             partner={partner}
                             busy={busy}
                             callId={snapshot.call.id}
-                            callRevision={snapshot.call.revision}
                             store={store}
                             setDrafts={setDrafts}
                             onFocusNote={() => {

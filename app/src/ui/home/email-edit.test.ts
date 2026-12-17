@@ -152,30 +152,26 @@ test("weekly local copy check flags invisible characters, markup and links with 
   assert.match(link?.sentence ?? "", /https:\/\/example\.test\/private/);
 });
 
-test("parseUnsafeCopyRefusal extracts sentence and explanation from Engine unsafe-copy refusals", () => {
+test("parseUnsafeCopyRefusal explains the Engine's own unsafe weekly copy refusal", () => {
   assert.equal(parseUnsafeCopyRefusal({ error: "version_conflict" }), null);
-  assert.deepEqual(
-    parseUnsafeCopyRefusal({
-      error: "unsafe_copy",
-      sentence: "We reduced the fee to 2%.",
-      explanation: "Remove unverified fee wording before saving.",
-    }),
-    {
-      sentence: "We reduced the fee to 2%.",
-      explanation: "Remove unverified fee wording before saving.",
-    },
-  );
+  assert.equal(parseUnsafeCopyRefusal({ error: "draft_changed", reason: "weekly_basis_changed", version: 2 }), null);
   assert.deepEqual(
     parseUnsafeCopyRefusal({
       error: "draft_changed",
-      reason: "review_facts",
-      hint: "The confirmed tour date changed.",
+      reason: "unsafe_weekly_copy",
+      copy_reason: "unsupported_sentence",
+      sentence: "We reduced the fee to 2%.",
+      version: 2,
     }),
     {
-      sentence: undefined,
-      explanation: "The confirmed tour date changed.",
+      sentence: "We reduced the fee to 2%.",
+      explanation: "No confirmed fact supports this sentence. Remove it or restore the last safe copy.",
     },
   );
+  assert.deepEqual(parseUnsafeCopyRefusal({ error: "draft_changed", reason: "unsafe_weekly_copy", version: 2 }), {
+    sentence: undefined,
+    explanation: "Review facts before saving this wording.",
+  });
 });
 
 test("skipWeeklyUpdate sends versioned skip, handles conflicts, refusals and uncertain drops", async () => {

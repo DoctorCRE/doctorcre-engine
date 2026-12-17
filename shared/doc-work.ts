@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { weeklyCallSource } from "./weekly-call.ts";
 
+export * from "./doc-work-wire.ts";
+
 const text = z
 	.string()
 	.trim()
@@ -92,9 +94,6 @@ export const docWorkListWithWeekly = workList(docEventKind);
 type DocWorkList = z.infer<typeof docWorkListWithWeekly>;
 export type DocWorkItem = DocWorkList["items"][number];
 export type DocWorkStripStatus = DocWorkList["strip"];
-// Only a client that asks for this representation receives weekly work.
-export const docWorkWeeklyMediaType =
-	"application/vnd.doctorcre.doc-work.v2+json";
 
 const docWorkContext = z.strictObject({
 	deal_id: z.uuid().optional(),

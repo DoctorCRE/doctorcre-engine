@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, test } from "node:test";
 import { Hono } from "hono";
+import { createWeeklyCallClient } from "../../app/src/ui/weekly-call/client.ts";
 import type {
 	ComposeClaim,
 	Reserved,
 	WritingClaim,
 } from "../../shared/doc-writing.ts";
 import { docLinkPromptBoundary } from "../doc-prompt.ts";
+import { docWorkRoutes } from "../doc-work.ts";
+import { docWorkDecisionRoutes } from "../doc-work-routes.ts";
+import { nextTransaction } from "../next-connection.ts";
 import { type NextSaveEnv, userStamp } from "../next-door.ts";
+import { stampNextSave } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import {
 	complete,
@@ -21,6 +26,9 @@ import {
 } from "../test-doc.ts";
 import { weeklyPrepare } from "./prepare.ts";
 import type { Fact } from "./projection.ts";
+import { weeklyCalls } from "./session.ts";
+import { readSnapshotRows } from "./snapshot.ts";
+import { readRankedDesk } from "./test-home.ts";
 
 const send = docClientRequest();
 const path = "/email-compositions";
@@ -288,6 +296,19 @@ const turnState = async (id: string) =>
 			[id],
 		)
 	).rows[0]?.state;
+// What the owner's call screen shows for one copy.
+const copyState = (update_id: string) =>
+	nextTransaction(connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { user: "joe" });
+		const rows = await readSnapshotRows(
+			tx,
+			"2026-12-14",
+			new Date().toISOString(),
+		);
+		return rows?.coverage
+			.flatMap(({ preparation }) => preparation?.copies ?? [])
+			.find((copy) => copy.update_id === update_id)?.state;
+	});
 const drafts = async () =>
 	(
 		await db.query<{ id: string; recipients: string[] }>(
@@ -484,8 +505,14 @@ describe("weekly composition", () => {
 		delete from do_not_contact where party_id = '${CASEY}'; commit;`);
 
 		const asked = await retry();
+		assert.equal(await copyState(client.update_id), "writing");
 		assert.equal((await asked.finish({ need: "time" })).status, 422);
 		assert.equal(await turnState(turn.id), "failed");
+		assert.equal(
+			await copyState(client.update_id),
+			"held",
+			"a failed turn holds the copy on the call screen",
+		);
 
 		const leaked = await retry();
 		const safe = safeCopy(leaked.claim.writing);
@@ -674,6 +701,130 @@ describe("weekly composition", () => {
 		} finally {
 			await publish(HOUSE);
 		}
+	});
+
+	test("Prepare updates in the App drafts every copy through Doc onto its owner's Home for exact approval", async (t) => {
+		await seed();
+		const engine = new Hono<DatabaseEnv & NextSaveEnv>()
+			.use(async (c, next) => {
+				c.set("partner", { slug: "joe", display: "joe" });
+				await next();
+			})
+			.use(userStamp)
+			.route("/api/engine", weeklyCalls)
+			.route("/api/engine", weeklyPrepare)
+			.route("/api/engine/doc", docWorkRoutes)
+			.route("/api/engine/doc", docWorkDecisionRoutes);
+		const env = {
+			DATABASE_WRITER: { connectionString },
+			DATABASE: { connectionString },
+			DEAL_DOCUMENTS: { get: async () => null },
+		};
+		// The App's own client, answered by the Engine's own routes.
+		const request = async (route: string, init?: RequestInit) => {
+			const doc =
+				/^\/api\/engine\/doc(\/email-(?:compositions|drafts)\b.*)$/.exec(
+					route,
+				)?.[1];
+			if (!doc) return engine.request(route, init, env);
+			const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+			return send(doc, body, init?.method);
+		};
+		const app = createWeeklyCallClient(request);
+		const states = async () =>
+			Object.fromEntries(
+				((await app.readCall("2026-12-14"))?.coverage ?? []).flatMap(
+					({ owner_preparation }) =>
+						owner_preparation?.copies.map(({ recipient_name, state }) => [
+							recipient_name,
+							state,
+						]) ?? [],
+				),
+			);
+		const before = await app.readCall("2026-12-14");
+		assert.ok(before);
+		const prepared = await app.prepareUpdates(CALL, {
+			revision: before.call.revision,
+			idempotency_key: randomUUID(),
+			confirmed_facts: [],
+		});
+		assert.equal(
+			prepared.status === "prepared" && prepared.unstarted,
+			0,
+			"Doc started every draft",
+		);
+		assert.deepEqual(
+			await states(),
+			{ "Casey Example": "writing", "Morgan Example": "writing" },
+			"each prepared copy has a reserved Doc turn",
+		);
+
+		const token = await issue(owner);
+		for (const _ of ["client", "vendor"]) {
+			const job = await started(token);
+			assert.equal((await job.finish(safeCopy(job.claim.writing))).status, 204);
+		}
+		assert.deepEqual(await states(), {
+			"Casey Example": "review",
+			"Morgan Example": "review",
+		});
+
+		t.mock.method(
+			globalThis,
+			"fetch",
+			(route: RequestInfo | URL, init?: RequestInit) =>
+				engine.request(String(route), init, env),
+		);
+		const desk = await readRankedDesk(AbortSignal.timeout(10_000));
+		assert.deepEqual(desk.unavailable, []);
+		const weekly = desk.ready.flatMap(({ weekly_update }) =>
+			weekly_update ? [weekly_update] : [],
+		);
+		const { rows: turns } = await db.query<{
+			update_id: string;
+			turn_id: string;
+			conversation_id: string;
+		}>(
+			`select u.id as update_id, u.turn_id, t.conversation_id from weekly_update u
+			join doc_turn t on t.id = u.turn_id where u.retired_at is null order by u.id`,
+		);
+		assert.deepEqual(
+			weekly
+				.map(({ update_id, turn_id, conversation_id }) => ({
+					update_id,
+					turn_id,
+					conversation_id,
+				}))
+				.toSorted((a, b) => a.update_id.localeCompare(b.update_id)),
+			turns,
+			"Home opens each copy by the exact saved turn",
+		);
+		const client = weekly.find(({ audience }) => audience === "client");
+		assert.ok(client);
+		assert.equal(client.deal_name, "Example Clinic");
+		assert.equal(client.recipient_name, "Casey Example");
+
+		const card = await (await send(`/email-drafts/${client.turn_id}`)).json<{
+			version: number;
+			recipients: string[];
+			cc: string;
+			subject: string;
+			body: string;
+		}>();
+		const approved = await send(`/email-drafts/${client.turn_id}/approval`, {
+			idempotency_key: randomUUID(),
+			version: card.version,
+			recipients: card.recipients,
+			cc: card.cc,
+			subject: card.subject,
+			body: card.body,
+		});
+		assert.equal(approved.status, 200, await approved.clone().text());
+		assert.deepEqual(
+			await states(),
+			{ "Casey Example": "pending", "Morgan Example": "review" },
+			"the approved copy waits to send and the other stays in review",
+		);
 	});
 
 	// Last: a live company rule stays in place for the rest of the file.

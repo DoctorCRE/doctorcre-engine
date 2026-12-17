@@ -1,6 +1,12 @@
 import { z } from "zod";
-import { weeklyExcerptDecision, weeklyCallSnapshot as wireSnapshot } from "../../../../shared/weekly-call.ts";
-import type { weeklyFact } from "../../../../shared/weekly-update.ts";
+import {
+  WEEKLY_INPUT_FINISHED,
+  type WeeklyExcerptDecision,
+  type WeeklyPrepared,
+  type WeeklyCallSnapshot as WireSnapshot,
+} from "../../../../shared/weekly-call-wire.ts";
+import { WEEKLY_FIRST_DRAFT, type WeeklyFact as WireFact } from "../../../../shared/weekly-update-wire.ts";
+import { weeklyExcerptDecision, weeklyPrepared, weeklyCallSnapshot as wireSnapshot } from "./wire.ts";
 
 const uuid = z.uuid();
 const day = z.iso.date();
@@ -184,7 +190,7 @@ export type WeeklyCallSnapshot = z.infer<typeof weeklyCallSnapshot>;
 
 export type WeeklyCallPhase = "available" | "together" | "review" | "prepared";
 
-export type WeeklyExcerptCommand = z.infer<typeof weeklyExcerptDecision>;
+export type WeeklyExcerptCommand = WeeklyExcerptDecision;
 
 type StartWeeklyCallRequest =
   | { week_of: string; mode: "live"; idempotency_key: string }
@@ -241,7 +247,8 @@ export type WeeklyCallClient = {
     callId: string,
     input: PrepareWeeklyUpdatesRequest,
   ): Promise<
-    { status: "prepared"; snapshot: WeeklyCallSnapshot } | { status: "conflict"; current: WeeklyCallSnapshot | null }
+    | { status: "prepared"; snapshot: WeeklyCallSnapshot; unstarted: number }
+    | { status: "conflict"; current: WeeklyCallSnapshot | null }
   >;
 };
 
@@ -270,9 +277,6 @@ const endBody = z.strictObject({
   revision,
   idempotency_key: uuid,
 });
-
-type WireSnapshot = z.infer<typeof wireSnapshot>;
-type WireFact = z.infer<typeof weeklyFact>;
 
 const sourceLabels: Record<WeeklyCallInput["source_kind"], string> = {
   recording: "Call recording",
@@ -392,7 +396,7 @@ export function sanitizeSnapshotForViewer(
   };
 }
 
-const finishedInputStates = new Set<WeeklyCallInputProcessing>(["ready", "excluded", "discarded"]);
+const finishedInputStates = new Set<WeeklyCallInputProcessing>(WEEKLY_INPUT_FINISHED);
 
 export function canPrepareUpdates(snapshot: WeeklyCallSnapshot | null): { allowed: boolean; reason: string | null } {
   if (!snapshot) return { allowed: false, reason: "Start or import a call first." };
@@ -438,6 +442,9 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
+// Doc writes a few copies at once, and one refused copy never stops the rest.
+const COMPOSE_AT_ONCE = 3;
+
 export function createWeeklyCallClient(transport: WeeklyCallTransport = defaultTransport): WeeklyCallClient {
   const base = "/api/engine/weekly-calls";
   let week: string | null = null;
@@ -470,6 +477,43 @@ export function createWeeklyCallClient(transport: WeeklyCallTransport = defaultT
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+  }
+
+  async function startDraft({
+    update_id,
+    revision,
+    facts,
+  }: {
+    update_id: string;
+    revision: number;
+    facts: WireFact[];
+  }) {
+    const response = await post("/api/engine/doc/email-compositions", {
+      idempotency_key: crypto.randomUUID(),
+      target: { kind: "weekly_update", id: update_id, revision, facts },
+      instruction: WEEKLY_FIRST_DRAFT,
+    });
+    return response.ok;
+  }
+
+  // Each current copy without a turn asks Doc for its first draft with the facts its preparation confirmed.
+  // Returns how many Doc could not start; those stay gathering until the owner prepares again.
+  async function compose({ preparation }: WeeklyPrepared, confirmed: ReadonlyMap<string, WireFact[]>) {
+    const copies = preparation.flatMap(({ deal_id, copies }) =>
+      copies.flatMap(({ update_id, revision, turn_id, state }) =>
+        state === "current" && turn_id === null ? [{ update_id, revision, facts: confirmed.get(deal_id) ?? [] }] : [],
+      ),
+    );
+    const batches = Array.from({ length: Math.ceil(copies.length / COMPOSE_AT_ONCE) }, (_, index) =>
+      copies.slice(index * COMPOSE_AT_ONCE, (index + 1) * COMPOSE_AT_ONCE),
+    );
+    let unstarted = 0;
+    // eslint-disable-next-line no-restricted-syntax -- Each prepared copy is posted once, with a max of three requests in flight.
+    for (const batch of batches) {
+      const started = await Promise.allSettled(batch.map(startDraft));
+      unstarted += started.filter((outcome) => outcome.status === "rejected" || !outcome.value).length;
+    }
+    return unstarted;
   }
 
   async function save<T extends string>(path: string, body: unknown, ok: T, failure: string) {
@@ -533,16 +577,15 @@ export function createWeeklyCallClient(transport: WeeklyCallTransport = defaultT
         const found = facts.get(fact_id);
         if (found) confirmed.set(found.deal_id, [...(confirmed.get(found.deal_id) ?? []), found.fact]);
       }
-      return save(
-        `${base}/${encodeURIComponent(callId)}/prepare`,
-        {
-          revision: revision.parse(input.revision),
-          idempotency_key: uuid.parse(input.idempotency_key),
-          facts: [...confirmed].map(([deal_id, list]) => ({ deal_id, facts: list })),
-        },
-        "prepared",
-        "Could not prepare weekly updates.",
-      );
+      const response = await post(`${base}/${encodeURIComponent(callId)}/prepare`, {
+        revision: revision.parse(input.revision),
+        idempotency_key: uuid.parse(input.idempotency_key),
+        facts: [...confirmed].map(([deal_id, list]) => ({ deal_id, facts: list })),
+      });
+      if (response.status === 409) return { status: "conflict" as const, current: await read(week ?? "") };
+      if (!response.ok) throw new Error("Could not prepare weekly updates.");
+      const unstarted = await compose(weeklyPrepared.parse(await readJson(response)), confirmed);
+      return { status: "prepared" as const, snapshot: await reread(), unstarted };
     },
   };
 }

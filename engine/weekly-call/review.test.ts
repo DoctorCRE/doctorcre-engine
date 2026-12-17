@@ -24,6 +24,7 @@ import { doorTest } from "../test-door.ts";
 import { exampleReplySender } from "../test-worker.ts";
 import { weeklyPrepare } from "./prepare.ts";
 import { retireUnsentWeeklyUpdate, weeklyReview } from "./review.ts";
+import { readDocStrip, readRankedDesk } from "./test-home.ts";
 
 const JOE = "00000000-0000-4000-8000-000000000001";
 const DELL = "00000000-0000-4000-8000-000000000002";
@@ -313,10 +314,20 @@ async function setupWorld(t: TestContext) {
 		return { inputId, workId };
 	};
 
+	// Home's own reads ask for /api/engine/doc/...; this app serves /doc/... directly.
+	const answerHome = (t: TestContext) =>
+		t.mock.method(
+			globalThis,
+			"fetch",
+			(path: RequestInfo | URL, init?: RequestInit) =>
+				app.request(String(path).replace(/^\/api\/engine/, ""), init, env()),
+		);
+
 	return {
 		db,
 		writerUrl,
 		readerUrl,
+		answerHome,
 		call,
 		prepare,
 		createWeeklyDraft,
@@ -474,32 +485,31 @@ test("preceding App requests exclude weekly work while v2 Accept exposes owner's
 	);
 	const readyItems = (readyBody as Ready).items;
 	assert.ok(readyItems.some((item) => item.id === mixedOrdinary.workId));
-	const weeklyCard = readyItems.find((item) => item.id === weekly.workId) as
-		| (Ready["items"][number] & {
-				weekly_update?: {
-					call_id: string;
-					update_id: string;
-					deal_id: string;
-					turn_id: string;
-					draft_version: number;
-					audience: string;
-					role: string;
-					address: string;
-				};
-		  })
-		| undefined;
+
+	// Home reads the Engine's own answers through its own reads and parsers.
+	mixed.answerHome(t);
+	const desk = await readRankedDesk(AbortSignal.timeout(10_000));
+	assert.deepEqual(desk.unavailable, []);
+	const strip = await readDocStrip(AbortSignal.timeout(10_000));
+	assert.equal(strip.unavailable, false);
+	assert.ok(desk.ranked.some((row) => row.record.ref.id === weekly.workId));
+	const weeklyCard = desk.ready.find((item) => item.id === weekly.workId);
 	assert.ok(weeklyCard, "owner sees weekly ready card under v2");
 	assert.equal(weeklyCard.kind, "weekly_update");
 	assert.deepEqual(weeklyCard.proposals, []);
 	assert.deepEqual(weeklyCard.drafts, []);
-	assert.partialDeepStrictEqual(weeklyCard.weekly_update, {
+	assert.deepEqual(weeklyCard.weekly_update, {
 		call_id: CALL,
 		update_id: clientCopy.update_id,
 		deal_id: DEAL,
+		deal_name: "Example Clinic",
+		conversation_id: weekly.chatId,
 		turn_id: weekly.turnId,
 		draft_version: 1,
+		revision: clientCopy.revision,
 		audience: "client",
 		role: "client",
+		recipient_name: "Casey Example",
 		address: CLIENT_EMAIL,
 	});
 

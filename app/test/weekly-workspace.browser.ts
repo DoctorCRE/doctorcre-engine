@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import type { WeeklyPrepared } from "../../shared/weekly-call-wire.ts";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 import type { PartnerSlug, WeeklyCallSnapshot } from "../src/ui/weekly-call/client.ts";
 import { animationsSettled, chromium, componentDocument } from "./browser-harness.mjs";
@@ -435,9 +436,9 @@ async function mountFixture(
         return route.fulfill({ status: 409, json: { error: "version_conflict", rule: "weekly_call_deal_revision" } });
       }
       const note = { id: NOTE_SAVED, by: activeViewer, at: "2026-12-14T15:20:00Z", text };
+      // Like the Engine, a note moves only its deal's evidence revision, never the call's.
       state = {
         ...state,
-        call: { ...state.call, revision: state.call.revision + 1 },
         roster: state.roster.map((row) =>
           row.id === dealId
             ? { ...row, latest_note: note, notes: [...row.notes, note], evidence_revision: row.evidence_revision + 1 }
@@ -606,7 +607,24 @@ async function mountFixture(
           return row;
         }),
       };
-      return route.fulfill({ json: { ...state, viewer: activeViewer } });
+      // Like the Engine, Prepare answers with opaque copy references; the screen rereads the call.
+      const own =
+        activeViewer === "joe"
+          ? { deal: DEAL_JOE, update: UPDATE_JOE, turn: TURN_JOE }
+          : { deal: DEAL_DELL, update: UPDATE_DELL, turn: TURN_DELL };
+      const prepared: WeeklyPrepared = {
+        call_id: state.call.id,
+        revision: nextRev,
+        preparation: [
+          {
+            deal_id: own.deal,
+            copies: [
+              { update_id: own.update, contact_id: own.update, revision: 1, turn_id: own.turn, state: "current" },
+            ],
+          },
+        ],
+      };
+      return route.fulfill({ json: prepared });
     }
 
     return route.fulfill({ status: 404, json: { error: "not_found" } });
@@ -790,7 +808,6 @@ test("walk deals with Monday row IDs, preserve review marks, survive navigation,
   // Dell commits a live shared note on the same deal mid-edit.
   f.setState((current) => ({
     ...current,
-    call: { ...current.call, revision: current.call.revision + 1 },
     roster: current.roster.map((row) =>
       row.id === DEAL_JOE
         ? {

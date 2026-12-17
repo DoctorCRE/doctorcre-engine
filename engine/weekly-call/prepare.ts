@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	WEEKLY_EXCERPT_UNRESOLVED,
+	WEEKLY_INPUT_FINISHED,
+	type WeeklyInputProgress,
+	type WeeklyPreparedCopy,
+} from "../../shared/weekly-call-wire.ts";
 import { Refusal } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
@@ -25,6 +31,7 @@ import {
 } from "./projection.ts";
 import { type Reader, readOwner, readReaders } from "./readers.ts";
 import { readRoster } from "./roster.ts";
+import { readInputProgress } from "./snapshot.ts";
 
 type Call = {
 	id: string;
@@ -253,7 +260,7 @@ const copyRef = z.strictObject({
 	revision: z.int().positive(),
 	turn_id: z.uuid().nullable(),
 	state: z.enum(["current", "stale"]),
-});
+}) satisfies z.ZodType<WeeklyPreparedCopy>;
 type CopyRef = z.infer<typeof copyRef>;
 
 // One current copy per reader. A drafted copy is never silently replaced: a
@@ -372,6 +379,23 @@ const prepareRequest = z.strictObject({
 });
 type PrepareRequest = z.infer<typeof prepareRequest> & { call_id: string };
 
+const finished = (progress: WeeklyInputProgress) =>
+	WEEKLY_INPUT_FINISHED.some((state) => state === progress);
+
+// Each input must finish or be excluded, and each excerpt filed or excluded, before the week seals.
+async function refuseUnresolvedInputs(tx: Transaction<DB>, call_id: string) {
+	const inputs = await readInputProgress(tx, call_id, new Date().toISOString());
+	if (inputs.some(({ progress }) => !finished(progress)))
+		throw conflict({ reason: "inputs_pending" });
+	const unresolved = await tx
+		.selectFrom("weekly_call_excerpt")
+		.select("id")
+		.where("call_id", "=", call_id)
+		.where("status", "in", WEEKLY_EXCERPT_UNRESOLVED)
+		.executeTakeFirst();
+	if (unresolved) throw conflict({ reason: "excerpts_unresolved" });
+}
+
 const confirmedFor = (request: PrepareRequest, deal_id: string) =>
 	request.facts.find((entry) => entry.deal_id === deal_id)?.facts ?? [];
 
@@ -383,13 +407,7 @@ async function prepareWeek(tx: Transaction<DB>, request: PrepareRequest) {
 	if (!call) throw new SaveRefusal(new Refusal(404, "not_found"));
 	if (call.revision !== request.revision)
 		throw conflict({ current_revision: call.revision });
-	const pending = await tx
-		.selectFrom("weekly_call_input")
-		.select("id")
-		.where("call_id", "=", call.id)
-		.where("status", "in", ["open", "incomplete"])
-		.executeTakeFirst();
-	if (pending) throw conflict({ reason: "inputs_pending" });
+	await refuseUnresolvedInputs(tx, call.id);
 	const roster = await readOwnedRoster(tx);
 	const owners = new Map(roster.map(({ deal_id, owner }) => [deal_id, owner]));
 	const foreign = request.facts.find(
@@ -514,7 +532,13 @@ export async function checkPreparedCopy(
 		.forUpdate()
 		.executeTakeFirst();
 	const call = copy && (await lockCall(tx, copy.call_id));
-	if (!copy || !call || (await readOwner(tx, copy.deal_id)) !== owner)
+	if (
+		!copy ||
+		!call ||
+		(await readOwner(tx, copy.deal_id)) !== owner ||
+		// A deal parked, closed or lost after the wrap takes no new mail.
+		(await readRoster(tx, copy.deal_id)).length === 0
+	)
 		return { state: "stale" };
 	const prepared = await prepareOwnerDeal(
 		tx,

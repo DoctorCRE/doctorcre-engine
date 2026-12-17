@@ -1,39 +1,26 @@
 import { z } from "zod";
-import type { ProfessionalRole } from "./deals.ts";
+import {
+	WEEKLY_CLIENT_ROLES as clientRoles,
+	WEEKLY_VENDOR_ROLES as vendorRoles,
+	WEEKLY_SOURCE_KINDS,
+	type WeeklyFact,
+	type WeeklyUpdateSkip,
+} from "./weekly-update-wire.ts";
 
-const clientRoles = ["client", "client_contact"] as const;
-const vendorRoles = [
-	"attorney",
-	"lender",
-	"title",
-	"cpa",
-	"contractor",
-	"architect",
-	"equipment_it",
-] as const satisfies readonly ProfessionalRole[];
+export * from "./weekly-update-wire.ts";
+
 const role = z.enum([...clientRoles, ...vendorRoles]);
 const day = z.iso.date();
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const slug = z.string().regex(/^[a-z][a-z0-9_]*$/);
 
-// Mirrors weekly_source_set in SQL: a pinned revision, never source text.
 const weeklySource = z.strictObject({
-	kind: z.enum([
-		"activity",
-		"email",
-		"document",
-		"tour_plan",
-		"offer",
-		"deal_phase_change",
-		"next_step",
-		"weekly_call_excerpt",
-	]),
+	kind: z.enum(WEEKLY_SOURCE_KINDS),
 	id: z.uuid(),
 	revision: z.string().regex(/^\S{1,128}$/),
 });
 
-// Each fact is an affirmative typed event. No slot carries free text.
-export const weeklyFact = z.discriminatedUnion("kind", [
+const weeklyFact = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("tour"),
 		source: weeklySource,
@@ -69,8 +56,7 @@ export const weeklyFact = z.discriminatedUnion("kind", [
 		party_id: z.uuid(),
 		due_on: day.nullable(),
 	}),
-]);
-type WeeklyFact = z.infer<typeof weeklyFact>;
+]) satisfies z.ZodType<WeeklyFact>;
 
 const reader = {
 	party_id: z.uuid(),
@@ -116,8 +102,7 @@ export const weeklyPacket = z.union([
 		),
 ]);
 
-// Weekly copies settle only by the owner's exact approval or this skip.
 export const weeklyUpdateSkip = z.strictObject({
 	idempotency_key: z.uuid(),
 	version: z.int().positive(),
-});
+}) satisfies z.ZodType<WeeklyUpdateSkip>;

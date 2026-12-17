@@ -1,24 +1,29 @@
 import { z } from "zod";
 import { undoRequest } from "../../../../shared/capture.ts";
-import { docWorkWeeklyMediaType } from "../../../../shared/doc-work.ts";
-import { request } from "./dashboard-read.ts";
+import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../../../shared/doc-work-wire.ts";
+import {
+  WEEKLY_CLIENT_ROLES,
+  WEEKLY_SOURCE_KINDS,
+  WEEKLY_VENDOR_ROLES,
+  type WeeklyAudience,
+  type WeeklyRole,
+} from "../../../../shared/weekly-update-wire.ts";
 
 const path = "/api/engine/doc/work";
 const uuid = z.uuid();
 const day = z.iso.date();
-const weeklyClientRoles = ["client", "client_contact"] as const;
-const weeklyVendorRoles = ["attorney", "lender", "title", "cpa", "contractor", "architect", "equipment_it"] as const;
+
+// Its own session fetch, so these parsers load without the Home screen.
+async function request(route: string, init: RequestInit): Promise<Response> {
+  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  return sessionFetch(route, {
+    ...init,
+    signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init.signal ? [init.signal] : [])]),
+  });
+}
+
 const weeklyUpdateSource = z.object({
-  kind: z.enum([
-    "activity",
-    "email",
-    "document",
-    "tour_plan",
-    "offer",
-    "deal_phase_change",
-    "next_step",
-    "weekly_call_excerpt",
-  ]),
+  kind: z.enum(WEEKLY_SOURCE_KINDS),
   id: uuid,
   revision: z.string().regex(/^\S{1,128}$/u),
   label: z.string().optional(),
@@ -33,28 +38,35 @@ const weeklyUpdateSource = z.object({
   status: z.enum(["current", "changed", "contradicted", "withdrawn", "unavailable"]).optional(),
 });
 export type WeeklyUpdateSource = z.infer<typeof weeklyUpdateSource>;
+const weeklyCopy = {
+  call_id: uuid,
+  update_id: uuid,
+  deal_id: uuid,
+  conversation_id: uuid,
+  turn_id: uuid,
+  audience: z.enum(["client", "vendor"]),
+  role: z.enum([...WEEKLY_CLIENT_ROLES, ...WEEKLY_VENDOR_ROLES]),
+  recipient_name: z.string().min(1),
+  address: z.string().min(1),
+  revision: z.int().positive(),
+};
+const fitsAudience = ({ audience, role }: { audience: WeeklyAudience; role: WeeklyRole }) =>
+  audience === "client"
+    ? WEEKLY_CLIENT_ROLES.some((name) => name === role)
+    : WEEKLY_VENDOR_ROLES.some((name) => name === role);
+const weeklyWorkRef = z
+  .object({ ...weeklyCopy, deal_name: z.string().min(1), draft_version: z.int().positive() })
+  .refine(fitsAudience) satisfies z.ZodType<WeeklyWorkRef>;
+// The call screen opens the same review from its own copy, which knows whether it was skipped.
 export const weeklyUpdateRef = z
   .object({
-    call_id: uuid,
-    update_id: uuid,
-    deal_id: uuid,
+    ...weeklyCopy,
     deal_name: z.string().optional(),
-    conversation_id: uuid,
-    turn_id: uuid,
-    audience: z.enum(["client", "vendor"]),
-    role: z.enum([...weeklyClientRoles, ...weeklyVendorRoles]),
-    recipient_name: z.string().optional(),
-    address: z.string().min(1),
-    revision: z.int().positive(),
-    sources: z.array(weeklyUpdateSource).default([]),
+    sources: z.array(weeklyUpdateSource).optional(),
     skipped: z.boolean().optional(),
     stale: z.boolean().optional(),
   })
-  .refine(({ audience, role }) =>
-    audience === "client"
-      ? weeklyClientRoles.some((name) => name === role)
-      : weeklyVendorRoles.some((name) => name === role),
-  );
+  .refine(fitsAudience);
 export type WeeklyUpdateRef = z.infer<typeof weeklyUpdateRef>;
 const proposal = z.object({
   id: uuid,
@@ -75,8 +87,9 @@ const ready = z.object({
   version: z.string(),
   proposals: z.array(proposal),
   drafts: z.array(draft),
-  weekly: weeklyUpdateRef.optional(),
+  weekly_update: weeklyWorkRef.optional(),
 });
+const readyList = z.object({ items: z.array(ready) });
 const count = z.int().nonnegative();
 const workListItem = z.object({
   id: uuid,
@@ -215,7 +228,7 @@ async function readDocWork(pathSuffix: string, signal: AbortSignal, weekly = fal
 
 async function readReadyDocWork(signal: AbortSignal) {
   const data = await readDocWork("/ready", signal, true);
-  return data === null ? [] : z.object({ items: z.array(ready) }).parse(data).items;
+  return data === null ? [] : readyList.parse(data).items;
 }
 
 export async function readDocStrip(signal: AbortSignal) {

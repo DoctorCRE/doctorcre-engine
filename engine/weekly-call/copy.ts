@@ -1,3 +1,4 @@
+import type { WeeklyCopyReason } from "../../shared/weekly-update-wire.ts";
 import type {
 	ClientDocument,
 	ClientPhase,
@@ -206,17 +207,7 @@ export type CopyCheck =
 	| { state: "current" }
 	| {
 			state: "blocked";
-			reason:
-				| "hidden_character"
-				| "markup"
-				| "link"
-				| "subject"
-				| "unsupported_sentence"
-				| "ambiguous_sentence"
-				| "repeated_sentence"
-				| "missing_request"
-				| "no_fact"
-				| "shape";
+			reason: WeeklyCopyReason;
 			sentence?: string;
 	  };
 

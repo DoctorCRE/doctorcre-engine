@@ -1,4 +1,5 @@
 import type { Transaction } from "kysely";
+import { WEEKLY_UNSAFE_COPY } from "../../shared/weekly-update-wire.ts";
 import { Refusal } from "../answer.ts";
 import type { DocEmailDraft } from "../doc-email-draft.ts";
 import { docLinkOwnerTransaction } from "../doc-link.ts";
@@ -122,7 +123,7 @@ export async function checkWeeklyRelease(
 		checkWeeklyCopy(units, { subject: doc.subject, body: doc.body }).state !==
 		"current"
 	)
-		return refuse(version, "unsafe_weekly_copy");
+		return refuse(version, WEEKLY_UNSAFE_COPY);
 
 	return { kind: "current" };
 }
