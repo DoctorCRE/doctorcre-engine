@@ -395,7 +395,7 @@ async function parseJsonRecord(response: Response): Promise<Record<string, unkno
 }
 
 export function createWeeklyUploader(options: WeeklyUploaderOptions): WeeklyUploader {
-  const fetchFn = options.fetchImpl ?? ((url, init) => fetch(url, init));
+  const fetchFn = options.fetchImpl ?? fetch;
   const partSize = options.partSize ?? WEEKLY_PART_SIZE_BYTES;
   const maxInFlight = Math.max(1, options.maxInFlight ?? WEEKLY_MAX_IN_FLIGHT);
   const maxQueuedBytes = Math.max(partSize, options.maxQueuedBytes ?? WEEKLY_MAX_QUEUED_BYTES);

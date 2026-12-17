@@ -98,11 +98,19 @@ const whisperJsonSchema = z.object({
 	),
 });
 
+const unreachable = (error: unknown) =>
+	error instanceof Error &&
+	"code" in error &&
+	(error.code === "ENOENT" ||
+		error.code === "ENOTDIR" ||
+		error.code === "EACCES");
+
 async function isRegularFile(path: string): Promise<boolean> {
 	try {
 		return (await stat(path)).isFile();
-	} catch {
-		return false;
+	} catch (error) {
+		if (unreachable(error)) return false;
+		throw error;
 	}
 }
 
@@ -111,8 +119,9 @@ async function isExecutableFile(path: string): Promise<boolean> {
 		if (!(await stat(path)).isFile()) return false;
 		await access(path, constants.X_OK);
 		return true;
-	} catch {
-		return false;
+	} catch (error) {
+		if (unreachable(error)) return false;
+		throw error;
 	}
 }
 
@@ -170,8 +179,8 @@ async function resolveModel(
 				const candidate = join(dir, entry);
 				if (await isRegularFile(candidate)) return candidate;
 			}
-		} catch {
-			// Directory absent or unreadable; check next location.
+		} catch (error) {
+			if (!unreachable(error)) throw error;
 		}
 	}
 	return null;
@@ -376,11 +385,11 @@ async function recognizeWithWhisper(
 async function cleanupPrivateDir(dir: string) {
 	try {
 		for (const entry of await readdir(dir)) {
-			await unlink(join(dir, entry)).catch(() => undefined);
+			await unlink(join(dir, entry)).catch(() => undefined); // Best-effort cleanup: a leftover file holds no more than the expiring source.
 		}
-		await rmdir(dir).catch(() => undefined);
+		await rmdir(dir).catch(() => undefined); // Best-effort cleanup, as above.
 	} catch {
-		// Directory already removed.
+		// Best-effort cleanup: the directory is already gone.
 	}
 }
 

@@ -175,6 +175,36 @@ function splitTimeRange(
 	};
 }
 
+// Each excerpt state carries only its own decision columns; moving clears the rest.
+type ExcerptState =
+	| { status: "excluded"; decided_by_user_id: string }
+	| { status: "unassigned"; proposed_deal_id: string | null }
+	| {
+			status: "filed";
+			deal_id: string;
+			decided_by_user_id: string;
+			note_activity_id: string;
+			proposed_deal_id?: string;
+	  };
+
+function moveExcerpt(
+	tx: Transaction<DB>,
+	id: string,
+	revision: number,
+	state: ExcerptState,
+) {
+	const cleared = {
+		deal_id: null,
+		decided_by_user_id: null,
+		note_activity_id: null,
+	};
+	return tx
+		.updateTable("weekly_call_excerpt")
+		.set({ ...cleared, ...state, revision })
+		.where("id", "=", id)
+		.execute();
+}
+
 export async function decideWeeklyExcerpt(
 	tx: Transaction<DB>,
 	request: ExcerptDecisionInput,
@@ -229,17 +259,10 @@ export async function decideWeeklyExcerpt(
 			throw conflict("weekly_call_excerpt_filed");
 		}
 		const nextRevision = excerpt.revision + 1;
-		await tx
-			.updateTable("weekly_call_excerpt")
-			.set({
-				status: "excluded",
-				deal_id: null,
-				note_activity_id: null,
-				decided_by_user_id: partnerId,
-				revision: nextRevision,
-			})
-			.where("id", "=", excerpt.id)
-			.execute();
+		await moveExcerpt(tx, excerpt.id, nextRevision, {
+			status: "excluded",
+			decided_by_user_id: partnerId,
+		});
 		return {
 			call_id: request.call_id,
 			excerpt_id: excerpt.id,
@@ -434,17 +457,12 @@ export async function decideWeeklyExcerpt(
 		}
 
 		const nextRevision = excerpt.revision + 1;
-		await tx
-			.updateTable("weekly_call_excerpt")
-			.set({
-				status: "filed",
-				deal_id: targetDealId,
-				decided_by_user_id: partnerId,
-				note_activity_id: activityId,
-				revision: nextRevision,
-			})
-			.where("id", "=", excerpt.id)
-			.execute();
+		await moveExcerpt(tx, excerpt.id, nextRevision, {
+			status: "filed",
+			deal_id: targetDealId,
+			decided_by_user_id: partnerId,
+			note_activity_id: activityId,
+		});
 
 		return {
 			call_id: request.call_id,
@@ -460,15 +478,10 @@ export async function decideWeeklyExcerpt(
 	// decision === "correct"
 	if (excerpt.status !== "filed") {
 		const nextRevision = excerpt.revision + 1;
-		await tx
-			.updateTable("weekly_call_excerpt")
-			.set({
-				status: "unassigned",
-				proposed_deal_id: targetDealId,
-				revision: nextRevision,
-			})
-			.where("id", "=", excerpt.id)
-			.execute();
+		await moveExcerpt(tx, excerpt.id, nextRevision, {
+			status: "unassigned",
+			proposed_deal_id: targetDealId,
+		});
 		return {
 			call_id: request.call_id,
 			excerpt_id: excerpt.id,
@@ -550,18 +563,10 @@ export async function decideWeeklyExcerpt(
 
 	// Preserve unfiling then refiling in history while satisfying keep_weekly_call_excerpt.
 	const unfiledRevision = excerpt.revision + 1;
-	await tx
-		.updateTable("weekly_call_excerpt")
-		.set({
-			status: "unassigned",
-			deal_id: null,
-			decided_by_user_id: null,
-			note_activity_id: null,
-			proposed_deal_id: targetDealId,
-			revision: unfiledRevision,
-		})
-		.where("id", "=", excerpt.id)
-		.execute();
+	await moveExcerpt(tx, excerpt.id, unfiledRevision, {
+		status: "unassigned",
+		proposed_deal_id: targetDealId,
+	});
 
 	await tx
 		.deleteFrom("activity_about")
@@ -579,18 +584,13 @@ export async function decideWeeklyExcerpt(
 		.execute();
 
 	const refiledRevision = unfiledRevision + 1;
-	await tx
-		.updateTable("weekly_call_excerpt")
-		.set({
-			status: "filed",
-			deal_id: targetDealId,
-			decided_by_user_id: partnerId,
-			note_activity_id: noteId,
-			proposed_deal_id: targetDealId,
-			revision: refiledRevision,
-		})
-		.where("id", "=", excerpt.id)
-		.execute();
+	await moveExcerpt(tx, excerpt.id, refiledRevision, {
+		status: "filed",
+		deal_id: targetDealId,
+		decided_by_user_id: partnerId,
+		note_activity_id: noteId,
+		proposed_deal_id: targetDealId,
+	});
 
 	await removeDealNoteSource(
 		tx,

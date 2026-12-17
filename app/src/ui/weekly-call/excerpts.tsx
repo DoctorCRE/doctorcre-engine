@@ -5,6 +5,7 @@ import {
   type WeeklyCallRosterDeal,
   type WeeklyExcerptCommand,
 } from "./client.ts";
+import { excerptTone } from "./tone.ts";
 
 export type WeeklyExcerptsProps = {
   readonly excerpts: readonly WeeklyCallExcerpt[];
@@ -107,7 +108,7 @@ function ExcerptItem({
     <li className="wc-excerpt-card" data-excerpt-id={excerpt.id} data-status={excerpt.status}>
       <div className="wc-excerpt-head">
         <span className="wc-meta">{excerptLocation(excerpt)}</span>
-        <span className={`wc-pill wc-pill--${excerpt.status}`}>{statusBadgeLabel(excerpt.status)}</span>
+        <span className="wc-pill" data-tone={excerptTone[excerpt.status]}>{statusBadgeLabel(excerpt.status)}</span>
       </div>
 
       <blockquote className="wc-excerpt-quote">{excerpt.text}</blockquote>

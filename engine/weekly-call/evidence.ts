@@ -91,7 +91,7 @@ function sourcePage(
 	size: number,
 ) {
 	const stamp = (at: string) =>
-		`to_char(${at} at time zone 'UTC', 'YYYYMMDD"T"HH24MISSUS')`;
+		sql`to_char(${sql.ref(at)} at time zone 'UTC', 'YYYYMMDD"T"HH24MISSUS')`;
 	return sql<SourceRow>`
 		with partners as (select id from app_user where is_account_partner),
 		excerpt_notes as (
@@ -118,13 +118,13 @@ function sourcePage(
 		),
 		sources as (
 			select case when is_email then 'email' else 'activity' end as kind, id,
-				case when is_email then digest else ${sql.raw(stamp("changed_at"))} end as revision,
+				case when is_email then digest else ${stamp("changed_at")} end as revision,
 				visibility, filed_at,
 				case when is_email then jsonb_build_object('kind', 'email', 'deals', deals, 'quoted_history', quoted)
 					else jsonb_build_object('kind', 'activity', 'deals', deals, 'note', kind = 'note') end as detail
 			from filed where visibility is not null
 			union all
-			select 'tour_plan', t.id, ${sql.raw(stamp("t.changed_at"))}, 'shared', t.changed_at,
+			select 'tour_plan', t.id, ${stamp("t.changed_at")}, 'shared', t.changed_at,
 				jsonb_build_object('kind', 'tour_plan', 'status', case
 					when t.completed_activity_id is not null then 'completed'
 					when t.cancelled_at is not null then 'cancelled'
@@ -134,7 +134,7 @@ function sourcePage(
 			from tour_plan t left join activity done on done.id = t.completed_activity_id
 			where t.deal_id = ${deal_id}
 			union all
-			select 'offer', o.id, ${sql.raw(stamp("o.changed_at"))}, 'shared', o.changed_at,
+			select 'offer', o.id, ${stamp("o.changed_at")}, 'shared', o.changed_at,
 				jsonb_build_object('kind', 'offer', 'status', o.status,
 					'latest', o.round = max(o.round) over ())
 			from offer o where o.deal_id = ${deal_id}
@@ -145,7 +145,7 @@ function sourcePage(
 				select (substr(h, 1, 12) || '8' || substr(h, 14, 3)
 						|| substr('89ab', get_byte(decode(substr(h, 17, 2), 'hex'), 0) % 4 + 1, 1)
 						|| substr(h, 18, 15))::uuid as id,
-					${sql.raw(stamp("changed_at"))} as revision, changed_at, phase,
+					${stamp("changed_at")} as revision, changed_at, phase,
 					happened_at = max(happened_at) over () as latest
 				from deal_phase_change, md5(deal_id::text || extract(epoch from happened_at)::text) h
 				where deal_id = ${deal_id}
@@ -156,7 +156,7 @@ function sourcePage(
 					'superseded', exists (select from document newer where newer.supersedes_id = d.id))
 			from document d where d.deal_id = ${deal_id}
 			union all
-			select 'next_step', s.id, ${sql.raw(stamp("s.changed_at"))}, 'shared', s.changed_at,
+			select 'next_step', s.id, ${stamp("s.changed_at")}, 'shared', s.changed_at,
 				jsonb_build_object('kind', 'next_step', 'status', s.status,
 					'owner_party_id', s.owner_party_id, 'due_on', s.due_on)
 			from next_step s where s.deal_id = ${deal_id}

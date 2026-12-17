@@ -267,7 +267,7 @@ export function createWeeklyCapture(options: {
       const ctx = audioContext;
       audioContext = null;
       if (ctx.state !== "closed") {
-        void ctx.close().catch(() => undefined);
+        void ctx.close().catch(() => undefined); // Best-effort teardown: the context is discarded either way.
       }
     }
   };
@@ -279,7 +279,7 @@ export function createWeeklyCapture(options: {
       try {
         recorder.stop();
       } catch {
-        // Ignore recorder stop errors during forced teardown.
+        // Best-effort teardown: the recorder is discarded either way.
       }
     }
     recorder = null;

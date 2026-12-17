@@ -3,10 +3,8 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
-import { countsAsOpenDeal } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { selectReviewDeals } from "../ontology/open-deals.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { SaveRefusal } from "../save.ts";
 import {
@@ -25,6 +23,7 @@ import {
 	weeklyFact,
 } from "./projection.ts";
 import { type Reader, readOwner, readReaders } from "./readers.ts";
+import { readRoster } from "./roster.ts";
 
 type Call = {
 	id: string;
@@ -55,22 +54,17 @@ async function actingPartner(tx: Transaction<DB>) {
 	return id;
 }
 
-// The Engine's authoritative roster: every active deal on either board, with
-// its owner while that owner is still an account partner.
-function readRoster(tx: Transaction<DB>) {
-	return tx
-		.selectFrom(selectReviewDeals(tx).as("board"))
-		.innerJoin("deal as d", "d.id", "board.id")
-		.innerJoin("app_user as u", "u.id", "d.owner_user_id")
-		.where(countsAsOpenDeal)
-		.select([
-			"board.id as deal_id",
-			sql<string | null>`case when u.is_account_partner then u.id end`.as(
-				"owner",
-			),
-		])
-		.orderBy("board.id")
-		.execute();
+// The call's roster, with each deal's owner while that owner is still an account partner.
+async function readOwnedRoster(tx: Transaction<DB>) {
+	const roster = await readRoster(tx);
+	if (!roster.length) return [];
+	const { rows } = await sql<{ deal_id: string; owner: string | null }>`
+		select d.id as deal_id, case when u.is_account_partner then u.id end as owner
+		from deal d join app_user u on u.id = d.owner_user_id
+		where d.id = any(${roster.map(({ deal_id }) => deal_id)}::uuid[])
+		order by d.id
+	`.execute(tx);
+	return rows;
 }
 
 const sorted = (refs: readonly SourceRef[]) =>
@@ -279,13 +273,9 @@ async function saveCopies(
 		.forUpdate()
 		.execute();
 	const byContact = new Map(current.map((copy) => [copy.contact_id, copy]));
-	const retire = (id: string) =>
-		tx
-			.updateTable("weekly_update")
-			.set({ retired_at: sql`now()` })
-			.where("id", "=", id)
-			.execute();
 	const refs: CopyRef[] = [];
+	const retired: string[] = [];
+	const fresh: { reader: Reader; basis: string; evidence: string }[] = [];
 	for (const { reader, packet } of packets) {
 		if (packet.state !== "verified") continue;
 		const existing = byContact.get(reader.contact_id);
@@ -298,17 +288,44 @@ async function saveCopies(
 			refs.push({ ...refOf(existing), state: "stale" });
 			continue;
 		}
-		if (existing) await retire(existing.id);
-		const { max } = await tx
-			.selectFrom("weekly_update")
-			.select(({ fn }) => fn.max("revision").as("max"))
-			.where("call_id", "=", call.id)
-			.where("deal_id", "=", deal_id)
-			.where("contact_id", "=", reader.contact_id)
-			.executeTakeFirstOrThrow();
-		const added = await tx
-			.insertInto("weekly_update")
-			.values({
+		if (existing) retired.push(existing.id);
+		fresh.push({
+			reader,
+			basis: packet.basis,
+			evidence: factSources(packet.facts),
+		});
+	}
+	for (const leftover of byContact.values()) {
+		if (leftover.turn_id) refs.push({ ...refOf(leftover), state: "stale" });
+		else retired.push(leftover.id);
+	}
+	if (retired.length)
+		await tx
+			.updateTable("weekly_update")
+			.set({ retired_at: sql`now()` })
+			.where("id", "in", retired)
+			.execute();
+	if (!fresh.length) return refs;
+	const latest = new Map(
+		(
+			await tx
+				.selectFrom("weekly_update")
+				.select(({ fn }) => ["contact_id", fn.max("revision").as("max")])
+				.where("call_id", "=", call.id)
+				.where("deal_id", "=", deal_id)
+				.where(
+					"contact_id",
+					"in",
+					fresh.map(({ reader }) => reader.contact_id),
+				)
+				.groupBy("contact_id")
+				.execute()
+		).map(({ contact_id, max }) => [contact_id, max]),
+	);
+	const added = await tx
+		.insertInto("weekly_update")
+		.values(
+			fresh.map(({ reader, basis, evidence }) => ({
 				call_id: call.id,
 				deal_id,
 				owner_user_id: owner,
@@ -317,24 +334,15 @@ async function saveCopies(
 				role: reader.role,
 				contact_id: reader.contact_id,
 				address: reader.address,
-				evidence: factSources(packet.facts),
-				basis_digest: packet.basis,
-				revision: (max ?? 0) + 1,
-			})
-			.returning(["id", "revision"])
-			.executeTakeFirstOrThrow();
-		refs.push({
-			update_id: added.id,
-			contact_id: reader.contact_id,
-			revision: added.revision,
-			turn_id: null,
-			state: "current",
-		});
-	}
-	for (const leftover of byContact.values()) {
-		if (leftover.turn_id) refs.push({ ...refOf(leftover), state: "stale" });
-		else await retire(leftover.id);
-	}
+				evidence,
+				basis_digest: basis,
+				revision: (latest.get(reader.contact_id) ?? 0) + 1,
+			})),
+		)
+		.returning(["id", "contact_id", "revision"])
+		.execute();
+	for (const copy of added)
+		refs.push({ ...refOf({ ...copy, turn_id: null }), state: "current" });
 	return refs;
 }
 
@@ -381,7 +389,7 @@ async function prepareWeek(tx: Transaction<DB>, request: PrepareRequest) {
 		.where("status", "in", ["open", "incomplete"])
 		.executeTakeFirst();
 	if (pending) throw conflict({ reason: "inputs_pending" });
-	const roster = await readRoster(tx);
+	const roster = await readOwnedRoster(tx);
 	const owners = new Map(roster.map(({ deal_id, owner }) => [deal_id, owner]));
 	const foreign = request.facts.find(
 		({ deal_id }) => owners.get(deal_id) !== owner,

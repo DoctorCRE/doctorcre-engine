@@ -219,16 +219,11 @@ async function sealOrDeduplicate(
 		.where("id", "!=", input.id)
 		.executeTakeFirst();
 	if (existing) {
-		await tx
-			.updateTable("weekly_call_input")
-			.set({
-				status: "excluded",
-				recorder_until: null,
-				content_sha256: contentSha256,
-				byte_count: String(byteCount),
-			})
-			.where("id", "=", input.id)
-			.execute();
+		await finishInput(tx, input.id, {
+			status: "excluded",
+			content_sha256: contentSha256,
+			byte_count: String(byteCount),
+		});
 		cleanupKeys.push(input.object_key);
 		notices.push({
 			topic: "weekly_call",
@@ -258,17 +253,12 @@ async function sealOrDeduplicate(
 		},
 		now,
 	);
-	await tx
-		.updateTable("weekly_call_input")
-		.set({
-			status: "sealed",
-			recorder_until: null,
-			content_sha256: contentSha256,
-			byte_count: String(byteCount),
-			extraction_work_id: workId,
-		})
-		.where("id", "=", input.id)
-		.execute();
+	await finishInput(tx, input.id, {
+		status: "sealed",
+		content_sha256: contentSha256,
+		byte_count: String(byteCount),
+		extraction_work_id: workId,
+	});
 	notices.push(
 		{
 			topic: "weekly_call",
@@ -309,7 +299,7 @@ async function readBoundedBytes(
 			if (done) break;
 			total += value.byteLength;
 			if (total > expectedLength) {
-				await reader.cancel().catch(() => undefined);
+				await reader.cancel().catch(() => undefined); // Best-effort: the refused length is the answer either way.
 				return "length_mismatch";
 			}
 			chunks.push(value);
@@ -327,6 +317,29 @@ async function readBoundedBytes(
 	return out;
 }
 
+type FinishedInput =
+	| { status: "incomplete" | "discarded" | "excluded" }
+	| {
+			status: "excluded";
+			content_sha256: string;
+			byte_count: string;
+	  }
+	| {
+			status: "sealed";
+			content_sha256: string;
+			byte_count: string;
+			extraction_work_id: string;
+	  };
+
+// An input that leaves open always gives up its recorder reservation.
+function finishInput(tx: Transaction<DB>, id: string, end: FinishedInput) {
+	return tx
+		.updateTable("weekly_call_input")
+		.set({ ...end, recorder_until: null })
+		.where("id", "=", id)
+		.execute();
+}
+
 async function cleanupR2(
 	bucket: WeeklyMediaBucket | undefined,
 	keys: readonly string[],
@@ -337,10 +350,10 @@ async function cleanupR2(
 		await bucket
 			.resumeMultipartUpload(key, uploadId)
 			.abort()
-			.catch(() => undefined);
+			.catch(() => undefined); // Best-effort cleanup: the weekly-calls/ lifecycle rule expires anything left.
 	}
 	if (keys.length) {
-		await bucket.delete([...keys]).catch(() => undefined);
+		await bucket.delete([...keys]).catch(() => undefined); // Best-effort cleanup, as above.
 	}
 }
 
@@ -636,7 +649,9 @@ weeklyCallInputs.post(
 			return refuse(c, new Refusal(404, "not_found"));
 		}
 		const rawBody: unknown = await c.req.json().catch(() => undefined);
-		const parsed = recordingCommandSchema.safeParse(rawBody ?? {});
+		const parsed = recordingCommandSchema.safeParse(
+			typeof rawBody === "undefined" ? {} : rawBody,
+		);
 		if (!parsed.success) {
 			return refuse(
 				c,
@@ -687,11 +702,7 @@ weeklyCallInputs.post(
 				if (row.status !== "open" && row.status !== "incomplete") {
 					throw new SaveRefusal(new Refusal(409, "version_conflict"));
 				}
-				await tx
-					.updateTable("weekly_call_input")
-					.set({ status: "incomplete", recorder_until: null })
-					.where("id", "=", inputId)
-					.execute();
+				await finishInput(tx, inputId, { status: "incomplete" });
 				notices.push({
 					topic: "weekly_call",
 					id: callId,
@@ -734,11 +745,7 @@ weeklyCallInputs.post(
 				row.recorder_until === null ||
 				Date.parse(row.recorder_until) <= now.getTime()
 			) {
-				await tx
-					.updateTable("weekly_call_input")
-					.set({ status: "incomplete", recorder_until: null })
-					.where("id", "=", inputId)
-					.execute();
+				await finishInput(tx, inputId, { status: "incomplete" });
 				return { expired: true as const };
 			}
 			if (row.call_ended) {
@@ -1425,11 +1432,7 @@ weeklyCallInputs.post("/weekly-calls/:id/inputs/:input/discard", async (c) => {
 				};
 			}
 			const nextStatus = input.status === "sealed" ? "excluded" : "discarded";
-			await tx
-				.updateTable("weekly_call_input")
-				.set({ status: nextStatus, recorder_until: null })
-				.where("id", "=", input.id)
-				.execute();
+			await finishInput(tx, input.id, { status: nextStatus });
 			if (input.upload_id) {
 				abortUploads.push({
 					key: input.object_key,

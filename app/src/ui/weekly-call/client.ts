@@ -367,8 +367,9 @@ async function defaultTransport(path: string, init?: RequestInit): Promise<Respo
 }
 
 async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text();
   try {
-    return await response.json();
+    return JSON.parse(text);
   } catch {
     return null;
   }

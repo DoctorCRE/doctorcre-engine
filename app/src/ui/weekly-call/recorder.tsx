@@ -59,6 +59,12 @@ const STATUS_LABELS: Record<RecorderUiStatus, string> = {
   unsupported: "Capture unavailable",
 };
 
+type RecorderReport = "stop" | "incomplete";
+
+function reportRecording(uploader: WeeklyUploader, callId: string, inputId: string, action: RecorderReport) {
+  return uploader.sendRecordingCommand(callId, inputId, action).catch(() => undefined); // Best-effort: the Engine also derives interruption from the expired recorder reservation.
+}
+
 function formatElapsed(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1_000));
   const minutes = Math.floor(totalSeconds / 60);
@@ -138,9 +144,9 @@ export function WeeklyCallRecorder({
       const stopped = capture ? await capture.stop() : null;
       await appendChainRef.current;
       const uploader = getUploader();
-      await uploader.sendRecordingCommand(callId, inputId, "stop").catch(() => undefined);
+      await reportRecording(uploader, callId, inputId, "stop");
       if (stopped && !stopped.ok) {
-        await uploader.sendRecordingCommand(callId, inputId, "incomplete").catch(() => undefined);
+        await reportRecording(uploader, callId, inputId, "incomplete");
         setUiStatus("incomplete", stopped.message);
         return;
       }
@@ -160,9 +166,7 @@ export function WeeklyCallRecorder({
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Upload interrupted before completion.";
-      await getUploader()
-        .sendRecordingCommand(callId, inputId, "incomplete")
-        .catch(() => undefined);
+      await reportRecording(getUploader(), callId, inputId, "incomplete");
       setUiStatus("incomplete", reason);
     } finally {
       setBusy(false);
@@ -202,9 +206,7 @@ export function WeeklyCallRecorder({
             stopHeartbeat();
             controller.dispose();
             const reason = error instanceof Error ? error.message : "Upload interrupted during recording.";
-            await getUploader()
-              .sendRecordingCommand(callId, inputId, "incomplete")
-              .catch(() => undefined);
+            await reportRecording(getUploader(), callId, inputId, "incomplete");
             setUiStatus("incomplete", reason);
           }
         });
@@ -227,9 +229,7 @@ export function WeeklyCallRecorder({
       },
       onIncomplete: (_reason, incompleteMessage) => {
         stopHeartbeat();
-        void getUploader()
-          .sendRecordingCommand(callId, inputId, "incomplete")
-          .catch(() => undefined);
+        void reportRecording(getUploader(), callId, inputId, "incomplete");
         setUiStatus("incomplete", incompleteMessage);
       },
     });

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -125,10 +126,7 @@ test("assembles irregular blobs into bounded fixed parts + final partial part wi
             body instanceof Uint8Array ? new Uint8Array(body) : new Uint8Array(await new Response(body).arrayBuffer());
           assert.equal(bytes.byteLength, byteCount);
           assert.equal(nodeSha256(bytes), sha);
-          await new Promise((resolve) => {
-            // eslint-disable-next-line no-restricted-syntax -- Single ten-millisecond delay once in synthetic concurrency test.
-            setTimeout(resolve, 10);
-          });
+          await setImmediate();
           uploadedParts.set(num, { bytes, sha256: sha });
           return Response.json({ input_id: inputId, number: num, etag: `"e-${num}"` }, { status: 201 });
         } finally {

@@ -7,6 +7,7 @@ import {
   type WeeklyCoverageRow,
   type WeeklyUpdateCopy,
 } from "./client.ts";
+import { copyTone, coverageTone, sourceTone } from "./tone.ts";
 
 export type WeeklyEmailSlotContext = {
   readonly callId: string;
@@ -219,7 +220,7 @@ export function WeeklyCoverage({
                   <div className="wc-coverage-title-group">
                     <h3 className="wc-deal-name">{deal.name}</h3>
                     <span className="wc-pill wc-pill--neutral">{partnerLabel(deal.owner)}</span>
-                    {row && <span className={`wc-pill wc-pill--${row.status}`}>{coverageStatusLabel(row)}</span>}
+                    {row && <span className="wc-pill" data-tone={coverageTone[row.status]}>{coverageStatusLabel(row)}</span>}
                     {row && !row.discussed && <span className="wc-pill wc-pill--quiet">Undiscussed</span>}
                   </div>
                   <span className="wc-meta">
@@ -234,7 +235,7 @@ export function WeeklyCoverage({
                     {row.shared_sources.map((source) => (
                       <li key={`${source.kind}:${source.label}:${source.at}`} className="wc-source-item">
                         <span>{source.label}</span>
-                        <span className={`wc-source-status wc-source-status--${source.status}`}>
+                        <span className="wc-source-status" data-tone={sourceTone[source.status]}>
                           {sourceStatusLabels[source.status] ?? source.status}
                         </span>
                       </li>
@@ -291,7 +292,7 @@ export function WeeklyCoverage({
                                     </span>
                                   </div>
                                   <div className="wc-action-row">
-                                    <span className={`wc-pill wc-pill--${copy.state}`}>
+                                    <span className="wc-pill" data-tone={copyTone[copy.state]}>
                                       {copyStateLabels[copy.state]}
                                     </span>
                                     <button

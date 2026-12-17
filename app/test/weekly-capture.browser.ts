@@ -269,8 +269,10 @@ test("records two synthetic audio tones and changing canvas video in Chromium an
   await page.getByTestId("meter-mic").waitFor({ state: "visible" });
   await page.getByTestId("meter-remote").waitFor({ state: "visible" });
 
-  // Wait for real MediaRecorder chunks containing mixed audio and changing canvas frames.
-  await page.waitForTimeout(900);
+  // Record at least one second of mixed audio and changing canvas frames.
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="capture-elapsed"]')?.textContent?.trim() !== "00:00",
+  );
   await page.getByTestId("stop-recording-btn").click();
 
   await page.waitForFunction(

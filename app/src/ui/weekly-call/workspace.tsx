@@ -39,6 +39,7 @@ import {
   updateNoteDraft,
   type WeeklyCallPeer,
 } from "./selection.ts";
+import { recordingTone } from "./tone.ts";
 
 export type WeeklyPresenceOverlayContext = {
   readonly container: HTMLElement | null;
@@ -521,7 +522,8 @@ export function WeeklyCallWorkspace({
               {partnerLabel(partner)} {peer ? "here" : "away"}
             </span>
             <span
-              className={`wc-pill wc-pill--recording wc-pill--rec-${recordingState}`}
+              className="wc-pill wc-pill--recording"
+              data-tone={recordingTone[recordingState]}
               data-recording-state={recordingState}
             >
               {recordingLabels[recordingState]}

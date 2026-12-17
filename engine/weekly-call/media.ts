@@ -195,7 +195,7 @@ export async function readClaimedWeeklyMedia(
 	const object = await bucket.get(claimed.object_key);
 	if (!object) return { status: "missing" };
 	if (object.size !== undefined && object.size !== claimed.source.byte_count) {
-		await object.body.cancel().catch(() => undefined);
+		await object.body.cancel().catch(() => undefined); // Best-effort: the size mismatch is the answer either way.
 		return { status: "size_mismatch" };
 	}
 	return {
@@ -216,8 +216,8 @@ export async function readWeeklyCallLinkSource(
 	c: Context<WeeklyMediaLinkEnv>,
 ): Promise<Response> {
 	if (c.req.header("Origin") !== undefined) return c.body(null, 403, NO_STORE);
-	const credential = docLinkCredential(c);
-	if (!credential) {
+	const linkToken = docLinkCredential(c);
+	if (!linkToken) {
 		return c.json({ error: "unauthorized" }, 401, NO_STORE);
 	}
 	const claimId = c.req.param("claim");
@@ -232,7 +232,7 @@ export async function readWeeklyCallLinkSource(
 	try {
 		lookup = await withDocLink(
 			writer.connectionString,
-			credential,
+			linkToken,
 			async (tx, owner) => ({
 				claimed: await findClaimedWeeklySource(tx, owner, claimId, now),
 			}),

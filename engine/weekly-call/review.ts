@@ -64,7 +64,10 @@ async function actingPartner(tx: Tx) {
 	return id;
 }
 
-async function asDocWorkJob<T>(tx: Tx, run: () => Promise<T>): Promise<T> {
+async function asDocWorkJob<T>(
+	tx: Tx,
+	run: (tx: Tx) => Promise<T>,
+): Promise<T> {
 	const {
 		rows: [current],
 	} = await sql<{ job: string }>`
@@ -73,11 +76,11 @@ async function asDocWorkJob<T>(tx: Tx, run: () => Promise<T>): Promise<T> {
 	const previous = current?.job ?? "";
 	await stampNextSave(tx, { job: "doc_work" });
 	try {
-		return await run();
+		return await run(tx);
 	} finally {
 		await sql`select set_config('engine.job', ${previous}, true)`
 			.execute(tx)
-			.catch(() => undefined);
+			.catch(() => undefined); // Best-effort reset: an aborted transaction refuses it, and run's own error must surface.
 	}
 }
 
@@ -193,7 +196,7 @@ export async function bindWeeklyUpdateWork(
 			.executeTakeFirst(),
 	]);
 	const { title, why_now } = workSummary(deal?.name, contact?.name, update);
-	const eventId = await asDocWorkJob(tx, async () => {
+	const eventId = await asDocWorkJob(tx, async (tx) => {
 		let id = update.event_id;
 		if (!id) {
 			const event = weeklyUpdateEvent(update);

@@ -77,12 +77,14 @@ async function readJsonObject<T>(
 	const obj = await bucket.get(key);
 	if (!obj) return null;
 	const text = await new Response(obj.body).text();
+	let value: unknown;
 	try {
-		const parsed = schema.safeParse(JSON.parse(text));
-		return parsed.success ? parsed.data : null;
+		value = JSON.parse(text);
 	} catch {
 		return null;
 	}
+	const parsed = schema.safeParse(value);
+	return parsed.success ? parsed.data : null;
 }
 
 export async function readExcerptText(
@@ -145,7 +147,7 @@ async function readBoundedText(
 			if (done) break;
 			total += value.byteLength;
 			if (total > maxBytes) {
-				await reader.cancel().catch(() => undefined);
+				await reader.cancel().catch(() => undefined); // Best-effort: the size refusal is the answer either way.
 				return "too_large";
 			}
 			chunks.push(value);
@@ -176,8 +178,8 @@ async function asDocWork<T>(tx: Transaction<DB>, run: () => Promise<T>) {
 
 async function readCandidates(c: Context<WeeklyMediaLinkEnv>) {
 	if (c.req.header("Origin") !== undefined) return c.body(null, 403, NO_STORE);
-	const credential = docLinkCredential(c);
-	if (!credential) return c.json({ error: "unauthorized" }, 401, NO_STORE);
+	const linkToken = docLinkCredential(c);
+	if (!linkToken) return c.json({ error: "unauthorized" }, 401, NO_STORE);
 	const claimId = c.req.param("claim");
 	if (!claimId || !isUuid(claimId)) return c.body(null, 404, NO_STORE);
 	const writer = c.env.DATABASE_WRITER;
@@ -186,7 +188,7 @@ async function readCandidates(c: Context<WeeklyMediaLinkEnv>) {
 	try {
 		const lookup = await withDocLink(
 			writer.connectionString,
-			credential,
+			linkToken,
 			async (tx, owner) => {
 				const claimed = await findClaimedWeeklySource(tx, owner, claimId, now);
 				if (!claimed) return { found: false as const };
@@ -213,8 +215,8 @@ async function readCandidates(c: Context<WeeklyMediaLinkEnv>) {
 
 async function uploadSegment(c: Context<WeeklyMediaLinkEnv>) {
 	if (c.req.header("Origin") !== undefined) return c.body(null, 403, NO_STORE);
-	const credential = docLinkCredential(c);
-	if (!credential) return c.json({ error: "unauthorized" }, 401, NO_STORE);
+	const linkToken = docLinkCredential(c);
+	if (!linkToken) return c.json({ error: "unauthorized" }, 401, NO_STORE);
 	const claimId = c.req.param("claim");
 	if (!claimId || !isUuid(claimId)) return c.body(null, 404, NO_STORE);
 	const rawNumber = c.req.param("number");
@@ -251,7 +253,7 @@ async function uploadSegment(c: Context<WeeklyMediaLinkEnv>) {
 	try {
 		const outcome = await withDocLink(
 			writer.connectionString,
-			credential,
+			linkToken,
 			async (tx, owner) => {
 				const claimed = await findClaimedWeeklySource(tx, owner, claimId, now);
 				if (!claimed || weeklyObjectExpired(claimed.source.expires_at, now)) {
@@ -315,28 +317,29 @@ async function uploadSegment(c: Context<WeeklyMediaLinkEnv>) {
 
 				// Persist excerpts first in SQL so overlap/transition errors abort before writing R2.
 				try {
-					await asDocWork(tx, async () => {
-						for (const span of verified.spans) {
-							await tx
+					if (verified.spans.length)
+						await asDocWork(tx, () =>
+							tx
 								.insertInto("weekly_call_excerpt")
-								.values({
-									input_id: claimed.source.input_id,
-									call_id: claimed.source.call_id,
-									start_offset: span.start,
-									end_offset: span.end,
-									start_ms: segmentData.time?.start_ms ?? null,
-									end_ms: segmentData.time?.end_ms ?? null,
-									status: span.deal_id ? "proposed" : "unassigned",
-									proposed_deal_id: span.deal_id,
-								})
+								.values(
+									verified.spans.map((span) => ({
+										input_id: claimed.source.input_id,
+										call_id: claimed.source.call_id,
+										start_offset: span.start,
+										end_offset: span.end,
+										start_ms: segmentData.time?.start_ms ?? null,
+										end_ms: segmentData.time?.end_ms ?? null,
+										status: span.deal_id ? "proposed" : "unassigned",
+										proposed_deal_id: span.deal_id,
+									})),
+								)
 								.onConflict((conflict) =>
 									conflict
 										.columns(["input_id", "start_offset", "end_offset"])
 										.doNothing(),
 								)
-								.execute();
-						}
-					});
+								.execute(),
+						);
 				} catch (error) {
 					if (sqlState(error) === "23P01" || sqlState(error) === "23514") {
 						return { kind: "conflict" as const };

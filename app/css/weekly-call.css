@@ -103,18 +103,15 @@
 }
 
 .wc-pill--neutral,
+.wc-pill[data-tone="neutral"],
 .wc-pill--phase,
-.wc-pill--pending,
-.wc-pill--gathering,
-.wc-pill--writing,
-.wc-pill--queued,
-.wc-pill--quiet,
-.wc-pill--excluded {
+.wc-pill--quiet {
   background-color: var(--fill);
   color: var(--fg-2);
 }
 
-.wc-pill--self {
+.wc-pill--self,
+.wc-pill[data-tone="info"] {
   background-color: color-mix(in srgb, var(--info) 14%, transparent);
   color: var(--info-ink);
 }
@@ -125,46 +122,23 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hold) 48%, transparent);
 }
 
-.wc-pill--ready,
-.wc-pill--filed,
-.wc-pill--review,
-.wc-pill--sent,
-.wc-pill--rec-ready {
+.wc-pill[data-tone="ok"] {
   background-color: color-mix(in srgb, var(--ok) 14%, transparent);
   color: var(--ok-ink);
 }
 
-.wc-pill--proposed,
-.wc-pill--unassigned,
-.wc-pill--held,
-.wc-pill--assign_owner,
-.wc-pill--check_facts,
-.wc-pill--editing,
-.wc-pill--rec-mic_missing,
-.wc-pill--rec-call_audio_missing,
-.wc-pill--rec-incomplete,
-.wc-pill--rec-waiting_for_mac,
-.wc-pill--rec-needs_help {
+.wc-pill[data-tone="warn"],
+.wc-pill--held {
   background-color: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--warn-ink);
 }
 
-.wc-pill--rec-recording,
-.wc-pill--failed,
-.wc-pill--stopped {
+.wc-pill[data-tone="danger"] {
   background-color: color-mix(in srgb, var(--danger) 16%, transparent);
   color: var(--danger-ink);
 }
 
-.wc-pill--rec-uploading,
-.wc-pill--rec-transcribing,
-.wc-pill--rec-attributing,
-.wc-pill--rec-checking {
-  background-color: color-mix(in srgb, var(--info) 14%, transparent);
-  color: var(--info-ink);
-}
-
-.wc-pill--skipped {
+.wc-pill[data-tone="muted"] {
   background-color: var(--fill);
   color: var(--fg-3);
 }
@@ -518,9 +492,7 @@
   color: var(--fg-2);
 }
 
-.wc-source-status--contradicted,
-.wc-source-status--withdrawn,
-.wc-source-status--inaccessible {
+.wc-source-status[data-tone="warn"] {
   color: var(--warn-ink);
 }
 
