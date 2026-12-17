@@ -279,3 +279,42 @@ test("Step targets read vendor and prospect sets once, not per step", async () =
 		[],
 	);
 });
+
+test("Review cards materialize draft cards once and scan change history once per table", async () => {
+	const { result, plans } = await readWithPlans(
+		readerUrl,
+		partnerA,
+		(tx) =>
+			readHomeReviewCards(
+				tx,
+				partnerA,
+				null,
+				true,
+				undefined,
+				"2026-06-01T14:00:00.000Z",
+			),
+		reviewStatement,
+	);
+	assert.ok(
+		result.length >= 40,
+		`expected >= 40 review cards, got ${result.length}`,
+	);
+	assert.equal(plans.length, 1);
+	const [plan] = plans;
+	assert.ok(plan);
+	const changeLoops = [...planNodes(plan)]
+		.filter((node) => node["Relation Name"] === "change")
+		.reduce((total, node) => total + node["Actual Loops"], 0);
+	assert.ok(
+		changeLoops <= 6,
+		`expected <= 6 change scans across reply_draft/proposal/home_mark, got ${changeLoops}`,
+	);
+	const dealPropertyLoops = [...planNodes(plan)]
+		.filter((node) => node["Relation Name"] === "deal_property")
+		.reduce((total, node) => total + node["Actual Loops"], 0);
+	assert.equal(
+		dealPropertyLoops,
+		0,
+		`draft display_deal must not scan deal_property when no property evidence exists, got ${dealPropertyLoops}`,
+	);
+});
