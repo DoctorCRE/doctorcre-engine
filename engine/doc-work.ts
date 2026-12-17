@@ -2,6 +2,7 @@ import { type Context, Hono } from "hono";
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
+	type DocEventKind,
 	type DocWorkClaimPayload,
 	type DocWorkFinishPayload,
 	type DocWorkItem,
@@ -10,12 +11,16 @@ import {
 	type DocWorkStripStatus,
 	docWorkClaimMediaType,
 	docWorkClaimPayload,
+	docWorkClaimRequest,
 	docWorkDraft,
 	docWorkFinishPayload,
 	docWorkList,
+	docWorkListWithWeekly,
 	docWorkProposal,
 	docWorkRetryRequest,
+	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
+import { weeklyCallFinish } from "../shared/weekly-call.ts";
 import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import { contactHolds } from "./contact-holds.ts";
@@ -37,10 +42,28 @@ import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { lockDraftConversation, replyEvidence } from "./reply-drafts.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
+import { findClaimedWeeklySource } from "./weekly-call/media.ts";
 
 type Tx = Transaction<DB>;
+type WeeklyCallFinishPayload = z.infer<typeof weeklyCallFinish>;
+export type DocWorkFinishInput = DocWorkFinishPayload | WeeklyCallFinishPayload;
 const job = "doc_work";
 const finishVerb = "doc-work-finish";
+
+export function acceptsWeeklyDocWork(accept: string | undefined): boolean {
+	if (!accept) return false;
+	for (const entry of accept.split(",")) {
+		const [rawType = "", ...params] = entry.split(";");
+		if (rawType.trim().toLowerCase() !== docWorkWeeklyMediaType) continue;
+		const qParam = params
+			.map((part) => part.trim())
+			.find((part) => /^q\s*=/i.test(part));
+		if (!qParam) return true;
+		const q = Number(qParam.slice(qParam.indexOf("=") + 1).trim());
+		if (Number.isFinite(q) && q > 0) return true;
+	}
+	return false;
+}
 
 // The Engine can update only doc_event.job_id. Reconstruct a retry's version at
 // claim time from the same change history that supplied the event's change ID.
@@ -56,6 +79,10 @@ export function sourceVersion(atClaim = false) {
 		when 'territory_radar_source' then coalesce((
 			select ${isoMillis(sql.ref("s.last_ok_at"))} from territory_radar_source s
 			where ${collectorRecordId(sql.ref("e.record_kind"), sql.ref("s.id"))} = e.record_id
+		), 'source_missing')
+		when 'weekly_call_input' then coalesce((
+			select i.content_sha256 from weekly_call_input i
+			where i.id = e.record_id and i.status = 'sealed' and i.expires_at > now()
 		), 'source_missing')
 		else coalesce(${docEventChangeId(
 			sql.ref("e.record_kind"),
@@ -137,7 +164,7 @@ async function reclaim(tx: Tx, owner: string) {
 	`.execute(tx);
 }
 
-async function takeOldest(tx: Tx, owner: string) {
+async function takeOldest(tx: Tx, owner: string, supportsWeekly = false) {
 	// SKIP LOCKED alone lets a competing poll take the second row.
 	await sql`select pg_advisory_xact_lock(hashtextextended('doc_work:'||${owner}::text,0))`.execute(
 		tx,
@@ -167,6 +194,8 @@ async function takeOldest(tx: Tx, owner: string) {
 		with next_job as (
 			select q.id from doc_work q join doc_event e on e.id = q.event_id and e.owner_user_id = q.owner_user_id
 			where q.owner_user_id = ${owner} and q.state = 'queued' and q.attempts < 3
+				and e.kind <> 'weekly_update'
+				${supportsWeekly ? sql`` : sql`and e.kind <> 'weekly_call'`}
 			order by q.created_at, e.created_at, q.id limit 1 for update of q skip locked
 		), claimed as (
 			update doc_work w set state = 'working', claim_id = uuidv7(), claim_until = now() + interval '60 seconds',
@@ -310,6 +339,7 @@ export async function claimDocWork(
 	owner: string,
 	runner: "mac" | "backup",
 	paused = false,
+	supportsWeekly = false,
 ) {
 	if (runner === "backup") return { error: "runner_not_allowed" } as const;
 	const preferences = await readDocClaimPreferences(tx);
@@ -323,7 +353,22 @@ export async function claimDocWork(
 		)
 	)
 		return { error: "kind_paused" } as const;
-	const claim = await asJob(tx, () => takeOldest(tx, owner));
+	let claim = await asJob(tx, () => takeOldest(tx, owner, supportsWeekly));
+	let weeklySource: DocWorkClaimPayload["weekly_source"];
+	while ("claim_id" in claim && claim.event.kind === "weekly_call") {
+		const found = await findClaimedWeeklySource(tx, owner, claim.claim_id);
+		if (found) {
+			weeklySource = found.source;
+			break;
+		}
+		const retiredId = claim.work_id;
+		await asJob(tx, () =>
+			endAttempt(tx, retiredId, "nothing_to_do", {
+				why_now: "source_unavailable",
+			}),
+		);
+		claim = await asJob(tx, () => takeOldest(tx, owner, supportsWeekly));
+	}
 	if (!("claim_id" in claim)) return claim;
 	const {
 		rows: [brief],
@@ -333,7 +378,10 @@ export async function claimDocWork(
 	`.execute(tx);
 	return docWorkClaimPayload.parse({
 		...claim,
-		context: await readClaimContext(tx, owner, claim.event),
+		context:
+			claim.event.kind === "weekly_call"
+				? {}
+				: await readClaimContext(tx, owner, claim.event),
 		brief: brief ?? null,
 		signals: await recentWorkSignals(tx, claim.event.kind),
 		preferences,
@@ -344,12 +392,15 @@ export async function claimDocWork(
 			send: false,
 			save: false,
 		},
+		...(weeklySource && { weekly_source: weeklySource }),
 	});
 }
 
 type LiveClaim = {
 	id: string;
+	kind: DocEventKind;
 	stale_source: boolean;
+	weekly_missing: boolean;
 	over_limit: boolean;
 	can_retry: boolean;
 };
@@ -363,10 +414,15 @@ async function liveClaim(
 		"sourceVersion" in request
 			? sql`${request.sourceVersion} <> ${claimedVersion} or ${request.sourceVersion} <> ${sourceVersion()}`
 			: sql`false`;
+	const weeklyMissing = sql`e.kind = 'weekly_call' and not exists (
+		select from weekly_call_input i
+		where i.id = e.record_id and i.extraction_work_id = w.id
+			and i.status = 'sealed' and i.expires_at > now()
+	)`;
 	const {
 		rows: [claim],
 	} = await sql<LiveClaim>`
-		select w.id, (${stale}) as stale_source,
+		select w.id, e.kind, (${stale}) as stale_source, (${weeklyMissing}) as weekly_missing,
 			w.attempts < 3 and (w.expires_at is null or w.expires_at > now()) as can_retry,
 			(now() >= uuid_extract_timestamp(w.claim_id) + make_interval(secs => w.run_ceiling_seconds)
 				or greatest(w.spent_cents, ${"spentCents" in request ? request.spentCents : 0}::bigint) > w.spend_ceiling_cents) as over_limit
@@ -404,6 +460,12 @@ export function renewDocWork(
 	return asJob(tx, async () => {
 		const claim = await liveClaim(tx, owner, claimId, { spentCents });
 		if (!claim) return { error: "claim_lost" };
+		if (claim.weekly_missing) {
+			await endAttempt(tx, claim.id, "nothing_to_do", {
+				why_now: "source_unavailable",
+			});
+			return { error: "claim_lost" };
+		}
 		if (claim.over_limit) {
 			await endAttempt(tx, claim.id, "failed", { failure: "ceiling" });
 			return { error: "ceiling_reached" };
@@ -532,7 +594,7 @@ async function finishAttempt(
 	tx: Tx,
 	owner: string,
 	claim: LiveClaim,
-	payload: DocWorkFinishPayload,
+	payload: DocWorkFinishInput,
 	staleBefore: boolean,
 ) {
 	const { id: work_id } = claim;
@@ -546,17 +608,42 @@ async function finishAttempt(
 		else await endAttempt(tx, work_id, "failed", { failure: "stale_source" });
 		return { work_id, error: "stale_source" };
 	}
-	const state = payload.outcome;
+	if (claim.kind === "weekly_call") {
+		const weekly = weeklyCallFinish.parse(payload);
+		if (weekly.outcome === "failed") {
+			await endAttempt(tx, work_id, "failed", { failure: weekly.failure });
+			return {
+				work_id,
+				state: "failed",
+				outcome: "failed",
+				failure: weekly.failure,
+				dropped: [],
+			};
+		}
+		await endAttempt(tx, work_id, "nothing_to_do", {
+			title: "Weekly call extracted",
+			why_now: "extracted",
+		});
+		return {
+			work_id,
+			state: "nothing_to_do",
+			outcome: "extracted",
+			segment_count: weekly.segment_count,
+			dropped: [],
+		};
+	}
+	const ordinary = docWorkFinishPayload.parse(payload);
+	const state = ordinary.outcome;
 	const dropped: string[] = [];
-	switch (payload.outcome) {
+	switch (ordinary.outcome) {
 		case "failed":
-			await endAttempt(tx, work_id, state, { failure: payload.failure });
+			await endAttempt(tx, work_id, state, { failure: ordinary.failure });
 			break;
 		case "nothing_to_do":
-			await endAttempt(tx, work_id, state, { why_now: payload.reason });
+			await endAttempt(tx, work_id, state, { why_now: ordinary.reason });
 			break;
 		case "ready": {
-			const { title, why_now, proposals, drafts } = payload;
+			const { title, why_now, proposals, drafts } = ordinary;
 			dropped.push(
 				...(await keepValid(
 					tx,
@@ -577,7 +664,7 @@ async function finishAttempt(
 		work_id,
 		state,
 		dropped,
-		...(state === "ready" && { source_version: payload.source_version }),
+		...(state === "ready" && { source_version: ordinary.source_version }),
 	};
 }
 
@@ -585,7 +672,7 @@ export async function finishDocWork(
 	tx: Tx,
 	owner: string,
 	claimId: string,
-	payload: DocWorkFinishPayload,
+	payload: DocWorkFinishInput,
 ) {
 	const claim = await asJob(tx, () =>
 		liveClaim(tx, owner, claimId, { sourceVersion: payload.source_version }),
@@ -599,6 +686,21 @@ export async function finishDocWork(
 			.where("knowledge_user_id", "=", owner)
 			.executeTakeFirst();
 		return prior?.answer ?? { error: "claim_lost" };
+	}
+	if (claim.weekly_missing) {
+		await asJob(tx, () =>
+			endAttempt(tx, claim.id, "nothing_to_do", {
+				why_now: "source_unavailable",
+			}),
+		);
+		return { error: "claim_lost" };
+	}
+	if (
+		claim.kind === "weekly_call"
+			? !weeklyCallFinish.safeParse(payload).success
+			: !docWorkFinishPayload.safeParse(payload).success
+	) {
+		return { error: "invalid_result" as const };
 	}
 	const staleBefore =
 		claim.stale_source &&
@@ -626,7 +728,7 @@ export async function finishDocWork(
 	);
 }
 
-async function listWork(tx: Tx) {
+async function listWork(tx: Tx, includeWeekly = false) {
 	const { rows } = await sql<DocWorkItem & { mac_recent: boolean }>`
 		with mine as (
 			select w.id, w.event_id, w.owner_user_id, w.created_at, w.claim_id,w.attempts, w.title, w.why_now, w.failure, w.finished_at,
@@ -644,14 +746,17 @@ async function listWork(tx: Tx) {
 			array(select id from reply_draft where doc_work_id = w.id and owner_user_id = w.owner_user_id order by id) as draft_ids,
 			exists(select from doc_link where owner_user_id = knowledge_partner() and last_seen_at > now() - interval '2 minutes') as mac_recent
 		from mine w join (${eventFacts}) e using (event_id, owner_user_id)
-		where w.current_state <> 'expired' order by w.created_at, w.id
+		where w.current_state <> 'expired'
+			${includeWeekly ? sql`` : sql`and e.kind not in ('weekly_call', 'weekly_update')`}
+		order by w.created_at, w.id
 	`.execute(tx);
 	const items = rows.map(({ mac_recent, ...item }) => item);
 	const waiting = rows[0]?.mac_recent
 		? []
 		: items.filter((item) => item.state === "queued");
 	const failed_items = items.filter((item) => item.state === "failed");
-	return docWorkList.parse({
+	const schema = includeWeekly ? docWorkListWithWeekly : docWorkList;
+	return schema.parse({
 		items,
 		strip: {
 			working_count: items.filter((item) => item.state === "working").length,
@@ -686,13 +791,18 @@ async function retryDocWork(tx: Tx, id: string) {
 export const docWorkRoutes = new Hono<NextSaveEnv>()
 	.get("/work", async (c) => {
 		c.header("Cache-Control", "private, no-store");
+		c.header("Vary", "Accept");
 		const connection = c.env.DATABASE_WRITER?.connectionString;
 		if (!connection) return c.json({ error: "database_unavailable" }, 503);
+		const includeWeekly = acceptsWeeklyDocWork(c.req.header("Accept"));
+		const data = await nextTransaction(connection, "job", async (tx) => {
+			await stampNextSave(tx, c.get("stamp"));
+			return listWork(tx, includeWeekly);
+		});
 		return c.json(
-			await nextTransaction(connection, "job", async (tx) => {
-				await stampNextSave(tx, c.get("stamp"));
-				return listWork(tx);
-			}),
+			data,
+			200,
+			includeWeekly ? { "Content-Type": docWorkWeeklyMediaType } : undefined,
 		);
 	})
 	.post("/work/:id/retry", (c) =>
@@ -730,15 +840,17 @@ async function authorizeDocLink<T>(
 	const result = await withDocLink(connection, credential, (tx, owner) =>
 		run(tx, owner, body.data),
 	);
-	return result
-		? c.json(result, 200, { "Content-Type": contentType })
-		: c.json({ error: "unauthorized" }, 401);
+	if (!result) return c.json({ error: "unauthorized" }, 401);
+	if (
+		typeof result === "object" &&
+		"error" in result &&
+		result.error === "invalid_result"
+	) {
+		return c.json(result, 400, { "Content-Type": contentType });
+	}
+	return c.json(result, 200, { "Content-Type": contentType });
 }
 
-const claimRequest = z.strictObject({
-	runner: z.enum(["mac", "backup"]).default("mac"),
-	paused: z.boolean().default(false),
-});
 const renewRequest = z.strictObject({
 	claim_id: z.uuid(),
 	spent_cents: z.int().nonnegative(),
@@ -746,7 +858,12 @@ const renewRequest = z.strictObject({
 const finishRequest = z
 	.looseObject({ claim_id: z.uuid() })
 	.transform(({ claim_id, ...result }) => ({ claim_id, result }))
-	.pipe(z.strictObject({ claim_id: z.uuid(), result: docWorkFinishPayload }));
+	.pipe(
+		z.strictObject({
+			claim_id: z.uuid(),
+			result: z.union([docWorkFinishPayload, weeklyCallFinish]),
+		}),
+	);
 
 export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	.onError((error, c) => {
@@ -757,9 +874,15 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 		const withContext = c.req.header("Accept") === docWorkClaimMediaType;
 		return authorizeDocLink(
 			c,
-			claimRequest,
+			docWorkClaimRequest,
 			async (tx, owner, r) => {
-				const claim = await claimDocWork(tx, owner, r.runner, r.paused);
+				const claim = await claimDocWork(
+					tx,
+					owner,
+					r.runner,
+					r.paused,
+					withContext && r.supports.includes("weekly_call"),
+				);
 				if (withContext || !("claim_id" in claim)) return claim;
 				// Older installed links reject extra keys in the claim.
 				const { context: _context, ...legacy } = claim;

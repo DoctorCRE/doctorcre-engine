@@ -6,6 +6,8 @@ import {
 	docWorkClaimMediaType,
 	docWorkClaimPayload,
 	docWorkList,
+	docWorkListWithWeekly,
+	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
 import { docEventChangeId, portalUploadVersion } from "./doc-events.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
@@ -20,6 +22,7 @@ import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import partner from "./test-worker.ts";
+import { weeklyObjectKey } from "./weekly-call/media.ts";
 import worker from "./worker.ts";
 
 async function fixture(t: TestContext) {
@@ -88,6 +91,7 @@ async function fixture(t: TestContext) {
 		id?: string,
 		key = randomUUID(),
 		status = 200,
+		accept?: string,
 	) => {
 		const origin = "https://engine.example.test";
 		const response = await partner.request(
@@ -99,6 +103,7 @@ async function fixture(t: TestContext) {
 					Origin: origin,
 					"Sec-Fetch-Site": "same-origin",
 					"x-carr-csrf": "test",
+					...(accept !== undefined && { Accept: accept }),
 				},
 				body: id ? JSON.stringify({ idempotency_key: key }) : null,
 			},
@@ -116,7 +121,12 @@ async function fixture(t: TestContext) {
 		assert.equal(response.status, status, await response.clone().text());
 		return response.json<Record<string, unknown>>();
 	};
-	const list = async (slug = "joe") => docWorkList.parse(await request(slug));
+	const list = async (slug = "joe", accept?: string) =>
+		docWorkList.parse(await request(slug, undefined, undefined, 200, accept));
+	const listWeekly = async (slug = "joe") =>
+		docWorkListWithWeekly.parse(
+			await request(slug, undefined, undefined, 200, docWorkWeeklyMediaType),
+		);
 	const event = async (user = owner, expired = false) => {
 		const id = randomUUID();
 		await db.query(
@@ -154,6 +164,7 @@ async function fixture(t: TestContext) {
 		mac,
 		request,
 		list,
+		listWeekly,
 		event,
 		queue,
 		claim,
@@ -930,4 +941,201 @@ test("the partner's saved pause still applies when their Mac asks for work", asy
 		f.owner,
 	]);
 	assert.equal((await f.claim()).event.event_id, id);
+});
+
+async function seedWeeklyInput(
+	f: Awaited<ReturnType<typeof fixture>>,
+	options: {
+		owner?: string;
+		sha?: string;
+		sourceKind?: "recording" | "media" | "text";
+		weekOf?: string;
+		workState?: "queued" | "failed";
+		failure?: string | null;
+	} = {},
+) {
+	const owner = options.owner ?? f.owner;
+	const sha = options.sha ?? "a".repeat(64);
+	const sourceKind = options.sourceKind ?? "recording";
+	const callId = randomUUID();
+	const inputId = randomUUID();
+	const attemptId = randomUUID();
+	const eventId = randomUUID();
+	const workId = randomUUID();
+	const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into weekly_call (id, week_of, opened_by_user_id, started_at)
+		values ('${callId}', '${options.weekOf ?? "2026-12-14"}', '${owner}', now())
+		on conflict (week_of) do nothing;
+		with chosen as (select id from weekly_call where week_of = '${options.weekOf ?? "2026-12-14"}')
+		insert into weekly_call_input (id, call_id, attempt_id, source_kind, consented_by_user_id, consented_at, expires_at, object_key)
+		select '${inputId}', id, '${attemptId}', '${sourceKind}', '${owner}', now(), '${expiresAt}', '${weeklyObjectKey()}' from chosen;
+		${
+			sourceKind !== "text"
+				? `insert into weekly_call_part (input_id, number, sha256, byte_count, etag) values ('${inputId}', 1, '${sha}', 128, 'etag-1');`
+				: ""
+		}
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, expires_at, job_id)
+		values ('${eventId}', 'weekly_call:${inputId}', 'weekly_call', '${owner}', 'weekly_call_input', '${inputId}', '${sha}', '${expiresAt}', '${workId}');
+		insert into doc_work (id, event_id, owner_user_id, state, failure, finished_at, run_ceiling_seconds, spend_ceiling_cents, expires_at)
+		values ('${workId}', '${eventId}', '${owner}', '${options.workState ?? "queued"}', ${options.failure ? `'${options.failure}'` : "null"}, ${options.workState === "failed" ? "now()" : "null"}, 1200, 25, '${expiresAt}');
+		update weekly_call_input
+		set status = 'sealed', content_sha256 = '${sha}', byte_count = 128, extraction_work_id = '${workId}'
+		where id = '${inputId}';
+		commit;
+	`);
+	return { callId, inputId, eventId, workId, sha };
+}
+
+test("listWork excludes weekly_call and weekly_update unless the explicit v2 Accept header is sent", async (t) => {
+	const f = await fixture(t);
+	const ordinaryId = await f.event();
+	await f.queue(ordinaryId);
+	const control = await f.list();
+	assert.equal(control.items.length, 1);
+	assert.equal(control.strip.waiting_count, 1);
+	assert.equal(control.strip.failed_count, 0);
+
+	// Add queued and failed weekly_call work plus a failed weekly_update work for owner.
+	await seedWeeklyInput(f, { sha: "b".repeat(64), workState: "queued" });
+	await seedWeeklyInput(f, {
+		sha: "c".repeat(64),
+		workState: "failed",
+		failure: "missing_audio",
+	});
+	const updateEvent = randomUUID();
+	const updateWork = randomUUID();
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, job_id)
+		values ('${updateEvent}', 'weekly_update:${randomUUID()}', 'weekly_update', '${f.owner}', 'deal', '${f.deal}', '${"d".repeat(64)}', '${updateWork}');
+		insert into doc_work (id, event_id, owner_user_id, state, failure, finished_at, run_ceiling_seconds, spend_ceiling_cents)
+		values ('${updateWork}', '${updateEvent}', '${f.owner}', 'failed', 'blocked', now(), 1200, 25);
+		commit;
+	`);
+
+	// Absent, wildcard, and ordinary JSON Accept headers must match the ordinary-only control exactly.
+	for (const accept of [undefined, "*/*", "application/json"]) {
+		const ordinary = await f.list("joe", accept);
+		assert.deepEqual(ordinary, control, `Accept=${String(accept)}`);
+	}
+
+	// Explicit v2 media type includes weekly_call and weekly_update items, failed items, and strip counts.
+	const v2 = await f.listWeekly("joe");
+	assert.equal(v2.items.length, 4);
+	assert.equal(v2.strip.waiting_count, 2);
+	assert.equal(v2.strip.failed_count, 2);
+	assert.deepEqual(v2.strip.failed_items.map((item) => item.kind).sort(), [
+		"weekly_call",
+		"weekly_update",
+	]);
+	// Owner isolation stays intact in v2 representation.
+	assert.deepEqual((await f.listWeekly("dell")).items, []);
+
+	// Mac offline keeps queued weekly_call visible in v2 waiting_count while ordinary stays unchanged.
+	await f.db.query(
+		"update doc_link set last_seen_at = now() - interval '10 minutes' where owner_user_id = $1",
+		[f.owner],
+	);
+	const offlineOrdinary = await f.list("joe");
+	const offlineV2 = await f.listWeekly("joe");
+	assert.equal(offlineOrdinary.strip.waiting_count, 1);
+	assert.equal(offlineV2.strip.waiting_count, 2);
+	assert.ok(offlineV2.strip.waiting_since);
+});
+
+test("weekly_call claims require weekly support, skip older runners, retire without proposals/drafts, and reject replaced inputs", async (t) => {
+	const f = await fixture(t);
+	const weekly = await seedWeeklyInput(f, { sha: "e".repeat(64) });
+	const ordinaryEvent = await f.event();
+	await f.queue(ordinaryEvent);
+
+	// Older runner (no supports) skips weekly_call and claims ordinary work.
+	const legacy = docWorkClaimPayload.parse(
+		await f.mac("claim", { runner: "mac" }),
+	);
+	assert.equal(legacy.event.event_id, ordinaryEvent);
+	assert.equal(legacy.weekly_source, undefined);
+	assert.equal(
+		(await f.finish(legacy.claim_id, { outcome: "nothing_to_do" })).state,
+		"nothing_to_do",
+	);
+
+	// Older runner with no remaining ordinary work gets { claim: null }.
+	assert.deepEqual(await f.mac("claim", { runner: "mac" }), { claim: null });
+
+	// Updated runner advertising supports: ["weekly_call"] claims the weekly job with weekly_source.
+	const claimed = docWorkClaimPayload.parse(
+		await f.mac("claim", { runner: "mac", supports: ["weekly_call"] }),
+	);
+	assert.equal(claimed.event.kind, "weekly_call");
+	assert.equal(claimed.weekly_source?.input_id, weekly.inputId);
+	assert.equal(claimed.weekly_source?.sha256, weekly.sha);
+
+	// Attempting to finish weekly_call as "ready" with generic proposals/drafts is refused.
+	await f.mac(
+		"finish",
+		{
+			claim_id: claimed.claim_id,
+			outcome: "ready",
+			source_version: weekly.sha,
+			title: "Should be refused",
+			why_now: "No generic proposals",
+			proposals: [
+				{
+					kind: "next_step",
+					activity_id: f.mail,
+					deal_id: f.deal,
+					what: "Never",
+					evidence: "Never",
+				},
+			],
+		},
+		f.token,
+		400,
+	);
+	assert.equal((await f.db.query("select from proposal")).rowCount, 0);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+
+	// Finishing with weeklyCallFinish outcome "extracted" retires the work cleanly without proposals or drafts.
+	const finished = await f.mac("finish", {
+		claim_id: claimed.claim_id,
+		outcome: "extracted",
+		source_version: weekly.sha,
+		segment_count: 2,
+	});
+	assert.partialDeepStrictEqual(finished, {
+		state: "nothing_to_do",
+		outcome: "extracted",
+		segment_count: 2,
+	});
+	assert.equal((await f.db.query("select from proposal")).rowCount, 0);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+
+	// Replacement during extraction: excluding input while working causes renew and finish to fail with claim_lost.
+	const replaced = await seedWeeklyInput(f, { sha: "f".repeat(64) });
+	const claimed2 = docWorkClaimPayload.parse(
+		await f.mac("claim", { runner: "mac", supports: ["weekly_call"] }),
+	);
+	assert.equal(claimed2.weekly_source?.input_id, replaced.inputId);
+	await f.db.query(
+		`begin; set local engine.job = 'old_system';
+		update weekly_call_input set status = 'excluded' where id = '${replaced.inputId}'; commit`,
+	);
+	assert.deepEqual(
+		await f.mac("renew", { claim_id: claimed2.claim_id, spent_cents: 0 }),
+		{ error: "claim_lost" },
+	);
+	assert.deepEqual(
+		await f.mac("finish", {
+			claim_id: claimed2.claim_id,
+			outcome: "extracted",
+			source_version: replaced.sha,
+			segment_count: 1,
+		}),
+		{ error: "claim_lost" },
+	);
 });
