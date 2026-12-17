@@ -1419,10 +1419,11 @@ test("Doc reads live approved Knowledge presentation guidance without stubbing, 
 		answer: {
 			kind: "answer",
 			text: "Proposed a parking note using approved presentation guidance.",
+			sources: [`deal:${deal}`],
 			proposal: artifact,
 		},
 	});
-	assert.equal(done1.status, 200);
+	assert.equal(done1.status, 204, await done1.text());
 
 	const confirmed = await joe(`/turns/${claimed.turn.id}/confirmation`, 200, {
 		idempotency_key: randomUUID(),
@@ -1477,10 +1478,11 @@ test("Doc reads live approved Knowledge presentation guidance without stubbing, 
 		answer: {
 			kind: "answer",
 			text: "Updated note using approved guidance.",
+			sources: [`deal:${deal}`],
 			proposal: artifact2,
 		},
 	});
-	assert.equal(done2.status, 200);
+	assert.equal(done2.status, 204, await done2.text());
 	await nextTransaction(connectionString, "save", async (tx) => {
 		await stampNextSave(tx, { user: "joe" });
 		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${guidance.version}, 'approved', 'retired', current_date, current_date)`.execute(
