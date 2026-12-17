@@ -176,7 +176,7 @@ export function joinWeeklyCall(root: Document, sessionId: string, onPresence: (p
     const next = sample;
     sample = undefined;
     // A backed-up socket drops motion rather than queue stale positions.
-    if (!next || !tab.socket || tab.socket.bufferedAmount > 0) return;
+    if (!next || (tab.socket?.bufferedAmount ?? 0) > 0) return;
     if (send({ type: "call_pointer", sessionId, ...next })) motionAt = Date.now();
   }
 

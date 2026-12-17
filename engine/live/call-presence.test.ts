@@ -230,7 +230,10 @@ test("refused, foreign and stale call frames never show a pointer or focus", asy
 	let hold = false;
 	const h = presence(t, (partner, callId) => {
 		if (callId !== call) return Promise.resolve(null);
-		if (!hold) return Promise.resolve({ partner, deal_ids: [clinic, dental] });
+		// Each side checks its own deals: Dell may see a deal Joe may not.
+		const deal_ids =
+			partner === "dell" ? [clinic, dental, foreign] : [clinic, dental];
+		if (!hold) return Promise.resolve({ partner, deal_ids });
 		hold = false;
 		held = deferred<Access>();
 		return held.promise;

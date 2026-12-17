@@ -3,9 +3,9 @@ import { failureKind } from "../failure.ts";
 import { type LiveSocket, safeSend } from "./core.ts";
 import { LEASE_MS } from "./deal-presence.ts";
 
-export const MOTION_MS = 60;
+const MOTION_MS = 60;
 export type CallPartner = "joe" | "dell";
-export type CallAccess = { readonly deal_ids: readonly string[] } | null;
+type CallAccess = { readonly deal_ids: readonly string[] } | null;
 type Message<T extends CallTabMessage["type"]> = Extract<
 	CallTabMessage,
 	{ type: T }
@@ -124,7 +124,6 @@ export class CallPresence<S extends LiveSocket> {
 		const now = Date.now();
 		if (this.#attempts.get(socket) !== attempt) return false;
 		this.#attempts.delete(socket);
-		if (this.#member(socket, now) !== partner) return false;
 		this.#awaiting.delete(socket);
 		const previous = this.#leases.get(socket);
 		if (!access) {
