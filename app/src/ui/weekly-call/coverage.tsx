@@ -9,7 +9,7 @@ import {
 } from "./client.ts";
 import { copyTone, coverageTone, sourceTone } from "./tone.ts";
 
-export type WeeklyEmailSlotContext = {
+type WeeklyEmailSlotContext = {
   readonly callId: string;
   readonly dealId: string;
   readonly copy: WeeklyUpdateCopy;

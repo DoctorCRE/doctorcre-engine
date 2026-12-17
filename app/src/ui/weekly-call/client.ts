@@ -12,10 +12,10 @@ const nonBlankText = z
   .min(1)
   .refine((value) => value.trim().length > 0 && !value.includes("\0"));
 
-export const partnerSlug = z.enum(["joe", "dell"]);
+const partnerSlug = z.enum(["joe", "dell"]);
 export type PartnerSlug = z.infer<typeof partnerSlug>;
 
-export const weeklyCallNote = z.strictObject({
+const weeklyCallNote = z.strictObject({
   id: uuid,
   by: partnerSlug,
   at: instant,
@@ -23,7 +23,7 @@ export const weeklyCallNote = z.strictObject({
 });
 export type WeeklyCallNote = z.infer<typeof weeklyCallNote>;
 
-export const weeklyCallRosterDeal = z.strictObject({
+const weeklyCallRosterDeal = z.strictObject({
   id: uuid,
   name: z.string().min(1),
   owner: partnerSlug.nullable(),
@@ -40,7 +40,7 @@ export const weeklyCallRosterDeal = z.strictObject({
 });
 export type WeeklyCallRosterDeal = z.infer<typeof weeklyCallRosterDeal>;
 
-export const weeklyCallInputProcessing = z.enum([
+const weeklyCallInputProcessing = z.enum([
   "idle",
   "checking",
   "recording",
@@ -58,7 +58,7 @@ export const weeklyCallInputProcessing = z.enum([
 ]);
 export type WeeklyCallInputProcessing = z.infer<typeof weeklyCallInputProcessing>;
 
-export const weeklyCallInput = z.strictObject({
+const weeklyCallInput = z.strictObject({
   id: uuid,
   source_kind: z.enum(["recording", "media", "text"]),
   status: z.enum(["open", "incomplete", "sealed", "excluded", "discarded"]),
@@ -68,9 +68,9 @@ export const weeklyCallInput = z.strictObject({
   label: z.string().min(1),
   failure_reason: z.string().nullable(),
 });
-export type WeeklyCallInput = z.infer<typeof weeklyCallInput>;
+type WeeklyCallInput = z.infer<typeof weeklyCallInput>;
 
-export const weeklyCallExcerpt = z.strictObject({
+const weeklyCallExcerpt = z.strictObject({
   id: uuid,
   input_id: uuid,
   start_offset: z.int().nonnegative(),
@@ -90,7 +90,7 @@ export const weeklyCallExcerpt = z.strictObject({
 });
 export type WeeklyCallExcerpt = z.infer<typeof weeklyCallExcerpt>;
 
-export const weeklySharedSource = z.strictObject({
+const weeklySharedSource = z.strictObject({
   kind: z.string().min(1),
   label: z.string().min(1),
   at: instant,
@@ -98,7 +98,7 @@ export const weeklySharedSource = z.strictObject({
 });
 export type WeeklySharedSource = z.infer<typeof weeklySharedSource>;
 
-export const weeklyCandidateFact = z.strictObject({
+const weeklyCandidateFact = z.strictObject({
   id: uuid,
   summary: z.string().min(1),
   audience: z.enum(["client", "vendor"]),
@@ -107,9 +107,8 @@ export const weeklyCandidateFact = z.strictObject({
   source_revision: z.string().min(1),
   confirmed: z.boolean(),
 });
-export type WeeklyCandidateFact = z.infer<typeof weeklyCandidateFact>;
 
-export const weeklyUpdateState = z.enum([
+const weeklyUpdateState = z.enum([
   "gathering",
   "held",
   "writing",
@@ -125,7 +124,7 @@ export const weeklyUpdateState = z.enum([
 ]);
 export type WeeklyUpdateState = z.infer<typeof weeklyUpdateState>;
 
-export const weeklyUpdateCopy = z.strictObject({
+const weeklyUpdateCopy = z.strictObject({
   update_id: uuid,
   deal_id: uuid,
   owner: partnerSlug,
@@ -144,14 +143,13 @@ export const weeklyUpdateCopy = z.strictObject({
 });
 export type WeeklyUpdateCopy = z.infer<typeof weeklyUpdateCopy>;
 
-export const weeklyOwnerPreparation = z.strictObject({
+const weeklyOwnerPreparation = z.strictObject({
   owner: partnerSlug,
   candidate_facts: z.array(weeklyCandidateFact),
   copies: z.array(weeklyUpdateCopy),
 });
-export type WeeklyOwnerPreparation = z.infer<typeof weeklyOwnerPreparation>;
 
-export const weeklyCoverageRow = z.strictObject({
+const weeklyCoverageRow = z.strictObject({
   deal_id: uuid,
   owner: partnerSlug.nullable(),
   shared_evidence_count: z.int().nonnegative(),
@@ -163,7 +161,7 @@ export const weeklyCoverageRow = z.strictObject({
 });
 export type WeeklyCoverageRow = z.infer<typeof weeklyCoverageRow>;
 
-export const weeklyCallMeta = z.strictObject({
+const weeklyCallMeta = z.strictObject({
   id: uuid,
   week_of: day,
   opened_by: partnerSlug,
@@ -173,9 +171,8 @@ export const weeklyCallMeta = z.strictObject({
   revision,
   prepared_revision: revision.nullable(),
 });
-export type WeeklyCallMeta = z.infer<typeof weeklyCallMeta>;
 
-export const weeklyCallSnapshot = z.strictObject({
+const weeklyCallSnapshot = z.strictObject({
   viewer: partnerSlug,
   call: weeklyCallMeta,
   roster: z.array(weeklyCallRosterDeal),
@@ -189,18 +186,18 @@ export type WeeklyCallPhase = "available" | "together" | "review" | "prepared";
 
 export type WeeklyExcerptCommand = z.infer<typeof weeklyExcerptDecision>;
 
-export type StartWeeklyCallRequest =
+type StartWeeklyCallRequest =
   | { week_of: string; mode: "live"; idempotency_key: string }
   | { week_of: string; mode: "retrospective"; ended_at: string; idempotency_key: string };
 
-export type SaveWeeklyNoteRequest = {
+type SaveWeeklyNoteRequest = {
   deal_id: string;
   text: string;
   revision: number;
   idempotency_key: string;
 };
 
-export type EndWeeklyCallRequest = {
+type EndWeeklyCallRequest = {
   revision: number;
   idempotency_key: string;
 };
@@ -210,7 +207,7 @@ export type ConfirmedFactSelection = {
   fact_id: string;
 };
 
-export type PrepareWeeklyUpdatesRequest = {
+type PrepareWeeklyUpdatesRequest = {
   revision: number;
   idempotency_key: string;
   confirmed_facts: readonly ConfirmedFactSelection[];
@@ -393,11 +390,6 @@ export function sanitizeSnapshotForViewer(
           : null,
     })),
   };
-}
-
-export function parseWeeklyCallSnapshot(raw: unknown): WeeklyCallSnapshot {
-  const view = toView(wireSnapshot.parse(raw));
-  return sanitizeSnapshotForViewer(view, view.viewer);
 }
 
 const finishedInputStates = new Set<WeeklyCallInputProcessing>(["ready", "excluded", "discarded"]);

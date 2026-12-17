@@ -15,7 +15,7 @@ export type RosterFilters = {
   readonly search: string;
 };
 
-export type NoteDraftEntry = {
+type NoteDraftEntry = {
   readonly dealId: string;
   readonly localText: string;
   readonly baseRevision: number;

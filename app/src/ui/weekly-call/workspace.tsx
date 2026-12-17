@@ -4,7 +4,6 @@ import {
   type ConfirmedFactSelection,
   callPhase,
   canPrepareUpdates,
-  createWeeklyCallClient,
   otherPartner,
   type PartnerSlug,
   partnerLabel,
@@ -41,7 +40,7 @@ import {
 } from "./selection.ts";
 import { recordingTone } from "./tone.ts";
 
-export type WeeklyPresenceOverlayContext = {
+type WeeklyPresenceOverlayContext = {
   readonly container: HTMLElement | null;
   readonly peers: readonly WeeklyCallPeer[];
   readonly rowIdForDeal: (dealId: string) => string;
@@ -54,7 +53,7 @@ export type WeeklyPresenceSlot = {
   readonly renderOverlay?: (context: WeeklyPresenceOverlayContext) => ReactNode;
 };
 
-export type WeeklyRecordingSlotContext = {
+type WeeklyRecordingSlotContext = {
   readonly callId: string | null;
   readonly phase: WeeklyCallPhase;
   readonly disabled: boolean;
@@ -161,7 +160,7 @@ function latestRecordingState(
   return active?.processing_state ?? "idle";
 }
 
-export function WeeklyCallWorkspace({
+function WeeklyCallWorkspace({
   weekOf,
   viewer,
   client,
@@ -1035,8 +1034,6 @@ export function WeeklyCallWorkspace({
     </section>
   );
 }
-
-export { createMemoryDraftStore, createWeeklyCallClient };
 
 export type MountedWeeklyCallWorkspace = {
   update(next: Partial<WeeklyCallWorkspaceProps>): void;
