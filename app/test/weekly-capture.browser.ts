@@ -594,3 +594,48 @@ test("reaches import or notes from mic denial, Safari/no display audio, stopped 
     assert.equal(Buffer.compare(Buffer.from(server.reconstructed()), webmBytes), 0);
   }
 });
+
+test("a file upload goes through the signed-in session's fetch", async (t) => {
+  const { page, server } = await openRecorderPage(t);
+  const sent: { path: string; session: string | undefined }[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/engine/weekly-calls/")) {
+      sent.push({ path: pathname, session: request.headers()["x-example-session"] });
+    }
+  });
+  await page.evaluate(() => {
+    const mount = Reflect.get(window, "__mountWeeklyRecorder");
+    if (typeof mount === "function") {
+      mount({
+        callId: "00000000-0000-4000-8000-000000000008",
+        csrfToken: "csrf-browser",
+        callEnded: true,
+        uploaderOptions: {
+          partSize: 8,
+          fetchImpl: (path: string, init: RequestInit = {}) => {
+            const headers = new Headers(init.headers);
+            headers.set("x-example-session", "partner");
+            return window.fetch(path, { ...init, headers });
+          },
+        },
+      });
+    }
+  });
+  await page.locator('input[type="checkbox"]').check();
+  const webmBytes = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4, 5, 6, 7, 8]);
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "session-call.webm",
+    mimeType: "video/webm",
+    buffer: webmBytes,
+  });
+  await page.waitForFunction(
+    () => document.querySelector("[data-capture-status]")?.getAttribute("data-capture-status") === "sealed",
+  );
+  assert.ok(server.completeBody, "the upload completed");
+  assert.ok(sent.some(({ path }) => path.endsWith("/complete")));
+  assert.deepEqual(
+    sent.filter(({ session }) => session !== "partner"),
+    [],
+  );
+});

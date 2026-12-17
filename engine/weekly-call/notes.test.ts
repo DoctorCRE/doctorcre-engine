@@ -191,3 +191,18 @@ test("a replayed note lands once, bad requests write nothing, and an ended call 
 	);
 	assert.deepEqual(rows, [{ notes: 1 }]);
 });
+
+test("a shared note from before the call started stays out of the call's notes", async (t) => {
+	const { note, deal, db, callId } = await noteFixture(t);
+	const saved = await note("joe", clinic, 1, "Tour moved to Thursday.");
+	assert.equal(saved.status, 201, JSON.stringify(saved.body));
+	assert.equal((await deal("joe", clinic)).notes.length, 1);
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		update activity set happened_at = call.started_at - interval '1 minute'
+		from weekly_call call where call.id = '${callId}' and activity.kind = 'note';
+		commit;
+	`);
+	assert.deepEqual((await deal("joe", clinic)).notes, []);
+});
