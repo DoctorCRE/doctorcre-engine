@@ -152,7 +152,7 @@ async function renderedText(locator: Locator): Promise<string> {
   return text;
 }
 
-describe("test/home-inbox-review-browser.test.mjs", () => {
+describe("test/home-inbox-review-browser.browser.ts", () => {
   useHomeSectionsArtifact();
 
   const handledPath = "/api/engine/doc/handled";

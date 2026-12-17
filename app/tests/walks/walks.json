@@ -327,7 +327,7 @@
     ],
     "spec": "36-unit-calendar-open-deal.spec.ts",
     "coverage": "skipped-by-design",
-    "skip_reason": "test/home-sections-browser.test.mjs checks the Open deal destination in Today's meetings on Home. The signed-in navigation and Back walk needs a designated linked meeting."
+    "skip_reason": "test/home-sections-browser.browser.ts checks the Open deal destination in Today's meetings on Home. The signed-in navigation and Back walk needs a designated linked meeting."
   },
   {
     "number": 37,
