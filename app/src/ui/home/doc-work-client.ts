@@ -1,10 +1,61 @@
 import { z } from "zod";
 import { undoRequest } from "../../../../shared/capture.ts";
+import { docWorkWeeklyMediaType } from "../../../../shared/doc-work.ts";
 import { request } from "./dashboard-read.ts";
 
 const path = "/api/engine/doc/work";
 const uuid = z.uuid();
 const day = z.iso.date();
+const weeklyClientRoles = ["client", "client_contact"] as const;
+const weeklyVendorRoles = ["attorney", "lender", "title", "cpa", "contractor", "architect", "equipment_it"] as const;
+const weeklyUpdateSource = z.object({
+  kind: z.enum([
+    "activity",
+    "email",
+    "document",
+    "tour_plan",
+    "offer",
+    "deal_phase_change",
+    "next_step",
+    "weekly_call_excerpt",
+  ]),
+  id: uuid,
+  revision: z.string().regex(/^\S{1,128}$/u),
+  label: z.string().optional(),
+  summary: z.string().optional(),
+  happened_on: z.string().nullish(),
+  filed_on: z.string().nullish(),
+  excerpt: z.string().nullish(),
+  href: z
+    .string()
+    .regex(/^\/(?![\\/])/u)
+    .nullish(),
+  status: z.enum(["current", "changed", "contradicted", "withdrawn", "unavailable"]).optional(),
+});
+export type WeeklyUpdateSource = z.infer<typeof weeklyUpdateSource>;
+export const weeklyUpdateRef = z
+  .object({
+    call_id: uuid,
+    update_id: uuid,
+    deal_id: uuid,
+    deal_name: z.string().optional(),
+    conversation_id: uuid,
+    turn_id: uuid,
+    audience: z.enum(["client", "vendor"]),
+    role: z.enum([...weeklyClientRoles, ...weeklyVendorRoles]),
+    recipient_name: z.string().optional(),
+    address: z.string().min(1),
+    revision: z.int().positive(),
+    sources: z.array(weeklyUpdateSource).default([]),
+    skipped: z.boolean().optional(),
+    stale: z.boolean().optional(),
+  })
+  .refine(({ audience, role }) =>
+    audience === "client"
+      ? weeklyClientRoles.some((name) => name === role)
+      : weeklyVendorRoles.some((name) => name === role),
+  );
+export type WeeklyUpdateRef = z.infer<typeof weeklyUpdateRef>;
 const proposal = z.object({
   id: uuid,
   kind: z.string(),
@@ -24,14 +75,31 @@ const ready = z.object({
   version: z.string(),
   proposals: z.array(proposal),
   drafts: z.array(draft),
+  weekly: weeklyUpdateRef.optional(),
 });
 const count = z.int().nonnegative();
+const workListItem = z.object({
+  id: uuid,
+  kind: z.string(),
+  state: z.string().optional(),
+  title: z.string().nullable(),
+  why_now: z.string().nullable().optional(),
+  failure: z.string().nullable().optional(),
+});
 const workStatus = z.object({
+  items: z.array(workListItem).default([]),
   strip: z.object({
     working_count: count,
     waiting_count: count,
     failed_count: count,
-    failed_items: z.array(z.object({ id: uuid, title: z.string().nullable(), kind: z.string() })),
+    failed_items: z.array(
+      z.object({
+        id: uuid,
+        title: z.string().nullable(),
+        kind: z.string(),
+        failure: z.string().nullable().optional(),
+      }),
+    ),
   }),
 });
 const editText = z
@@ -104,7 +172,7 @@ type RankedDeskSnapshot = {
 };
 
 export async function readHomeRanking(signal: AbortSignal) {
-  const data = await readDocWork("/ranked", signal);
+  const data = await readDocWork("/ranked", signal, true);
   return data === null ? null : rankedHome.parse(data);
 }
 
@@ -134,8 +202,11 @@ export async function readRankedDesk(signal: AbortSignal, previous?: RankedDeskS
   };
 }
 
-async function readDocWork(pathSuffix: string, signal: AbortSignal) {
-  const response = await request(path + pathSuffix, { signal });
+async function readDocWork(pathSuffix: string, signal: AbortSignal, weekly = false) {
+  const response = await request(`${path}${pathSuffix}`, {
+    signal,
+    ...(weekly && { headers: { Accept: docWorkWeeklyMediaType } }),
+  });
   if (response.status === 404) return null;
   if (!response.ok) throw Error("Doc work unavailable.");
   const data: unknown = await response.json();
@@ -143,17 +214,22 @@ async function readDocWork(pathSuffix: string, signal: AbortSignal) {
 }
 
 async function readReadyDocWork(signal: AbortSignal) {
-  const data = await readDocWork("/ready", signal);
+  const data = await readDocWork("/ready", signal, true);
   return data === null ? [] : z.object({ items: z.array(ready) }).parse(data).items;
 }
 
 export async function readDocStrip(signal: AbortSignal) {
   const [work, offers] = await Promise.allSettled([
-    readDocWork("", signal).then((data) => (data === null ? null : workStatus.parse(data).strip)),
+    readDocWork("", signal, true).then((data) => (data === null ? null : workStatus.parse(data))),
     readDocWork("/pause-offers", signal).then((data) => (data === null ? [] : pauseOffers.parse(data).offers)),
   ]);
+  const parsed = work.status === "fulfilled" ? work.value : null;
   return {
-    status: work.status === "fulfilled" ? work.value : null,
+    status: parsed?.strip ?? null,
+    extractions:
+      parsed?.items.filter(
+        ({ kind, state }) => kind === "weekly_call" && (state === "queued" || state === "working"),
+      ) ?? [],
     offers: offers.status === "fulfilled" ? offers.value : [],
     unavailable: work.status === "rejected" || offers.status === "rejected",
   };

@@ -14,10 +14,11 @@ const hook = registerHooks({
     return { format: "module", source, shortCircuit: true };
   },
 });
-const { approvalEdits } = await import("./doc-work-client.ts");
+const { approvalEdits, weeklyUpdateRef } = await import("./doc-work-client.ts");
 const { deskRowMatches, rankedDeskRows } = await import("./dashboard-read.ts");
 const { parseEngineDashboardCard, currentInboxItems } = await import("./inbox.tsx");
 const { queueMoves } = await import("./move-queue.ts");
+const { weeklyAudienceLabel } = await import("./weekly-email.tsx");
 test.after(() => hook.deregister());
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -162,4 +163,134 @@ test("only approved weekly letters offer Mark sent, and Cover has no controls", 
   assert.doesNotMatch(render({ ...letter, state: "ready" }), /Mark sent/);
   assert.doesNotMatch(render({ ...letter, title: "Email Example" }), /Mark sent/);
   assert.doesNotMatch(render({ ...letter, kind: "deal_quiet" }), /Mark sent/);
+});
+
+test("weeklyUpdateRef enforces matching audience and role, and formats audience labels", () => {
+  const base = {
+    call_id: id(201),
+    update_id: id(202),
+    deal_id: id(203),
+    conversation_id: id(204),
+    turn_id: id(205),
+    address: "contractor@example.test",
+    revision: 1,
+  };
+  assert.ok(weeklyUpdateRef.safeParse({ ...base, audience: "client", role: "client" }).success);
+  assert.ok(weeklyUpdateRef.safeParse({ ...base, audience: "vendor", role: "contractor" }).success);
+  assert.equal(weeklyUpdateRef.safeParse({ ...base, audience: "vendor", role: "client" }).success, false);
+  assert.equal(weeklyUpdateRef.safeParse({ ...base, audience: "client", role: "lender" }).success, false);
+  assert.equal(weeklyAudienceLabel("client", "client_contact"), "Client");
+  assert.equal(weeklyAudienceLabel("vendor", "contractor"), "Vendor · Contractor");
+  assert.equal(weeklyAudienceLabel("vendor", "lender"), "Vendor · Lender");
+  assert.equal(weeklyAudienceLabel("vendor", "equipment_it"), "Vendor · Equipment and IT");
+});
+
+test("weekly update DocWorkCard omits generic Approve/Reject and hides private copy in Cover", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { DocWorkCard } = await import("./doc-work-card.tsx");
+  const { DocStrip } = await import("./doc-strip.tsx");
+  const weeklyWork: ReadyDocWork = {
+    ...work,
+    id: id(301),
+    kind: "weekly_update",
+    title: "Weekly update · Oak Plaza",
+    why_now: "Contractor site access confirmed for Thursday.",
+    proposals: [],
+    drafts: [],
+    weekly: {
+      call_id: id(302),
+      update_id: id(303),
+      deal_id: id(304),
+      deal_name: "Oak Plaza",
+      conversation_id: id(305),
+      turn_id: id(306),
+      audience: "vendor",
+      role: "contractor",
+      recipient_name: "Sam Builder",
+      address: "contractor@example.test",
+      revision: 1,
+      sources: [
+        {
+          kind: "weekly_call_excerpt",
+          id: id(307),
+          revision: "rev-1",
+          label: "Monday call note",
+          excerpt: "Site access confirmed for Thursday.",
+        },
+      ],
+    },
+  };
+  const ownerHtml = renderToStaticMarkup(
+    createElement(DocWorkCard, {
+      work: weeklyWork,
+      rankReason: "Weekly call",
+      phone: false,
+      disabled: false,
+      readOnly: false,
+      actor: "joe",
+      docLinkRequest: async () => Response.json({}),
+      close() {},
+      saving() {},
+      changed: async () => undefined,
+      decided() {},
+    }),
+  );
+  assert.match(ownerHtml, /Vendor · Contractor/);
+  assert.doesNotMatch(ownerHtml, />Approve<|>Reject<|>Edit before approving<|>Mark sent</);
+  assert.doesNotMatch(ownerHtml, /\bBCC\b|type="file"/i);
+
+  const coverHtml = renderToStaticMarkup(
+    createElement(DocWorkCard, {
+      work: weeklyWork,
+      rankReason: "Weekly call",
+      phone: false,
+      disabled: false,
+      readOnly: true,
+      actor: "joe",
+      docLinkRequest: async () => Response.json({}),
+      close() {},
+      saving() {},
+      changed: async () => undefined,
+      decided() {},
+    }),
+  );
+  assert.doesNotMatch(coverHtml, /<button/);
+  assert.doesNotMatch(coverHtml, /contractor@example\.test/);
+  assert.match(coverHtml, /deal owner/i);
+
+  const stripHtml = renderToStaticMarkup(
+    createElement(DocStrip, {
+      data: {
+        status: {
+          working_count: 1,
+          waiting_count: 0,
+          failed_count: 1,
+          failed_items: [
+            { id: id(308), title: null, kind: "weekly_call", failure: "No speech detected in recording." },
+          ],
+        },
+        extractions: [
+          {
+            id: id(309),
+            kind: "weekly_call",
+            state: "working",
+            title: "Monday call transcript",
+            why_now: null,
+            failure: null,
+          },
+        ],
+        offers: [],
+        unavailable: false,
+      },
+      notice: null,
+      announce() {},
+      refresh: async () => undefined,
+      disabled: false,
+      readOnly: false,
+    }),
+  );
+  assert.match(stripHtml, /Monday call transcript/);
+  assert.match(stripHtml, /weekly call extraction/i);
+  assert.match(stripHtml, /No speech detected/);
 });

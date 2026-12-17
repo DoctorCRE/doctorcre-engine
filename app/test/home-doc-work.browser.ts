@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
+import { docWorkWeeklyMediaType } from "../../shared/doc-work.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { chromium, quietLiveSocket } from "./browser-harness.mjs";
 import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
@@ -459,4 +460,319 @@ test("an approved weekly letter survives reload and Mark sent retries only the s
   await expect(row).toHaveCount(0);
   assert.equal(calls.length, 2);
   assert.equal(calls[0], calls[1]);
+});
+
+test("Home sends the weekly media type on all three work reads, reviews and skips weekly updates on desktop and phone, and hides them in Cover", async (t) => {
+  const callId = id(401);
+  const dealId = id(402);
+  const contractorTurn = id(403);
+  const contractorConv = id(404);
+  const contractorUpdate = id(405);
+  const clientTurn = id(406);
+  const clientConv = id(407);
+  const clientUpdate = id(408);
+  const partnerCc = "dell@example.test";
+
+  const contractorWork = {
+    id: id(410),
+    kind: "weekly_update",
+    title: "Oak Plaza · Contractor update",
+    why_now: "Site access confirmed for Thursday.",
+    version: "weekly-v1",
+    proposals: [],
+    drafts: [],
+    weekly: {
+      call_id: callId,
+      update_id: contractorUpdate,
+      deal_id: dealId,
+      deal_name: "Oak Plaza",
+      conversation_id: contractorConv,
+      turn_id: contractorTurn,
+      audience: "vendor",
+      role: "contractor",
+      recipient_name: "Sam Builder",
+      address: "contractor@example.test",
+      revision: 1,
+      sources: [
+        {
+          kind: "weekly_call_excerpt",
+          id: id(411),
+          revision: "rev-1",
+          label: "Monday call excerpt",
+          excerpt: "Site access confirmed for Thursday at 2:00 PM.",
+          href: `/deals?deal=${dealId}`,
+        },
+      ],
+    },
+  };
+  const clientWork = {
+    id: id(412),
+    kind: "weekly_update",
+    title: "Oak Plaza · Client update",
+    why_now: "Tour confirmed for Friday.",
+    version: "weekly-v2",
+    proposals: [],
+    drafts: [],
+    weekly: {
+      call_id: callId,
+      update_id: clientUpdate,
+      deal_id: dealId,
+      deal_name: "Oak Plaza",
+      conversation_id: clientConv,
+      turn_id: clientTurn,
+      audience: "client",
+      role: "client",
+      recipient_name: "Dr. Avery",
+      address: "client@example.test",
+      revision: 1,
+      sources: [],
+    },
+  };
+
+  for (const width of [1440, 390] as const) {
+    await t.test(`width ${width}`, async () => {
+      const fixture = await dashboard(t, width, "light");
+      const { page, state } = fixture;
+      await quietLiveSocket(page);
+      await page.route("**/auth/session", (route) =>
+        route.fulfill({
+          headers: { "x-doctorcre-partner-sign-in": "engine" },
+          json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+        }),
+      );
+      state.items = [tierOne];
+      const accepts = new Map<string, string | undefined>();
+      let readyItems = [contractorWork, clientWork];
+      type DraftFixture = {
+        id: string;
+        conversation_id: string;
+        target_kind: string;
+        target_id: string;
+        recipients: string[];
+        cc: string;
+        subject: string;
+        body: string;
+        version: number;
+        approved: boolean;
+        copies: Record<string, unknown>[];
+        attachments: unknown[];
+      };
+      const drafts = new Map<string, DraftFixture>([
+        [
+          contractorTurn,
+          {
+            id: contractorTurn,
+            conversation_id: contractorConv,
+            target_kind: "deal",
+            target_id: dealId,
+            recipients: ["contractor@example.test"],
+            cc: partnerCc,
+            subject: "Oak Plaza site access",
+            body: "Site access is confirmed for Thursday at 2:00 PM.",
+            version: 1,
+            approved: false,
+            copies: [],
+            attachments: [],
+          },
+        ],
+        [
+          clientTurn,
+          {
+            id: clientTurn,
+            conversation_id: clientConv,
+            target_kind: "deal",
+            target_id: dealId,
+            recipients: ["client@example.test"],
+            cc: partnerCc,
+            subject: "Oak Plaza weekly update",
+            body: "Your tour is confirmed for Friday morning.",
+            version: 1,
+            approved: false,
+            copies: [],
+            attachments: [],
+          },
+        ],
+      ]);
+
+      await page.route(workPath + "/ranked", (route) => {
+        accepts.set("/ranked", route.request().headers().accept);
+        return route.fulfill({
+          json: {
+            items: readyItems.map((item) => ({
+              kind: "doc_work",
+              record: { ref: { kind: "attention_item", id: item.id }, label: item.title, href: "/" },
+              rank_reason: "Weekly call update",
+            })),
+            unavailable_sources: [],
+          },
+        });
+      });
+      await page.route(workPath + "/ready", (route) => {
+        accepts.set("/ready", route.request().headers().accept);
+        return route.fulfill({ json: { items: readyItems } });
+      });
+      await page.route(workPath, (route) => {
+        accepts.set("", route.request().headers().accept);
+        return route.fulfill({
+          json: {
+            items: [
+              {
+                id: id(415),
+                event_id: id(416),
+                kind: "weekly_call",
+                record_kind: "weekly_call_input",
+                record_id: id(417),
+                source_version: "1",
+                detected_at: "2026-11-02T18:00:00Z",
+                expires_at: null,
+                state: "working",
+                created_at: "2026-11-02T18:00:00Z",
+                attempts: 1,
+                title: "Monday call extraction",
+                why_now: null,
+                failure: null,
+                finished_at: null,
+                proposal_ids: [],
+                draft_ids: [],
+              },
+            ],
+            strip: {
+              working_count: 1,
+              waiting_count: 0,
+              waiting_since: null,
+              failed_count: 0,
+              failed_items: [],
+            },
+          },
+        });
+      });
+      await page.route(workPath + "/pause-offers", (route) => route.fulfill({ json: { offers: [] } }));
+      const genericDecisions: string[] = [];
+      await page.route(`${workPath}/*/approve`, (route) => {
+        genericDecisions.push(route.request().url());
+        return route.fulfill({ status: 409, json: { error: "weekly_refused" } });
+      });
+      await page.route(`${workPath}/*/reject`, (route) => {
+        genericDecisions.push(route.request().url());
+        return route.fulfill({ status: 409, json: { error: "weekly_refused" } });
+      });
+
+      for (const [turnId, draft] of drafts) {
+        await page.route(`**/api/engine/doc/conversations/${draft.conversation_id}`, (route) =>
+          route.fulfill({
+            json: {
+              turns: [
+                {
+                  id: turnId,
+                  state: "answered",
+                  answer: {
+                    kind: "answer",
+                    proposal: {
+                      kind: "new_email",
+                      target: { ref: { kind: "deal", id: dealId } },
+                      recipients: draft.recipients,
+                      subject: draft.subject,
+                      body: draft.body,
+                    },
+                  },
+                },
+              ],
+            },
+          }),
+        );
+        await page.route(`**/api/engine/doc/email-drafts/${turnId}`, (route) => route.fulfill({ json: draft }));
+        await page.route(`**/api/engine/doc/email-drafts/${turnId}/edit`, (route) => {
+          const input = route.request().postDataJSON();
+          Object.assign(draft, { subject: input.subject, body: input.body, version: draft.version + 1 });
+          return route.fulfill({ json: draft });
+        });
+        await page.route(`**/api/engine/doc/email-drafts/${turnId}/approval`, (route) => {
+          const input = route.request().postDataJSON();
+          assert.equal(input.version, draft.version);
+          assert.equal(input.subject, draft.subject);
+          assert.equal(input.body, draft.body);
+          assert.deepEqual(input.recipients, draft.recipients);
+          assert.equal(input.cc, partnerCc);
+          Object.assign(draft, {
+            approved: true,
+            version: draft.version + 1,
+            copies: [
+              {
+                draft_id: id(450),
+                version: draft.version + 1,
+                recipient: draft.recipients[0],
+                attempt_id: id(451),
+                outcome: "confirmed_sent",
+                retry_eligible: false,
+              },
+            ],
+          });
+          return route.fulfill({ json: draft });
+        });
+      }
+      const skipBodies: { idempotency_key?: string; version?: number }[] = [];
+      await page.route(`**/api/engine/weekly-calls/${callId}/updates/${clientUpdate}/skip`, (route) => {
+        skipBodies.push(route.request().postDataJSON());
+        readyItems = readyItems.filter((item) => item.id !== clientWork.id);
+        return route.fulfill({ json: { state: "skipped" } });
+      });
+
+      await fixture.open("/?mode=live");
+      await expect(page.locator(".home-doc-strip")).toContainText("Monday call extraction");
+      assert.equal(accepts.get("/ranked"), docWorkWeeklyMediaType);
+      assert.equal(accepts.get("/ready"), docWorkWeeklyMediaType);
+      assert.equal(accepts.get(""), docWorkWeeklyMediaType);
+
+      const list = page.locator(".home-move-list");
+      await list.getByRole("button", { name: /Oak Plaza · Contractor update/ }).click();
+      const host =
+        width < 760 ? page.getByRole("dialog", { name: contractorWork.title }) : page.locator(".home-doc-work-card");
+      await expect(host).toBeVisible();
+      await expect(host).toContainText("Vendor · Contractor");
+      await expect(host.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+      await expect(host.getByRole("button", { name: "Reject", exact: true })).toHaveCount(0);
+      await expect(host.getByLabel("Bcc")).toHaveCount(0);
+      await expect(host.locator('input[type="file"]')).toHaveCount(0);
+      await expect(host.getByLabel("To", { exact: true })).toHaveAttribute("readonly", "");
+      await expect(host.getByLabel("To", { exact: true })).toHaveValue("contractor@example.test");
+      await expect(host.getByLabel("Cc", { exact: true })).toHaveValue(partnerCc);
+
+      await host.getByText(/Review sources/).click();
+      await expect(host).toContainText("Site access confirmed for Thursday at 2:00 PM.");
+      const screenshots = process.env.UI_SCREENSHOT_DIR;
+      if (screenshots) {
+        await page.screenshot({ path: `${screenshots}/home-weekly-${width}.png`, animations: "disabled" });
+      }
+
+      const body = host.getByLabel("Body", { exact: true });
+      await body.fill("Site access is confirmed for Thursday at 2:00 PM with building management.");
+      await expect(host.getByRole("button", { name: "Approve and send", exact: true })).toBeDisabled();
+      await host.getByRole("button", { name: "Save draft", exact: true }).click();
+      await expect(host.getByRole("button", { name: "Approve and send", exact: true })).toBeEnabled();
+      await host.getByRole("button", { name: "Approve and send", exact: true }).click();
+      await expect(host.getByText("Confirmed sent")).toBeVisible();
+      if (width < 760) await host.getByRole("button", { name: "Back", exact: true }).click();
+
+      await list.getByRole("button", { name: /Oak Plaza · Client update/ }).click();
+      const clientHost =
+        width < 760 ? page.getByRole("dialog", { name: clientWork.title }) : page.locator(".home-doc-work-card");
+      await expect(clientHost).toContainText("Client");
+      await clientHost.getByRole("button", { name: "Skip", exact: true }).click();
+      await expect(page.locator(".home-doc-strip")).toContainText("Weekly update skipped.");
+      assert.equal(skipBodies.length, 1);
+      assert.equal(skipBodies[0]?.version, 1);
+      assert.deepEqual(genericDecisions, []);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+
+      // Cover view must never fetch private Doc work or expose weekly drafts.
+      let coverReads = 0;
+      page.on("request", (req) => {
+        if (req.url().includes("/api/engine/doc/work")) coverReads++;
+      });
+      await fixture.open("/?mode=live&cover=dell");
+      await expect(page.locator(".home-move-list")).toBeVisible();
+      assert.equal(coverReads, 0);
+      await expect(page.getByText("contractor@example.test")).toHaveCount(0);
+    });
+  }
 });

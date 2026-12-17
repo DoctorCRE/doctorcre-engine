@@ -168,7 +168,6 @@ import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
 import type { MeetingRow } from "./today-lines.ts";
 import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useTodayTours } from "./today-meetings.tsx";
-
 import {
   AllHome,
   clearVendorSession,
@@ -178,6 +177,7 @@ import {
   VendorBand,
   VendorQueue,
 } from "./vendor-focus.tsx";
+import { weeklyAudienceLabel } from "./weekly-email.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean; detailFacts?: RecordDetail["facts"] };
@@ -3436,7 +3436,11 @@ function Inbox({
             }}
           >
             <span className="v2-row-meta">
-              <span className="v2-tag home-move-tag">Doc work</span>
+              <span className="v2-tag home-move-tag">
+                {row.kind === "doc_work" && row.work?.kind === "weekly_update" && row.work.weekly
+                  ? weeklyAudienceLabel(row.work.weekly.audience, row.work.weekly.role)
+                  : "Doc work"}
+              </span>
               <DocSpark />
             </span>
             {text}
@@ -4066,7 +4070,11 @@ function Inbox({
                     lead={rankLead && { label: rankLead.record.label, rank_reason: rankLead.rank_reason }}
                     extra={deskRows?.filter(({ kind }) => kind !== "move").length ?? 0}
                     strip={
-                      strip.data?.status || strip.data?.offers.length || strip.data?.unavailable || docWorkNotice ? (
+                      strip.data?.status ||
+                      strip.data?.extractions.length ||
+                      strip.data?.offers.length ||
+                      strip.data?.unavailable ||
+                      docWorkNotice ? (
                         <DocStrip
                           data={strip.data}
                           notice={docWorkNotice}
@@ -4263,6 +4271,8 @@ function Inbox({
                       close={closeSheet}
                       disabled={quickDisabled}
                       readOnly={readOnly}
+                      actor={writable}
+                      docLinkRequest={docLinkRequest}
                       saving={savingCard}
                       changed={async (work) => {
                         setStaleWork({ ...chosenDesk, work });

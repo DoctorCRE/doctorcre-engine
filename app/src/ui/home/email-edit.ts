@@ -8,8 +8,10 @@ import type {
   EmailStatus,
   NewRecord,
 } from "../../../../shared/doc-writing.ts";
+import { weeklyUpdateSkip } from "../../../../shared/weekly-update.ts";
 import type { DocLinkRequest } from "../doc-link.ts";
-import { pollRewrite, WritingChanged, wait } from "../draft-steering.ts";
+import { pollRewrite, RewriteRefusal, UnconfirmedRewrite, WritingChanged, wait } from "../draft-steering.ts";
+import { isRecord } from "./record.ts";
 
 const copy = (max: number) =>
   z
@@ -58,12 +60,204 @@ export function withinPassage({ subject, body }: DraftText, selection: Passage) 
   );
 }
 
+export type WeeklyCopyIssue = {
+  reason: "invisible_character" | "markup" | "link";
+  field: keyof DraftText;
+  sentence: string;
+  message: string;
+};
+
+const invisibleCharPattern = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/u;
+const markupPattern = /<\/?[a-z][^>]*>/iu;
+const linkPattern = /\b(?:https?:\/\/|mailto:)/iu;
+
+function splitSentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+|\r?\n+/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function checkWeeklyLocalCopy(draft: DraftText): WeeklyCopyIssue | null {
+  for (const field of ["subject", "body"] as const) {
+    for (const sentence of splitSentences(draft[field])) {
+      if (invisibleCharPattern.test(sentence)) {
+        return {
+          reason: "invisible_character",
+          field,
+          sentence,
+          message: "Remove the hidden character before saving.",
+        };
+      }
+      if (markupPattern.test(sentence)) {
+        return {
+          reason: "markup",
+          field,
+          sentence,
+          message: "Remove markup before saving.",
+        };
+      }
+      if (linkPattern.test(sentence)) {
+        return {
+          reason: "link",
+          field,
+          sentence,
+          message: "Remove links before saving.",
+        };
+      }
+    }
+  }
+  return null;
+}
+
+const unsafeRefusalCodes = new Set([
+  "unsafe_copy",
+  "unsupported_claim",
+  "unsafe_edit",
+  "invalid_weekly_copy",
+  "review_facts",
+]);
+
+export type UnsafeCopyNotice = {
+  explanation: string;
+  sentence?: string | undefined;
+};
+
+export function parseUnsafeCopyRefusal(payload: unknown): UnsafeCopyNotice | null {
+  if (!isRecord(payload)) return null;
+  const error = typeof payload.error === "string" ? payload.error : "";
+  const reason = typeof payload.reason === "string" ? payload.reason : "";
+  if (!unsafeRefusalCodes.has(error) && !unsafeRefusalCodes.has(reason)) return null;
+  const sentence =
+    typeof payload.sentence === "string" && payload.sentence.trim() ? payload.sentence.trim() : undefined;
+  const explanation =
+    (typeof payload.explanation === "string" && payload.explanation.trim()) ||
+    (typeof payload.hint === "string" && payload.hint.trim()) ||
+    (typeof payload.message === "string" && payload.message.trim()) ||
+    "Review facts before saving this wording.";
+  return { explanation, sentence };
+}
+
+export class WeeklySkipRefusal extends Error {}
+export class UnconfirmedWeeklySkip extends Error {}
+
+const skipResult = z.union([
+  z.object({ state: z.literal("skipped") }),
+  z.object({ status: z.literal("skipped") }),
+  z.object({ skipped: z.literal(true) }),
+]);
+
+export async function skipWeeklyUpdate(
+  request: DocLinkRequest,
+  callId: string,
+  updateId: string,
+  command: z.infer<typeof weeklyUpdateSkip>,
+  signal: AbortSignal,
+) {
+  const payload = weeklyUpdateSkip.parse(command);
+  const active = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+  let response: Response;
+  try {
+    response = await request(`/api/engine/weekly-calls/${callId}/updates/${updateId}/skip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: active,
+    });
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    throw new UnconfirmedWeeklySkip("Doc couldn’t confirm the skip. Check the same request again.", { cause });
+  }
+  if (response.status === 409) throw new WritingChanged("This draft changed. Load the latest draft before skipping.");
+  if (response.status === 403 || response.status === 404 || response.status === 400 || response.status === 422) {
+    throw new WeeklySkipRefusal("Only the deal owner can skip an available weekly update.");
+  }
+  if (!response.ok) {
+    throw new UnconfirmedWeeklySkip("Doc couldn’t confirm the skip. Check the same request again.");
+  }
+  const parsed = skipResult.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) throw new UnconfirmedWeeklySkip("Doc couldn’t confirm the skip. Check the same request again.");
+  return { state: "skipped" as const };
+}
+
+const rewriteUnavailable = "Doc’s Mac is unavailable. Try again when it’s connected.";
+const rewriteFailed = "Doc couldn’t rewrite this draft. Try again.";
+
+async function readInjectedRewriteResponse(response: Response) {
+  if (response.status === 409) {
+    const problem: unknown = await response.json().catch(() => null);
+    if (isRecord(problem) && problem.error === "draft_changed")
+      throw new WritingChanged("Writing context changed. Review the draft again.");
+    const unsafe = parseUnsafeCopyRefusal(problem);
+    if (unsafe) throw new RewriteRefusal(unsafe.explanation);
+    throw new RewriteRefusal("This draft changed. Review the latest version before rewriting.");
+  }
+  if (response.status === 400 || response.status === 422) {
+    const problem: unknown = await response.json().catch(() => null);
+    const unsafe = parseUnsafeCopyRefusal(problem);
+    if (unsafe) throw new RewriteRefusal(unsafe.explanation);
+    throw new RewriteRefusal("Check the subject, message and rewrite instruction.");
+  }
+  if (response.status === 404) throw new RewriteRefusal("This draft is no longer available.");
+  if (!response.ok) throw Error(rewriteUnavailable);
+  const parsed: unknown = await response.json();
+  if (!isRecord(parsed)) throw Error(rewriteFailed);
+  return parsed;
+}
+
+async function pollInjectedEmailRewrite(
+  request: EmailRewrite,
+  signal: AbortSignal,
+  status: (state: "queued" | "working") => void,
+  fetchFn: DocLinkRequest,
+) {
+  const rewritePath = "/api/engine/doc/email-rewrites";
+  const timeout = AbortSignal.timeout(60_000);
+  const active = AbortSignal.any([signal, timeout]);
+  async function send(url: string, init?: RequestInit) {
+    active.throwIfAborted();
+    const response = await fetchFn(url, { ...init, signal: active }).catch(() => {
+      if (init) throw new UnconfirmedRewrite(rewriteUnavailable);
+      throw Error(rewriteUnavailable);
+    });
+    active.throwIfAborted();
+    return readInjectedRewriteResponse(response);
+  }
+  try {
+    status("queued");
+    const created = await send(rewritePath, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    if (created.id !== request.idempotency_key) throw Error(rewriteFailed);
+    // eslint-disable-next-line no-restricted-syntax -- Poll through the injected request at most twice a second until the 60-second deadline.
+    while (true) {
+      await wait(active);
+      const current = await send(`${rewritePath}/${request.idempotency_key}`);
+      active.throwIfAborted();
+      const parsed = emailStatus.safeParse(current);
+      if (!parsed.success) throw Error(rewriteFailed);
+      const answer = parsed.data;
+      if (answer.state === "clarify") return answer;
+      if (answer.state === "answered") return { ...answer, rewrite_id: request.idempotency_key };
+      if (answer.state === "failed") throw new RewriteRefusal(rewriteFailed);
+      status(answer.state);
+    }
+  } catch (error) {
+    if (timeout.aborted) throw Error(rewriteUnavailable);
+    throw error;
+  }
+}
+
 export function requestEmail(
   request: EmailRewrite,
   signal: AbortSignal,
   status: (state: "queued" | "working") => void,
+  fetchFn?: DocLinkRequest,
 ) {
   if (!emailRequest.safeParse(request).success) throw Error("Check the subject, message and rewrite instruction.");
+  if (fetchFn) return pollInjectedEmailRewrite(request, signal, status, fetchFn);
   return pollRewrite(request, signal, status, true, (data, id) => {
     const result = emailStatus.safeParse(data);
     if (!result.success) throw Error("Doc couldn’t rewrite this draft. Try again.");
