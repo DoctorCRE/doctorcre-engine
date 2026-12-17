@@ -247,7 +247,6 @@ export function updateNoteDraft(
 export function reconcileRemoteNotes(
   drafts: NoteDraftMap,
   incomingDeals: readonly WeeklyCallRosterDeal[],
-  callRevision: number,
 ): NoteDraftMap {
   if (drafts.size === 0) return drafts;
   const byId = new Map(incomingDeals.map((deal) => [deal.id, deal]));
@@ -261,7 +260,7 @@ export function reconcileRemoteNotes(
     if (!deal) continue;
     const latestNote = deal.latest_note;
     const noteChanged = latestNote !== null && latestNote.id !== draft.baseNoteId;
-    const revisionAdvanced = deal.evidence_revision > draft.baseRevision || callRevision > draft.baseRevision;
+    const revisionAdvanced = deal.evidence_revision > draft.baseRevision;
     if (noteChanged || (revisionAdvanced && latestNote !== null && latestNote.text !== draft.localText.trim())) {
       next.set(dealId, {
         ...draft,

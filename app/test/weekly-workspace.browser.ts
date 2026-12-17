@@ -30,6 +30,44 @@ const FACT_DELL = "99999999-9999-4999-8999-999999999902";
 const DIGEST = "b".repeat(64);
 const WEEK_OF = "2026-12-14";
 
+// The Engine's wire read of a fixture state; the client maps it back to its view.
+function wire(view: WeeklyCallSnapshot) {
+  const statuses = new Map(view.coverage.map((row) => [row.deal_id, row.status]));
+  return {
+    viewer: view.viewer,
+    call: view.call,
+    roster: view.roster.map(({ unavailable_reason: _, latest_note: __, ...deal }) => deal),
+    inputs: view.inputs.map(({ processing_state, label: _, failure_reason, ...input }) => ({
+      ...input,
+      progress: processing_state,
+      failure: failure_reason,
+    })),
+    excerpts: view.excerpts.map(
+      ({ paragraph: _, speaker: __, evidence: ___, note_activity_id: ____, ...excerpt }) => excerpt,
+    ),
+    coverage: view.coverage.map(({ deal_id, discussed, owner_preparation }) => ({
+      deal_id,
+      status: statuses.get(deal_id) === "held" ? "unavailable" : statuses.get(deal_id),
+      discussed,
+      preparation: owner_preparation && {
+        candidate_facts: [],
+        copies: owner_preparation.copies.map(
+          ({ update_id, audience, role, recipient_name, address, turn_id, state, revision }) => ({
+            update_id,
+            audience,
+            role,
+            recipient_name,
+            address,
+            turn_id,
+            state,
+            revision,
+          }),
+        ),
+      },
+    })),
+  };
+}
+
 const workspaceBundle = await uiBundle(
   (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8"),
   "src/ui/weekly-call/workspace.tsx",
@@ -154,7 +192,6 @@ function buildSnapshot(viewer: PartnerSlug = "joe"): WeeklyCallSnapshot {
         text: "Tenant wants the counter sent by Friday before the holiday break.",
         status: "unassigned",
         proposed_deal_id: null,
-        candidate_deal_ids: [DEAL_JOE, DEAL_DELL],
         evidence: "Matches two active deals in negotiation and due diligence.",
         deal_id: null,
         decided_by: null,
@@ -173,7 +210,6 @@ function buildSnapshot(viewer: PartnerSlug = "joe"): WeeklyCallSnapshot {
         text: "Northside Clinic tour confirmed for Tuesday. Oakridge Dental contractor starts site walk Thursday.",
         status: "unassigned",
         proposed_deal_id: null,
-        candidate_deal_ids: [DEAL_JOE, DEAL_DELL],
         evidence: "Paragraph mentions two deals.",
         deal_id: null,
         decided_by: null,
@@ -192,7 +228,6 @@ function buildSnapshot(viewer: PartnerSlug = "joe"): WeeklyCallSnapshot {
         text: "General contractor requested lockbox code for Friday.",
         status: "filed",
         proposed_deal_id: DEAL_JOE,
-        candidate_deal_ids: [DEAL_JOE],
         evidence: "Confirmed earlier.",
         deal_id: DEAL_JOE,
         decided_by: "joe",
@@ -378,7 +413,7 @@ async function mountFixture(
     requests.push({ method, url: url.pathname + url.search, body });
 
     if (method === "GET") {
-      return route.fulfill({ json: { ...state, viewer: activeViewer } });
+      return route.fulfill({ json: wire({ ...state, viewer: activeViewer }) });
     }
 
     if (url.pathname.endsWith("/notes") && typeof body === "object" && body !== null) {
@@ -388,8 +423,8 @@ async function mountFixture(
       if (typeof dealId !== "string" || typeof text !== "string" || typeof rev !== "number") {
         return route.fulfill({ status: 400, json: { error: "bad_request" } });
       }
-      if (rev !== state.call.revision) {
-        return route.fulfill({ status: 409, json: { error: "conflict", current: { ...state, viewer: activeViewer } } });
+      if (rev !== state.roster.find((row) => row.id === dealId)?.evidence_revision) {
+        return route.fulfill({ status: 409, json: { error: "version_conflict", rule: "weekly_call_deal_revision" } });
       }
       const note = { id: NOTE_SAVED, by: activeViewer, at: "2026-12-14T15:20:00Z", text };
       state = {
@@ -397,7 +432,7 @@ async function mountFixture(
         call: { ...state.call, revision: state.call.revision + 1 },
         roster: state.roster.map((row) =>
           row.id === dealId
-            ? { ...row, latest_note: note, notes: [note, ...row.notes], evidence_revision: row.evidence_revision + 1 }
+            ? { ...row, latest_note: note, notes: [...row.notes, note], evidence_revision: row.evidence_revision + 1 }
             : row,
         ),
       };
@@ -465,7 +500,6 @@ async function mountFixture(
             text: target.text.slice(0, splitIndex).trim(),
             status: "proposed" as const,
             proposed_deal_id: DEAL_JOE,
-            candidate_deal_ids: [DEAL_JOE],
             revision: 1,
           };
           const second = {
@@ -475,7 +509,6 @@ async function mountFixture(
             text: target.text.slice(splitIndex).trim(),
             status: "proposed" as const,
             proposed_deal_id: DEAL_DELL,
-            candidate_deal_ids: [DEAL_DELL],
             revision: 1,
           };
           state = {
@@ -753,12 +786,15 @@ test("walk deals with Monday row IDs, preserve review marks, survive navigation,
         ? {
             ...row,
             evidence_revision: row.evidence_revision + 1,
-            latest_note: {
-              id: NOTE_DELL,
-              by: "dell",
-              at: "2026-12-14T15:12:00Z",
-              text: "Dell note: landlord offered 4 spaces per 1,000 SF.",
-            },
+            notes: [
+              ...row.notes,
+              {
+                id: NOTE_DELL,
+                by: "dell",
+                at: "2026-12-14T15:12:00Z",
+                text: "Dell note: landlord offered 4 spaces per 1,000 SF.",
+              },
+            ],
           }
         : row,
     ),
@@ -820,7 +856,7 @@ test("end call, import after ending, resolve ambiguous excerpts, correct wrong d
     const fn: unknown = Reflect.get(window, "triggerLateImport");
     if (typeof fn === "function") fn();
   });
-  await page.getByText("Late pasted transcript").waitFor();
+  await page.getByText("Pasted transcript · Dell").waitFor();
 
   // Prepare updates is blocked while excerpts remain unresolved.
   await page.getByRole("tab", { name: "Prepare updates" }).click();
@@ -837,9 +873,9 @@ test("end call, import after ending, resolve ambiguous excerpts, correct wrong d
     false,
   );
 
-  // Resolve ambiguous excerpt using candidate chip + Confirm.
+  // Resolve ambiguous excerpt by choosing its deal + Confirm.
   const ambigCard = page.locator(`[data-excerpt-id="${EXCERPT_AMBIG}"]`);
-  await ambigCard.getByRole("button", { name: "Demo Northside Clinic" }).click();
+  await ambigCard.getByLabel("Assign to deal").selectOption(DEAL_JOE);
   await ambigCard.getByRole("button", { name: "Confirm" }).click();
   await page.getByText("Excerpt confirmed and filed as a shared deal note.").waitFor();
 

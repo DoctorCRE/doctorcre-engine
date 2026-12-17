@@ -207,7 +207,7 @@ export function WeeklyCallWorkspace({
         restoredCallRef.current = next.call.id;
         setDrafts(restoreDrafts(next.call.id, next.roster, store));
       } else {
-        setDrafts((previous) => reconcileRemoteNotes(previous, next.roster, next.call.revision));
+        setDrafts((previous) => reconcileRemoteNotes(previous, next.roster));
       }
       setSelectedDealId((previous) =>
         previous && next.roster.some((row) => row.id === previous) ? previous : (next.roster[0]?.id ?? null),
@@ -402,7 +402,7 @@ export function WeeklyCallWorkspace({
       const result = await client.saveNote(snapshot.call.id, {
         deal_id: deal.id,
         text,
-        revision: entry?.baseRevision ?? snapshot.call.revision,
+        revision: entry?.baseRevision ?? deal.evidence_revision,
         idempotency_key: crypto.randomUUID(),
       });
       if (result.status === "conflict") {
@@ -411,7 +411,7 @@ export function WeeklyCallWorkspace({
           setSnapshot(fresh);
           onSnapshotChange?.(fresh);
           setDrafts((previous) => {
-            const reconciled = reconcileRemoteNotes(previous, fresh.roster, fresh.call.revision);
+            const reconciled = reconcileRemoteNotes(previous, fresh.roster);
             const currentEntry = reconciled.get(deal.id);
             if (!currentEntry) return reconciled;
             const latestDeal = fresh.roster.find((row) => row.id === deal.id);
@@ -967,7 +967,7 @@ export function WeeklyCallWorkspace({
                                       callId: snapshot.call.id,
                                       dealId: deal.id,
                                       localText,
-                                      baseRevision: snapshot.call.revision,
+                                      baseRevision: deal.evidence_revision,
                                       baseNoteId: deal.latest_note?.id ?? null,
                                       store,
                                     }),

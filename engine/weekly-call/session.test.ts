@@ -63,6 +63,7 @@ async function callFixture(t: TestContext, now = weekday) {
 	app.route("/api/engine", weeklyCalls);
 	const env = {
 		DATABASE_WRITER: { connectionString: database.connectionString },
+		DEAL_DOCUMENTS: { get: async () => null },
 	};
 	const api = async (
 		user: string,
@@ -142,12 +143,16 @@ test("both partners starting the same week share one call, and a replay returns 
 	assert.equal(raw.cache, "private, no-store");
 	assert.deepEqual(
 		(
-			shared.deals as {
-				deal_id: string;
-				available: boolean;
-				revision: number;
+			shared.roster as {
+				id: string;
+				active: boolean;
+				evidence_revision: number;
 			}[]
-		).map(({ deal_id, available, revision }) => [deal_id, available, revision]),
+		).map(({ id, active, evidence_revision }) => [
+			id,
+			active,
+			evidence_revision,
+		]),
 		[
 			[clinic, true, 1],
 			[dental, true, 1],
@@ -178,13 +183,14 @@ test("the week turns at Central midnight and the cutoff holds after reconnect", 
 	const again = await end("joe", sunday.id, 2);
 	assert.equal(again.status, 409);
 	assert.equal(again.body.rule, "weekly_call_ended");
-	assert.deepEqual(await read("dell", "2026-12-14"), before);
+	assert.deepEqual(await read("joe", "2026-12-14"), before);
+	const { state: _, ...opened } = sunday;
 	assert.deepEqual(before.call, {
-		...sunday,
+		...opened,
 		ended_at: "2026-12-21T05:59:59.000Z",
 		window_start: "2026-12-14T05:59:59.000Z",
 		revision: 2,
-		state: "review",
+		prepared_revision: null,
 	});
 });
 
@@ -234,14 +240,17 @@ test("an after-the-fact call needs its actual end in that past week, and late im
 			'2026-12-23T17:00Z', 'weekly-calls/${"a".repeat(32)}');
 		commit`);
 	const reread = await read("dell", "2026-12-07");
-	assert.deepEqual(reread.call, past);
+	const { state: _, ...call } = past;
+	assert.deepEqual(reread.call, { ...call, prepared_revision: null });
 	assert.deepEqual(reread.inputs, [
 		{
 			id: input,
 			source_kind: "media",
-			by: "joe",
+			status: "open",
+			progress: "uploading",
+			consented_by: "joe",
 			expires_at: "2026-12-23T17:00:00.000Z",
-			status: "uploading",
+			failure: null,
 		},
 	]);
 });
@@ -258,7 +267,7 @@ test("ending while Joe records asks his recording tab to stop and closes the liv
 	const status = async (user: string) => {
 		const { inputs } = await read(user, "2026-12-14");
 		assert.ok(Array.isArray(inputs));
-		return inputs.map((row) => row.status);
+		return inputs.map((row) => row.progress);
 	};
 	assert.deepEqual(await status("dell"), ["recording"]);
 	const stale = await end("dell", call.id, 2);
@@ -266,7 +275,7 @@ test("ending while Joe records asks his recording tab to stop and closes the liv
 	assert.equal(stale.body.rule, "weekly_call_revision");
 	const ended = await end("dell", call.id, 1);
 	assert.equal(ended.status, 200, JSON.stringify(ended.body));
-	assert.deepEqual(await status("joe"), ["stop_requested"]);
+	assert.deepEqual(await status("joe"), ["uploading"]);
 	assert.equal(
 		await weeklyCallAccess(connectionString, "joe", String(call.id)),
 		null,
@@ -299,17 +308,27 @@ test("the other partner never receives a private turn reference", async (t) => {
 		values ('${update}', '${String(call.id)}', '${clinic}', '${joe}', 'client', '${client}', 'client', '${client}',
 			'client@example.test', '[]', '${"a".repeat(64)}', '${turn}');
 		commit`);
-	assert.deepEqual((await read("joe", "2026-12-14")).updates, [
-		{
-			id: update,
-			deal_id: clinic,
-			audience: "client",
-			role: "client",
-			turn_id: turn,
-		},
-	]);
+	const preparation = (snapshot: Record<string, unknown>, deal: string) =>
+		(snapshot.coverage as { deal_id: string; preparation: unknown }[]).find(
+			({ deal_id }) => deal_id === deal,
+		)?.preparation;
+	assert.deepEqual(preparation(await read("joe", "2026-12-14"), clinic), {
+		candidate_facts: [],
+		copies: [
+			{
+				update_id: update,
+				audience: "client",
+				role: "client",
+				recipient_name: "Example Client",
+				address: "client@example.test",
+				turn_id: turn,
+				state: "writing",
+				revision: 1,
+			},
+		],
+	});
 	const dells = await read("dell", "2026-12-14");
-	assert.deepEqual(dells.updates, []);
+	assert.equal(preparation(dells, clinic), null);
 	assert.doesNotMatch(JSON.stringify(dells), new RegExp(`${turn}|${update}`));
 });
 

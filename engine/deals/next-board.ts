@@ -201,7 +201,7 @@ const dealFact = <T, Name extends string>(
 	oneDeal: RawBuilder<T>,
 ) => (batched ? sql<T>`facts.${sql.ref(name)}` : oneDeal).as(name);
 
-const isDealNextStep = sql<boolean>`status = 'open' and item_title is null and call_activity_id is null`;
+export const isDealNextStep = sql<boolean>`status = 'open' and item_title is null and call_activity_id is null`;
 const isShownItem = sql<boolean>`s.item_title is not null and s.status not in ('cancelled', 'expired')`;
 const itemList = sql`coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'title', s.item_title,
 	'status', s.status, 'due_on', s.due_on, 'bullets', s.item_bullets, 'source_ref', s.source_ref)

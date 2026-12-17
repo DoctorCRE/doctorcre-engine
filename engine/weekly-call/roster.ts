@@ -9,6 +9,8 @@ export type RosterDeal = {
 	name: string;
 	owner: string;
 	workspace: Workspace;
+	phase: string | null;
+	account_name: string | null;
 };
 
 // The call's authority: every deal that counts on either board, for both owners.
@@ -24,6 +26,8 @@ export function readRoster(
 			"id as deal_id",
 			"name",
 			"owner",
+			"phase",
+			"account_name",
 			sql<Workspace>`case when account_client_id is null then 'local' else 'national' end`.as(
 				"workspace",
 			),

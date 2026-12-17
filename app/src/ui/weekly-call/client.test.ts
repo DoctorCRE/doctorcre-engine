@@ -93,7 +93,6 @@ function samplePayload(overrides: Partial<WeeklyCallSnapshot> = {}): WeeklyCallS
         text: "Northside Clinic counter goes out before Friday.",
         status: "proposed",
         proposed_deal_id: DEAL_JOE,
-        candidate_deal_ids: [DEAL_JOE],
         evidence: "Matches deal name Northside Clinic",
         deal_id: null,
         decided_by: null,
@@ -203,20 +202,141 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-test("readCall parses snapshot and strips another partner's private preparation", async () => {
-  const seenUrls: string[] = [];
-  const client = createWeeklyCallClient(async (url) => {
-    seenUrls.push(url);
-    return jsonResponse(samplePayload());
+// The Engine's shared read: Joe's own preparation only, Dell's row as coverage alone.
+function wirePayload(overrides: Record<string, unknown> = {}) {
+  return {
+    viewer: "joe",
+    call: {
+      id: CALL_ID,
+      week_of: "2026-12-14",
+      opened_by: "joe",
+      started_at: "2026-12-14T15:00:00.000Z",
+      ended_at: null,
+      window_start: null,
+      revision: 2,
+      prepared_revision: null,
+    },
+    roster: [
+      {
+        id: DEAL_JOE,
+        name: "Demo Northside Clinic",
+        owner: "joe",
+        phase: "negotiation",
+        scope: "local",
+        account_name: null,
+        active: true,
+        next_step: "Confirm counter terms",
+        due_on: "2026-12-18",
+        notes: [{ id: NOTE_ID, by: "joe", at: "2026-12-14T15:10:00.000Z", text: "Waiting on landlord redline." }],
+        evidence_revision: 2,
+      },
+      {
+        id: DEAL_DELL,
+        name: "Demo Oakridge Dental",
+        owner: "dell",
+        phase: "due_diligence",
+        scope: "national_account",
+        account_name: "Demo Heartland Group",
+        active: false,
+        next_step: null,
+        due_on: null,
+        notes: [],
+        evidence_revision: 1,
+      },
+    ],
+    inputs: [
+      {
+        id: INPUT_ID,
+        source_kind: "text",
+        status: "sealed",
+        progress: "waiting_for_mac",
+        consented_by: "dell",
+        expires_at: "2026-12-21T15:00:00.000Z",
+        failure: null,
+      },
+    ],
+    excerpts: [
+      {
+        id: EXCERPT_ID,
+        input_id: INPUT_ID,
+        start_offset: 0,
+        end_offset: 48,
+        start_ms: null,
+        end_ms: null,
+        text: null,
+        status: "proposed",
+        proposed_deal_id: DEAL_JOE,
+        deal_id: null,
+        decided_by: null,
+        revision: 1,
+      },
+    ],
+    coverage: [
+      {
+        deal_id: DEAL_JOE,
+        status: "ready",
+        discussed: true,
+        preparation: {
+          candidate_facts: [
+            {
+              kind: "offer",
+              source: { kind: "offer", id: DEAL_JOE, revision: "rev-2" },
+              status: "countered",
+            },
+          ],
+          copies: [
+            {
+              update_id: UPDATE_JOE,
+              audience: "client",
+              role: "client",
+              recipient_name: "Alex Rivera",
+              address: "demo-client@example.test",
+              turn_id: TURN_JOE,
+              state: "review",
+              revision: 1,
+            },
+          ],
+        },
+      },
+      { deal_id: DEAL_DELL, status: "unavailable", discussed: false, preparation: null },
+    ],
+    ...overrides,
+  };
+}
+
+type Sent = { url: string; method: string; body: unknown };
+
+// Answers each save with a bare receipt and each read with the current wire snapshot.
+function engine(answer: (sent: Sent) => Response | null = () => null) {
+  const sent: Sent[] = [];
+  let current = wirePayload();
+  const client = createWeeklyCallClient(async (url, init) => {
+    const entry = { url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
+    sent.push(entry);
+    return answer(entry) ?? (entry.method === "GET" ? jsonResponse(current) : jsonResponse({ ok: true }, 201));
   });
+  return { client, sent, set: (next: ReturnType<typeof wirePayload>) => (current = next) };
+}
+
+test("readCall maps the Engine's shared read and keeps only the viewer's own preparation", async () => {
+  const { client, sent } = engine();
   const snapshot = await client.readCall("2026-12-14");
   assert.ok(snapshot);
-  assert.deepEqual(seenUrls, ["/api/engine/weekly-calls?week_of=2026-12-14"]);
-  const joeCoverage = snapshot.coverage.find((row) => row.deal_id === DEAL_JOE);
-  const dellCoverage = snapshot.coverage.find((row) => row.deal_id === DEAL_DELL);
-  assert.ok(joeCoverage?.owner_preparation);
-  assert.equal(joeCoverage.owner_preparation.copies[0]?.turn_id, TURN_JOE);
-  assert.equal(dellCoverage?.owner_preparation, null);
+  assert.deepEqual(
+    sent.map(({ url }) => url),
+    ["/api/engine/weekly-calls?week_of=2026-12-14"],
+  );
+  const joe = snapshot.coverage.find((row) => row.deal_id === DEAL_JOE);
+  const dell = snapshot.coverage.find((row) => row.deal_id === DEAL_DELL);
+  assert.equal(joe?.owner_preparation?.copies[0]?.turn_id, TURN_JOE);
+  assert.equal(joe?.owner, "joe");
+  assert.equal(dell?.owner_preparation, null);
+  assert.equal(dell?.status, "held");
+  assert.equal(snapshot.roster[1]?.unavailable_reason, "No longer on the board");
+  assert.equal(snapshot.roster[0]?.latest_note?.id, NOTE_ID);
+  assert.equal(snapshot.inputs[0]?.processing_state, "waiting_for_mac");
+  assert.equal(snapshot.inputs[0]?.label, "Pasted transcript · Dell");
+  assert.match(snapshot.excerpts[0]?.text ?? "", /expired/);
 });
 
 test("sanitizeSnapshotForViewer isolates private owner preparation strictly to viewer", () => {
@@ -238,12 +358,8 @@ test("readCall returns null on 404 and rejects invalid week_of or malformed body
   await assert.rejects(() => badClient.readCall("2026-12-14"));
 });
 
-test("startCall sends live or retrospective payload with idempotency key", async () => {
-  const bodies: unknown[] = [];
-  const client = createWeeklyCallClient(async (_url, init) => {
-    bodies.push(JSON.parse(String(init?.body ?? "{}")));
-    return jsonResponse(samplePayload());
-  });
+test("startCall sends the Engine's start body and reads the call back", async () => {
+  const { client, sent } = engine();
   await client.startCall({ week_of: "2026-12-14", mode: "live", idempotency_key: KEY_1 });
   await client.startCall({
     week_of: "2026-12-14",
@@ -251,66 +367,55 @@ test("startCall sends live or retrospective payload with idempotency key", async
     ended_at: "2026-12-14T16:00:00Z",
     idempotency_key: KEY_1,
   });
-  assert.deepEqual(bodies, [
-    { week_of: "2026-12-14", mode: "live", idempotency_key: KEY_1 },
-    { week_of: "2026-12-14", mode: "retrospective", ended_at: "2026-12-14T16:00:00Z", idempotency_key: KEY_1 },
-  ]);
+  assert.deepEqual(
+    sent.filter(({ method }) => method === "POST").map(({ body }) => body),
+    [
+      { week_of: "2026-12-14", idempotency_key: KEY_1 },
+      { week_of: "2026-12-14", ended_at: "2026-12-14T16:00:00Z", idempotency_key: KEY_1 },
+    ],
+  );
+  assert.equal(sent.at(-1)?.url, "/api/engine/weekly-calls?week_of=2026-12-14");
 });
 
-test("saveNote handles success, blank rejection, and 409 conflict with fresh snapshot", async () => {
-  let status = 200;
-  let calls = 0;
-  const client = createWeeklyCallClient(async () => {
-    calls += 1;
-    const payload = samplePayload();
-    if (status === 409) {
-      return jsonResponse({ error: "conflict", current: { ...payload, call: { ...payload.call, revision: 3 } } }, 409);
-    }
-    return jsonResponse(payload, 200);
-  });
-
+test("saveNote sends the deal's revision, rereads after a save and rereads on conflict", async () => {
+  const { client, sent, set } = engine((entry) =>
+    entry.method === "POST" && entry.body && Reflect.get(entry.body, "revision") === 1
+      ? jsonResponse({ error: "version_conflict", rule: "weekly_call_deal_revision" }, 409)
+      : null,
+  );
+  await client.readCall("2026-12-14");
   await assert.rejects(
-    () =>
-      client.saveNote(CALL_ID, {
-        deal_id: DEAL_JOE,
-        text: "   ",
-        revision: 2,
-        idempotency_key: KEY_1,
-      }),
+    () => client.saveNote(CALL_ID, { deal_id: DEAL_JOE, text: "   ", revision: 2, idempotency_key: KEY_1 }),
     /Note text is required/,
   );
-  assert.equal(calls, 0);
-
+  set(wirePayload({ call: { ...wirePayload().call, revision: 3 } }));
   const ok = await client.saveNote(CALL_ID, {
+    deal_id: DEAL_JOE,
+    text: " Client approved counter terms. ",
+    revision: 2,
+    idempotency_key: KEY_1,
+  });
+  assert.equal(ok.status, "saved");
+  assert.equal(ok.status === "saved" && ok.snapshot.call.revision, 3);
+  assert.deepEqual(sent.at(-2)?.body, {
     deal_id: DEAL_JOE,
     text: "Client approved counter terms.",
     revision: 2,
     idempotency_key: KEY_1,
   });
-  assert.equal(ok.status, "saved");
-  assert.equal(ok.snapshot.call.revision, 2);
-
-  status = 409;
   const conflict = await client.saveNote(CALL_ID, {
     deal_id: DEAL_JOE,
     text: "Conflicting local note.",
-    revision: 2,
+    revision: 1,
     idempotency_key: KEY_1,
   });
   assert.equal(conflict.status, "conflict");
-  assert.equal(conflict.current?.call.revision, 3);
-  assert.equal(conflict.current?.coverage.find((row) => row.deal_id === DEAL_DELL)?.owner_preparation, null);
+  assert.equal(conflict.status === "conflict" && conflict.current?.call.revision, 3);
 });
 
-test("decideExcerpt validates discriminated command via shared schema and handles conflict", async () => {
-  const requests: { url: string; body: unknown }[] = [];
-  let mode: "ok" | "conflict" = "ok";
-  const client = createWeeklyCallClient(async (url, init) => {
-    requests.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
-    if (mode === "conflict") return jsonResponse({ error: "conflict", current: samplePayload() }, 409);
-    return jsonResponse(samplePayload());
-  });
-
+test("decideExcerpt validates the shared command and posts it to the excerpt", async () => {
+  const { client, sent } = engine();
+  await client.readCall("2026-12-14");
   const confirmed = await client.decideExcerpt(CALL_ID, EXCERPT_ID, {
     decision: "confirm",
     deal_id: DEAL_JOE,
@@ -318,78 +423,44 @@ test("decideExcerpt validates discriminated command via shared schema and handle
     idempotency_key: KEY_1,
   });
   assert.equal(confirmed.status, "saved");
-  assert.equal(requests[0]?.url, `/api/engine/weekly-calls/${CALL_ID}/excerpts/${EXCERPT_ID}/decision`);
-
+  assert.equal(sent[1]?.url, `/api/engine/weekly-calls/${CALL_ID}/excerpts/${EXCERPT_ID}/decision`);
   await assert.rejects(() =>
-    client.decideExcerpt(CALL_ID, EXCERPT_ID, {
-      decision: "split",
-      at: 0,
-      revision: 1,
-      idempotency_key: KEY_1,
-    }),
+    client.decideExcerpt(CALL_ID, EXCERPT_ID, { decision: "split", at: 0, revision: 1, idempotency_key: KEY_1 }),
   );
-
-  mode = "conflict";
-  const conflict = await client.decideExcerpt(CALL_ID, EXCERPT_ID, {
-    decision: "exclude",
-    revision: 1,
-    idempotency_key: KEY_1,
-  });
-  assert.equal(conflict.status, "conflict");
 });
 
-test("endCall and prepareUpdates send expected payloads and parse phase transitions", async () => {
-  const base = samplePayload();
-  const firstExcerpt = base.excerpts[0];
-  assert.ok(firstExcerpt);
-  const endedSnapshot = samplePayload({
-    call: {
-      id: CALL_ID,
-      week_of: "2026-12-14",
-      opened_by: "joe",
-      started_at: "2026-12-14T15:00:00Z",
-      ended_at: "2026-12-14T15:45:00Z",
-      window_start: "2026-12-07T15:45:00Z",
-      revision: 3,
-      prepared_revision: null,
-    },
-    excerpts: [
-      {
-        ...firstExcerpt,
-        status: "filed",
-        deal_id: DEAL_JOE,
-        decided_by: "joe",
-        note_activity_id: NOTE_ID,
-        revision: 2,
-      },
-    ],
-  });
-  const preparedSnapshot: WeeklyCallSnapshot = {
-    ...endedSnapshot,
-    call: { ...endedSnapshot.call, revision: 4, prepared_revision: 4 },
-  };
-  const client = createWeeklyCallClient(async (url) => {
-    if (url.endsWith("/end")) return jsonResponse(endedSnapshot);
-    if (url.endsWith("/prepare")) return jsonResponse(preparedSnapshot);
-    return new Response("", { status: 404 });
-  });
-
-  assert.equal(callPhase(null), "available");
-  assert.equal(callPhase(samplePayload()), "together");
-  assert.equal(callPhase(endedSnapshot), "review");
-  assert.equal(callPhase(preparedSnapshot), "prepared");
-
+test("prepareUpdates sends the confirmed typed facts the Engine listed for that deal", async () => {
+  const { client, sent } = engine();
+  const snapshot = await client.readCall("2026-12-14");
+  const fact = snapshot?.coverage[0]?.owner_preparation?.candidate_facts[0];
+  assert.ok(fact);
   const ended = await client.endCall(CALL_ID, { revision: 2, idempotency_key: KEY_1 });
   assert.equal(ended.status, "ended");
-  assert.equal(callPhase(ended.snapshot), "review");
-
   const prepared = await client.prepareUpdates(CALL_ID, {
     revision: 3,
     idempotency_key: KEY_1,
-    confirmed_facts: [{ deal_id: DEAL_JOE, fact_id: FACT_ID }],
+    confirmed_facts: [
+      { deal_id: DEAL_JOE, fact_id: fact.id },
+      { deal_id: DEAL_JOE, fact_id: FACT_ID },
+    ],
   });
   assert.equal(prepared.status, "prepared");
-  assert.equal(callPhase(prepared.snapshot), "prepared");
+  assert.deepEqual(sent.find(({ url }) => url.endsWith("/prepare"))?.body, {
+    revision: 3,
+    idempotency_key: KEY_1,
+    facts: [
+      {
+        deal_id: DEAL_JOE,
+        facts: [
+          {
+            kind: "offer",
+            source: { kind: "offer", id: DEAL_JOE, revision: "rev-2" },
+            status: "countered",
+          },
+        ],
+      },
+    ],
+  });
 });
 
 test("canPrepareUpdates blocks on open call, unfinished input, or unresolved excerpt and partnerLabel formats Joe and Dell", () => {
@@ -431,4 +502,14 @@ test("canPrepareUpdates blocks on open call, unfinished input, or unresolved exc
     ],
   });
   assert.deepEqual(canPrepareUpdates(ready), { allowed: true, reason: null });
+});
+
+test("callPhase follows the call's end and its prepared revision", () => {
+  const live = samplePayload();
+  const ended = samplePayload({ call: { ...live.call, ended_at: "2026-12-14T16:00:00Z", revision: 3 } });
+  assert.equal(callPhase(null), "available");
+  assert.equal(callPhase(live), "together");
+  assert.equal(callPhase(ended), "review");
+  assert.equal(callPhase(samplePayload({ call: { ...ended.call, prepared_revision: 3 } })), "prepared");
+  assert.equal(callPhase(samplePayload({ call: { ...ended.call, prepared_revision: 2 } })), "review");
 });

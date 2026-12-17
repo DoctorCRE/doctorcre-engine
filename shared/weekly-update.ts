@@ -33,7 +33,7 @@ const weeklySource = z.strictObject({
 });
 
 // Each fact is an affirmative typed event. No slot carries free text.
-const fact = z.discriminatedUnion("kind", [
+export const weeklyFact = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("tour"),
 		source: weeklySource,
@@ -70,13 +70,13 @@ const fact = z.discriminatedUnion("kind", [
 		due_on: day.nullable(),
 	}),
 ]);
-type WeeklyFact = z.infer<typeof fact>;
+type WeeklyFact = z.infer<typeof weeklyFact>;
 
 const reader = {
 	party_id: z.uuid(),
 	contact_id: z.uuid(),
 	basis: sha256,
-	facts: z.array(fact).min(1),
+	facts: z.array(weeklyFact).min(1),
 };
 // A vendor learns only a shared schedule and its own request; a client copy is never redacted for a vendor.
 const forClient = (party: string) => (item: WeeklyFact) =>

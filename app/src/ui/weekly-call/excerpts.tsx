@@ -74,11 +74,7 @@ function ExcerptItem({
   readonly onDecide: (excerptId: string, command: WeeklyExcerptCommand) => Promise<void>;
 }) {
   const initialSelection =
-    excerpt.proposed_deal_id && dealById.get(excerpt.proposed_deal_id)?.active
-      ? excerpt.proposed_deal_id
-      : excerpt.candidate_deal_ids.length === 1 && dealById.get(excerpt.candidate_deal_ids[0] ?? "")?.active
-        ? (excerpt.candidate_deal_ids[0] ?? "")
-        : "";
+    excerpt.proposed_deal_id && dealById.get(excerpt.proposed_deal_id)?.active ? excerpt.proposed_deal_id : "";
 
   const [selectedDealId, setSelectedDealId] = useState(initialSelection);
   const [moving, setMoving] = useState(false);
@@ -90,9 +86,6 @@ function ExcerptItem({
   const unresolved = excerpt.status === "proposed" || excerpt.status === "unassigned";
   const filedDeal = excerpt.deal_id ? dealById.get(excerpt.deal_id) : undefined;
   const proposedDeal = excerpt.proposed_deal_id ? dealById.get(excerpt.proposed_deal_id) : undefined;
-  const candidates = excerpt.candidate_deal_ids
-    .map((id) => dealById.get(id))
-    .filter((deal): deal is WeeklyCallRosterDeal => Boolean(deal?.active));
 
   const validSelected = Boolean(selectedDealId && dealById.get(selectedDealId)?.active);
   const validMoveTarget = Boolean(moveDealId && moveDealId !== excerpt.deal_id && dealById.get(moveDealId)?.active);
@@ -108,7 +101,9 @@ function ExcerptItem({
     <li className="wc-excerpt-card" data-excerpt-id={excerpt.id} data-status={excerpt.status}>
       <div className="wc-excerpt-head">
         <span className="wc-meta">{excerptLocation(excerpt)}</span>
-        <span className="wc-pill" data-tone={excerptTone[excerpt.status]}>{statusBadgeLabel(excerpt.status)}</span>
+        <span className="wc-pill" data-tone={excerptTone[excerpt.status]}>
+          {statusBadgeLabel(excerpt.status)}
+        </span>
       </div>
 
       <blockquote className="wc-excerpt-quote">{excerpt.text}</blockquote>
@@ -124,23 +119,6 @@ function ExcerptItem({
 
       {unresolved && (
         <div className="wc-excerpt-resolve">
-          {candidates.length > 0 && (
-            <fieldset className="wc-chip-row wc-fieldset" aria-label="Candidate deals">
-              {candidates.map((deal) => (
-                <button
-                  key={deal.id}
-                  type="button"
-                  className="v2-btn v2-btn--secondary wc-chip-btn"
-                  aria-pressed={selectedDealId === deal.id}
-                  disabled={busy}
-                  onClick={() => setSelectedDealId(deal.id)}
-                >
-                  {deal.name}
-                </button>
-              ))}
-            </fieldset>
-          )}
-
           <div className="wc-excerpt-controls">
             <label className="wc-select-field">
               <span className="wc-field-label">Assign to deal</span>

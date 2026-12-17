@@ -218,7 +218,7 @@ test("unsaved note conflict preserves local text on live save and supports recov
     },
     ...deals.slice(1),
   ];
-  const conflicted = reconcileRemoteNotes(restored, incomingDeals, 2);
+  const conflicted = reconcileRemoteNotes(restored, incomingDeals);
   const entry = conflicted.get(DEAL_1);
   assert.ok(entry);
   assert.equal(entry.conflict, true);

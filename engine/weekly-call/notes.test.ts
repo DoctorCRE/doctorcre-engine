@@ -55,6 +55,7 @@ async function noteFixture(t: TestContext) {
 	app.route("/api/engine", weeklyCalls);
 	const env = {
 		DATABASE_WRITER: { connectionString: database.connectionString },
+		DEAL_DOCUMENTS: { get: async () => null },
 	};
 	const api = async (
 		user: string,
@@ -95,8 +96,8 @@ async function noteFixture(t: TestContext) {
 		});
 	const deal = async (user: string, dealId: string) => {
 		const { body } = await api(user, `weekly-calls?week_of=${week}`);
-		assert.ok(Array.isArray(body.deals));
-		return body.deals.find((row) => row.deal_id === dealId);
+		assert.ok(Array.isArray(body.roster));
+		return body.roster.find((row) => row.id === dealId);
 	};
 	return { ...database, api, note, deal, callId };
 }
@@ -119,7 +120,7 @@ test("two saves on one revision keep one note and show the other partner a confl
 	const retried = await note("dell", clinic, 2, "Lender wants the rent roll.");
 	assert.equal(retried.status, 201, JSON.stringify(retried.body));
 	const shared = await deal("joe", clinic);
-	assert.equal(shared.revision, 3);
+	assert.equal(shared.evidence_revision, 3);
 	assert.deepEqual(shared.notes.map((row: { by: string }) => row.by).sort(), [
 		"dell",
 		"joe",
@@ -143,7 +144,7 @@ test("a deal parked during the call reads as unavailable and takes no new note",
 	assert.equal(refused.status, 409);
 	assert.equal(refused.body.rule, "weekly_call_deal_unavailable");
 	const parked = await deal("dell", dental);
-	assert.equal(parked.available, false);
+	assert.equal(parked.active, false);
 	assert.deepEqual(
 		parked.notes.map((row: { text: string }) => row.text),
 		["Lease draft sent."],

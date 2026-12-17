@@ -87,6 +87,61 @@ async function readJsonObject<T>(
 	return parsed.success ? parsed.data : null;
 }
 
+type ExcerptSpan = {
+	object_key: string;
+	start_offset: number;
+	end_offset: number;
+	expires_at: string;
+};
+
+// The words of many excerpts, reading each input's index and each segment once.
+export async function readExcerptTexts(
+	bucket: Pick<WeeklyMediaBucket, "get">,
+	spans: readonly ExcerptSpan[],
+	now = new Date(),
+): Promise<(string | null)[]> {
+	const indexes = new Map<
+		string,
+		Promise<z.infer<typeof segmentIndexSchema> | null>
+	>();
+	const segments = new Map<
+		string,
+		Promise<z.infer<typeof storedSegmentSchema> | null>
+	>();
+	return Promise.all(
+		spans.map(async ({ object_key, start_offset, end_offset, expires_at }) => {
+			if (
+				!isWeeklyObjectKey(object_key) ||
+				weeklyObjectExpired(expires_at, now)
+			)
+				return null;
+			if (!indexes.has(object_key))
+				indexes.set(
+					object_key,
+					readJsonObject(
+						bucket,
+						weeklySegmentsIndexKey(object_key),
+						segmentIndexSchema,
+					),
+				);
+			const entry = (await indexes.get(object_key))?.segments.find(
+				(seg) =>
+					seg.start_offset <= start_offset && end_offset <= seg.end_offset,
+			);
+			if (!entry) return null;
+			const key = weeklySegmentObjectKey(object_key, entry.number);
+			if (!segments.has(key))
+				segments.set(key, readJsonObject(bucket, key, storedSegmentSchema));
+			const stored = await segments.get(key);
+			const slice = stored?.text.slice(
+				start_offset - stored.start_offset,
+				end_offset - stored.start_offset,
+			);
+			return slice?.length === end_offset - start_offset ? slice : null;
+		}),
+	);
+}
+
 export async function readExcerptText(
 	bucket: Pick<WeeklyMediaBucket, "get">,
 	objectKey: string,
@@ -96,36 +151,25 @@ export async function readExcerptText(
 	now = new Date(),
 ): Promise<string | null> {
 	if (
-		!isWeeklyObjectKey(objectKey) ||
-		weeklyObjectExpired(expiresAt, now) ||
 		!Number.isSafeInteger(startOffset) ||
 		!Number.isSafeInteger(endOffset) ||
 		startOffset < 0 ||
 		endOffset <= startOffset
-	) {
+	)
 		return null;
-	}
-	const index = await readJsonObject(
+	const [text] = await readExcerptTexts(
 		bucket,
-		weeklySegmentsIndexKey(objectKey),
-		segmentIndexSchema,
+		[
+			{
+				object_key: objectKey,
+				start_offset: startOffset,
+				end_offset: endOffset,
+				expires_at: expiresAt,
+			},
+		],
+		now,
 	);
-	if (!index) return null;
-	const entry = index.segments.find(
-		(seg) => seg.start_offset <= startOffset && endOffset <= seg.end_offset,
-	);
-	if (!entry) return null;
-	const stored = await readJsonObject(
-		bucket,
-		weeklySegmentObjectKey(objectKey, entry.number),
-		storedSegmentSchema,
-	);
-	if (!stored) return null;
-	const slice = stored.text.slice(
-		startOffset - stored.start_offset,
-		endOffset - stored.start_offset,
-	);
-	return slice.length === endOffset - startOffset ? slice : null;
+	return text ?? null;
 }
 
 async function readBoundedText(

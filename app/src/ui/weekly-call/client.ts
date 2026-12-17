@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { weeklyExcerptDecision } from "../../../../shared/weekly-call.ts";
+import { weeklyExcerptDecision, weeklyCallSnapshot as wireSnapshot } from "../../../../shared/weekly-call.ts";
+import type { weeklyFact } from "../../../../shared/weekly-update.ts";
 
 const uuid = z.uuid();
 const day = z.iso.date();
@@ -81,7 +82,6 @@ export const weeklyCallExcerpt = z.strictObject({
   text: z.string().min(1),
   status: z.enum(["proposed", "unassigned", "filed", "excluded"]),
   proposed_deal_id: uuid.nullable(),
-  candidate_deal_ids: z.array(uuid),
   evidence: z.string().nullable(),
   deal_id: uuid.nullable(),
   decided_by: partnerSlug.nullable(),
@@ -247,10 +247,6 @@ export type WeeklyCallClient = {
   >;
 };
 
-const conflictBody = z.object({
-  current: weeklyCallSnapshot.optional(),
-});
-
 const startBody = z.discriminatedUnion("mode", [
   z.strictObject({
     week_of: day,
@@ -277,11 +273,85 @@ const endBody = z.strictObject({
   idempotency_key: uuid,
 });
 
-const prepareBody = z.strictObject({
-  revision,
-  idempotency_key: uuid,
-  confirmed_facts: z.array(z.strictObject({ deal_id: uuid, fact_id: uuid })),
-});
+type WireSnapshot = z.infer<typeof wireSnapshot>;
+type WireFact = z.infer<typeof weeklyFact>;
+
+const sourceLabels: Record<WeeklyCallInput["source_kind"], string> = {
+  recording: "Call recording",
+  media: "Imported recording",
+  text: "Pasted transcript",
+};
+
+const factKey = (dealId: string, fact: WireFact) => `${dealId}:${fact.kind}:${fact.source.kind}:${fact.source.id}`;
+
+// The Engine sends one shared read; the workspace keeps its own view of it.
+function toView(wire: WireSnapshot): WeeklyCallSnapshot {
+  const owners = new Map(wire.roster.map((deal) => [deal.id, deal.owner]));
+  return {
+    viewer: wire.viewer,
+    call: wire.call,
+    roster: wire.roster.map((deal) => {
+      const notes = deal.notes.map((note) => ({ ...note, by: note.by ?? owners.get(deal.id) ?? wire.viewer }));
+      return {
+        ...deal,
+        unavailable_reason: deal.active ? null : "No longer on the board",
+        latest_note: notes.at(-1) ?? null,
+        notes,
+      };
+    }),
+    inputs: wire.inputs.map(({ progress, failure, ...input }) => ({
+      ...input,
+      processing_state: progress,
+      label: `${sourceLabels[input.source_kind]} · ${partnerLabel(input.consented_by)}`,
+      failure_reason: failure,
+    })),
+    excerpts: wire.excerpts.map(({ text, ...excerpt }) => ({
+      ...excerpt,
+      text: text ?? "The source expired before anyone confirmed this excerpt.",
+      paragraph: null,
+      speaker: null,
+      evidence: null,
+      note_activity_id: null,
+    })),
+    coverage: wire.coverage.map(({ deal_id, status, discussed, preparation }) => {
+      const owner = owners.get(deal_id) ?? null;
+      const notes = wire.roster.find((deal) => deal.id === deal_id)?.notes.length ?? 0;
+      return {
+        deal_id,
+        owner,
+        shared_evidence_count: notes,
+        shared_sources: [],
+        discussed,
+        gap: status === "unavailable" ? "No longer on the board" : null,
+        status: status === "unavailable" ? "held" : status,
+        owner_preparation:
+          preparation && owner
+            ? {
+                owner,
+                candidate_facts: preparation.candidate_facts.map((fact) => ({
+                  id: factKey(deal_id, fact),
+                  summary: fact.kind,
+                  audience: fact.kind === "request" ? "vendor" : "client",
+                  source_kind: fact.source.kind,
+                  source_id: fact.source.id,
+                  source_revision: fact.source.revision,
+                  confirmed: false,
+                })),
+                copies: preparation.copies.map((copy) => ({
+                  ...copy,
+                  deal_id,
+                  owner,
+                  work_id: null,
+                  draft_version: null,
+                  reason: null,
+                  basis_digest: "0".repeat(64),
+                })),
+              }
+            : null,
+      };
+    }),
+  };
+}
 
 export function partnerLabel(slug: PartnerSlug | null): string {
   if (slug === "joe") return "Joe";
@@ -325,8 +395,8 @@ export function sanitizeSnapshotForViewer(
 }
 
 export function parseWeeklyCallSnapshot(raw: unknown): WeeklyCallSnapshot {
-  const parsed = weeklyCallSnapshot.parse(raw);
-  return sanitizeSnapshotForViewer(parsed, parsed.viewer);
+  const view = toView(wireSnapshot.parse(raw));
+  return sanitizeSnapshotForViewer(view, view.viewer);
 }
 
 const finishedInputStates = new Set<WeeklyCallInputProcessing>(["ready", "excluded", "discarded"]);
@@ -375,80 +445,111 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-function parseConflictSnapshot(data: unknown): WeeklyCallSnapshot | null {
-  const parsed = conflictBody.safeParse(data);
-  if (!parsed.success || !parsed.data.current) return null;
-  return sanitizeSnapshotForViewer(parsed.data.current, parsed.data.current.viewer);
-}
-
 export function createWeeklyCallClient(transport: WeeklyCallTransport = defaultTransport): WeeklyCallClient {
   const base = "/api/engine/weekly-calls";
+  let week: string | null = null;
+  const facts = new Map<string, { deal_id: string; fact: WireFact }>();
 
-  async function postJson(path: string, body: unknown): Promise<{ response: Response; data: unknown }> {
-    const response = await transport(path, {
+  async function read(weekOf: string, signal?: AbortSignal) {
+    const response = await transport(`${base}?week_of=${encodeURIComponent(weekOf)}`, signal ? { signal } : {});
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error("Weekly call could not be loaded.");
+    const wire = wireSnapshot.parse(await readJson(response));
+    week = weekOf;
+    facts.clear();
+    for (const { deal_id, preparation } of wire.coverage)
+      for (const fact of preparation?.candidate_facts ?? []) facts.set(factKey(deal_id, fact), { deal_id, fact });
+    const view = toView(wire);
+    return sanitizeSnapshotForViewer(view, view.viewer);
+  }
+
+  // Saves answer with their own receipts; the screen always shows the Engine's fresh read.
+  async function reread() {
+    if (!week) throw new Error("Read the weekly call first.");
+    const snapshot = await read(week);
+    if (!snapshot) throw new Error("Weekly call could not be loaded.");
+    return snapshot;
+  }
+
+  async function post(path: string, body: unknown) {
+    return transport(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = await readJson(response);
-    return { response, data };
+  }
+
+  async function save<T extends string>(path: string, body: unknown, ok: T, failure: string) {
+    const response = await post(path, body);
+    if (response.status === 409) return { status: "conflict" as const, current: await read(week ?? "") };
+    if (!response.ok) throw new Error(failure);
+    return { status: ok, snapshot: await reread() };
   }
 
   return {
     async readCall(weekOf, signal) {
       if (!day.safeParse(weekOf).success) throw new Error("Invalid week date.");
-      const response = await transport(`${base}?week_of=${encodeURIComponent(weekOf)}`, signal ? { signal } : {});
-      if (response.status === 404) return null;
-      if (!response.ok) throw new Error("Weekly call could not be loaded.");
-      return parseWeeklyCallSnapshot(await readJson(response));
+      return read(weekOf, signal);
     },
 
     async startCall(input) {
-      const payload = startBody.parse(input);
-      const { response, data } = await postJson(base, payload);
+      const { mode: _, ...payload } = startBody.parse(input);
+      const response = await post(base, payload);
       if (!response.ok) throw new Error("Could not open the weekly call.");
-      return parseWeeklyCallSnapshot(data);
+      week = payload.week_of;
+      return reread();
     },
 
     async saveNote(callId, input) {
       uuid.parse(callId);
       if (!input.text.trim()) throw new Error("Note text is required.");
       const payload = noteBody.parse({ ...input, text: input.text.trim() });
-      const { response, data } = await postJson(`${base}/${encodeURIComponent(callId)}/notes`, payload);
-      if (response.status === 409) return { status: "conflict", current: parseConflictSnapshot(data) };
-      if (!response.ok) throw new Error("Could not confirm the shared note save.");
-      return { status: "saved", snapshot: parseWeeklyCallSnapshot(data) };
+      return save(
+        `${base}/${encodeURIComponent(callId)}/notes`,
+        payload,
+        "saved",
+        "Could not confirm the shared note save.",
+      );
     },
 
     async endCall(callId, input) {
       uuid.parse(callId);
-      const payload = endBody.parse(input);
-      const { response, data } = await postJson(`${base}/${encodeURIComponent(callId)}/end`, payload);
-      if (response.status === 409) return { status: "conflict", current: parseConflictSnapshot(data) };
-      if (!response.ok) throw new Error("Could not end the weekly call.");
-      return { status: "ended", snapshot: parseWeeklyCallSnapshot(data) };
+      return save(
+        `${base}/${encodeURIComponent(callId)}/end`,
+        endBody.parse(input),
+        "ended",
+        "Could not end the weekly call.",
+      );
     },
 
     async decideExcerpt(callId, excerptId, command) {
       uuid.parse(callId);
       uuid.parse(excerptId);
-      const payload = weeklyExcerptDecision.parse(command);
-      const { response, data } = await postJson(
+      return save(
         `${base}/${encodeURIComponent(callId)}/excerpts/${encodeURIComponent(excerptId)}/decision`,
-        payload,
+        weeklyExcerptDecision.parse(command),
+        "saved",
+        "Could not save the excerpt decision.",
       );
-      if (response.status === 409) return { status: "conflict", current: parseConflictSnapshot(data) };
-      if (!response.ok) throw new Error("Could not save the excerpt decision.");
-      return { status: "saved", snapshot: parseWeeklyCallSnapshot(data) };
     },
 
     async prepareUpdates(callId, input) {
       uuid.parse(callId);
-      const payload = prepareBody.parse(input);
-      const { response, data } = await postJson(`${base}/${encodeURIComponent(callId)}/prepare`, payload);
-      if (response.status === 409) return { status: "conflict", current: parseConflictSnapshot(data) };
-      if (!response.ok) throw new Error("Could not prepare weekly updates.");
-      return { status: "prepared", snapshot: parseWeeklyCallSnapshot(data) };
+      const confirmed = new Map<string, WireFact[]>();
+      for (const { fact_id } of input.confirmed_facts) {
+        const found = facts.get(fact_id);
+        if (found) confirmed.set(found.deal_id, [...(confirmed.get(found.deal_id) ?? []), found.fact]);
+      }
+      return save(
+        `${base}/${encodeURIComponent(callId)}/prepare`,
+        {
+          revision: revision.parse(input.revision),
+          idempotency_key: uuid.parse(input.idempotency_key),
+          facts: [...confirmed].map(([deal_id, list]) => ({ deal_id, facts: list })),
+        },
+        "prepared",
+        "Could not prepare weekly updates.",
+      );
     },
   };
 }

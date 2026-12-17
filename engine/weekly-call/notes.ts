@@ -36,8 +36,12 @@ export async function readCallNotes(tx: Transaction<DB>, callId: string) {
 		select covered.deal_id, a.id as activity_id, a.summary as text, author.slug as by,
 			${isoMillis(sql`a.happened_at`)} as at
 		from weekly_call_deal covered
+		join weekly_call call on call.id = covered.call_id
 		cross join jsonb_array_elements(covered.sources) source
 		join activity a on a.id = (source ->> 'id')::uuid and a.kind = 'note'
+			-- Prepare pins every shared source on the deal; only notes from the live call are the call's.
+			and a.happened_at >= call.started_at
+			and (call.ended_at is null or a.happened_at <= call.ended_at)
 		left join lateral (
 			select u.slug from change c join app_user u on u.id = c.changed_by_user_id
 			where c.table_name = 'activity' and c.record = jsonb_build_object('id', a.id)

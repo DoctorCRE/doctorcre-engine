@@ -9,8 +9,11 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
 import { centralWeek } from "../opportunities/timing.ts";
 import { SaveRefusal } from "../save.ts";
-import { readCallNotes, weeklyCallNotes } from "./notes.ts";
-import { type RosterDeal, readRoster, refreshRoster } from "./roster.ts";
+import type { WeeklyMediaBucket } from "./media.ts";
+import { weeklyCallNotes } from "./notes.ts";
+import { readRoster, refreshRoster } from "./roster.ts";
+import { readExcerptTexts } from "./segments.ts";
+import { readSnapshotRows } from "./snapshot.ts";
 
 const startRequest = z.strictObject({
 	idempotency_key: z.uuid(),
@@ -128,133 +131,6 @@ export async function endCall(
 	return call;
 }
 
-// A deal that left the board stays listed but cannot take attribution or new mail.
-async function readCallDeals(
-	tx: Transaction<DB>,
-	callId: string | null,
-	roster: RosterDeal[],
-) {
-	const covered = callId
-		? await tx
-				.selectFrom("weekly_call_deal as w")
-				.innerJoin("deal as d", "d.id", "w.deal_id")
-				.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
-				.select([
-					"w.deal_id",
-					"d.name",
-					"owner.slug as owner",
-					"w.evidence_revision as revision",
-					"w.sources",
-				])
-				.where("w.call_id", "=", callId)
-				.execute()
-		: [];
-	const notes = callId ? await readCallNotes(tx, callId) : new Map();
-	const counted = new Map(roster.map((deal) => [deal.deal_id, deal]));
-	const kept = new Set(covered.map(({ deal_id }) => deal_id));
-	return [
-		...covered.map((deal) => ({
-			...deal,
-			workspace: counted.get(deal.deal_id)?.workspace ?? null,
-			available: counted.has(deal.deal_id),
-			notes: notes.get(deal.deal_id) ?? [],
-		})),
-		...roster
-			.filter(({ deal_id }) => !kept.has(deal_id))
-			.map((deal) => ({
-				...deal,
-				revision: 1,
-				sources: [],
-				available: true,
-				notes: [],
-			})),
-	].sort(
-		(a, b) =>
-			a.name.localeCompare(b.name) || a.deal_id.localeCompare(b.deal_id),
-	);
-}
-
-// A recorder's expired reservation reads as interrupted; an ended call asks it to stop.
-function readInputs(tx: Transaction<DB>, callId: string, at: string) {
-	return tx
-		.selectFrom("weekly_call_input as i")
-		.innerJoin("weekly_call as c", "c.id", "i.call_id")
-		.innerJoin("app_user as by", "by.id", "i.consented_by_user_id")
-		.select([
-			"i.id",
-			"i.source_kind",
-			"by.slug as by",
-			isoMillis(sql`i.expires_at`).as("expires_at"),
-			sql<string>`case
-				when i.status <> 'open' or i.recorder_until is null then
-					case i.status when 'open' then 'uploading' else i.status end
-				when i.recorder_until <= ${instant(at)} then 'incomplete'
-				when c.ended_at is not null then 'stop_requested'
-				else 'recording' end`.as("status"),
-		])
-		.where("i.call_id", "=", callId)
-		.orderBy("i.consented_at")
-		.orderBy("i.id")
-		.execute();
-}
-
-function readExcerpts(tx: Transaction<DB>, callId: string) {
-	return tx
-		.selectFrom("weekly_call_excerpt")
-		.select([
-			"id",
-			"input_id",
-			"start_offset",
-			"end_offset",
-			"start_ms",
-			"end_ms",
-			"status",
-			"proposed_deal_id",
-			"deal_id",
-			"revision",
-		])
-		.where("call_id", "=", callId)
-		.orderBy("input_id")
-		.orderBy("start_offset")
-		.execute();
-}
-
-// Row security returns only the viewer's own copies, so the other partner's turns never leave the database.
-function readOwnUpdates(tx: Transaction<DB>, callId: string) {
-	return tx
-		.selectFrom("weekly_update")
-		.select(["id", "deal_id", "audience", "role", "turn_id"])
-		.where("call_id", "=", callId)
-		.where("retired_at", "is", null)
-		.orderBy("deal_id")
-		.orderBy("id")
-		.execute();
-}
-
-export async function readCall(
-	tx: Transaction<DB>,
-	week_of: string,
-	at: string,
-) {
-	await actingPartner(tx);
-	const roster = await readRoster(tx);
-	const call =
-		(await selectCall(tx)
-			.where("c.week_of", "=", week_of)
-			.executeTakeFirst()) ?? null;
-	const deals = await readCallDeals(tx, call?.id ?? null, roster);
-	if (!call)
-		return { week_of, call, deals, inputs: [], excerpts: [], updates: [] };
-	return {
-		week_of,
-		call,
-		deals,
-		inputs: await readInputs(tx, call.id, at),
-		excerpts: await readExcerpts(tx, call.id),
-		updates: await readOwnUpdates(tx, call.id),
-	};
-}
-
 export type CallAccess = { partner: string; deal_ids: string[] };
 
 // The live hub's check on join and renewal: an open call and the deals either partner may point at.
@@ -289,17 +165,28 @@ export function weeklyCallAccess(
 	});
 }
 
-async function answerCallRead(c: Context<NextSaveEnv>, week: string) {
+async function answerCallRead(c: Context<WeeklyCallsEnv>, week: string) {
 	const connection = c.env.DATABASE_WRITER?.connectionString;
-	if (!connection) return refuse(c, new Refusal(503, "database_unavailable"));
-	const at = new Date().toISOString();
+	const bucket = c.env.DEAL_DOCUMENTS;
+	if (!connection || !bucket)
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	const now = new Date();
 	try {
-		return c.json(
-			await nextTransaction(connection, "job", async (tx) => {
-				await stampNextSave(tx, c.get("stamp"));
-				return readCall(tx, week, at);
-			}),
-		);
+		const rows = await nextTransaction(connection, "job", async (tx) => {
+			await stampNextSave(tx, c.get("stamp"));
+			return readSnapshotRows(tx, week, now.toISOString());
+		});
+		if (!rows) return refuse(c, new Refusal(404, "not_found"));
+		const texts = await readExcerptTexts(bucket, rows.excerpts, now);
+		return c.json({
+			...rows,
+			excerpts: rows.excerpts.map(
+				({ object_key, expires_at, ...excerpt }, i) => ({
+					...excerpt,
+					text: texts[i] ?? null,
+				}),
+			),
+		});
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 		throw error;
@@ -321,7 +208,11 @@ function parseStart(body: unknown, at: string) {
 		: invalid("ended_at");
 }
 
-export const weeklyCalls = new Hono<NextSaveEnv>()
+export type WeeklyCallsEnv = NextSaveEnv & {
+	Bindings: { DEAL_DOCUMENTS?: Pick<WeeklyMediaBucket, "get"> };
+};
+
+export const weeklyCalls = new Hono<WeeklyCallsEnv>()
 	.use("/weekly-calls/*", async (c, next) => {
 		c.header("Cache-Control", "private, no-store");
 		await next();
