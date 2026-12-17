@@ -300,7 +300,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 ### Files
 
 - Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/worker-entry.ts`, `engine/doc-standing-jobs.ts`, `engine/doc-standing-jobs.test.ts`, `schema/add-doc-standing-jobs.sql`.
-- App `settings.html`, `src/ui/doc-chat.tsx`, `src/ui/home/inbox.tsx`, `test/doc-chat.browser.ts`, `test/home-sections-browser.test.mjs`.
+- App `settings.html`, `src/ui/doc-chat.tsx`, `src/ui/home/inbox.tsx`, `test/doc-chat.browser.ts`, `test/home-sections-browser.browser.ts`.
 
 ### depends_on
 
