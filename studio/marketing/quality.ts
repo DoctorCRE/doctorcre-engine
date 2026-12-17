@@ -210,6 +210,106 @@ export function xQualityFindings({
 	];
 }
 
+function blockProse(text: string, placeholders: readonly string[]) {
+	const copy = stripLinkPlaceholders(text, placeholders);
+	return postTextLinks(copy).reduce(
+		(body, link) => body.replaceAll(link, ""),
+		copy,
+	);
+}
+
+type AiPatternRule = {
+	readonly category: string;
+	readonly patterns: readonly RegExp[];
+};
+
+const emojiBulletLine =
+	/^[ \t]*(?:\p{Extended_Pictographic}[\uFE0E\uFE0F\p{Emoji_Modifier}]?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F\p{Emoji_Modifier}]?)*|[0-9#*]\uFE0F?\u20E3)[ \t]+\S/mu;
+
+const aiSlopTokens =
+	/\b(?:delv(?:e[ds]?|ing)|tapestr(?:y|ies)|myriads?|plethora|game[- ]chang(?:ers?|ing)|supercharg(?:e[ds]?|ing)|skyrocket(?:s|ed|ing)?|paradigm\s+shifts?|ever[- ]evolving|cutting[- ]edge|seamless(?:ly)?)\b/gi;
+
+const aiPatternRules: readonly AiPatternRule[] = [
+	{
+		category: "contrast-reframe template",
+		patterns: [
+			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+just\b[^.!?\n;:—]{1,100}[,;.:\u2014]\s*(?:it's|it is|they're|they are)\b/i,
+			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+about\b[^.!?\n;:—]{1,100}[,;.:\u2014]\s*(?:it's|it is|they're|they are)\s+about\b/i,
+			/\b(?:(?:it|that)'s\s+not|isn't|is not|aren't|are not)\s+(?:optional|a luxury|a perk|a nice-to-have)\b[^.!?\n;:—]{0,40}[,;.:\u2014]\s*(?:it's|it is|they're|they are)\s+(?:essential|mandatory|critical|required|non-negotiable|a necessity|a must)\b/i,
+		],
+	},
+	{
+		category: "slogan fragment triplet",
+		patterns: [
+			/(?:^|[.!?\n:])\s*no\s+[\p{L}\p{N}'-]+(?:\s+[\p{L}\p{N}'-]+){0,3}[.,!]\s+no\s+[\p{L}\p{N}'-]+(?:\s+[\p{L}\p{N}'-]+){0,3}[.,!]\s+just\s+\p{L}/iu,
+		],
+	},
+	{
+		category: "teaser transition",
+		patterns: [
+			/(?:^|[.!?\n])\s*the\s+(?:result|best\s+part)\?/i,
+			/(?:^|[.!?\n])\s*here(?:'s|\s+is)\s+why[:.]/i,
+			/\bhere(?:'s|\s+is)\s+the\s+thing(?::|\.|,|$)/i,
+			/\blet\s+that\s+sink\s+in\b/i,
+		],
+	},
+	{
+		category: "generic AI opener",
+		patterns: [
+			/\bin\s+today's\s+fast[- ]paced\b/i,
+			/\bin\s+(?:the|an?)\s+ever[- ]evolving\b/i,
+			/\bin\s+an\s+era\s+(?:where|of)\b/i,
+			/\blet(?:'s|\s+us)\s+dive\s+into\b/i,
+			/\blet(?:'s|\s+us)\s+take\s+a\s+closer\s+look\b/i,
+		],
+	},
+	{
+		category: "filler signpost or chatbot ending",
+		patterns: [
+			/\bit(?:'s|\s+is)\s+important\s+to\s+note\b/i,
+			/\bit(?:'s|\s+is)\s+worth\s+noting\b/i,
+			/\bat\s+the\s+end\s+of\s+the\s+day\b/i,
+			/(?:^|[.!?\n])\s*in\s+conclusion\b/i,
+			/\bso,?\s+what\s+are\s+you\s+waiting\s+for\?/i,
+			/\bstart\s+your\s+journey\s+today\b/i,
+		],
+	},
+	{
+		category: "emoji-prefixed bullet line",
+		patterns: [emojiBulletLine],
+	},
+];
+
+function blockAiPatternFindings(label: string, prose: string) {
+	const normalized = prose.replaceAll(/[\u2018\u2019]/g, "'");
+	const findings = new Set<string>();
+	for (const { category, patterns } of aiPatternRules) {
+		if (patterns.some((pattern) => pattern.test(normalized)))
+			findings.add(`${label}: AI writing pattern (${category})`);
+	}
+	for (const match of normalized.matchAll(aiSlopTokens))
+		findings.add(
+			`${label}: AI-slop token (${match[0].toLowerCase().replace(/\s+/g, " ")})`,
+		);
+	return findings;
+}
+
+export function aiPatternFindings(
+	blocks: readonly { text: string }[],
+	placeholders: readonly string[] = [],
+) {
+	const findings = new Set<string>();
+	for (const [index, { text }] of blocks.entries()) {
+		const label = index === 0 ? "Caption" : `Slide ${index}`;
+		for (const finding of blockAiPatternFindings(
+			label,
+			blockProse(text, placeholders),
+		))
+			findings.add(finding);
+	}
+	return [...findings];
+}
+
 export function writingFindings(
 	blocks: z.infer<typeof copyBlock>[],
 	voice: z.infer<typeof voiceRule>[],
@@ -218,9 +318,7 @@ export function writingFindings(
 ) {
 	const findings = new Set<string>();
 	for (const [i, { text, citations }] of blocks.entries()) {
-		const copy = stripLinkPlaceholders(text, placeholders);
-		const links = postTextLinks(copy);
-		const prose = links.reduce((body, link) => body.replaceAll(link, ""), copy);
+		const prose = blockProse(text, placeholders);
 		const label = i === 0 ? "Caption" : `Slide ${i}`;
 		for (const number of prose.matchAll(/\p{N}+(?:[,.]\p{N}+)*/gu)) {
 			if (

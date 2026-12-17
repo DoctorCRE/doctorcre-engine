@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { platformCtaFindings, videoFrameFindings } from "./quality.ts";
+import {
+	aiPatternFindings,
+	platformCtaFindings,
+	videoFrameFindings,
+} from "./quality.ts";
 
 test("bio-link calls to action are flagged on LinkedIn and Facebook", () => {
 	for (const text of [
@@ -56,5 +60,165 @@ test("bright pixels report the sampled frame and reserved margin", () => {
 		assert.deepEqual(videoFrameFindings(sample, spill, width, height), [
 			`${sample} frame has bright content in the ${margin} safe-zone margin`,
 		]);
+	}
+});
+
+test("aiPatternFindings flags structural AI writing patterns with block labels and categories", () => {
+	const cases: [string, string][] = [
+		[
+			"It's not just a lease, it's a long-term commitment.",
+			"contrast-reframe template",
+		],
+		[
+			"It is not just square footage, it is a patient pipeline.",
+			"contrast-reframe template",
+		],
+		[
+			"It's not about square footage, it's about patient flow.",
+			"contrast-reframe template",
+		],
+		[
+			"Negotiation isn't about winning. It's about timing.",
+			"contrast-reframe template",
+		],
+		[
+			"A lease audit isn't optional. It's essential.",
+			"contrast-reframe template",
+		],
+		[
+			"It\u2019s not just rent, it\u2019s your practice\u2019s runway.",
+			"contrast-reframe template",
+		],
+		["No fluff. No jargon. Just clear lease terms.", "slogan fragment triplet"],
+		["No hype, no pressure, just numbers.", "slogan fragment triplet"],
+		["The result? Higher base rent for five years.", "teaser transition"],
+		["The best part? You keep your existing suite.", "teaser transition"],
+		["Here's why: landlords lock in escalations early.", "teaser transition"],
+		["Here's the thing: notice deadlines rarely extend.", "teaser transition"],
+		[
+			"You missed the renewal date by one week. Let that sink in.",
+			"teaser transition",
+		],
+		[
+			"In today's fast-paced healthcare market, review your lease early.",
+			"generic AI opener",
+		],
+		[
+			"In the ever-evolving dental market, check CAM caps.",
+			"generic AI opener",
+		],
+		[
+			"In an era where buildout costs climb, negotiate allowance early.",
+			"generic AI opener",
+		],
+		["Let's dive into the renewal option clause.", "generic AI opener"],
+		[
+			"Let's take a closer look at operating expense caps.",
+			"generic AI opener",
+		],
+		[
+			"It's important to note that notice must be sent in writing.",
+			"filler signpost or chatbot ending",
+		],
+		[
+			"It's worth noting that parking ratios vary by city.",
+			"filler signpost or chatbot ending",
+		],
+		[
+			"At the end of the day, location drives patient retention.",
+			"filler signpost or chatbot ending",
+		],
+		[
+			"In conclusion, read Section 4 before signing.",
+			"filler signpost or chatbot ending",
+		],
+		[
+			"So what are you waiting for? Call your broker.",
+			"filler signpost or chatbot ending",
+		],
+		[
+			"Start your journey today with a lease review.",
+			"filler signpost or chatbot ending",
+		],
+		[
+			"Check these before renewal:\n✅ Renewal notice deadline\n✅ CAM cap terms",
+			"emoji-prefixed bullet line",
+		],
+		[
+			"👉 Read the assignment clause before signing.",
+			"emoji-prefixed bullet line",
+		],
+		[
+			"1️⃣ Confirm the notice window.\n2️⃣ Request the CAM ledger.",
+			"emoji-prefixed bullet line",
+		],
+	];
+	for (const [text, category] of cases) {
+		const findings = aiPatternFindings([{ text }]);
+		assert.ok(
+			findings.includes(`Caption: AI writing pattern (${category})`),
+			`Expected ${category} for ${JSON.stringify(text)}, got ${JSON.stringify(findings)}`,
+		);
+	}
+
+	for (const token of [
+		"delve",
+		"tapestry",
+		"myriad",
+		"plethora",
+		"game-changer",
+		"supercharge",
+		"skyrocket",
+		"paradigm shift",
+		"ever-evolving",
+		"cutting-edge",
+		"seamless",
+		"seamlessly",
+	]) {
+		assert.deepEqual(
+			aiPatternFindings([{ text: `Review this ${token} clause early.` }]),
+			[`Caption: AI-slop token (${token})`],
+			token,
+		);
+	}
+
+	assert.deepEqual(
+		aiPatternFindings(
+			[
+				{ text: "Check the notice deadline before renewing. {{link1}}" },
+				{ text: "The result? You lock in a higher rate." },
+				{ text: "Delve into Section 4 before touring." },
+			],
+			["{{link1}}"],
+		),
+		[
+			"Slide 1: AI writing pattern (teaser transition)",
+			"Slide 2: AI-slop token (delve)",
+		],
+	);
+});
+
+test("aiPatternFindings has zero false positives on plainspoken healthcare CRE copy", () => {
+	const cleanCopy = [
+		"Tenant leverage starts 18 months before lease expiration.",
+		"The retail landscape near the hospital tightened this quarter.",
+		"Ask for a robust HVAC inspection before accepting delivery.",
+		"How dental owners navigate permit delays during a 6-month buildout.",
+		"Did the landlord share the result?",
+		"What happens if you miss the 180-day renewal notice window?",
+		"The lease covers not just base rent, but operating expenses and parking.",
+		"Not only does the renewal window close early, it also sets the new rate.",
+		"The notice isn't about rent. It's due in 90 days.",
+		"We had no broker. No lease was signed. Just a quick tour.",
+		"Here's why the 180-day notice window matters for dental tenants.",
+		"Check your renewal notice deadline before comparing a move. 😊",
+		"Happy to walk through the CAM reconciliation anytime! 🙌",
+		"Checklist:\n• Renewal notice deadline\n• CAM cap\n• Parking ratio",
+		"Steps:\n- Pull the original lease\n- Calendar the notice date",
+		"Steps:\n1. Pull the original lease\n2. Calendar the notice date",
+		"Read the full checklist at https://example.invalid/delve-into-seamless-leases.",
+	];
+	for (const text of cleanCopy) {
+		assert.deepEqual(aiPatternFindings([{ text }]), [], text);
 	}
 });
