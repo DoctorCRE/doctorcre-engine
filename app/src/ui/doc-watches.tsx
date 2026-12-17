@@ -643,7 +643,8 @@ export function DocWatches({
       </button>
     );
   }
-  if (!visible || (home && !move && !open && !highlight)) return null;
+  const idle = !open && !highlight && !move;
+  if (!visible || (idle && (home || (!scope && !ordered.length)))) return null;
   return (
     <>
       <button
