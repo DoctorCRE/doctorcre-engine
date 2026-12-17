@@ -1485,7 +1485,22 @@ test("Doc reads live approved Knowledge presentation guidance without stubbing, 
 	assert.equal(done2.status, 204, await done2.text());
 	await nextTransaction(connectionString, "save", async (tx) => {
 		await stampNextSave(tx, { user: "joe" });
-		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${guidance.version}, 'approved', 'retired', current_date, current_date)`.execute(
+		const {
+			rows: [nextRev],
+		} = await sql<{ version: number }>`
+			insert into knowledge_revision (item_id, title, notes)
+			values (${guidance.itemId}::uuid, 'Retire parking copy rule', 'Retired after partner review')
+			returning version
+		`.execute(tx);
+		assert.ok(nextRev);
+		await sql`insert into knowledge_revision_topic (item_id, version, topic)
+			values (${guidance.itemId}::uuid, ${nextRev.version}, 'doc_behavior')`.execute(tx);
+		await sql`insert into knowledge_source (item_id, version, deal_id, observed_on)
+			values (${guidance.itemId}::uuid, ${nextRev.version}, ${deal}::uuid, knowledge_business_day())`.execute(tx);
+		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'draft', 'proposed')`.execute(
+			tx,
+		);
+		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'proposed', 'retired', current_date, current_date)`.execute(
 			tx,
 		);
 	});
