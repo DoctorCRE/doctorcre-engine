@@ -363,7 +363,12 @@ function NeedsReply({
           </p>
         )}
       </div>
-      <button className="btn" type="button" aria-haspopup="dialog" onClick={() => open(email.activityId, email.draftId)}>
+      <button
+        className="btn"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => open(email.activityId, email.draftId)}
+      >
         {email.draftId ? "Review draft" : "Draft reply"}
       </button>
     </section>

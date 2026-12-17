@@ -2436,7 +2436,12 @@ test("Needs a reply fits its sender, ask and action inside Where we stand", { ti
     [1440, "light"],
     [390, "dark"],
   ] as const) {
-    const { page, errors } = await openDeal(t, browser, actionsDeal, { width, height: 900, theme, touch: width === 390 });
+    const { page, errors } = await openDeal(t, browser, actionsDeal, {
+      width,
+      height: 900,
+      theme,
+      touch: width === 390,
+    });
     const stand = page.getByRole("region", { name: "Where we stand" });
     const reply = stand.getByRole("region", { name: /^Needs a reply/ });
     await expect(reply).toBeVisible();
