@@ -70,10 +70,16 @@ function wire(view: WeeklyCallSnapshot) {
   };
 }
 
-const workspaceBundle = await uiBundle(
-  (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8"),
-  "src/ui/weekly-call/workspace.tsx",
-);
+// The page needs the workspace, its client and a draft store from one module.
+const workspaceEntry = "src/ui/weekly-call/workspace-fixture";
+const workspaceBundle = await uiBundle(async (path) => {
+  if (path === `${workspaceEntry}.tsx`) throw Error(`Missing generated module input ${path}`);
+  if (path === `${workspaceEntry}.ts`)
+    return `export { mountWeeklyCallWorkspace } from "./workspace.tsx";
+export { createWeeklyCallClient } from "./client.ts";
+export { createMemoryDraftStore } from "./selection.ts";`;
+  return readFile(new URL(`../${path}`, import.meta.url), "utf8");
+}, workspaceEntry);
 
 const cssPaths = ["css/tokens.css", "css/primitives.css", "css/system.css", "css/pipeline.css", "css/weekly-call.css"];
 const cssFiles = new Map(
