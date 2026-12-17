@@ -267,6 +267,7 @@ async function pageSession(response) {
     return JSON.stringify(await response.json())
       .replace(/[<>&\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
   } catch {
+    console.warn('Could not embed the verified session in the page.');
     return null;
   }
 }

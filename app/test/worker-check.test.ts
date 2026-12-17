@@ -1067,7 +1067,8 @@ test("a gated page carries the session its gate verified as an inert JSON block"
   }
 });
 
-test("only a passed gate's HTML carries the session", async () => {
+test("only a passed gate's HTML carries the session", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const session = () => Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-token" });
   const cases: [string, RequestInit | undefined, Binding][] = [
     ["/deals", undefined, { fetch: async () => json401() }],
@@ -1088,6 +1089,10 @@ test("only a passed gate's HTML carries the session", async () => {
   );
   assert.equal(moved.status, 308);
   assert.equal(await moved.text(), "");
+  assert.deepEqual(
+    warn.mock.calls.map((call) => call.arguments[0]),
+    ["Could not embed the verified session in the page."],
+  );
 });
 
 const json401 = () => Response.json({ error: "not_authenticated" }, { status: 401 });
