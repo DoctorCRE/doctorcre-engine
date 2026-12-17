@@ -195,7 +195,7 @@ async function claudeResponse(request, env, route) {
     if (requestUrl.search) return claudeReviewRefusalPage(request);
     const gate = await pageGate(request, env, request);
     if (gate.status !== 200) return gate;
-    return gatedResponse(gate, await assetResponse(request, env, '/claude-review.html'));
+    return gatedPage(request, env, gate, '/claude-review.html');
   }
   if (policy.kind === 'forbidden') {
     return json({ error: 'forbidden' }, 403);
@@ -255,14 +255,33 @@ async function pageGate(request, env, gateRequest) {
     return new Response(null, { status: 404, headers: JSON_HEADERS });
   const url = new URL(request.url);
   const response = await authResponse(new Request(new URL('/auth/session', url), { headers: request.headers }), env, false);
+  if (response.status === 200) return new Response(await pageSession(response), { headers: response.headers });
   cancelUnusedStream(response.body);
-  if (response.status === 200) return new Response(null, { headers: response.headers });
   if (response.status !== 401) return signInPage(request);
   return partnerLoginRedirect(url);
 }
 
+// The page carries the session the gate verified, so its boot skips another /auth/session read.
+async function pageSession(response) {
+  if (!response.headers.get('content-type')?.startsWith('application/json')) {
+    cancelUnusedStream(response.body);
+    return null;
+  }
+  try {
+    return JSON.stringify(await response.json())
+      .replace(/[<>&\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  } catch {
+    console.warn('Could not embed the verified session in the page.');
+    return null;
+  }
+}
+
 function gatedResponse(gate, response) {
   return noStore(copySessionCookies(gate, response));
+}
+
+async function gatedPage(request, env, gate, path, switches) {
+  return gatedResponse(gate, await assetResponse(request, env, path, switches, await gate.text()));
 }
 
 // The routing reads start with the gate and are dropped if it refuses; the page is fetched only after it passes.
@@ -270,7 +289,7 @@ async function gatedAsset(request, env, gateRequest, path) {
   const switches = pageSwitches(env, path, new URL(request.url).pathname);
   const gate = await pageGate(request, env, gateRequest);
   if (gate.status !== 200) return gate;
-  return gatedResponse(gate, await assetResponse(request, env, path, switches));
+  return gatedPage(request, env, gate, path, switches);
 }
 
 function secure(response, path, portalOrigin = null, view = null) {
@@ -345,7 +364,7 @@ function pageSwitches(env, path, pathname) {
   ]);
 }
 
-async function assetResponse(request, env, path, switches) {
+async function assetResponse(request, env, path, switches, session = '') {
   if (!env?.ASSETS?.fetch) return json({ error: "app_assets_unavailable" }, 503);
   const url = new URL(request.url);
   const { pathname, search } = url;
@@ -397,6 +416,9 @@ ${await response.text()}`;
       node.setAttribute('data-deals-saves-from-engine', /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '');
     },
   });
+  if (session) rewriter.on('head', { element(node) {
+    node.append(`<script type="application/json" id="doctorcre-session">${session}</script>`, { html: true });
+  } });
   if (workPage) paintWorkPage(rewriter, pathname, search);
   return rewriter.transform(asset);
 }
@@ -1238,7 +1260,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
         location: `/deals?${query}`, 'cache-control': 'no-store',
       } }));
     }
-    return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
+    return gatedPage(request, env, gate, `/${routeAsset}`);
   }
 
   const staticAsset = assetPath(pathname);

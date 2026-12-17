@@ -19,6 +19,12 @@ async function open(t) {
  const id='11111111-1111-4111-8111-111111111111';
  const title='Demo — Crestview';
  context.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));page.on('pageerror',e=>errors.push(e.message));
+ // The QA server's gate cannot see the browser-routed session below, so pages boot by reading that route.
+ await context.route('**/*',async route=>{
+   if(route.request().resourceType()!=='document')return route.fallback();
+   const response=await route.fetch({maxRedirects:0});
+   return route.fulfill({response,body:(await response.text()).replace(/<script type="application\/json" id="doctorcre-session">[^<]*<\/script>/,'')});
+ });
  await context.route('**/auth/signout',route=>{actor=null;return route.fulfill({status:302,headers:{location:'/'}});});
  // This fixture exercises expiry and account changes in a previously opened tab.
  await context.route('**/auth/session',route=>route.fulfill({status:actor?200:401,json:actor?{actor:{slug:actor},csrf_token:`synthetic-${actor}`}:{}}));

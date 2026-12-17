@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
@@ -8,7 +9,7 @@ function required<T>(value: T | null | undefined): T {
 
 type SessionTransport = (path: string, init: RequestInit & { signal: AbortSignal }) => Response | Promise<Response>;
 type SessionBoundary = {
-  verify(): Promise<unknown>;
+  verify(options?: { fresh?: boolean }): Promise<unknown>;
   fetch(
     path: string,
     init?: RequestInit,
@@ -25,7 +26,9 @@ type PrivateSession = {
     now?: () => number;
     epoch?: () => string;
     anonymousDiagnostics?: boolean;
+    pageSession?: Response | null;
   }) => SessionBoundary;
+  takePageSession: (document: Document) => Response | null;
   sessionFetch: (path: string, init?: RequestInit) => Promise<Response>;
   SESSION_TRUST_MS: number;
 };
@@ -38,12 +41,14 @@ function isPrivateSession(value: unknown): value is PrivateSession {
     "sessionFetch" in value &&
     typeof value.sessionFetch === "function" &&
     "SESSION_TRUST_MS" in value &&
-    typeof value.SESSION_TRUST_MS === "number"
+    typeof value.SESSION_TRUST_MS === "number" &&
+    "takePageSession" in value &&
+    typeof value.takePageSession === "function"
   );
 }
 const privateSession: unknown = await import(import.meta.resolve("../js/private-session.js"));
 if (!isPrivateSession(privateSession)) throw new Error("Missing expected exports from ../js/private-session.js");
-const { createSessionBoundary, sessionFetch, SESSION_TRUST_MS } = privateSession;
+const { createSessionBoundary, sessionFetch, SESSION_TRUST_MS, takePageSession } = privateSession;
 const session = (actor: string) => ({ actor: { slug: actor }, csrf_token: `synthetic-${actor}` });
 test("session reads and guarded requests pass a deadline or the supplied cancellation to fetch", async (t) => {
   const timeout = new AbortController();
@@ -416,4 +421,64 @@ test("recheckForbidden preserves 403 error payload when session stays valid and 
   );
   assert.equal(invalidated, true);
   assert.equal(boundary.revoked, true);
+});
+
+const pageWith = (script: string) =>
+  new JSDOM(`<!doctype html><html data-partner-sign-in="engine"><head>${script}</head><body></body></html>`).window
+    .document;
+const embedded = (text: string) => `<script type="application/json" id="doctorcre-session">${text}</script>`;
+
+test("a page's embedded session is read once and removed from the page", async () => {
+  const verified = { ...session("joe"), read_only: true, note: "</script><!--" };
+  const page = pageWith(embedded(JSON.stringify(verified).replaceAll("<", "\\u003c")));
+  const response = required(takePageSession(page));
+  assert.equal(page.getElementById("doctorcre-session"), null);
+  assert.equal(response.headers.get("x-doctorcre-partner-sign-in"), "engine");
+  assert.deepEqual(await response.json(), verified);
+  assert.equal(takePageSession(page), null);
+});
+
+test("a missing or malformed embedded session yields nothing and still leaves the page", () => {
+  for (const script of ["", embedded("{"), embedded('{"actor":{"slug":"joe"}}'), embedded("null")]) {
+    const page = pageWith(script);
+    assert.equal(takePageSession(page), null, script);
+    assert.equal(page.getElementById("doctorcre-session"), null, script);
+  }
+});
+
+test("boot uses the page session once and later checks read the server", async () => {
+  const reads: string[] = [];
+  let clock = 1_000;
+  const boundary = createSessionBoundary({
+    pageSession: Response.json(session("joe")),
+    now: () => clock,
+    fetchImpl: (path) => {
+      reads.push(path);
+      return Response.json(session("joe"));
+    },
+    invalidate: () => assert.fail("the page session revoked the view"),
+  });
+  assert.deepEqual(await boundary.verify({ fresh: true }), session("joe"));
+  assert.deepEqual(await boundary.verify(), session("joe"));
+  assert.deepEqual(reads, []);
+  await boundary.verify({ fresh: true });
+  assert.deepEqual(reads, ["/auth/session"]);
+  clock += SESSION_TRUST_MS;
+  await boundary.verify();
+  assert.deepEqual(reads, ["/auth/session", "/auth/session"]);
+});
+
+test("a page session older than one trust window is ignored", async () => {
+  const reads: string[] = [];
+  const boundary = createSessionBoundary({
+    pageSession: Response.json(session("joe")),
+    now: () => SESSION_TRUST_MS,
+    fetchImpl: (path) => {
+      reads.push(path);
+      return Response.json(session("dell"));
+    },
+    invalidate: () => assert.fail("a stale page session revoked the view"),
+  });
+  assert.deepEqual(await boundary.verify(), session("dell"));
+  assert.deepEqual(reads, ["/auth/session"]);
 });

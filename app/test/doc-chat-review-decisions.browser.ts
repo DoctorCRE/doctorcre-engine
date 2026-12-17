@@ -748,10 +748,18 @@ for (const [width, theme, conflict, unavailable] of [
     const app = "https://app.doctorcre.com";
     await page.route(`${app}/**`, async (route) => {
       const response = await route.fetch({ url: route.request().url().replace(app, origin), maxRedirects: 0 });
-      if (unavailable?.[0] === "legacy" && new URL(route.request().url()).pathname === "/auth/session") {
+      const legacy = unavailable?.[0] === "legacy";
+      if (legacy && new URL(route.request().url()).pathname === "/auth/session") {
         const headers = response.headers();
         delete headers["x-doctorcre-partner-sign-in"];
         await route.fulfill({ response, headers });
+      } else if (legacy && route.request().resourceType() === "document") {
+        // A legacy sign-in page carries no engine session, so its boot reads the session above.
+        const body = (await response.text()).replace(
+          /<script type="application\/json" id="doctorcre-session">[^<]*<\/script>/,
+          "",
+        );
+        await route.fulfill({ response, body });
       } else {
         await route.fulfill({ response });
       }

@@ -890,16 +890,13 @@ test("partners see and manage prospects from Deals", async (t) => {
         assert.equal(await reason.inputValue(), "", "a saved drop reason stays clear when the prospect is reopened");
         await reason.fill("Joe's unsent sample reason");
         await input.fill("Joe's unsent sample note");
-        await page.route("**/auth/session", (route) =>
-          route.fulfill({
-            headers: { "x-doctorcre-partner-sign-in": "engine" },
-            json: { actor: { slug: "dell" }, csrf_token: "synthetic-dell-csrf" },
-          }),
-        );
+        const joe = structuredClone(session);
+        Object.assign(session, { actor: { slug: "dell" }, csrf_token: "synthetic-dell-csrf" });
         await page.reload();
         assert.equal(await input.inputValue(), "");
         await drop.click();
         assert.equal(await reason.inputValue(), "");
+        Object.assign(session, joe);
       }
     } finally {
       await close();

@@ -1036,3 +1036,68 @@ test("weekly call binary parts use POST with query metadata and reject PUT", asy
     },
   ]);
 });
+
+const pageHtml = "<!doctype html><html><head><title>Example</title></head><body><main></main></body></html>";
+const htmlAssets: Binding = {
+  fetch: async () => new Response(pageHtml, { headers: { "content-type": "text/html; charset=utf-8" } }),
+};
+const embeddedSession = (html: string) =>
+  /<script type="application\/json" id="doctorcre-session">([^<]*)<\/script><\/head>/.exec(html)?.[1];
+
+test("a gated page carries the session its gate verified as an inert JSON block", async () => {
+  const verified = {
+    actor: { slug: "joe", display_name: "</script><script>alert(1)</script><!-- & \u2028\u2029 >" },
+    csrf_token: "synthetic-token",
+    read_only: false,
+  };
+  const env = {
+    ...environment({ partnerApp: { fetch: async () => Response.json(verified) }, assets: htmlAssets }),
+    ENGINE_ROUTING: { get: async () => "on" },
+  };
+  for (const path of ["/deals", "/deals?view=review", "/claude/review/example"]) {
+    const response = await handleDoctorcreRequest(request(path), env);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("cache-control"), "no-store", path);
+    const policy = required(response.headers.get("content-security-policy"));
+    assert.match(policy, /script-src 'self'(;|$)/, path);
+    assert.doesNotMatch(policy, /'unsafe-inline'/, path);
+    const text = required(embeddedSession(await response.text()));
+    assert.doesNotMatch(text, /[<>&\u2028\u2029]/, path);
+    assert.deepEqual(JSON.parse(text), verified, path);
+  }
+});
+
+test("only a passed gate's HTML carries the session", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const session = () => Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-token" });
+  const cases: [string, RequestInit | undefined, Binding][] = [
+    ["/deals", undefined, { fetch: async () => json401() }],
+    ["/deals", undefined, { fetch: async () => new Response("unavailable", { status: 503 }) }],
+    ["/deals", undefined, { fetch: async () => new Response("not json") }],
+    [
+      "/deals",
+      undefined,
+      { fetch: async () => new Response("{", { headers: { "content-type": "application/json" } }) },
+    ],
+    ["/deals", { method: "HEAD" }, { fetch: async () => session() }],
+    ["/status", undefined, { fetch: async () => session() }],
+    ["/js/app.js", undefined, { fetch: async () => session() }],
+  ];
+  for (const [path, init, partnerApp] of cases) {
+    const response = await handleDoctorcreRequest(request(path, init), environment({ partnerApp, assets: htmlAssets }));
+    const body = await response.text();
+    assert.doesNotMatch(body, /doctorcre-session|synthetic-token/, `${init?.method ?? "GET"} ${path}`);
+  }
+  const moved = await handleDoctorcreRequest(
+    request("/pipeline"),
+    environment({ partnerApp: { fetch: async () => session() }, assets: htmlAssets }),
+  );
+  assert.equal(moved.status, 308);
+  assert.equal(await moved.text(), "");
+  assert.deepEqual(
+    warn.mock.calls.map((call) => call.arguments[0]),
+    ["Could not embed the verified session in the page."],
+  );
+});
+
+const json401 = () => Response.json({ error: "not_authenticated" }, { status: 401 });

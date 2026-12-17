@@ -57,8 +57,23 @@ function clearTextDrafts(win, storageName, scopeKey) {
   }
 }
 
-export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '', acceptSession = async () => true, anonymousDiagnostics = false, now = () => performance.now() }) {
-  let binding = null, generation = 0, revoked = false, checking = null, trusted = null;
+const verifiedShape = session => typeof session?.actor?.slug === 'string' && !!session.actor.slug && typeof session.csrf_token === 'string' && !!session.csrf_token;
+
+// The Worker embeds the session it verified while serving this page; it is read once and leaves the DOM.
+export function takePageSession(document) {
+  const element = document.getElementById('doctorcre-session');
+  if (!element) return null;
+  element.remove();
+  let session;
+  try { session = JSON.parse(element.textContent); }
+  catch { return null; }
+  if (!verifiedShape(session)) return null;
+  const signIn = document.documentElement.dataset.partnerSignIn;
+  return Response.json(session, signIn ? { headers: { [PARTNER_SIGN_IN_HEADER]: signIn } } : undefined);
+}
+
+export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '', acceptSession = async () => true, anonymousDiagnostics = false, pageSession = null, now = () => performance.now() }) {
+  let binding = null, generation = 0, revoked = false, checking = null, trusted = null, embedded = pageSession;
   let engineSessionSeen = false;
   const active = new Set();
   const failure = () => Object.assign(new Error('Sign in to continue'), { status: 401, code: 'authentication_required' });
@@ -73,20 +88,26 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
     if (startedEpoch !== epoch()) revoke('session-changed');
     if (revoked || ticket !== generation) throw failure();
   }
+  // now() counts from navigation, so a page session stays usable for one trust window after load.
+  function takeEmbedded() {
+    const response = embedded;
+    embedded = null;
+    return response && now() < SESSION_TRUST_MS ? response : null;
+  }
   async function verify({ fresh = false, waitForBudget = false, signal } = {}) {
     if (revoked) throw failure();
     if (!fresh && trusted && now() - trusted.at < SESSION_TRUST_MS) return trusted;
     if (!fresh && checking) return checking;
     const ticket = generation, startedEpoch = epoch(), startedAt = now();
     const pending = (async () => {
-      const response = await fetchImpl('/auth/session', { credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { accept: 'application/json' }, signal: signal ?? AbortSignal.timeout(10_000) }, { waitForBudget });
+      const response = takeEmbedded() ?? await fetchImpl('/auth/session', { credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { accept: 'application/json' }, signal: signal ?? AbortSignal.timeout(10_000) }, { waitForBudget });
       const signIn = response.headers.get(PARTNER_SIGN_IN_HEADER);
       engineSessionSeen ||= signIn === 'engine';
       if ([401,403].includes(response.status)) { if (!(anonymousDiagnostics && !binding)) revoke(); throw failure(); }
       if (response.status !== 200) throw new Error('Session verification unavailable');
       const session = await response.json();
       current(ticket, startedEpoch);
-      if (typeof session?.actor?.slug !== 'string' || !session.actor.slug || typeof session.csrf_token !== 'string' || !session.csrf_token) throw new Error('Session verification unavailable');
+      if (!verifiedShape(session)) throw new Error('Session verification unavailable');
       const next = JSON.stringify([session.actor.slug, session.csrf_token]);
       if (binding && next !== binding) { revoke('session-changed'); throw failure(); }
       if (!await acceptSession(session, engineSessionSeen)) { revoke('session-changed'); throw failure(); }
@@ -196,7 +217,7 @@ export function privateSession() {
   let draftSession = null;
   const active = () => !browserBoundary.revoked && initialEpoch !== null && sessionEpoch(win) === initialEpoch;
   const deviceDraftKey = (kind, scope) => draftSession && `doctorcre:${kind}:v1:${JSON.stringify([draftSession.actor, ...scope])}`;
-  browserBoundary = Object.assign(createSessionBoundary({ anonymousDiagnostics, epoch: () => sessionEpoch(win),
+  browserBoundary = Object.assign(createSessionBoundary({ anonymousDiagnostics, epoch: () => sessionEpoch(win), pageSession: takePageSession(win.document),
     async fetchImpl(path, init, budgetOptions) {
       const response = await browserFetch(path, init, budgetOptions);
       if (pathname === '/tours/day.html' && path === '/auth/session' && response.headers.get(PARTNER_SIGN_IN_HEADER) === 'engine') {

@@ -1,8 +1,12 @@
 import { JSDOM } from "jsdom";
 
-type HtmlElement = Element & {
-  setInnerContent(content: string, options?: { html?: boolean }): void;
+type ContentOptions = { html?: boolean };
+type HtmlElement = Omit<Element, "append"> & {
+  setInnerContent(content: string, options?: ContentOptions): void;
+  append(content: string, options?: ContentOptions): void;
 };
+
+const escapeHtml = (text: string) => text.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 export class FixtureHtmlRewriter {
   handlers = new Map<string, { element(node: HtmlElement): void }>();
@@ -27,9 +31,12 @@ export class FixtureHtmlRewriter {
               dom.window.document.querySelectorAll(selector).forEach((element) => {
                 handler.element(
                   Object.assign(element, {
-                    setInnerContent(content: string, options?: { html?: boolean }) {
+                    setInnerContent(content: string, options?: ContentOptions) {
                       if (options?.html) element.innerHTML = content;
                       else element.textContent = content;
+                    },
+                    append(content: string, options?: ContentOptions) {
+                      element.insertAdjacentHTML("beforeend", options?.html ? content : escapeHtml(content));
                     },
                   }),
                 );
