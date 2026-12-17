@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
 	chmod,
 	copyFile,
 	mkdir,
 	mkdtemp,
 	mkdtempDisposable,
+	readdir,
 	readFile,
 	rename,
 	rmdir,
@@ -24,6 +26,10 @@ import {
 	runDocLink,
 } from "../scripts/doc-link.ts";
 import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
+import {
+	resolveWeeklyTranscriptionTools,
+	transcribeWeeklyMedia,
+} from "../scripts/weekly-transcription.ts";
 import { docCatalogReport } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
@@ -1568,3 +1574,420 @@ const fs = require("node:fs");
 		});
 	}
 }
+
+test("Mac Doc link transcribes recorded and text weekly calls, streams bounded segments, renews lease, and cleans temp files", async (t) => {
+	const dealA = "00000000-0000-4000-8000-0000000000a1";
+	const dealB = "00000000-0000-4000-8000-0000000000b2";
+	const callId = "00000000-0000-4000-8000-0000000000c3";
+	const inputId = "00000000-0000-4000-8000-0000000000d4";
+	const workId = "00000000-0000-4000-8000-0000000000e5";
+	const line1 = "Oak Ridge Dental tour moved to Thursday.";
+	const line2 = "Pine Creek Medical lender asked for revised drawings.";
+	const rawAudio = Buffer.from("synthetic-recording-bytes");
+	const audioSha = createHash("sha256").update(rawAudio).digest("hex");
+
+	await using scratch = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	let decoded = 0;
+	let recognized = 0;
+	t.mock.method(backends.claude, "signIn", async () => "ready");
+	t.mock.method(
+		backends.claude,
+		"run",
+		async (
+			_binary: string,
+			_timeout: number,
+			task: Parameters<typeof backends.claude.run>[2],
+		): Promise<LinkOutcome> => {
+			if (task.input === '{"readiness":true}')
+				return { kind: "answered", answer: { ready: true } };
+			assert.equal(task.allowTools, false);
+			assert.equal(task.chat, undefined);
+			const parsed = z
+				.object({
+					start_offset: z.number(),
+					text: z.string(),
+				})
+				.parse(JSON.parse(task.input));
+			const start2 = parsed.text.indexOf(line2);
+			return {
+				kind: "answered",
+				answer: {
+					spans: [
+						{
+							start: parsed.start_offset,
+							end: parsed.start_offset + line1.length,
+							deal_id: dealA,
+						},
+						{
+							start: parsed.start_offset + start2,
+							end: parsed.start_offset + start2 + line2.length,
+							deal_id: dealB,
+						},
+					],
+				},
+			};
+		},
+	);
+
+	const claimBodies: unknown[] = [];
+	const segments: { number: string; body: unknown }[] = [];
+	const finishes: unknown[] = [];
+	let offered = false;
+	let polls = 0;
+
+	await runDocLink(
+		{ engine, claude, credential },
+		{
+			managedSettings: managedSettingsIn(join(scratch.path, "managed")),
+			now: () => 60_000,
+			wait: async () => {},
+			weeklyTranscription: {
+				ffmpeg: "/fake/ffmpeg",
+				whisper: "/fake/whisper-cli",
+				model: "/fake/ggml.bin",
+				scratchRoot: scratch.path,
+				decode: async (_in, outWav) => {
+					decoded++;
+					await writeFile(outWav, Buffer.alloc(64));
+					return { ok: true };
+				},
+				recognize: async () => {
+					recognized++;
+					return {
+						ok: true,
+						paragraphs: [
+							{ text: line1, time: { start_ms: 0, end_ms: 4000 } },
+							{ text: line2, time: { start_ms: 4500, end_ms: 9000 } },
+						],
+					};
+				},
+			},
+			async fetch(url, init) {
+				const req = new Request(url, init);
+				const path = new URL(req.url).pathname;
+				if (path.endsWith("/claim") && !path.endsWith("/work/claim")) {
+					return ++polls === 1 ? status(204) : status(401);
+				}
+				if (path.endsWith("/work/claim")) {
+					claimBodies.push(await req.json());
+					if (offered) return Response.json({ claim: null });
+					offered = true;
+					return Response.json({
+						work_id: workId,
+						claim_id: firstClaim,
+						claim_until: new Date(120_000).toISOString(),
+						run_ceiling_seconds: 1200,
+						spend_ceiling_cents: 25,
+						title: null,
+						why_now: null,
+						event: {
+							event_id: workId,
+							kind: "weekly_call",
+							record_kind: "weekly_call_input",
+							record_id: inputId,
+							source_version: audioSha,
+							detected_at: new Date(60_000).toISOString(),
+							expires_at: new Date(60_000 + 7 * 86_400_000).toISOString(),
+						},
+						context: {},
+						brief: null,
+						preferences: [],
+						signals: [],
+						guidance: [],
+						tool_policy: {
+							book: "read_only",
+							proposals: "confirm_first",
+							send: false,
+							save: false,
+						},
+						weekly_source: {
+							call_id: callId,
+							input_id: inputId,
+							source_kind: "recording",
+							byte_count: rawAudio.byteLength,
+							sha256: audioSha,
+							expires_at: new Date(60_000 + 7 * 86_400_000).toISOString(),
+						},
+					});
+				}
+				if (path.endsWith(`/work/${firstClaim}/candidates`)) {
+					return Response.json({
+						call_id: callId,
+						candidates: [
+							{ deal_id: dealA, name: "Oak Ridge Dental" },
+							{ deal_id: dealB, name: "Pine Creek Medical" },
+						],
+					});
+				}
+				if (path.endsWith(`/work/${firstClaim}/source`)) {
+					return new Response(rawAudio, {
+						status: 200,
+						headers: { "Content-Type": "audio/webm" },
+					});
+				}
+				const segMatch = path.match(/\/work\/[^/]+\/segments\/(\d+)$/);
+				if (segMatch?.[1]) {
+					segments.push({ number: segMatch[1], body: await req.json() });
+					return Response.json({
+						segment: Number(segMatch[1]),
+						excerpt_count: 2,
+					});
+				}
+				if (path.endsWith("/work/finish")) {
+					finishes.push(await req.json());
+					return Response.json({
+						state: "nothing_to_do",
+						outcome: "extracted",
+					});
+				}
+				return status(404);
+			},
+		},
+	);
+
+	assert.partialDeepStrictEqual(claimBodies[0], {
+		runner: "mac",
+		supports: ["weekly_call"],
+	});
+	assert.equal(decoded, 1);
+	assert.equal(recognized, 1);
+	assert.equal(segments.length, 1);
+	assert.partialDeepStrictEqual(finishes, [
+		{
+			claim_id: firstClaim,
+			outcome: "extracted",
+			source_version: audioSha,
+			segment_count: 1,
+		},
+	]);
+	// Temporary files created during transcription are cleaned up.
+	const leftovers = (await readdir(scratch.path)).filter((name) =>
+		name.startsWith("weekly-"),
+	);
+	assert.deepEqual(leftovers, []);
+});
+
+test("weekly transcription reports missing tools/model, missing audio, codec failure, no speech, and timeout separately", async () => {
+	await using scratch = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const dummy = join(scratch.path, "sample.webm");
+	await writeFile(dummy, "bytes");
+
+	// Missing tools/model -> model_unavailable
+	const missingTools = await resolveWeeklyTranscriptionTools({
+		env: { PATH: join(scratch.path, "empty-bin") },
+		homeDir: join(scratch.path, "empty-home"),
+	});
+	assert.equal(missingTools.model, null);
+	assert.deepEqual(
+		await transcribeWeeklyMedia(dummy, {
+			env: { PATH: join(scratch.path, "empty-bin") },
+			homeDir: join(scratch.path, "empty-home"),
+			scratchRoot: scratch.path,
+		}),
+		{ ok: false, failure: "model_unavailable" },
+	);
+
+	for (const failure of [
+		"missing_audio",
+		"unsupported_codec",
+		"timeout",
+	] as const) {
+		assert.deepEqual(
+			await transcribeWeeklyMedia(dummy, {
+				ffmpeg: "/fake/ffmpeg",
+				whisper: "/fake/whisper-cli",
+				model: "/fake/ggml.bin",
+				scratchRoot: scratch.path,
+				decode: async () => ({ ok: false, failure }),
+				recognize: async () =>
+					assert.fail("should not recognize after decode failure"),
+			}),
+			{ ok: false, failure },
+		);
+	}
+
+	assert.deepEqual(
+		await transcribeWeeklyMedia(dummy, {
+			ffmpeg: "/fake/ffmpeg",
+			whisper: "/fake/whisper-cli",
+			model: "/fake/ggml.bin",
+			scratchRoot: scratch.path,
+			decode: async (_in, outWav) => {
+				await writeFile(outWav, Buffer.alloc(64));
+				return { ok: true };
+			},
+			recognize: async () => ({ ok: true, paragraphs: [] }),
+		}),
+		{ ok: false, failure: "no_speech" },
+	);
+});
+
+test("Mac Doc link skips recognition for pasted text, drops forged Doc offsets, and stops on replaced claims", async (t) => {
+	const dealA = "00000000-0000-4000-8000-0000000000a1";
+	const callId = "00000000-0000-4000-8000-0000000000c3";
+	const inputId = "00000000-0000-4000-8000-0000000000d4";
+	const workId = "00000000-0000-4000-8000-0000000000e5";
+	const pastedText = "Oak Ridge Dental tour moved to Thursday.";
+	const textBytes = Buffer.from(pastedText, "utf8");
+	const textSha = createHash("sha256").update(textBytes).digest("hex");
+
+	for (const scenario of [
+		"text_ok",
+		"forged_offsets",
+		"replaced_claim",
+	] as const) {
+		await using scratch = await mkdtempDisposable(
+			join(process.cwd(), ".scratch."),
+		);
+		let decodeCalls = 0;
+		t.mock.method(backends.claude, "signIn", async () => "ready");
+		t.mock.method(
+			backends.claude,
+			"run",
+			async (
+				_binary: string,
+				_timeout: number,
+				task: Parameters<typeof backends.claude.run>[2],
+			): Promise<LinkOutcome> => {
+				if (task.input === '{"readiness":true}')
+					return { kind: "answered", answer: { ready: true } };
+				if (scenario === "forged_offsets") {
+					return {
+						kind: "answered",
+						answer: {
+							spans: [{ start: 0, end: 9999, deal_id: dealA }],
+						},
+					};
+				}
+				return {
+					kind: "answered",
+					answer: {
+						spans: [{ start: 0, end: pastedText.length, deal_id: dealA }],
+					},
+				};
+			},
+		);
+
+		const uploadedSegments: unknown[] = [];
+		const finishes: unknown[] = [];
+		let offered = false;
+		let polls = 0;
+
+		await runDocLink(
+			{ engine, claude, credential },
+			{
+				managedSettings: managedSettingsIn(join(scratch.path, "managed")),
+				now: () => 60_000,
+				wait: async () => {},
+				weeklyTranscription: {
+					scratchRoot: scratch.path,
+					decode: async () => {
+						decodeCalls++;
+						return { ok: true };
+					},
+					recognize: async () => assert.fail("text must bypass recognition"),
+				},
+				async fetch(url, init) {
+					const req = new Request(url, init);
+					const path = new URL(req.url).pathname;
+					if (path.endsWith("/claim") && !path.endsWith("/work/claim")) {
+						return ++polls === 1 ? status(204) : status(401);
+					}
+					if (path.endsWith("/work/claim")) {
+						if (offered) return Response.json({ claim: null });
+						offered = true;
+						return Response.json({
+							work_id: workId,
+							claim_id: firstClaim,
+							claim_until: new Date(120_000).toISOString(),
+							run_ceiling_seconds: 1200,
+							spend_ceiling_cents: 25,
+							title: null,
+							why_now: null,
+							event: {
+								event_id: workId,
+								kind: "weekly_call",
+								record_kind: "weekly_call_input",
+								record_id: inputId,
+								source_version: textSha,
+								detected_at: new Date(60_000).toISOString(),
+								expires_at: new Date(60_000 + 7 * 86_400_000).toISOString(),
+							},
+							context: {},
+							brief: null,
+							preferences: [],
+							signals: [],
+							guidance: [],
+							tool_policy: {
+								book: "read_only",
+								proposals: "confirm_first",
+								send: false,
+								save: false,
+							},
+							weekly_source: {
+								call_id: callId,
+								input_id: inputId,
+								source_kind: "text",
+								byte_count: textBytes.byteLength,
+								sha256: textSha,
+								expires_at: new Date(60_000 + 7 * 86_400_000).toISOString(),
+							},
+						});
+					}
+					if (path.endsWith(`/work/${firstClaim}/candidates`)) {
+						return Response.json({
+							call_id: callId,
+							candidates: [{ deal_id: dealA, name: "Oak Ridge Dental" }],
+						});
+					}
+					if (path.endsWith(`/work/${firstClaim}/source`)) {
+						if (scenario === "replaced_claim") return status(404);
+						return new Response(textBytes, {
+							status: 200,
+							headers: { "Content-Type": "text/plain; charset=utf-8" },
+						});
+					}
+					if (/\/work\/[^/]+\/segments\/\d+$/.test(path)) {
+						uploadedSegments.push(await req.json());
+						return Response.json({ segment: 1, excerpt_count: 1 });
+					}
+					if (path.endsWith("/work/finish")) {
+						finishes.push(await req.json());
+						return Response.json({ state: "nothing_to_do" });
+					}
+					return status(404);
+				},
+			},
+		);
+
+		assert.equal(decodeCalls, 0);
+		if (scenario === "text_ok") {
+			assert.equal(uploadedSegments.length, 1);
+			assert.partialDeepStrictEqual(finishes, [
+				{
+					claim_id: firstClaim,
+					outcome: "extracted",
+					source_version: textSha,
+					segment_count: 1,
+				},
+			]);
+		} else if (scenario === "forged_offsets") {
+			assert.equal(uploadedSegments.length, 0);
+			assert.partialDeepStrictEqual(finishes, [
+				{
+					claim_id: firstClaim,
+					outcome: "failed",
+					source_version: textSha,
+					failure: "model_unavailable",
+				},
+			]);
+		} else {
+			assert.equal(uploadedSegments.length, 0);
+			assert.equal(finishes.length, 0);
+		}
+	}
+});

@@ -273,10 +273,12 @@ async function gatedAsset(request, env, gateRequest, path) {
   return gatedResponse(gate, await assetResponse(request, env, path, switches));
 }
 
-function secure(response, path, portalOrigin = null) {
+function secure(response, path, portalOrigin = null, view = null) {
   const headers = new Headers(response.headers);
   const capture = path === "/tours/day.html";
-  const microphone = capture || path === "/marketing.html";
+  const weeklyReview = path === "/monday-review.html";
+  const weeklyCapture = weeklyReview && view === "review";
+  const microphone = capture || weeklyCapture || path === "/marketing.html";
   const tourEditor = path === '/tours/route-editor.html';
   // This hash must match the inline script in workspace.html byte for byte.
   const scriptSource = path === '/workspace.html'
@@ -291,13 +293,14 @@ function secure(response, path, portalOrigin = null) {
     // Ask Doc previews a chosen photo from a local object URL before it is sent.
     `img-src 'self' data:${path === "/doc-chats.html" ? " blob:" : ""}`,
     "connect-src 'self' http://127.0.0.1:4682", "worker-src 'self'",
-    ...(capture ? ["media-src 'self' blob:"] : []),
+    ...(capture || weeklyCapture ? ["media-src 'self' blob:"] : []),
   ].join("; "));
   headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
   headers.set("x-content-type-options", "nosniff");
   headers.set("x-frame-options", tourEditor ? "SAMEORIGIN" : "DENY");
   headers.set("referrer-policy", portalOrigin ? "strict-origin" : "same-origin");
-  headers.set("permissions-policy", `camera=(), geolocation=(), microphone=${microphone ? "(self)" : "()"}, payment=(), usb=()`);
+  const displayCapture = weeklyReview ? `display-capture=${weeklyCapture ? "(self)" : "()"}, ` : "";
+  headers.set("permissions-policy", `camera=(), ${displayCapture}geolocation=(), microphone=${microphone ? "(self)" : "()"}, payment=(), usb=()`);
   headers.set("cross-origin-opener-policy", "same-origin");
   headers.set("cross-origin-resource-policy", "same-origin");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
@@ -346,6 +349,7 @@ async function assetResponse(request, env, path, switches) {
   if (!env?.ASSETS?.fetch) return json({ error: "app_assets_unavailable" }, 503);
   const url = new URL(request.url);
   const { pathname, search } = url;
+  const view = pathname === '/deals' ? url.searchParams.get('view') : null;
   url.pathname = path;
   url.search = "";
   const forwarded = new Headers({ accept: request.headers.get("accept") || "*/*" });
@@ -373,7 +377,7 @@ ${await response.text()}`;
   }
   const portal = path === '/pipeline.html' ? URL.parse(env.CLIENT_PORTAL_ORIGIN ?? '') : null;
   const portalOrigin = portal?.protocol === 'https:' && portal.origin === env.CLIENT_PORTAL_ORIGIN ? portal.origin : null;
-  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path, portalOrigin);
+  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path, portalOrigin, view);
   if (request.method !== 'GET' || !asset.ok || !path.endsWith('.html')) return asset;
   const workPage = (path === '/pipeline.html' && pathname === '/deals')
     || (path === '/business.html' && pathname === '/clients');
