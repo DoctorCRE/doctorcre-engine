@@ -263,6 +263,10 @@ async function pageGate(request, env, gateRequest) {
 
 // The page carries the session the gate verified, so its boot skips another /auth/session read.
 async function pageSession(response) {
+  if (!response.headers.get('content-type')?.startsWith('application/json')) {
+    cancelUnusedStream(response.body);
+    return null;
+  }
   try {
     return JSON.stringify(await response.json())
       .replace(/[<>&\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);

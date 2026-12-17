@@ -1074,6 +1074,11 @@ test("only a passed gate's HTML carries the session", async (t) => {
     ["/deals", undefined, { fetch: async () => json401() }],
     ["/deals", undefined, { fetch: async () => new Response("unavailable", { status: 503 }) }],
     ["/deals", undefined, { fetch: async () => new Response("not json") }],
+    [
+      "/deals",
+      undefined,
+      { fetch: async () => new Response("{", { headers: { "content-type": "application/json" } }) },
+    ],
     ["/deals", { method: "HEAD" }, { fetch: async () => session() }],
     ["/status", undefined, { fetch: async () => session() }],
     ["/js/app.js", undefined, { fetch: async () => session() }],
