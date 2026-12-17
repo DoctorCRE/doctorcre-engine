@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
-import { mountLiveChannel, mountLiveRefresh } from "../src/ui/live-channel.ts";
+import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { type CallPresence, joinWeeklyCall, mountLiveChannel, mountLiveRefresh } from "../src/ui/live-channel.ts";
 
 class FakeSocket {
   readyState = 0;
+  bufferedAmount = 0;
   sent: string[] = [];
   closeCode?: number;
 
@@ -538,4 +541,173 @@ test("a stalled handshake times out and sign-out retires the socket and its pend
   page.event("focus");
   page.tick(60_000);
   assert.equal(page.sockets.length, 2);
+});
+
+const call = "00000000-0000-4000-8000-000000000101";
+const clinic = "00000000-0000-4000-8000-000000000011";
+const dental = "00000000-0000-4000-8000-000000000012";
+const at = (x: number) => ({ dealId: clinic, anchor: "note" as const, x, y: 0.5 });
+const sentCalls = (socket: FakeSocket) =>
+  socket.sent.filter((frame) => frame !== "ping").map((frame) => JSON.parse(frame));
+
+function callTab(t: TestContext) {
+  const page = tab(t);
+  const views: CallPresence[] = [];
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  const reads = { count: 0 };
+  mountLiveRefresh(page.document, ["deal"], () => {
+    reads.count++;
+  });
+  const joined = joinWeeklyCall(page.document, call, (view) => views.push(view));
+  return { ...page, socket, views, joined, reads, shown: () => views.at(-1) };
+}
+
+test("a weekly call joins on the shell socket, renews while visible and throttles motion to the latest sample", (t) => {
+  const page = callTab(t);
+  page.joined.focus(clinic, "row");
+  assert.deepEqual(sentCalls(page.socket), [
+    { type: "call_join", sessionId: call },
+    { type: "call_focus", sessionId: call, dealId: null, field: null },
+    { type: "call_focus", sessionId: call, dealId: clinic, field: "row" },
+  ]);
+  page.socket.sent.length = 0;
+  page.joined.move(at(0.1));
+  page.tick(0);
+  for (const [wait, x] of [
+    [10, 0.2],
+    [20, 0.3],
+    [20, 0.4],
+  ] as const) {
+    page.tick(wait);
+    page.joined.move(at(x));
+  }
+  page.tick(10);
+  page.socket.bufferedAmount = 1;
+  page.joined.move(at(0.6));
+  page.tick(60);
+  page.socket.bufferedAmount = 0;
+  page.joined.move(at(0.7));
+  page.tick(60);
+  assert.deepEqual(
+    sentCalls(page.socket).map(({ x }) => x),
+    [0.1, 0.4, 0.7],
+    "one sample per 60 ms and none while the socket is backed up",
+  );
+  page.joined.move(null);
+  assert.deepEqual(sentCalls(page.socket).at(-1), { type: "call_clear", sessionId: call });
+  page.socket.sent.length = 0;
+  page.tick(20_000);
+  assert.deepEqual(sentCalls(page.socket), [{ type: "call_renew", sessionId: call }]);
+  page.visibility(true);
+  assert.equal(page.socket.closeCode, 1000);
+  page.socket.closed();
+  page.tick(20_000);
+  assert.deepEqual(sentCalls(page.socket), [{ type: "call_renew", sessionId: call }], "no renewal while hidden");
+  page.visibility(false);
+  const next = page.latest();
+  next.open();
+  next.receive({ ...hello, seq: 4 });
+  assert.deepEqual(sentCalls(next), [
+    { type: "call_join", sessionId: call },
+    { type: "call_focus", sessionId: call, dealId: clinic, field: "row" },
+  ]);
+  assert.equal(page.reads.count, 0, "call frames never reread views");
+});
+
+test("peer pointers follow the hub, clear when stale and never return on their own", (t) => {
+  const page = callTab(t);
+  const pointer = { type: "call_pointer", sessionId: call, partner: "dell", ...at(0.25) };
+  page.socket.receive(pointer);
+  assert.equal(page.views.length, 0, "no pointer from someone not present");
+  page.socket.receive({
+    type: "call_presence",
+    sessionId: call,
+    peers: [{ partner: "dell", dealId: dental, field: "note" }],
+  });
+  page.socket.receive(pointer);
+  assert.deepEqual(page.shown(), {
+    peers: [{ partner: "dell", dealId: dental, field: "note" }],
+    pointers: [{ partner: "dell", ...at(0.25) }],
+  });
+  page.tick(3_000);
+  assert.deepEqual(page.shown()?.pointers, [], "a still pointer hides after 3 s");
+  page.socket.receive(pointer);
+  page.socket.receive({ type: "call_clear", sessionId: call, partner: "dell" });
+  assert.deepEqual(page.shown()?.pointers, []);
+  page.socket.receive(pointer);
+  page.socket.receive({ type: "call_presence", sessionId: "00000000-0000-4000-8000-000000000102", peers: [] });
+  assert.equal(page.shown()?.pointers.length, 1, "another call's list is ignored");
+
+  page.socket.sent.length = 0;
+  page.socket.receive({ type: "call_resync" });
+  assert.deepEqual(page.shown(), { peers: [{ partner: "dell", dealId: dental, field: "note" }], pointers: [] });
+  assert.deepEqual(
+    sentCalls(page.socket).map(({ type }) => type),
+    ["call_join", "call_focus"],
+  );
+  page.tick(56_999);
+  assert.equal(page.shown()?.peers.length, 1, "kept until its lease ends");
+  page.tick(1);
+  assert.deepEqual(page.shown(), { peers: [], pointers: [] });
+
+  page.socket.receive({
+    type: "call_presence",
+    sessionId: call,
+    peers: [{ partner: "dell", dealId: null, field: null }],
+  });
+  page.socket.receive(pointer);
+  page.socket.receive({ type: "call_presence", sessionId: call, peers: [] });
+  assert.deepEqual(page.shown(), { peers: [], pointers: [] });
+  page.socket.receive({
+    type: "call_presence",
+    sessionId: call,
+    peers: [{ partner: "dell", dealId: clinic, field: "row" }],
+  });
+  page.socket.receive(pointer);
+  page.socket.close(4000);
+  page.socket.closed();
+  assert.deepEqual(page.shown()?.pointers, [], "a lost socket clears pointers");
+
+  page.socket.receive({ type: "call_closed", sessionId: call });
+  page.event("doctorcre-session-invalidated");
+  page.joined.move(at(0.5));
+  page.joined.leave();
+  page.tick(60_000);
+  assert.equal(page.socket.sent.filter((frame) => frame.includes("call_pointer")).length, 0);
+});
+
+test("leaving stops the call and its renewals", (t) => {
+  const page = callTab(t);
+  page.socket.sent.length = 0;
+  page.joined.leave();
+  assert.deepEqual(sentCalls(page.socket), [{ type: "call_leave", sessionId: call }]);
+  page.socket.receive({ type: "call_resync" });
+  page.tick(20_000);
+  assert.deepEqual(sentCalls(page.socket), [{ type: "call_leave", sessionId: call }]);
+});
+
+test("a hidden tab does not answer a resync", (t) => {
+  const other = callTab(t);
+  other.socket.sent.length = 0;
+  other.visibility(true);
+  other.socket.receive({ type: "call_resync" });
+  assert.deepEqual(sentCalls(other.socket), [], "only visible tabs rejoin");
+  assert.equal(other.sockets.length, 1);
+});
+
+test("a page bundle reuses the shell's live channel module instead of a second tab map", async () => {
+  const entry = "src/ui/synthetic-call-page";
+  const read = async (path: string) => {
+    if (path === `${entry}.tsx`) throw Error(`Missing generated module input ${path}`);
+    if (path === `${entry}.ts`) return 'export { joinWeeklyCall } from "./live-channel";';
+    return readFile(new URL(`../${path}`, import.meta.url), "utf8");
+  };
+  const page = (await uiBundle(read, entry)).toString();
+  assert.match(page, /from"\.\/ui-live-channel\.generated\.js"/);
+  assert.doesNotMatch(page, /WeakMap|Changes show when you come back/);
+  const shell = (await uiBundle(read, "src/ui/live-channel.ts")).toString();
+  assert.match(shell, /Changes show when you come back/);
 });

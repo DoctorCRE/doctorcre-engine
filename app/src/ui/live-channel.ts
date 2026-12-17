@@ -1,4 +1,10 @@
-import type { LiveFrame, LiveNoticeFrame } from "../../../shared/live.ts";
+import {
+  type CallHubMessage,
+  type CallTabMessage,
+  type LiveFrame,
+  type LiveNoticeFrame,
+  parseCallHubMessage,
+} from "../../../shared/live.ts";
 import { reportAppFailure } from "./failure-report.ts";
 
 const IDLE_MS = 30 * 60_000;
@@ -6,6 +12,10 @@ const PING_MS = 30_000;
 const MAX_TRIES = 8;
 const MAX_DELAY_MS = 60_000;
 const NOT_LIVE_HINT = "Changes show when you come back to this tab or reload";
+const CALL_RENEW_MS = 20_000;
+const CALL_LEASE_MS = 60_000;
+const CALL_MOTION_MS = 60;
+const POINTER_IDLE_MS = 3_000;
 
 const directory = ["clients", "vendors", "relationships", "contact-reasons", "search"] as const;
 const dealViews = ["deals-board", "deal", "pipeline", "home-deals", "home-drop-reasons"] as const;
@@ -102,15 +112,166 @@ type QueryKey = (typeof topics)[Exclude<Topic, "day">][number];
 type Cursor = { epoch: string; seq: number };
 type Reader = (notice?: LiveNoticeFrame) => void | Promise<void>;
 type View = { keys: readonly QueryKey[]; read: Reader; onResume?: () => void | Promise<void> };
+type CallPeer = Extract<CallHubMessage, { type: "call_presence" }>["peers"][number];
+type CallFocus = Omit<CallPeer, "partner">;
+export type CallPointer = Omit<Extract<CallHubMessage, { type: "call_pointer" }>, "type" | "sessionId">;
+export type PointerSample = Omit<CallPointer, "partner">;
+export type CallPresence = { readonly peers: readonly CallPeer[]; readonly pointers: readonly CallPointer[] };
+type Call = { rejoin(): void; receive(message: CallHubMessage): void; lost(): void; stop(): void };
+type Tab = { views: Set<View>; mounted: boolean; socket?: WebSocket | undefined; call?: Call | undefined };
 
-const tabs = new WeakMap<Document, { views: Set<View>; mounted: boolean }>();
+const tabs = new WeakMap<Document, Tab>();
 
 function tabFor(root: Document) {
   const existing = tabs.get(root);
   if (existing) return existing;
-  const tab = { views: new Set<View>(), mounted: false };
+  const tab: Tab = { views: new Set<View>(), mounted: false };
   tabs.set(root, tab);
   return tab;
+}
+
+function sendCall(tab: Tab, message: CallTabMessage) {
+  if (tab.socket?.readyState !== 1) return false;
+  tab.socket.send(JSON.stringify(message));
+  return true;
+}
+
+// Joins the weekly call on the tab's one socket; only ids, a field and fractions cross it.
+export function joinWeeklyCall(root: Document, sessionId: string, onPresence: (presence: CallPresence) => void) {
+  const tab = tabFor(root);
+  tab.call?.stop();
+  const view = root.defaultView;
+  if (!view) throw Error("A weekly call needs a window");
+  const win: Window = view;
+  let focus: CallFocus = { dealId: null, field: null };
+  const peers = new Map<CallPeer["partner"], { peer: CallPeer; timer: number }>();
+  const pointers = new Map<CallPeer["partner"], { pointer: CallPointer; timer: number }>();
+  let sample: PointerSample | undefined;
+  let motionAt = -Infinity;
+  let motionTimer: number | undefined;
+  let renewTimer: number | undefined;
+
+  const send = (message: CallTabMessage) => sendCall(tab, message);
+  const show = () =>
+    onPresence({
+      peers: [...peers.values()].map(({ peer }) => peer),
+      pointers: [...pointers.values()].map(({ pointer }) => pointer),
+    });
+  function drop<T>(map: Map<CallPeer["partner"], { timer: number } & T>, partner?: CallPeer["partner"]) {
+    for (const [key, { timer }] of map) {
+      if (partner && key !== partner) continue;
+      win.clearTimeout(timer);
+      map.delete(key);
+    }
+  }
+  function renew() {
+    win.clearTimeout(renewTimer);
+    // eslint-disable-next-line no-restricted-syntax -- Only one renewal per joined tab; a failed send ends the chain.
+    renewTimer = win.setTimeout(() => {
+      if (send({ type: "call_renew", sessionId })) renew();
+    }, CALL_RENEW_MS);
+  }
+  function flushMotion() {
+    motionTimer = undefined;
+    const next = sample;
+    sample = undefined;
+    // A backed-up socket drops motion rather than queue stale positions.
+    if (!next || !tab.socket || tab.socket.bufferedAmount > 0) return;
+    if (send({ type: "call_pointer", sessionId, ...next })) motionAt = Date.now();
+  }
+
+  const call: Call = {
+    rejoin() {
+      if (!send({ type: "call_join", sessionId })) return;
+      send({ type: "call_focus", sessionId, ...focus });
+      renew();
+    },
+    receive(message) {
+      if (message.type === "call_resync") {
+        drop(pointers);
+        show();
+        call.rejoin();
+        return;
+      }
+      if (message.sessionId !== sessionId) return;
+      if (message.type === "call_closed") {
+        call.stop();
+        show();
+      } else if (message.type === "call_presence") {
+        const present = new Set(message.peers.map(({ partner }) => partner));
+        for (const partner of peers.keys()) if (!present.has(partner)) drop(peers, partner);
+        for (const partner of pointers.keys()) if (!present.has(partner)) drop(pointers, partner);
+        for (const peer of message.peers) {
+          drop(peers, peer.partner);
+          // eslint-disable-next-line no-restricted-syntax -- A peer the hub stops confirming leaves after its lease.
+          const timer = win.setTimeout(() => {
+            drop(peers, peer.partner);
+            drop(pointers, peer.partner);
+            show();
+          }, CALL_LEASE_MS);
+          peers.set(peer.partner, { peer, timer });
+        }
+        show();
+      } else if (message.type === "call_clear") {
+        drop(pointers, message.partner);
+        show();
+      } else if (peers.has(message.partner)) {
+        const { partner, dealId, anchor, x, y } = message;
+        const pointer = { partner, dealId, anchor, x, y };
+        drop(pointers, partner);
+        // eslint-disable-next-line no-restricted-syntax -- A still pointer hides after a short pause.
+        const timer = win.setTimeout(() => {
+          drop(pointers, pointer.partner);
+          show();
+        }, POINTER_IDLE_MS);
+        pointers.set(pointer.partner, { pointer, timer });
+        show();
+      }
+    },
+    lost() {
+      win.clearTimeout(renewTimer);
+      if (pointers.size) {
+        drop(pointers);
+        show();
+      }
+    },
+    stop() {
+      win.clearTimeout(renewTimer);
+      win.clearTimeout(motionTimer);
+      drop(peers);
+      drop(pointers);
+      if (tab.call === call) tab.call = undefined;
+    },
+  };
+  tab.call = call;
+  call.rejoin();
+
+  return {
+    focus(dealId: string | null, field: CallFocus["field"]) {
+      focus = { dealId, field };
+      if (tab.call === call) send({ type: "call_focus", sessionId, ...focus });
+    },
+    move(next: PointerSample | null) {
+      if (tab.call !== call) return;
+      if (!next) {
+        sample = undefined;
+        win.clearTimeout(motionTimer);
+        motionTimer = undefined;
+        send({ type: "call_clear", sessionId });
+        return;
+      }
+      sample = next;
+      if (motionTimer !== undefined) return;
+      // eslint-disable-next-line no-restricted-syntax -- Throttle motion to the latest sample every 60 ms.
+      motionTimer = win.setTimeout(flushMotion, Math.max(0, motionAt + CALL_MOTION_MS - Date.now()));
+    },
+    leave() {
+      if (tab.call !== call) return;
+      send({ type: "call_leave", sessionId });
+      call.stop();
+      show();
+    },
+  };
 }
 
 export function mountLiveRefresh(
@@ -214,6 +375,8 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
   function close(reason: "paused" | "failed") {
     win.clearTimeout(socketTimer);
     if (!connection || connection.closing) return;
+    tab.socket = undefined;
+    tab.call?.lost();
     connection.closing = reason;
     connection.socket.close(reason === "paused" ? 1000 : 4000);
   }
@@ -282,6 +445,11 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
         awaitingPong = false;
         return;
       }
+      const call = parseCallHubMessage(event.data);
+      if (call) {
+        tab.call?.receive(call);
+        return;
+      }
       const frame = parseFrame(event.data);
       if (!frame) return;
       if (frame.type === "notice") {
@@ -297,6 +465,8 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
         win.clearTimeout(socketTimer);
         // eslint-disable-next-line no-restricted-syntax -- One heartbeat starts after the server handshake, cleared on close.
         socketTimer = win.setTimeout(beat, PING_MS);
+        tab.socket = socket;
+        tab.call?.rejoin();
       }
       const refresh = !cursor || frame.type === "reset";
       cursor = { epoch: frame.epoch, seq: frame.seq };
@@ -307,6 +477,10 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
     socket.onclose = () => {
       const paused = connection?.closing === "paused";
       connection = undefined;
+      if (tab.socket === socket) {
+        tab.socket = undefined;
+        tab.call?.lost();
+      }
       win.clearTimeout(socketTimer);
       if (paused) connect();
       else scheduleAttempt();
@@ -385,6 +559,7 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
     () => {
       listeners.abort();
       leave();
+      tab.call?.stop();
       tab.views.clear();
       status.textContent = "";
     },
