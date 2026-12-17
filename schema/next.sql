@@ -1995,7 +1995,7 @@ create table proposal (
 	kind text not null check (kind in ('next_step', 'next_step_done', 'phase_move', 'new_lead', 'lead_stage_move', 'file_to_deal', 'possible_new_deal', 'email_lead', 'log_call', 'workflow_step')),
 	activity_id uuid,
 	activity_kind text constraint proposal_activity_kind_check
-		check (activity_kind in ('email', 'call', 'meeting') or (activity_kind = 'note' and kind = 'next_step_done')),
+		check (activity_kind in ('email', 'call', 'meeting') or (activity_kind = 'note' and kind in ('next_step_done', 'next_step', 'phase_move'))),
 	candidate_id uuid unique references candidate,
 	evidence text not null check (evidence ~ '\S'),
 	proposed_by_job text not null references job,
@@ -2060,7 +2060,7 @@ create table proposal (
 		or superseded_reason = case when decided_by_user_id is null then 'Moved to Leads' else 'Filing decided' end
 		else superseded_reason is null end) is true),
 	constraint proposal_stated_phase check (case when phase_stated then
-		kind = 'phase_move' and activity_kind in ('call', 'meeting') else phase_on is null end),
+		kind = 'phase_move' and activity_kind in ('call', 'meeting', 'note') else phase_on is null end),
 	constraint proposal_held_step check (case when kind = 'next_step_done' then
 		next_step_id is not null and step_seen_at is not null else next_step_id is null and step_seen_at is null end),
 	constraint proposal_kept_date check (not keeps_deal_date or

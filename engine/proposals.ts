@@ -266,7 +266,7 @@ export async function storeProposal(
 	if (
 		(stated &&
 			(r.kind !== "phase_move" ||
-				!["call", "meeting"].includes(activity.kind))) ||
+				!["call", "meeting", "note"].includes(activity.kind))) ||
 		(r.on && !stated)
 	)
 		return fail(400, "invalid_field_value", { fields: ["to", "on"] });

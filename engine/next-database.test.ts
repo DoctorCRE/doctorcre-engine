@@ -9060,8 +9060,67 @@ const SHARED_PROPOSAL_REFUSALS: [string, string, Refusal][] = [
 		"proposal_activity_id_activity_kind_fkey",
 	],
 	[
-		"note source",
-		newProposal({ activity_id: NOTE, activity_kind: "note" }),
+		"file_to_deal from note",
+		newProposal({
+			kind: "file_to_deal",
+			activity_id: NOTE,
+			activity_kind: "note",
+			what: null,
+		}),
+		"proposal_activity_kind_check",
+	],
+	[
+		"log_call from note",
+		newProposal({
+			kind: "log_call",
+			activity_id: NOTE,
+			activity_kind: "note",
+			what: "Called about the counter",
+		}),
+		"proposal_activity_kind_check",
+	],
+	[
+		"email_lead from note",
+		`${asJob("mail_capture", USER)};
+			insert into candidate (id, source, source_key, source_row, name, qualification)
+				values ('${id(902)}', 'outlook-intake', 'example-note-email-lead', '{"address":"note-lead@example.test"}'::jsonb, 'Example Lead', 'Asked for space');
+			${newProposal({
+				kind: "email_lead",
+				candidate_id: id(902),
+				activity_id: NOTE,
+				activity_kind: "note",
+				deal_id: null,
+				what: null,
+			})}`,
+		"proposal_activity_kind_check",
+	],
+	[
+		"new_lead from note",
+		newProposal({
+			kind: "new_lead",
+			activity_id: NOTE,
+			activity_kind: "note",
+			deal_id: null,
+			party_id: DOCTOR,
+			what: null,
+			to_stage: "new",
+			how_found: "referral",
+		}),
+		"proposal_activity_kind_check",
+	],
+	[
+		"lead_stage_move from note",
+		newProposal({
+			kind: "lead_stage_move",
+			activity_id: NOTE,
+			activity_kind: "note",
+			deal_id: null,
+			party_id: DOCTOR,
+			what: null,
+			from_stage: "new",
+			to_stage: "qualified",
+			strength: "strong",
+		}),
 		"proposal_activity_kind_check",
 	],
 	[
@@ -9142,6 +9201,66 @@ for (const [label, sql, refusal] of SHARED_PROPOSAL_REFUSALS) {
 			await assert.rejects(db.query(sql), expected(refusal));
 		}));
 }
+
+test("note proposals allow next_step_done, next_step, and stated or inferred phase_move", () =>
+	rolledBack(async () => {
+		const noteDeal = id(903);
+		const overdue = id(904);
+		await db.query(`${asJob("old_system")};
+			insert into deal (id, name, kind, owner_user_id) values ('${noteDeal}', 'Example Note Proposal Deal', 'lease', '${USER}');
+			insert into activity_about (activity_id, deal_id) values ('${NOTE}', '${noteDeal}');
+			insert into next_step (id, deal_id, owner_party_id, what, due_on)
+				values ('${overdue}', '${noteDeal}', '${USER}', 'Send the survey', '2026-03-01');
+			${newProposal({ id: id(905), kind: "next_step_done", activity_id: NOTE, activity_kind: "note", deal_id: noteDeal, what: null, next_step_id: overdue })};
+			${newProposal({ id: id(906), kind: "next_step", activity_id: NOTE, activity_kind: "note", deal_id: noteDeal, what: "Send revised LOI" })};
+			${newProposal({ id: id(907), kind: "phase_move", activity_id: NOTE, activity_kind: "note", deal_id: noteDeal, what: null, from_phase: "legal", to_phase: "negotiation" })};
+			${asJob("agent", USER)};
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, from_phase, to_phase, phase_stated, phase_on, reason)
+				values ('${id(908)}', 'phase_move', '${NOTE}', 'note', 'Client backed out', 'agent', '${noteDeal}', 'legal', 'dead', true, '2026-03-21', 'Picked another suite')`);
+		const { rows } = await db.query(
+			`select id, kind, activity_kind, phase_stated, phase_on::text
+			from proposal where id = any($1::uuid[]) order by id`,
+			[[id(905), id(906), id(907), id(908)]],
+		);
+		assert.deepEqual(rows, [
+			{
+				id: id(905),
+				kind: "next_step_done",
+				activity_kind: "note",
+				phase_stated: false,
+				phase_on: null,
+			},
+			{
+				id: id(906),
+				kind: "next_step",
+				activity_kind: "note",
+				phase_stated: false,
+				phase_on: null,
+			},
+			{
+				id: id(907),
+				kind: "phase_move",
+				activity_kind: "note",
+				phase_stated: false,
+				phase_on: null,
+			},
+			{
+				id: id(908),
+				kind: "phase_move",
+				activity_kind: "note",
+				phase_stated: true,
+				phase_on: "2026-03-21",
+			},
+		]);
+		await assert.rejects(
+			db.query(
+				`${asJob("agent", USER)};
+				insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, phase_stated)
+				values ('${id(909)}', 'next_step', '${NOTE}', 'note', 'Note text', 'agent', '${DEAL}', 'Follow up', true)`,
+			),
+			expected("proposal_stated_phase"),
+		);
+	}));
 
 const REPLY = id(950);
 const newReply = (row: Record<string, string> = {}) =>
@@ -12355,6 +12474,7 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 			"add-doc-loop.sql",
 			"add-weekly-call-updates.sql",
 			"add-deal-note-triage.sql",
+			"widen-note-proposal-kinds.sql",
 		])
 			await promisify(execFile)("psql", [
 				"-X",

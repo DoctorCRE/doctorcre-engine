@@ -32,6 +32,10 @@ before(async () => {
 	await db.query(`
 		alter table next.activity drop constraint activity_kind_check,
 			add constraint activity_kind_check check (kind in ('email', 'call', 'meeting', 'note'));
+		alter table next.proposal drop constraint proposal_activity_kind_check,
+			add constraint proposal_activity_kind_check check (activity_kind in ('email', 'call', 'meeting') or (activity_kind = 'note' and kind = 'next_step_done')),
+			drop constraint proposal_stated_phase,
+			add constraint proposal_stated_phase check (case when phase_stated then kind = 'phase_move' and activity_kind in ('call', 'meeting') else phase_on is null end);
 		alter table next.commission drop column fee_rate;
 		alter table next.proposal drop column doc_work_id;
 		alter table next.reply_draft drop column doc_work_id;

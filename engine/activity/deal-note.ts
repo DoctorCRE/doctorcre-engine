@@ -3,9 +3,11 @@ import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "../answer.ts";
 import { assignProposalRelease } from "../attention-sweeps.ts";
 import { isCalendarDate } from "../calendar-date.ts";
+import { DocNotices } from "../live/doc-notices.ts";
+import type { LiveChannelBinding } from "../live/session.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { ACTING_USER } from "../next-save.ts";
+import { ACTING_USER, type Stamp } from "../next-save.ts";
 import { createStep } from "../next-steps.ts";
 import {
 	type Fitted,
@@ -16,7 +18,7 @@ import {
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import { isUuid } from "../uuid.ts";
-import { recordActivity } from "./next-record.ts";
+import { queueDealNoteTriage, recordActivity } from "./next-record.ts";
 
 const DEAL_NOTE = {
 	idempotency_key: isUuid,
@@ -28,6 +30,7 @@ const DEAL_NOTE = {
 async function recordDealNote(
 	tx: Transaction<DB>,
 	{ idempotency_key, deal_id, text, plan }: Fitted<typeof DEAL_NOTE>,
+	stamp: Stamp,
 ) {
 	const deal = await tx
 		.selectFrom("deal")
@@ -46,6 +49,7 @@ async function recordDealNote(
 		reached: null,
 		email: null,
 	});
+	await queueDealNoteTriage(tx, activity_id, stamp);
 	if (plan) {
 		const { next_step_id } = await createStep(tx, {
 			deal_id,
@@ -98,18 +102,20 @@ async function recordDealNote(
 	};
 }
 
-export const dealNoteDoor = new Hono<NextSaveEnv>().post(
-	"/activities/deal-note",
-	async (c) => {
-		const stamp = c.get("stamp");
-		if (stamp.job !== "agent" || !stamp.for_user)
-			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
-		return answerNextSave(
-			c,
-			"add-deal-note",
-			(body) => fit(body, DEAL_NOTE, ["idempotency_key", "deal_id", "text"]),
-			recordDealNote,
-			201,
-		);
-	},
-);
+export const dealNoteDoor = new Hono<
+	NextSaveEnv & { Bindings: { LIVE_CHANNEL?: LiveChannelBinding } }
+>().post("/activities/deal-note", async (c) => {
+	const stamp = c.get("stamp");
+	if (stamp.job !== "agent" || !stamp.for_user)
+		return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+	const live = new DocNotices(c.env.LIVE_CHANNEL);
+	const response = await answerNextSave(
+		c,
+		"add-deal-note",
+		(body) => fit(body, DEAL_NOTE, ["idempotency_key", "deal_id", "text"]),
+		live.watch((tx, args) => recordDealNote(tx, args, stamp)),
+		201,
+	);
+	if (response.ok) await live.publish();
+	return response;
+});
