@@ -8,8 +8,9 @@ import {
 import type { OpportunityCheckIn } from "../../shared/opportunities.ts";
 import { practiceContactHeld } from "../contact-holds.ts";
 import { homeContact } from "../home-contact.ts";
-import { homeDay, visibleLeadReminder } from "../home-steps.ts";
+import { homeDay } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
+import { earlyConfirmedLeadChange } from "../opportunities/timing.ts";
 import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
 	agendaReader,
@@ -41,25 +42,85 @@ const OPEN_STAGES = [
 
 const today = chicagoDay(sql`now()`);
 
+const visibleLeadRemindersCtes = (homeOwner: RawBuilder<unknown>) => sql`,
+	candidate_lead_steps as materialized (
+		select s.id, s.party_id, s.owner_party_id, s.what, s.due_on, accepted.decided_at as accepted_at
+		from next_step s
+		join app_user u on u.id = s.owner_party_id and u.is_account_partner
+		left join home_mark m on m.user_id = s.owner_party_id and m.item_id = s.id
+			and m.item_kind = 'next_step'
+		left join proposal accepted on accepted.id = s.id and accepted.kind = 'next_step'
+			and accepted.status = 'accepted' and accepted.party_id = s.party_id
+		where s.status = 'open' and isfinite(s.due_on)
+			and s.party_id is not null and s.owner_party_id = ${homeOwner}
+			and s.call_activity_id is null and s.item_title is null
+			and s.deal_id is null and s.property_id is null
+			and (s.hold_until is null or s.hold_until <= ${homeDay})
+			and m.disposition is distinct from 'dropped'
+			and (m.snoozed_until is null or m.snoozed_until <= now())
+			and m.waiting_reason is null
+			and exists (
+				select from party_role r where r.party_id = s.party_id and r.role = 'lead'
+					and r.stage <> 'archived' and (r.owner_user_id is null or r.owner_user_id = s.owner_party_id)
+			)
+	),
+	lead_step_keys as materialized (
+		select distinct jsonb_build_object('id', id) as record
+		from candidate_lead_steps where accepted_at is null
+	),
+	lead_step_change_rows as materialized (
+		select c.record, c.id, c.changed_at
+		from change c
+		where exists (select from lead_step_keys)
+			and c.table_name = 'next_step' and c.action = 'insert'
+			and c.changed_by_user_id is not null
+	),
+	lead_step_inserts as (
+		select distinct on (c.record ->> 'id') c.record ->> 'id' as step_id, c.changed_at
+		from lead_step_change_rows c
+		join lead_step_keys keys on keys.record = c.record
+		order by c.record ->> 'id', c.id
+	),
+	visible_lead_reminders as (
+		select s.party_id, s.owner_party_id
+		from candidate_lead_steps s
+		left join lead_step_inserts ins on ins.step_id = s.id::text
+		where coalesce(s.accepted_at, ins.changed_at) is not null
+			and (s.due_on <= ${homeDay}
+				or ${earlyConfirmedLeadChange(sql`now()`, sql`coalesce(s.accepted_at, ins.changed_at)`)} is not null)
+	)`;
+
 export const dueQuietSubjects = (
 	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 	scope: "all" | "lead" = "all",
 	homeOwner?: RawBuilder<unknown>,
 	steps = openPartySteps(),
-) => sql`with open_steps as materialized (
-		select n.party_id,
-			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date,
-			bool_or(hint.party_id is null or edited.record is not null) as has_regular_step
+) => sql`with raw_open_steps as materialized (
+		select n.id, n.party_id, n.due_on, hint.party_id is not null as is_hint
 		from (${steps}) n
 		-- Only an untouched copied date overrides lead cadence.
 		left join outside_id hint on hint.party_id = n.party_id and hint.source = 'old_system_lead'
 			and n.id = md5('old_system:lead:' || hint.value || ':follow_up')::uuid
-		left join (
-			select distinct record from change where table_name = 'next_step' and action = 'update'
-		) edited on hint.party_id is not null and edited.record = jsonb_build_object('id', n.id)
+	), hint_keys as materialized (
+		select distinct jsonb_build_object('id', id) as record from raw_open_steps where is_hint
+	), edited_hint_rows as materialized (
+		select c.record
+		from change c
+		where exists (select from hint_keys)
+			and c.table_name = 'next_step' and c.action = 'update'
+	), edited_hint_steps as (
+		select distinct c.record ->> 'id' as step_id
+		from edited_hint_rows c
+		join hint_keys keys on keys.record = c.record
+	), open_steps as materialized (
+		select n.party_id,
+			min(n.due_on) filter (where n.is_hint and edited.step_id is null) as next_action_date,
+			bool_or(not n.is_hint or edited.step_id is not null) as has_regular_step
+		from raw_open_steps n
+		left join edited_hint_steps edited on edited.step_id = n.id::text
 		group by n.party_id
-	), subjects as (
+	)${homeOwner ? visibleLeadRemindersCtes(homeOwner) : sql``}, subjects as (
 		select r.role as subject_type, coalesce(legacy.value, p.id::text) as subject_id, p.id as party_id,
 			coalesce(legacy.registry_ref, vendor.ref, legacy.value, p.id::text) as ref,
 			p.name, r.owner_user_id as owner_id, u.slug as owner, null::uuid as client_id,
@@ -78,6 +139,7 @@ export const dueQuietSubjects = (
 			where party_id = p.id and source = 'old_system_ref' and value like 'V-%'
 		) vendor on r.role = 'vendor'
 		where (${ownerSlug}::text is null or u.slug = ${ownerSlug}::text)
+			${homeOwner ? sql`and r.owner_user_id = ${homeOwner}` : sql``}
 			${scope === "lead" ? sql`and r.role = 'lead'` : sql``}
 			and ((r.role = 'lead' and r.stage = any(${OPEN_STAGES}::text[])
 				and ${isProspect(sql.ref("p.id"))}
@@ -87,17 +149,7 @@ export const dueQuietSubjects = (
 				${
 					homeOwner
 						? sql`and (r.owner_user_id is null or (p.id, r.owner_user_id) not in (
-						select s.party_id, s.owner_party_id
-						from next_step s
-						join app_user u on u.id = s.owner_party_id and u.is_account_partner
-						left join home_mark m on m.user_id = s.owner_party_id and m.item_id = s.id
-							and m.item_kind = 'next_step'
-						where s.status = 'open' and isfinite(s.due_on)
-							and s.party_id is not null and s.owner_party_id is not null
-							and (s.hold_until is null or s.hold_until <= ${homeDay})
-							and m.disposition is distinct from 'dropped'
-							and (m.snoozed_until is null or m.snoozed_until <= now())
-							and ${visibleLeadReminder()}
+						select party_id, owner_party_id from visible_lead_reminders
 					))`
 						: sql`and steps.has_regular_step is not true`
 				})

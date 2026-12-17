@@ -25,7 +25,14 @@ import type { TimelinePhase } from "./timeline.tsx";
 import { dayOf } from "./timeline-scale.ts";
 
 const TRACK = ["research", "site_selection", "negotiation", "legal", "due_diligence", "closing"] as const;
+const PAST_NEGOTIATION = new Set<string>(["legal", "due_diligence", "closing"]);
 export type TrackPhase = (typeof TRACK)[number];
+type DealLifecycle = "active" | "closed" | "lost";
+
+function dealLifecycle(deal: Pick<CommandCenterInput["deal"], "phase" | "outcome">): DealLifecycle {
+  if (deal.phase !== "closed") return "active";
+  return deal.outcome === "lost" ? "lost" : "closed";
+}
 
 type PlanRow = Plan["rows"][number];
 type TodoRow = Extract<PlanRow, { kind: "todo" }>;
@@ -214,6 +221,7 @@ export type AskDocSkill = "compare_lois" | "client_website";
 type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
 export type CommandCenter = {
   dealName: string;
+  dealState: DealLifecycle;
   phases: PhaseView[];
   /** A finished step a Home link opens the deal on. */
   completedStep: StepView | null;
@@ -434,8 +442,14 @@ function unplannedSteps(input: CommandCenterInput, rows: readonly PlanRow[]): St
   );
 }
 
-function phaseMeta(state: PhaseView["state"], span: Plan["phases"][number] | undefined, today: string, counts: string) {
-  if (state === "ended") return counts;
+function phaseMeta(
+  state: PhaseView["state"],
+  span: Plan["phases"][number] | undefined,
+  today: string,
+  counts: string,
+  doneTodos: number,
+) {
+  if (state === "ended") return doneTodos > 0 ? counts : "";
   if (state === "done") return span?.to_on ? `Done ${dayText(span.to_on, today)}` : "Done";
   if (state === "active") {
     const day = span?.from_on ? `Day ${daysUntil(today, span.from_on) + 1}` : null;
@@ -455,7 +469,7 @@ function workflowCards(checklist: CommandCenterInput["checklist"]) {
   return cards;
 }
 
-function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
+function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLifecycle): PhaseView[] {
   const index = trackIndex(input.deal.phase);
   const current = shownPhase(input.deal.phase);
   const titles = new Map<string, string>(
@@ -464,7 +478,7 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
       return step.id && title ? [[step.id, title]] : [];
     }),
   );
-  const ended = input.deal.phase === "closed";
+  const ended = lifecycle !== "active";
   const planRows = plan?.rows ?? [];
   const todoRows = planRows.filter((row) => row.kind === "todo");
   const parents = new Map(
@@ -482,12 +496,13 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
     const todos = mine.filter((row) => row.kind === "todo" && row.state !== "skipped");
     const todoProgress = { done: todos.filter((row) => row.state === "done").length, total: todos.length };
     let state: PhaseView["state"] = position < index ? "done" : position === index ? "active" : "upcoming";
-    if (ended && input.deal.outcome === "lost") {
+    if (lifecycle === "lost") {
       // Ending a phase records the exit even when that exit was a loss.
       state = span?.to_on && todoProgress.total > 0 && todoProgress.done === todoProgress.total ? "done" : "ended";
     }
     const done = mine.filter((row) => row.state === "done").map((row) => row.view);
-    const open = mine.filter((row) => row.state === "open");
+    // Ended deals keep explicit partner next steps visible without surfacing unchecked template to-dos.
+    const open = mine.filter((row) => row.state === "open" && (!ended || row.kind === "step"));
     const skipped = mine.filter((row) => row.state === "skipped").map((row) => row.view);
     // A prospect's open step leads the phase it opens on, so it can be marked done there.
     const leads = state === "active" || (index < 0 && key === current);
@@ -503,7 +518,7 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
       key,
       name: PHASES[key],
       state,
-      meta: phaseMeta(state, span, input.today, counts),
+      meta: phaseMeta(state, span, input.today, counts, todoProgress.done),
       todoProgress,
       done,
       active: lead?.view ?? null,
@@ -516,9 +531,16 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
   });
 }
 
-function criticalDates(plan: Plan | null, today: string): CriticalDateView[] {
+const POST_CLOSE_DATE = /\b(?:option[\s_-]+(?:notice|window)|lease[\s_-]+(?:end|ends|expiration)|renewal)\b/i;
+
+function criticalDates(plan: Plan | null, today: string, lifecycle: DealLifecycle): CriticalDateView[] {
+  if (lifecycle === "lost") return [];
   return (plan?.rows ?? [])
-    .flatMap((row) => (row.kind === "critical_date" && row.status !== "cleared" ? [row] : []))
+    .flatMap((row) => {
+      if (row.kind !== "critical_date" || row.status === "cleared") return [];
+      if (lifecycle === "closed" && (row.on < today || !POST_CLOSE_DATE.test(row.label))) return [];
+      return [row];
+    })
     .sort((a, b) => a.on.localeCompare(b.on) || a.id.localeCompare(b.id))
     .slice(0, DATES_SHOWN)
     .map((row) => {
@@ -571,7 +593,7 @@ function toured(property: NonNullable<CommandCenterInput["properties"]>[number] 
   return property.toured_at ? `Toured ${dayText(touchDayKey(property.toured_at), today)}` : "Toured";
 }
 
-function propertyCards(input: CommandCenterInput) {
+function propertyCards(input: CommandCenterInput, lifecycle: DealLifecycle) {
   const places = new Map((input.properties ?? []).map((property) => [property.id, property]));
   const latest = new Map<string, NonNullable<CommandCenterInput["offers"]>[number]>();
   for (const offer of input.offers ?? []) {
@@ -627,8 +649,8 @@ function propertyCards(input: CommandCenterInput) {
           .filter(Boolean)
           .join(" · ")
       : "",
-    // Two rounds on one property compare as well as offers on two properties.
-    canCompare: (input.offers?.length ?? 0) >= 2,
+    // Two rounds on one property compare as well as offers on two properties, until closing or after close.
+    canCompare: lifecycle === "active" && input.deal.phase !== "closing" && (input.offers?.length ?? 0) >= 2,
   };
 }
 
@@ -853,13 +875,47 @@ function stand(
   };
 }
 
-/** A question for Doc from where the deal stands: a late step, a waiting party, offers to weigh, or the next step. */
-function askPrompt(active: StepView | null, waiting: WaitingView | null, canCompare: boolean) {
+/** A question for Doc from where the deal stands: outcome-aware on closed/lost deals, else late step, waiting party, offers to weigh, or next step. */
+function askPrompt(
+  lifecycle: DealLifecycle,
+  active: StepView | null,
+  waiting: WaitingView | null,
+  canCounterOffers: boolean,
+) {
+  if (lifecycle === "lost") return "What happened on this lost deal, and is there a reason to re-engage?";
+  if (lifecycle === "closed") {
+    if (waiting) return `How should I follow up with ${waiting.name}?`;
+    return "What key lease terms or upcoming renewal dates should I keep on my radar?";
+  }
   if (active?.overdue) return `"${active.title}" is overdue. What is the fastest way to get it done?`;
   if (waiting) return `How should I follow up with ${waiting.name}?`;
-  if (canCompare) return "Which offer is strongest for the client, and what should I counter?";
+  if (canCounterOffers) return "Which offer is strongest for the client, and what should I counter?";
   if (active) return `What do I need to finish ${active.title}?`;
   return "What should I do next on this deal?";
+}
+
+function askDocChips(lifecycle: DealLifecycle, canCompare: boolean): AskDocChip[] {
+  if (lifecycle === "closed") {
+    return [
+      { label: "Lease terms", prompt: "Summarize the signed lease terms and upcoming renewal dates for this deal." },
+      { label: "Client check-in", prompt: "Draft a post-close client check-in for this deal." },
+      { label: "Deal recap", prompt: "Give me a quick recap of how this deal closed." },
+    ];
+  }
+  if (lifecycle === "lost") {
+    return [
+      { label: "Loss recap", prompt: "Summarize why this deal was lost and what we learned." },
+      { label: "Re-engage check", prompt: "Is there a reason or right timing to re-engage this client?" },
+      { label: "Client check-in", prompt: "Draft a brief check-in note to stay in touch with this client." },
+    ];
+  }
+  return [
+    canCompare
+      ? { label: "Compare LOIs", prompt: "Compare the LOIs on this deal.", skill: "compare_lois" }
+      : { label: "Next move", prompt: "What should I do next on this deal?" },
+    { label: "Call prep", prompt: "Prep me for my next call on this deal." },
+    { label: "Update portal", prompt: "Draft a client portal update for this deal.", skill: "client_website" },
+  ];
 }
 
 /** The phase holding the step a Home link focuses, when that step is open on the plan. */
@@ -891,8 +947,9 @@ function completedStep(input: CommandCenterInput): StepView | null {
 }
 
 export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: TrackPhase): CommandCenter {
+  const lifecycle = dealLifecycle(input.deal);
   const plan = input.plan ?? null;
-  const phaseViews = phases(input, plan);
+  const phaseViews = phases(input, plan, lifecycle);
   const currentPhase = shownPhase(input.deal.phase);
   const openPhase = focusPhase(phaseViews, input.focus_step) ?? currentPhase;
   const playbook = phaseViews.find((phase) => phase.key === (selectedPhase ?? openPhase));
@@ -903,7 +960,9 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     opening?.active ??
     opening?.upcoming.find((step) => step.target?.kind === "step") ??
     null;
-  const properties = propertyCards(input);
+  const properties = propertyCards(input, lifecycle);
+  const hasAcceptedOffer = (input.offers ?? []).some((offer) => offer.status === "accepted");
+  const canCounterOffers = properties.canCompare && !hasAcceptedOffer && !PAST_NEGOTIATION.has(input.deal.phase ?? "");
   const touches = touchpoints(input);
   const hiddenNotes = (input.thread ?? []).filter(quietNote).length;
   const shown = new Set([playbook?.active?.id, ...(playbook?.upcoming.map((step) => step.id) ?? [])]);
@@ -926,6 +985,7 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const recent = pool.slice(0, TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   return {
     dealName: input.deal.name,
+    dealState: lifecycle,
     phases: phaseViews,
     completedStep: completedStep(input),
     currentPhase,
@@ -934,7 +994,7 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
       ...standing,
       nextSteps,
       vitals: vitals(input),
-      dates: criticalDates(plan, input.today),
+      dates: criticalDates(plan, input.today, lifecycle),
       suggested: input.suggested ?? 0,
     },
     canSave: input.can_save ?? true,
@@ -943,13 +1003,7 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     contacts: contacts(input),
     touchpoints: recent,
     hiddenNotes,
-    askDoc: [
-      properties.canCompare
-        ? { label: "Compare LOIs", prompt: "Compare the LOIs on this deal.", skill: "compare_lois" }
-        : { label: "Next move", prompt: "What should I do next on this deal?" },
-      { label: "Call prep", prompt: "Prep me for my next call on this deal." },
-      { label: "Update portal", prompt: "Draft a client portal update for this deal.", skill: "client_website" },
-    ],
-    askPrompt: askPrompt(active, standing.waitingOn, properties.canCompare),
+    askDoc: askDocChips(lifecycle, properties.canCompare),
+    askPrompt: askPrompt(lifecycle, active, standing.waitingOn, canCounterOffers),
   };
 }

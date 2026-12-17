@@ -233,17 +233,29 @@ export function homeUpdateDealEligible(db: Transaction<DB>) {
 	)`;
 }
 
+const dealItemRef =
+	"^deal-item:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+const criticalDateRef =
+	"^critical-date:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+const contractDateWarningRef =
+	"^contract-date-warning:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]*$";
+
 export function homeUpdateAvailable(db: Transaction<DB>) {
 	return sql`(u.held_until is null or u.held_until <= now())
 		and (u.checklist_item_ref is null or (
 			${homeUpdateDealEligible(db)}
 			and coalesce(
-				(select status = 'open' from next_step
-					where deal_id = u.deal_id and 'deal-item:' || id = u.checklist_item_ref
-						and item_title is not null),
-				(select status = 'open' from critical_date
-					where deal_id = u.deal_id and 'critical-date:' || id = u.checklist_item_ref),
-				case when u.checklist_item_ref ~ '^contract-date-warning:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]*$' then (
+				case when u.checklist_item_ref ~ ${dealItemRef} then (
+					select status = 'open' from next_step
+					where id = split_part(u.checklist_item_ref, ':', 2)::uuid
+						and deal_id = u.deal_id and item_title is not null
+				) end,
+				case when u.checklist_item_ref ~ ${criticalDateRef} then (
+					select status = 'open' from critical_date
+					where id = split_part(u.checklist_item_ref, ':', 2)::uuid
+						and deal_id = u.deal_id
+				) end,
+				case when u.checklist_item_ref ~ ${contractDateWarningRef} then (
 					select cd.status = 'open' and cd.due_on = u.due_on and d.owner_user_id = u.user_id
 					from critical_date cd
 					join deal d on d.id = cd.deal_id
@@ -303,12 +315,41 @@ function updateText(
 	return {};
 }
 
-// The change view is a security barrier, so a per-row record match cannot use its index; one grouped scan serves every row.
-function latestChange(table: "home_update" | "home_mark") {
-	return sql`(select record, max(id) as id from change where table_name = ${sql.lit(table)} group by record)`;
+// The change view is a security barrier, so materialize scoped rows once and hash-join.
+function scopedUpdateChangeCtes(userId: string) {
+	return sql`,
+		update_change_keys as materialized (
+			select distinct jsonb_build_object('id', id) as record from scoped_updates
+		),
+		update_change_rows as materialized (
+			select c.record, c.id from change c
+			where exists (select from update_change_keys) and c.table_name = 'home_update'
+		),
+		update_change as (
+			select change.record, max(change.id) as id
+			from update_change_rows change
+			join update_change_keys keys on keys.record = change.record
+			group by change.record
+		),
+		mark_change_keys as materialized (
+			select distinct jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', 'home_update', 'item_id', id) as record
+			from scoped_updates
+		),
+		mark_change_rows as materialized (
+			select c.record, c.id from change c
+			where exists (select from mark_change_keys) and c.table_name = 'home_mark'
+		),
+		mark_change as (
+			select change.record, max(change.id) as id
+			from mark_change_rows change
+			join mark_change_keys keys on keys.record = change.record
+			group by change.record
+		)`;
 }
 
-export async function readHomeUpdates(
+export type HomeUpdateRow = HomeUpdate;
+
+export function homeUpdatesSql(
 	db: Transaction<DB>,
 	userId: string,
 	limit: number | null,
@@ -329,44 +370,60 @@ export async function readHomeUpdates(
 	const source = pageFirst
 		? sql`(select u.* from next_partner.home_update u ${where} ${order} limit ${limit})`
 		: sql`next_partner.home_update`;
-	const { rows } = await sql<HomeUpdate>`
+	return sql<HomeUpdate>`
+		with scoped_updates as materialized (
+			select u.id, u.user_id, u.deal_id, u.lead_id, u.vendor_id, u.kind, u.what, u.due_on,
+				u.event_key, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id,
+				u.created_at, u.checklist_item_ref, u.property_id, u.read_at,
+				item.item_title as checklist_item_title,
+				dashboard.eligible as dashboard_eligible
+			from ${source} u
+			left join next_partner.next_step item on item.deal_id = u.deal_id
+				and item.id = case when u.checklist_item_ref ~ ${dealItemRef}
+					then split_part(u.checklist_item_ref, ':', 2)::uuid end
+			cross join lateral (
+				select (u.kind <> 'update' or u.checklist_item_ref is not null)
+					and case
+						when item.due_on > ${today} then item.item_title is null
+						when item.status = 'open' and item.owner_party_id = u.user_id then exists (
+							select from home_mark step_mark
+							where (step_mark.user_id, step_mark.item_kind, step_mark.item_id) =
+								(u.user_id, 'call_follow_up', item.home_call_follow_up_id)
+								and step_mark.disposition = 'dropped'
+						)
+						else true
+					end as eligible
+			) dashboard
+			${pageFirst ? order : sql`${where} ${order} limit ${limit}`}
+		)${scopedUpdateChangeCtes(userId)}
 		select u.id, u.deal_id, coalesce(d.name, p.name) as deal_name, u.kind, u.what as title, u.due_on,
 			u.event_key, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id, ${docSkillTarget},
 			u.created_at as activity_at, u.checklist_item_ref, u.property_id,
-			item.item_title as checklist_item_title,
+			u.checklist_item_title,
 			null::uuid as mail_review_id,
-			dashboard.eligible as dashboard_eligible,
+			u.dashboard_eligible,
 			coalesce(property.name, property.address) as property_label,
 			coalesce(update_change.id, 0)::text as source_version,
 			coalesce(mark_change.id, 0)::text as mark_version,
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
 			m.waiting_reason, u.read_at, ${updatePageTime("u")} as page_time
-		from ${source} u
+		from scoped_updates u
 		left join deal d on d.id = u.deal_id
 		left join party p on p.id = coalesce(u.lead_id, u.vendor_id)
-		left join next_partner.next_step item on item.deal_id = u.deal_id
-			and 'deal-item:' || item.id::text = u.checklist_item_ref
-		cross join lateral (
-			select (u.kind <> 'update' or u.checklist_item_ref is not null)
-				and case
-					when item.due_on > ${today} then item.item_title is null
-					when item.status = 'open' and item.owner_party_id = u.user_id then exists (
-						select from home_mark step_mark
-						where (step_mark.user_id, step_mark.item_kind, step_mark.item_id) =
-							(u.user_id, 'call_follow_up', item.home_call_follow_up_id)
-							and step_mark.disposition = 'dropped'
-					)
-					else true
-				end as eligible
-		) dashboard
 		left join property on property.id = u.property_id
 		left join home_mark m on (m.user_id, m.item_kind, m.item_id) = (u.user_id, 'home_update', u.id)
-		left join ${latestChange("home_update")} update_change
-			on update_change.record = jsonb_build_object('id', u.id)
-		left join ${latestChange("home_mark")} mark_change
-			on mark_change.record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
-		${pageFirst ? order : sql`${where} ${order} limit ${limit}`}
-	`.execute(db);
+		left join update_change on update_change.record = jsonb_build_object('id', u.id)
+		left join mark_change on mark_change.record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
+		order by u.created_at desc, u.id
+	`;
+}
+
+export async function formatHomeUpdates(
+	db: Transaction<DB>,
+	userId: string,
+	rows: HomeUpdate[],
+	view: keyof typeof viewFilters,
+) {
 	const reviews = rows.filter(
 		(row) => row.title === reviewEmail || row.title === reviewStep,
 	);
@@ -450,6 +507,25 @@ export async function readHomeUpdates(
 	});
 }
 
+export async function readHomeUpdates(
+	db: Transaction<DB>,
+	userId: string,
+	limit: number | null,
+	view: keyof typeof viewFilters,
+	today = homeDay,
+	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
+) {
+	const { rows } = await homeUpdatesSql(
+		db,
+		userId,
+		limit,
+		view,
+		today,
+		page,
+	).execute(db);
+	return formatHomeUpdates(db, userId, rows, view);
+}
+
 type AskKind = "deal" | "lead" | "vendor";
 const askTargetFields = {
 	kind: (value: unknown): value is AskKind =>
@@ -525,7 +601,7 @@ export async function savePartnerAsk(
 	return id;
 }
 
-type PartnerAskRow = {
+export type PartnerAskRow = {
 	id: string;
 	author_id: string;
 	recipient_id: string;
@@ -687,8 +763,7 @@ function askCard(row: PartnerAskRow) {
 	};
 }
 
-export async function readPartnerAsks(
-	db: Transaction<DB>,
+export function partnerAsksSql(
 	userId: string,
 	{
 		home,
@@ -697,7 +772,7 @@ export async function readPartnerAsks(
 		page,
 	}: { home?: boolean; id?: string; limit?: number | null; page?: UpdatePage },
 ) {
-	const { rows } = await sql<PartnerAskRow>`
+	return sql<PartnerAskRow>`
 		select a.*, case when a.resolved_at is null then route.routing_revision::text end as routing_revision,
 			${updatePageTime("a")} as page_time, coalesce(a.deal_id, a.party_id) as target_id,
 			coalesce(d.name, p.name) as record_name,
@@ -720,11 +795,28 @@ export async function readPartnerAsks(
 			${afterUpdatePosition("a", page?.before)}
 		order by a.created_at desc, a.id
 		limit ${limit ?? null}
-	`.execute(db);
+	`;
+}
+
+export function formatPartnerAsks(rows: PartnerAskRow[], page?: UpdatePage) {
 	return rows.map((row) => ({
 		...askCard(row),
 		...(page && { page_time: row.page_time }),
 	}));
+}
+
+export async function readPartnerAsks(
+	db: Transaction<DB>,
+	userId: string,
+	options: {
+		home?: boolean;
+		id?: string;
+		limit?: number | null;
+		page?: UpdatePage;
+	},
+) {
+	const { rows } = await partnerAsksSql(userId, options).execute(db);
+	return formatPartnerAsks(rows, options.page);
 }
 
 export async function lockPartnerAsk(tx: Transaction<DB>, id: string) {

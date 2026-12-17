@@ -1295,3 +1295,364 @@ test("an overdue issue stays visible until the Playbook shows the matching overd
     openIssues,
   );
 });
+
+test("closed won deals hide Compare LOIs and use post-close Ask Doc prompts and chips", () => {
+  const twoOffers = [
+    {
+      id: "o1",
+      property_id: "p1",
+      round: 1,
+      status: "countered" as const,
+      offered_at: null,
+      rent_per_sf_yr: 32,
+      term_months: 120,
+      ti_per_sf: 40,
+      free_rent_months: 2,
+    },
+    {
+      id: "o2",
+      property_id: "p1",
+      round: 2,
+      status: "accepted" as const,
+      offered_at: null,
+      rent_per_sf_yr: 30,
+      term_months: 120,
+      ti_per_sf: 45,
+      free_rent_months: 3,
+    },
+  ];
+  const closedWon = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "won" },
+      plan: null,
+      next_actions: [],
+      properties: [{ id: "p1", name: "Suite 140", address: "140 Example Way" }],
+      offers: twoOffers,
+    }),
+  );
+  assert.equal(closedWon.properties.canCompare, false);
+  assert.equal(closedWon.askPrompt, "What key lease terms or upcoming renewal dates should I keep on my radar?");
+  assert.deepEqual(
+    closedWon.askDoc.map((chip) => chip.label),
+    ["Lease terms", "Client check-in", "Deal recap"],
+  );
+  assert.ok(closedWon.askDoc.every((chip) => chip.skill === undefined));
+
+  const closedNoOutcome = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: null },
+      plan: null,
+      next_actions: [],
+      offers: twoOffers,
+    }),
+  );
+  assert.equal(closedNoOutcome.properties.canCompare, false);
+  assert.equal(closedNoOutcome.askPrompt, "What key lease terms or upcoming renewal dates should I keep on my radar?");
+  assert.deepEqual(
+    closedNoOutcome.askDoc.map((chip) => chip.label),
+    ["Lease terms", "Client check-in", "Deal recap"],
+  );
+
+  const closedWithWaiting = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "won" },
+      plan: null,
+      next_actions: [],
+      offers: twoOffers,
+      deal_summary: {
+        ...brief,
+        waiting_on: { name: "Sample Avery Agent", role: "Landlord rep", reason: "Signed copy" },
+      },
+    }),
+  );
+  assert.equal(closedWithWaiting.askPrompt, "How should I follow up with Sample Avery Agent?");
+
+  const closedWithOpenStep = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "won" },
+      plan: null,
+      next_actions: [{ id: "post-1", display_title: "Send the signing document", status: "open" }],
+      offers: twoOffers,
+    }),
+  );
+  assert.equal(
+    closedWithOpenStep.askPrompt,
+    "What key lease terms or upcoming renewal dates should I keep on my radar?",
+  );
+});
+
+test("lost deals hide Compare LOIs and use lost-deal Ask Doc prompts and chips", () => {
+  const twoOffers = [
+    {
+      id: "o1",
+      property_id: "p1",
+      round: 1,
+      status: "open" as const,
+      offered_at: null,
+      rent_per_sf_yr: 32,
+      term_months: 120,
+      ti_per_sf: 40,
+      free_rent_months: 2,
+    },
+    {
+      id: "o2",
+      property_id: "p1",
+      round: 2,
+      status: "rejected" as const,
+      offered_at: null,
+      rent_per_sf_yr: 30,
+      term_months: 120,
+      ti_per_sf: 45,
+      free_rent_months: 3,
+    },
+  ];
+  const lost = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "lost" },
+      offers: twoOffers,
+      deal_summary: brief,
+    }),
+  );
+  assert.equal(lost.properties.canCompare, false);
+  assert.equal(lost.askPrompt, "What happened on this lost deal, and is there a reason to re-engage?");
+  assert.deepEqual(
+    lost.askDoc.map((chip) => chip.label),
+    ["Loss recap", "Re-engage check", "Client check-in"],
+  );
+  assert.ok(lost.askDoc.every((chip) => chip.skill === undefined));
+});
+
+test("active deals past negotiation or with an accepted offer do not prompt to counter LOIs", () => {
+  const openOffers = [
+    {
+      id: "o1",
+      property_id: "p1",
+      round: 1,
+      status: "countered" as const,
+      offered_at: null,
+      rent_per_sf_yr: 32,
+      term_months: 120,
+      ti_per_sf: null,
+      free_rent_months: null,
+    },
+    {
+      id: "o2",
+      property_id: "p1",
+      round: 2,
+      status: "open" as const,
+      offered_at: null,
+      rent_per_sf_yr: 30,
+      term_months: 120,
+      ti_per_sf: null,
+      free_rent_months: null,
+    },
+  ] as const;
+  const [firstOffer, secondOffer] = openOffers;
+  const acceptedOffers = [firstOffer, { ...secondOffer, status: "accepted" as const }];
+
+  const negotiationAccepted = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "negotiation" },
+      plan: null,
+      next_actions: [],
+      offers: acceptedOffers,
+    }),
+  );
+  assert.equal(negotiationAccepted.properties.canCompare, true);
+  assert.equal(negotiationAccepted.askPrompt, "What should I do next on this deal?");
+
+  for (const phase of ["legal", "due_diligence"] as const) {
+    const view = dealCommandCenter(
+      input({
+        deal: { ...input().deal, phase },
+        plan: null,
+        next_actions: [],
+        offers: openOffers,
+      }),
+    );
+    assert.equal(view.properties.canCompare, true);
+    assert.equal(view.askPrompt, "What should I do next on this deal?");
+  }
+
+  const closing = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closing" },
+      plan: null,
+      next_actions: [],
+      offers: openOffers,
+    }),
+  );
+  assert.equal(closing.properties.canCompare, false);
+  assert.equal(closing.askDoc[0]?.label, "Next move");
+  assert.equal(closing.askPrompt, "What should I do next on this deal?");
+});
+
+test("lost deals show no critical dates and closed won deals keep only upcoming post-close lease dates", () => {
+  const mixedDates: Plan = {
+    ...plan,
+    rows: [
+      {
+        kind: "critical_date",
+        id: "d-loi",
+        phase: "negotiation",
+        label: "LOI expiry",
+        on: "2026-12-20",
+        status: "open",
+        at_risk: false,
+      },
+      {
+        kind: "critical_date",
+        id: "d-commence",
+        phase: "closing",
+        label: "Lease commencement",
+        on: "2027-01-01",
+        status: "open",
+        at_risk: false,
+      },
+      {
+        kind: "critical_date",
+        id: "d-rent",
+        phase: "closing",
+        label: "Rent start",
+        on: "2027-02-01",
+        status: "open",
+        at_risk: false,
+      },
+      {
+        kind: "critical_date",
+        id: "d-past-end",
+        phase: null,
+        label: "Lease end",
+        on: "2026-12-06",
+        status: "open",
+        at_risk: false,
+      },
+      {
+        kind: "critical_date",
+        id: "d-option-today",
+        phase: null,
+        label: "Option notice",
+        on: today,
+        status: "open",
+        at_risk: false,
+      },
+      {
+        kind: "critical_date",
+        id: "d-lease-end",
+        phase: null,
+        label: "Lease expiration",
+        on: "2031-06-30",
+        status: "open",
+        at_risk: false,
+      },
+      {
+        kind: "critical_date",
+        id: "d-option-window",
+        phase: null,
+        label: "Option window",
+        on: "2031-12-31",
+        status: "open",
+        at_risk: false,
+      },
+    ],
+  };
+
+  const lost = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "lost" },
+      plan: mixedDates,
+    }),
+  );
+  assert.deepEqual(lost.stand.dates, []);
+
+  const closedWon = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "won" },
+      plan: mixedDates,
+    }),
+  );
+  assert.deepEqual(
+    closedWon.stand.dates.map((date) => `${date.id} | ${date.label}`),
+    ["d-option-today | Option notice", "d-lease-end | Lease expiration"],
+  );
+});
+
+test("closed and lost deals omit unfinished template to-dos from open steps while keeping completed work and partner steps", () => {
+  const closingPlan: Plan = {
+    ...plan,
+    rows: [
+      ...plan.rows,
+      {
+        kind: "todo",
+        id: "closing_keys",
+        phase: "closing",
+        label: "Demo keys",
+        typical_days: 2,
+        state: "not_recorded",
+      },
+      {
+        kind: "todo",
+        id: "closing_gift",
+        phase: "closing",
+        label: "Demo closing gift",
+        typical_days: 2,
+        state: "expected",
+        expected_from_on: "2026-12-10",
+        expected_to_on: "2026-12-12",
+      },
+      {
+        kind: "todo",
+        id: "closing_walk",
+        phase: "closing",
+        label: "Demo final walk",
+        typical_days: 2,
+        state: "undated",
+      },
+    ],
+  };
+
+  const closedWon = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "won" },
+      plan: closingPlan,
+      next_actions: [],
+    }),
+  );
+  assert.equal(closedWon.dealState, "closed");
+  const closedClosing = closedWon.phases[5];
+  assert.deepEqual(closedClosing?.upcoming, []);
+  assert.deepEqual(closedClosing?.open, []);
+  assert.equal(closedClosing?.more, 0);
+  assert.equal(closedWon.phases[0]?.done.length, 1);
+
+  const closedWithPartnerStep = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "won" },
+      plan: closingPlan,
+      next_actions: [{ id: "post-step", description: "Send invoice follow-up", status: "open", due_on: "2026-12-01" }],
+    }),
+  );
+  assert.deepEqual(
+    closedWithPartnerStep.phases[5]?.upcoming.map((step) => step.id),
+    ["post-step"],
+  );
+  assert.equal(closedWithPartnerStep.phases[5]?.more, 0);
+
+  const lost = dealCommandCenter(
+    input({
+      deal: { ...input().deal, phase: "closed", outcome: "lost" },
+      plan: closingPlan,
+    }),
+  );
+  assert.equal(lost.dealState, "lost");
+  const [, , negotiation, legal, , lostClosing] = lost.phases;
+  assert.equal(negotiation?.meta, "1 of 5 done");
+  assert.deepEqual(
+    negotiation?.open.map((step) => step.id),
+    ["step-demo"],
+  );
+  assert.equal(legal?.meta, "");
+  assert.deepEqual(legal?.upcoming, []);
+  assert.equal(lostClosing?.meta, "");
+  assert.deepEqual(lostClosing?.upcoming, []);
+});

@@ -34,12 +34,28 @@ const centralDate = new Intl.DateTimeFormat("en-US", {
 	timeZone: "America/Chicago",
 });
 
-export async function readHomeKnowledge(
+export type HomeKnowledgeRow = {
+	id: string;
+	kind: KnowledgeReviewKind;
+	title: string;
+	target:
+		| { item_id: string; version: number }
+		| { party_id: string; town_id: string };
+	activity_at: string;
+	source_version: string;
+	mark_version: string;
+	last_checked_on: string | null;
+	due_on: string | null;
+	stale_reasons: string[];
+	snoozed_until: string | null;
+};
+
+export function homeKnowledgeSql(
 	db: Transaction<DB>,
 	userId: string,
 	key?: ReviewKey,
 ) {
-	const query = db
+	const base = db
 		.selectFrom(staleKnowledgeSources(db).as("source"))
 		.leftJoin("home_mark as m", (join) =>
 			join
@@ -48,23 +64,44 @@ export async function readHomeKnowledge(
 				.on("m.user_id", "=", userId),
 		)
 		.selectAll("source")
-		.select([
+		.select(
 			sql<
 				string | null
 			>`case when m.snoozed_until > now() then m.snoozed_until end`.as(
 				"snoozed_until",
 			),
-			sql<string>`coalesce((
-				select max(id) from change where table_name = 'home_mark'
-					and record = jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', source.kind, 'item_id', source.id)
-			), 0)::text`.as("mark_version"),
-		])
+		)
 		.where("m.disposition", "is distinct from", "dropped");
-	const rows = await (key
-		? query.where("source.id", "=", key.id).where("source.kind", "=", key.kind)
-		: query
-	).execute();
+	const filtered = key
+		? base.where("source.id", "=", key.id).where("source.kind", "=", key.kind)
+		: base;
+	return sql<HomeKnowledgeRow>`
+		with stale as materialized (${filtered}),
+		mark_keys as materialized (
+			select distinct ${userId}::uuid as user_id,
+				jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', kind, 'item_id', id) as record
+			from stale
+		),
+		mark_change_rows as materialized (
+			select c.record, c.id
+			from change c
+			where exists (select from mark_keys where user_id = ${userId}::uuid)
+				and c.table_name = 'home_mark'
+		),
+		mark_versions as (
+			select c.record, max(c.id) as id
+			from mark_change_rows c
+			join mark_keys keys on keys.record = c.record
+			group by c.record
+		)
+		select s.*, coalesce(mv.id, 0)::text as mark_version
+		from stale s
+		left join mark_versions mv
+			on mv.record = jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', s.kind, 'item_id', s.id)
+	`;
+}
 
+export function formatHomeKnowledge(rows: HomeKnowledgeRow[]) {
 	return rows.map(
 		({
 			id,
@@ -133,4 +170,13 @@ export async function readHomeKnowledge(
 			};
 		},
 	);
+}
+
+export async function readHomeKnowledge(
+	db: Transaction<DB>,
+	userId: string,
+	key?: ReviewKey,
+) {
+	const { rows } = await homeKnowledgeSql(db, userId, key).execute(db);
+	return formatHomeKnowledge(rows);
 }
