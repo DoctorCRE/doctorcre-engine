@@ -1,15 +1,37 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import type { Page, Route } from "playwright";
 import { chromium } from "./browser-harness.ts";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
+import { required } from "./test-values.ts";
+
+const renderedText = "innerText";
+
+type LngLat = [number, number];
+type Camera = { center: LngLat; zoom: number };
+type MapRenderer = {
+  loaded(): boolean;
+  queryRenderedFeatures(options: { layers: string[] }): unknown[];
+  getBounds(): { toArray(): [LngLat, LngLat] };
+  getCenter(): { toArray(): LngLat };
+  getZoom(): number;
+  project(point: LngLat): { x: number; y: number };
+  getContainer(): HTMLElement;
+  once(event: string): Promise<unknown>;
+  jumpTo(camera: Camera): unknown;
+};
+declare const territoryRenderer: MapRenderer;
+declare const leadsRenderer: MapRenderer;
+declare const leadsResized: Promise<unknown>;
+declare const leadsInitialBounds: unknown;
 
 test("lead tasks defer map assets until keyboard reveal and retain filters", async (t) => {
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  const requests = [];
+  const requests: string[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
     if (/maplibre|leads-territory\.geojson|leads-market-locations\.json/.test(path)) requests.push(path);
@@ -21,7 +43,7 @@ test("lead tasks defer map assets until keyboard reveal and retain filters", asy
   const ids = () =>
     page.locator("#leadBoard [data-lead-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.leadId));
   const before = await ids();
-  assert.deepEqual(requests, [], "opening and filtering leads must not request map assets");
+  assert.deepEqual<string[]>(requests, [], "opening and filtering leads must not request map assets");
   await page.getByRole("button", { name: "Show territory", exact: true }).focus();
   await page.keyboard.press("Enter");
   await page.locator(".market-marker").first().waitFor();
@@ -84,16 +106,16 @@ for (const width of [1440, 390])
       await page.locator(".market-marker").first().waitFor();
       const located = await page
         .locator(".market-marker")
-        .evaluateAll((nodes) => nodes.flatMap((node) => JSON.parse(node.dataset.leadIds)));
+        .evaluateAll((nodes) => nodes.flatMap((node) => JSON.parse(String(node.dataset.leadIds))));
       assert.deepEqual(located, [id(1)], "only the located lead belongs to a marker");
-      assert.equal(await page.locator('[data-market="Synthetic shared market"] .v2-count').innerText(), "2");
+      assert.equal(await page.locator('[data-market="Synthetic shared market"] .v2-count')[renderedText](), "2");
       assert.deepEqual(
         await page
           .locator("#leadBoard [data-lead-id]")
           .evaluateAll((nodes) => nodes.map((node) => node.dataset.leadId).sort()),
         [id(1), id(2)],
       );
-      assert.equal(await page.locator(".market-marker b").innerText(), "1");
+      assert.equal(await page.locator(".market-marker b")[renderedText](), "1");
     });
 
 for (const width of [1440, 390])
@@ -108,7 +130,11 @@ for (const width of [1440, 390])
     const marker = page.locator(".market-marker");
     await marker.waitFor();
     assert.deepEqual(
-      await marker.evaluate((node) => [node.querySelector("span")?.textContent, node.querySelector("b").textContent]),
+      await marker.evaluate((node) => {
+        const count = node.querySelector("b");
+        if (!count) throw Error("Expected a marker count");
+        return [node.querySelector("span")?.textContent, count.textContent];
+      }),
       ["Crestview", "2"],
     );
   });
@@ -126,7 +152,7 @@ test("phone All stages count describes the destination membership", async (t) =>
   await page.goto("http://localhost/leads");
   await page.locator("#leadBoard [data-lead-id]").first().waitFor();
   await chooseFilter(page, "stage", "new");
-  const label = await page.locator('#stageFilter option[value=""]').innerText();
+  const label = await page.locator('#stageFilter option[value=""]')[renderedText]();
   await chooseFilter(page, "stage", "");
   const count = await page.locator("#leadBoard [data-lead-id]:visible").count();
   assert.equal(count, 3);
@@ -179,8 +205,8 @@ for (const width of [1440, 390])
     assert.equal(await page.locator("#leadBoard [data-lead-id]:visible").count(), 2);
   });
 
-const exposeRenderer = (page) =>
-  page.route("**/maplibre-gl.mjs", (route) =>
+const exposeRenderer = (page: Page) =>
+  page.route("**/maplibre-gl.mjs", (route: Route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: `
@@ -218,13 +244,15 @@ const territoryMarkets = [
   "Panama City",
   "Tallahassee",
 ];
-async function territoryFrame(page) {
+async function territoryFrame(page: Page) {
   const places = JSON.parse(await readFile(new URL("../data/leads-market-locations.json", import.meta.url), "utf8"));
   const points = territoryMarkets.map(
-    (name) => places.find((place) => place.name === name && ["AL", "FL"].includes(place.state)).position,
+    (name) =>
+      places.find((place: { name: string; state: string }) => place.name === name && ["AL", "FL"].includes(place.state))
+        .position,
   );
   return page.evaluate(
-    (points) => ({
+    (points: LngLat[]) => ({
       bounds: leadsRenderer.getBounds().toArray(),
       zoom: leadsRenderer.getZoom(),
       places: points.map((point) => {
@@ -237,16 +265,20 @@ async function territoryFrame(page) {
     points,
   );
 }
-const territoryMarkers = (page) =>
+const territoryMarkers = (page: Page) =>
   page.locator(".market-marker").evaluateAll((nodes) =>
     nodes
-      .map((node) => ({
-        name: node.querySelector("span")?.textContent ?? null,
-        count: node.querySelector("b").textContent,
-        leads: JSON.parse(node.dataset.leadIds).length,
-        label: node.getAttribute("aria-label"),
-        cell: node.dataset.biv,
-      }))
+      .map((node) => {
+        const count = node.querySelector("b");
+        if (!count) throw Error("Expected a marker count");
+        return {
+          name: node.querySelector("span")?.textContent ?? null,
+          count: count.textContent,
+          leads: JSON.parse(String(node.dataset.leadIds)).length,
+          label: node.getAttribute("aria-label"),
+          cell: node.dataset.biv,
+        };
+      })
       .sort((a, b) => a.leads - b.leads),
   );
 const nearbyCities = () => ({
@@ -265,9 +297,9 @@ for (const width of [1440, 390])
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
     const board = nearbyCities();
-    board.leads[0].owner = "example-partner";
-    board.leads[2].owner = "example-partner";
-    board.leads[3].owner = "example-partner";
+    required(board.leads[0]).owner = "example-partner";
+    required(board.leads[2]).owner = "example-partner";
+    required(board.leads[3]).owner = "example-partner";
     await routeLeads(page, {
       getBoard: () => board,
       getQuiet: () => ({
@@ -302,7 +334,7 @@ for (const width of [1440, 390])
         cell: "c3",
       },
     ]);
-    assert.match(await legend.innerText(), /Need action[\s\S]*More leads/);
+    assert.match(await legend[renderedText](), /Need action[\s\S]*More leads/);
     assert.deepEqual(await legend.locator("[data-biv]").evaluateAll((nodes) => nodes.map((node) => node.dataset.biv)), [
       "c1",
       "c2",
@@ -319,13 +351,13 @@ for (const width of [1440, 390])
       ["light", "off", "rgb(33, 0, 58)"],
       ["dark", "on", "rgb(199, 199, 173)"],
       ["light", "on", "rgb(16, 0, 0)"],
-    ]) {
+    ] as const) {
       await page.evaluate(
         ([theme, assist]) => Object.assign(document.documentElement.dataset, { theme, colorAssist: assist }),
         [theme, assist],
       );
       const marker = page.locator('.market-marker[data-biv="c3"]');
-      assert.equal(await marker.locator("b").innerText(), "3");
+      assert.equal(await marker.locator("b")[renderedText](), "3");
       assert.equal(await marker.evaluate((node) => getComputedStyle(node).backgroundColor), fill);
       assert.equal(
         await legend.locator('[data-biv="c3"]').evaluate((node) => getComputedStyle(node).backgroundColor),
@@ -339,7 +371,9 @@ for (const width of [1440, 390])
       assert.equal(
         await legend.evaluate((node) => {
           const rect = node.getBoundingClientRect();
-          const map = document.getElementById("territoryMap").getBoundingClientRect();
+          const frame = document.getElementById("territoryMap");
+          if (!frame) throw Error("Expected the territory map");
+          const map = frame.getBoundingClientRect();
           return rect.top >= map.bottom && rect.left >= 0 && rect.right <= innerWidth;
         }),
         true,
@@ -347,13 +381,13 @@ for (const width of [1440, 390])
     }
     await page.locator('.market-marker[data-biv="c3"]').focus();
     const preview = page.getByRole("tooltip");
-    assert.match(await preview.innerText(), /2 need action/);
+    assert.match(await preview[renderedText](), /2 need action/);
     assert.equal(
-      await preview.evaluate(
-        (node) =>
-          node.getBoundingClientRect().bottom <=
-          document.querySelector(".territory-legend").getBoundingClientRect().top,
-      ),
+      await preview.evaluate((node) => {
+        const legend = document.querySelector(".territory-legend");
+        if (!legend) throw Error("Expected the territory legend");
+        return node.getBoundingClientRect().bottom <= legend.getBoundingClientRect().top;
+      }),
       true,
     );
   });
@@ -368,9 +402,9 @@ for (const width of [1440, 390])
     await page.goto("http://localhost/leads");
     await page.getByRole("button", { name: "Show territory", exact: true }).click();
     await page.locator(".market-marker").first().waitFor();
-    const resize = async (size) => {
+    const resize = async (size: { width: number; height: number }) => {
       await page.evaluate(() => {
-        globalThis.leadsResized = leadsRenderer.once("resize");
+        Object.assign(globalThis, { leadsResized: leadsRenderer.once("resize") });
       });
       await page.setViewportSize(size);
       await page.evaluate(() => leadsResized);
@@ -418,8 +452,9 @@ const matrixBoard = () => ({
     lead(16, { city: "Westlake" }),
   ],
 });
+type FilterCase = [string, number[]];
 const all = [1, 2, 3, 4, 5, 6, 7, 8, 15, 16];
-const stageCases = [
+const stageCases: FilterCase[] = [
   ["", [1, 2, 3, 4, 5, 6, 8, 15, 16]],
   ["new", [1, 15, 16]],
   ["qualified", [2]],
@@ -429,12 +464,12 @@ const stageCases = [
   ["opportunity", [6]],
   ["archived", [7]],
 ];
-const ownerCases = [
+const ownerCases: FilterCase[] = [
   ["", all],
   ["example-partner", [2, 4, 6]],
   ["other", [3, 5, 7]],
 ];
-const marketCases = [
+const marketCases: FilterCase[] = [
   ["", all],
   ["Pensacola, FL", [1, 3, 5]],
   ["Mobile, AL", [2, 6, 8]],
@@ -442,7 +477,7 @@ const marketCases = [
   ["Leads without a market", [15]],
   ["Westlake, FL", [16]],
 ];
-const searchCases = [
+const searchCases: FilterCase[] = [
   ["", all],
   [" EXAMPLE 1 ", [1, 15, 16]],
   ["Dental", all],
@@ -471,8 +506,8 @@ for (const width of [1440, 390])
     const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
-    const errors = [],
-      writes = [];
+    const errors: string[] = [],
+      writes: unknown[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await routeLeads(page, { getBoard: matrixBoard, onWrite: (value) => writes.push(value) });
     await page.goto("http://localhost/leads");
@@ -482,33 +517,47 @@ for (const width of [1440, 390])
     // The computer List includes Nurture. The phone shows the board cohort until a stage is chosen.
     if (width > 760) await page.locator('[data-lead-view="list"]').click();
     const results = await page.evaluate((cases) => {
-      const $ = (id) => document.getElementById(id);
-      const set = (id, value, type = "change") => {
-        $(id).value = value;
+      const $ = (id: string) => {
+        const node = document.getElementById(id);
+        if (!node) throw Error(`Expected #${id}`);
+        return node;
+      };
+      const set = (id: string, value: string, type = "change") => {
+        const field = $(id);
+        if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement))
+          throw Error(`Expected #${id} to be a form field`);
+        field.value = value;
         $(id).dispatchEvent(new Event(type));
       };
-      const ids = (selector) => [...document.querySelectorAll(selector)].map((node) => node.dataset.leadId).sort();
+      const ids = (selector: string) =>
+        [...document.querySelectorAll<HTMLElement>(selector)].map((node) => node.dataset.leadId).sort();
       return cases.map((filters) => {
         set("stageFilter", filters.stage);
-        document.querySelector(`#ownerScope [data-owner="${CSS.escape(filters.owner)}"]`).click();
+        const scope = document.querySelector<HTMLElement>(`#ownerScope [data-owner="${CSS.escape(filters.owner)}"]`);
+        if (!scope) throw Error(`Expected the ${filters.owner} owner scope`);
+        scope.click();
         set("marketFilter", filters.market);
         set("leadSearch", filters.search, "input");
-        const cards = [...document.querySelectorAll("#leadBoard [data-lead-id]")].filter(
+        const cards = [...document.querySelectorAll<HTMLElement>("#leadBoard [data-lead-id]")].filter(
           (node) => node.getBoundingClientRect().width > 0,
         );
         const marketCount = [...document.querySelectorAll("#marketCounts .v2-count")].reduce(
           (n, node) => n + Number(node.textContent),
           0,
         );
-        const markers = [...document.querySelectorAll(".market-marker")];
-        const located = markers.flatMap((node) => JSON.parse(node.dataset.leadIds));
+        const markers = [...document.querySelectorAll<HTMLElement>(".market-marker")];
+        const located = markers.flatMap((node) => JSON.parse(String(node.dataset.leadIds)));
         const selected = cards[0]?.dataset.leadId;
-        cards[0]?.querySelector(".lead-open").click();
+        const opener = cards[0]?.querySelector<HTMLElement>(".lead-open");
+        if (opener === null) throw Error("Expected the first lead to open");
+        opener?.click();
         const boardHighlight = ids('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])');
-        const markerHighlight = [...document.querySelectorAll('.market-marker[aria-pressed="true"]')]
-          .flatMap((node) => JSON.parse(node.dataset.leadIds))
+        const markerHighlight = [...document.querySelectorAll<HTMLElement>('.market-marker[aria-pressed="true"]')]
+          .flatMap((node) => JSON.parse(String(node.dataset.leadIds)))
           .includes(selected);
-        $("leadDetail").close();
+        const detail = $("leadDetail");
+        if (!(detail instanceof HTMLDialogElement)) throw Error("Expected the lead detail dialog");
+        detail.close();
         return {
           list: cards.map((node) => node.dataset.leadId).sort(),
           located: located.sort(),
@@ -521,8 +570,8 @@ for (const width of [1440, 390])
       });
     }, cases);
     for (let n = 0; n < cases.length; n++) {
-      const filters = cases[n];
-      const result = results[n],
+      const filters = required(cases[n]);
+      const result = required(results[n]),
         context = JSON.stringify(filters);
       const expected =
         width <= 760 && !filters.stage
@@ -563,7 +612,7 @@ for (const width of [1440, 390])
     await chooseFilter(page, "stage", "qualified");
     await page.getByRole("button", { name: "Mobile, AL: 1 leads · 0 need action", exact: true }).click();
     await page.locator("#detailStage").waitFor();
-    assert.equal(await page.locator("#detailTitle").innerText(), "Dr. Example 2");
+    assert.equal(await page.locator("#detailTitle")[renderedText](), "Dr. Example 2");
     await page.locator("#closeDetail").click();
     await chooseFilter(page, "stage", "");
     await chooseFilter(page, "owner", "example-partner");
@@ -618,7 +667,7 @@ for (const width of [1440, 390])
     await page.locator('#leadBoard[aria-busy="false"]').waitFor();
     assert.equal(await canvas.evaluate((node) => node.isConnected), true);
     // The camera stays put; a resize may re-derive it to within floating-point noise.
-    const near = ({ center, zoom }) => [...center, zoom].map((value) => Number(value.toFixed(9)));
+    const near = ({ center, zoom }: Camera) => [...center, zoom].map((value) => Number(value.toFixed(9)));
     assert.deepEqual(
       near(await page.evaluate(() => ({ center: leadsRenderer.getCenter().toArray(), zoom: leadsRenderer.getZoom() }))),
       near(camera),
@@ -642,7 +691,7 @@ for (const width of [1440, 390])
     );
     await page.evaluate((camera) => leadsRenderer.jumpTo(camera), camera);
     if (process.env.UI_SCREENSHOT_DIR)
-      for (const theme of ["light", "dark"]) {
+      for (const theme of ["light", "dark"] as const) {
         await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
         await mkdir(process.env.UI_SCREENSHOT_DIR, { recursive: true });
         await page
