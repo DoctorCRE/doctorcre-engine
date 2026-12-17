@@ -52,7 +52,12 @@ async function scrollBoard(scroller: Locator) {
 async function openDeals(
   t: TestContext,
   query = "",
-  { viewport = { width: 1440, height: 800 }, suggestFromEmail = false, simulatedClock = false } = {},
+  {
+    viewport = { width: 1440, height: 800 },
+    suggestFromEmail = false,
+    simulatedClock = false,
+    holdInitialBoard = false,
+  } = {},
 ) {
   const data: {
     phase: string;
@@ -69,7 +74,7 @@ async function openDeals(
     cardAttention: null,
     pendingAsk: false,
   };
-  const counts = { board: 0, detail: 0, concurrentBoard: 0 };
+  const counts = { board: 0, detail: 0, prospects: 0, concurrentBoard: 0 };
   const emailReads: string[] = [];
   const otherEmailReady = Promise.withResolvers<void>();
   let boardPending = 0;
@@ -103,7 +108,10 @@ async function openDeals(
         async fetch(request: Request) {
           const { pathname } = new URL(request.url);
           if (pathname === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
-          if (pathname.endsWith("/prospects")) return Response.json({ count: 0, prospects: [] });
+          if (pathname.endsWith("/prospects")) {
+            counts.prospects++;
+            return Response.json({ count: 0, prospects: [] });
+          }
           if (pathname === "/api/engine/deals") {
             const snapshot = { ...deal(), open_actions: [step()] };
             counts.board++;
@@ -181,7 +189,7 @@ async function openDeals(
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport });
   if (simulatedClock) await page.clock.install();
-  const connected = Promise.withResolvers<WebSocketRoute>();
+  let connected = Promise.withResolvers<WebSocketRoute>();
   const sockets: WebSocketRoute[] = [];
   const closed = new Set<WebSocketRoute>();
   const heartbeat = Promise.withResolvers<void>();
@@ -200,16 +208,26 @@ async function openDeals(
     });
     connected.resolve(socket);
   });
-  await page.goto(`${server.origin}/deals?mode=live${query}`);
-  const socket = await connected.promise;
-  socket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
   let seq = 0;
+  const releaseInitialBoard = holdInitialBoard
+    ? (() => {
+        heldBoard = Promise.withResolvers<void>();
+        return () => {
+          heldBoard?.resolve();
+          heldBoard = undefined;
+        };
+      })()
+    : undefined;
+  await page.goto(`${server.origin}/deals?mode=live${query}`);
+  let activeSocket = await connected.promise;
+  activeSocket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
   return {
     page,
     data,
     counts,
     emailReads,
     releaseOtherEmail: otherEmailReady.resolve,
+    releaseInitialBoard,
     sockets,
     closed,
     heartbeat: heartbeat.promise,
@@ -220,8 +238,17 @@ async function openDeals(
         heldBoard = undefined;
       };
     },
+    async revisit(nextQuery = query, { holdBoard = false } = {}) {
+      await page.goto("about:blank");
+      connected = Promise.withResolvers<WebSocketRoute>();
+      const release = holdBoard ? this.holdBoard() : null;
+      await page.goto(`${server.origin}/deals?mode=live${nextQuery}`);
+      activeSocket = await connected.promise;
+      activeSocket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq }));
+      return release;
+    },
     notice(topic: "deal" | "next_step" | "critical_date", id: string) {
-      socket.send(JSON.stringify({ type: "notice", topic, id, seq: ++seq, version: seq + 1 }));
+      activeSocket.send(JSON.stringify({ type: "notice", topic, id, seq: ++seq, version: seq + 1 }));
     },
   };
 }
@@ -237,7 +264,9 @@ async function openDetails(page: Page) {
 
 test("live Deals rereads its board and open deal on return without an idle clock", async (t) => {
   const { page, data, counts, heartbeat, notice } = await openDeals(t, "", { simulatedClock: true });
-  await expect.poll(() => counts.board).toBe(2);
+  await expect(page.locator(`.kanban-card[data-id="${dealId}"] .card-open`)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  assert.equal(counts.board, 1);
   await page.locator(`.kanban-card[data-id="${dealId}"] .card-open`).click();
   const steps = activeStep(page);
   await expect(steps).toContainText(initialStep);
@@ -426,8 +455,9 @@ test("Deals tears down live reads on a non-persisted page exit", async (t) => {
   const { page, data, counts, sockets, closed, heartbeat, notice } = await openDeals(t);
   const research = page.locator('.kanban-column[data-column="research"]');
   const facts = page.locator("#workspaceFacts");
-  // Let the first live handshake refresh the board before opening a deal.
-  await expect.poll(() => counts.board).toBe(2);
+  await expect(research.getByRole("button", { name, exact: true })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  assert.equal(counts.board, 1);
   await research.getByRole("button", { name, exact: true }).click();
   await expect(facts).toContainText("Research");
   await page.clock.install();
@@ -486,8 +516,9 @@ test("Deals List refreshes each topic and coalesces notices during a board read"
 test("an open deal refreshes phase, new steps and dates while keeping the selected tab and unsent input", async (t) => {
   const { page, data, counts, notice } = await openDeals(t);
   const research = page.locator('.kanban-column[data-column="research"]');
-  // An open deal would also refresh during the initial live handshake.
-  await expect.poll(() => counts.board).toBe(2);
+  await expect(research.getByRole("button", { name, exact: true })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  assert.equal(counts.board, 1);
   await research.getByRole("button", { name, exact: true }).click();
   const notes = page.locator("#overviewNoteForm textarea");
   await page.getByRole("button", { name: "Add note", exact: true }).click();
@@ -544,4 +575,202 @@ test("a live phase move keeps the open deal's path scroll position on a phone", 
   notice("deal", dealId);
   await expect(current).toContainText("Due Diligence", immediate);
   assert.equal(await path.evaluate((node) => node.scrollLeft), position);
+});
+
+test("opening and refreshing Deals reads the board once and prospects once while keeping live and manual refresh", async (t) => {
+  const deals = await openDeals(t);
+  const card = deals.page.locator(`.kanban-card[data-id="${dealId}"] .card-open`);
+  await expect(card).toBeVisible();
+  await deals.page.waitForLoadState("networkidle");
+  assert.equal(deals.counts.board, 1, "cold load reads the board once");
+  assert.equal(deals.counts.prospects, 1, "cold load reads prospects once");
+  await expect
+    .poll(() =>
+      deals.page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.includes('"deals-board"')).length),
+    )
+    .toBe(1);
+
+  const beforeWarm = { ...deals.counts };
+  deals.data.phase = "legal";
+  const releaseWarmBoard = await deals.revisit("", { holdBoard: true });
+  try {
+    await expect(card).toBeVisible();
+    // Match production timing: the snapshot mounts Prospects and fetches before the slower board read returns.
+    await expect.poll(() => deals.counts.prospects).toBe(beforeWarm.prospects + 1);
+  } finally {
+    releaseWarmBoard?.();
+  }
+  await expect(deals.page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`)).toBeVisible();
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.equal(
+    deals.counts.board - beforeWarm.board,
+    1,
+    "warm refresh reads the board once even when hello arrives in flight",
+  );
+  assert.equal(deals.counts.prospects - beforeWarm.prospects, 1, "warm refresh reads prospects once");
+
+  const beforeManual = { ...deals.counts };
+  await deals.page.locator("#retryRead").click();
+  await expect.poll(() => deals.counts.board).toBe(beforeManual.board + 1);
+  await expect.poll(() => deals.counts.prospects).toBe(beforeManual.prospects + 1);
+});
+
+test("opening and refreshing a Deal page reads the deal once and the board once even when detail lands first", async (t) => {
+  const deals = await openDeals(t, `&deal=${dealId}`, { holdInitialBoard: true });
+  const facts = deals.page.locator("#workspaceFacts");
+  await expect(facts).toContainText("Research");
+  deals.releaseInitialBoard?.();
+  await deals.page.waitForLoadState("networkidle");
+  assert.equal(deals.counts.detail, 1, "cold deal load reads get-deal-room once when detail lands before board");
+  assert.equal(deals.counts.board, 1, "cold deal load reads deal-room-board once");
+
+  deals.data.phase = "legal";
+  const beforeWarm = { ...deals.counts };
+  const releaseWarmBoard = await deals.revisit(`&deal=${dealId}`, { holdBoard: true });
+  try {
+    await expect(facts).toContainText("Legal");
+  } finally {
+    releaseWarmBoard?.();
+  }
+  await expect(deals.page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`)).toBeAttached();
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.equal(
+    deals.counts.detail - beforeWarm.detail,
+    1,
+    "warm deal refresh reads get-deal-room once despite stale board snapshot",
+  );
+  assert.equal(deals.counts.board - beforeWarm.board, 1, "warm deal refresh reads deal-room-board once");
+
+  deals.data.phase = "closing";
+  deals.notice("deal", dealId);
+  await expect(facts).toContainText("Closing", immediate);
+  assert.equal(deals.counts.detail - beforeWarm.detail, 2, "live deal notice still refreshes the open deal");
+});
+
+test("reloading Deals or National Accounts in change-feed mode does not queue a second board read from initial poll", async (t) => {
+  const accountId = "00000000-0000-4000-8000-000000000099";
+  let boardReads = 0;
+  let changeReads = 0;
+  let feedEvents: object[] = [];
+  let cursor = "c0";
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      PARTNER_SIGN_IN: "engine",
+      ENGINE_ROUTING: { get: async () => "off" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const { pathname } = new URL(request.url);
+          if (pathname === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
+          return new Response(null, { status: 404 });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/deals*", async (route) => {
+    const response = await route.fetch();
+    const html = (await response.text()).replace(' data-deals-from-engine=""', "");
+    return route.fulfill({ response, body: html });
+  });
+  await page.route("**/pipeline/changes*", (route) => {
+    changeReads++;
+    const events = feedEvents;
+    feedEvents = [];
+    return route.fulfill({ json: { events, presence: [], capture_sessions: [], cursor } });
+  });
+  await page.route("**/mcp", async (route) => {
+    const { name: verb } = route.request().postDataJSON().params;
+    let payload: object = { ok: true };
+    if (verb === "deal-room-board") {
+      boardReads++;
+      payload = {
+        actor: "joe",
+        deals: [
+          {
+            id: dealId,
+            name,
+            phase: "Research",
+            owner: "joe",
+            operating_state: "active",
+            account_client_id: null,
+          },
+        ],
+        accounts: [
+          {
+            account_client_id: accountId,
+            account_name: "Example Brand",
+            account_owner: "joe",
+            base_version: 1,
+            open_deals: 0,
+            overdue_deals: 0,
+            parked_deals: 0,
+          },
+        ],
+      };
+    }
+    return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
+  });
+
+  await page.goto(`${server.origin}/deals?mode=live`);
+  await expect(page.locator(`.kanban-card[data-id="${dealId}"] .card-open`)).toBeVisible();
+  await expect.poll(() => changeReads).toBe(1);
+  assert.equal(boardReads, 1);
+
+  feedEvents = [
+    {
+      id: "ev-1",
+      recorded_at: "2026-12-01T12:00:00Z",
+      actor: "dell",
+      verb: "patch-deal-field",
+      subject_type: "deal",
+      subject_id: dealId,
+      field: "phase",
+      old_value: "Research",
+      new_value: "Legal",
+    },
+  ];
+  cursor = "c1";
+  await page.locator("#retryRead").click();
+  await expect.poll(() => changeReads).toBe(2);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(boardReads, 2, "reloading Deals reads the board once even when the initial poll drains a deal event");
+
+  boardReads = 0;
+  changeReads = 0;
+  cursor = "c2";
+  await page.goto(`${server.origin}/deals?view=national&account=${accountId}&mode=live`);
+  await expect(page.locator("#ownerButton")).toBeVisible();
+  await expect.poll(() => changeReads).toBe(1);
+  assert.equal(boardReads, 1);
+
+  feedEvents = [
+    {
+      id: "ev-2",
+      recorded_at: "2026-12-01T12:05:00Z",
+      actor: "dell",
+      verb: "patch-deal-field",
+      subject_type: "deal",
+      subject_id: dealId,
+      field: "phase",
+      old_value: "Legal",
+      new_value: "Closing",
+    },
+  ];
+  cursor = "c3";
+  await page.locator("#ownerButton").click();
+  await page.locator('#dialogBody select[name="owner"]').selectOption("dell");
+  await page.locator("#dialogForm button[type=submit]").click();
+  await expect(page.getByText("Example Brand owner updated")).toBeVisible();
+  await expect.poll(() => changeReads).toBe(2);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // Saving the owner reads the national_account board once to check base_version and loadHome reads all once.
+  assert.equal(boardReads, 3, "reloading National Accounts reads the board once without a follow-up change-feed read");
 });

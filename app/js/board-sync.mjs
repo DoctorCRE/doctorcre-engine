@@ -96,6 +96,28 @@ export function batchTouchesBoard(events) {
 }
 
 /**
+ * Skip the live channel's initial connect handshake (`notice` omitted) so
+ * startup does not queue a second read behind the page's own boot read.
+ * Real notices and later reconnect resets still refresh immediately.
+ */
+export function createLiveRefreshGate() {
+  let connected = false;
+  return {
+    shouldRefresh(notice) {
+      if (!notice && !connected) {
+        connected = true;
+        return false;
+      }
+      connected = true;
+      return true;
+    },
+    markConnected() {
+      connected = true;
+    },
+  };
+}
+
+/**
  * The values a confirmed local action put on screen, held until a board read
  * that could actually contain them has been applied.
  *
