@@ -17,15 +17,17 @@ import {
 	presentationPageSchema,
 } from "../../../shared/presentation.ts";
 import type { PresentationGuidanceReader } from "../../../shared/presentation-guidance.ts";
+import { Refusal } from "../../answer.ts";
 import type { DB } from "../../next-database.d.ts";
 import { isStoredText } from "../../request-shape.ts";
-import { sortedHash } from "../../save.ts";
+import { SaveRefusal, sortedHash } from "../../save.ts";
 import { applyEdits } from "./contract.ts";
 import {
 	currentCentralDate,
 	getPresentationGuidanceReader,
 	readPresentationGuidance,
 } from "./doc-context.ts";
+import { requireCurrentGuidance } from "./doc-guidance.ts";
 import { projectPresentationTour } from "./route/projection.ts";
 import { readPresentation, validatePresentation } from "./store.ts";
 
@@ -627,6 +629,7 @@ function normalizeGuidanceRefs(
 	);
 }
 
+// Refuses with 409 when a bound guidance revision is no longer current.
 export async function verifyPresentationGuidanceRefs(
 	scope: {
 		dealId: string;
@@ -635,22 +638,33 @@ export async function verifyPresentationGuidanceRefs(
 	},
 	refs: readonly DocPresentationGuidanceRef[],
 	reader: PresentationGuidanceReader = getPresentationGuidanceReader(),
-): Promise<boolean> {
+): Promise<true> {
 	if (refs.length === 0) return true;
-	const current = await readPresentationGuidance(
-		{
-			dealId: scope.dealId,
-			partnerId: scope.partnerId,
-			effectiveOn: scope.effectiveOn ?? currentCentralDate(),
-		},
-		reader,
-	);
-	const allowed = new Set(
-		current.map(({ itemId, version }) => `${itemId.toLowerCase()}:${version}`),
-	);
-	return refs.every(({ itemId, version }) =>
-		allowed.has(`${itemId.toLowerCase()}:${version}`),
-	);
+	const current: PresentationGuidanceReader = async (wanted) =>
+		(await readPresentationGuidance(wanted, reader)).map((rule) => ({
+			...rule,
+			itemId: rule.itemId.toLowerCase(),
+		}));
+	try {
+		await requireCurrentGuidance(
+			current,
+			{
+				dealId: scope.dealId,
+				partnerId: scope.partnerId,
+				effectiveOn: scope.effectiveOn ?? currentCentralDate(),
+			},
+			refs.map(({ itemId, version }) => ({
+				itemId: itemId.toLowerCase(),
+				version,
+			})),
+		);
+	} catch (error) {
+		if (!(error instanceof SaveRefusal)) throw error;
+		throw new SaveRefusal(
+			new Refusal(409, "guidance_changed", error.refusal.extra),
+		);
+	}
+	return true;
 }
 
 function describeOperation(
@@ -767,17 +781,16 @@ export async function preparePresentationEditPayload(
 		);
 	}
 	const guidance_refs = normalizeGuidanceRefs(parsed.guidance_refs);
-	if (
-		!(await verifyPresentationGuidanceRefs(
-			{ dealId, partnerId, effectiveOn },
-			guidance_refs,
-			reader,
-		))
-	) {
+	await verifyPresentationGuidanceRefs(
+		{ dealId, partnerId, effectiveOn },
+		guidance_refs,
+		reader,
+	).catch((error: unknown) => {
+		if (!(error instanceof SaveRefusal)) throw error;
 		throw new Error(
 			"Presentation guidance changed or is not approved for this turn",
 		);
-	}
+	});
 	const working = structuredClone(draft.presentation);
 	const changes: DocPresentationEditChange[] = [];
 	for (const operation of parsed.operations) {

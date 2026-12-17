@@ -29,10 +29,11 @@ import {
 	type SignInBindings,
 	signInForm,
 } from "./sign-in.ts";
-import { portalTourResponse, portalTours } from "./tours.ts";
+import { portalTourPacket, portalTourResponse, portalTours } from "./tours.ts";
 import { portalTransaction } from "./transaction.ts";
 import { portalUpload } from "./uploads.ts";
 import {
+	portalPresentationMedia,
 	portalWebsite,
 	portalWebsiteLink,
 	portalWebsitePhoto,
@@ -121,6 +122,16 @@ const routes: Route[] = [
 		method: "GET",
 		pattern: new RegExp(`^${dealPath}/website/photos/${uuid}$`),
 		handler: portalWebsitePhoto,
+	},
+	{
+		method: "GET",
+		pattern: new RegExp(`^${dealPath}/tours/${uuid}/packet$`),
+		handler: portalTourPacket,
+	},
+	{
+		method: "GET",
+		pattern: new RegExp(`^${dealPath}/media/${uuid}$`),
+		handler: portalPresentationMedia,
 	},
 	{
 		method: "GET",

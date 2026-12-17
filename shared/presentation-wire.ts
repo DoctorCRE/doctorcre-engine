@@ -1,3 +1,5 @@
+import type { ReleaseProjection } from "./presentation-release.ts";
+
 type Box = { x: number; y: number; width: number; height: number };
 type Point = [number, number];
 
@@ -177,4 +179,84 @@ export type PresentationDraft = {
 	revision: number;
 	presentation: Presentation;
 	properties: { id: string; address: string; name: string | null }[];
+};
+
+type WebsiteTarget = Extract<ReviewTarget, { kind: "website" }>;
+type TourTarget = Extract<ReviewTarget, { kind: "tour" }>;
+export type PresentationReviewRequest =
+	| { kind: "website" }
+	| { kind: "tour"; pdf: string; timeZone?: string | undefined };
+type PresentationAudienceMember = { partyId: string; name: string };
+type PresentationSharedProperty = {
+	propertyId: string;
+	label: string;
+	alreadyShared: boolean;
+};
+type PresentationReviewStop = {
+	stopId: string;
+	candidateId: string;
+	propertyId: string;
+	appointmentLocal: string | null;
+};
+export type PresentationReview =
+	| {
+			kind: "website";
+			target: WebsiteTarget;
+			projection: Extract<ReleaseProjection, { kind: "website" }>;
+			audience: PresentationAudienceMember[];
+			sharing: PresentationSharedProperty[];
+			url: string | null;
+	  }
+	| {
+			kind: "tour";
+			target: TourTarget;
+			timeZone: string;
+			stops: PresentationReviewStop[];
+			candidates: Extract<ReleaseProjection, { kind: "tour" }>["candidates"];
+			audience: PresentationAudienceMember[];
+	  };
+export type PresentationPublishRequest =
+	| {
+			idempotencyKey: string;
+			target: WebsiteTarget;
+			sharing: { propertyIds: string[]; audience: string[] };
+	  }
+	| {
+			idempotencyKey: string;
+			target: TourTarget;
+			timeZone?: string | undefined;
+	  };
+export type PresentationPublication = { replayed?: true | undefined } & (
+	| {
+			kind: "website";
+			releaseId: string;
+			websiteRevision: number;
+			url: string;
+			propertyReleaseIds: string[];
+	  }
+	| {
+			kind: "tour";
+			releaseId: string;
+			itineraryId: string;
+			planId: string;
+			planRevision: number;
+			pdf: string;
+	  }
+);
+export type PresentationPublicationState = {
+	website: {
+		releaseId: string;
+		websiteRevision: number;
+		draftRevision: number | null;
+		url: string | null;
+	} | null;
+	tours: {
+		planId: string;
+		releaseId: string;
+		itineraryId: string;
+		planRevision: number;
+		draftRevision: number | null;
+		pdf: string | null;
+	}[];
+	sharedProperties: { propertyId: string; releaseId: string }[];
 };

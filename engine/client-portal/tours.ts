@@ -1,10 +1,19 @@
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { html } from "hono/html";
 import { sql } from "kysely";
 import { z } from "zod";
+import { releaseProjectionSchema } from "../../shared/presentation-release.ts";
+import { clientPresentation } from "../deals/presentation/client-projection.ts";
+import {
+	packetFilename,
+	packetObjectKey,
+} from "../deals/presentation/packet/model.ts";
 import { isUuid } from "../uuid.ts";
-import { portalViewer } from "./home.ts";
+import { portalBase, portalViewer } from "./home.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, readForm, redirectPortal } from "./session.ts";
+import { presentationMediaHref } from "./websites.ts";
 
 const responseInput = z.object({
 	tour_revision_id: z.uuid(),
@@ -64,6 +73,7 @@ export async function portalTours(ctx: PortalRouteContext) {
 		replies.push(response);
 		byRevision.set(response.tour_revision_id, replies);
 	}
+	const packets = await tourPackets(ctx, deal);
 	const writable = session.kind === "client" && access.writable;
 	return Response.json({
 		viewer: await portalViewer(ctx),
@@ -74,7 +84,80 @@ export async function portalTours(ctx: PortalRouteContext) {
 		tours: tours.map((tour) => ({
 			...tour,
 			responses: (tour.id && byRevision.get(tour.id)) || [],
+			presentation: (tour.id && packets.get(tour.id)) || null,
 		})),
+	});
+}
+
+async function tourPackets(ctx: PortalRouteContext, deal: string) {
+	const releases = await ctx.db
+		.selectFrom("portal_presentation_releases")
+		.select(["release_id", "projection"])
+		.where("deal_id", "=", deal)
+		.where("kind", "=", "tour_revision")
+		.execute();
+	return new Map(
+		releases.flatMap(({ release_id, projection }) => {
+			const parsed = releaseProjectionSchema.parse(projection);
+			if (parsed.kind !== "tour" || !release_id) return [];
+			const { itineraryId, pdf } = parsed;
+			return [
+				[
+					itineraryId,
+					{
+						...clientPresentation(projection, release_id, (crop) =>
+							presentationMediaHref(ctx, crop, release_id),
+						),
+						packet_href: `${portalBase(ctx)}/deals/${deal}/tours/${itineraryId}/packet?pdf=${pdf}`,
+					},
+				],
+			];
+		}),
+	);
+}
+
+const tourDate = z.object({ date: z.iso.date() });
+
+export async function portalTourPacket({
+	db,
+	deal,
+	id,
+	url,
+	env,
+}: PortalRouteContext) {
+	const pdf = url.searchParams.get("pdf");
+	const bucket = env.DEAL_DOCUMENTS;
+	if (!deal || !id || !pdf || !/^[0-9a-f]{64}$/.test(pdf) || !bucket)
+		return portalNotFound();
+	const bound = await db
+		.selectFrom("portal_presentation_releases")
+		.select("release_id")
+		.where("deal_id", "=", deal)
+		.where("kind", "=", "tour_revision")
+		.where(sql<string>`projection ->> 'itineraryId'`, "=", id)
+		.where(sql<string>`projection ->> 'pdf'`, "=", pdf)
+		.executeTakeFirst();
+	const tour = await db
+		.selectFrom("portal_tours")
+		.select("itinerary")
+		.where("id", "=", id)
+		.where("deal_id", "=", deal)
+		.executeTakeFirst();
+	if (!bound || !tour) return portalNotFound();
+	const object = await bucket.get(packetObjectKey(deal, pdf));
+	if (!object) return portalNotFound();
+	const bytes = Buffer.from(await object.arrayBuffer());
+	if (createHash("sha256").update(bytes).digest("hex") !== pdf)
+		return portalNotFound();
+	const date = tourDate.safeParse(tour.itinerary).data?.date ?? "";
+	return new Response(bytes, {
+		headers: {
+			"Cache-Control": "private, no-store",
+			"Content-Type": "application/pdf",
+			"Content-Length": String(bytes.byteLength),
+			"Content-Disposition": `attachment; filename="${packetFilename(date)}"`,
+			"X-Content-Type-Options": "nosniff",
+		},
 	});
 }
 
