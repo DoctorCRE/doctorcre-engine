@@ -15,6 +15,7 @@ import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, leadSuggestionKind, queueTagForItem } from "./bento.ts";
 import { type CardObjective, cardNoteTarget, cardObjectives, removeCardDecisions } from "./card-triage.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
+import type { RankedRow } from "./doc-work-client.ts";
 import { draftReference, filingMembers } from "./engine-review.ts";
 import { homeDocHeadings, homeDocTargetKey } from "./home-doc-note.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
@@ -33,6 +34,7 @@ type MoveSource =
   | { kind: "meeting"; meeting: MeetingRead["reviews"][number] }
   | { kind: "prep"; prep: MeetingPrepBrief }
   | { kind: "quiet"; quiet: HomeQuietFollowUp }
+  | { kind: "ranked"; rank: RankedRow }
   | { kind: "weekly_review" };
 
 type QueueRow = {
@@ -153,6 +155,80 @@ export function paneHeader(move: QueueMove) {
   if (move.kind === "quiet") return move.quiet.name;
   if (move.kind === "item") return move.item.context_label ?? move.contact?.name ?? null;
   return null;
+}
+
+/** The work a tile asks for when its title names the contact or only restates the step. */
+export function moveSummary(move: QueueMove): string | null {
+  if (move.kind === "quiet")
+    return move.quiet.last_contact_on || move.quiet.established
+      ? "Check in. The usual check-in date has passed."
+      : "Make first contact. No touch is on record yet.";
+  if (move.kind === "warm_reply") return "Follow up. They replied to your outreach.";
+  if (move.kind !== "item") return null;
+  const { item } = move;
+  const summary = move.contact ? item.title : move.filter === "tasks" ? firstSentence(item.taskWhy) : null;
+  return summary && summary !== move.title ? summary : null;
+}
+
+const firstSentence = (text: string | undefined) => text?.trim().split(/(?<=[.!?])\s+(?=[A-Z])/u, 1)[0] || null;
+
+/** What a deal's attention flag asks for, keyed by the Engine's short reason. */
+const dealAttentionActions: Readonly<Record<string, string>> = {
+  "Late step": "Finish the late next step",
+  "Date due within 7d": "Check the critical date due this week",
+  "No next step": "Set the next step",
+  "Email unanswered · 2d": "Answer the client or broker email",
+  "Suggestion waiting 2d": "Review the waiting suggestion",
+  "Quiet 14d": "Check in. Nothing has happened in 14 days",
+};
+
+const rankedCategories: Readonly<Record<RankedRow["kind"], string>> = {
+  deal: "Deal",
+  follow_up: "Follow-up",
+  email: "Email",
+  critical_date: "Deal · Dates",
+  meeting_prep: "Deal · Prep",
+  doc_work: "Doc work",
+};
+
+const rankedHref = (rank: RankedRow) => new URL(rank.record.href, "https://home.invalid");
+
+/** The review a ranked row links to, which Home opens in its own pane. */
+export function rankedReview(rank: RankedRow): { itemId: string; exact: boolean } | null {
+  const { pathname, searchParams } = rankedHref(rank);
+  const itemId = pathname.startsWith("/inbox/card/") ? decodeURIComponent(pathname.slice("/inbox/card/".length)) : "";
+  return /^(?:suggestion|reply_draft):/u.test(itemId) ? { itemId, exact: searchParams.get("exact") === "1" } : null;
+}
+
+export function rankedDealId(rank: RankedRow): string | null {
+  if (rank.kind === "deal") return rank.record.ref.id;
+  const { pathname, searchParams } = rankedHref(rank);
+  return pathname === "/deals" ? searchParams.get("deal") : null;
+}
+
+function rankedCategory(rank: RankedRow) {
+  const review = rankedReview(rank)?.itemId;
+  if (!review) return rankedCategories[rank.kind];
+  const domain = rank.estimated_fee != null ? "Deal" : rank.kind === "email" ? "Email" : null;
+  return [domain, review.startsWith("reply_draft:") ? "Draft ready" : "Suggestion"].filter(Boolean).join(" · ");
+}
+
+/** A ranked row with no card on Home still names its record and the work it asks for. */
+export function rankedMove(rank: RankedRow): HomeMove {
+  const deal = rank.kind === "deal";
+  const reason = rank.attention?.reason;
+  return {
+    kind: "ranked",
+    rank,
+    id: `rank:${rank.kind}:${rank.record.ref.id}`,
+    title: deal ? ((reason && dealAttentionActions[reason]) ?? reason ?? rank.rank_reason) : rank.record.label,
+    record: deal ? rank.record.label : (rank.record_name ?? null),
+    category: rankedCategory(rank),
+    status: undefined,
+    filter: rank.kind === "email" ? "email" : "tasks",
+    group: "Today",
+    due: null,
+  };
 }
 
 export function outstandingDecisions(items: readonly InboxItem[]) {

@@ -792,6 +792,10 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-schedule { display: none; }
   .home-queue, .home-focus { overflow: visible; }
   .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); padding-block-start: 0; box-shadow: var(--shadow); }
+  /* Outside writing, the sheet scrolls as one column: Ask Doc follows the move and only the header and actions stay pinned. */
+  .home-focus-host > dialog.v2-sheet:not(:has(.home-ask-doc[data-home-note], .home-email-slot)) { grid-template-rows: none; overflow-y: auto; overscroll-behavior: contain; padding-block-end: 0; }
+  .home-focus-host > dialog.v2-sheet:not(:has(.home-ask-doc[data-home-note], .home-email-slot)) > .v2-pane-body { overflow: visible; }
+  .home-focus-host > dialog.v2-sheet:not(:has(.home-ask-doc[data-home-note], .home-email-slot)) > .v2-pane-band { position: sticky; inset-block-start: 0; z-index: 2; background-color: var(--bg-overlay); }
   :root[data-theme="light"] .home-focus-host > dialog.v2-sheet::backdrop { background-color: color-mix(in srgb, var(--fg-1) 54%, transparent); }
   :root:not([data-theme="light"]) .home-focus-host > dialog.v2-sheet { border: 1px solid var(--line-2); --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); }
   .home-focus-host .v2-pane-band { min-block-size: 44px; block-size: auto; }
@@ -1015,8 +1019,9 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   }
 }
 
+/* The scroller itself has no block padding, so the sticky action bar meets its bottom edge with no email showing under it. */
 @media (min-width: 1024px) and (height > 800px) {
-  .home-focus { padding-block: var(--space-1); }
+  .home-focus > div { padding-block: var(--space-1); }
 }
 
 .vendor-start { font-size: var(--font-size-small); }
@@ -1217,7 +1222,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-focus-host .home-write-email, .home-new-email :is(input, select, button) { min-block-size: 44px; }
 }
 
-.home-rank-reason {
+.home-move-summary, .home-rank-reason {
   grid-column: 1 / -1;
   grid-row: 3;
   color: var(--fg-2);
@@ -1225,6 +1230,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   line-height: var(--line-height-small);
   overflow-wrap: anywhere;
 }
+.home-move-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.home-rank-reason { grid-row: 4; }
 .home-doc-strip {
   display: grid;
   gap: var(--space-1);

@@ -32,10 +32,10 @@ export function docsRead(
   today: string,
   now: number,
   meetings: readonly MeetingRow[] = [],
+  count = moves ? moveCount(moves) : 0,
 ): string | null {
   if (!moves) return null;
   const sentences: string[] = [];
-  const count = moveCount(moves);
   if (count) sentences.push(`${count} move${count === 1 ? "" : "s"}.`);
   const lead = leadMove(moves, today);
   if (lead) {
