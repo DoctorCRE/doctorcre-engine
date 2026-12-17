@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { NextDealTimeline } from "../../shared/deals.ts";
-import { type CommandCenterInput, dealCommandCenter, relativeDays } from "../src/ui/deal-command-center-model.ts";
+import {
+  type CommandCenterInput,
+  dealCommandCenter,
+  draftEmailPrompt,
+  relativeDays,
+} from "../src/ui/deal-command-center-model.ts";
 import { type Plan, plainText } from "../src/ui/deal-plan-model.ts";
 
 const today = "2026-12-07";
@@ -401,6 +406,8 @@ test("a completed next action stays visible without counting toward to-do progre
   const negotiation = view.phases[2];
   assert.equal(negotiation?.meta, "Day 14 · 1 of 5 done");
   assert.ok(negotiation?.done.some((step) => step.id === "action-done"));
+  assert.equal(negotiation?.doneLabel, "2 done (1 to-do, 1 step)");
+  assert.equal(view.phases[0]?.doneLabel, "1 done");
   assert.deepEqual(negotiation?.active?.target, { kind: "step", id: "step-demo" });
 });
 
@@ -626,7 +633,45 @@ test("ball in court names the routed item and preserves its exact target", () =>
   assert.deepEqual(stand.ballInCourt, [
     { name: "Joe", title: "Read the counter", action: { kind: "proposal", id: "proposal-joe" } },
   ]);
-  assert.deepEqual(stand.unanswered, { label: "Email unanswered · 4d", activityId: "source-email", draftId: "draft" });
+  assert.deepEqual(stand.unanswered, {
+    days: 4,
+    activityId: "source-email",
+    draftId: "draft",
+    from: null,
+    subject: null,
+    summary: null,
+  });
+});
+
+test("Needs a reply names who wrote the unanswered email and what they asked", () => {
+  const mail = (sender_name: string | null) => ({
+    kind: "email" as const,
+    activity_id: "ask-email",
+    happened_at: "2026-09-11T15:00:00Z",
+    sender: "broker@example.test",
+    sender_name,
+    subject: "Re: Example suite TI question",
+    summary: `Example Broker asks whether the TI allowance covers the second exam room. ${proposal}`,
+  });
+  const unanswered = (sender_name: string | null) =>
+    dealCommandCenter(
+      input({
+        unanswered_email: { activity_id: "ask-email", happened_at: "2026-09-11T15:00:00Z", draft_id: null },
+        correspondence: [
+          { ...mail("Someone Else"), activity_id: "other-email", subject: "Example other thread" },
+          mail(sender_name),
+        ],
+      }),
+    ).stand.unanswered;
+  assert.deepEqual(unanswered("Example Broker"), {
+    days: 87,
+    activityId: "ask-email",
+    draftId: null,
+    from: "Example Broker",
+    subject: "Re: Example suite TI question",
+    summary: "Example Broker asks whether the TI allowance covers the second exam room.",
+  });
+  assert.equal(unanswered(null)?.from, "broker@example.test");
 });
 
 test("critical dates mark due-soon, and a passed date reads as passed with no alarm", () => {
@@ -1199,6 +1244,50 @@ test("the Ask Doc box suggests a question from where the deal stands", () => {
     dealCommandCenter(input({ plan: null, next_actions: [] })).askPrompt,
     "What should I do next on this deal?",
   );
+});
+
+test("Ask Doc never suggests following up with the partner viewing the deal", () => {
+  const closed = { deal: { ...input().deal, phase: "closed", outcome: "won" as const }, plan: null, next_actions: [] };
+  for (const [name, role] of [
+    ["joe", "partner"],
+    ["Joe Sample", "Partner"],
+    ["Joe", ""],
+  ] as const) {
+    const deal_summary = { ...brief, waiting_on: { name, role, reason: "Send the counter" } };
+    assert.equal(
+      dealCommandCenter(input({ viewer: "joe", deal_summary })).askPrompt,
+      "What do I need to finish Review the landlord counter on?",
+    );
+    assert.equal(
+      dealCommandCenter(input({ ...closed, viewer: "Joe", deal_summary })).askPrompt,
+      "What key lease terms or upcoming renewal dates should I keep on my radar?",
+    );
+  }
+  const joeWaits = { ...brief, waiting_on: { name: "Joe", role: "", reason: "Send the counter" } };
+  assert.equal(
+    dealCommandCenter(input({ viewer: "dell", deal_summary: joeWaits })).askPrompt,
+    "How should I follow up with Joe?",
+  );
+  const namesake = { ...brief, waiting_on: { name: "Joe Example", role: "Landlord rep", reason: null } };
+  assert.equal(
+    dealCommandCenter(input({ viewer: "joe", deal_summary: namesake })).askPrompt,
+    "How should I follow up with Joe Example?",
+  );
+});
+
+test("Draft email asks Doc about the step and its next move, and the rail email about the deal", () => {
+  const view = dealCommandCenter(input());
+  const step = view.phases[2]?.active;
+  assert.ok(step);
+  assert.equal(
+    draftEmailPrompt(step),
+    "Draft an email that moves this step forward: Review the landlord counter on. Next move: Call the landlord's broker and hold the rate.",
+  );
+  assert.equal(
+    draftEmailPrompt({ ...step, title: "Send the counter?", nextMove: null }),
+    "Draft an email that moves this step forward: Send the counter?",
+  );
+  assert.equal(draftEmailPrompt(null), "Draft an email for this deal.");
 });
 
 test("a step past its due day is overdue on an open deal, not today or on a closed deal", () => {

@@ -157,6 +157,8 @@ export type CommandCenterInput = DealFacts & {
   focus_step?: string | null;
   /** Whether the deal can be parked or revived here; an ended deal can be neither. */
   can_park?: boolean;
+  /** The signed-in partner, such as "joe". */
+  viewer?: string | null;
 };
 
 export type StepTarget = { kind: "step" | "todo"; id: string };
@@ -184,6 +186,8 @@ export type PhaseView = {
   meta: string;
   todoProgress: { done: number; total: number };
   done: StepView[];
+  /** Names the finished next steps beside the to-dos, so it agrees with the to-do count. */
+  doneLabel: string;
   active: StepView | null;
   upcoming: StepView[];
   /** Every open step after the lead, for the full step list; `upcoming` is the few that fit the page. */
@@ -213,6 +217,14 @@ type PropertyCard = {
 export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
 type WaitingView = { name: string; role: string; reason: string | null };
+type UnansweredView = {
+  days: number;
+  activityId: string;
+  draftId: string | null;
+  from: string | null;
+  subject: string | null;
+  summary: string | null;
+};
 export type StandAction = { kind: "proposal" | "step"; id: string };
 type BallView = { name: string; title: string; action: StandAction };
 type NextStepLine = { title: string; who: string | null; overdue: boolean; soon: boolean };
@@ -241,7 +253,7 @@ export type CommandCenter = {
     vitals: VitalView[];
     waitingAction: StandAction | null;
     ballInCourt: BallView[];
-    unanswered: { label: string; activityId: string; draftId: string | null } | null;
+    unanswered: UnansweredView | null;
     dates: CriticalDateView[];
     suggested: number;
   };
@@ -514,6 +526,7 @@ function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLif
     const shown =
       focused < UPCOMING_SHOWN ? rest.slice(0, UPCOMING_SHOWN) : [...rest.slice(0, UPCOMING_SHOWN - 1), rest[focused]];
     const counts = todoProgress.total ? `${todoProgress.done} of ${todoProgress.total} done` : "";
+    const steps = done.length - todoProgress.done;
     return {
       key,
       name: PHASES[key],
@@ -521,6 +534,10 @@ function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLif
       meta: phaseMeta(state, span, input.today, counts, todoProgress.done),
       todoProgress,
       done,
+      doneLabel:
+        steps && todoProgress.total
+          ? `${done.length} done (${plural(todoProgress.done, "to-do")}, ${plural(steps, "step")})`
+          : `${done.length} done`,
       active: lead?.view ?? null,
       upcoming: shown.filter((step) => step !== undefined),
       open: rest,
@@ -849,12 +866,6 @@ function stand(
       ? [{ name: display_name, title, action: { kind: "proposal", id: proposal_id } }]
       : [];
   });
-  const mail = input.unanswered_email;
-  const unanswered = mail && {
-    label: `Email unanswered · ${Math.max(0, dayOf(input.today) - dayOf(touchDayKey(mail.happened_at)))}d`,
-    activityId: mail.activity_id,
-    draftId: mail.draft_id,
-  };
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {
     lastNote: decided ? recorded : notedLine,
@@ -871,8 +882,30 @@ function stand(
     updated: updated ? `No new notes or events since ${dayText(updated, input.today)}` : null,
     waitingAction,
     ballInCourt,
-    unanswered: unanswered || null,
+    unanswered: unansweredEmail(input),
   };
+}
+
+function unansweredEmail({ unanswered_email: mail, correspondence, today }: CommandCenterInput): UnansweredView | null {
+  if (!mail) return null;
+  const email = correspondence?.find((entry) => entry.kind === "email" && entry.activity_id === mail.activity_id);
+  const sent = email?.kind === "email" ? email : null;
+  return {
+    days: Math.max(0, dayOf(today) - dayOf(touchDayKey(mail.happened_at))),
+    activityId: mail.activity_id,
+    draftId: mail.draft_id,
+    from: plainText(sent?.sender_name || sent?.sender, 80) || null,
+    subject: plainText(sent?.subject, 120) || null,
+    summary: plainText(sent?.summary, 200) || null,
+  };
+}
+
+const firstName = (name: string) => nameKey(name).split(/\s+/)[0];
+
+/** A partner never follows up with themself; only a party without an outside role can be the viewer. */
+function followUpWith(waiting: WaitingView | null, viewer: string | null | undefined) {
+  const self = waiting && viewer && !waiting.role && firstName(waiting.name) === firstName(viewer);
+  return self ? null : waiting;
 }
 
 /** A question for Doc from where the deal stands: outcome-aware on closed/lost deals, else late step, waiting party, offers to weigh, or next step. */
@@ -892,6 +925,15 @@ function askPrompt(
   if (canCounterOffers) return "Which offer is strongest for the client, and what should I counter?";
   if (active) return `What do I need to finish ${active.title}?`;
   return "What should I do next on this deal?";
+}
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** What Draft email asks Doc: the step and its next move, or the deal when no step is in view. */
+export function draftEmailPrompt(step: StepView | null): string {
+  if (!step) return "Draft an email for this deal.";
+  const ask = sentence(`Draft an email that moves this step forward: ${step.title}`);
+  return step.nextMove ? `${ask} Next move: ${sentence(step.nextMove)}` : ask;
 }
 
 function askDocChips(lifecycle: DealLifecycle, canCompare: boolean): AskDocChip[] {
@@ -1004,6 +1046,6 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     touchpoints: recent,
     hiddenNotes,
     askDoc: askDocChips(lifecycle, properties.canCompare),
-    askPrompt: askPrompt(lifecycle, active, standing.waitingOn, canCounterOffers),
+    askPrompt: askPrompt(lifecycle, active, followUpWith(standing.waitingOn, input.viewer), canCounterOffers),
   };
 }

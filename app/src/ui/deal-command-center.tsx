@@ -16,6 +16,7 @@ import {
   type CommandCenterInput,
   type ContactView,
   dealCommandCenter,
+  draftEmailPrompt,
   type PhaseView,
   type StandAction,
   type StepTarget,
@@ -38,7 +39,7 @@ export type CommandCenterPorts = {
   request?: DealDocPorts["request"];
   saveCommission?: SaveCommission;
   editDeal(): void;
-  draftEmail(step: StepView | null): void;
+  draftEmail(prompt: string): void;
   logUpdate(step: StepView | null): void;
   markDone(target: StepTarget): void;
   reviewSuggestions(): void;
@@ -267,6 +268,7 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
             </div>
           )}
         </dl>
+        {unanswered && <NeedsReply email={unanswered} open={ports.openUnanswered} />}
         {openIssues.length > 0 && (
           <ul className="dcc-issues" aria-label="Open issues">
             {openIssues.map((issue) => (
@@ -316,17 +318,6 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
               </span>
             </button>
           ))}
-          {unanswered && (
-            <button
-              className="dcc-court dcc-suggested"
-              type="button"
-              aria-haspopup="dialog"
-              onClick={() => ports.openUnanswered(unanswered.activityId, unanswered.draftId)}
-            >
-              <Icon name="mail" />
-              {unanswered.label}
-            </button>
-          )}
           {suggested > 0 && (
             <button
               className="dcc-court dcc-suggested"
@@ -340,6 +331,46 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
           )}
         </div>
       </div>
+    </section>
+  );
+}
+
+function NeedsReply({
+  email,
+  open,
+}: {
+  email: NonNullable<CommandCenter["stand"]["unanswered"]>;
+  open: CommandCenterPorts["openUnanswered"];
+}) {
+  const heading = useId();
+  return (
+    <section className="dcc-reply" aria-labelledby={heading}>
+      <Icon name="mail" />
+      <div className="dcc-reply-copy">
+        <h3 id={heading}>
+          Needs a reply <span className="dcc-reply-age">· {email.days}d</span>
+        </h3>
+        {(email.from || email.subject) && (
+          <p className="dcc-reply-from">
+            {email.from && <b>{email.from}</b>}
+            {email.from && email.subject && " · "}
+            {email.subject}
+          </p>
+        )}
+        {email.summary && (
+          <p className="dcc-reply-ask" title={email.summary}>
+            {email.summary}
+          </p>
+        )}
+      </div>
+      <button
+        className="btn"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => open(email.activityId, email.draftId)}
+      >
+        {email.draftId ? "Review draft" : "Draft reply"}
+      </button>
     </section>
   );
 }
@@ -415,7 +446,7 @@ function ActiveStep({ step, ports, canSave }: { step: StepView; ports: CommandCe
           </dl>
         )}
         <div className="dcc-actions">
-          <button className="btn btn-primary" type="button" onClick={() => ports.draftEmail(step)}>
+          <button className="btn btn-primary" type="button" onClick={() => ports.draftEmail(draftEmailPrompt(step))}>
             <Icon name="mail" />
             Draft email
           </button>
@@ -571,7 +602,7 @@ function Playbook({
               >
                 <StepMark />
                 <span className="dcc-step-title">
-                  {phase.done.length} done <Icon name="chevron" />
+                  {phase.doneLabel} <Icon name="chevron" />
                 </span>
                 <span className="dcc-latest">Latest · {latest.proof}</span>
               </button>
@@ -873,7 +904,7 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
         </button>
       </div>
       {people.length > 0 && (
-        <ul className="dcc-contacts" tabIndex={total > 10 ? 0 : undefined} aria-label="Deal contacts">
+        <ul className="dcc-contacts" aria-label="Deal contacts">
           {people.map((contact, index) => (
             <ContactRow key={`${contact.href || contact.name}|${contact.role}`} contact={contact} index={index} />
           ))}
@@ -946,7 +977,18 @@ export function mountDealReplySteering(host: HTMLElement) {
   };
 }
 
-function Rail({ view, ports, input }: { view: CommandCenter; ports: CommandCenterPorts; input: CommandCenterInput }) {
+function Rail({
+  view,
+  ports,
+  input,
+  stepEmail,
+}: {
+  view: CommandCenter;
+  ports: CommandCenterPorts;
+  input: CommandCenterInput;
+  /** The open step's Draft email is on screen, so a deal-wide New email would repeat it. */
+  stepEmail: boolean;
+}) {
   const chip = (icon: IconName, label: string, run: () => void, title?: string) => (
     <button key={label} className="dcc-chip" type="button" title={title} onClick={run}>
       <Icon name={icon} />
@@ -966,7 +1008,7 @@ function Rail({ view, ports, input }: { view: CommandCenter; ports: CommandCente
               `Ask Doc about ${view.dealName}: ${prompt}`,
             ),
           )}
-          {chip("mail", "New email", () => ports.draftEmail(null))}
+          {!stepEmail && chip("mail", "New email", () => ports.draftEmail(draftEmailPrompt(null)))}
           {chip("note", "Add note", ports.addNote)}
           {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
         </div>
@@ -1059,7 +1101,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
           )}
           <Properties view={view} ports={ports} input={input} />
         </section>
-        <Rail view={view} ports={ports} input={input} />
+        <Rail view={view} ports={ports} input={input} stepEmail={Boolean(phase?.active)} />
       </div>
       <StepsDrawer phases={view.phases} focus={drawer} close={() => setDrawer(null)} />
     </div>

@@ -819,10 +819,15 @@ test("a newer email without a summary supersedes a partner note", () => {
 const staleAt = "2026-02-07T23:59:00Z";
 const staleSignals = {
 	note: {
+		last: "Example old partner note (Feb 7)",
 		thread: [note("n-1", staleAt, "Example old partner note", "partner")],
 	},
-	email: { correspondence: [email(staleAt, "Example old email")] },
+	email: {
+		last: "Example old email (email from Example Landlord on Feb 7)",
+		correspondence: [email(staleAt, "Example old email")],
+	},
 	meeting: {
+		last: "Example old meeting planned for Feb 7",
 		correspondence: [
 			{
 				kind: "meeting",
@@ -833,24 +838,44 @@ const staleSignals = {
 		],
 	},
 	call: {
+		last: "Call about Example old call (Feb 7)",
 		activities: [
 			{ kind: "call", occurred_at: staleAt, summary: "Example old call" },
 		],
 	},
-} satisfies Record<string, Partial<DealSummaryFacts>>;
+} satisfies Record<string, Partial<DealSummaryFacts> & { last: string }>;
 
-for (const [kind, signals] of Object.entries(staleSignals)) {
-	test(`a stale ${kind} drops out of the last note and movement`, () => {
+for (const [kind, { last, ...signals }] of Object.entries(staleSignals)) {
+	test(`a stale ${kind} drops out of movement but stays the last note`, () => {
 		assert.partialDeepStrictEqual(
 			buildDealSummaryBrief({ ...quiet, ...signals }),
 			{
 				headline: "No recent activity",
 				narrative: "No recent activity.",
-				last_note: null,
+				last_note: last,
 			},
 		);
 	});
 }
+
+test("a closed deal's year-old call stays its last note with the year", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		cohort: "closed_won",
+		outcome: "won",
+		activities: [
+			{
+				kind: "call",
+				occurred_at: "2025-08-31T15:00:00Z",
+				summary: "Example signed lease walkthrough",
+			},
+		],
+	});
+	assert.equal(
+		brief?.last_note,
+		"Call about Example signed lease walkthrough (Aug 31, 2025)",
+	);
+});
 
 test("movement keeps a note 30 days old alongside an upcoming meeting", () => {
 	const brief = buildDealSummaryBrief({

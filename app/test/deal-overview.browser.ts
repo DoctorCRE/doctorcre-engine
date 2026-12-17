@@ -1379,7 +1379,6 @@ test("Deal Overview opens every Doc request beside the deal and waits for Enter"
     ["Next move", "What should I do next on this deal?"],
     ["Call prep", "Prep me for my next call on this deal."],
     ["Update portal", "Draft a client portal update for this deal."],
-    ["New email", "Draft an email for this deal."],
   ] as const) {
     await actions.getByRole("button", { name: chip, exact: true }).click();
     await expect(panel.getByLabel("Question for Doc")).toHaveValue(prompt);
@@ -2081,7 +2080,7 @@ for (const [width, height] of [
         },
       },
     );
-    const open = () => page.getByRole("button", { name: /Email unanswered/ }).click();
+    const open = () => page.getByRole("button", { name: "Review draft" }).click();
     await open();
     const dialog = page.getByRole("dialog", { name: "Email unanswered" });
     await expect(dialog.getByText(source)).toBeVisible();

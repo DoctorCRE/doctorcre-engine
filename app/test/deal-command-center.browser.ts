@@ -26,6 +26,7 @@ const resultDeal = id(0xd409);
 const closedDeal = id(0xd410);
 const lostDeal = id(0xd411);
 const closedWonDeal = id(0xd413);
+const ownStepDeal = id(0xd414);
 const stepId = id(0xa400);
 const actionsDeal = id(0xd412);
 const unansweredEmail = id(0xe501);
@@ -526,6 +527,38 @@ async function openDeal(
     ],
 
     [diligenceDeal, () => detail(diligenceDeal, "due_diligence")],
+    [
+      ownStepDeal,
+      () => {
+        const read = detail(ownStepDeal, "site_selection");
+        return {
+          ...read,
+          offers: [],
+          deal_summary: {
+            waiting_on: { name: "Joe", role: "partner", reason: "Review the example landlord counter" },
+            updated_at: "2026-12-06T15:00:00Z",
+            open_issues: [],
+          },
+          plan: {
+            ...read.plan,
+            rows: [
+              ...read.plan.rows,
+              {
+                kind: "step",
+                id: `step:${id(0xa401)}`,
+                phase: "site_selection",
+                owner: "dell",
+                label: "Example landlord call",
+                from_on: "2026-11-20",
+                to_on: null,
+                state: "done",
+                done_on: "2026-11-25",
+              },
+            ],
+          },
+        };
+      },
+    ],
     [bareDeal, bare],
     [todoDeal, () => todoLed(todoDeal, false)],
     [workflowDeal, () => todoLed(workflowDeal, true)],
@@ -2313,7 +2346,12 @@ test("Overview opens the exact unanswered email, reply draft and proposals", { t
   t.after(() => browser.close());
   const { page, writes } = await openDeal(t, browser, actionsDeal, { width: 1440, height: 900 });
   await expect(page.getByText("No new notes or events since Dec 6")).toBeVisible({ timeout: 2000 });
-  await page.getByRole("button", { name: /Email unanswered · 4d/ }).click();
+  const reply = page.getByRole("region", { name: /^Needs a reply/ });
+  await expect(reply.getByRole("heading")).toHaveText("Needs a reply · 4d");
+  await expect(reply).toContainText("Sample Avery Agent · Example suite counter");
+  await expect(reply).toContainText("The example landlord will hold rent if the build-out allowance comes down.");
+  await expect(page.getByRole("button", { name: /Email unanswered/ })).toHaveCount(0);
+  await reply.getByRole("button", { name: "Review draft" }).click();
   const email = page.getByRole("dialog", { name: "Email unanswered" });
   await expect(email.getByText(/actual terms of the example counter/)).toBeVisible();
   await expect(email.getByText("Thanks for explaining the example counter.")).toBeVisible();
@@ -2390,6 +2428,71 @@ test("Overview property dialog keeps the scroll position and Deal tabs retain th
   await expect(page).toHaveURL(/tab=overview$/);
 });
 
+test("Needs a reply fits its sender, ask and action inside Where we stand", { timeout: 120_000 }, async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, theme] of [
+    [1440, "dark"],
+    [1440, "light"],
+    [390, "dark"],
+  ] as const) {
+    const { page, errors } = await openDeal(t, browser, actionsDeal, {
+      width,
+      height: 900,
+      theme,
+      touch: width === 390,
+    });
+    const stand = page.getByRole("region", { name: "Where we stand" });
+    const reply = stand.getByRole("region", { name: /^Needs a reply/ });
+    await expect(reply).toBeVisible();
+    const fit = await reply.evaluate((box) => {
+      const outer = box.getBoundingClientRect();
+      const button = box.querySelector("button")?.getBoundingClientRect();
+      const stand = box.closest(".dcc-stand")?.getBoundingClientRect();
+      return {
+        inside: Boolean(button && stand && button.right <= outer.right + 0.5 && outer.right <= stand.right + 0.5),
+        overflow: box.scrollWidth - box.clientWidth,
+      };
+    });
+    assert.ok(fit.inside && fit.overflow <= 0, `${width} ${theme} ${JSON.stringify(fit)}`);
+    assert.equal((await overflow(page)).horizontal, 0);
+    await stand.screenshot({ path: `${shots}/needs-reply-${width}-${theme}.png` });
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("the viewing partner is never asked to follow up with themself, and each email names its context", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  await t.test("an open step", async (t) => {
+    const { page, writes, errors } = await openDeal(t, browser, ownStepDeal, { width: 1440, height: 900 });
+    await expect(page.getByRole("textbox", { name: "Ask Doc about this deal" })).toHaveValue(
+      "What do I need to finish Review the example landlord counter?",
+    );
+    const playbook = page.getByRole("tabpanel", { name: "Site Selection playbook" });
+    await expect(playbook.getByText("3 of 8 to-dos done", { exact: true })).toBeVisible();
+    await expect(playbook.getByRole("button", { name: /^4 done \(3 to-dos, 1 step\)/ })).toBeVisible();
+    const actions = page.getByRole("region", { name: "Quick actions" });
+    await expect(actions.getByRole("button", { name: "Add note" })).toBeVisible();
+    await expect(actions.getByRole("button", { name: "New email" })).toHaveCount(0);
+    const posts = writes.length;
+    await playbook.getByRole("button", { name: "Draft email", exact: true }).click();
+    await expect(page.locator("#docCompanion").getByLabel("Question for Doc")).toHaveValue(
+      "Draft an email that moves this step forward: Review the example landlord counter. Next move: Hold the example rent and trade a free month for more build-out.",
+    );
+    assert.equal(writes.length, posts, "nothing is sent until Enter");
+    assert.deepEqual(errors, []);
+  });
+  await t.test("no open step", async (t) => {
+    const { page, errors } = await openDeal(t, browser, closedDeal, { width: 1440, height: 900 });
+    await page.getByRole("region", { name: "Quick actions" }).getByRole("button", { name: "New email" }).click();
+    await expect(page.locator("#docCompanion").getByLabel("Question for Doc")).toHaveValue(
+      "Draft an email for this deal.",
+    );
+    assert.deepEqual(errors, []);
+  });
+});
+
 test("Overview contacts show five rows per column with no nested scroll", { timeout: 120_000 }, async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -2397,6 +2500,7 @@ test("Overview contacts show five rows per column with no nested scroll", { time
     const { page } = await openDeal(t, browser, actionsDeal, { width, height: 900, touch: width === 390 });
     const contacts = page.getByRole("region", { name: "Contacts" });
     const list = contacts.locator(".dcc-contacts");
+    await expect(list).not.toHaveAttribute("tabindex");
     const boxes = await list.getByRole("listitem").evaluateAll((items) =>
       items.map((item) => {
         const { top, left, bottom } = item.getBoundingClientRect();
