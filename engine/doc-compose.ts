@@ -22,6 +22,12 @@ import { lockReplyReviewConversation } from "./home-email-thread.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
+import {
+	checkWeeklyText,
+	type WeeklyComposition,
+	type WeeklyContext,
+	weeklyWriting,
+} from "./weekly-call/composition.ts";
 
 type Tx = Transaction<DB>;
 const target = z.strictObject({
@@ -48,6 +54,7 @@ export const compositionContext = z.union([
 type Context = z.infer<typeof compositionContext>;
 const missing = new Refusal(404, "not_found");
 const changed = new Refusal(409, "draft_changed");
+const unsafe = new Refusal(422, "invalid_field_value");
 
 async function pending(tx: Tx, owner: string, id: string) {
 	const { rows } = await sql<{ id: string; status: string }>`
@@ -101,8 +108,22 @@ function clarification(need: Question["need"]) {
 export async function prepareComposition(
 	tx: Tx,
 	owner: string,
-	{ target, instruction }: Compose,
+	{ target, instruction }: Compose | WeeklyComposition,
 ) {
+	if (target.kind === "weekly_update") {
+		const { id, revision, facts } = target;
+		const current = await weeklyWriting(tx, owner, target, instruction);
+		if (current instanceof Refusal) throw new SaveRefusal(current);
+		if (current.clarify) throw new SaveRefusal(changed);
+		return {
+			context: {
+				kind: target.kind,
+				id,
+				email_workbench: { basis: current.basis, revision, facts },
+			} satisfies WeeklyContext,
+			answer: null,
+		};
+	}
 	if (target.kind !== "email") {
 		const { recipient, ...ref } = target;
 		const current = await newEmail(tx, owner, ref, recipient, instruction);
@@ -152,13 +173,43 @@ async function resolveComposition(
 	return current;
 }
 
-export function claimComposition(
+async function resolveWeekly(
+	tx: Tx,
+	owner: string,
+	{ id, email_workbench: { basis, revision, facts } }: WeeklyContext,
+	instruction: string,
+	claim = false,
+) {
+	const current = await weeklyWriting(
+		tx,
+		owner,
+		{ id, revision, facts },
+		instruction,
+		claim,
+	);
+	if (current instanceof Refusal) return current;
+	return current.clarify || current.basis !== basis ? changed : current;
+}
+
+// A weekly copy locks its prepared projection, so it resolves in the claim's own transaction.
+export async function claimComposition(
+	tx: Tx,
 	register: typeof compositionSources,
 	writer: string,
 	owner: string,
-	context: Context,
+	context: Context | WeeklyContext,
 	instruction: string,
 ) {
+	if (context.kind === "weekly_update") {
+		const current = await resolveWeekly(tx, owner, context, instruction, true);
+		if (current instanceof Refusal) return current;
+		const state = await register(
+			tx,
+			{ record: current.source },
+			current.guidance,
+		);
+		return state ? { state, writing: current.writing } : changed;
+	}
 	return nextTransaction(writer, "job", async (tx) => {
 		await setNextReadViewer(tx, owner);
 		const current = await resolveComposition(
@@ -184,11 +235,13 @@ export function claimComposition(
 export async function composeAnswer(
 	tx: Tx,
 	owner: string,
-	context: Context,
+	context: Context | WeeklyContext,
 	instruction: string,
 	state: DocClaimState,
 	value: unknown,
 ) {
+	if (context.kind === "weekly_update")
+		return weeklyAnswer(tx, owner, context, instruction, state, value);
 	const answer = z.union([question, rewriteText]).safeParse(value).data;
 	if (!answer) return;
 	if (context.kind === "email")
@@ -226,6 +279,32 @@ export async function composeAnswer(
 				reason: "You asked for a reply to the selected email.",
 				evidence,
 			},
+		},
+	};
+}
+
+// A question, an unsafe copy or a changed basis fails the turn, so no draft is saved.
+async function weeklyAnswer(
+	tx: Tx,
+	owner: string,
+	context: WeeklyContext,
+	instruction: string,
+	state: DocClaimState,
+	value: unknown,
+) {
+	const current = await resolveWeekly(tx, owner, context, instruction);
+	if (current instanceof Refusal) return current;
+	const copy = checkWeeklyText(current.units, value);
+	if (!copy) return unsafe;
+	return {
+		kind: "answer",
+		text: "Review the new email.",
+		sources: Object.keys(state.sources),
+		proposal: {
+			kind: "new_email",
+			source: "deal:" + current.deal_id,
+			recipients: [current.recipient],
+			...copy,
 		},
 	};
 }

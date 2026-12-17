@@ -139,6 +139,7 @@ import { ACTING_USER } from "./next-save.ts";
 import { readDocPublication } from "./ontology/connections.ts";
 import { SaveRefusal } from "./save.ts";
 import { isArguments } from "./save-door.ts";
+import { weeklyContext } from "./weekly-call/composition.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
 const clearJudgmentClaim = {
@@ -716,11 +717,14 @@ async function claimDocTurn(
 		now,
 		...turn
 	} = claimed;
-	const composition = compositionContext.safeParse(turn.context).data;
+	const composition =
+		compositionContext.safeParse(turn.context).data ??
+		weeklyContext.safeParse(turn.context).data;
 	if (composition) {
 		const packet =
 			runner.writer && model && !has_question_files
 				? await claimComposition(
+						tx,
 						compositionSources,
 						runner.writer,
 						owner_user_id,
@@ -2214,7 +2218,9 @@ export async function finishDocTurn(
 	if ((kind === "cancelled") !== Boolean(turn.cancel_requested)) return 404;
 	const { provider, run_with, continuity } = turn.claim_state;
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
-	const composition = compositionContext.safeParse(turn.context).data;
+	const composition =
+		compositionContext.safeParse(turn.context).data ??
+		weeklyContext.safeParse(turn.context).data;
 	const home = isHomeDocTurn(turn.context);
 	if (
 		home &&
