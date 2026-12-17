@@ -86,8 +86,13 @@ async function weeklyApp(t: TestContext) {
 		insert into deal_phase_change (deal_id, happened_at, phase)
 			select id, '2026-01-05', 'research' from deal;
 		insert into activity (id, kind, happened_at, summary)
-			values ('${OLD_NOTE}', 'note', '2026-12-01T15:00:00Z', 'An older note from before the call.');
+			values ('${OLD_NOTE}', 'note', '2026-12-10T15:00:00Z', 'An older note from before the call.');
 		insert into activity_about (activity_id, deal_id) values ('${OLD_NOTE}', '${DEAL}');
+		-- Filed inside this week's window, so preparation pins it as evidence.
+		set local session_replication_role = replica;
+		update activity set changed_at = '2026-12-10T15:00:00Z' where id = '${OLD_NOTE}';
+		update activity_about set changed_at = '2026-12-10T15:00:00Z' where activity_id = '${OLD_NOTE}';
+		set local session_replication_role = origin;
 		commit;
 	`);
 	const notices: { topic: string; id: string }[] = [];
@@ -199,6 +204,14 @@ test("both partners run one call through the mounted routes, and each owner alon
 		[DEAL]: true,
 		[DELL_DEAL]: false,
 	});
+	assert.deepEqual(
+		(await read("joe")).roster.map(({ id, notes }) => [id, notes.length]),
+		[
+			[DEAL, 0],
+			[DELL_DEAL, 1],
+		],
+		"preparation pins the week's older notes as evidence, not as the call's notes",
+	);
 	assert.deepEqual(await preparation("dell"), {
 		[DEAL]: false,
 		[DELL_DEAL]: true,
