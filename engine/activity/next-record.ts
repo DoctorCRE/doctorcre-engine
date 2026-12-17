@@ -880,7 +880,7 @@ export async function recordActivity(
 }
 
 // Doc triages a partner's own note; a replayed save returns its receipt without running again.
-async function queueDealNoteTriage(
+export async function queueDealNoteTriage(
 	tx: Transaction<DB>,
 	activity_id: string,
 	stamp: Stamp,

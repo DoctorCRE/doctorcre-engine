@@ -5,7 +5,7 @@ import { readNextDealDetail } from "./deals/next-detail.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { type Caller, doorTest } from "./test-door.ts";
 
-const { db, readerUrl, setup, cleanup, save } = doorTest();
+const { db, readerUrl, setup, cleanup, save, request } = doorTest();
 const alex = { user: "partner_a" };
 const blair = { user: "partner_b" };
 const job = { job: "call_capture", for_user: "partner_a" };
@@ -898,4 +898,98 @@ test("Undo of a repeating completion keeps its anchor and leaves one successor",
 		{ ...anchored[0], status: "expired" },
 		{ ...anchored[0], status: "open" },
 	]);
+});
+
+test("POST /jobs/activities/deal-note queues deal_note_added Doc triage, wakes the partner's Mac, and skips duplicates on replay", async () => {
+	const deal_id = await dealWithoutStep();
+	const published: { id: string; topic: string; audience: unknown }[] = [];
+	const LIVE_CHANNEL = {
+		getByName: () => ({
+			async fetch(publish: Request) {
+				const { notices } = (await publish.json()) as {
+					notices: { id: string; topic: string; audience: unknown }[];
+				};
+				published.push(...notices);
+				return new Response(null, { status: 204 });
+			},
+		}),
+	};
+	const postDealNote = async (args: object) => {
+		const response = await request(
+			{ job: "agent", for_user: "partner_a" },
+			"activities/deal-note",
+			{ method: "POST", body: JSON.stringify(args) },
+			{ LIVE_CHANNEL },
+		);
+		return [
+			response.status,
+			(await response.json()) as Record<string, unknown>,
+		] as const;
+	};
+	const triage = async (activity: unknown) =>
+		(
+			await db.query(
+				`select e.occurrence_key, e.owner_user_id, e.record_kind, e.job_id, w.state
+				from doc_event e left join doc_work w on w.id = e.job_id
+				where e.kind = 'deal_note_added' and e.record_id = $1`,
+				[activity],
+			)
+		).rows;
+
+	const firstArgs = {
+		idempotency_key: randomUUID(),
+		deal_id,
+		text: "Tenant signed the LOI and wants a draft lease next week.",
+	};
+	const [status, answer] = await postDealNote(firstArgs);
+	assert.equal(status, 201, JSON.stringify(answer));
+	const events = await triage(answer.activity_id);
+	assert.equal(events.length, 1);
+	assert.deepEqual(events[0], {
+		occurrence_key: `deal_note:${answer.activity_id}:${deal_id}`,
+		owner_user_id: ownerId,
+		record_kind: "activity",
+		job_id: events[0].job_id,
+		state: "queued",
+	});
+	assert.ok(events[0].job_id);
+	assert.deepEqual(
+		published.filter(({ topic }) => topic === "doc_work"),
+		[
+			{
+				id: events[0].job_id,
+				topic: "doc_work",
+				version: null,
+				audience: { kind: "user_mac", userId: ownerId },
+			},
+		],
+	);
+
+	const [replayStatus, replayAnswer] = await postDealNote(firstArgs);
+	assert.deepEqual(
+		[replayStatus, replayAnswer],
+		[201, { ...answer, replayed: true }],
+	);
+	assert.deepEqual(await triage(answer.activity_id), events);
+	assert.equal(published.filter(({ topic }) => topic === "doc_work").length, 1);
+
+	const planArgs = {
+		idempotency_key: randomUUID(),
+		deal_id,
+		text: "Landlord approved the space; follow up on the lease draft.",
+		plan: { what: "Review lease draft", due_on: "2034-10-15" },
+	};
+	const [planStatus, planAnswer] = await postDealNote(planArgs);
+	assert.equal(planStatus, 201, JSON.stringify(planAnswer));
+	const planEvents = await triage(planAnswer.activity_id);
+	assert.equal(planEvents.length, 1);
+	assert.equal(planEvents[0].state, "queued");
+	assert.equal(published.filter(({ topic }) => topic === "doc_work").length, 2);
+	const [planReplayStatus, planReplayAnswer] = await postDealNote(planArgs);
+	assert.deepEqual(
+		[planReplayStatus, planReplayAnswer],
+		[201, { ...planAnswer, replayed: true }],
+	);
+	assert.equal((await triage(planAnswer.activity_id)).length, 1);
+	assert.equal(published.filter(({ topic }) => topic === "doc_work").length, 2);
 });

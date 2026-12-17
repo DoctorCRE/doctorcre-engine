@@ -3253,3 +3253,162 @@ for (const change of ["new sibling", "edited wording"]) {
 		]);
 	});
 }
+
+test("POST /jobs/proposals accepts next_step and phase_move backed by a note, routes to the partner, allows accept and dismiss, and refuses disallowed kinds", async () => {
+	const dealId = randomUUID();
+	const noteId = randomUUID();
+	const agentJob = { job: "agent", for_user: "partner_a" };
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, kind, owner_user_id) values ('${dealId}', 'Example Note Deal', 'lease', '${USER}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', now() - interval '2 days', 'research');
+		insert into activity (id, kind, happened_at, summary) values ('${noteId}', 'note', now() - interval '1 hour', 'Tours confirmed; send the revised survey.');
+		insert into activity_about (activity_id, deal_id) values ('${noteId}', '${dealId}');
+		insert into activity_about (activity_id, party_id) values ('${noteId}', '${CLIENT}');
+		commit;`);
+	const fromNote = (args: object) =>
+		save(agentJob, "proposals", {
+			idempotency_key: randomUUID(),
+			activity_id: noteId,
+			evidence: "Tours confirmed; send the revised survey.",
+			...args,
+		});
+
+	const [stepStatus, stepProposal] = await fromNote({
+		kind: "next_step",
+		deal_id: dealId,
+		what: "Send the revised survey",
+		due_on: "2034-10-15",
+	});
+	assert.equal(stepStatus, 201, JSON.stringify(stepProposal));
+	const { rows: stepRow } = await db.query(
+		"select activity_kind, ball_user_id from proposal where id = $1",
+		[stepProposal.proposal_id],
+	);
+	assert.deepEqual(stepRow, [{ activity_kind: "note", ball_user_id: USER }]);
+	const [stepAccepted, stepReceipt] = await decide(
+		stepProposal.proposal_id,
+		{},
+	);
+	assert.equal(stepAccepted, 200, JSON.stringify(stepReceipt));
+	assert.equal(stepReceipt.status, "accepted");
+	assert.equal(
+		(
+			await db.query(
+				"select what from next_step where id = $1 and deal_id = $2",
+				[stepProposal.proposal_id, dealId],
+			)
+		).rows[0]?.what,
+		"Send the revised survey",
+	);
+
+	const [dismissStepStatus, dismissStepProposal] = await fromNote({
+		kind: "next_step",
+		deal_id: dealId,
+		what: "Call the landlord about signage",
+	});
+	assert.equal(dismissStepStatus, 201, JSON.stringify(dismissStepProposal));
+	const [stepDismissed] = await decide(dismissStepProposal.proposal_id, {
+		decision: "dismiss",
+		reason: "Already handled",
+	});
+	assert.equal(stepDismissed, 200);
+
+	const [statedStatus, statedProposal] = await fromNote({
+		kind: "phase_move",
+		deal_id: dealId,
+		to: "negotiation",
+		evidence: "Client approved the space and wants to draft an LOI.",
+	});
+	assert.equal(statedStatus, 201, JSON.stringify(statedProposal));
+	assert.deepEqual(
+		(
+			await db.query(
+				"select activity_kind, phase_stated, to_phase, ball_user_id from proposal where id = $1",
+				[statedProposal.proposal_id],
+			)
+		).rows,
+		[
+			{
+				activity_kind: "note",
+				phase_stated: true,
+				to_phase: "negotiation",
+				ball_user_id: USER,
+			},
+		],
+	);
+	assert.equal(
+		(
+			await decide(statedProposal.proposal_id, {
+				decision: "dismiss",
+				reason: "Wait until tours finish",
+			})
+		)[0],
+		200,
+	);
+
+	const [acceptStatedStatus, acceptStatedProposal] = await fromNote({
+		kind: "phase_move",
+		deal_id: dealId,
+		to: "site_selection",
+		evidence: "Moving to site selection now.",
+	});
+	assert.equal(acceptStatedStatus, 201, JSON.stringify(acceptStatedProposal));
+	assert.equal((await decide(acceptStatedProposal.proposal_id, {}))[0], 200);
+	assert.equal(
+		(
+			await db.query(
+				"select phase from deal_phase_change where deal_id = $1 order by happened_at desc limit 1",
+				[dealId],
+			)
+		).rows[0]?.phase,
+		"site_selection",
+	);
+
+	const [inferredStatus, inferredProposal] = await fromNote({
+		kind: "phase_move",
+		deal_id: dealId,
+		evidence: "The LOI arrived.",
+	});
+	assert.equal(inferredStatus, 201, JSON.stringify(inferredProposal));
+	assert.equal((await decide(inferredProposal.proposal_id, {}))[0], 200);
+	assert.equal(
+		(
+			await db.query(
+				"select phase from deal_phase_change where deal_id = $1 order by happened_at desc limit 1",
+				[dealId],
+			)
+		).rows[0]?.phase,
+		"negotiation",
+	);
+
+	for (const disallowed of [
+		{ kind: "file_to_deal", deal_id: dealId },
+		{ kind: "log_call", deal_id: dealId, what: "Logged note as call" },
+		{ kind: "possible_new_deal" },
+		{ kind: "new_lead", party_id: CLIENT, how_found: "inbound" },
+		{
+			kind: "lead_stage_move",
+			party_id: CLIENT,
+			from_stage: "new",
+			to_stage: "qualified",
+			strength: "strong",
+		},
+	]) {
+		const [status, refusal] = await fromNote(disallowed);
+		assert.deepEqual(
+			[status, refusal.rule],
+			[422, "proposal_activity_kind_check"],
+			JSON.stringify({ disallowed, status, refusal }),
+		);
+	}
+	const [badToStatus, badToRefusal] = await fromNote({
+		kind: "next_step",
+		deal_id: dealId,
+		what: "Send floorplan",
+		to: "legal",
+	});
+	assert.deepEqual(
+		[badToStatus, badToRefusal.error],
+		[400, "invalid_field_value"],
+	);
+});
