@@ -1015,8 +1015,9 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   }
 }
 
+/* The scroller itself has no block padding, so the sticky action bar meets its bottom edge with no email showing under it. */
 @media (min-width: 1024px) and (height > 800px) {
-  .home-focus { padding-block: var(--space-1); }
+  .home-focus > div { padding-block: var(--space-1); }
 }
 
 .vendor-start { font-size: var(--font-size-small); }
@@ -1217,7 +1218,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-focus-host .home-write-email, .home-new-email :is(input, select, button) { min-block-size: 44px; }
 }
 
-.home-rank-reason {
+.home-move-summary, .home-rank-reason {
   grid-column: 1 / -1;
   grid-row: 3;
   color: var(--fg-2);
@@ -1225,6 +1226,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   line-height: var(--line-height-small);
   overflow-wrap: anywhere;
 }
+.home-move-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.home-rank-reason { grid-row: 4; }
 .home-doc-strip {
   display: grid;
   gap: var(--space-1);

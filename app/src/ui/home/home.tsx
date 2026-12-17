@@ -51,6 +51,7 @@ import {
   type AskAction,
   dashboardWeek,
   deskRowMatches,
+  queueCount,
   rankedDeskRows,
   readCoveredDashboard,
   readDashboard,
@@ -73,7 +74,7 @@ import { DocHandled } from "./doc-handled.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { DocStrip, type DocWorkNotice } from "./doc-strip.tsx";
 import { DocWorkCard } from "./doc-work-card.tsx";
-import { readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
+import { type RankedRow, readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason, HomeDropActions } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
@@ -134,11 +135,13 @@ import {
   moveGroups,
   moveMatches,
   moveNoteTarget,
+  moveSummary,
   moveTone,
-  outstandingDecisions,
   paneHeader,
   type QueueMove,
   queueMoves,
+  rankedDealId,
+  rankedReview,
   subtractHomeNotes,
   urgentMailCount,
   type WarmReplyMove,
@@ -670,6 +673,14 @@ function moveFacts(
   );
 }
 
+function rankedFacts({ kind, rank_reason, due_on }: RankedRow, today: string): RecordDetail["facts"][number][] {
+  const facts = [
+    { label: "Why now", value: rank_reason },
+    { label: kind === "critical_date" ? "Date" : "Due", value: due_on && moveDay(due_on, today) },
+  ];
+  return facts.flatMap(({ label, value }) => (value ? [{ label, value }] : []));
+}
+
 /** A move's record, read as its deal when it has one, and the resolved deal beside a contact's record. */
 function recordFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, headerRecord: string | null) {
   const item = move.kind === "item" ? move.item : null;
@@ -704,7 +715,21 @@ function renderMoveTitle(title: string) {
 
 function moveDealId(move: HomeMove) {
   if (move.kind === "date") return move.date.dealId;
+  if (move.kind === "ranked") return rankedDealId(move.rank);
   return move.kind === "item" ? (move.item.deal_id ?? move.item.display_deal?.id ?? null) : null;
+}
+
+function glanceFacts({ stage, next, last }: DealGlance, title: string, today: string) {
+  const facts: RecordDetail["facts"][number][] = [{ label: "Stage", value: stage }];
+  if (next && next.text.trim().toLowerCase() !== title.trim().toLowerCase()) {
+    const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
+    facts.push({ label: "Next step", value });
+  }
+  if (last) {
+    const value = lastContact(last.text, last.day, today, last.text ? "recorded" : null);
+    facts.push({ label: "Last contact", value, clamp: true });
+  }
+  return facts;
 }
 
 function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
@@ -713,20 +738,10 @@ function moveRecord(move: HomeMove, today: string, headerRecord: string | null, 
   const item = move.kind === "item" ? move.item : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
   const dealId = moveDealId(move);
-  const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
-  const facts = moveFacts(move, today, headerRecord);
-  if (glance) {
-    const { stage, next, last } = glance;
-    facts.push({ label: "Stage", value: stage });
-    if (next && next.text.trim().toLowerCase() !== (item?.title ?? move.title).trim().toLowerCase()) {
-      const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
-      facts.push({ label: "Next step", value });
-    }
-    if (last) {
-      const value = lastContact(last.text, last.day, today, last.text ? "recorded" : null);
-      facts.push({ label: "Last contact", value, clamp: true });
-    }
-  }
+  const ranked = move.kind === "ranked" ? move.rank : null;
+  const openHref = exact ?? ranked?.record.href ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
+  const facts = ranked ? rankedFacts(ranked, today) : moveFacts(move, today, headerRecord);
+  if (glance) facts.push(...glanceFacts(glance, item?.title ?? move.title, today));
   return {
     facts,
     ...(openHref && { openHref }),
@@ -919,20 +934,19 @@ function DocsRead({
   today,
   meetings,
   lead,
-  extra,
+  count,
   strip,
   children,
 }: {
   moves: readonly QueueMove[] | undefined;
   lead: { label: string; rank_reason: string } | undefined;
-  extra: number;
+  count: number;
   strip: ReactNode;
   today: string;
   meetings: readonly MeetingRow[];
   children: ReactNode;
 }) {
   const now = useScheduleClock(meetings);
-  const count = (moves ? moveCount(moves) : 0) + extra;
   const read = lead
     ? [
         `${count} move${count === 1 ? "" : "s"}.`,
@@ -941,7 +955,7 @@ function DocsRead({
       ]
         .filter(Boolean)
         .join(" ")
-    : docsRead(moves, today, now, meetings);
+    : docsRead(moves, today, now, meetings, count);
   const activity = docActivity(moves);
   if (!read && !strip) return children;
   return (
@@ -1090,15 +1104,6 @@ function Inbox({
     refetchInterval: (query) => (query.state.data && !saving.size ? 60_000 : false),
   });
   const older = home ? desk.data?.older : inboxRank.data?.older_suggestions;
-  const rankedCount = home
-    ? desk.data?.supported
-      ? desk.data.ranked.length
-      : undefined
-    : inboxRank.data?.items.length;
-  useEffect(() => {
-    if (rankedCount !== undefined)
-      document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: rankedCount }));
-  }, [rankedCount]);
   const meetings = useQuery({
     queryKey: ["home-meetings"],
     queryFn: ({ signal }) => readMeetings(signal),
@@ -2137,14 +2142,6 @@ function Inbox({
     redesigned && homeLoaded ? dashboardWeek(meetingDay) : undefined,
     docNotes?.cleared,
   );
-  useHomeTabBadge(
-    home,
-    rankedCount ??
-      (homeLoaded
-        ? outstandingDecisions([...workTiles.reminders, ...workTiles.inbox]) +
-          moves.filter(({ kind }) => kind === "decision").length
-        : null),
-  );
   const writable = redesigned && !readOnly && actor && !new URLSearchParams(route.search).has("cover") ? actor : null;
   const now = Date.now();
   const focus = useVendorFocus({
@@ -2327,6 +2324,14 @@ function Inbox({
     editingReview === "decision";
   const { drafts: outreachDrafts, pick: pickOutreach, picked: pickedOutreach } = outreach;
   const outreachDraftCount = outreachDrafts.length;
+  const queueRows = deskRows ?? moves.map((move) => ({ id: move.id, kind: "move" as const, move }));
+  const filterCount = (value: MoveFilter | "leads") => queueCount(queueRows, value, outreachDraftCount);
+  // Home's badge, tab title, Doc's read and All tab share one count; the standalone Inbox keeps its ranked count.
+  const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRank.data?.items.length;
+  useEffect(() => {
+    if (homeCount !== undefined) document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: homeCount }));
+  }, [homeCount]);
+  useHomeTabBadge(home, homeCount ?? null);
   const firstDraftId = outreachDrafts[0]?.enrollment_id;
   const hasOutreach = showOutreach && (outreachDraftCount > 0 || !!outreach.confirmed);
   const showEmpty =
@@ -3337,6 +3342,7 @@ function Inbox({
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     const open = paneShown && !outreach.picked && chosenId === move.id;
     const fee = moveDealFee(move);
+    const summary = moveSummary(move);
     const quick = quickActions(move);
     if (move.kind === "vendor" || move.kind === "vendor_notice")
       return (
@@ -3380,6 +3386,7 @@ function Inbox({
             {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
           <span className="v2-row-title">{renderMoveTitle(move.title)}</span>
+          {summary && <span className="home-move-summary">{summary}</span>}
           {rankReason && <span className="home-rank-reason">{rankReason}</span>}
           {fee && <span className="home-move-fee">{wholeDollars.format(fee.estimatedFee)}</span>}
           <DisclosureChevron className="home-move-chevron" />
@@ -3398,54 +3405,41 @@ function Inbox({
   }
   function renderRankedRow(row: ReturnType<typeof rankedDeskRows>[number]) {
     if (row.kind === "move") return renderMove(row.move, row.rank?.rank_reason);
-    const { record, rank_reason } = row.rank;
-    const text = (
-      <>
-        <span className="v2-row-title">
-          {row.kind === "doc_work" ? (row.work?.title ?? record.label) : record.label}
-        </span>
-        <span className="home-rank-reason">{rank_reason}</span>
-        <DisclosureChevron className="home-move-chevron" />
-      </>
-    );
+    const { work, rank } = row;
     return (
       <div key={row.id} data-inbox-row={row.id} data-shortcut-card="">
-        {row.kind === "source" ? (
-          <a className="v2-row home-move-row" data-shortcut-open="" href={record.href}>
-            {text}
-          </a>
-        ) : (
-          <button
-            type="button"
-            className="v2-row home-move-row"
-            data-shortcut-open=""
-            aria-pressed={paneShown && !outreach.picked && chosenId === row.id}
-            aria-disabled={openingLocked || undefined}
-            onClick={(event) => {
-              if (openingLocked) return;
-              if (row.id !== chosenId) setStaleWork(null);
-              setMoveId(row.id);
-              setWatchNote(null);
-              setReviewing(null);
-              outreach.pick(null);
-              focusDetails.current = event.detail === 0 && !phone;
-              if (phone) {
-                sheetOpener.current = event.currentTarget;
-                setSheetOpen(true);
-              } else if (row.id === chosenId) focusMoveTitle();
-            }}
-          >
-            <span className="v2-row-meta">
-              <span className="v2-tag home-move-tag">
-                {row.kind === "doc_work" && row.work?.kind === "weekly_update" && row.work.weekly_update
-                  ? weeklyAudienceLabel(row.work.weekly_update.audience, row.work.weekly_update.role)
-                  : "Doc work"}
-              </span>
-              <DocSpark />
+        <button
+          type="button"
+          className="v2-row home-move-row"
+          data-shortcut-open=""
+          aria-pressed={paneShown && !outreach.picked && chosenId === row.id}
+          aria-disabled={openingLocked || undefined}
+          onClick={(event) => {
+            if (openingLocked) return;
+            if (row.id !== chosenId) setStaleWork(null);
+            setMoveId(row.id);
+            setWatchNote(null);
+            setReviewing(null);
+            outreach.pick(null);
+            focusDetails.current = event.detail === 0 && !phone;
+            if (phone) {
+              sheetOpener.current = event.currentTarget;
+              setSheetOpen(true);
+            } else if (row.id === chosenId) focusMoveTitle();
+          }}
+        >
+          <span className="v2-row-meta">
+            <span className="v2-tag home-move-tag">
+              {work?.kind === "weekly_update" && work.weekly_update
+                ? weeklyAudienceLabel(work.weekly_update.audience, work.weekly_update.role)
+                : "Doc work"}
             </span>
-            {text}
-          </button>
-        )}
+            <DocSpark />
+          </span>
+          <span className="v2-row-title">{work?.title ?? rank.record.label}</span>
+          <span className="home-rank-reason">{rank.rank_reason}</span>
+          <DisclosureChevron className="home-move-chevron" />
+        </button>
       </div>
     );
   }
@@ -3466,6 +3460,7 @@ function Inbox({
     objective: CardObjective | undefined,
   ) {
     const item = move.kind === "item" ? move.item : null;
+    const review = move.kind === "ranked" ? rankedReview(move.rank) : null;
     const direction = objective?.kind !== "suggestion" && directionFor(moveNoteTarget(move, objective));
     return (
       <>
@@ -3497,6 +3492,20 @@ function Inbox({
           />
         )}
         {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
+        {review && (
+          <PaneReview
+            key={review.itemId}
+            {...review}
+            client={client.linkedReview}
+            docLinkRequest={docLinkRequest}
+            drafts={drafts}
+            readOnly={readOnly}
+            finish={() => {
+              closeSheet();
+              void refreshDocWork();
+            }}
+          />
+        )}
         {move.kind === "date" && (
           <p>
             <a className="v2-btn v2-btn--secondary" href={`/calendar?day=${move.date.day}`}>
@@ -4069,7 +4078,7 @@ function Inbox({
                     today={meetingDay}
                     meetings={scheduleRows}
                     lead={rankLead && { label: rankLead.record.label, rank_reason: rankLead.rank_reason }}
-                    extra={deskRows?.filter(({ kind }) => kind !== "move").length ?? 0}
+                    count={filterCount("all")}
                     strip={
                       strip.data?.status ||
                       strip.data?.extractions.length ||
@@ -4147,13 +4156,7 @@ function Inbox({
                           ["leads", "Leads"],
                         ] as const
                       ).map(([value, label]) => {
-                        const count =
-                          value === "leads"
-                            ? outreachDraftCount
-                            : moveCount(moves.filter((move) => moveMatches(move, value))) +
-                              (deskRows?.filter((row) => row.kind !== "move" && deskRowMatches(row, value)).length ??
-                                0) +
-                              (value === "all" ? outreachDraftCount : 0);
+                        const count = filterCount(value);
                         return (
                           <button
                             key={value}
@@ -4619,6 +4622,53 @@ function Home(props: InboxProps) {
     return <CoveredHome key={itemId} search={search} itemId={itemId} returnHome={() => switchHome(false)} />;
   }
   return <Inbox key={props.actor} {...props} coverPartner={engineHome ? () => switchHome(true) : undefined} />;
+}
+
+/** The review a ranked row links to, opened in the Home pane with its own decisions. */
+function PaneReview({
+  itemId,
+  exact,
+  client,
+  docLinkRequest,
+  drafts,
+  readOnly,
+  finish,
+}: {
+  itemId: string;
+  exact: boolean;
+  client: InboxClient["linkedReview"];
+  docLinkRequest: DocLinkRequest | undefined;
+  drafts: DraftEdits;
+  readOnly: boolean;
+  finish: () => void;
+}) {
+  const { data, isPending, refetch } = useQuery({
+    queryKey: ["home-linked-review", itemId, exact],
+    queryFn: ({ signal }) => client.read(itemId, signal, exact),
+  });
+  if (!data) return <p role="status">{isPending ? "Loading review…" : "This review is unavailable."}</p>;
+  if (data.state === "deal")
+    return (
+      <a className="v2-btn v2-btn--secondary" href={data.href}>
+        Open proposal in Deals
+      </a>
+    );
+  if (data.state !== "active")
+    return <p role="status">{reviewDispositionLabel(data.state, itemId.startsWith("reply_draft:"))}</p>;
+  return (
+    <ReviewCard
+      key={draftReference(data.item)?.id ?? data.item.item_id}
+      item={data.item}
+      embedded
+      docLinkRequest={docLinkRequest}
+      readOnly={readOnly || isWaitingCard(data.item)}
+      allowScheduleActions={true}
+      client={client.client}
+      drafts={drafts}
+      confirmed={() => void refetch()}
+      close={finish}
+    />
+  );
 }
 
 function LinkedReview({

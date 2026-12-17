@@ -62,7 +62,8 @@ for (const [width, height] of [
       const queue = page.getByRole("region", { name: "Your Moves" });
       await expect(queue.getByRole("button", { name: uncovered.title })).toBeVisible();
       await expect(queue.getByRole("button", { name: coveredReminder.title })).toHaveCount(0);
-      await expect(page).toHaveTitle("(1) Home · DoctorCRE");
+      await expect(queue.locator(".v2-segment", { hasText: "All" }).locator(".v2-count")).toHaveText("2");
+      await expect(page).toHaveTitle("(2) Home · DoctorCRE");
 
       const schedule = page.getByRole("region", { name: "Tomorrow's Schedule", includeHidden: phone });
       await expect(

@@ -30,7 +30,7 @@ import {
   parseEngineDashboardCard,
   validHomeStakeAmounts,
 } from "./inbox.tsx";
-import type { QueueMove } from "./move-queue.ts";
+import { type MoveFilter, moveCount, moveMatches, type QueueMove, rankedMove } from "./move-queue.ts";
 
 const dashboardTiles: readonly HomeTileName[] = ["reminders", "inbox", "waiting"];
 type DashboardCard = Record<string, unknown> & HomeDashboardCard;
@@ -62,10 +62,9 @@ export async function request(path: string, init: RequestInit): Promise<Response
   });
 }
 
-type DeskRow =
+export type DeskRow =
   | { id: string; kind: "move"; move: QueueMove; rank?: RankedRow }
-  | { id: string; kind: "doc_work"; work: ReadyDocWork | undefined; rank: RankedRow }
-  | { id: string; kind: "source"; rank: RankedRow };
+  | { id: string; kind: "doc_work"; work: ReadyDocWork | undefined; rank: RankedRow };
 
 function moveRankIds(move: QueueMove): string[] {
   switch (move.kind) {
@@ -99,11 +98,10 @@ export function rankedDeskRows(
       rows.push({ id: `doc-work:${source}`, kind: "doc_work", work: details.get(source), rank });
       continue;
     }
-    const move = bySource.get(source);
-    const id = move?.id ?? `rank:${rank.kind}:${source}`;
-    if (placed.has(id)) continue;
-    placed.add(id);
-    rows.push(move ? { id, kind: "move", move, rank } : { id, kind: "source", rank });
+    const move = bySource.get(source) ?? rankedMove(rank);
+    if (placed.has(move.id)) continue;
+    placed.add(move.id);
+    rows.push({ id: move.id, kind: "move", move, rank });
   }
   return [
     ...rows,
@@ -111,10 +109,17 @@ export function rankedDeskRows(
   ];
 }
 
-export function deskRowMatches(row: DeskRow, filter: string) {
-  if (filter === "all") return true;
-  if (row.kind === "move") return row.move.filter === filter;
-  return filter === (row.rank.kind === "email" ? "email" : "tasks");
+export function deskRowMatches(row: DeskRow, filter: MoveFilter | "leads") {
+  if (filter === "leads") return false;
+  return row.kind === "move" ? moveMatches(row.move, filter) : filter !== "email";
+}
+
+/** One count for a filter, shared by its tab, Doc's read and the Home badge. */
+export function queueCount(rows: readonly DeskRow[], filter: MoveFilter | "leads", outreachDrafts: number) {
+  if (filter === "leads") return outreachDrafts;
+  const matching = rows.filter((row) => deskRowMatches(row, filter));
+  const moves = matching.flatMap((row) => (row.kind === "move" ? [row.move] : []));
+  return moveCount(moves) + matching.length - moves.length + (filter === "all" ? outreachDrafts : 0);
 }
 
 export function saveHomeStepItem(

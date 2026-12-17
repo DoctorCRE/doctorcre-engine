@@ -24,7 +24,7 @@ const { askResultUrl, parseEngineDashboardCard } = await import("./inbox.tsx");
 const { cardObjectives, cardDropTarget, decisionCount, retireCardDrop, selectObjective } = await import(
   "./card-triage.ts"
 );
-const { decisionQueue, leadMove, moveGroups, paneHeader, queueMoves, subtractHomeNotes } = await import(
+const { decisionQueue, leadMove, moveGroups, moveSummary, paneHeader, queueMoves, subtractHomeNotes } = await import(
   "./move-queue.ts"
 );
 const { dashboardCards } = await import("./sections.tsx");
@@ -375,6 +375,43 @@ test("A contact pane's header names the record the row title describes", () => {
   assert.equal(nudge.record, null);
   assert.equal(nudge.title, "Pat Example · Example Surveyors · Tampa, FL");
   assert.equal(paneHeader(nudge), "Example Surveyors");
+});
+
+test("A tile says what to do when its title only names the contact or restates the step", () => {
+  const contact: HomeContact = {
+    name: "Pat Example",
+    kind: "person",
+    company: "Example Lending",
+    vertical: null,
+    location: null,
+    email: null,
+  };
+  const why = "First contact with the sample lending desk. They hear about new practices early.";
+  const vendor = {
+    ...step(1, { title: "Review the next action", deal_id: null }),
+    taskCategory: "Vendor Hunt" as const,
+    taskWhy: why,
+  };
+  const lead = {
+    ...step(2, { title: "Send the intro email", deal_id: null }),
+    taskCategory: "Vendor Nurture" as const,
+    contact,
+  };
+  const queued = moves({ reminders: [vendor, lead] }, [
+    quiet({}),
+    quiet({ subject_id: "sample-vendor-2", last_contact_on: "2026-11-01" }),
+  ]);
+  assert.equal(queued[1]?.title, "Pat Example · Example Lending");
+  assert.deepEqual(queued.map(moveSummary), [
+    "First contact with the sample lending desk.",
+    "Send the intro email",
+    "Make first contact. No touch is on record yet.",
+    "Check in. The usual check-in date has passed.",
+  ]);
+  const [vendorMove] = queued;
+  assert.ok(vendorMove?.kind === "item");
+  assert.equal(moveSummary({ ...vendorMove, title: "First contact" }), null);
+  assert.equal(moveSummary({ ...vendorMove, item: { ...vendorMove.item, deal_id: deal.id } }), null);
 });
 
 test("An outreach draft says what a contact does without calling a job title a field of work", () => {

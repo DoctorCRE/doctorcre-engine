@@ -147,6 +147,7 @@ async function openDropHome(
     holdCategories?: readonly string[];
     extraInbox?: readonly ReturnType<typeof filingCard>[];
     dropOutcome?: "lost" | "stale" | "refresh unavailable";
+    threadBody?: string;
   } = {},
 ) {
   const {
@@ -168,6 +169,7 @@ async function openDropHome(
     holdCategories = [],
     extraInbox = [],
     dropOutcome,
+    threadBody = "Can you share the updated plan?",
   } = options;
   const held = new Map<string, { promise: Promise<void>; release(): void }>();
   for (const category of holdCategories) {
@@ -306,7 +308,7 @@ async function openDropHome(
             activity_id: id(91),
             happened_at: "2026-11-25T15:00:00Z",
             sender_name: "Sam Example",
-            body: "Can you share the updated plan?",
+            body: threadBody,
             folded: null,
           },
         ],
@@ -480,3 +482,38 @@ test("a reply bundle has one reasonless Drop card even when learned reasons are 
   assert.equal(await page.getByRole("dialog", { name: "Drop with a reason" }).count(), 0);
   saved.resolve();
 });
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`a long email scrolls clear of the pinned reply actions at ${width}px`, async (t) => {
+    const threadBody = Array.from({ length: 14 }, (_, n) => `Sample paragraph ${n} about the floor plan.`).join("\n\n");
+    const { page } = await openDropHome(t, { width, height, threadBody });
+    await page.getByRole("button", { name: "Send your reply to Sam Example" }).click();
+    const pane = page.getByRole("region", { name: "Selected move" });
+    await pane.getByRole("group", { name: "Drop reasons" }).waitFor();
+    await pane.getByText("Sample paragraph 13 about the floor plan.").waitFor();
+    const gap = await page.evaluate((phone) => {
+      const host = document.querySelector<HTMLElement>(phone ? "dialog[open]" : ".home-focus");
+      const scroller = phone ? host?.querySelector<HTMLElement>(".v2-pane-body") : host;
+      const bar = host?.querySelector(".v2-pane-actions");
+      if (!host || !scroller || !bar) return null;
+      scroller.scrollTo(0, 400);
+      const edge = phone
+        ? host.getBoundingClientRect().bottom - host.clientTop
+        : scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight;
+      const textEnd = scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight;
+      return {
+        underBar: edge - bar.getBoundingClientRect().bottom,
+        overlap: textEnd - bar.getBoundingClientRect().top,
+        phone,
+      };
+    }, width < 600);
+    assert.ok(gap, "the reply pane scrolls with its actions pinned");
+    assert.ok(
+      Math.abs(gap.underBar) <= 1,
+      `actions meet the bottom edge, leaving ${gap.underBar}px of email under them`,
+    );
+    if (gap.phone) assert.ok(gap.overlap <= 0, "the phone email ends above the pinned Ask Doc and actions");
+  });

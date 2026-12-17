@@ -1348,7 +1348,7 @@ for (const width of [1440, 1280, 390]) {
               title &&
               tag.getBoundingClientRect().top < title.getBoundingClientRect().top &&
               node.clientHeight >= 36 &&
-              node.clientHeight <= 88 &&
+              node.clientHeight <= 88 + (node.querySelector(".home-move-summary")?.clientHeight ?? 0) &&
               node.getBoundingClientRect().bottom - title.getBoundingClientRect().bottom >= 7.5 &&
               node.scrollWidth <= node.clientWidth &&
               title.scrollHeight <= title.clientHeight &&

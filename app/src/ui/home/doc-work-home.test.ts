@@ -15,9 +15,9 @@ const hook = registerHooks({
   },
 });
 const { approvalEdits, weeklyUpdateRef } = await import("./doc-work-client.ts");
-const { deskRowMatches, rankedDeskRows } = await import("./dashboard-read.ts");
+const { deskRowMatches, queueCount, rankedDeskRows } = await import("./dashboard-read.ts");
 const { parseEngineDashboardCard, currentInboxItems } = await import("./inbox.tsx");
-const { queueMoves } = await import("./move-queue.ts");
+const { queueMoves, rankedDealId, rankedReview } = await import("./move-queue.ts");
 const { weeklyAudienceLabel } = await import("./weekly-email.tsx");
 test.after(() => hook.deregister());
 
@@ -85,6 +85,60 @@ test("Home keeps the Engine order, even when a Doc work item has a later local q
   assert.equal(doc.rank.rank_reason, "Estimated fee $10,000");
   assert.ok(deskRowMatches(doc, "tasks"));
   assert.ok(!deskRowMatches(doc, "email"));
+});
+
+test("a ranked row with no Home card names its record and the work it asks for", () => {
+  const suggestion: RankedRow = {
+    kind: "follow_up",
+    record: {
+      ref: { id: id(7) },
+      label: "Prepare for the introduction",
+      href: `/inbox/card/suggestion%3A${id(7)}?exact=1`,
+    },
+    rank_reason: "Estimated fee $10,000",
+    record_name: "Sample Dental Relocation",
+    estimated_fee: 10000,
+  };
+  const deal: RankedRow = {
+    kind: "deal",
+    record: { ref: { id: id(8) }, label: "Sample Clinic Lease", href: `/deals?deal=${id(8)}` },
+    rank_reason: "Waiting since 2026-12-08",
+    attention: { reason: "Quiet 14d" },
+  };
+  const [first, second] = rankedDeskRows([], [], [suggestion, deal]);
+  assert.ok(first?.kind === "move" && first.move.kind === "ranked");
+  assert.deepEqual(
+    [first.move.category, first.move.record, first.move.title, first.move.filter],
+    ["Deal · Suggestion", "Sample Dental Relocation", "Prepare for the introduction", "tasks"],
+  );
+  assert.deepEqual(rankedReview(suggestion), { itemId: `suggestion:${id(7)}`, exact: true });
+  assert.ok(second?.kind === "move" && second.move.kind === "ranked");
+  assert.deepEqual(
+    [second.move.category, second.move.record, second.move.title],
+    ["Deal", "Sample Clinic Lease", "Check in. Nothing has happened in 14 days"],
+  );
+  assert.equal(rankedDealId(deal), id(8));
+  assert.equal(rankedReview(deal), null);
+});
+
+test("one queue count serves each filter, Doc's read and the Home badge", () => {
+  const moves = queueMoves(
+    { reminders: [step(1), step(2)], inbox: [], waiting: [] },
+    [],
+    [],
+    [],
+    "2026-12-16",
+    "partner",
+    [],
+    [],
+    [],
+    "2026-12-14",
+  );
+  const rows = rankedDeskRows(moves, [work], [rank("doc_work", 3, "Waiting"), rank("email", 9, "Waiting")]);
+  assert.equal(queueCount(rows, "all", 2), 6);
+  assert.equal(queueCount(rows, "tasks", 2), 3);
+  assert.equal(queueCount(rows, "email", 2), 1);
+  assert.equal(queueCount(rows, "leads", 2), 2);
 });
 
 test("approval sends only changed fields, including an explicitly removed due date", () => {

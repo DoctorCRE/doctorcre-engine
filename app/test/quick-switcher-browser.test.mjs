@@ -34,7 +34,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     // A computer lists every destination in the grouped sidebar; a phone keeps five tabs and puts the rest in the More sheet.
     const phone = width < 760;
     const tabs = page.getByRole('navigation', { name: phone ? 'Phone navigation' : 'Primary navigation' });
-    await tabs.getByRole('link', { name: 'Home', exact: true }).waitFor();
+    await tabs.getByRole('link', { name: /^Home( \d+)?$/ }).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     let destinations = tabs;
     if (phone) {

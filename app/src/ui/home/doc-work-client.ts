@@ -161,6 +161,10 @@ const rankedRow = z.object({
     href: z.string().regex(/^\/(?![\\/])/u),
   }),
   rank_reason: z.string(),
+  record_name: z.string().nullish(),
+  attention: z.object({ reason: z.string() }).optional(),
+  estimated_fee: z.number().nullish(),
+  due_on: day.nullish(),
 });
 const olderSuggestion = z.object({
   version: z.string().min(1),
