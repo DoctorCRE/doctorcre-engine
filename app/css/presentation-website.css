@@ -1,0 +1,165 @@
+/* Client presentation website: one renderer for the staged preview and the released page.
+ * Brand colours arrive as validated custom properties on the root; everything else is a token. */
+.presentation-website {
+  --website-brand: var(--fg-1);
+  --website-brand-accent: var(--accent);
+  --website-width: 1200px;
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-5);
+  background: var(--bg-sheet);
+  color: var(--fg-1);
+  font: var(--font-weight-regular) var(--font-size-body) / var(--line-height-body) var(--font-text);
+  letter-spacing: var(--tracking-body);
+  overflow-wrap: anywhere;
+}
+.presentation-website > * {
+  inline-size: 100%;
+  max-inline-size: var(--website-width);
+  margin-inline: auto;
+}
+.presentation-website :is(h1, h2, h3, p, ul, ol, dl, dd, figure) { margin: 0; padding: 0; }
+.presentation-website :is(ul, ol) { list-style: none; }
+.presentation-website :is(h1, h2, h3) { font-weight: var(--font-weight-strong); }
+.presentation-website h1 { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
+.presentation-website h2 { font-size: var(--font-size-title); line-height: var(--line-height-title); }
+.presentation-website h3 { font-size: var(--font-size-body); }
+.presentation-website small { color: var(--fg-3); font-size: var(--font-size-small); }
+.presentation-website button { font: inherit; color: inherit; cursor: pointer; }
+.presentation-website :focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 2px; }
+
+.website-masthead {
+  display: grid;
+  grid-template: "brand nav" "title title" / auto 1fr;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  padding-block-start: var(--space-4);
+  border-block-start: 4px solid var(--website-brand);
+}
+.website-masthead:not(:has(.website-brand)) { grid-template-areas: "title nav"; }
+.website-masthead h1 { grid-area: title; }
+.website-masthead nav { grid-area: nav; }
+.website-brand { grid-area: brand; display: flex; align-items: center; min-block-size: 40px; color: var(--fg-1); font-weight: var(--font-weight-strong); }
+.website-brand img { block-size: 40px; inline-size: auto; max-inline-size: 200px; object-fit: contain; }
+.website-masthead nav { display: flex; gap: var(--space-1); justify-self: end; overflow-x: auto; }
+.website-masthead nav button,
+.website-filters button {
+  min-block-size: 32px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--fg-2);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  transition: background-color var(--duration-hover), color var(--duration-hover);
+}
+.website-masthead nav button:hover,
+.website-filters button:hover { background: var(--hover); color: var(--fg-1); }
+.website-masthead nav [aria-current="page"],
+.website-filters [aria-pressed="true"] { background: var(--selected); color: var(--fg-1); box-shadow: inset 0 -2px 0 var(--website-brand-accent); }
+
+.presentation-website main > section { display: grid; gap: var(--space-5); }
+.presentation-website [hidden] { display: none; }
+.website-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.website-filters { display: flex; gap: var(--space-1); }
+
+.website-map { display: grid; gap: var(--space-2); }
+.website-map-frame {
+  position: relative;
+  block-size: 320px;
+  overflow: hidden;
+  border-radius: var(--radius-3);
+  background: var(--map-context);
+}
+.website-stems { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none; }
+.website-stems line { stroke: var(--fg-3); stroke-width: 1; }
+.website-marker {
+  position: absolute;
+  min-inline-size: 32px;
+  block-size: 32px;
+  padding: 0 var(--space-2);
+  translate: -50% -50%;
+  border: 2px solid var(--website-brand-accent);
+  border-radius: var(--radius-round);
+  background: var(--bg-overlay);
+  font-weight: var(--font-weight-strong);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-raised);
+}
+.website-marker:hover { background: var(--bg-raised); }
+.website-map figcaption ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); color: var(--fg-3); font-size: var(--font-size-small); }
+
+.website-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-4); }
+.website-card { position: relative; display: grid; grid-template-rows: auto 1fr; overflow: hidden; border-radius: var(--radius-3); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.website-photo { display: grid; place-items: center; aspect-ratio: 16 / 9; background: var(--bg-well); color: var(--fg-3); font-size: var(--font-size-small); }
+.website-photo img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.website-card-body { display: grid; align-content: start; gap: var(--space-2); padding: var(--space-4); }
+.website-card-meta { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); }
+.website-number {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 24px;
+  block-size: 24px;
+  border-radius: var(--radius-round);
+  box-shadow: inset 0 0 0 2px var(--website-brand-accent);
+  color: var(--fg-1);
+  font-weight: var(--font-weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+.website-card h3 button { padding: 0; border: 0; background: none; font-weight: inherit; text-align: start; }
+.website-card h3 button:hover { color: var(--accent-ink); }
+.website-card h3 button::after { content: ""; position: absolute; inset: 0; }
+.website-locality { color: var(--fg-2); font-size: var(--font-size-small); }
+
+.website-facts { display: grid; gap: var(--space-2); }
+.website-facts > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--space-3); }
+.website-facts dt { color: var(--fg-3); font-size: var(--font-size-small); }
+.website-facts dd { display: grid; gap: var(--space-1); font-variant-numeric: tabular-nums; }
+.website-facts dd:not([data-state="sourced"]) > span:first-child { color: var(--fg-3); }
+.website-choice { display: grid; }
+
+.website-sources { display: grid; gap: var(--space-2); }
+.website-footer { display: grid; gap: var(--space-1); padding-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); color: var(--fg-3); font-size: var(--font-size-small); }
+
+.website-detail {
+  inline-size: min(720px, 100% - var(--space-6));
+  max-block-size: min(800px, 100% - var(--space-6));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-3);
+  background: var(--bg-overlay);
+  color: var(--fg-1);
+  box-shadow: var(--shadow);
+}
+.website-detail::backdrop { background: var(--scrim); }
+.website-detail-bar { position: sticky; inset-block-start: 0; display: flex; justify-content: end; padding: var(--space-2); background: var(--bg-overlay); }
+.website-detail-body { display: grid; gap: var(--space-4); padding: 0 var(--space-5) var(--space-5); }
+.website-detail-bar button {
+  min-block-size: 32px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: var(--fill);
+  font-weight: var(--font-weight-medium);
+}
+.website-detail-bar button:hover { background: var(--pressed); }
+.website-detail-body :is(header, section) { display: grid; gap: var(--space-2); }
+.website-detail-body header { gap: var(--space-1); }
+.website-offering { color: var(--fg-3); font-size: var(--font-size-small); }
+.website-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: var(--space-2); }
+.website-gallery img { inline-size: 100%; border-radius: var(--radius-2); }
+
+@media (max-width: 640px) {
+  .presentation-website { gap: var(--space-5); padding: var(--space-4); }
+  .website-masthead, .website-masthead:not(:has(.website-brand)) { grid-template: "brand" "title" "nav" / 1fr; }
+  .website-masthead nav { justify-self: stretch; }
+  .website-map-frame { block-size: 240px; }
+  .website-detail { inline-size: 100%; max-inline-size: 100%; max-block-size: 100%; block-size: 100%; border-radius: 0; }
+}
+@media (pointer: coarse) {
+  .website-masthead nav button, .website-filters button, .website-detail-bar button, .website-marker { min-block-size: 44px; min-inline-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .website-masthead nav button, .website-filters button { transition: none; }
+}

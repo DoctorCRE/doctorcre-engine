@@ -1703,3 +1703,372 @@ test("Doc reads recorded contact details", async (t) => {
 		},
 	);
 });
+
+test("Doc MCP lists deal documents with App parity and reads original PDF/PNG bytes from R2 with strict guards", async () => {
+	const pdfBytes = new TextEncoder().encode("%PDF-1.7\nMCP lease body\n%%EOF");
+	const pngBytes = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	]);
+	const mcpDeal = randomUUID();
+	const mcpOtherDeal = randomUUID();
+	const docPdfV1 = randomUUID();
+	const docPdfV2 = randomUUID();
+	const docPng = randomUUID();
+	const docMissing = randomUUID();
+	const docHuge = randomUUID();
+	const docOther = randomUUID();
+	const privateActivity = randomUUID();
+	const docPrivateMail = randomUUID();
+	const extId = randomUUID();
+
+	const store = new Map<
+		string,
+		{ data: Uint8Array; httpMetadata: { contentType: string } }
+	>([
+		[
+			`sample/mcp-pdf-v1-${docPdfV1}`,
+			{ data: pdfBytes, httpMetadata: { contentType: "application/pdf" } },
+		],
+		[
+			`sample/mcp-pdf-v2-${docPdfV2}`,
+			{ data: pdfBytes, httpMetadata: { contentType: "application/pdf" } },
+		],
+		[
+			`sample/mcp-png-${docPng}`,
+			{ data: pngBytes, httpMetadata: { contentType: "image/png" } },
+		],
+		[
+			`sample/mcp-huge-${docHuge}`,
+			{ data: pdfBytes, httpMetadata: { contentType: "application/pdf" } },
+		],
+		[
+			`sample/mcp-other-${docOther}`,
+			{ data: pdfBytes, httpMetadata: { contentType: "application/pdf" } },
+		],
+		[
+			`sample/mcp-private-${docPrivateMail}`,
+			{ data: pdfBytes, httpMetadata: { contentType: "application/pdf" } },
+		],
+	]);
+	let bucketGets = 0;
+	const r2 = {
+		async head(key: string) {
+			const entry = store.get(key);
+			return entry
+				? { size: entry.data.byteLength, httpMetadata: entry.httpMetadata }
+				: null;
+		},
+		async get(key: string) {
+			bucketGets++;
+			const entry = store.get(key);
+			return entry
+				? {
+						body: new Blob([entry.data]).stream(),
+						httpMetadata: entry.httpMetadata,
+					}
+				: null;
+		},
+		async put() {
+			return {};
+		},
+		async delete() {},
+	};
+
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind values ('loi', 'LOI'), ('floor_plan', 'Floor plan'), ('other', 'Other') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values
+			('${mcpDeal}', 'Example MCP Files Deal', '${owner}'),
+			('${mcpOtherDeal}', 'Example MCP Other Deal', '${other}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${mcpDeal}', '2026-01-01', 'pending'),
+			('${mcpOtherDeal}', '2026-01-01', 'pending');
+		insert into document (id, deal_id, name, kind, r2_bucket, r2_key, content_type, sha256, bytes, version, supersedes_id, created_at) values
+			('${docPdfV1}', '${mcpDeal}', 'Tour packet v1.pdf', 'loi', 'deal_documents', 'sample/mcp-pdf-v1-${docPdfV1}', 'application/pdf', '${"1".repeat(64)}', ${pdfBytes.byteLength}, 1, null, '2026-05-01T10:00:00Z'),
+			('${docPdfV2}', '${mcpDeal}', 'Tour packet v2.pdf', 'loi', 'deal_documents', 'sample/mcp-pdf-v2-${docPdfV2}', 'application/pdf', '${"2".repeat(64)}', ${pdfBytes.byteLength}, 2, '${docPdfV1}', '2026-05-02T10:00:00Z'),
+			('${docPng}', '${mcpDeal}', 'Scanned plan.png', 'floor_plan', 'deal_documents', 'sample/mcp-png-${docPng}', 'image/png', '${"3".repeat(64)}', ${pngBytes.byteLength}, 1, null, '2026-05-03T10:00:00Z'),
+			('${docMissing}', '${mcpDeal}', 'Unstored.pdf', 'other', 'deal_documents', 'sample/mcp-missing-${docMissing}', 'application/pdf', '${"4".repeat(64)}', 80, 1, null, '2026-05-04T10:00:00Z'),
+			('${docHuge}', '${mcpDeal}', 'Giant survey.pdf', 'other', 'deal_documents', 'sample/mcp-huge-${docHuge}', 'application/pdf', '${"5".repeat(64)}', 6000000, 1, null, '2026-05-05T10:00:00Z'),
+			('${docOther}', '${mcpOtherDeal}', 'Other deal.pdf', 'loi', 'deal_documents', 'sample/mcp-other-${docOther}', 'application/pdf', '${"6".repeat(64)}', ${pdfBytes.byteLength}, 1, null, '2026-05-06T10:00:00Z');
+		insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${extId}', '${docPdfV1}', '${mcpDeal}', '2026-05-01T12:00:00Z', 'text_layer', 'v1', 'page-text.v1', 'produced', array['Tour page 1']),
+			('${randomUUID()}', '${docPng}', '${mcpDeal}', '2026-05-03T12:00:00Z', 'text_layer', 'v1', 'page-text.v1', 'no_text', array[' ']);
+		insert into activity (id, kind, happened_at) values ('${privateActivity}', 'email', '2026-05-06T10:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${privateActivity}', '<mcp-private-${privateActivity}@example.test>', 'sender@example.test', 'Private', 'Private');
+		insert into email_mailbox (activity_id, user_id) values ('${privateActivity}', '${other}');
+		insert into activity_about (activity_id, party_id) values ('${privateActivity}', '${other}');
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes) values
+			('${docPrivateMail}', 'Other partner attachment.pdf', 'deal_documents', 'sample/mcp-private-${docPrivateMail}', 'application/pdf', '${"7".repeat(64)}', ${pdfBytes.byteLength});
+		insert into email_document (email_activity_id, document_id) values ('${privateActivity}', '${docPrivateMail}');
+		commit;`);
+
+	const { credential } = await issue(owner);
+	const request = send(
+		credential,
+		await claim(owner),
+		{},
+		{ DEAL_DOCUMENTS: r2 },
+	);
+
+	const listedTools = await (await request("tools/list")).json<{
+		result: { tools: { name: string }[] };
+	}>();
+	const dealDocumentTools = listedTools.result.tools.filter(
+		({ name }) =>
+			name === "list_deal_documents" || name === "read_deal_document",
+	);
+	assert.deepEqual(
+		dealDocumentTools.map(({ name }) => name),
+		["list_deal_documents", "read_deal_document"],
+	);
+	const addedTokens = countTokens(JSON.stringify(dealDocumentTools), {
+		disallowedSpecial: new Set<string>(),
+	});
+	assert.ok(
+		addedTokens <= 180,
+		`Deal document tools are ${addedTokens} tokens, expected <= 180`,
+	);
+
+	// Listing parity: all versions, newest first, accurate text_status + has_original_file.
+	const listed = await tool(request, "list_deal_documents", {
+		deal_id: mcpDeal,
+	});
+	assert.equal(listed.deal_id, mcpDeal);
+	assert.deepEqual(
+		listed.documents.map(
+			({
+				id,
+				filename,
+				document_kind,
+				content_type,
+				byte_size,
+				version,
+				supersedes_id,
+				text_status,
+				extraction_id,
+				has_original_file,
+			}: Record<string, unknown>) => ({
+				id,
+				filename,
+				document_kind,
+				content_type,
+				byte_size,
+				version,
+				supersedes_id,
+				text_status,
+				extraction_id,
+				has_original_file,
+			}),
+		),
+		[
+			{
+				id: docHuge,
+				filename: "Giant survey.pdf",
+				document_kind: "other",
+				content_type: "application/pdf",
+				byte_size: 6_000_000,
+				version: 1,
+				supersedes_id: null,
+				text_status: "none",
+				extraction_id: null,
+				has_original_file: true,
+			},
+			{
+				id: docMissing,
+				filename: "Unstored.pdf",
+				document_kind: "other",
+				content_type: "application/pdf",
+				byte_size: 80,
+				version: 1,
+				supersedes_id: null,
+				text_status: "none",
+				extraction_id: null,
+				has_original_file: false,
+			},
+			{
+				id: docPng,
+				filename: "Scanned plan.png",
+				document_kind: "floor_plan",
+				content_type: "image/png",
+				byte_size: pngBytes.byteLength,
+				version: 1,
+				supersedes_id: null,
+				text_status: "no_text",
+				extraction_id: null,
+				has_original_file: true,
+			},
+			{
+				id: docPdfV2,
+				filename: "Tour packet v2.pdf",
+				document_kind: "loi",
+				content_type: "application/pdf",
+				byte_size: pdfBytes.byteLength,
+				version: 2,
+				supersedes_id: docPdfV1,
+				text_status: "none",
+				extraction_id: null,
+				has_original_file: true,
+			},
+			{
+				id: docPdfV1,
+				filename: "Tour packet v1.pdf",
+				document_kind: "loi",
+				content_type: "application/pdf",
+				byte_size: pdfBytes.byteLength,
+				version: 1,
+				supersedes_id: null,
+				text_status: "produced",
+				extraction_id: extId,
+				has_original_file: true,
+			},
+		],
+	);
+
+	// Original PDF byte round-trip via MCP resource block.
+	const pdfCall = await (
+		await request("tools/call", {
+			name: "read_deal_document",
+			arguments: { deal_id: mcpDeal, document_id: docPdfV2 },
+		})
+	).json<{
+		result: {
+			isError?: boolean;
+			content: (
+				| { type: "text"; text: string }
+				| {
+						type: "resource";
+						resource: { uri: string; mimeType: string; blob: string };
+				  }
+			)[];
+		};
+	}>();
+	assert.equal(Boolean(pdfCall.result.isError), false);
+	const pdfMeta = pdfCall.result.content[0];
+	const pdfResource = pdfCall.result.content[1];
+	assert.equal(pdfMeta?.type, "text");
+	assert.partialDeepStrictEqual(JSON.parse(pdfMeta.text), {
+		id: docPdfV2,
+		deal_id: mcpDeal,
+		filename: "Tour packet v2.pdf",
+		version: 2,
+		content_type: "application/pdf",
+	});
+	assert.equal(pdfResource?.type, "resource");
+	assert.equal(pdfResource.resource.mimeType, "application/pdf");
+	assert.equal(
+		pdfResource.resource.uri,
+		`deal-document:${mcpDeal}/${docPdfV2}`,
+	);
+	assert.deepEqual(
+		new Uint8Array(Buffer.from(pdfResource.resource.blob, "base64")),
+		pdfBytes,
+	);
+
+	// Original PNG byte round-trip via MCP image block.
+	const pngCall = await (
+		await request("tools/call", {
+			name: "read_deal_document",
+			arguments: { deal_id: mcpDeal, document_id: docPng },
+		})
+	).json<{
+		result: {
+			isError?: boolean;
+			content: (
+				| { type: "text"; text: string }
+				| { type: "image"; mimeType: string; data: string }
+			)[];
+		};
+	}>();
+	assert.equal(Boolean(pngCall.result.isError), false);
+	const pngBlock = pngCall.result.content[1];
+	assert.equal(pngBlock?.type, "image");
+	assert.equal(pngBlock.mimeType, "image/png");
+	assert.deepEqual(
+		new Uint8Array(Buffer.from(pngBlock.data, "base64")),
+		pngBytes,
+	);
+
+	// Cross-deal, private other-partner mailbox, missing R2, and oversized refusals.
+	assert.equal(
+		await tool(
+			request,
+			"read_deal_document",
+			{ deal_id: mcpDeal, document_id: docOther },
+			true,
+		),
+		"Document unavailable.",
+	);
+	assert.equal(
+		await tool(
+			request,
+			"read_deal_document",
+			{ deal_id: mcpDeal, document_id: docPrivateMail },
+			true,
+		),
+		"Document unavailable.",
+	);
+	assert.equal(
+		await tool(
+			request,
+			"read_deal_document",
+			{ deal_id: mcpDeal, document_id: docMissing },
+			true,
+		),
+		"Document unavailable.",
+	);
+	const getsBeforeHuge = bucketGets;
+	assert.match(
+		await tool(
+			request,
+			"read_deal_document",
+			{ deal_id: mcpDeal, document_id: docHuge },
+			true,
+		),
+		/exceeds.*inline limit/i,
+	);
+	assert.equal(bucketGets, getsBeforeHuge);
+
+	// Skill-scoped claims remain restricted to their exact deal (and lead skills cannot read deal files).
+	const dealSkill = send(
+		credential,
+		await claim(owner, { kind: "deal", id: mcpDeal, skill: "compare_lois" }),
+		{},
+		{ DEAL_DOCUMENTS: r2 },
+	);
+	assert.equal(
+		(await tool(dealSkill, "list_deal_documents", { deal_id: mcpDeal }))
+			.deal_id,
+		mcpDeal,
+	);
+	assert.equal(
+		await tool(
+			dealSkill,
+			"list_deal_documents",
+			{ deal_id: mcpOtherDeal },
+			true,
+		),
+		"Deal documents unavailable.",
+	);
+	assert.equal(
+		await tool(
+			dealSkill,
+			"read_deal_document",
+			{ deal_id: mcpOtherDeal, document_id: docOther },
+			true,
+		),
+		"Document unavailable.",
+	);
+	const leadSkill = send(
+		credential,
+		await claim(owner, { kind: "lead", id: lead, skill: "lead_outreach" }),
+		{},
+		{ DEAL_DOCUMENTS: r2 },
+	);
+	assert.equal(
+		await tool(leadSkill, "list_deal_documents", { deal_id: mcpDeal }, true),
+		"Deal documents unavailable.",
+	);
+});

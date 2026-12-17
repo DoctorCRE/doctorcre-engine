@@ -294,6 +294,18 @@ viewpoints:
       - next.email_template_part
       - next.email_template_trigger
       - next.email_template_variant
+  - id: weekly-call
+    name: Weekly call
+    desc: Tables in this area and their foreign keys, including links to other areas.
+    distance: 0
+    tables:
+      - next.weekly_call
+      - next.weekly_call_deal
+      - next.weekly_call_deal_owner
+      - next.weekly_call_input
+      - next.weekly_call_part
+      - next.weekly_call_excerpt
+      - next.weekly_update
   - id: invoices
     name: Invoices
     desc: Tables in this area and their foreign keys, including links to other areas.

@@ -2,10 +2,18 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import type { LeadProfile } from "../../shared/lead-management-wire.ts";
+import { approveDocWork, listReadyDocWork } from "../doc-work-decisions.ts";
+import { nextTransaction } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
+import { stampNextSave } from "../next-save.ts";
+import { buildWeeklyDocList } from "../opportunities/doc-weekly.ts";
+import {
+	weeklyFixture as f,
+	opportunityDatabase,
+} from "../opportunities/fixture.ts";
 import { copyTest } from "../test-copy.ts";
 import { leadManagement } from "./routes.ts";
-import type { officeVisitPlan } from "./walkin.ts";
+import { officeVisitPlan } from "./walkin.ts";
 
 type Plan = Awaited<ReturnType<typeof officeVisitPlan>>;
 
@@ -136,6 +144,82 @@ test("office visit plans use verified hours and omit contacts on hold or with us
 		(await request<LeadProfile>(`/profile/${key(1)}`)).action_channel,
 		"walk_in",
 	);
+});
+
+test("approved weekly stops respect the partner’s MX-only setting for candidate and promoted addresses", async (t) => {
+	const { db, connectionString } = await opportunityDatabase(t);
+	await db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into lead_outreach_control(owner_user_id, allow_mx_only) values ('${f.avery}', false);
+		insert into candidate(id, source, source_key, name, qualification, source_row, status, promoted_party_id) values
+			('${key(91)}','fixture','new','Example New','Matched',
+				'{"email":"new@example.test","address":"1 Example Way","city":"Destin","state":"FL"}','unreviewed',null),
+			('${key(92)}','fixture','lead','Example Lead','Matched',
+				'{"address":"2 Example Way"}','promoted','${f.emerald}'),
+			('${key(93)}','fixture','other','Example Other','Matched',
+				'{"play_category":"lease_renewal","email":"other@example.test","address":"3 Example Way","city":"Destin","state":"FL"}','unreviewed',null);
+		insert into candidate_signal(candidate_id,source_id,signal_kind,signal_date,summary,source_url,payload)
+		values ('${key(91)}','fixture-lead','registry_update','2026-12-12','New office','https://example.test/registry','{}');
+		insert into party_email(party_id,address,label,is_primary) values ('${f.emerald}','lead@example.test','work',true);
+		insert into candidate_email_check(email,status,provider,checked_at)
+		select email,'mx_ok','fixture','2026-12-01' from unnest(array['new@example.test','lead@example.test','other@example.test']) email;
+	`);
+	const list = await buildWeeklyDocList(
+		connectionString,
+		"avery",
+		new Date(f.at),
+	);
+	await db.query(
+		"update doc_work set state='ready', finished_at=now() where state='queued'",
+	);
+	const expected = new Map<string, string>();
+	await nextTransaction(connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { user: "avery" });
+		const { items } = await listReadyDocWork(tx);
+		for (const [id, record] of [
+			[key(91), key(91)],
+			[key(92), f.emerald],
+		] as const) {
+			const touch = list.queued.find((item) => item.id === record);
+			assert.equal(touch?.channel, "walk_in", record);
+			expected.set(id, touch.why_now);
+			const work = items.find((item) => item.record_id === record);
+			assert.ok(work);
+			await approveDocWork(tx, {
+				id: work.id,
+				version: work.version,
+				idempotency_key: crypto.randomUUID(),
+				step_edits: [],
+				draft_edits: [],
+			});
+		}
+	});
+	const plan = () =>
+		nextTransaction(connectionString, "job", async (tx) => {
+			await stampNextSave(tx, { user: "avery" });
+			return officeVisitPlan(tx, {
+				day: f.week,
+				q: "",
+				hours: [91, 92, 93].map((n) => hours(n, "09:00", "11:00")),
+			});
+		});
+	const checkStops = async (notes: Map<string, string>) => {
+		const { offices, routes } = await plan();
+		for (const stops of [offices, routes.flatMap((route) => route.stops)]) {
+			assert.deepEqual(
+				new Map(stops.map((stop) => [stop.id, stop.field_notes])),
+				notes,
+			);
+		}
+	};
+	await checkStops(expected);
+	await db.query("update lead_outreach_control set allow_mx_only = true");
+	await checkStops(new Map());
+	await db.query(`
+		update lead_outreach_control set allow_mx_only = false;
+		update candidate_email_check set status = 'verified';
+	`);
+	await checkStops(new Map());
 });
 
 test("welcomed follow-up is drafted once, bad addresses go to research, and refusals suppress contact", async (t) => {

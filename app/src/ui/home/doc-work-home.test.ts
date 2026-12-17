@@ -129,3 +129,37 @@ test("shelving one suggestion preserves the other decision and the draft on the 
   assert.equal(retained[0]?.item_id, draft.item_id);
   assert.deepEqual(retained[0]?.merged_source_ids, []);
 });
+
+test("only approved weekly letters offer Mark sent, and Cover has no controls", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { DocWorkCard } = await import("./doc-work-card.tsx");
+  const letter = {
+    ...work,
+    kind: "weekly_practice_list",
+    state: "approved" as const,
+    title: "Mail a letter to Example",
+    drafts: [],
+    proposals: [],
+  };
+  const render = (item: ReadyDocWork, readOnly = false) =>
+    renderToStaticMarkup(
+      createElement(DocWorkCard, {
+        work: item,
+        rankReason: "Waiting",
+        phone: false,
+        disabled: false,
+        readOnly,
+        close() {},
+        saving() {},
+        changed: async () => undefined,
+        decided() {},
+      }),
+    );
+  assert.match(render(letter), />Mark sent</);
+  assert.doesNotMatch(render(letter), />Approve<|>Reject</);
+  assert.doesNotMatch(render(letter, true), /<button/);
+  assert.doesNotMatch(render({ ...letter, state: "ready" }), /Mark sent/);
+  assert.doesNotMatch(render({ ...letter, title: "Email Example" }), /Mark sent/);
+  assert.doesNotMatch(render({ ...letter, kind: "deal_quiet" }), /Mark sent/);
+});

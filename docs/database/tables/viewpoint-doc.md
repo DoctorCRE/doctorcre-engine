@@ -247,6 +247,8 @@ flowchart LR
   center --- n0
   n1["Users and jobs (area)"]
   center --- n1
+  n2["Weekly call (area)"]
+  center --- n2
 ```
 
 ### Doc skill push event
@@ -509,6 +511,8 @@ flowchart LR
   center --- n4
   n5["Home and calendar (area)"]
   center --- n5
+  n6["Weekly call (area)"]
+  center --- n6
 ```
 
 ### Doc turn attachment
@@ -665,6 +669,8 @@ flowchart LR
   center --- n2
   n3["Users and jobs (area)"]
   center --- n3
+  n4["Weekly call (area)"]
+  center --- n4
 ```
 
 ### Doc watch
@@ -872,12 +878,15 @@ flowchart LR
 | [reply_draft](next.reply_draft.md) (`confirmed_doc_turn_id`, `owner_user_id`)                                        | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [reply_draft](next.reply_draft.md) (`doc_work_id`)                                                                   | [doc_work](next.doc_work.md) (`id`)                                                                            |
 | [reply_draft_release](next.reply_draft_release.md) (`doc_email_draft_id`, `mailbox_user_id`)                         | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
+| [weekly_call_input](next.weekly_call_input.md) (`extraction_work_id`)                                                | [doc_work](next.doc_work.md) (`id`)                                                                            |
+| [weekly_update](next.weekly_update.md) (`event_id`)                                                                  | [doc_event](next.doc_event.md) (`id`)                                                                          |
+| [weekly_update](next.weekly_update.md) (`turn_id`, `owner_user_id`)                                                  | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (20)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (20) · [Weekly call](viewpoint-weekly-call.md) (3)
 
 ## Tables
 

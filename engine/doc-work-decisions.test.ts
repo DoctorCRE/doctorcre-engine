@@ -273,3 +273,67 @@ test("the deal owner can approve a next step from a call filed by the other part
 		[{ owner_party_id: f.owner, what: "Schedule an example visit" }],
 	);
 });
+
+test("weekly approval adds only the partner's planned stop and drafts the email without sending", async (t) => {
+	const f = await sweepFixture(t);
+	const office = randomUUID();
+	const email = randomUUID();
+	const notes = "• Example office\n• Learn the office manager’s name.";
+	await f.db.query(`
+		set local engine.user_id = '${f.owner}';
+		insert into candidate(id,source,source_key,name,qualification,source_row) values
+			('${office}','fixture','office','Example office','Example signal','{"address":"1 Example Way","city":"Example City","state":"FL"}'),
+			('${email}','fixture','email','Example startup','Example signal','{"play_category":"startup","email":"office@example.test"}');
+		insert into candidate_email_check(email,status,provider,checked_at) values ('office@example.test','verified','fixture',now());
+		insert into doc_event(occurrence_key,kind,owner_user_id,record_kind,record_id,source_version,detected_at)
+		select 'weekly_practice_list:2026-12-14:' || c.id,'weekly_practice_list','${f.owner}','candidate',c.id,
+			(select max(id)::text from change where table_name='candidate' and record=jsonb_build_object('id',c.id)), '2026-12-14T11:30Z'
+		from candidate c;
+		insert into doc_work(event_id,owner_user_id,state,run_ceiling_seconds,spend_ceiling_cents,title,why_now,finished_at)
+		select id,owner_user_id,'ready',1200,0,case when record_id='${office}' then 'Field Notes · Example office' else 'Email Example startup' end,
+			'${notes}', now() from doc_event;
+	`);
+	const items = await f.ready();
+	assert.equal(items.length, 2);
+	for (const { id, version } of items) {
+		const approve = (caller: typeof partner, seen = version) =>
+			f.save(caller, `${base}/${id}/approve`, {
+				version: seen,
+				idempotency_key: randomUUID(),
+			});
+		assert.equal((await approve(peer))[0], 404);
+		assert.equal((await approve(partner, "stale"))[0], 409);
+		const [status, body] = await approve(partner);
+		assert.equal(status, 200, JSON.stringify(body));
+	}
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select candidate_id, owner_user_id, status from lead_sequence_enrollment",
+			)
+		).rows,
+		[{ candidate_id: email, owner_user_id: f.owner, status: "draft_batch" }],
+	);
+	assert.equal(
+		(await f.db.query("select from lead_outreach_send")).rowCount,
+		0,
+	);
+	assert.equal((await f.db.query("select from lead_walkin_log")).rowCount, 0);
+	const plan = async (caller: typeof partner, day = "2026-12-16") => {
+		const [status, result] = await f.save(
+			caller,
+			"lead-management/walk-ins/plan",
+			{
+				day,
+				hours: [{ candidate_id: office, opens: "09:00", closes: "10:00" }],
+			},
+		);
+		assert.equal(status, 200, JSON.stringify(result));
+		return result.routes;
+	};
+	assert.deepEqual(await plan(peer), []);
+	assert.deepEqual(await plan(partner, "2026-12-21"), []);
+	assert.partialDeepStrictEqual(await plan(partner), [
+		{ stops: [{ id: office, field_notes: notes }] },
+	]);
+});

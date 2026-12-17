@@ -67,6 +67,7 @@
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | doc_email_approval_copies | CREATE CONSTRAINT TRIGGER doc_email_approval_copies AFTER UPDATE ON next.doc_email_draft DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((new.approval_id IS NOT NULL)) EXECUTE FUNCTION doc_email_approval_copies() |
 | doc_email_draft_facts     | CREATE TRIGGER doc_email_draft_facts BEFORE INSERT OR UPDATE ON next.doc_email_draft FOR EACH ROW EXECUTE FUNCTION keep_doc_email_draft()                                                                             |
+| keep_weekly_draft         | CREATE TRIGGER keep_weekly_draft BEFORE INSERT OR UPDATE ON next.doc_email_draft FOR EACH ROW EXECUTE FUNCTION keep_weekly_draft()                                                                                    |
 
 ---
 

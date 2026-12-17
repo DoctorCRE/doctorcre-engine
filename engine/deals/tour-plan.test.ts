@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planTour, stopFingerprint } from "./tour-plan.ts";
+import type { TourRouteResult } from "../../shared/tours.ts";
+import {
+	clearChangedLegOverrides,
+	evaluateTourPlan,
+	planTour,
+	roadSecondsToMinutes,
+	routeBindingKey,
+	stopFingerprint,
+} from "./tour-plan.ts";
 
 const alpha = {
 	position: 1,
@@ -147,4 +155,241 @@ test("editing one stop changes only its fingerprint", () => {
 			stopFingerprint(draft, alpha),
 		);
 	}
+});
+
+test("uses bound road legs, prioritizes entered minutes, rejects stale bindings, and keeps repeat stop IDs distinct", () => {
+	const stopA = {
+		...alpha,
+		stop_id: "stop-a",
+		latitude: 30.2672,
+		longitude: -97.7431,
+		planned_start_time: "09:00",
+	};
+	const stopB = {
+		...beta,
+		stop_id: "stop-b",
+		latitude: 30.2895,
+		longitude: -97.7429,
+		planned_start_time: "09:45",
+	};
+	const stopC = {
+		...alpha,
+		stop_id: "stop-c",
+		position: 3,
+		property_id: alpha.property_id,
+		planned_start_time: "10:40",
+		latitude: 30.2672,
+		longitude: -97.7431,
+	};
+	assert.equal(roadSecondsToMinutes(0), 0);
+	assert.equal(roadSecondsToMinutes(61), 2);
+	assert.equal(roadSecondsToMinutes(480), 8);
+
+	const binding_key = routeBindingKey(
+		[
+			{ stop_id: "stop-a", point: [-97.7431, 30.2672] },
+			{ stop_id: "stop-b", point: [-97.7429, 30.2895] },
+			{ stop_id: "stop-c", point: [-97.7431, 30.2672] },
+		],
+		"osrm",
+		"driving",
+	);
+	const route: TourRouteResult = {
+		binding_key,
+		provider: "osrm",
+		profile: "driving",
+		retrieved_at: "2030-01-01T14:00:00.000Z",
+		geometry: [
+			[-97.7431, 30.2672],
+			[-97.743, 30.278],
+			[-97.7429, 30.2895],
+			[-97.7431, 30.2672],
+		],
+		legs: [
+			{
+				from_stop_id: "stop-a",
+				to_stop_id: "stop-b",
+				from_point: [-97.7431, 30.2672],
+				to_point: [-97.7429, 30.2895],
+				duration_seconds: 601,
+				distance_meters: 4200,
+				drive_minutes: 11,
+				geometry: [
+					[-97.7431, 30.2672],
+					[-97.7429, 30.2895],
+				],
+			},
+			{
+				from_stop_id: "stop-b",
+				to_stop_id: "stop-c",
+				from_point: [-97.7429, 30.2895],
+				to_point: [-97.7431, 30.2672],
+				duration_seconds: 540,
+				distance_meters: 4100,
+				drive_minutes: 9,
+				geometry: [
+					[-97.7429, 30.2895],
+					[-97.7431, 30.2672],
+				],
+			},
+		],
+	};
+
+	const withRoad = planTour({
+		...draft,
+		stops: [stopA, stopB, stopC],
+		route,
+	});
+	assert.equal(withRoad.can_finalize, false);
+	assert.deepEqual(
+		withRoad.issues.map(({ kind, from, to }) => [kind, from, to]),
+		[["travel", 1, 2]],
+	);
+	assert.match(withRoad.map_sheet, /11 min driving \(osrm\)/);
+	assert.match(withRoad.map_sheet, /9 min driving \(osrm\)/);
+	assert.notEqual(
+		withRoad.stops[0]?.fingerprint,
+		withRoad.stops[2]?.fingerprint,
+	);
+	assert.deepEqual(
+		withRoad.stops.map(({ stop_id }) => stop_id),
+		["stop-a", "stop-b", "stop-c"],
+	);
+
+	// Entered minutes win over bound road leg
+	const withManual = planTour({
+		...draft,
+		stops: [stopA, { ...stopB, travel_minutes: 4 }, stopC],
+		route,
+	});
+	assert.equal(withManual.can_finalize, true);
+	assert.match(withManual.map_sheet, /4 min travel \+ 10 min buffer/);
+	assert.match(withManual.map_sheet, /9 min driving \(osrm\)/);
+
+	// Reordered or modified stops reject stale road binding (even for unchanged prefix legs)
+	const reordered = planTour({
+		...draft,
+		stops: [
+			{ ...stopB, position: 1, planned_start_time: "09:00" },
+			{ ...stopA, position: 2, planned_start_time: "09:45" },
+			stopC,
+		],
+		route,
+	});
+	assert.doesNotMatch(reordered.map_sheet, /driving/);
+	assert.match(reordered.map_sheet, /straight-line estimate/);
+
+	const modifiedTail = planTour({
+		...draft,
+		stops: [stopA, stopB, { ...stopC, stop_id: "stop-d" }],
+		route,
+	});
+	assert.doesNotMatch(modifiedTail.map_sheet, /driving/);
+
+	// Reordering clears positional travel_minutes only on changed adjacencies
+	const cleared = clearChangedLegOverrides(
+		["stop-a", "stop-b", "stop-c"],
+		["stop-b", "stop-c", "stop-a"],
+		{
+			buffer_minutes: 12,
+			stops: {
+				"1": { duration_minutes: 35, opens_at: "08:30" },
+				"2": { travel_minutes: 14, duration_minutes: 40 },
+				"3": { travel_minutes: 9, closes_at: "12:00" },
+			},
+		},
+	);
+	assert.equal(cleared.buffer_minutes, 12);
+	assert.deepEqual(cleared.stops, {
+		"1": { duration_minutes: 40 },
+		"2": { travel_minutes: 9, closes_at: "12:00" },
+		"3": { duration_minutes: 35, opens_at: "08:30" },
+	});
+});
+
+test("emits null scheduled times for unanchored visits instead of fabricating 00:00", () => {
+	const unanchored = evaluateTourPlan({
+		...draft,
+		planned_start_time: null,
+		stops: [
+			{ ...alpha, planned_start_time: null },
+			{ ...beta, planned_start_time: null, travel_minutes: 12 },
+		],
+	});
+	assert.deepEqual(
+		unanchored.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			[null, null],
+			[null, null],
+		],
+	);
+	assert.match(unanchored.planning.client_itinerary, /Time to arrange/);
+
+	const unanchoredWithWindow = evaluateTourPlan({
+		...draft,
+		planned_start_time: null,
+		stops: [
+			{ ...alpha, planned_start_time: null, opens_at: "09:00" },
+			{ ...beta, planned_start_time: null, travel_minutes: 12 },
+		],
+	});
+	assert.deepEqual(
+		unanchoredWithWindow.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			[null, null],
+			[null, null],
+		],
+	);
+
+	const anchoredByLaterStop = evaluateTourPlan({
+		...draft,
+		planned_start_time: null,
+		stops: [
+			{ ...alpha, planned_start_time: null },
+			{ ...beta, position: 2, planned_start_time: "10:00" },
+			{
+				...alpha,
+				position: 3,
+				property_id: "gamma",
+				planned_start_time: null,
+				travel_minutes: 8,
+			},
+		],
+	});
+	assert.deepEqual(
+		anchoredByLaterStop.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			[null, null],
+			["10:00", "10:30"],
+			["10:48", "11:18"],
+		],
+	);
+
+	const anchoredByPlan = evaluateTourPlan({
+		...draft,
+		planned_start_time: "09:00",
+		stops: [
+			{ ...alpha, planned_start_time: null },
+			{ ...beta, planned_start_time: null, travel_minutes: 12 },
+		],
+	});
+	assert.deepEqual(
+		anchoredByPlan.visits.map((visit) => [
+			visit.scheduledStartLocal,
+			visit.scheduledEndLocal,
+		]),
+		[
+			["09:00", "09:30"],
+			["09:52", "10:22"],
+		],
+	);
 });

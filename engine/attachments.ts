@@ -17,8 +17,14 @@ import {
 	objectDiscrepancy,
 } from "./attachment-filing.ts";
 import type { JsonObject } from "./database.d.ts";
+import {
+	attachOriginalFileAvailability,
+	documentBucketFor,
+	queryAuthorizedDocument,
+	queryDealDocumentFiles,
+	readStoredDocumentBytes,
+} from "./deals/document-files.ts";
 import { failureKind, sqlState } from "./failure.ts";
-import { sourceInMailbox } from "./home-email-thread.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -334,7 +340,7 @@ export async function replyAttachment(
 type ReplyDocument = NonNullable<Awaited<ReturnType<typeof replyAttachment>>>;
 
 function documentBucket(env: AttachmentEnv["Bindings"], bucket: string) {
-	return bucket === "deal_documents" ? env.DEAL_DOCUMENTS : env.POST_MEDIA;
+	return documentBucketFor(env, bucket);
 }
 
 export async function replyAttachmentBytes(
@@ -430,64 +436,100 @@ attachmentFiles.put("/files/:sha256", async (c) => {
 	);
 });
 
+function parseOptionalPositiveInt(
+	params: URLSearchParams,
+	field: string,
+): number | undefined | Refusal {
+	const values = params.getAll(field);
+	if (!values.length) return undefined;
+	if (values.length > 1)
+		return new Refusal(400, "invalid_field_value", { fields: [field] });
+	const raw = values[0] ?? "";
+	if (!/^[1-9]\d*$/.test(raw))
+		return new Refusal(400, "invalid_field_value", { fields: [field] });
+	const parsed = Number(raw);
+	if (!Number.isSafeInteger(parsed) || parsed <= 0)
+		return new Refusal(400, "invalid_field_value", { fields: [field] });
+	return parsed;
+}
+
+attachmentFiles.get("/documents", async (c) => {
+	const params = new URL(c.req.url).searchParams;
+	const refused = checkFields(params, ["deal_id"]);
+	if (refused) return refuse(c, refused);
+	const dealIds = params.getAll("deal_id");
+	if (!dealIds.length)
+		return refuse(
+			c,
+			new Refusal(400, "missing_required", { fields: ["deal_id"] }),
+		);
+	if (dealIds.length > 1)
+		return refuse(
+			c,
+			new Refusal(400, "invalid_field_value", { fields: ["deal_id"] }),
+		);
+	const dealId = dealIds[0] ?? "";
+	if (!isUuid(dealId)) return refuse(c, new Refusal(404, "not_found"));
+	const listed = await asCaller(c, (tx) => queryDealDocumentFiles(tx, dealId));
+	if (!listed) return refuse(c, new Refusal(404, "not_found"));
+	const documents = await attachOriginalFileAvailability(listed.rows, c.env);
+	return c.json({ deal_id: listed.deal_id, documents }, 200, {
+		"Cache-Control": "private, no-store",
+	});
+});
+
 attachmentFiles.get("/documents/:id", async (c) => {
 	const id = c.req.param("id");
 	if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
+	const params = new URL(c.req.url).searchParams;
+	const refused = checkFields(params, ["deal_id", "max_bytes"]);
+	if (refused) return refuse(c, refused);
+	const dealIds = params.getAll("deal_id");
+	if (dealIds.length > 1)
+		return refuse(
+			c,
+			new Refusal(400, "invalid_field_value", { fields: ["deal_id"] }),
+		);
+	const dealId = dealIds[0];
+	if (dealId !== undefined && !isUuid(dealId))
+		return refuse(c, new Refusal(404, "not_found"));
+	const maxBytes = parseOptionalPositiveInt(params, "max_bytes");
+	if (maxBytes instanceof Refusal) return refuse(c, maxBytes);
+
 	const partner = c.get("stamp").user;
 	const document = await asCaller(c, (tx) =>
-		tx
-			.selectFrom("document as doc")
-			.leftJoin("lead_document as filed", "filed.document_id", "doc.id")
-			.select(["doc.r2_bucket", "doc.r2_key", "doc.content_type", "doc.name"])
-			.where("doc.id", "=", id)
-			.where((eb) =>
-				eb.or([
-					eb("filed.document_id", "is", null),
-					eb.exists(
-						eb
-							.selectFrom("party_role as r")
-							.select("r.party_id")
-							.whereRef("r.party_id", "=", "filed.lead_id")
-							.where(searchableLead),
-					),
-					...(partner === undefined
-						? []
-						: [
-								sql<boolean>`exists (
-						select from deal_party client join deal d on d.id = client.deal_id
-						where client.role in ('client', 'client_contact') and doc.created_at < d.created_at
-							and (client.party_id = filed.lead_id or exists (
-								select from party_role r where r.role = 'lead' and r.party_id = filed.lead_id
-									and r.lead_client_id = client.party_id
-							))
-					)`,
-							]),
-				]),
-			)
-			.$if(partner !== undefined, (query) =>
-				query.where(sql<boolean>`(
-					doc.deal_id is not null or filed.document_id is not null
-					or exists (select from party_document pd where pd.document_id = doc.id)
-					or not exists (select from email_document ed where ed.document_id = doc.id)
-					or exists (select from email_document ed where ed.document_id = doc.id
-						and ${sourceInMailbox(sql.ref("ed.email_activity_id"), ACTING_USER, { requireMailbox: true })})
-				)`),
-			)
-			.executeTakeFirst(),
+		queryAuthorizedDocument(tx, id, { partner, dealId }),
 	);
 	if (!document) return refuse(c, new Refusal(404, "not_found"));
+	const headers = {
+		"Content-Type": document.content_type ?? "application/octet-stream",
+		"Content-Disposition": documentDisposition(document.name),
+		"X-Content-Type-Options": "nosniff",
+		"Cache-Control": "private, no-store",
+	};
+	if (maxBytes !== undefined) {
+		const loaded = await readStoredDocumentBytes(c.env, document, maxBytes);
+		if (loaded.status === "storage_unavailable")
+			return refuse(c, new Refusal(503, "database_unavailable"));
+		if (loaded.status === "missing")
+			return refuse(c, new Refusal(404, "not_found"));
+		if (loaded.status === "too_large")
+			return refuse(
+				c,
+				new Refusal(422, "too_large", {
+					byte_size: loaded.byte_size,
+					max_bytes: loaded.max_bytes,
+				}),
+			);
+		return new Response(loaded.bytes, {
+			headers: { ...headers, "Content-Type": loaded.content_type },
+		});
+	}
 	const bucket = documentBucket(c.env, document.r2_bucket);
 	if (!bucket) return refuse(c, new Refusal(503, "database_unavailable"));
 	const file = await bucket.get(document.r2_key);
 	if (!file) return refuse(c, new Refusal(404, "not_found"));
-	return new Response(file.body, {
-		headers: {
-			"Content-Type": document.content_type ?? "application/octet-stream",
-			"Content-Disposition": documentDisposition(document.name),
-			"X-Content-Type-Options": "nosniff",
-			"Cache-Control": "private, no-store",
-		},
-	});
+	return new Response(file.body, { headers });
 });
 
 async function tieAttachment(

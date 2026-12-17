@@ -60,16 +60,19 @@ for (const [state, id, room] of states)
         if (state !== "rich") continue;
         expect(list.offersShare, report).toBeGreaterThanOrEqual(0.45);
 
-        // Choosing a type with earlier versions adds Replaces; the upload line still stays clear of the rounds.
-        await browser
-          .locator("#workspace-documents .deal-document-upload select")
-          .first()
-          .selectOption({ label: "LOI" });
-        await expect(browser.locator("#workspace-documents .deal-document-upload select")).toHaveCount(2);
+        // A long upload queue scrolls inside its tray; the drop zone stays in view and clear of the rounds.
+        await dropRefusedFiles(browser, 8);
+        await expect(browser.locator("#workspace-documents .deal-upload-queue li")).toHaveCount(8);
         await settled(browser);
-        const replacing = await documentsFit(browser);
-        expectDocumentsFit(replacing, `${report} replaces: ${JSON.stringify(replacing)}`);
-        expect(replacing.upload, `${report} replaces`).toEqual({ overlap: [], hit: true });
+        const queued = await documentsFit(browser);
+        expectDocumentsFit(queued, `${report} queue: ${JSON.stringify(queued)}`);
+        expect(queued.upload, `${report} queue`).toEqual({ overlap: [], hit: true });
+        expect(queued.dropBelowFiles, `${report} queue`).toBe(true);
+        expect(queued.queueScrolls, `${report} queue`).toBe(true);
+        await browser
+          .locator("#workspace-documents .deal-upload-queue")
+          .getByRole("button", { name: "Clear finished" })
+          .click();
 
         await browser.locator("#workspace-documents [data-open-document-text]").first().click();
         await expect(browser.locator(".deal-document-text[open] .clause-page-surface")).toBeVisible();
@@ -141,8 +144,20 @@ test("B3 Deal Documents reads top to bottom on a phone and a small touch screen"
     expect(phone.sideways, report).toBeLessThanOrEqual(0);
     expect(phone.clipped, report).toEqual([]);
     expect(phone.small, report).toEqual([]);
-    // The drop zone and Upload scroll clear of the pinned bars, even on a turned phone.
+    // The drop zone scrolls clear of the pinned bars, even on a turned phone.
     expect(phone.uploadReachable, report).toBe(true);
+    // A queued file's controls are full touch targets.
+    await dropRefusedFiles(browser, 2);
+    await expect(browser.locator("#workspace-documents .deal-upload-queue li")).toHaveCount(2);
+    await settled(browser);
+    const queued = await documentsPhone(browser);
+    expect(queued.small, `${report} queue: ${JSON.stringify(queued)}`).toEqual([]);
+    expect(queued.sideways, `${report} queue`).toBeLessThanOrEqual(0);
+    expect(queued.clipped, `${report} queue`).toEqual([]);
+    await browser
+      .locator("#workspace-documents .deal-upload-queue")
+      .getByRole("button", { name: "Clear finished" })
+      .click();
     await browser.locator("#workspace-documents [data-open-document-text]").first().click();
     await expect(browser.locator(".deal-document-text[open] .clause-page-surface")).toBeVisible();
     await expect(browser.locator(".deal-document-text[open] .clause-quote-open")).toBeVisible();
@@ -203,8 +218,8 @@ for (const [theme, assist] of [
           "focus ring",
         ]),
       );
-      expect(filed.measured, "Upload and the unstated term's placeholder were measured").toEqual(
-        expect.arrayContaining(["Upload to this deal edge", "Not stated placeholder"]),
+      expect(filed.measured, "the unstated term's placeholder was measured").toEqual(
+        expect.arrayContaining(["Not stated placeholder"]),
       );
       expect(text.measured, "the text view's controls were measured").toEqual(
         expect.arrayContaining(["Go to page edge", "viewer field edge", "Open clause edge"]),
@@ -287,6 +302,19 @@ async function expectTouch(browser: Browser) {
   expect(touch, "touch-screen rules apply").toBe("44px");
 }
 
+/** Files the queue refuses before any request, so the tray fills without touching the engine. */
+function dropRefusedFiles(browser: Browser, count: number) {
+  return browser.evaluate((count) => {
+    const files = new DataTransfer();
+    for (let index = 1; index <= count; index++)
+      files.items.add(new File(["synthetic"], `Example note ${index}.txt`, { type: "text/plain" }));
+    const pane = document.getElementById("workspace-documents");
+    for (const type of ["dragenter", "dragover", "drop"])
+      pane?.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: files }));
+    return null;
+  }, count);
+}
+
 type DocumentsFit = Awaited<ReturnType<typeof documentsFit>>;
 function documentsFit(browser: Browser) {
   return browser.evaluate(() => {
@@ -299,8 +327,9 @@ function documentsFit(browser: Browser) {
     const form = root?.querySelector(".deal-document-upload");
     const formBox = form?.getBoundingClientRect();
     const fields = [...(form?.children ?? [])].filter((node) => node.checkVisibility() && node.clientHeight > 0);
-    const uploadButton = form?.querySelector("button[type='submit']")?.getBoundingClientRect();
-    const drop = root?.querySelector(".deal-file-drop")?.getBoundingClientRect();
+    const dropZone = root?.querySelector(".deal-file-drop");
+    const drop = dropZone?.getBoundingClientRect();
+    const queueList = root?.querySelector(".deal-upload-queue ul");
     const modeler = root?.querySelector(".offer-counter-modeler")?.getBoundingClientRect();
     const offersBox = offers?.getBoundingClientRect();
     const dialog = document.querySelector(".deal-document-text[open]");
@@ -324,7 +353,7 @@ function documentsFit(browser: Browser) {
         ),
       ),
       contained: [files, offers, searchable].every(contain),
-      // Every part of the upload line stays inside its column, clear of the rounds, and Upload takes its own clicks.
+      // Every part of the upload line stays inside its column, clear of the rounds, and the drop zone takes its own clicks.
       upload: {
         overlap: fields
           .filter((node) => {
@@ -339,18 +368,9 @@ function documentsFit(browser: Browser) {
             );
           })
           .map((node) => node.textContent?.trim().slice(0, 40)),
-        hit: Boolean(
-          uploadButton &&
-            form
-              ?.querySelector("button[type='submit']")
-              ?.contains(
-                document.elementFromPoint(
-                  uploadButton.left + uploadButton.width / 2,
-                  uploadButton.top + uploadButton.height / 2,
-                ),
-              ),
-        ),
+        hit: Boolean(drop && dropZone?.contains(document.elementFromPoint(drop.left + 8, drop.top + drop.height / 2))),
       },
+      queueScrolls: Boolean(queueList && queueList.scrollHeight > queueList.clientHeight),
       dropBelowFiles: Boolean(
         drop && files && drop.top >= files.getBoundingClientRect().bottom - 1 && drop.bottom <= innerHeight,
       ),
@@ -394,7 +414,7 @@ function documentsPhone(browser: Browser) {
         .filter((bar) => bar && ["sticky", "fixed"].includes(getComputedStyle(bar).position))
         .map((bar) => bar?.getBoundingClientRect().bottom ?? 0),
     );
-    const upload = document.querySelector("#workspace-documents .deal-document-upload button[type='submit']");
+    const upload = document.querySelector("#workspace-documents .deal-file-drop");
     upload?.scrollIntoView({ block: "center" });
     const uploadBox = upload?.getBoundingClientRect();
     const drop = document.querySelector("#workspace-documents .deal-file-drop");

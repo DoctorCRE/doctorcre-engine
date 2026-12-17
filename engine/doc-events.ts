@@ -28,7 +28,8 @@ type DocEvent = {
 		| "portal_upload"
 		| "marketing_inquiry"
 		| "lead_radar_source"
-		| "territory_radar_source";
+		| "territory_radar_source"
+		| "weekly_call_input";
 	record_id: string;
 	source_version: string;
 	expires_at: string | null;
@@ -63,6 +64,37 @@ export function docEventChangeId(
 		order by c.id desc limit 1
 	)`;
 }
+
+// One occurrence per sealed input and per prepared copy revision; SQL checks both keys.
+export const weeklyCallEvent = (input: {
+	id: string;
+	consented_by_user_id: string;
+	content_sha256: string;
+	expires_at: string;
+}): DocEvent => ({
+	occurrence_key: `weekly_call:${input.id}`,
+	kind: "weekly_call",
+	owner_user_id: input.consented_by_user_id,
+	record_kind: "weekly_call_input",
+	record_id: input.id,
+	source_version: input.content_sha256,
+	expires_at: input.expires_at,
+});
+
+export const weeklyUpdateEvent = (update: {
+	id: string;
+	owner_user_id: string;
+	deal_id: string;
+	basis_digest: string;
+}): DocEvent => ({
+	occurrence_key: `weekly_update:${update.id}`,
+	kind: "weekly_update",
+	owner_user_id: update.owner_user_id,
+	record_kind: "deal",
+	record_id: update.deal_id,
+	source_version: update.basis_digest,
+	expires_at: null,
+});
 
 export const portalUploadVersion = (alias: string) => sql`md5(jsonb_build_array(
 	${sql.ref(alias + ".state")}, ${sql.ref(alias + ".document_id")}, ${sql.ref(alias + ".review_note")}
