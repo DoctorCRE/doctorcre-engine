@@ -182,6 +182,7 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       '/api/engine/home/held-steps': { automatic_resolutions: [] },
       '/api/engine/home/drop-reasons': { category: url.searchParams.get('category'), reasons: [] },
       '/api/engine/doc/deal-decisions': { decisions: [], withdrawn: [], handled: [] },
+      '/api/engine/doc/watches': { items: [], choices: [] },
       '/api/engine/doc/handled': { day: url.searchParams.get('day') ?? businessDay(), count: 0, items: [] },
       '/api/engine/doc/work': {
         items: [],
