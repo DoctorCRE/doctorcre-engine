@@ -526,6 +526,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   let connections = 0;
   const { promise: snapshotTaken, resolve: confirmSnapshot } = Promise.withResolvers<void>();
   const { promise: holdRead, resolve: releaseRead } = Promise.withResolvers<void>();
+  const { promise: heartbeat, resolve: beat } = Promise.withResolvers<void>();
   let holdNextDashboard = false;
   const page = await openBentoHome(t, {
     width: 1440,
@@ -544,7 +545,9 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
         (url) => url.pathname === "/api/engine/live",
         (socket) => {
           socket.onMessage((message) => {
-            if (message === "ping") socket.send("pong");
+            if (message !== "ping") return;
+            beat();
+            socket.send("pong");
           });
           if (++connections === 1) connect(socket);
           else reconnect(socket);
@@ -560,10 +563,11 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   let socket = await connected;
   assert.deepEqual(readPaths(), [...tiles].sort());
   reads.length = 0;
-  const rereads = readTiles(page, tiles);
+  // A clean first hello only records the cursor; its heartbeat proves the tab handled it without reading.
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
-  await rereads;
-  assert.deepEqual(readPaths(), [...tiles].sort());
+  await page.clock.runFor(30_000);
+  await heartbeat;
+  assert.deepEqual(readPaths(), []);
 
   const email = page.getByRole("region", { name: "Your Moves", exact: true });
   await email.getByRole("button", { name: "Send reply on tour times" }).click();
@@ -685,6 +689,7 @@ for (const [event, frame] of [
 ] as const) {
   test(`Home live ${event} reads the new Central day`, async (t) => {
     const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
+    let first: URL | undefined;
     const page = await openBentoHome(t, {
       width: 1440,
       height: 900,
@@ -695,12 +700,14 @@ for (const [event, frame] of [
       prepare: async (page) => {
         await page.clock.setSystemTime(new Date("2026-11-30T05:55:00Z"));
         await page.routeWebSocket("**/api/engine/live", connect);
+        page.on("request", (request) => {
+          const url = new URL(request.url());
+          if (url.pathname === tours) first ??= url;
+        });
       },
     });
     const socket = await connected;
-    const beforeMidnight = readTiles(page, tiles);
     socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
-    const first = (await beforeMidnight).find((url) => url.pathname === tours);
     assert.equal(first?.searchParams.get("from"), "2026-11-29");
 
     await page.clock.setSystemTime(new Date("2026-11-30T06:00:00Z"));

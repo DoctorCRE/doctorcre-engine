@@ -1665,7 +1665,7 @@ test("A typed step says who owes it and never claims an unstated due date", asyn
   assert.equal(forgedFacts.Due, "Today");
 });
 
-test("Home waits for delayed critical dates before opening the lead and keeps an open move across refreshes", async (t) => {
+test("Home opens its lead before delayed critical dates land and keeps the open move as they and refreshes arrive", async (t) => {
   const heldDates = Promise.withResolvers<void>();
   t.after(() => heldDates.resolve());
   const todayDate = { ...criticalDate(9, today), kind: "Rent start" };
@@ -1718,10 +1718,11 @@ test("Home waits for delayed critical dates before opening the lead and keeps an
   page.setDefaultTimeout(5000);
   const queue = page.getByRole("region", { name: "Your Moves" });
   const pane = page.locator(".home-focus-host > .v2-pane");
-  // Ready fires on the dashboard read while the workbench waits for critical dates so the lead never jumps.
-  await expect(pane).toHaveCount(0);
+  const lead = pane.getByRole("heading", { name: todayTask.title, exact: true });
+  await expect(lead).toBeVisible();
   heldDates.resolve();
-  await expect(pane.getByRole("heading", { name: todayDate.kind, exact: true })).toBeVisible();
+  await expect(queue.getByRole("button", { name: new RegExp(todayDate.kind) })).toBeVisible();
+  await expect(lead).toBeVisible();
   await expect(queue.getByRole("button", { name: /Lease commencement/ })).toHaveCount(0);
   await expect(queue).not.toContainText("late");
   const ask = pane.getByRole("textbox", { name: "Ask Doc" });
@@ -1729,7 +1730,7 @@ test("Home waits for delayed critical dates before opening the lead and keeps an
   includeReview = true;
   await page.getByRole("button", { name: "Refresh Home", exact: true }).click();
   await expect(queue.getByRole("button", { name: /Review Late arriving tour review/ })).toBeVisible();
-  await expect(pane.getByRole("heading", { name: todayDate.kind, exact: true })).toBeVisible();
+  await expect(lead).toBeVisible();
   await expect(ask).toHaveValue("Check deadline extension");
 });
 

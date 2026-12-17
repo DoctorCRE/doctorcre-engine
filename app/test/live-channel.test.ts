@@ -55,11 +55,16 @@ function tab(t: TestContext, random = 0, initiallyHidden = false) {
   const sockets: FakeSocket[] = [];
   let hidden = initiallyHidden;
   let online = true;
+  let refusals = 0;
 
   Object.defineProperties(window, {
     WebSocket: {
       value: class extends FakeSocket {
         constructor(url: string) {
+          if (refusals > 0) {
+            refusals--;
+            throw new DOMException("fixture refusal", "SecurityError");
+          }
           super(url);
           sockets.push(this);
         }
@@ -92,6 +97,9 @@ function tab(t: TestContext, random = 0, initiallyHidden = false) {
       window.dispatchEvent(new window.Event(value ? "online" : "offline"));
     },
     event: (name: string) => window.dispatchEvent(new window.Event(name)),
+    refuse() {
+      refusals++;
+    },
   };
 }
 
@@ -117,6 +125,7 @@ test("a live refresh reports failed readers while the other views still refresh"
   const socket = page.latest();
   socket.open();
   socket.receive(hello);
+  socket.receive(deal);
   await Promise.resolve();
   assert.equal(healthy.mock.callCount(), 1);
   assert.deepEqual(
@@ -128,7 +137,7 @@ test("a live refresh reports failed readers while the other views still refresh"
   );
   warn.mock.resetCalls();
   socket.receive("{fixture malformed frame");
-  socket.receive(deal);
+  socket.receive({ ...deal, seq: 6 });
   await Promise.resolve();
   assert.equal(healthy.mock.callCount(), 2);
   assert.equal(warn.mock.callCount(), 2);
@@ -201,8 +210,8 @@ test("only subscribed reconnect callbacks run when a socket resumes without repl
   second.receive(hello);
   second.receive(hello);
   assert.equal(onResume.mock.callCount(), 1);
-  assert.equal(read.mock.callCount(), 1);
-  assert.equal(otherRead.mock.callCount(), 1);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(otherRead.mock.callCount(), 0);
   leave();
   second.closed();
   page.tick(2000);
@@ -211,7 +220,7 @@ test("only subscribed reconnect callbacks run when a socket resumes without repl
   assert.equal(onResume.mock.callCount(), 1);
 });
 
-test("the first hello reads active views once, notices target matching keys, and reset rereads once", (t) => {
+test("a clean first hello only records the cursor, notices target matching keys, and reset rereads once", (t) => {
   const page = tab(t);
   const board = t.mock.fn();
   const home = t.mock.fn();
@@ -224,11 +233,11 @@ test("the first hello reads active views once, notices target matching keys, and
   let socket = page.latest();
   socket.open();
   socket.receive(hello);
-  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [1, 1, 1]);
+  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [0, 0, 0]);
   socket.receive(deal);
   socket.receive(deal);
   socket.receive({ ...deal, topic: "reply_delivery", seq: 6 });
-  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [2, 2, 1]);
+  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [1, 1, 0]);
   assert.deepEqual(board.mock.calls.at(-1)?.arguments, [deal]);
 
   leaveDoc();
@@ -239,19 +248,101 @@ test("the first hello reads active views once, notices target matching keys, and
   socket.open();
   socket.receive({ ...deal, seq: 8 });
   socket.receive({ ...hello, seq: 9 });
-  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [3, 3, 1]);
+  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [2, 2, 0]);
   socket.closed();
   page.tick(2000);
   socket = page.latest();
   assert.equal(new URL(socket.url).searchParams.get("after"), "first:9");
   socket.open();
   socket.receive({ type: "reset", epoch: "second", seq: 1 });
-  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [4, 4, 1]);
+  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [3, 3, 0]);
   socket.receive({ ...deal, seq: 2, topic: "day" });
-  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [5, 5, 1]);
+  assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [4, 4, 0]);
   socket.closed();
   page.tick(4000);
   assert.equal(new URL(page.latest().url).searchParams.get("after"), "second:2");
+});
+
+test("the first hello rereads every view when the tab missed time before its first cursor", async (t) => {
+  const interruptions: [string, (page: ReturnType<typeof tab>) => void][] = [
+    ["a socket that closed before its hello", (page) => page.latest().closed()],
+    [
+      "a tab parked while hidden",
+      (page) => {
+        page.visibility(true);
+        page.latest().closed();
+        page.visibility(false);
+      },
+    ],
+    [
+      "a tab that went offline",
+      (page) => {
+        page.network(false);
+        page.latest().closed();
+        page.network(true);
+      },
+    ],
+  ];
+  for (const [name, interrupt] of interruptions) {
+    await t.test(name, (t) => {
+      const page = tab(t);
+      const read = t.mock.fn();
+      mountLiveRefresh(page.document, ["home-inbox"], read);
+      page.mount();
+      interrupt(page);
+      page.tick(2000);
+      const socket = page.latest();
+      assert.equal(new URL(socket.url).searchParams.get("after"), null);
+      socket.open();
+      socket.receive(hello);
+      assert.equal(read.mock.callCount(), 1);
+    });
+  }
+});
+
+test("a tab whose first socket the browser refused rereads on its first hello", (t) => {
+  const page = tab(t);
+  const read = t.mock.fn();
+  mountLiveRefresh(page.document, ["home-inbox"], read);
+  page.refuse();
+  page.mount();
+  assert.equal(page.sockets.length, 0);
+  page.tick(2000);
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  assert.equal(read.mock.callCount(), 1);
+});
+
+test("a tab that opened hidden rereads on its first hello", (t) => {
+  const page = tab(t, 0, true);
+  const read = t.mock.fn();
+  mountLiveRefresh(page.document, ["home-inbox"], read);
+  page.mount();
+  page.visibility(false);
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  assert.equal(read.mock.callCount(), 1);
+});
+
+test("a clean first hello records the cursor without rereading or resuming", (t) => {
+  const page = tab(t);
+  const read = t.mock.fn();
+  const onResume = t.mock.fn();
+  mountLiveRefresh(page.document, ["home-inbox"], read, { onResume });
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  assert.deepEqual([read.mock.callCount(), onResume.mock.callCount()], [0, 0]);
+  socket.receive({ ...deal, seq: 3 });
+  assert.equal(read.mock.callCount(), 0, "a notice at the cursor was already read");
+  socket.receive({ ...deal, seq: 4, topic: "email" });
+  assert.equal(read.mock.callCount(), 1);
+  socket.closed();
+  page.tick(1000);
+  assert.equal(new URL(page.latest().url).searchParams.get("after"), "first:4");
 });
 
 test("a reset on an open socket rereads the active view and replaces the cursor", (t) => {
@@ -263,7 +354,7 @@ test("a reset on an open socket rereads the active view and replaces the cursor"
   socket.open();
   socket.receive(hello);
   socket.receive({ type: "reset", epoch: "second", seq: 1 });
-  assert.equal(read.mock.callCount(), 2);
+  assert.equal(read.mock.callCount(), 1);
   socket.closed();
   page.tick(1000);
   assert.equal(new URL(page.latest().url).searchParams.get("after"), "second:1");
@@ -287,7 +378,7 @@ test("contact hold notices refresh outreach and relationship views only", (t) =>
   for (const seq of [4, 5]) socket.receive({ ...deal, seq, topic: "do_not_contact" });
   assert.deepEqual(
     [home, relationships, leads, calendar].map((read) => read.mock.callCount()),
-    [3, 3, 3, 1],
+    [2, 2, 2, 0],
   );
 });
 
@@ -445,7 +536,7 @@ test("sockets that drop after hello give up after eight retries and reread once"
 
   assert.equal(page.bar.textContent, "Not live");
   assert.equal(page.sockets.length, 9);
-  assert.equal(read.mock.callCount(), 2);
+  assert.equal(read.mock.callCount(), 1);
 });
 
 test("only a pong to the heartbeat restores all eight retries", (t) => {

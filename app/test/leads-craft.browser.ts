@@ -404,12 +404,7 @@ test("A live Leads refresh keeps keyboard focus on the selected Link action", as
   const expandedStage = page.locator('[data-expand-stage="new"]');
   await expandedStage.waitFor();
   const socket = await connected.promise;
-  const firstLiveRead = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/mcp" && response.request().postDataJSON()?.params?.name === "lead-board",
-  );
   socket.send(JSON.stringify({ type: "hello", epoch: "demo", seq: 0 }));
-  await firstLiveRead;
   await page.locator('#leadBoard[aria-busy="false"]').waitFor();
   await expandedStage.click();
   const card = page.getByRole("button", { name: "Dr. Example 19", exact: true });

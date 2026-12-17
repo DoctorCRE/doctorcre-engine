@@ -363,6 +363,8 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
   const options = { signal: listeners.signal };
   let connection: { socket: WebSocket; closing?: "paused" | "failed" } | undefined;
   let cursor: Cursor | undefined;
+  // Views read on mount, so only a tab that lost time before its first cursor rereads on hello.
+  let missed = false;
   let failures = 0;
   let lastInput = Date.now();
   let active = true;
@@ -416,6 +418,7 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
     try {
       socket = new win.WebSocket(url.href);
     } catch {
+      missed = true;
       scheduleAttempt();
       return;
     }
@@ -469,13 +472,14 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
         tab.socket = socket;
         tab.call?.rejoin();
       }
-      const refresh = !cursor || frame.type === "reset";
+      const resumed = !!cursor;
       cursor = { epoch: frame.epoch, seq: frame.seq };
-      if (refresh) reread(tab.views);
-      else notify([...tab.views].flatMap(({ onResume }) => (onResume ? [onResume] : [])));
+      if (frame.type === "reset" || (!resumed && missed)) reread(tab.views);
+      else if (resumed) notify([...tab.views].flatMap(({ onResume }) => (onResume ? [onResume] : [])));
     };
 
     socket.onclose = () => {
+      missed = true;
       const paused = connection?.closing === "paused";
       connection = undefined;
       if (tab.socket === socket) {
@@ -570,5 +574,6 @@ export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
     // eslint-disable-next-line no-restricted-syntax -- Input renews one tab idle deadline until sign-out.
     win.addEventListener(event, activity, { ...options, passive: true });
   }
+  missed = !canConnect();
   activity();
 }

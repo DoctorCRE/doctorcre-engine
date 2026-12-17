@@ -75,7 +75,7 @@ import { DocSpark } from "./doc-spark.tsx";
 import { DocStrip, type DocWorkNotice } from "./doc-strip.tsx";
 import { DocWorkCard } from "./doc-work-card.tsx";
 import { type RankedRow, readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
-import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
+import { createDraftEdits, type DraftEdits, type TextDraft } from "./draft-edits.ts";
 import { DropReason, HomeDropActions } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
 import { EmailHost, type EmailMemory, NewEmail, NewEmailAction, useComposer } from "./email-composer.tsx";
@@ -97,6 +97,7 @@ import {
   homeNoteBody,
   submitHomeNote,
 } from "./home-doc-note.ts";
+import { createHomeSnapshotGate, readHomeSnapshot, saveHomeSnapshot } from "./home-snapshot.ts";
 import {
   type Action,
   askRecordUrl,
@@ -401,7 +402,15 @@ type InboxProps = {
   drafts: DraftEdits;
   actor?: "joe" | "dell" | null | undefined;
   readOnly?: boolean;
+  snapshotStore?: TextDraft | undefined;
 };
+// The Worker stamps each page with its release; a Home saved by another release may hold other shapes.
+function pageRelease() {
+  const page = performance.getEntriesByType("navigation")[0];
+  return page instanceof PerformanceNavigationTiming
+    ? (page.serverTiming.find(({ name }) => name === "version")?.description ?? "")
+    : "";
+}
 function PartnerAskCard({
   itemId,
   save,
@@ -1005,6 +1014,7 @@ function Inbox({
   coverPartner,
   actor,
   readOnly = false,
+  snapshotStore,
 }: InboxProps & { coverPartner?: (() => void) | undefined }) {
   const route = useLocation();
   const home = route.pathname === "/";
@@ -1062,11 +1072,26 @@ function Inbox({
   const item_id = home ? new URLSearchParams(route.search).get("card") || undefined : inboxItemId;
   const cache = useQueryClient();
   const ownDesk = redesigned && !new URLSearchParams(route.search).has("cover");
+  const [snapshot] = useState(() => {
+    if (!ownDesk || !snapshotStore || !actor) return null;
+    const viewer = { actor, release: pageRelease() };
+    return { store: snapshotStore, viewer, saved: readHomeSnapshot(snapshotStore, viewer) };
+  });
+  const [snapshotGate] = useState(createHomeSnapshotGate);
   const deskKey = ["home-ranked-desk", actor] as const;
   const desk = useQuery({
     queryKey: deskKey,
-    queryFn: ({ signal }) =>
-      readRankedDesk(signal, cache.getQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(deskKey)),
+    queryFn: async ({ signal }) => {
+      const clean = snapshotGate.beginRead();
+      const read = await readRankedDesk(
+        signal,
+        cache.getQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(deskKey),
+      );
+      if (snapshot && clean()) saveHomeSnapshot(snapshot.store, snapshot.viewer, { desk: read });
+      return read;
+    },
+    initialData: snapshot?.saved?.desk,
+    initialDataUpdatedAt: 0,
     enabled: ownDesk,
     // eslint-disable-next-line no-restricted-syntax -- Query clears the minute clock on unmount. Ready work can arrive without a live notice.
     refetchInterval: (query) => (query.state.data?.supported ? 60_000 : false),
@@ -1090,7 +1115,15 @@ function Inbox({
   const mounted = useRef(true);
   const query = useQuery({
     queryKey,
-    queryFn: async ({ signal }) => (home && engineHome ? readDashboard(signal, readOnly) : client.read(signal)),
+    queryFn: async ({ signal }) => {
+      if (!(home && engineHome)) return client.read(signal);
+      const clean = snapshotGate.beginRead();
+      const dashboard = await readDashboard(signal, readOnly);
+      if (snapshot && clean()) saveHomeSnapshot(snapshot.store, snapshot.viewer, { dashboard });
+      return dashboard;
+    },
+    initialData: snapshot?.saved?.dashboard,
+    initialDataUpdatedAt: 0,
     refetchOnWindowFocus: () => !inFlight.current.has("note"),
     // eslint-disable-next-line no-restricted-syntax -- The standalone Inbox has no live subscription. Query clears its minute clock on unmount.
     refetchInterval: () =>
@@ -1099,11 +1132,13 @@ function Inbox({
   const inboxRank = useQuery({
     queryKey: ["inbox-ranking", actor],
     queryFn: ({ signal }) => readHomeRanking(signal),
-    enabled: !home && !!query.data?.engine_marks,
+    // The ranking reads beside the list; it applies only once the list proves it carries Engine marks.
+    enabled: !home && engineHome,
     // eslint-disable-next-line no-restricted-syntax -- Refresh the shelf once a minute alongside Inbox while no save is in flight.
     refetchInterval: (query) => (query.state.data && !saving.size ? 60_000 : false),
   });
-  const older = home ? desk.data?.older : inboxRank.data?.older_suggestions;
+  const inboxRanking = query.data?.engine_marks ? inboxRank.data : undefined;
+  const older = home ? desk.data?.older : inboxRanking?.older_suggestions;
   const meetings = useQuery({
     queryKey: ["home-meetings"],
     queryFn: ({ signal }) => readMeetings(signal),
@@ -1136,11 +1171,11 @@ function Inbox({
     !meetings.isFetching &&
     !meetings.data.incomplete &&
     comingUpDates.loaded &&
-    !comingUpDates.isError;
-  // Wait for dashboard and critical dates on first draw, then latch across refreshes so open reviews stay mounted.
+    !comingUpDates.isError &&
+    (!ownDesk || !desk.isPending);
+  // Draw once the dashboard is known; later reads merge in place, and the latch keeps open reviews mounted.
   const settledOnce = useRef(false);
-  if (!query.isPending && (!redesigned || comingUpDates.settled) && (!ownDesk || !desk.isPending))
-    settledOnce.current = true;
+  if (!query.isPending) settledOnce.current = true;
   const settled = settledOnce.current;
   const scheduleRows = useMeetingRows(meetings.isError ? undefined : meetings.data, scheduleDay);
   useEffect(() => {
@@ -1148,6 +1183,7 @@ function Inbox({
     const refreshes = new Map<string, "reading" | "queued">();
     const unmount = liveTileKeys.map(([key, keyForDay]) =>
       mountLiveRefresh(document, key === queryKey[0] ? [key, "doc-turn"] : [key], async (notice) => {
+        if (key === queryKey[0]) snapshotGate.invalidate(snapshot?.store);
         if (key === queryKey[0] && inFlight.current.has("note")) return;
         const today = day(new Date());
         if (key === "home-tours" && (!notice || notice.topic === "day")) setMeetingDay(today);
@@ -1176,7 +1212,7 @@ function Inbox({
       for (const unsubscribe of unmount) unsubscribe();
       refreshes.clear();
     };
-  }, [cache, redesigned]);
+  }, [cache, redesigned, snapshot, snapshotGate]);
   useEffect(() => {
     if (!ownDesk) return;
     return mountLiveRefresh(document, ["home-inbox", "doc-turn"], async () => {
@@ -1416,6 +1452,7 @@ function Inbox({
   function beginSave(save: Save) {
     const alone = !inFlight.current.size;
     inFlight.current.set(save, (inFlight.current.get(save) ?? 0) + 1);
+    snapshotGate.writeStarted(snapshot?.store);
     if (redesigned && chosenMove) setMoveId(chosenMove.id);
     setSaving(new Map(inFlight.current));
     // A read running during another save is that save's own follow-up; cancelling it would strand its result.
@@ -1425,6 +1462,7 @@ function Inbox({
     const count = inFlight.current.get(save) ?? 0;
     if (count > 1) inFlight.current.set(save, count - 1);
     else inFlight.current.delete(save);
+    snapshotGate.writeFinished();
     setSaving(new Map(inFlight.current));
   }
   const [notice, setNotice] = useState("");
@@ -2327,7 +2365,7 @@ function Inbox({
   const queueRows = deskRows ?? moves.map((move) => ({ id: move.id, kind: "move" as const, move }));
   const filterCount = (value: MoveFilter | "leads") => queueCount(queueRows, value, outreachDraftCount);
   // Home's badge, tab title, Doc's read and All tab share one count; the standalone Inbox keeps its ranked count.
-  const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRank.data?.items.length;
+  const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRanking?.items.length;
   useEffect(() => {
     if (homeCount !== undefined) document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: homeCount }));
   }, [homeCount]);
@@ -4783,26 +4821,41 @@ export function mountInbox(
     },
   });
   const root = createRoot(host);
-  const props = { client, docLinkRequest, drafts, actor, readOnly };
-  const inbox: ReactNode = <Inbox {...props} />;
-  root.render(
-    <QueryClientProvider client={query}>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Home {...props} />} />
-          <Route path="/inbox" element={inbox} />
-          <Route path="/inbox.html" element={inbox} />
-          <Route path="/inbox/card/:item_id" element={<InboxCard {...props} />} />
-        </Routes>
-      </BrowserRouter>
-    </QueryClientProvider>,
-  );
+  let retired = false;
   addEventListener(
     "doctorcre-session-invalidated",
     () => {
+      retired = true;
       query.clear();
       root.unmount();
     },
     { once: true },
   );
+  void homeSnapshotStore().then((snapshotStore) => {
+    if (retired) return;
+    const props = { client, docLinkRequest, drafts, actor, readOnly, snapshotStore };
+    const inbox: ReactNode = <Inbox {...props} />;
+    root.render(
+      <QueryClientProvider client={query}>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<Home {...props} />} />
+            <Route path="/inbox" element={inbox} />
+            <Route path="/inbox.html" element={inbox} />
+            <Route path="/inbox/card/:item_id" element={<InboxCard {...props} />} />
+          </Routes>
+        </BrowserRouter>
+      </QueryClientProvider>,
+    );
+  });
+}
+
+// Boot has already loaded and verified the session, so this resolves before the first render needs it.
+async function homeSnapshotStore(): Promise<TextDraft | undefined> {
+  try {
+    const { privateSession } = await import(new URL("./private-session.js", import.meta.url).href);
+    return privateSession()?.textDraft("home-snapshot");
+  } catch (error) {
+    reportAppFailure("Could not open the saved Home.", error);
+  }
 }

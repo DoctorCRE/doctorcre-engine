@@ -8,7 +8,7 @@ On desktop, the Day Ribbon spans the workspace above the queue and the **Decisio
 
 Doc docks on the right when opened with Alt+J, the navigation link, or a question sent from the move. Desk gives up the space around the workbench first. In a tight desktop window with Doc docked, the queue can narrow to 300 px and the card reflows. Closing Doc restores the centered card.
 
-At 1280 × 640, Desk fits the window with a one-line ribbon. The queue and workbench scroll independently. Home draws the queue, Doc's read and the workbench once the dashboard and critical dates have answered, holds the 48 px ribbon while calendar meetings load, and keeps an open move in place if later reads arrive. On a phone, Desk shows framed strips for the next meeting and any Doc watch above Doc's read, the filters, and the moves, each move on its own card. A move opens in a detail sheet with actions at the bottom. Doc opens as a full sheet and dismissing it returns to the same move. Both themes fit the viewport width and give each touch control a target of at least 44 × 44 px.
+At 1280 × 640, Desk fits the window with a one-line ribbon. The queue and workbench scroll independently. Home draws the queue, Doc's read and the workbench once the dashboard answers, holds the 48 px ribbon while calendar meetings load, and merges critical dates, meetings and Doc's ranking in place as they arrive without moving an open move. A refresh first paints the Home that partner last saw in this tab, from the same app release, while the fresh reads load. Signing out erases it. On a phone, Desk shows framed strips for the next meeting and any Doc watch above Doc's read, the filters, and the moves, each move on its own card. A move opens in a detail sheet with actions at the bottom. Doc opens as a full sheet and dismissing it returns to the same move. Both themes fit the viewport width and give each touch control a target of at least 44 × 44 px.
 
 ## Your Moves
 
@@ -54,7 +54,7 @@ A warm reply to a campaign appears under **Today** for the partner who sent the 
 
 Home orders confirmed dates and meeting prep by Central day and time. The viewer's dates come first on a tie. After Today's lead, warm replies appear before routine decisions. Warm replies replace older quiet reminders for the same lead. Quiet vendors and later follow-ups stay visible.
 
-A failed or incomplete read identifies the affected source and keeps the other moves available. The queue shows **No open moves** only after the dashboard, meeting reviews, and critical dates have loaded, including when every item is snoozed or held.
+A failed or incomplete read identifies the affected source and keeps the other moves available. The queue shows **No open moves** only after the dashboard, meeting reviews, critical dates and Doc's ranking have loaded, including when every item is snoozed or held.
 
 Mark done advances to the next lead in the current filter after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. **Drop card** clears the decisions shown in its footer. A reason chip drops the card immediately with that reason. **Other…** opens an optional inline reason field. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
 

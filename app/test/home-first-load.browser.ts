@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Page } from "@playwright/test";
+import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { chromium } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
+import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
+
+prepareHome();
 
 async function openHome(
   t: test.TestContext,
@@ -74,4 +77,308 @@ test("Check call recorder status works on Home before the inbox finishes loading
   assert.equal(probes, 1);
   await callMode.click();
   await page.getByRole("dialog", { name: "Call Mode" }).waitFor({ state: "visible", timeout: 3000 });
+});
+
+const dashboardRead = "**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
+const rankedRead = "**/api/engine/doc/work/ranked";
+const datesRead = "**/api/engine/calendar/critical-dates";
+const sessionSnapshot = (page: Page) =>
+  page.evaluate(() => Object.keys(sessionStorage).some((key) => key.includes("home-snapshot")));
+const savedDesk = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(sessionStorage).some(([key, text]) => key.includes("home-snapshot") && text.includes('"desk"')),
+  );
+const rankFloorPlanFirst = (page: Page) =>
+  page.route(rankedRead, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            kind: "follow_up",
+            record: { ref: { kind: "attention_item", id: id(4) }, label: "Ranked", href: "/" },
+            rank_reason: "Partner ask",
+          },
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+
+// Holds a read until the test releases it, then lets the earlier routes answer.
+async function hold(page: Page, url: string) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(url, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  return release;
+}
+
+test("Home paints its moves before the ranked desk and critical dates land, and keeps the open move when they do", async (t) => {
+  const fixture = await dashboard(t, 1440, "light");
+  const { page } = fixture;
+  await page.route(rankedRead, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            kind: "follow_up",
+            record: { ref: { kind: "attention_item", id: id(4) }, label: "Ranked", href: "/" },
+            rank_reason: "Partner ask",
+          },
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route("**/api/engine/doc/work/ready", (route) => route.fulfill({ json: { items: [] } }));
+  const releaseRanked = await hold(page, rankedRead);
+  const releaseDates = await hold(page, datesRead);
+  await fixture.open("/?mode=live");
+  const titles = page.locator(".home-move-list .v2-row-title");
+  const open = page.locator('.home-move-list [aria-pressed="true"] .v2-row-title');
+  await expect(open).toHaveText("Send the signed lease");
+  const unranked = await titles.allTextContents();
+  assert.notEqual(unranked[0], "Send the sample floor plan");
+  const ranked = page.waitForResponse(rankedRead);
+  releaseRanked();
+  releaseDates();
+  await ranked;
+  await expect(titles.first()).toHaveText("Send the sample floor plan");
+  await expect(open).toHaveText("Send the signed lease");
+});
+
+test("an empty dashboard waits for the ranked desk before saying there are no moves", async (t) => {
+  const fixture = await dashboard(t, 1440, "light");
+  const { page, state } = fixture;
+  state.items = [];
+  await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
+  await page.route("**/api/engine/home/today", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        viewer: "joe",
+        today: "2026-11-03",
+        meetings: { state: "ready", items: [], follow_up_reviews: [] },
+      },
+    }),
+  );
+  const work = {
+    id: id(101),
+    kind: "deal_quiet",
+    title: "Prepare lease follow-up",
+    why_now: "The lead asked for plans.",
+    version: "first",
+    proposals: [],
+    drafts: [],
+  };
+  await page.route(rankedRead, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            kind: "doc_work",
+            record: { ref: { kind: "attention_item", id: work.id }, label: work.title, href: "/" },
+            rank_reason: "Waiting since 2026-11-02",
+          },
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route("**/api/engine/doc/work/ready", (route) => route.fulfill({ json: { items: [work] } }));
+  const release = await hold(page, rankedRead);
+  const ranked = page.waitForRequest(rankedRead);
+  const reads = ["**/api/engine/home/today", datesRead, dashboardRead].map((url) =>
+    page.waitForResponse(url).then((response) => response.finished()),
+  );
+  await fixture.open("/?mode=live");
+  await Promise.all([ranked, ...reads]);
+  await page.locator("#homeRoot[data-home-ready]").waitFor({ state: "attached" });
+  await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+  assert.equal(await page.getByText("No open moves").count(), 0);
+  release();
+  await expect(page.locator(".home-move-list .v2-row-title")).toContainText([work.title]);
+  assert.equal(await page.getByText("No open moves").count(), 0);
+});
+
+test("a refresh paints the partner's last Home before its read lands, and sign-out erases it", async (t) => {
+  const fixture = await dashboard(t, 1440, "light");
+  const { page } = fixture;
+  await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
+  await rankFloorPlanFirst(page);
+  await page.route("**/api/engine/doc/work/ready", (route) => route.fulfill({ json: { items: [] } }));
+  let live: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/api/engine/live", (socket) => {
+    live = socket;
+  });
+  await fixture.open("/?mode=live");
+  const titles = page.locator(".home-move-list .v2-row-title");
+  await expect.poll(() => savedDesk(page)).toBe(true);
+  await expect(titles.first()).toHaveText("Send the sample floor plan");
+  const seen = await titles.allTextContents();
+
+  const release = await hold(page, dashboardRead);
+  const releaseRanked = await hold(page, rankedRead);
+  const reading = Promise.all([page.waitForRequest(dashboardRead), page.waitForRequest(rankedRead)]);
+  await page.reload();
+  await reading;
+  await expect(titles).toHaveText(seen);
+  release();
+  releaseRanked();
+  await expect.poll(() => sessionSnapshot(page)).toBe(true);
+
+  const releaseNotice = await hold(page, dashboardRead);
+  const noticeRead = page.waitForRequest(dashboardRead);
+  live?.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 1 }));
+  live?.send(JSON.stringify({ type: "notice", seq: 2, topic: "email", id: id(70), version: 1 }));
+  await noticeRead;
+  assert.equal(await sessionSnapshot(page), false, "a live notice retires the saved Home");
+  releaseNotice();
+  await expect.poll(() => sessionSnapshot(page)).toBe(true);
+
+  let releaseSave = () => {};
+  const saveHeld = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+  t.after(releaseSave);
+  await page.route("**/mcp", async (route) => {
+    if (route.request().postDataJSON()?.params?.name === "end-engine-home-step") await saveHeld;
+    await route.fallback();
+  });
+  const saving = page.waitForRequest(
+    (request) => request.url().endsWith("/mcp") && request.postDataJSON()?.params?.name === "end-engine-home-step",
+  );
+  await page.locator(".home-focus-host .v2-pane").getByRole("button", { name: "Mark done", exact: true }).click();
+  await saving;
+  assert.equal(await sessionSnapshot(page), false, "a save retires the saved Home");
+  releaseSave();
+  await page.getByText(/Marked done: /).waitFor();
+  // The save's own live notice brings the next clean read.
+  live?.send(JSON.stringify({ type: "notice", seq: 3, topic: "next_step", id: id(1), version: 2 }));
+  await expect.poll(() => sessionSnapshot(page)).toBe(true);
+
+  await page.evaluate(async () => {
+    const { privateSession } = await import(`${location.origin}/js/private-session.js`);
+    privateSession().revoke("signed-out");
+  });
+  await page.waitForURL("**/session-ended.html**");
+  assert.equal(await sessionSnapshot(page), false);
+  const blank = await hold(page, dashboardRead);
+  t.after(blank);
+  const again = page.waitForRequest(dashboardRead);
+  await page.goto(`${new URL(page.url()).origin}/?mode=live`);
+  await again;
+  assert.equal(await titles.count(), 0);
+});
+
+test("Home's first live hello records the cursor without reading Home again", async (t) => {
+  const fixture = await dashboard(t, 1440, "light");
+  const { page } = fixture;
+  let live: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/api/engine/live", (socket) => {
+    live = socket;
+  });
+  const reads = { dashboard: 0, dates: 0 };
+  page.on("request", (request) => {
+    if (request.url().includes("/api/engine/home/inbox?view=dashboard")) reads.dashboard++;
+    if (request.url().endsWith("/api/engine/calendar/critical-dates")) reads.dates++;
+  });
+  await fixture.open("/?mode=live");
+  await expect(page.locator(".home-move-list .v2-row-title").first()).toBeVisible();
+  await expect.poll(() => live).toBeTruthy();
+  await expect.poll(() => reads.dates).toBe(1);
+  const datesAgain = page.waitForRequest(datesRead);
+  live?.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 1 }));
+  live?.send(JSON.stringify({ type: "notice", seq: 2, topic: "critical_date", id: id(70), version: 1 }));
+  await datesAgain;
+  assert.deepEqual(reads, { dashboard: 1, dates: 2 });
+});
+
+async function openEngineInbox(t: test.TestContext) {
+  const fixture = await dashboard(t, 1440, "light");
+  await fixture.page.route(
+    (url) => url.pathname === "/inbox" && url.searchParams.get("mode") === "live",
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        body: (await response.text()).replace("<html ", "<html data-home-today-from-engine "),
+      });
+    },
+  );
+  return fixture;
+}
+
+test("the standalone Inbox reads its ranking beside its list instead of after it", async (t) => {
+  const fixture = await openEngineInbox(t);
+  const { page } = fixture;
+  let releaseList = () => {};
+  const listHeld = new Promise<void>((resolve) => {
+    releaseList = resolve;
+  });
+  t.after(releaseList);
+  await page.route("**/mcp", async (route) => {
+    if (route.request().postDataJSON()?.params?.name === "read-home-inbox-v5") await listHeld;
+    await route.fallback();
+  });
+  const ranking = page.waitForRequest(rankedRead, { timeout: 5000 });
+  await fixture.open("/inbox?mode=live");
+  await ranking;
+  releaseList();
+});
+
+test("the standalone Inbox ignores the ranking when its list carries no Engine marks", async (t) => {
+  const fixture = await openEngineInbox(t);
+  const { page } = fixture;
+  await page.addInitScript(() => {
+    Reflect.set(window, "homeCounts", []);
+    document.addEventListener("doctorcre:home-count", (event) => {
+      if (event instanceof CustomEvent) Reflect.get(window, "homeCounts").push(event.detail);
+    });
+  });
+  const legacy = step(1, "Send the signed lease", { auto_settled: false, explicit_unsettle: false });
+  await page.route("**/mcp", async (route) => {
+    const { id: rpc, params } = route.request().postDataJSON();
+    const answer = (body: unknown) =>
+      route.fulfill({
+        json: { jsonrpc: "2.0", id: rpc, result: { content: [{ type: "text", text: JSON.stringify(body) }] } },
+      });
+    if (["read-home-inbox-v5", "read-home-inbox-v4"].includes(params.name)) return answer({ error: "unknown_tool" });
+    if (params.name === "read-home-inbox-v3")
+      return answer({
+        ok: true,
+        schema_version: "home-inbox.v3",
+        truncated: false,
+        limit: 1000,
+        items: [legacy],
+        working_collapsed: true,
+        auto_settle_enabled: true,
+      });
+    return route.fallback();
+  });
+  await page.route(rankedRead, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            kind: "follow_up",
+            record: { ref: { kind: "attention_item", id: id(1) }, label: "Ranked", href: "/" },
+            rank_reason: "Partner ask",
+          },
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  const ranked = page.waitForResponse(rankedRead).then((response) => response.finished());
+  await fixture.open("/inbox?mode=live");
+  await ranked;
+  await page.locator("[data-inbox-row]").filter({ hasText: legacy.title }).waitFor();
+  await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+  assert.deepEqual(await page.evaluate(() => Reflect.get(window, "homeCounts")), []);
 });
