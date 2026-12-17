@@ -187,21 +187,21 @@ import {
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 import {
-	bindWeeklyTurn,
-	isWeeklyConversation,
-	lockWeeklyCopy,
-	type WeeklyComposition,
-	weeklyCompose,
-	weeklyContext,
-	weeklyWriting,
-} from "./weekly-call/composition.ts";
-import {
 	checkVendorOutreachRecipient,
 	readVendorOutreach,
 	vendorOutreachReadiness,
 	vendorOutreachSession,
 	vendorOutreachSource,
 } from "./vendors/read.ts";
+import {
+	bindWeeklyTurn,
+	currentWeekly,
+	isWeeklyConversation,
+	lockWeeklyCopy,
+	type WeeklyComposition,
+	weeklyCompose,
+	weeklyContext,
+} from "./weekly-call/composition.ts";
 
 type DocEnv = WriterEnv & {
 	Variables: Partial<NextSaveEnv["Variables"]>;
@@ -1395,19 +1395,8 @@ async function reserveWeekly(tx: DocTransaction, request: WeeklyComposition) {
 	const context = weeklyContext.safeParse(bound?.context).data;
 	if (!bound || !context) return reject(404, "not_found");
 	if (bound.state === "failed") {
-		const { basis, revision, facts } = context.email_workbench;
-		const current = await weeklyWriting(
-			tx,
-			owner,
-			{ id: context.id, revision, facts },
-			bound.question,
-		);
-		if (
-			current instanceof Refusal ||
-			current.clarify ||
-			current.basis !== basis
-		)
-			return reject(409, "draft_changed");
+		const current = await currentWeekly(tx, owner, context, bound.question);
+		if (current instanceof Refusal) throw new SaveRefusal(current);
 		await sql`update doc_turn set state = 'queued'
 			where id = ${copy.turn_id} and owner_user_id = ${ACTING_USER}`.execute(
 			tx,
@@ -2787,19 +2776,14 @@ export function docRoutes() {
 				);
 				const { conversation_id, turn_id } = receipt;
 				const { target } = composition;
-				if (receipt.replayed && target.kind === "weekly_update") {
+				if (receipt.replayed && weekly) {
 					const copy = await lockWeeklyCopy(
 						tx,
 						await ownerIdForProjection(tx),
-						target.id,
+						weekly.target.id,
 					);
-					if (!copy || copy.turn_id !== turn_id)
-						return reject(409, "draft_changed");
-				} else if (
-					receipt.replayed &&
-					target.kind !== "email" &&
-					target.kind !== "weekly_update"
-				) {
+					if (copy?.turn_id !== turn_id) return reject(409, "draft_changed");
+				} else if (receipt.replayed && "recipient" in target) {
 					const record = await emailRecord(
 						tx,
 						await ownerIdForProjection(tx),

@@ -592,6 +592,28 @@ weeklyTest(
 		);
 		const preview = await (await send(`/email-rewrites/${id}`)).json();
 		assert.deepEqual(preview, { state: "failed" });
+		const warmer = await rewrite("Warmer");
+		assert.equal(warmer.status, 202);
+		const next = await (await poll(token)).json<WritingClaim>();
+		const shorter = {
+			...saved,
+			body: saved.body.replace("Thanks,", "Thank you,"),
+		};
+		assert.equal(
+			(
+				await complete(token, {
+					kind: "draft_rewrite",
+					claim_id: next.claim_id,
+					outcome: { kind: "answered", result: shorter },
+				})
+			).status,
+			204,
+		);
+		const { id: warmerId } = await warmer.json<{ id: string }>();
+		assert.deepEqual(await (await send(`/email-rewrites/${warmerId}`)).json(), {
+			state: "answered",
+			...shorter,
+		});
 
 		assert.equal(
 			(

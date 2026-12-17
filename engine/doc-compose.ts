@@ -24,6 +24,7 @@ import type { DB } from "./next-database.d.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import {
 	checkWeeklyText,
+	currentWeekly,
 	type WeeklyComposition,
 	type WeeklyContext,
 	weeklyWriting,
@@ -173,24 +174,6 @@ async function resolveComposition(
 	return current;
 }
 
-async function resolveWeekly(
-	tx: Tx,
-	owner: string,
-	{ id, email_workbench: { basis, revision, facts } }: WeeklyContext,
-	instruction: string,
-	claim = false,
-) {
-	const current = await weeklyWriting(
-		tx,
-		owner,
-		{ id, revision, facts },
-		instruction,
-		claim,
-	);
-	if (current instanceof Refusal) return current;
-	return current.clarify || current.basis !== basis ? changed : current;
-}
-
 // A weekly copy locks its prepared projection, so it resolves in the claim's own transaction.
 export async function claimComposition(
 	tx: Tx,
@@ -201,7 +184,7 @@ export async function claimComposition(
 	instruction: string,
 ) {
 	if (context.kind === "weekly_update") {
-		const current = await resolveWeekly(tx, owner, context, instruction, true);
+		const current = await currentWeekly(tx, owner, context, instruction, true);
 		if (current instanceof Refusal) return current;
 		const state = await register(
 			tx,
@@ -292,7 +275,7 @@ async function weeklyAnswer(
 	state: DocClaimState,
 	value: unknown,
 ) {
-	const current = await resolveWeekly(tx, owner, context, instruction);
+	const current = await currentWeekly(tx, owner, context, instruction);
 	if (current instanceof Refusal) return current;
 	const copy = checkWeeklyText(current.units, value);
 	if (!copy) return unsafe;
@@ -302,7 +285,7 @@ async function weeklyAnswer(
 		sources: Object.keys(state.sources),
 		proposal: {
 			kind: "new_email",
-			source: "deal:" + current.deal_id,
+			source: `deal:${current.deal_id}`,
 			recipients: [current.recipient],
 			...copy,
 		},

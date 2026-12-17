@@ -167,6 +167,25 @@ export async function weeklyWriting(
 	};
 }
 
+// The turn's copy as it stands now. Any change since reservation makes it stale.
+export async function currentWeekly(
+	tx: Tx,
+	owner: string,
+	{ id, email_workbench: { basis, revision, facts } }: WeeklyContext,
+	instruction: string,
+	claim = false,
+) {
+	const current = await weeklyWriting(
+		tx,
+		owner,
+		{ id, revision, facts },
+		instruction,
+		claim,
+	);
+	if (current instanceof Refusal) return current;
+	return current.clarify || current.basis !== basis ? changed : current;
+}
+
 // The same check runs on the model's answer, a rewrite and any saved copy.
 export function checkWeeklyText(units: CopyUnits, value: unknown) {
 	const copy = rewriteText.safeParse(value).data;
@@ -224,16 +243,8 @@ export async function weeklyRewrite(
 ) {
 	const context = await weeklyDraft(tx, target.draft_id);
 	if (!context) return;
-	const { basis, revision, facts } = context.email_workbench;
-	const current = await weeklyWriting(
-		tx,
-		owner,
-		{ id: context.id, revision, facts },
-		instruction,
-		claim,
-	);
+	const current = await currentWeekly(tx, owner, context, instruction, claim);
 	if (current instanceof Refusal) return current;
-	if (current.clarify || current.basis !== basis) return changed;
 	if (!checkWeeklyText(current.units, copy)) return unsafe;
 	return {
 		writing: { ...current.writing, mode: "rewrite" as const, current: copy },
