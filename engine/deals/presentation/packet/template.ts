@@ -58,7 +58,13 @@ export type PacketPage =
 			planIndex: number;
 			totalPlans: number;
 	  }
-	| { kind: "sources" };
+	| {
+			kind: "sources";
+			sources: readonly string[];
+			continued: boolean;
+			hasMoreSources: boolean;
+			includeAttribution: boolean;
+	  };
 
 function truncateLabel(value: string, maxChars: number): string {
 	if (value.length <= maxChars) return value;
@@ -171,18 +177,127 @@ function planStopPages(stop: PacketStop, stopIndex: number): PacketPage[] {
 	return pages;
 }
 
+const SOURCES_PAGE_BUDGET = 38;
+const SOURCES_SECTION_OVERHEAD = 3;
+const SOURCES_CONTINUATION_NOTE_WEIGHT = 1;
+
+function sourceLineWeight(text: string): number {
+	return Math.max(1, Math.ceil(text.length / 80));
+}
+
+function sourcesRouteMeta(projection: FrozenTourPacketProjection): string[] {
+	return [
+		`Route status: ${formatPacketRouteStatus(projection.itinerary.route_status)}`,
+		projection.itinerary.route_provider
+			? `Routing provider: ${projection.itinerary.route_provider}`
+			: null,
+		projection.itinerary.route_map_data_version
+			? `Map data version: ${projection.itinerary.route_map_data_version}`
+			: null,
+		`Basemap: ${projection.basemap.attribution}`,
+	].filter((line): line is string => line !== null);
+}
+
+function sourcesTailWeight(projection: FrozenTourPacketProjection): number {
+	const routeMeta = sourcesRouteMeta(projection);
+	const routeWeight =
+		SOURCES_SECTION_OVERHEAD +
+		routeMeta.reduce((sum, line) => sum + sourceLineWeight(line), 0);
+	const disclosureWeight = projection.brand.disclosure
+		? SOURCES_SECTION_OVERHEAD +
+			projection.brand.disclosure
+				.split(/\r?\n/)
+				.reduce(
+					(sum, line) => sum + Math.max(1, Math.ceil(line.length / 85)),
+					0,
+				) +
+			1
+		: 0;
+	return routeWeight + disclosureWeight + 2;
+}
+
+function splitSourcesByBudget(
+	sources: readonly string[],
+	pageBudget: number,
+): string[][] {
+	if (sources.length === 0) return [[]];
+	const chunks: string[][] = [];
+	let current: string[] = [];
+	let used = SOURCES_SECTION_OVERHEAD;
+	for (const source of sources) {
+		const weight = sourceLineWeight(source);
+		if (
+			current.length > 0 &&
+			used + weight + SOURCES_CONTINUATION_NOTE_WEIGHT > pageBudget
+		) {
+			chunks.push(current);
+			current = [];
+			used = SOURCES_SECTION_OVERHEAD;
+		}
+		current.push(source);
+		used += weight;
+	}
+	if (current.length > 0) chunks.push(current);
+	return chunks;
+}
+
+function planSourcesPages(
+	projection: FrozenTourPacketProjection,
+): PacketPage[] {
+	if (projection.sources.length === 0 && !projection.brand.disclosure) {
+		return [];
+	}
+	if (projection.sources.length === 0) {
+		return [
+			{
+				kind: "sources",
+				sources: [],
+				continued: false,
+				hasMoreSources: false,
+				includeAttribution: true,
+			},
+		];
+	}
+	const chunks = splitSourcesByBudget(projection.sources, SOURCES_PAGE_BUDGET);
+	const lastChunk = chunks[chunks.length - 1] ?? [];
+	const lastChunkWeight =
+		SOURCES_SECTION_OVERHEAD +
+		lastChunk.reduce((sum, source) => sum + sourceLineWeight(source), 0);
+	const tailFitsOnLastChunk =
+		lastChunkWeight + sourcesTailWeight(projection) <= SOURCES_PAGE_BUDGET;
+
+	const pages: PacketPage[] = chunks.map((chunk, index) => {
+		const isLast = index === chunks.length - 1;
+		return {
+			kind: "sources",
+			sources: chunk,
+			continued: index > 0,
+			hasMoreSources: !isLast,
+			includeAttribution: isLast && tailFitsOnLastChunk,
+		};
+	});
+
+	if (!tailFitsOnLastChunk) {
+		pages.push({
+			kind: "sources",
+			sources: [],
+			continued: true,
+			hasMoreSources: false,
+			includeAttribution: true,
+		});
+	}
+	return pages;
+}
+
 export function planTourPacketPages(
 	projection: FrozenTourPacketProjection,
 ): readonly PacketPage[] {
-	const pages: PacketPage[] = [
+	return [
 		{ kind: "cover" },
 		...planGlancePages(projection),
 		...projection.stops.flatMap((stop, index) => planStopPages(stop, index)),
+		...planSourcesPages(projection),
 	];
-	if (projection.sources.length > 0 || projection.brand.disclosure) {
-		pages.push({ kind: "sources" });
-	}
-	return pages;
 }
 
 function renderFontFaceCss(fonts: readonly PacketFontFace[]): string {
@@ -920,62 +1035,73 @@ function renderFloorPlanPage(
 
 function renderSourcesPage(
 	projection: FrozenTourPacketProjection,
+	page: Extract<PacketPage, { kind: "sources" }>,
 	pageNumber: number,
 	totalPages: number,
 ): MarkupNode {
-	const routeMeta = [
-		`Route status: ${formatPacketRouteStatus(projection.itinerary.route_status)}`,
-		projection.itinerary.route_provider
-			? `Routing provider: ${projection.itinerary.route_provider}`
-			: null,
-		projection.itinerary.route_map_data_version
-			? `Map data version: ${projection.itinerary.route_map_data_version}`
-			: null,
-		`Basemap: ${projection.basemap.attribution}`,
-	].filter((line): line is string => line !== null);
+	const routeMeta = sourcesRouteMeta(projection);
+	const showCitationsBox = page.sources.length > 0 || !page.continued;
+	const citationsHeading = page.continued
+		? "Property & Public-Record Citations (continued)"
+		: "Property & Public-Record Citations";
 
 	return h(
 		"section",
 		{ class: "packet-page", "data-page-kind": "sources" },
 		renderHeaderBar(
 			projection,
-			"Sources & Disclosures",
+			page.continued
+				? "Sources & Disclosures (continued)"
+				: "Sources & Disclosures",
 			`Rev ${projection.draftRevision}`,
 		),
 		h(
 			"div",
 			{ class: "sheet-body" },
-			h(
-				"div",
-				{ class: "sources-section" },
-				h(
-					"h2",
-					{ class: "sources-heading" },
-					"Property & Public-Record Citations",
-				),
-				projection.sources.length > 0
-					? h(
+			showCitationsBox
+				? h(
+						"div",
+						{ class: "sources-section" },
+						h("h2", { class: "sources-heading" }, citationsHeading),
+						page.sources.length > 0
+							? h(
+									"ul",
+									{ class: "sources-list" },
+									page.sources.map((source) => h("li", null, source)),
+								)
+							: h(
+									"p",
+									{ class: "facts-empty" },
+									"No external citations recorded for this tour.",
+								),
+						page.hasMoreSources
+							? h(
+									"p",
+									{ class: "facts-continued-note" },
+									"Additional citations continue on the next page.",
+								)
+							: !page.includeAttribution
+								? h(
+										"p",
+										{ class: "facts-continued-note" },
+										"Routing attribution and disclosures continue on the next page.",
+									)
+								: null,
+					)
+				: null,
+			page.includeAttribution
+				? h(
+						"div",
+						{ class: "sources-section" },
+						h("h2", { class: "sources-heading" }, "Routing & Map Attribution"),
+						h(
 							"ul",
 							{ class: "sources-list" },
-							projection.sources.map((source) => h("li", null, source)),
-						)
-					: h(
-							"p",
-							{ class: "facts-empty" },
-							"No external citations recorded for this tour.",
+							routeMeta.map((line) => h("li", null, line)),
 						),
-			),
-			h(
-				"div",
-				{ class: "sources-section" },
-				h("h2", { class: "sources-heading" }, "Routing & Map Attribution"),
-				h(
-					"ul",
-					{ class: "sources-list" },
-					routeMeta.map((line) => h("li", null, line)),
-				),
-			),
-			projection.brand.disclosure
+					)
+				: null,
+			page.includeAttribution && projection.brand.disclosure
 				? h(
 						"div",
 						{ class: "sources-section" },
@@ -983,11 +1109,13 @@ function renderSourcesPage(
 						h("p", { class: "disclosure-body" }, projection.brand.disclosure),
 					)
 				: null,
-			h(
-				"p",
-				{ class: "packet-meta-stamp" },
-				`Packet content digest: ${projection.contentDigest.slice(0, 16)} · Template v${projection.templateVersion}`,
-			),
+			page.includeAttribution
+				? h(
+						"p",
+						{ class: "packet-meta-stamp" },
+						`Packet content digest: ${projection.contentDigest.slice(0, 16)} · Template v${projection.templateVersion}`,
+					)
+				: null,
 		),
 		renderFooterBar(projection, pageNumber, totalPages),
 	);
@@ -1205,6 +1333,7 @@ html, body {
 .sources-section { padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; background: var(--surface); }
 .sources-heading { margin: 0 0 6px 0; font-size: 9.5pt; font-weight: 700; color: var(--brand-primary); }
 .sources-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 8.5pt; }
+.sources-list li { overflow-wrap: anywhere; }
 .disclosure-body { margin: 0; font-size: 8.5pt; color: var(--ink); }
 .packet-meta-stamp { margin: auto 0 0 0; font-size: 7.6pt; color: var(--ink-muted); }
 `;
@@ -1235,7 +1364,7 @@ function renderPage(
 		case "stop_floor_plan":
 			return renderFloorPlanPage(projection, page, pageNumber, totalPages);
 		case "sources":
-			return renderSourcesPage(projection, pageNumber, totalPages);
+			return renderSourcesPage(projection, page, pageNumber, totalPages);
 	}
 }
 

@@ -11,6 +11,7 @@ import { renderTourPacketHtml } from "./template.ts";
 export class PacketRenderError extends Error {
 	readonly reason:
 		| "unsafe_html"
+		| "packet_font_unavailable"
 		| "renderer_unavailable"
 		| "renderer_failed"
 		| "invalid_pdf"
@@ -171,6 +172,12 @@ export async function renderTourPacket(
 	projection: FrozenTourPacketProjection,
 	renderPdf: PdfRenderer,
 ): Promise<RenderedTourPacket> {
+	if (projection.fonts.length === 0) {
+		throw new PacketRenderError(
+			"packet_font_unavailable",
+			"Pinned tour packet font is required before rendering",
+		);
+	}
 	const { html, pageCount } = renderTourPacketHtml(projection);
 	assertSelfContainedPacketHtml(html);
 	let pdfBytes: Uint8Array;

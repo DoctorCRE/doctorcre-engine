@@ -25,6 +25,7 @@ import { projectPresentationTour } from "../route/projection.ts";
 import { tourPacketReceiptSchema } from "./contract.ts";
 import {
 	DEFAULT_PRACTICE_BRAND,
+	PACKET_FONT_R2_KEY,
 	PACKET_TEMPLATE_VERSION,
 	type PacketImageAsset,
 	packetFontFromBytes,
@@ -574,6 +575,80 @@ test("buildTourPacketProjection freezes status, strips private evidence, gates t
 	assert.match(html, new RegExp(`Page ${pageCount} of ${pageCount}`));
 });
 
+test("planTourPacketPages splits many sources onto continuation pages and preserves attribution and disclosure", () => {
+	const { presentation, assets } = sampleRichPresentation();
+	const itinerary = projectPresentationTour({
+		presentation,
+		resolvedTarget: {
+			date: "2030-05-01",
+			timeZone: "America/Chicago",
+			sourcePlan: null,
+			plannedStartTime: "09:00",
+		},
+	});
+	const base = buildTourPacketProjection({
+		presentation,
+		draftRevision: 4,
+		itinerary,
+		brand: {
+			...DEFAULT_PRACTICE_BRAND,
+			name: "Example Practice Advisors",
+			disclosure: "Synthetic brokerage disclosure for client tour packet.",
+		},
+		title: "Many Sources Pagination Check",
+		generatedDate: "2030-05-01",
+		assets,
+		fonts: [
+			packetFontFromBytes({
+				family: "Inter",
+				weight: "100 900",
+				style: "normal",
+				format: "woff2",
+				bytes: Buffer.from("wOF2syntheticfontbytes"),
+			}),
+		],
+	});
+
+	const manySources = Array.from(
+		{ length: 45 },
+		(_, index) =>
+			`Example Survey Report ${String(index + 1).padStart(2, "0")} · Apr 15, 2030 · Page ${index + 1}`,
+	);
+	const projection = { ...base, sources: manySources };
+	const pages = planTourPacketPages(projection);
+	const sourcePages = pages.filter((page) => page.kind === "sources");
+	assert.ok(sourcePages.length >= 2);
+	assert.equal(sourcePages[0]?.continued, false);
+	assert.equal(sourcePages[0]?.hasMoreSources, true);
+	assert.equal(sourcePages[0]?.includeAttribution, false);
+	const lastSourcesPage = sourcePages[sourcePages.length - 1];
+	assert.ok(lastSourcesPage);
+	assert.equal(lastSourcesPage.continued, true);
+	assert.equal(lastSourcesPage.hasMoreSources, false);
+	assert.equal(lastSourcesPage.includeAttribution, true);
+	assert.deepEqual(
+		sourcePages.flatMap((page) => page.sources),
+		manySources,
+	);
+	const { html } = renderTourPacketHtml(projection);
+	assert.match(html, /Sources &amp; Disclosures \(continued\)/);
+	assert.match(html, /Routing &amp; Map Attribution/);
+	assert.match(html, /Brokerage Disclosure/);
+	assert.match(html, /Additional citations continue on the next page/);
+
+	// When citations fill page 1 with no room for attribution, attribution moves to a continuation page.
+	const boundarySources = manySources.slice(0, 34);
+	const boundaryPages = planTourPacketPages({
+		...base,
+		sources: boundarySources,
+	}).filter((page) => page.kind === "sources");
+	assert.equal(boundaryPages.length, 2);
+	assert.equal(boundaryPages[0]?.includeAttribution, false);
+	assert.equal(boundaryPages[0]?.hasMoreSources, false);
+	assert.equal(boundaryPages[1]?.sources.length, 0);
+	assert.equal(boundaryPages[1]?.includeAttribution, true);
+});
+
 test("assertSelfContainedPacketHtml rejects scripts and external resource loads", () => {
 	assert.throws(() =>
 		assertSelfContainedPacketHtml(
@@ -664,9 +739,11 @@ async function partnerFixture(t: TestContext) {
 	}
 	const secret = randomBytes(32).toString("hex");
 	let browserMode: "ok" | "fail_503" | "corrupt_pdf" = "ok";
+	let browserCalls = 0;
 	let lastRenderedHtml = "";
 	const browser = {
 		async quickAction(action: string, options: Record<string, unknown>) {
+			browserCalls += 1;
 			assert.equal(action, "pdf");
 			assert.equal("url" in options, false);
 			lastRenderedHtml = String(options.html ?? "");
@@ -901,6 +978,7 @@ async function partnerFixture(t: TestContext) {
 		setBrowserMode(next: "ok" | "fail_503" | "corrupt_pdf") {
 			browserMode = next;
 		},
+		getBrowserCalls: () => browserCalls,
 		getLastRenderedHtml: () => lastRenderedHtml,
 	};
 }
@@ -946,7 +1024,31 @@ test("PartnerApp tour-packet route enforces auth, deal scoping, exact SHA-256 pr
 		409,
 	);
 
-	// 200 render, preview, and download exact same SHA-256 bytes
+	// Missing frozen Inter font in R2 must refuse cleanly before invoking the renderer.
+	const r2KeysBeforeMissingFont = new Set(f.r2.objects.keys());
+	const missingFontRes = await f.dispatch(route(f.deal, "/tour-packet"), {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			baseRevision: 3,
+			generatedDate: "2030-05-01",
+			title: "Missing Font Refusal",
+		}),
+	});
+	assert.equal(missingFontRes.status, 503);
+	const missingFontBody = (await missingFontRes.json()) as {
+		error: string;
+		reason?: string;
+	};
+	assert.equal(missingFontBody.reason, "packet_font_unavailable");
+	assert.equal(f.getBrowserCalls(), 0);
+	assert.deepEqual([...f.r2.objects.keys()], [...r2KeysBeforeMissingFont]);
+
+	// Seed frozen Inter font in R2, then render, preview, and download exact same SHA-256 bytes.
+	await f.r2.bucket.put(
+		PACKET_FONT_R2_KEY,
+		Buffer.from("wOF2syntheticfontbytes"),
+	);
 	const gen = await f.dispatch(route(f.deal, "/tour-packet"), {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -962,6 +1064,8 @@ test("PartnerApp tour-packet route enforces auth, deal scoping, exact SHA-256 pr
 	assert.equal(receipt.stopCount, 2);
 	assert.deepEqual(receipt.missingPhotoStopPositions, [2]);
 	assert.ok(f.getLastRenderedHtml().includes("data:image/png;base64,"));
+	assert.ok(f.getLastRenderedHtml().includes("@font-face"));
+	assert.ok(f.getLastRenderedHtml().includes("data:font/woff2;base64,"));
 
 	const previewRes = await f.dispatch(receipt.previewPath);
 	assert.equal(previewRes.status, 200);
@@ -1048,6 +1152,24 @@ test("PartnerApp tour-packet route enforces auth, deal scoping, exact SHA-256 pr
 		assert.deepEqual([...f.r2.objects.keys()], [...r2KeysBeforeFailure]);
 	}
 
+	// Missing font refusal with an existing publication must also write nothing and preserve draft + publication.
+	f.setBrowserMode("ok");
+	f.r2.objects.delete(PACKET_FONT_R2_KEY);
+	const r2KeysWithoutFont = new Set(f.r2.objects.keys());
+	const callsBeforeMissingFont = f.getBrowserCalls();
+	const missingFontAfterPub = await f.dispatch(route(f.deal, "/tour-packet"), {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ baseRevision: 3, title: "Missing Font After Pub" }),
+	});
+	assert.equal(missingFontAfterPub.status, 503);
+	const missingFontAfterPubBody = (await missingFontAfterPub.json()) as {
+		reason?: string;
+	};
+	assert.equal(missingFontAfterPubBody.reason, "packet_font_unavailable");
+	assert.equal(f.getBrowserCalls(), callsBeforeMissingFont);
+	assert.deepEqual([...f.r2.objects.keys()], [...r2KeysWithoutFont]);
+
 	// Draft and prior publication remain intact and readable.
 	const draftAfter = await f.dispatch(route(f.deal));
 	assert.equal(draftAfter.status, 200);
@@ -1072,6 +1194,38 @@ test("PartnerApp tour-packet route enforces auth, deal scoping, exact SHA-256 pr
 	assert.equal(priorVisible[0]?.release_id, release);
 });
 
+test("renderTourPacket refuses projections without a pinned font", async () => {
+	const { presentation, assets } = sampleRichPresentation();
+	const itinerary = projectPresentationTour({
+		presentation,
+		resolvedTarget: {
+			date: "2030-05-01",
+			timeZone: "America/Chicago",
+			sourcePlan: null,
+		},
+	});
+	const projection = buildTourPacketProjection({
+		presentation,
+		draftRevision: 1,
+		itinerary,
+		brand: DEFAULT_PRACTICE_BRAND,
+		title: "Missing Font Direct Check",
+		generatedDate: "2030-05-01",
+		assets,
+	});
+	let rendererCalled = false;
+	await assert.rejects(
+		renderTourPacket(projection, async ({ expectedPageCount }) => {
+			rendererCalled = true;
+			return sampleMultiPagePdf(expectedPageCount);
+		}),
+		(error: unknown) =>
+			error instanceof PacketRenderError &&
+			error.reason === "packet_font_unavailable",
+	);
+	assert.equal(rendererCalled, false);
+});
+
 test("renderTourPacket and createPresentationPacketRoute are cleanly exported for slice 9", async () => {
 	assert.equal(typeof createPresentationPacketRoute, "function");
 	const { presentation, assets } = sampleRichPresentation();
@@ -1091,6 +1245,15 @@ test("renderTourPacket and createPresentationPacketRoute are cleanly exported fo
 		title: "Slice 9 Export Check",
 		generatedDate: "2030-05-01",
 		assets,
+		fonts: [
+			packetFontFromBytes({
+				family: "Inter",
+				weight: "100 900",
+				style: "normal",
+				format: "woff2",
+				bytes: Buffer.from("wOF2syntheticfontbytes"),
+			}),
+		],
 	});
 	const rendered = await renderTourPacket(
 		projection,

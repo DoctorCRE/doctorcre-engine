@@ -109,12 +109,14 @@ async function loadApprovedCropAssets(
 async function loadPinnedFonts(
 	bucket: PacketBucket,
 	override?: readonly PacketFontFace[],
-): Promise<readonly PacketFontFace[]> {
-	if (override) return override;
+): Promise<readonly PacketFontFace[] | null> {
+	if (override !== undefined) {
+		return override.length > 0 ? override : null;
+	}
 	const fontObj = await bucket.get(PACKET_FONT_R2_KEY);
-	if (!fontObj) return [];
+	if (!fontObj) return null;
 	const bytes = await readStreamBytes(fontObj.body);
-	if (bytes.byteLength === 0) return [];
+	if (bytes.byteLength === 0) return null;
 	return [
 		packetFontFromBytes({
 			family: "Inter",
@@ -303,6 +305,14 @@ export function createPresentationPacketRoute(
 						loadApprovedCropAssets(bucket, deal, loaded.crops, kindsById),
 						loadPinnedFonts(bucket, options.fonts),
 					]);
+					if (!fonts) {
+						return refuse(
+							c,
+							new Refusal(503, "unhandled_verb_failure", {
+								reason: "packet_font_unavailable",
+							}),
+						);
+					}
 
 					const itinerary = projectPresentationTour({
 						presentation: loaded.draft.presentation,
