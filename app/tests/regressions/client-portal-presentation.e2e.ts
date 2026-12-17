@@ -166,7 +166,7 @@ test(
     await expect(browser.locator(`[data-media-approval="${cropOneId}"]`)).toBeVisible();
 
     // Approve media crop from held -> both
-    await browser.locator(`[data-media-approval="${cropOneId}"]`).selectOption("both");
+    await browser.locator(`[data-media-approval="${cropOneId}"]`).selectOption("Approved for website & tour");
     await expect(browser.locator("[data-staged-revision]")).toContainText("rev 2");
 
     // Verify Website preview renders both suites

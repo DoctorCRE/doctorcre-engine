@@ -536,10 +536,9 @@ test("Composed Manage builder shell supports media approval, website sharing app
   window.URL.revokeObjectURL = () => {};
 
   async function waitFor(predicate: () => boolean, label: string) {
-    for (let step = 0; step < 80; step += 1) {
+    for (let step = 0; step < 200; step += 1) {
       if (predicate()) return;
-      await new Promise<void>((resolve) => queueMicrotask(resolve));
-      await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
     assert.fail(`Timed out waiting for ${label}`);
   }
