@@ -443,7 +443,7 @@ describe("test/home-sections-browser.browser.ts", () => {
     const { page, open, state } = await dashboard(t, 1440, "light");
     const draft = draftCard();
     const edit = "Sample edit from the retired session.";
-    const filingCard = { ...mailCard, suggestions: [mailSuggestions[0]], filing_choices: [dealChoice] };
+    const filingCard = { ...mailCard, suggestions: [required(mailSuggestions[0])], filing_choices: [dealChoice] };
     const filingReason = "Sample reason for filing.";
     const dropReason = "Sample reason for dropping.";
     state.items = [draft, filingCard];
@@ -603,7 +603,7 @@ describe("test/home-sections-browser.browser.ts", () => {
 
   test("Home keeps a filing reason through Back and reload and clears it on Cancel or File email", async (t) => {
     const { page, open, state } = await dashboard(t, 390, "light");
-    const item = { ...mailCard, suggestions: [mailSuggestions[0]], filing_choices: [dealChoice] };
+    const item = { ...mailCard, suggestions: [required(mailSuggestions[0])], filing_choices: [dealChoice] };
     state.items = [item];
     fixtureState(state).filingChoices = [dealChoice];
     fixtureState(state).filingChecks = [];
@@ -655,7 +655,7 @@ describe("test/home-sections-browser.browser.ts", () => {
 
   async function homeFilingDrafts(t: TestContext) {
     const { page, open, state } = await dashboard(t, 390, "light");
-    const item = { ...mailCard, suggestions: [mailSuggestions[0]], filing_choices: [dealChoice] };
+    const item = { ...mailCard, suggestions: [required(mailSuggestions[0])], filing_choices: [dealChoice] };
     state.items = [item];
     fixtureState(state).filingChoices = [dealChoice];
     fixtureState(state).filingChecks = [];
@@ -779,13 +779,13 @@ describe("test/home-sections-browser.browser.ts", () => {
 
   test("Home isolates inline drop reasons for cards with the same title and focuses the field", async (t) => {
     const { page, open, state } = await dashboard(t, 390, "light");
-    const first = { ...mailCard, suggestions: [mailSuggestions[0]] };
+    const first = { ...mailCard, suggestions: [required(mailSuggestions[0])] };
     const second = {
       ...mailCard,
       item_id: `suggestion:${id(42)}`,
       source_id: id(42),
       card_id: "conversation:3",
-      suggestions: [mailSuggestions[1]],
+      suggestions: [required(mailSuggestions[1])],
     };
     state.items = [first, second];
     await open("/?mode=live");
@@ -1123,9 +1123,9 @@ describe("test/home-sections-browser.browser.ts", () => {
         suggestions: [mailSuggestions[0], { ...mailSuggestions[0], id: proposalId }],
         requested_item_id,
       };
-      fixtureState(state).filingChoices = [dealChoice, vendorChoice];
+      state.filingChoices = [dealChoice, vendorChoice];
       state.proposals = {
-        [proposalId]: { kind: "possible_new_deal", filing_choices: fixtureState(state).filingChoices },
+        [proposalId]: { kind: "possible_new_deal", filing_choices: state.filingChoices },
       };
       fixtureState(state).filingChecks = [];
       fixtureState(state).filingWrites = [];

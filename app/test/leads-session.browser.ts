@@ -16,7 +16,7 @@ const {
 }: {
   routeLeads(
     page: Page,
-    options?: Omit<FixtureOptions, "getBoard"> & {
+    options?: Omit<FixtureOptions, "getBoard" | "onWrite"> & {
       getBoard?: (() => ReturnType<typeof workspace> | Promise<ReturnType<typeof workspace>>) | undefined;
       onRead?: () => void;
       onWrite?: (request: LeadWrite) => void;

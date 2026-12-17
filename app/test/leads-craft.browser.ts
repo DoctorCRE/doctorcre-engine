@@ -15,7 +15,10 @@ type FixtureOptions = NonNullable<Parameters<typeof LeadsFixture.routeLeads>[1]>
 const {
   routeLeads,
 }: {
-  routeLeads(page: Page, options?: FixtureOptions & { onWrite?: (request: LeadWrite) => void }): Promise<void>;
+  routeLeads(
+    page: Page,
+    options?: Omit<FixtureOptions, "onWrite"> & { onWrite?: (request: LeadWrite) => void },
+  ): Promise<void>;
 } = await import(new URL("./leads-browser-fixture.ts", import.meta.url).href);
 
 declare const axe: Pick<typeof import("axe-core"), "run">;
