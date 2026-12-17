@@ -10,9 +10,10 @@ import {
   type EmailFetch,
   type PolishProps,
   readDraftJson,
+  type WeeklyCardConfig,
 } from "../doc-email-card.tsx";
 import type { DocLinkRequest } from "../doc-link.ts";
-import { UnconfirmedRewrite, WritingChanged } from "../draft-steering.ts";
+import { RewriteRefusal, UnconfirmedRewrite, WritingChanged } from "../draft-steering.ts";
 import type { DraftEdit, TextDraft } from "./draft-edits.ts";
 import {
   composition,
@@ -42,7 +43,7 @@ export type EmailMemory = {
   source?: string;
   proposal?: ProposalCopy;
 };
-type BoundEmail = { record: NewRecord; request: DocLinkRequest; actor: string; key: string };
+export type BoundEmail = { record: NewRecord; request: DocLinkRequest; actor: string; key: string };
 type Host = {
   bound: BoundEmail | undefined;
   writing: boolean;
@@ -215,6 +216,11 @@ export function useEmailEditor(editor: Editor | null, registerMode = true) {
   };
 }
 
+function rewriteFailureMessage(error: unknown, weekly: boolean | undefined) {
+  const detail = error instanceof Error ? error.message : "Doc couldn’t rewrite this draft.";
+  return weekly && error instanceof RewriteRefusal ? `Review facts. ${detail}` : detail;
+}
+
 function EmailComposer({
   editor,
   memory,
@@ -222,6 +228,8 @@ function EmailComposer({
   block,
   stale,
   review,
+  rewriteRequest,
+  weekly,
 }: {
   editor: Editor;
   memory: EmailMemory;
@@ -229,6 +237,8 @@ function EmailComposer({
   block: (value: boolean) => void;
   stale: boolean;
   review: (required: boolean) => void;
+  rewriteRequest?: DocLinkRequest | undefined;
+  weekly?: boolean | undefined;
 }) {
   const { text, target, basis, disabled, undo, refresh } = editor;
   const [brief, setBrief] = useState(memory.brief ?? "");
@@ -295,6 +305,7 @@ function EmailComposer({
         (state) => {
           if (!signal.aborted) setProgress({ state });
         },
+        rewriteRequest,
       );
       if (signal.aborted) return;
       if (result.state === "clarify") {
@@ -316,10 +327,7 @@ function EmailComposer({
         setProgress({ state: "ready" });
       } else {
         if (error instanceof UnconfirmedRewrite) uncertain.current = { key, instruction };
-        setProgress({
-          state: "error",
-          message: error instanceof Error ? error.message : "Doc couldn’t rewrite this draft.",
-        });
+        setProgress({ state: "error", message: rewriteFailureMessage(error, weekly) });
       }
     }
   }
@@ -888,62 +896,116 @@ function savedRequest(request: DocLinkRequest): EmailFetch {
     return schema.parse(await response.json());
   };
 }
-function SavedEmail({ bound: { actor, request, record }, receipt }: { bound: BoundEmail; receipt: SavedTurn }) {
+export function SavedEmail({
+  bound: { actor, request, record },
+  receipt,
+  weekly,
+  targetLabel,
+  storage,
+}: {
+  bound: BoundEmail;
+  receipt: SavedTurn;
+  weekly?: WeeklyCardConfig | undefined;
+  targetLabel?: string | undefined;
+  storage?: ((field: "doc-email-action", id: string) => TextDraft) | undefined;
+}) {
   const [current, setCurrent] = useState<{
     draft: EmailDraft;
-    storage: (field: string, id: string) => TextDraft;
+    storage: (field: "doc-email-action", id: string) => TextDraft;
   } | null>();
   const { kind, id } = record;
+  const weeklyAddress = weekly?.address.toLowerCase();
   const docFetch = useMemo(() => savedRequest(request), [request]);
+  const polish = useMemo(
+    () => (props: PolishProps) => <PolishEmail {...props} request={request} weekly={!!weekly} />,
+    [request, weekly],
+  );
   useLayoutEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    setCurrent(undefined);
     async function load() {
       await reopenEmail(request, receipt, { kind, id }, signal);
-      const draft = await docFetch("/email-drafts/" + receipt.turnId, docEmailDraft, { signal });
+      const draft = await docFetch(`/email-drafts/${receipt.turnId}`, docEmailDraft, { signal });
       if (
         draft.unavailable ||
         draft.id !== receipt.turnId ||
         draft.conversation_id !== receipt.conversation_id ||
         draft.target_id !== id ||
-        draft.target_kind !== kind
+        draft.target_kind !== kind ||
+        (weeklyAddress !== undefined &&
+          (draft.recipients.length !== 1 || draft.recipients[0]?.toLowerCase() !== weeklyAddress))
       )
         throw Error("Draft unavailable");
-      const { privateTextDraft } = await import(new URL("./private-session.js", import.meta.url).href);
-      if (!signal.aborted)
-        setCurrent({ draft, storage: (field, name) => privateTextDraft(window, actor, field, name) });
+      const draftStorage: (field: "doc-email-action", name: string) => TextDraft =
+        storage ??
+        (await import(new URL("./private-session.js", import.meta.url).href).then(
+          ({ privateTextDraft }) =>
+            (field: "doc-email-action", name: string) =>
+              privateTextDraft(window, actor, field, name),
+        ));
+      if (!signal.aborted) setCurrent({ draft, storage: draftStorage });
     }
     void load().catch(() => {
       if (!signal.aborted) setCurrent(null);
     });
     return () => controller.abort();
-  }, [request, actor, docFetch, receipt, kind, id]);
-  if (!current)
+  }, [request, actor, docFetch, receipt, kind, id, weeklyAddress, storage]);
+  const loaded =
+    current && current.draft.id === receipt.turnId && current.draft.conversation_id === receipt.conversation_id
+      ? current
+      : undefined;
+  if (!loaded)
     return (
       <p role="status">
-        {current === null ? "This draft is unavailable. Check the private conversation." : "Loading draft…"}
+        {current === null
+          ? "This draft is unavailable. Check the private conversation."
+          : weekly
+            ? `Loading ${weekly.audienceLabel} draft…`
+            : "Loading draft…"}
       </p>
     );
   return (
     <EmailDraftCard
-      draft={current.draft}
-      storage={current.storage}
+      key={loaded.draft.id}
+      draft={loaded.draft}
+      storage={loaded.storage}
       disabled={false}
       docFetch={docFetch}
-      polish={PolishEmail}
+      polish={polish}
+      weekly={weekly}
+      targetLabel={targetLabel}
     />
   );
 }
-function PolishEmail({ id, version, text, disabled, apply, undo, block, refresh }: PolishProps) {
+function PolishEmail({
+  id,
+  version,
+  text,
+  disabled,
+  apply,
+  undo,
+  block,
+  onStaleChange,
+  refresh,
+  request,
+  weekly,
+}: PolishProps & { request?: DocLinkRequest | undefined; weekly?: boolean | undefined }) {
   const [memory] = useState<EmailMemory>({});
   const [stale, review] = useState(false);
+  useLayoutEffect(() => {
+    onStaleChange?.(stale);
+  }, [onStaleChange, stale]);
   return (
     <EmailComposer
+      key={id}
       memory={memory}
       block={block}
       review={review}
       stale={stale}
       selection={undefined}
+      rewriteRequest={request}
+      weekly={weekly}
       editor={{
         target: { kind: "doc_email", draft_id: id, version },
         basis: JSON.stringify([id, version]),
