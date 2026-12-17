@@ -831,7 +831,12 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(migration);
 		const twice = await schemaState(prior.db);
 		assert.deepEqual(twice, once, "second application");
-		assert.deepEqual(once, await schemaState(db), "fresh schema");
+		await prior.db.query(await readSchema("add-deal-note-triage.sql"));
+		assert.deepEqual(
+			await schemaState(prior.db),
+			await schemaState(db),
+			"fresh schema",
+		);
 		assert.deepEqual(
 			(await prior.db.query("select id, kind from next.doc_event")).rows,
 			[{ id: EVENT, kind: "date_ahead" }],

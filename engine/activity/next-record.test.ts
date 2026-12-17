@@ -65,6 +65,7 @@ async function ask(
 	body: object | undefined,
 	headers: object,
 	user = "joe",
+	bindings: object = {},
 ) {
 	const url = new URL(connectionString);
 	url.username = writer;
@@ -83,6 +84,7 @@ async function ask(
 			DATABASE: { connectionString: url.href },
 			HOME_INBOX_READ_SCHEMA: "next",
 			TEST_SESSION: { fetch: async () => Response.json(session) },
+			...bindings,
 		},
 	);
 	const answer = (await response.json()) as Answer["body"];
@@ -97,7 +99,12 @@ async function jobRequest(path: string, body: object | undefined, job: object) {
 }
 const viaJob = (body: object, job: object = MAIL_CAPTURE, path = "") =>
 	jobRequest(`activities${path}`, body, job);
-const appRequest = (path: string, body?: object, user?: string) =>
+const appRequest = (
+	path: string,
+	body?: object,
+	user?: string,
+	bindings?: object,
+) =>
 	ask(
 		`/api/engine/${path}`,
 		body,
@@ -108,6 +115,7 @@ const appRequest = (path: string, body?: object, user?: string) =>
 			"x-carr-csrf": "x",
 		},
 		user,
+		bindings,
 	);
 const viaApp = (body: object) => appRequest("activities", body);
 async function refused(
@@ -2920,4 +2928,95 @@ test("capture retains mail from an unknown sender at two practices' shared domai
 	assert.deepEqual(body.link, { outcome: "review", reason: "several_deals" });
 	assert.deepEqual(body.about, []);
 	assert.equal((await stored(message.email.message_id)).length, 1);
+});
+
+test("a partner's new note on a deal queues Doc triage once per deal; other saves do not", async () => {
+	const [second, staff] = [randomUUID(), randomUUID()];
+	await db.query(`begin; set local engine.job='old_system';
+		insert into deal (id, name, owner_user_id) values ('${second}', 'Example Second Deal', '${JOE}');
+		insert into party (id, kind, name) values ('${staff}', 'person', 'Example Staff');
+		insert into app_user (id, slug, is_account_partner) values ('${staff}', 'example_staff', false); commit`);
+	const triage = async (activity: unknown) =>
+		(
+			await db.query(
+				`select e.occurrence_key, e.owner_user_id, e.record_kind, e.source_version = (
+						select max(id)::text from change where table_name = 'activity' and record = jsonb_build_object('id', e.record_id)
+					) as change_version, w.state
+				from doc_event e left join doc_work w on w.id = e.job_id
+				where e.kind = 'deal_note_added' and e.record_id = $1 order by e.occurrence_key`,
+				[activity],
+			)
+		).rows;
+	const about = [{ deal_id: DEAL }, { deal_id: second }, { party_id: CASEY }];
+	const request = note({
+		about,
+		summary: "Example tenant wants a shorter term",
+	});
+	const published: { topic: string }[] = [];
+	const LIVE_CHANNEL = {
+		getByName: () => ({
+			async fetch(publish: Request) {
+				const { notices } = (await publish.json()) as {
+					notices: { topic: string }[];
+				};
+				published.push(...notices);
+				return new Response(null, { status: 204 });
+			},
+		}),
+	};
+	const first = await appRequest("activities", request, "joe", {
+		LIVE_CHANNEL,
+	});
+	assert.equal(first.status, 201, JSON.stringify(first.body));
+	const queued = (deal: string) => ({
+		occurrence_key: `deal_note:${first.body.activity_id}:${deal}`,
+		owner_user_id: JOE,
+		record_kind: "activity",
+		change_version: true,
+		state: "queued",
+	});
+	const expected = [queued(DEAL), queued(second)].sort((a, b) =>
+		a.occurrence_key.localeCompare(b.occurrence_key),
+	);
+	assert.deepEqual(await triage(first.body.activity_id), expected);
+	const { rows: jobs } = await db.query(
+		"select job_id from doc_event where record_id = $1 order by occurrence_key",
+		[first.body.activity_id],
+	);
+	assert.deepEqual(
+		published.filter(({ topic }) => topic === "doc_work"),
+		jobs.map(({ job_id }) => ({
+			id: job_id,
+			topic: "doc_work",
+			version: null,
+			audience: { kind: "user_mac", userId: JOE },
+		})),
+	);
+	assert.equal((await viaApp(request)).body.replayed, true);
+	assert.deepEqual(await triage(first.body.activity_id), expected);
+
+	const agent = await viaJob(
+		note({ about: [{ deal_id: DEAL }], summary: "Example agent note" }),
+		{ "Engine-Job": "agent", "Engine-For-User": "dell" },
+	);
+	assert.deepEqual(
+		(await triage(agent.body.activity_id)).map((row) => row.owner_user_id),
+		[DELL],
+	);
+
+	const ignored = [
+		viaJob(note({ about: [{ deal_id: DEAL }], summary: "Imported note" })),
+		viaApp(note({ about: [{ deal_id: DEAL }], summary: " \n " })),
+		viaApp(note({ summary: "Example contact note" })),
+		appRequest(
+			"activities",
+			note({ about: [{ deal_id: DEAL }], summary: "Staff note" }),
+			"example_staff",
+		),
+		viaApp(note({ kind: "call", about: [{ deal_id: DEAL }], summary: "Call" })),
+	];
+	for (const saved of await Promise.all(ignored)) {
+		assert.equal(saved.status, 201, JSON.stringify(saved.body));
+		assert.deepEqual(await triage(saved.body.activity_id), []);
+	}
 });

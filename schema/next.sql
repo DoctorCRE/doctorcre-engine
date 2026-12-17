@@ -16004,7 +16004,7 @@ create table doc_event (
 	kind text not null check (kind in (
 		'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
 		'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
-		'weekly_practice_list', 'weekly_call', 'weekly_update'
+		'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added'
 	)),
 	owner_user_id uuid not null references app_user,
 	record_kind text not null check (record_kind ~ '\S'),
@@ -16083,7 +16083,7 @@ create index reply_draft_doc_work on reply_draft (doc_work_id) where doc_work_id
 alter table doc_preference_signal add column job_kind text check (job_kind in (
 	'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
 	'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
-	'weekly_practice_list', 'weekly_call', 'weekly_update'
+	'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added'
 ));
 alter table doc_preference_signal drop constraint doc_preference_signal_source,
 	add constraint doc_preference_signal_source check (

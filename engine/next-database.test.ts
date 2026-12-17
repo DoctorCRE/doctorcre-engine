@@ -12351,7 +12351,11 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 		[],
 	);
 	const migrate = async () => {
-		for (const file of ["add-doc-loop.sql", "add-weekly-call-updates.sql"])
+		for (const file of [
+			"add-doc-loop.sql",
+			"add-weekly-call-updates.sql",
+			"add-deal-note-triage.sql",
+		])
 			await promisify(execFile)("psql", [
 				"-X",
 				"-f",

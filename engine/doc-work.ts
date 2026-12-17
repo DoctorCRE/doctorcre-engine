@@ -234,17 +234,22 @@ const draftableEmail = (owner: string) => sql`
 async function readClaimContext(
 	tx: Tx,
 	owner: string,
-	{ kind, record_kind, record_id }: DocWorkClaimPayload["event"],
+	{ event_id, kind, record_kind, record_id }: DocWorkClaimPayload["event"],
 ) {
 	const activityId = ["activity", "email"].includes(record_kind)
 		? record_id
 		: null;
 	const sharedCall = sql`${kind === "call_finished"} and a.id = ${activityId}::uuid`;
+	const noteTriage = kind === "deal_note_added";
 	const {
 		rows: [row],
 	} = await sql<{ context: DocWorkClaimPayload["context"] }>`
-		with source_activity as (
-			select (array_agg(link.deal_id order by (d.owner_user_id = ${owner}) desc, link.deal_id)
+		with noted_deal as (
+			select split_part(occurrence_key, ':', 3)::uuid as deal_id from doc_event
+			where ${noteTriage} and id = ${event_id}
+		), source_activity as (
+			select (array_agg(link.deal_id order by coalesce(link.deal_id = (select deal_id from noted_deal), false) desc,
+					(d.owner_user_id = ${owner}) desc, link.deal_id)
 					filter (where link.deal_id is not null))[1] as deal_id,
 				case when count(link.party_id) = 1 then (array_agg(link.party_id) filter (where link.party_id is not null))[1] end as party_id,
 				case when count(link.property_id) = 1 then (array_agg(link.property_id) filter (where link.property_id is not null))[1] end as property_id
@@ -315,9 +320,22 @@ async function readClaimContext(
 			'latest_email_activity_id', e.id, 'latest_email_subject', e.subject,
 			'latest_email_from', e.sender, 'latest_email_at', e.happened_at,
 			'collector_name', c.name, 'collector_last_ok_at', c.last_ok_at,
-			'practice_name', h.practice_name, 'inquiry_name', h.inquiry_name
+			'practice_name', h.practice_name, 'inquiry_name', h.inquiry_name,
+			'note_activity_id', n.id, 'note_summary', n.summary, 'note_happened_at', n.happened_at,
+			'note_author_name', n.author_name, 'open_steps', steps.open_steps
 		)) as context
 		from holding h left join collector c on true
+		left join lateral (
+			select a.id, a.summary, a.happened_at, author.name as author_name from activity a
+			left join party author on author.id = coalesce(a.changed_for_user_id, a.changed_by_user_id)
+			where ${noteTriage} and a.id = ${activityId} and ${owner}::uuid in (a.changed_for_user_id, a.changed_by_user_id)
+		) n on true
+		left join lateral (
+			select jsonb_agg(jsonb_build_object('next_step_id', s.id, 'what', s.what, 'due_on', s.due_on)
+				order by s.due_on nulls last, s.id) as open_steps
+			from next_step s
+			where ${noteTriage} and s.deal_id = h.resolved_deal_id and s.status = 'open' and s.item_title is null
+		) steps on true
 		left join lateral (
 			select * from linked where kind in ('email', 'call', 'meeting')
 			order by (id is not distinct from ${activityId}::uuid) desc,
