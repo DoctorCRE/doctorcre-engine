@@ -52,6 +52,17 @@ const PARTNER_HEADERS = ['accept', 'content-type', 'content-length', 'origin', '
 const PARTNER_SESSION_COOKIE = '__Host-doctorcre_session';
 const PARTNER_OAUTH_STATE_COOKIE = '__Host-doctorcre_oauth_state';
 const CARR_SIGN_IN_COOKIES = ['__Host-dealroom_session', '__Host-dealroom_oauth'];
+const DOOR_HEADER = 'x-doctorcre-door';
+
+function resolveEngineDoor(headers, env, fallbackBinding) {
+  const doorKey = env?.APP_DOOR_KEY?.trim();
+  if (doorKey && env?.ENGINE) {
+    headers.set(DOOR_HEADER, doorKey);
+    return env.ENGINE;
+  }
+  headers.delete(DOOR_HEADER);
+  return fallbackBinding;
+}
 
 function gateRequestFor(request, pathname) {
   const gatePath = GATE_PATHS.get(routeKey(actionLinkRoute(pathname)));
@@ -112,7 +123,8 @@ async function engineFetch(request, env) {
   if ((request.method === 'GET' || request.method === 'HEAD') && path === '/api/engine/find' &&
       request.headers.get('x-doctorcre-search') === 'search.v1')
     headers.set('x-doctorcre-search', 'search.v1');
-  const response = await env.PARTNER_APP.fetch(new Request(request, { headers, redirect: 'manual' }));
+  const target = resolveEngineDoor(headers, env, env.PARTNER_APP);
+  const response = await target.fetch(new Request(request, { headers, redirect: 'manual' }));
   return response.status === 101 ? response : noStore(response);
 }
 
@@ -166,15 +178,16 @@ async function claudeFetch(request, env, policy) {
   }
   const cookie = claudeCookieHeader(request.headers.get('cookie'), route.cookies);
   if (cookie) headers.set('cookie', cookie);
+  const target = resolveEngineDoor(headers, env, env.PARTNER_APP);
   if (policy.kind === 'disconnect') {
     if (await hasRequestBody(request)) return json({ error: 'invalid_request' }, 400);
     headers.delete('content-length');
     headers.delete('content-type');
-    return noStore(await env.PARTNER_APP.fetch(new Request(request.url, {
+    return noStore(await target.fetch(new Request(request.url, {
       method: request.method, headers, body: null, redirect: 'manual',
     })));
   }
-  return noStore(await env.PARTNER_APP.fetch(new Request(request, { headers, redirect: 'manual' })));
+  return noStore(await target.fetch(new Request(request, { headers, redirect: 'manual' })));
 }
 
 function cancelUnusedStream(stream) {
@@ -432,6 +445,14 @@ function copySessionCookies(from, to) {
   return new Response(to.body, { status: to.status, statusText: to.statusText, headers });
 }
 
+function copyServerTiming(from, to) {
+  const timing = from.headers.get('server-timing');
+  if (!timing) return to;
+  const headers = new Headers(to.headers);
+  headers.append('server-timing', timing);
+  return new Response(to.body, { status: to.status, statusText: to.statusText, headers });
+}
+
 const unavailable = () => json({ error: 'engine_unavailable' }, 503);
 
 const isString = value => typeof value === 'string';
@@ -520,7 +541,10 @@ async function mcpCall(request, url) {
 // The old system's tools/call reply around an engine answer's exact text.
 function mcpReply(call, response, text, isError) {
   const content = [{ type: 'text', text }];
-  return copySessionCookies(response, json({ jsonrpc: '2.0', id: call.id ?? null, result: isError ? { isError, content } : { content } }));
+  return copyServerTiming(
+    response,
+    copySessionCookies(response, json({ jsonrpc: '2.0', id: call.id ?? null, result: isError ? { isError, content } : { content } })),
+  );
 }
 
 // The registered read a request asks for: a business GET, or a tool call with its arguments.
@@ -624,7 +648,10 @@ async function engineResponse(request, env, call) {
           if (read.path === '/api/engine/relationships' && response.ok) {
             text = JSON.stringify({ ...JSON.parse(text), can_request_introductions: false });
           }
-          return copySessionCookies(response, new Response(text, { status: response.status, headers: JSON_HEADERS }));
+          return copyServerTiming(
+            response,
+            copySessionCookies(response, new Response(text, { status: response.status, headers: JSON_HEADERS })),
+          );
         }
         if (call.params.name === 'deal-room-board' && response.ok) {
           const board = readEngineBoard(JSON.parse(text));
@@ -1386,8 +1413,12 @@ export async function handleDoctorcreRequest(request, env) {
   const portal = URL.parse(env?.CLIENT_PORTAL_ORIGIN ?? '');
   if (url.origin === env?.CLIENT_PORTAL_ORIGIN) return handlePortalHost(request, env);
   if (url.origin === env?.MARKETING_INQUIRY_ORIGIN) {
-    return env.MARKETING_INQUIRY?.fetch(request) ??
-      new Response("This page isn't available right now.", { status: 503, headers: { 'cache-control': 'no-store' } });
+    const headers = new Headers(request.headers);
+    const target = resolveEngineDoor(headers, env, env.MARKETING_INQUIRY);
+    if (!target) {
+      return new Response("This page isn't available right now.", { status: 503, headers: { 'cache-control': 'no-store' } });
+    }
+    return target.fetch(new Request(request, { headers }));
   }
   if (url.hostname === portal?.hostname) return json({ error: 'not_found' }, 404);
   let response;
