@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 
 type Wire = { deal_id: string };
@@ -26,7 +26,7 @@ const {
     arg?: T,
     budgetMs?: number,
   ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 const root = new URL("../", import.meta.url);
 test("all reachable deal details render without errors at phone and review widths in both themes", {

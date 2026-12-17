@@ -6,7 +6,7 @@ import type { Page, WebSocketRoute } from "playwright";
 import { routeContract } from "../js/routes.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const dealId = "00000000-0000-4000-8000-00000000e301";
 const otherDealId = "00000000-0000-4000-8000-00000000e302";

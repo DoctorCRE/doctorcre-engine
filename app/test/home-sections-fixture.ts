@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
-import { returnToTab } from './browser-harness.mjs';
+import { returnToTab } from './browser-harness.ts';
 import { scenario } from './browser-scenario.ts';
 
 // Below three columns an opened item covers the list and its close button reads Back.

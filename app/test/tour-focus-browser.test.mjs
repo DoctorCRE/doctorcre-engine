@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { chromium } from './browser-harness.mjs';
+import { chromium } from './browser-harness.ts';
 
 const deal = '11111111-1111-4111-8111-111111111111';
 const tour = '33333333-3333-4333-8333-333333333333';

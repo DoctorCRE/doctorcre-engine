@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { richDocumentsId, richDocumentsRoom } from "../tests/fixtures/deal-documents-spatial.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const deal = richDocumentsId;
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

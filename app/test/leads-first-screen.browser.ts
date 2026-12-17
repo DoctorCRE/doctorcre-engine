@@ -3,9 +3,9 @@ import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
-import { chromium, quietLiveSocket } from "./browser-harness.mjs";
-import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
-import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium, quietLiveSocket } from "./browser-harness.ts";
+import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
+import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
 
 const stages = ["new", "qualified", "outreach_active", "engaged", "nurture_drip", "opportunity"];
 const cities = [

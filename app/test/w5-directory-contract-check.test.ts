@@ -11,7 +11,7 @@ import { isEmailActivity, recentDay } from "../src/ui/plain-activity.ts";
 import { icon } from "../src/ui/primitives/icons.ts";
 import { linkedRecordNodes } from "../src/ui/record-links.ts";
 import { relationshipMark } from "../src/ui/relationship-shapes.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 import { openDom } from "./jsdom-harness.ts";
 
 type Dataset = "clients" | "vendors";

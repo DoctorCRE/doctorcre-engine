@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test, { after } from "node:test";
 import { JSDOM } from "jsdom";
 import type { Locator, Page } from "playwright";
-import { chromium, settles } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";

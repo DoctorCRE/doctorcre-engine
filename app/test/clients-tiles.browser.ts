@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 const shots = "out/test-artifacts/clients-tiles";
 await mkdir(shots, { recursive: true });

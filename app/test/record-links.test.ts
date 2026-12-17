@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { validRecordPayload } from "../js/workspace-business-model.js";
 import { linkRecordNames } from "../src/ui/record-links.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 test("A client drawer read loads when it carries record links", () => {
   const read = directoryFixture("http://demo.example/api/v1/business/clients/00000000-0000-4000-8000-000000000001");

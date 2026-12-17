@@ -40,7 +40,7 @@ test("the shared Chromium harness passes safety args and preserves caller args",
     },
   });
   try {
-    const { chromium } = await import("./browser-harness.mjs");
+    const { chromium } = await import("./browser-harness.ts");
     await chromium.launch();
     await chromium.launch({ args: ["--disable-gpu"] });
     assert.deepEqual(

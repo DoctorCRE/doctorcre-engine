@@ -193,7 +193,7 @@ test("expired holds fail cleanup and release a requested response", async (t) =>
 });
 
 test("browser launch does not mutate the parent temporary environment", async () => {
-  const harness = new URL("./browser-harness.mjs", import.meta.url).href;
+  const harness = new URL("./browser-harness.ts", import.meta.url).href;
   await promisify(execFile)(
     process.execPath,
     [

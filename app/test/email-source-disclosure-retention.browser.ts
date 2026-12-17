@@ -5,7 +5,7 @@ import test from "node:test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { checkedResponses, producerIdentity, recordings } from "./fixtures/email-source-disclosure.ts";

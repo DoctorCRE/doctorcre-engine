@@ -11,7 +11,7 @@ const { dealHref }: { dealHref(id: string): string } = moduleExports<{ dealHref(
 import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright";
 import { decideDealDate } from "../src/engine-wire.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { moduleExports } from "./test-values.ts";
 
@@ -27,7 +27,7 @@ const {
   waitForAsync,
 }: {
   waitForAsync<T>(page: Page, predicate: (arg: T) => boolean | Promise<boolean>, arg?: T): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 function toneOf(tones: object, name: string): unknown {
   return Object.entries(tones).find(([key]) => key === name)?.[1];

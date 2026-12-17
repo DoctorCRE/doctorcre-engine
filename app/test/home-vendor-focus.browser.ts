@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import type { Choice, FocusIntro, FocusMeeting, VendorFocusRead } from "../src/ui/home/vendor-focus.tsx";
-import { chromium, returnToTab } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 

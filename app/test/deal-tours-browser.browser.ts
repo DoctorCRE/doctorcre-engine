@@ -4,7 +4,7 @@ import test, { describe } from "node:test";
 import type { Locator, Page, Route } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 
 async function renderedText(locator: Locator): Promise<string> {

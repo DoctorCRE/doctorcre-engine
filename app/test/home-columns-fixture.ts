@@ -6,7 +6,7 @@ import type { Page } from "playwright";
 import type { HomeDeal } from "../../shared/deals.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 

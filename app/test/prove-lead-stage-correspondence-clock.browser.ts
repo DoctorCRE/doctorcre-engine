@@ -11,8 +11,8 @@ import type { Page } from "playwright";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
-import type { routeLeads as routeLeadsFixture } from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import type { routeLeads as routeLeadsFixture } from "./leads-browser-fixture.ts";
 import { moduleExports, required } from "./test-values.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -145,8 +145,8 @@ for (const width of [390, 1280])
         page: Page,
         options: NonNullable<Parameters<typeof routeLeadsFixture>[1]> & { onWrite(params: unknown): void },
       ): Promise<void>;
-    }>(await import(new URL("./leads-browser-fixture.mjs", import.meta.url).href), { routeLeads: "function" });
-    const { detail } = await import("./leads-workspace-fixture.mjs");
+    }>(await import(new URL("./leads-browser-fixture.ts", import.meta.url).href), { routeLeads: "function" });
+    const { detail } = await import("./leads-workspace-fixture.ts");
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });

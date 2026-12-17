@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { after, type TestContext } from "node:test";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 let sharedServer: ReturnType<typeof ownedServer> | undefined;
 const startFixtureServer = () => (sharedServer ??= ownedServer());

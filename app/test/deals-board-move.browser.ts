@@ -4,7 +4,7 @@ import type { DealChangeReceipt, NextDealBoard } from "../../shared/deals.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { chromium, settles } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.ts";
 
 type BoardCard = Pick<
   NextDealBoard["deals"][number],

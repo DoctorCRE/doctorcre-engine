@@ -7,7 +7,7 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { prove } from "../scripts/prove-lead-opportunity-timing.ts";
-import { chromium, settles } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.ts";
 import { timingFixture } from "./opportunity-timing-fixture.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 

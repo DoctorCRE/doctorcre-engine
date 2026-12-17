@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import { animationsSettled, pausedClock } from "./browser-harness.mjs";
+import { animationsSettled, pausedClock } from "./browser-harness.ts";
 import {
   answeredTurn,
   confirmationPath,
@@ -17,8 +17,8 @@ import {
   savedId,
 } from "./doc-chat-fixture.ts";
 import { reviewPlan, reviewShare } from "./doc-chat-review-fixtures.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
-import { detail, emptyQuietFollowUps, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
+import { detail, emptyQuietFollowUps, lead, workspace } from "./leads-workspace-fixture.ts";
 
 const { planDealId, planDealHref, planKey, planLines, planReceipt } = reviewPlan();
 const { shareId, continuedChatId, shareTurn, currentShareToken, sharedPath, projectedCopy } = reviewShare();

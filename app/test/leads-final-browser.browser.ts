@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { expect } from '@playwright/test';
-import { chromium, settles } from './browser-harness.mjs';
-import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
-import { lead, workspace, detail, emptyQuietFollowUps, id } from './leads-workspace-fixture.mjs';
+import { chromium, settles } from './browser-harness.ts';
+import { chooseFilter, routeLeads } from './leads-browser-fixture.ts';
+import { lead, workspace, detail, emptyQuietFollowUps, id } from './leads-workspace-fixture.ts';
 
 async function capture(page, name, measurements) {
   if (!process.env.LEADS_FINAL_DIR) return;

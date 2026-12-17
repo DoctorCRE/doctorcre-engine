@@ -7,7 +7,7 @@ import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 import type { DocumentClauseContext, TextRequest } from "../src/ui/deal-document-text.ts";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));

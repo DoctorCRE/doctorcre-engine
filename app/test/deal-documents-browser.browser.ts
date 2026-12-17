@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 // The fixture value carries fields the declared type leaves out.
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";

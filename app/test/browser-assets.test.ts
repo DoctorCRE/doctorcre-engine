@@ -29,7 +29,7 @@ async function copyCheckout(t: TestContext) {
     "src/ui",
     "src/portal",
     "test/browser-assets.ts",
-    "test/browser-harness.mjs",
+    "test/browser-harness.ts",
     "test/component-document.ts",
     "test/fixture-probe.ts",
     "test/steady-history.ts",
@@ -50,7 +50,7 @@ function standalone(checkout: string, revision = "", action?: "edit" | "pause-bu
   const script = `
     import assert from 'node:assert/strict';
     import { once } from 'node:events';
-    await import('./test/browser-harness.mjs');
+    await import('./test/browser-harness.ts');
     if (process.env.BROWSER_ASSETS_ACTION === 'pause-import') {
       process.stdout.write('prepared');
       await once(process.stdin, 'data');

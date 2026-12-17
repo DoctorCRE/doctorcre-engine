@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import test from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
-import type * as LeadsFixture from "./leads-browser-fixture.mjs";
-import { lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import type * as LeadsFixture from "./leads-browser-fixture.ts";
+import { lead, workspace } from "./leads-workspace-fixture.ts";
 
 const renderedText = "innerText";
 
@@ -22,7 +22,7 @@ const {
       onWrite?: (request: LeadWrite) => void;
     },
   ): Promise<void>;
-} = await import(new URL("./leads-browser-fixture.mjs", import.meta.url).href);
+} = await import(new URL("./leads-browser-fixture.ts", import.meta.url).href);
 
 async function sessionPage(
   browser: Awaited<ReturnType<typeof chromium.launch>>,

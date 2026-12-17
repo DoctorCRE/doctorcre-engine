@@ -6,7 +6,7 @@ import { expect } from "@playwright/test";
 import { build } from "esbuild";
 import type { Page } from "playwright";
 import type { RecordKind, RecordVisitSnapshot, VisitChange, VisitSurface } from "../src/ui/since-last-visit.tsx";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const origin = "http://127.0.0.1:8967";

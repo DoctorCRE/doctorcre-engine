@@ -3,7 +3,7 @@ import test from "node:test";
 import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import recording from "./fixtures/research-source/recordings.json" with { type: "json" };
 
 const assets = await appAssetSnapshot();

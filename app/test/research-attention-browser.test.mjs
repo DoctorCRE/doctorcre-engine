@@ -2,8 +2,8 @@ import test from 'node:test';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chromium } from './browser-harness.mjs';
-import { routeLeads } from './leads-browser-fixture.mjs';
+import { chromium } from './browser-harness.ts';
+import { routeLeads } from './leads-browser-fixture.ts';
 import { validateLeadWorkspace, validateLeadDetail } from '../js/leads-client.js';
 
 const recording = JSON.parse(await readFile(new URL('./fixtures/research-attention/recordings.json', import.meta.url)));

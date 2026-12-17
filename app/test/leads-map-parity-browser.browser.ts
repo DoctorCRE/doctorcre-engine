@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
-import { chromium } from './browser-harness.mjs';
-import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
-import { workspace, lead, id, emptyQuietFollowUps } from './leads-workspace-fixture.mjs';
+import { chromium } from './browser-harness.ts';
+import { chooseFilter, routeLeads } from './leads-browser-fixture.ts';
+import { workspace, lead, id, emptyQuietFollowUps } from './leads-workspace-fixture.ts';
 
 test('lead tasks defer map assets until keyboard reveal and retain filters', async t => {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });

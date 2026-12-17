@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 async function openApp(t: TestContext, colorScheme: "light" | "dark" = "light", width = 390, hasTouch = false) {
   const server = await ownedServer();

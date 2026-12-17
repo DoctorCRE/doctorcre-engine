@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import { expect } from "@playwright/test";
-import { chromium, quietLiveSocket } from "./browser-harness.mjs";
-import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
-import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium, quietLiveSocket } from "./browser-harness.ts";
+import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
+import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
 
 const renderedText = "innerText";
 

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
-import type * as LeadsFixture from "./leads-browser-fixture.mjs";
-import { chooseFilter } from "./leads-browser-fixture.mjs";
-import { lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import type * as LeadsFixture from "./leads-browser-fixture.ts";
+import { chooseFilter } from "./leads-browser-fixture.ts";
+import { lead, workspace } from "./leads-workspace-fixture.ts";
 
 const renderedText = "innerText";
 
@@ -15,7 +15,7 @@ const {
   routeLeads,
 }: {
   routeLeads(page: Page, options?: FixtureOptions & { onWrite?: (request: LeadWrite) => void }): Promise<void>;
-} = await import(new URL("./leads-browser-fixture.mjs", import.meta.url).href);
+} = await import(new URL("./leads-browser-fixture.ts", import.meta.url).href);
 
 const shownIds = (page: Page) =>
   page.locator("#leadBoard [data-lead-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.leadId));

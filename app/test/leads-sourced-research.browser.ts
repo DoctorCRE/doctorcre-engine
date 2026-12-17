@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import { chromium } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
-import { detail, id } from "./leads-workspace-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
+import { detail, id } from "./leads-workspace-fixture.ts";
 
 const renderedText = "innerText";
 

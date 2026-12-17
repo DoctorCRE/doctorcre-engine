@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const PREFERENCES_PATH = "/api/engine/preferences/contract-date-warnings";
 const MORNING_SUMMARY_PATH = "/api/engine/preferences/morning-summary";

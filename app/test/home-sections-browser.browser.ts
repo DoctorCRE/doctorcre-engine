@@ -17,7 +17,7 @@ import {
   refreshOnReturn,
   step,
   useHomeSectionsArtifact,
-} from "./home-sections-fixture.mjs";
+} from "./home-sections-fixture.ts";
 import { moduleExports, required } from "./test-values.ts";
 
 const {
@@ -66,7 +66,7 @@ const {
   };
   snoozedToast: (title: string) => RegExp;
   vendorChoice: { kind: string; label: string };
-}>(await import("./home-sections-fixture.mjs"), {
+}>(await import("./home-sections-fixture.ts"), {
   dealChoice: "object",
   mailSource: "object",
   mailSuggestions: "object",

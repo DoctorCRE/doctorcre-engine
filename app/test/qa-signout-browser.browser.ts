@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { chromium } from './browser-harness.mjs';
+import { chromium } from './browser-harness.ts';
 
 const root = new URL('../', import.meta.url).pathname;
 const evidence = process.env.QA_SIGNOUT_SCREENSHOT_DIR;

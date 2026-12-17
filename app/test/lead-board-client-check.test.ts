@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detail, workspace } from "./leads-workspace-fixture.mjs";
+import { detail, workspace } from "./leads-workspace-fixture.ts";
 
 type LeadInit = {
   headers?: HeadersInit;
@@ -322,7 +322,7 @@ test("Home cancellation aborts the bounded lead transport and preserves HTTP sta
 });
 
 test("blocking 13: shared workspace reads reject invalid consumed projections and recover on valid data", async () => {
-  const { workspace, detail } = await import("./leads-workspace-fixture.mjs");
+  const { workspace, detail } = await import("./leads-workspace-fixture.ts");
   let payload: unknown = workspace();
   const c = createLeadBoardClient({
     fetchImpl: async () => jsonResponse({ result: { content: [{ type: "text", text: JSON.stringify(payload) }] } }),

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
-import {chromium, componentDocument} from './browser-harness.mjs';
-import {routeLeads} from './leads-browser-fixture.mjs';
+import {chromium, componentDocument} from './browser-harness.ts';
+import {routeLeads} from './leads-browser-fixture.ts';
 import {practiceOriginationFixture} from '../data/fixtures/practice-origination.mjs';
 
 for (const width of [390,1280]) for (const theme of ['light','dark']) test(`evidence window lifecycle ${width}px ${theme}`, async t => {

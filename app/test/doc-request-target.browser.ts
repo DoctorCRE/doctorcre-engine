@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test, { after, before } from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ANSWER, CONVERSATION } from "./doc-request-fixture.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
@@ -26,7 +26,7 @@ const {
     arg?: T,
     budgetMs?: number,
   ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 const path = `/doc/conversations/${CONVERSATION}/turns/${ANSWER}`;
 let server: Awaited<ReturnType<typeof fixtureServer>>;

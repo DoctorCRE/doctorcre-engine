@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
-import { chromium } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
 
 const viewports = [320, 390, 1440].flatMap((width) => [
   { width, hasTouch: true },

@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import type { BrowserContextOptions, Page, Request } from "playwright";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, WAIT_MS } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 
 // Register holds after response routes so release resumes the original adapter.

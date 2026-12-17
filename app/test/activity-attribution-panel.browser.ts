@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import type { Page } from "playwright";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import provenance from "./fixtures/activity-attribution-panel/provenance.json" with { type: "json" };
@@ -52,7 +52,7 @@ const {
   waitForAsync,
 }: {
   waitForAsync(page: Page, predicate: () => Promise<boolean>): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 const id = "11111111-1111-4111-8111-111111111111";
 const first = recordings.cases[0];
 if (!first) throw Error("Missing first attribution fixture");

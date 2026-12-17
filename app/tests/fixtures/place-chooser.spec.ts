@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { routeLeads } from "../../test/leads-browser-fixture.mjs";
-import { lead, workspace } from "../../test/leads-workspace-fixture.mjs";
+import { routeLeads } from "../../test/leads-browser-fixture.ts";
+import { lead, workspace } from "../../test/leads-workspace-fixture.ts";
 
 for (const width of [1440, 390])
   for (const theme of ["light", "dark"]) {

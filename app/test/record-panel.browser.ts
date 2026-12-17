@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import { build } from "esbuild";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import type { RecordPanelFixture } from "./fixtures/record-panel.ts";
 
 const origin = "http://127.0.0.1:8961";

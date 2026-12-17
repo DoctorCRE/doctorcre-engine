@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { profile, screens, tasks, runTaskScenario, applyPhoneProfile, seedPerformanceScreen } from './performance-scenarios.mjs';
 import { ownedServer as startFixtureServer } from '../test/fixture-probe.ts';
-import { directoryFixture } from '../test/fixtures/vendor-directory.synthetic.mjs';
+import { directoryFixture } from '../test/fixtures/vendor-directory.synthetic.ts';
 
 export function collectScriptResponses(page) {
   const scripts = new Map();

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
 
 // Design rules 1 and 4: sizes follow the pointer, not the width. A mouse or trackpad gets 14px body text and
 // 28px controls at any width; a touch screen gets 16px and 44px touch targets.

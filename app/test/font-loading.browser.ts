@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const app = new URL("../", import.meta.url);
 const fontPath = "/css/fonts/InterVariable.woff2";

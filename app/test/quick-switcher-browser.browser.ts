@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { animationsSettled, chromium } from './browser-harness.mjs';
+import { animationsSettled, chromium } from './browser-harness.ts';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 
 const server = await startFixtureServer();

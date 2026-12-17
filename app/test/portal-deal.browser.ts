@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const origin = "https://portal.example.test";
 const id = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;

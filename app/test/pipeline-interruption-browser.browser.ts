@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
-import { chromium, waitForAsync, settles } from './browser-harness.mjs';
+import { chromium, waitForAsync, settles } from './browser-harness.ts';
 const root = new URL('../', import.meta.url);
 async function open(t, path = '/deals', time = undefined, rename = null) {
   const browser = await chromium.launch(); t.after(() => browser.close());

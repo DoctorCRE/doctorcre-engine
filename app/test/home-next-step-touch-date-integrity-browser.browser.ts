@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { exerciseHomeDates, syntheticBoard } from "../scripts/prove-home-next-step-touch-date-integrity.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 // The fixture value carries fields the declared type leaves out.
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 

@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Page, Route, WebSocketRoute } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });

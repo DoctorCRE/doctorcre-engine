@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 async function requiredText(locator: Locator) {
   const text = await locator.textContent();
@@ -15,7 +15,7 @@ const {
   waitForAsync,
 }: {
   waitForAsync<T>(page: Page, predicate: (arg: T) => boolean | Promise<boolean>, arg?: T): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 // v2 controls are 28px on a fine pointer (tokens.css sets --touch to 28px there) and 44px on touch.
 const controlFloor = (width: number) => (width > 760 ? 28 : 44);
 

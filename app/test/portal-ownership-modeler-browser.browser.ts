@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { componentDocument, chromium } from './browser-harness.mjs';
+import { componentDocument, chromium } from './browser-harness.ts';
 import { CHROMIUM_SAFETY_ARGS } from '../scripts/chromium-safety-args.mjs';
 import { readFile } from 'node:fs/promises';
 const publication = JSON.parse(await readFile(new URL('./fixtures/ownership/example-health.market-study.json',import.meta.url)));

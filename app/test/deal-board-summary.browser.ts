@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import type { Locator } from "playwright";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 
 function renderedText(locator: Locator) {

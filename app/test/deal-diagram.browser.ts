@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import type { ClientDeal, DiagramClient } from "../src/ui/deal-diagram.tsx";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 
 const shots = "out/test-artifacts/deal-diagram";
 await mkdir(shots, { recursive: true });

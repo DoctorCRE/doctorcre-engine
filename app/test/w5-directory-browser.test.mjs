@@ -1,9 +1,9 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
-import { chromium, settles, waitForAsync } from './browser-harness.mjs';
+import { chromium, settles, waitForAsync } from './browser-harness.ts';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { directoryFixture } from './fixtures/vendor-directory.synthetic.mjs';
+import { directoryFixture } from './fixtures/vendor-directory.synthetic.ts';
 let server, origin;
 // One vendor's read, never the category summary the tabs read beside it.
 const VENDOR_RECORD=/\/api\/v1\/business\/vendors\/[0-9a-f-]{36}(?:\?|$)/;

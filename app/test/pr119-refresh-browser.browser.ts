@@ -1,7 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chromium, settles, waitForAsync, returnToTab } from './browser-harness.mjs';
+import { chromium, settles, waitForAsync, returnToTab } from './browser-harness.ts';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 import { createFixtureClient } from '../js/fixture-client.js';
 let server, origin;

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
-import { animationsSettled, chromium, settles } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
-import { detail } from "./leads-workspace-fixture.mjs";
+import { animationsSettled, chromium, settles } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
+import { detail } from "./leads-workspace-fixture.ts";
 
 const renderedText = "innerText";
 

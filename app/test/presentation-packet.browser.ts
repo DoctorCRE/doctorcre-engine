@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { renderTourPacket } from "../../engine/deals/presentation/packet/render.ts";
 import { renderTourPacketHtml } from "../../engine/deals/presentation/packet/template.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import {
   buildMultiPageUnavailableRouteFixture,
   buildRichTourPacketFixture,

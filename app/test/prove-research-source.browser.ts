@@ -13,7 +13,7 @@ import { chromium } from "../scripts/proof-browser.mjs";
 import { prove } from "../scripts/prove-research-source.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import recording from "./fixtures/research-source/recordings.json" with { type: "json" };
-import { emptyQuietFollowUps } from "./leads-workspace-fixture.mjs";
+import { emptyQuietFollowUps } from "./leads-workspace-fixture.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { unreachableCdpEndpoint } from "./unreachable-cdp-fixture.ts";
 

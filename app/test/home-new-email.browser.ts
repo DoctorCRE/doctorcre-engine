@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
-import { quietLiveSocket } from "./browser-harness.mjs";
-import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
+import { quietLiveSocket } from "./browser-harness.ts";
+import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
 
 prepareHome();
 const doc = "/api/engine/doc";

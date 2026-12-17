@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const firstDeal = { id: "1", name: "Example Orthodontics", owner: "joe", phase: "pending" };
 const deals = [

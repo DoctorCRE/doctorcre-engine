@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
-import { chromium } from './browser-harness.mjs';
+import { chromium } from './browser-harness.ts';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 import { installFixture, observe, opening } from '../scripts/prove-inbox-snooze-exact-preview.ts';
 let out;

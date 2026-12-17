@@ -13,7 +13,7 @@ import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "../scripts/proof-browser.mjs";
 import { prove } from "../scripts/prove-research-kind-filter.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { emptyQuietFollowUps } from "./leads-workspace-fixture.mjs";
+import { emptyQuietFollowUps } from "./leads-workspace-fixture.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { commandError } from "./proof-cli-result.ts";
 import { required } from "./test-values.ts";

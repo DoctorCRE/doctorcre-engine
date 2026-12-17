@@ -6,8 +6,8 @@ import { validateLeadWorkspace } from "../js/leads-client.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { parseReachability } from "../src/ui/lead-reachability.ts";
-import { chromium } from "./browser-harness.mjs";
-import { chooseFilter } from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { chooseFilter } from "./leads-browser-fixture.ts";
 
 test("views, keyboard selection, refresh, source change and retirement at both widths and themes", async (t) => {
   const recording = JSON.parse(

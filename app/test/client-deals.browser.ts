@@ -3,9 +3,9 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Locator, Page, Route } from "playwright";
 import type { ClientDeal } from "../src/ui/deal-diagram.tsx";
-import { chromium, settles } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 const shots = "out/test-artifacts/client-deals";
 await mkdir(shots, { recursive: true });

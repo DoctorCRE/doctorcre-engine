@@ -5,7 +5,7 @@ import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
 import type { mountDealChecklist } from "../src/ui/deal-checklist.tsx";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import recording from "./fixtures/checklist-outstanding/recordings.json" with { type: "json" };
 
 type PipelineModule = {

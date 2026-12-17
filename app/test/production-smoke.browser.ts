@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import test from "node:test";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { RELEASE_IDENTITY } from "../smoke/production/release-identity.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 
 // The production journeys run against the live app after every release

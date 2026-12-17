@@ -9,7 +9,7 @@ import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { isRecord } from "../src/ui/home/record.ts";
-import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.ts";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 

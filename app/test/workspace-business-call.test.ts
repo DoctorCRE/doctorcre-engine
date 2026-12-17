@@ -13,7 +13,7 @@ const activityId = "00000000-0000-4000-8000-000000000050";
 const summary = "Discussed synthetic financing options.";
 const html = await readFile(new URL("../business.html", import.meta.url), "utf8");
 await ensureBrowserAssets();
-const { directoryFixture } = await import("./fixtures/vendor-directory.synthetic.mjs");
+const { directoryFixture } = await import("./fixtures/vendor-directory.synthetic.ts");
 const {
   outputFiles: [entry],
 } = await build({

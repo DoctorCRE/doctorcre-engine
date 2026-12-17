@@ -14,7 +14,7 @@ import {
   observeDelivery,
   observeOnPage,
 } from "../scripts/prove-notification-device-delivery-unknown.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { moduleExports, required } from "./test-values.ts";
 
 const model = moduleExports<NotificationModel>(

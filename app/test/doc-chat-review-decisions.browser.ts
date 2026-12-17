@@ -10,7 +10,7 @@ import {
   type MaterializeDebrief,
   type UndoDebrief,
 } from "../../shared/doc-debrief.ts";
-import { pausedClock } from "./browser-harness.mjs";
+import { pausedClock } from "./browser-harness.ts";
 import {
   answeredTurn,
   confirmationPath,

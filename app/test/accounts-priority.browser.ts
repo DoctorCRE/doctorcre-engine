@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
 import { isRecord } from "../src/ui/home/record.ts";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, WAIT_MS } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 
 async function renderedText(locator: Locator): Promise<string> {

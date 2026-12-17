@@ -3,9 +3,9 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
-import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.mjs";
-import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.ts";
+import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
 
 const dealId = "00000000-0000-4000-8000-000000000301";
 const directoryId = "00000000-0000-4000-8000-000000000001";

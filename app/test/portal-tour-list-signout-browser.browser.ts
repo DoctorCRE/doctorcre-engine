@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { readFileSync, mkdirSync } from 'node:fs';
 import axe from 'axe-core';
-import { chromium, webkit } from './browser-harness.mjs';
+import { chromium, webkit } from './browser-harness.ts';
 
 const properties = JSON.parse(readFileSync('test/fixtures/portal-tour-list.market-study.json')).properties;
 const css = readFileSync('css/tokens.css', 'utf8') + readFileSync('portal/tour-list.css', 'utf8');

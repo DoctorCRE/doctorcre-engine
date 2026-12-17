@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { after, before, type TestContext } from "node:test";
 import type { Locator } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
-import { detail as leadDetail } from "./leads-workspace-fixture.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
+import { detail as leadDetail } from "./leads-workspace-fixture.ts";
 
 const root = new URL("../", import.meta.url);
 const evidence = new URL("out/test-artifacts/note-record-links/", root).pathname;

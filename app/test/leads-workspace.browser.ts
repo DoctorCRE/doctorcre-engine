@@ -4,8 +4,8 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import type { Locator } from "playwright";
 import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
-import { chromium, settles } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
+import { chromium, settles } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
 import { required } from "./test-values.ts";
 
 function renderedText(locator: Locator) {
@@ -113,7 +113,7 @@ const {
     row: T,
   ): T & { correspondence: Record<string, unknown>[]; stage_history: object[] };
   id(n: number): string;
-} = await import(new URL("./leads-workspace-fixture.mjs", import.meta.url).href);
+} = await import(new URL("./leads-workspace-fixture.ts", import.meta.url).href);
 const {
   createLeadBoardClient,
 }: {

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { chromium } from './browser-harness.mjs';
+import { chromium } from './browser-harness.ts';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { directoryFixture } from './fixtures/vendor-directory.synthetic.mjs';
-import { detail, emptyQuietFollowUps, leads, workspace } from './leads-workspace-fixture.mjs';
+import { directoryFixture } from './fixtures/vendor-directory.synthetic.ts';
+import { detail, emptyQuietFollowUps, leads, workspace } from './leads-workspace-fixture.ts';
 import { SAVED_VIEWS_KEY } from '../js/search-model.js';
 const scopedViewsKey = `${SAVED_VIEWS_KEY}:joe`;
 

@@ -4,7 +4,7 @@ import test from "node:test";
 import type { Page } from "playwright";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 import type { mountDealTours as MountDealTours } from "../src/ui/deal-tours.tsx";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, WAIT_MS } from "./browser-harness.ts";
 
 test("retired tour workspace refuses UI re-entry after session invalidation", async (t) => {
   const bundle = await uiBundle((path) => readFile(new URL("../" + path, import.meta.url), "utf8"));

@@ -4,7 +4,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { startFixture } from "../scripts/fixture-http.mjs";
-import { chromium, pausedClock, settles } from "./browser-harness.mjs";
+import { chromium, pausedClock, settles } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { record, required } from "./test-values.ts";
 
@@ -14,7 +14,7 @@ const {
   webkitSkipReason,
 }: {
   webkitSkipReason(platform: string, version: string): false | string;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 test("WebKit skips macOS 27 and newer without disabling Linux CI or older Macs", () => {
   for (const version of ["27.0.1", "28.0"]) {
@@ -78,7 +78,7 @@ test("browser fixtures provide a live channel handshake and heartbeat on reconne
 });
 
 test("the after-hook closes successful browsers even when a cached launch rejected", async () => {
-  const harness = new URL("./browser-harness.mjs", import.meta.url).href;
+  const harness = new URL("./browser-harness.ts", import.meta.url).href;
   const script = `
     import { after, test } from 'node:test';
     import assert from 'node:assert/strict';
@@ -135,7 +135,7 @@ test("a stalled lease close fails and the pool can launch another browser", asyn
 });
 
 test("the file after-hook fails the worker when browser shutdown stalls", async () => {
-  const harness = new URL("./browser-harness.mjs", import.meta.url).href;
+  const harness = new URL("./browser-harness.ts", import.meta.url).href;
   const script = `
     import { mock, test } from 'node:test';
     import { chromium } from ${JSON.stringify(harness)};
@@ -257,7 +257,7 @@ for (const stall of ["route handler", "context close"]) {
 }
 
 test("a context-close error fails the routed page test hook", async () => {
-  const harness = new URL("./browser-harness.mjs", import.meta.url).href;
+  const harness = new URL("./browser-harness.ts", import.meta.url).href;
   const script = `
     import { test } from 'node:test';
     import { chromium } from ${JSON.stringify(harness)};

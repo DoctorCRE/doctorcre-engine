@@ -4,7 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import type { Page } from "playwright";
 import type { DocumentsTransport } from "../src/ui/portal/documents.tsx";
-import { chromium, settles } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.ts";
 
 const renderedText = "innerText";
 

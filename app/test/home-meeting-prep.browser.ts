@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import axe from "axe-core";
-import { animationsSettled } from "./browser-harness.mjs";
+import { animationsSettled } from "./browser-harness.ts";
 import { coveredReminder, meetingPrep } from "./fixtures/home-meeting-prep.ts";
 import {
   answerMoveQuestion,

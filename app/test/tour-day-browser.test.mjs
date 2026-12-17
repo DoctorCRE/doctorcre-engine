@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appAssetSnapshot } from '../scripts/fixture-app-assets.mjs';
 import { startWorkerFixture } from '../scripts/fixture-http.mjs';
-import { chromium } from './browser-harness.mjs';
+import { chromium } from './browser-harness.ts';
 import { tourId } from './fixtures/tour-day.synthetic.ts';
 
 const deal = '22222222-2222-4222-8222-222222222222';

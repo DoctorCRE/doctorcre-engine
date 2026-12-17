@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, mkdir } from 'node:fs/promises';
 import { contrastRatio } from '../js/visual-system.js';
-import { chromium, animationsSettled } from './browser-harness.mjs';
+import { chromium, animationsSettled } from './browser-harness.ts';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 const callMarkup = await readFile(new URL('../calls.html', import.meta.url), 'utf8');
 let browser, server;

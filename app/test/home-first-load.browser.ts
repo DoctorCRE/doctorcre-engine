@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
-import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
+import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
 
 prepareHome();
 

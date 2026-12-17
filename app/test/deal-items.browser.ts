@@ -7,7 +7,7 @@ import type { Request } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 // v2 controls are 28px on a fine pointer (tokens.css sets --touch to 28px there) and 44px on touch.
 const controlFloor = (width: number) => (width > 760 ? 28 : 44);

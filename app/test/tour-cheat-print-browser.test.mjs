@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, pausedClock } from './browser-harness.mjs';
+import { chromium, pausedClock } from './browser-harness.ts';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 import { detail, tourId } from './fixtures/tour-day.synthetic.ts';
 import { buildArtifact } from '../scripts/artifact.mjs';

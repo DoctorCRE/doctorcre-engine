@@ -1,8 +1,8 @@
 import test from "node:test";
 import { expect } from "@playwright/test";
-import { chromium } from "./browser-harness.mjs";
-import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
-import { lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
+import { lead, workspace } from "./leads-workspace-fixture.ts";
 
 const groups = [
   ["hot-leads", "Hot Leads", [1, 2]],

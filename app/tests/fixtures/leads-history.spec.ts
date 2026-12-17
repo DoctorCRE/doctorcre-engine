@@ -1,6 +1,6 @@
 import { expect, type Page, test, type WebSocketRoute } from "@playwright/test";
-import { routeLeads } from "../../test/leads-browser-fixture.mjs";
-import { detail, id, lead, workspace } from "../../test/leads-workspace-fixture.mjs";
+import { routeLeads } from "../../test/leads-browser-fixture.ts";
+import { detail, id, lead, workspace } from "../../test/leads-workspace-fixture.ts";
 
 const name = "Dr. Example 1";
 const liveFixture = { engineSignIn: true };

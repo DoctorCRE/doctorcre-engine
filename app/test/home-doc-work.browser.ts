@@ -3,8 +3,8 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../shared/doc-work-wire.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { chromium, quietLiveSocket } from "./browser-harness.mjs";
-import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.mjs";
+import { chromium, quietLiveSocket } from "./browser-harness.ts";
+import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
 
 prepareHome();
 const workPath = "**/api/engine/doc/work";

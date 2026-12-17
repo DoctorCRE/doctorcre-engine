@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
-import { chromium } from "./browser-harness.mjs";
-import type * as LeadsFixture from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import type * as LeadsFixture from "./leads-browser-fixture.ts";
 
 const renderedText = "innerText";
 
@@ -19,7 +19,7 @@ const {
       getBoard: () => Promise<ReturnType<NonNullable<FixtureOptions["getBoard"]>>>;
     },
   ): Promise<void>;
-} = await import(new URL("./leads-browser-fixture.mjs", import.meta.url).href);
+} = await import(new URL("./leads-browser-fixture.ts", import.meta.url).href);
 
 type Recording = {
   leads: [{ id: string }, ...{ id: string }[]];

@@ -3,11 +3,11 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import { build } from "esbuild";
 import type { Page } from "playwright";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
-import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
-import { id, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
+import { id, lead, workspace } from "./leads-workspace-fixture.ts";
 
 const fixture = `
   import { mountDirectorySelection } from "./src/ui/directory-selection.ts";

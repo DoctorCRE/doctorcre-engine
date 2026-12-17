@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "@playwright/test";
-import { routeLeads } from "../../test/leads-browser-fixture.mjs";
-import { workspace } from "../../test/leads-workspace-fixture.mjs";
+import { routeLeads } from "../../test/leads-browser-fixture.ts";
+import { workspace } from "../../test/leads-workspace-fixture.ts";
 
 test.use({ baseURL: "http://localhost" });
 test.beforeEach(async ({ page }) => {

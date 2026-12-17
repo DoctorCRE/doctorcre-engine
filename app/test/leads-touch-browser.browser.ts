@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';import assert from 'node:assert/strict';import { chromium, pausedClock } from './browser-harness.mjs';
-import {routeLeads} from './leads-browser-fixture.mjs';
-import { workspace } from './leads-workspace-fixture.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import { chromium, pausedClock } from './browser-harness.ts';
+import {routeLeads} from './leads-browser-fixture.ts';
+import { workspace } from './leads-workspace-fixture.ts';
 
 for (const width of [320, 390]) test(`Slice A market filters and lead rows have separate 44px phone targets at ${width}`, async t => {
  const browser = await chromium.launch(); t.after(() => browser.close());

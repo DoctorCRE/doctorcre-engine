@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { appAssetSnapshot } from '../scripts/fixture-app-assets.mjs';
 import { handleDoctorcreRequest } from '../src/worker.js';
-import { workspace, detail, emptyQuietFollowUps } from './leads-workspace-fixture.mjs';
+import { workspace, detail, emptyQuietFollowUps } from './leads-workspace-fixture.ts';
 import { FixtureHtmlRewriter } from './fixtures/worker-html.ts';
 
 Object.defineProperty(globalThis, 'HTMLRewriter', { configurable: true, value: FixtureHtmlRewriter });

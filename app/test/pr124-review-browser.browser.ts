@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chromium, waitForAsync } from './browser-harness.mjs';
+import { chromium, waitForAsync } from './browser-harness.ts';
 const root = new URL('../', import.meta.url);
 const phases = ['On Deck', 'Research', 'Site selection', 'Negotiation', 'Legal', 'Diligence', 'Closing', 'Closed'];
 async function open(t, { width = 1440, reducedMotion = 'no-preference', many = false, query = '' } = {}) {

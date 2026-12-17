@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
-import { animationsSettled, chromium, waitForAsync, settles, WAIT_MS, returnToTab } from './browser-harness.mjs';
+import { animationsSettled, chromium, waitForAsync, settles, WAIT_MS, returnToTab } from './browser-harness.ts';
 import { createFixtureClient } from '../js/fixture-client.js';
-import { workspace, detail, id, emptyQuietFollowUps } from './leads-workspace-fixture.mjs';
+import { workspace, detail, id, emptyQuietFollowUps } from './leads-workspace-fixture.ts';
 const root = new URL('../', import.meta.url);
 const contract = (await import("../js/routes.js")).routeContract;
 async function open(t,{holdPipelineBoot=false,width=1440,height=960,hasTouch=false,motion='no-preference',clock=false,deniedStorage=false,events=[],timezoneId='America/Chicago',now='2026-10-01T15:00:00Z'}={}) {

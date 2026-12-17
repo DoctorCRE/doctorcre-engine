@@ -3,10 +3,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
 import type { Page, WebSocketRoute } from "playwright";
-import { chromium, settles } from "./browser-harness.mjs";
-import type * as LeadsFixture from "./leads-browser-fixture.mjs";
-import { chooseFilter } from "./leads-browser-fixture.mjs";
-import { detail, id, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium, settles } from "./browser-harness.ts";
+import type * as LeadsFixture from "./leads-browser-fixture.ts";
+import { chooseFilter } from "./leads-browser-fixture.ts";
+import { detail, id, workspace } from "./leads-workspace-fixture.ts";
 
 const renderedText = "innerText";
 
@@ -16,7 +16,7 @@ const {
   routeLeads,
 }: {
   routeLeads(page: Page, options?: FixtureOptions & { onWrite?: (request: LeadWrite) => void }): Promise<void>;
-} = await import(new URL("./leads-browser-fixture.mjs", import.meta.url).href);
+} = await import(new URL("./leads-browser-fixture.ts", import.meta.url).href);
 
 declare const axe: Pick<typeof import("axe-core"), "run">;
 

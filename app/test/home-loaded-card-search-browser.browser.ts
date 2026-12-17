@@ -10,7 +10,7 @@ import type { Locator } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import type { Snapshot } from "../src/ui/home/inbox.tsx";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
 
@@ -142,7 +142,7 @@ async function setup(t: TestContext, width = 1440, theme = "light", review = fal
 }
 for (const destination of ["00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000099", "bad"])
   test(`watch Home source selects exact client or visibly refuses ${destination}`, async (t) => {
-    const { directoryFixture } = await import("./fixtures/vendor-directory.synthetic.mjs");
+    const { directoryFixture } = await import("./fixtures/vendor-directory.synthetic.ts");
     const { page, fixture, update } = await setup(t);
     const card = {
       ...required(fixture.snapshot.items[0]),

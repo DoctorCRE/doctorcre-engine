@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect, type Locator } from "@playwright/test";
-import { pausedClock } from "./browser-harness.mjs";
+import { pausedClock } from "./browser-harness.ts";
 import {
   answeredTurn,
   confirmationPath,

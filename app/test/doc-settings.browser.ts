@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import type { Voice, VoiceChange } from "../../shared/doc-voice-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 

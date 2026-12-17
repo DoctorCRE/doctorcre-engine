@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { expect, test, type WebSocketRoute } from "@playwright/test";
-import { routeLeads } from "../../test/leads-browser-fixture.mjs";
-import { lead, workspace } from "../../test/leads-workspace-fixture.mjs";
+import { routeLeads } from "../../test/leads-browser-fixture.ts";
+import { lead, workspace } from "../../test/leads-workspace-fixture.ts";
 
 for (const width of [390, 1440])
   for (const theme of ["light", "dark"]) {

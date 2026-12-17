@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const fixture = JSON.parse(await readFile("test/fixtures/portal-demographics-core.market-study.json", "utf8"));
 const css = (await readFile("css/tokens.css", "utf8")) + (await readFile("portal/demographics-core.css", "utf8"));

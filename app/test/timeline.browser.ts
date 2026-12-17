@@ -19,7 +19,7 @@ import type {
   TimelineStep,
   TimelineTodo,
 } from "../src/ui/timeline.tsx";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 // A made-up lease deal's plan: phases folding over to-dos, steps and critical dates.
 const doneTodo = (

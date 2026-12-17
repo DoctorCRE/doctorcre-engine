@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { build } from "esbuild";
 import type { Page } from "playwright";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 
 const DEAL_ID = "00000000-0000-4000-8000-00000000d169";
 const JOE_ID = "00000000-0000-4000-8000-0000000000a1";

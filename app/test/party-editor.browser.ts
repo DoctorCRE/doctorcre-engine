@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import type { Locator, Page, Route } from "playwright";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 let sharedServer: ReturnType<typeof ownedServer> | undefined;
 const startFixtureServer = () => (sharedServer ??= ownedServer());

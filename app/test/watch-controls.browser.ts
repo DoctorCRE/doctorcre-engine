@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { Ajv } from "ajv";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
 import { parseWatch, type Watch } from "../src/ui/watches/model.ts";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 import { subjectWatchV2ResponseSchema } from "./fixtures/watches/producer-schema.ts";
 
 const recordedValue: unknown = JSON.parse(

@@ -38,7 +38,7 @@ test("Home pulls only its browser cases, regressions and shared smoke", () => {
 		"test/app-shell-navigation.browser.ts",
 	])
 		assert.ok(selection.browser.includes(file), file);
-	assert.ok(!selection.browser.includes("test/leads-final-browser.test.mjs"));
+	assert.ok(!selection.browser.includes("test/leads-final-browser.browser.ts"));
 	assert.ok(
 		selection.regressions.includes(
 			"tests/regressions/qa-002-light-titles.e2e.ts",
@@ -117,7 +117,7 @@ test("single-screen paths select the owning specs for each supported screen", ()
 		[
 			"app/invoices.html",
 			"invoices",
-			"invoice-tracker-browser.test.mjs",
+			"invoice-tracker-browser.browser.ts",
 			"invoices-spatial.e2e.ts",
 		],
 	]) {

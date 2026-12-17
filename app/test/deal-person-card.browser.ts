@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
 const contactId = "party:00000000-0000-4000-8000-00000000b004";

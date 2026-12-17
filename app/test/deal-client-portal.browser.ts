@@ -6,7 +6,7 @@ import type { Locator, Page, Request as PlaywrightRequest } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const shots = process.env.CLIENT_PORTAL_SHOTS ?? "out/test-artifacts/deal-client-portal";
 await mkdir(shots, { recursive: true });

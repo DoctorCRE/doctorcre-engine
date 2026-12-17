@@ -271,7 +271,7 @@ for (const borrowed of [false, true])
 test("pure modules and ordinary globals are outside transport enforcement", () => {
   assert.deepEqual(
     checkProofSource(
-      "import { detail } from '../test/leads-workspace-fixture.mjs'; import { basename } from 'node:path'; const decoder = new TextDecoder(); process.exitCode = 0;",
+      "import { detail } from '../test/leads-workspace-fixture.ts'; import { basename } from 'node:path'; const decoder = new TextDecoder(); process.exitCode = 0;",
     ),
     [],
   );

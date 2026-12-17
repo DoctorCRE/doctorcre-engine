@@ -3,7 +3,7 @@ import test from "node:test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 test("Shell Retry declares its button owner and reconnects from text, decoration and keyboard", async (t) => {
   const server = await startWorkerFixture({
