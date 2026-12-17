@@ -15,7 +15,24 @@ import { toursSection } from "./tours.ts";
 import { websiteSection } from "./website.ts";
 
 type PortalBinding = { fetch: (request: Request) => Promise<Response> };
-type PortalAppEnv = { CLIENT_PORTAL: PortalBinding; ASSETS: PortalBinding };
+type PortalAppEnv = {
+  CLIENT_PORTAL: PortalBinding;
+  ASSETS: PortalBinding;
+  ENGINE?: PortalBinding | undefined;
+  APP_DOOR_KEY?: string | undefined;
+};
+
+const DOOR_HEADER = "x-doctorcre-door";
+
+function resolvePortalBinding(out: Headers, env: PortalAppEnv): PortalBinding {
+  const doorKey = env.APP_DOOR_KEY?.trim();
+  if (doorKey && env.ENGINE) {
+    out.set(DOOR_HEADER, doorKey);
+    return env.ENGINE;
+  }
+  out.delete(DOOR_HEADER);
+  return env.CLIENT_PORTAL;
+}
 
 function portalSignal(request: Request, timeoutMs = 15_000) {
   return AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
@@ -279,12 +296,13 @@ export async function handlePortalHost(request: Request, env: PortalAppEnv) {
       .map((part) => part.trim())
       .filter((part) => cookies.has(part.slice(0, part.indexOf("="))));
     if (portalCookies?.length) out.set("Cookie", portalCookies.join("; "));
+    const binding = resolvePortalBinding(out, env);
     const forwarded = new Request(request, {
       headers: out,
       redirect: "manual",
       signal: portalSignal(request, fileTransfer.test(path) ? 180_000 : 15_000),
     });
-    const response = await env.CLIENT_PORTAL.fetch(forwarded);
+    const response = await binding.fetch(forwarded);
     if (message && response.status >= 500)
       return secure(messageFailurePage(path, response.status, message), path, head);
     return secure(browser ? await renderPortal(request, env, response, path) : response, path, head);

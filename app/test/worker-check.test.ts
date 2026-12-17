@@ -9,7 +9,11 @@ type WorkerEnvironment<T extends Response | Upgrade = Response> = {
   APP_ENV?: string;
   GIT_SHA?: string;
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string } | undefined;
+  APP_DOOR_KEY?: string | undefined;
+  ENGINE?: Binding<T> | undefined;
   PARTNER_APP?: Binding<T> | undefined;
+  CLIENT_PORTAL_ORIGIN?: string;
+  CLIENT_PORTAL?: Binding;
   ASSETS?: Binding;
   MARKETING_INQUIRY_ORIGIN?: string;
   MARKETING_INQUIRY?: Binding;
@@ -104,7 +108,12 @@ test("the dedicated inquiry host forwards the original request and returns the b
       ...env,
       MARKETING_INQUIRY: {
         fetch: async (forwarded) => {
-          assert.equal(forwarded, inquiry);
+          assert.equal(forwarded.url, inquiry.url);
+          assert.equal(forwarded.method, inquiry.method);
+          assert.equal(forwarded.headers.get("origin"), origin);
+          assert.equal(forwarded.headers.get("cookie"), "__Host-inquiry_form=fixture");
+          assert.equal(forwarded.headers.get("cf-connecting-ip"), "192.0.2.1");
+          assert.equal(forwarded.headers.get("x-doctorcre-door"), null);
           assert.equal(await forwarded.text(), "name=Example");
           return thanks;
         },
@@ -115,7 +124,13 @@ test("the dedicated inquiry host forwards the original request and returns the b
   assert.equal((await handleDoctorcreRequest(inquiry, env)).status, 503);
 });
 
-function environment({ partnerApp, assets }: { partnerApp?: Binding; assets?: Binding } = {}): WorkerEnvironment {
+function environment({
+  partnerApp,
+  assets,
+}: {
+  partnerApp?: Binding;
+  assets?: Binding;
+} = {}): Omit<WorkerEnvironment, "ENGINE"> {
   return {
     APP_ENV: "staging",
     GIT_SHA: "1".repeat(40),
@@ -1101,3 +1116,416 @@ test("only a passed gate's HTML carries the session", async (t) => {
 });
 
 const json401 = () => Response.json({ error: "not_authenticated" }, { status: 401 });
+
+test("placed Engine door routes partner HTTP and live WebSocket upgrades and strips spoofed door headers", async () => {
+  const origin = `https://${HOST}`;
+  const doorKey = "synthetic-door-secret";
+  const session = "__Host-doctorcre_session=fixture";
+
+  const engineCalls: Request[] = [];
+  const partnerCalls: Request[] = [];
+  const engine: Binding = {
+    fetch: async (req) => {
+      engineCalls.push(req);
+      return Response.json({ via: "engine" });
+    },
+  };
+  const partner: Binding = {
+    fetch: async (req) => {
+      partnerCalls.push(req);
+      return Response.json({ via: "partner" });
+    },
+  };
+
+  const withDoor = await handleDoctorcreRequest(
+    request("/api/engine/deals", {
+      headers: { origin, cookie: session, "x-doctorcre-door": "spoofed" },
+    }),
+    { ...environment({ partnerApp: partner }), ENGINE: engine, APP_DOOR_KEY: `  ${doorKey}  ` },
+  );
+  assert.deepEqual(await withDoor.json(), { via: "engine" });
+  assert.equal(engineCalls.length, 1);
+  assert.equal(partnerCalls.length, 0);
+  assert.equal(required(engineCalls[0]).headers.get("x-doctorcre-door"), doorKey);
+  assert.equal(required(engineCalls[0]).headers.get("cookie"), session);
+
+  for (const key of [undefined, "", "   "]) {
+    const response = await handleDoctorcreRequest(
+      request("/api/engine/deals", {
+        headers: { origin, cookie: session, "x-doctorcre-door": "spoofed" },
+      }),
+      { ...environment({ partnerApp: partner }), ENGINE: engine, APP_DOOR_KEY: key },
+    );
+    assert.deepEqual(await response.json(), { via: "partner" });
+    assert.equal(required(partnerCalls.at(-1)).headers.get("x-doctorcre-door"), null);
+  }
+  assert.equal(engineCalls.length, 1);
+  assert.equal(partnerCalls.length, 3);
+
+  const withoutEngine = await handleDoctorcreRequest(
+    request("/api/engine/deals", { headers: { origin, cookie: session, "x-doctorcre-door": "spoofed" } }),
+    { ...environment({ partnerApp: partner }), APP_DOOR_KEY: doorKey },
+  );
+  assert.deepEqual(await withoutEngine.json(), { via: "partner" });
+  assert.equal(required(partnerCalls.at(-1)).headers.get("x-doctorcre-door"), null);
+
+  const upgrade: Upgrade = { status: 101, webSocket: new EventTarget() };
+  let wsRequest: Request | undefined;
+  const wsResponse = await handleDoctorcreRequest(
+    request("/api/engine/live?after=first%3A3", {
+      headers: {
+        upgrade: "websocket",
+        connection: "Upgrade",
+        origin,
+        cookie: session,
+        "sec-websocket-key": "synthetic-key",
+        "sec-websocket-version": "13",
+        "x-doctorcre-door": "spoofed",
+      },
+    }),
+    {
+      ...environment(),
+      APP_DOOR_KEY: doorKey,
+      ENGINE: {
+        fetch: async (req) => {
+          wsRequest = req;
+          return upgrade;
+        },
+      },
+      PARTNER_APP: {
+        fetch: async () => assert.fail("WebSocket upgrade bypassed placed Engine door"),
+      },
+    },
+  );
+  assert.equal(wsResponse, upgrade);
+  assert.equal(required(wsRequest).headers.get("x-doctorcre-door"), doorKey);
+  assert.equal(required(wsRequest).headers.get("upgrade"), "websocket");
+  assert.equal(required(wsRequest).headers.get("connection"), "Upgrade");
+  assert.equal(required(wsRequest).headers.get("sec-websocket-key"), "synthetic-key");
+  assert.equal(required(wsRequest).headers.get("sec-websocket-version"), "13");
+
+  let wsFallbackRequest: Request | undefined;
+  const wsFallback = await handleDoctorcreRequest(
+    request("/api/engine/live?after=first%3A3", {
+      headers: {
+        upgrade: "websocket",
+        connection: "Upgrade",
+        origin,
+        cookie: session,
+        "sec-websocket-key": "synthetic-key",
+        "sec-websocket-version": "13",
+        "x-doctorcre-door": "spoofed",
+      },
+    }),
+    {
+      ...environment(),
+      ENGINE: {
+        fetch: async () => assert.fail("WebSocket upgrade used Engine without APP_DOOR_KEY"),
+      },
+      PARTNER_APP: {
+        fetch: async (req) => {
+          wsFallbackRequest = req;
+          return upgrade;
+        },
+      },
+    },
+  );
+  assert.equal(wsFallback, upgrade);
+  assert.equal(required(wsFallbackRequest).headers.get("x-doctorcre-door"), null);
+});
+
+test("placed Engine door routes Own Claude forward and disconnect requests and strips spoofed headers", async () => {
+  const origin = `https://${HOST}`;
+  const doorKey = "synthetic-claude-door";
+  const session = "__Host-doctorcre_session=fixture";
+  const engineCalls: Request[] = [];
+  const partnerCalls: Request[] = [];
+  const engine: Binding = {
+    fetch: async (req) => {
+      engineCalls.push(req);
+      return Response.json({ ok: true });
+    },
+  };
+  const partner: Binding = {
+    fetch: async (req) => {
+      partnerCalls.push(req);
+      return Response.json({ ok: true });
+    },
+  };
+
+  const tokenReq = () =>
+    request("/auth/oauth2/token", {
+      method: "POST",
+      headers: {
+        authorization: "Basic c3ludGhldGlj",
+        "content-type": "application/x-www-form-urlencoded",
+        "x-doctorcre-door": "spoofed",
+      },
+      body: "grant_type=authorization_code",
+    });
+  const disconnectReq = () =>
+    request("/auth/claude-connections/conn-1/revoke", {
+      method: "POST",
+      headers: {
+        origin,
+        cookie: session,
+        "sec-fetch-site": "same-origin",
+        "x-carr-csrf": "fixture-csrf",
+        "x-doctorcre-door": "spoofed",
+      },
+    });
+
+  const doorEnv = { ...environment({ partnerApp: partner }), ENGINE: engine, APP_DOOR_KEY: doorKey };
+  assert.equal((await handleDoctorcreRequest(tokenReq(), doorEnv)).status, 200);
+  assert.equal((await handleDoctorcreRequest(disconnectReq(), doorEnv)).status, 200);
+  assert.equal(engineCalls.length, 2);
+  assert.equal(partnerCalls.length, 0);
+  assert.equal(required(engineCalls[0]).headers.get("x-doctorcre-door"), doorKey);
+  assert.equal(required(engineCalls[0]).headers.get("authorization"), "Basic c3ludGhldGlj");
+  assert.equal(required(engineCalls[1]).headers.get("x-doctorcre-door"), doorKey);
+  assert.equal(await required(engineCalls[1]).text(), "");
+
+  const fallbackEnv = { ...environment({ partnerApp: partner }), ENGINE: engine, APP_DOOR_KEY: "   " };
+  assert.equal((await handleDoctorcreRequest(tokenReq(), fallbackEnv)).status, 200);
+  assert.equal((await handleDoctorcreRequest(disconnectReq(), fallbackEnv)).status, 200);
+  assert.equal(engineCalls.length, 2);
+  assert.equal(partnerCalls.length, 2);
+  assert.equal(required(partnerCalls[0]).headers.get("x-doctorcre-door"), null);
+  assert.equal(required(partnerCalls[1]).headers.get("x-doctorcre-door"), null);
+});
+
+test("placed Engine door routes client portal requests and strips spoofed headers", async () => {
+  const portalOrigin = "https://portal.example.test";
+  const doorKey = "synthetic-portal-door";
+  const engineCalls: Request[] = [];
+  const portalCalls: Request[] = [];
+  const engine: Binding = {
+    fetch: async (req) => {
+      engineCalls.push(req);
+      return Response.json({ nonce: "n1", siteKey: "k1", action: "a1", next: "" });
+    },
+  };
+  const clientPortal: Binding = {
+    fetch: async (req) => {
+      portalCalls.push(req);
+      return Response.json({ nonce: "n2", siteKey: "k2", action: "a2", next: "" });
+    },
+  };
+  const portalReq = () =>
+    new Request(`${portalOrigin}/sign-in`, {
+      headers: { accept: "application/json", "x-doctorcre-door": "spoofed" },
+    });
+
+  const viaDoor = await handleDoctorcreRequest(portalReq(), {
+    ...environment(),
+    CLIENT_PORTAL_ORIGIN: portalOrigin,
+    CLIENT_PORTAL: clientPortal,
+    ENGINE: engine,
+    APP_DOOR_KEY: `  ${doorKey}  `,
+  });
+  assert.equal(viaDoor.status, 200);
+  assert.equal(engineCalls.length, 1);
+  assert.equal(portalCalls.length, 0);
+  assert.equal(required(engineCalls[0]).headers.get("x-doctorcre-door"), doorKey);
+
+  for (const key of [undefined, "   "]) {
+    const fallback = await handleDoctorcreRequest(portalReq(), {
+      ...environment(),
+      CLIENT_PORTAL_ORIGIN: portalOrigin,
+      CLIENT_PORTAL: clientPortal,
+      ENGINE: engine,
+      APP_DOOR_KEY: key,
+    });
+    assert.equal(fallback.status, 200);
+    assert.equal(required(portalCalls.at(-1)).headers.get("x-doctorcre-door"), null);
+  }
+  const missingEngine = await handleDoctorcreRequest(portalReq(), {
+    ...environment(),
+    CLIENT_PORTAL_ORIGIN: portalOrigin,
+    CLIENT_PORTAL: clientPortal,
+    APP_DOOR_KEY: doorKey,
+  });
+  assert.equal(missingEngine.status, 200);
+  assert.equal(required(portalCalls.at(-1)).headers.get("x-doctorcre-door"), null);
+  assert.equal(engineCalls.length, 1);
+  assert.equal(portalCalls.length, 3);
+});
+
+test("placed Engine door routes marketing inquiry requests, strips spoofed headers, and preserves 503 fallback", async () => {
+  const origin = "https://go.example.test";
+  const doorKey = "synthetic-inquiry-door";
+  const makeInquiry = () =>
+    new Request(`${origin}/inquire/aud0001`, {
+      method: "POST",
+      headers: {
+        origin,
+        cookie: "__Host-inquiry_form=fixture",
+        "cf-connecting-ip": "192.0.2.1",
+        "x-doctorcre-door": "spoofed-by-caller",
+      },
+      body: "name=Example",
+    });
+
+  const engineCalls: Request[] = [];
+  const inquiryCalls: Request[] = [];
+  const engine: Binding = {
+    fetch: async (req) => {
+      engineCalls.push(req);
+      assert.equal(await req.text(), "name=Example");
+      return new Response(null, { status: 303, headers: { location: "/inquire/aud0001/thanks" } });
+    },
+  };
+  const inquiryBinding: Binding = {
+    fetch: async (req) => {
+      inquiryCalls.push(req);
+      assert.equal(await req.text(), "name=Example");
+      return new Response(null, { status: 303, headers: { location: "/inquire/aud0001/thanks" } });
+    },
+  };
+
+  const viaDoor = await handleDoctorcreRequest(makeInquiry(), {
+    MARKETING_INQUIRY_ORIGIN: origin,
+    MARKETING_INQUIRY: inquiryBinding,
+    ENGINE: engine,
+    APP_DOOR_KEY: doorKey,
+  });
+  assert.equal(viaDoor.status, 303);
+  assert.equal(engineCalls.length, 1);
+  assert.equal(inquiryCalls.length, 0);
+  assert.equal(required(engineCalls[0]).headers.get("x-doctorcre-door"), doorKey);
+  assert.equal(required(engineCalls[0]).headers.get("cf-connecting-ip"), "192.0.2.1");
+
+  const doorOnly = await handleDoctorcreRequest(makeInquiry(), {
+    MARKETING_INQUIRY_ORIGIN: origin,
+    ENGINE: engine,
+    APP_DOOR_KEY: doorKey,
+  });
+  assert.equal(doorOnly.status, 303);
+  assert.equal(engineCalls.length, 2);
+
+  for (const key of [undefined, "   "]) {
+    const fallback = await handleDoctorcreRequest(makeInquiry(), {
+      MARKETING_INQUIRY_ORIGIN: origin,
+      MARKETING_INQUIRY: inquiryBinding,
+      ENGINE: engine,
+      APP_DOOR_KEY: key,
+    });
+    assert.equal(fallback.status, 303);
+    assert.equal(required(inquiryCalls.at(-1)).headers.get("x-doctorcre-door"), null);
+    assert.equal(required(inquiryCalls.at(-1)).headers.get("cf-connecting-ip"), "192.0.2.1");
+  }
+  const missingEngine = await handleDoctorcreRequest(makeInquiry(), {
+    MARKETING_INQUIRY_ORIGIN: origin,
+    MARKETING_INQUIRY: inquiryBinding,
+    APP_DOOR_KEY: doorKey,
+  });
+  assert.equal(missingEngine.status, 303);
+  assert.equal(required(inquiryCalls.at(-1)).headers.get("x-doctorcre-door"), null);
+  assert.equal(engineCalls.length, 2);
+  assert.equal(inquiryCalls.length, 3);
+
+  const unavailable = await handleDoctorcreRequest(makeInquiry(), {
+    MARKETING_INQUIRY_ORIGIN: origin,
+    APP_DOOR_KEY: doorKey,
+  });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("cache-control"), "no-store");
+});
+
+test("Server-Timing forwards through /api/engine/home/today and /mcp alongside version metadata", async () => {
+  const upstreamTiming = "db;dur=12, total;dur=35";
+  const cookie = "__Host-doctorcre_session=refreshed; Path=/; Secure";
+  const makeEnv = (headers: Record<string, string>, status = 200, withVersion = true) => ({
+    ...environment({
+      partnerApp: {
+        fetch: async () =>
+          Response.json(status === 200 ? { schema_version: "home-inbox.v5", items: [] } : { error: "draft_changed" }, {
+            status,
+            headers,
+          }),
+      },
+    }),
+    ...(withVersion ? {} : { CF_VERSION_METADATA: undefined }),
+  });
+
+  const homeToday = await handleDoctorcreRequest(
+    request("/api/engine/home/today"),
+    makeEnv({ "server-timing": upstreamTiming, "set-cookie": cookie }),
+  );
+  assert.equal(homeToday.status, 200);
+  assert.equal(homeToday.headers.get("server-timing"), `${upstreamTiming}, version;desc="version-one"`);
+  assert.deepEqual(homeToday.headers.getSetCookie(), [cookie]);
+
+  const homeTodayNoVersion = await handleDoctorcreRequest(
+    request("/api/engine/home/today"),
+    makeEnv({ "server-timing": upstreamTiming }, 200, false),
+  );
+  assert.equal(homeTodayNoVersion.headers.get("server-timing"), upstreamTiming);
+
+  const homeTodayNoTiming = await handleDoctorcreRequest(request("/api/engine/home/today"), makeEnv({}, 200, false));
+  assert.equal(homeTodayNoTiming.headers.get("server-timing"), null);
+
+  const homeTodayBlankTiming = await handleDoctorcreRequest(
+    request("/api/engine/home/today"),
+    makeEnv({ "server-timing": "   " }, 200, true),
+  );
+  assert.equal(homeTodayBlankTiming.headers.get("server-timing"), 'version;desc="version-one"');
+
+  const mcpCallReq = (name: string, args: Record<string, unknown>) =>
+    request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-carr-csrf": "synthetic" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+
+  const mcpSuccess = await handleDoctorcreRequest(
+    mcpCallReq("read-home-inbox-v5", {}),
+    makeEnv({ "server-timing": upstreamTiming, "set-cookie": cookie }),
+  );
+  assert.equal(mcpSuccess.status, 200);
+  assert.equal(mcpSuccess.headers.get("server-timing"), `${upstreamTiming}, version;desc="version-one"`);
+  assert.deepEqual(mcpSuccess.headers.getSetCookie(), [cookie]);
+
+  const id = "00000000-0000-4000-8000-000000000001";
+  const mcpError = await handleDoctorcreRequest(
+    mcpCallReq("retry-engine-home-draft", {
+      id,
+      idempotency_key: id,
+      version: 1,
+      attempt_id: id,
+      previous_attempt_id: id,
+    }),
+    makeEnv({ "server-timing": "db;dur=5, total;dur=14" }, 409),
+  );
+  assert.equal(mcpError.status, 200);
+  assert.equal(mcpError.headers.get("server-timing"), 'db;dur=5, total;dur=14, version;desc="version-one"');
+  const errorPayload: unknown = await mcpError.json();
+  assert.equal(
+    typeof errorPayload === "object" &&
+      errorPayload !== null &&
+      "result" in errorPayload &&
+      typeof errorPayload.result === "object" &&
+      errorPayload.result !== null &&
+      "isError" in errorPayload.result &&
+      errorPayload.result.isError,
+    true,
+  );
+
+  const mcpErrorNoVersion = await handleDoctorcreRequest(
+    mcpCallReq("retry-engine-home-draft", {
+      id,
+      idempotency_key: id,
+      version: 1,
+      attempt_id: id,
+      previous_attempt_id: id,
+    }),
+    makeEnv({ "server-timing": "db;dur=5, total;dur=14" }, 409, false),
+  );
+  assert.equal(mcpErrorNoVersion.headers.get("server-timing"), "db;dur=5, total;dur=14");
+
+  const localRefusal = await handleDoctorcreRequest(
+    mcpCallReq("retry-engine-home-draft", { id: "not-a-uuid" }),
+    makeEnv({ "server-timing": upstreamTiming }, 200, false),
+  );
+  assert.equal(localRefusal.headers.get("server-timing"), null);
+});
