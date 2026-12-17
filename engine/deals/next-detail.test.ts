@@ -761,7 +761,7 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 		deal_summary: {
 			headline: "Open offer from Example Contact",
 			narrative: `Next: Review proposal ${id(923)}.`,
-			last_note: null,
+			last_note: "Meeting planned for Jan 17, 2025",
 			context_line: `Next: Review proposal ${id(923)}`,
 			waiting_on: null,
 			open_issues: [],

@@ -332,6 +332,7 @@ function movement(facts: DealSummaryFacts) {
 // Link captures are filing records, not something anyone said.
 const LINK_CAPTURE = /^links from /i;
 
+// Unlike movement, any age counts, so a quiet or closed deal still shows what was last said.
 function lastNote(facts: DealSummaryFacts) {
 	const { thread, correspondence, activities, today } = facts;
 	const notes = thread
@@ -358,7 +359,7 @@ function lastNote(facts: DealSummaryFacts) {
 		({ happened_at }) => happened_at,
 	);
 	const at = latest?.happened_at;
-	if (!latest || !at || stamp(at) < arcStart(today)) return null;
+	if (!latest || !at) return null;
 	if (latest.kind === "email") return emailLine(latest, facts, NOTE_MAX);
 	const on = shortDay(at, today);
 	const line = lead(
