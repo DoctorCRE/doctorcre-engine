@@ -3,6 +3,7 @@ import type { DocEventKind } from "../shared/doc-work.ts";
 import { isoMillis } from "./answer.ts";
 import { autoReply } from "./commitments.ts";
 import { activeOpenDeal, partnerAddress } from "./deals/attention.ts";
+import { selectDateCriticalDates } from "./deals/date-warnings.ts";
 import { leaseCandidateOf, leaseReadingsOf } from "./deals/lease-candidate.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
 import { responseOwners } from "./marketing/inquiries/policy.ts";
@@ -274,6 +275,12 @@ export async function sweepDocEvents(
 ) {
 	const pairs = await developmentPairs(tx);
 	const signed = await signedPdfIds(tx);
+	const openDates = selectDateCriticalDates(
+		tx,
+		sql<string>`(${now.toISOString()}::timestamptz at time zone 'America/Chicago')::date`,
+	)
+		.where("cd.status", "=", "open")
+		.select(["cd.id", "cd.kind", "cd.due_on", "d.owner_user_id"]);
 	// Count backwards from Central midnight so weekends and DST never add a business day.
 	const { rows } = await sql<DocEvent>`
 		with local_day as (
@@ -290,10 +297,10 @@ export async function sweepDocEvents(
 			) weekdays group by today
 		), sources as (
 			select 'date_ahead:' || cd.id || ':' || cd.due_on || ':' || (cd.due_on - clock.today) as occurrence_key,
-				'date_ahead' as kind, d.owner_user_id, 'critical_date' as record_kind, cd.id as record_id,
+				'date_ahead' as kind, cd.owner_user_id, 'critical_date' as record_kind, cd.id as record_id,
 				cd.due_on::timestamp at time zone 'America/Chicago' as expires_at
-			from critical_date cd join deal d on d.id = cd.deal_id cross join clock
-			where cd.status = 'open' and (cd.due_on - clock.today in (30, 7)
+			from (${openDates}) cd cross join clock
+			where (cd.due_on - clock.today in (30, 7)
 				or cd.kind = 'option_notice' and cd.due_on - clock.today in (180, 90))
 			union all ${missingSteps}
 			union all ${unanswered}

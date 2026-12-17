@@ -96,6 +96,8 @@ A preview stays on the move. **Undo** restores the previous wording. After **Sav
 
 A reply shows up to two related next steps. **Show more** reveals the rest. **Skip draft** or **Skip suggestion** keeps the other decisions available. Accept uses the displayed instruction, owner and due date. An overdue suggestion shows its source and original due date in Central time. **Accept for today** uses today's Central date. **Edit** lets the partner choose a different date.
 
+A weekly update from the Monday call appears to its deal's owner only. It names the reader and address. Edits stay within the update's verified facts, and **Skip** sets the copy aside. The same saved copy opens from Monday review's **Prepare updates**.
+
 Home shows the latest email first and summarizes earlier emails in dated bullets. Expand the list to read those emails from newest to oldest.
 
 Email reviews separate the latest sender's words from quoted history and link to the exact source. The mailbox owner edits and authorizes the draft and recipients. The Engine checks the mailbox’s Outlook sender before scheduling and again before release. If the sender is unavailable, the draft stays editable. A scheduled reply can still be cancelled before dispatch. Existing direct mailbox delivery remains separate. A reply with an uncertain outcome stays pending until it can be checked. [Reply drafts](../new-database.md#reply-drafts)

@@ -52,6 +52,7 @@ async function connectPartnerTab(
 				Upgrade: "websocket",
 				[tabHeaders.user]: session.appUserId,
 				...tabSessionHeaders(session),
+				...(!session.readOnly && { [tabHeaders.partner]: session.actor.slug }),
 			},
 		}),
 	);

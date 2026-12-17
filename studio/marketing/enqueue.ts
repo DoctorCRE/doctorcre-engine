@@ -7,6 +7,7 @@ import { postLinks } from "../../engine/marketing/links.ts";
 import { platformRefusals } from "../../engine/marketing/platforms/rules.ts";
 import { type Intake, intakeClient, jsonPost } from "./intake.ts";
 import {
+	aiPatternFindings,
 	copyBlock,
 	facebookHookFindings,
 	linkFindings,
@@ -159,13 +160,16 @@ async function inspectMedia(spec: Spec) {
 function copyFindings(spec: Spec) {
 	const placeholders = spec.links.map(({ placeholder }) => placeholder);
 	const blocks = [{ text: spec.text, citations: spec.citations }];
-	const lint = writingFindings(
-		blocks,
-		[emDash, ...spec.voice],
-		new Set(spec.citations.map(({ source }) => source)),
-		placeholders,
-	);
-	lint.push(...platformCtaFindings(spec.platform, blocks));
+	const lint = [
+		...writingFindings(
+			blocks,
+			[emDash, ...spec.voice],
+			new Set(spec.citations.map(({ source }) => source)),
+			placeholders,
+		),
+		...aiPatternFindings(blocks, placeholders),
+		...platformCtaFindings(spec.platform, blocks),
+	];
 	if (spec.platform === "facebook")
 		lint.push(...facebookHookFindings(spec.text, placeholders));
 	if (spec.platform === "x")

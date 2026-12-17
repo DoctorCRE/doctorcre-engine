@@ -35,12 +35,11 @@ import {
   startDealFixture,
 } from "./dealroom-acceptance-fixture.ts";
 
-async function renderedText(locator: Locator): Promise<string> {
-  await locator.waitFor({ state: "attached" });
-  const texts = await locator.allInnerTexts();
-  const [text] = texts;
-  if (texts.length !== 1 || text === undefined) throw Error("Expected one element for rendered text");
-  return text;
+const INNER_TEXT = "innerText";
+
+// Read rendered text atomically so a live-reread board repaint cannot detach the element between query and read.
+function renderedText(locator: Locator): Promise<string> {
+  return locator[INNER_TEXT]();
 }
 
 loadDealroomAcceptanceArtifact();

@@ -3,7 +3,9 @@ import { z } from "zod";
 import type { AttributedDraft, DraftText } from "../../../shared/doc.ts";
 import type { EmailApproval, EmailEdit } from "../../../shared/doc-writing.ts";
 import { Icon, icons } from "./doc-chat-icons.tsx";
+import { WritingChanged } from "./draft-steering.ts";
 import { DraftSteering } from "./draft-steering.tsx";
+import type { WeeklyUpdateSource } from "./home/doc-work-client.ts";
 import type { TextDraft } from "./home/draft-edits.ts";
 import {
   type DraftProvenance,
@@ -13,6 +15,7 @@ import {
   rebaseDraftProvenance,
   serializeDraftProvenance,
 } from "./home/draft-edits.ts";
+import { checkWeeklyLocalCopy, parseUnsafeCopyRefusal, WeeklySkipRefusal } from "./home/email-edit.ts";
 import type { vendorOutreachSession } from "./vendor-relationship.ts";
 import { refreshWhileVisible } from "./visible-refresh.ts";
 
@@ -99,6 +102,10 @@ const pendingEmailAction = z.discriminatedUnion("kind", [
     copyId: z.guid(),
     body: emailCommand.extend({ attempt_id: z.guid(), previous_attempt_id: z.guid() }),
   }),
+  z.object({
+    kind: z.literal("skip"),
+    body: emailCommand,
+  }),
 ]);
 type PendingEmailAction = z.infer<typeof pendingEmailAction>;
 type EmailAction =
@@ -111,6 +118,7 @@ type EmailAction =
 type EmailNotice =
   | { kind: "message" | "stale"; text: string }
   | { kind: "recipient_blocked"; holdReason: string | null }
+  | { kind: "unsafe_copy"; explanation: string; sentence?: string | undefined }
   | { kind: "uncertain"; text: string; action: EmailAction };
 
 export const emailFieldLabels = { recipients: "To", subject: "Subject", body: "Body" };
@@ -120,7 +128,7 @@ const emailOutcomes = {
   failed: { label: "Failed", icon: icons.remove },
 };
 const emailRefusal = z.object({ error: z.string(), reason: z.string().optional(), hold_reason: z.string().nullish() });
-const emailCheckLabel = { edit: "Check edits", approval: "Check approval" };
+const emailCheckLabel = { edit: "Check edits", approval: "Check approval", skip: "Check skip" };
 export const emailDestination = {
   client: "/clients?record=",
   deal: "/deals?deal=",
@@ -141,10 +149,15 @@ function readPendingEmailAction(storage: TextDraft) {
   return pendingEmailAction.safeParse(readDraftJson(storage.read())).data;
 }
 
-function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraft) {
+function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraft, weeklySkipId?: string) {
   if (!draft.approved) {
     const action = readPendingEmailAction(storage(draft.id));
-    return action?.kind === "approval" ? action : undefined;
+    if (action?.kind === "approval") return action;
+    if (weeklySkipId) {
+      const pendingSkip = readPendingEmailAction(storage(`weekly-skip:${weeklySkipId}`));
+      if (pendingSkip?.kind === "skip") return pendingSkip;
+    }
+    return undefined;
   }
   for (const copy of draft.copies) {
     if (copy.outcome !== "failed" || copy.review_required_at) continue;
@@ -159,31 +172,47 @@ function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraf
   }
 }
 
-function emailWriteNotice(error: unknown, action: EmailAction): EmailNotice {
-  if (error instanceof DocRequestFailed) {
-    const refusal = emailRefusal.safeParse(error.payload).data;
-    if (refusal?.error === "guidance_changed") {
-      return { kind: "message", text: "The guidance for this email changed. Ask Doc for a fresh draft." };
-    }
-    if (refusal?.reason === "recipient_blocked" || refusal?.error === "recipient_blocked") {
-      return { kind: "recipient_blocked", holdReason: refusal.hold_reason ?? null };
-    }
-    if (refusal?.reason === "destination_unavailable" || error.status === 404) {
-      return { kind: "message", text: "This email draft or its destination is no longer available." };
-    }
-    if (error.status === 409) {
-      return { kind: "stale", text: "This email draft changed. Load the latest draft and review your edits." };
-    }
-    if (error.status === 400 || error.status === 422) {
-      return {
-        kind: "message",
-        text:
-          action.kind === "retry"
-            ? "This copy couldn’t be retried. Open the chat again to check its status."
-            : "Check the To addresses, the subject length and the body, then try again.",
-      };
-    }
+function skipWriteNotice(error: unknown, action: EmailAction): EmailNotice {
+  if (error instanceof WritingChanged) {
+    return { kind: "stale", text: "This email draft changed. Load the latest draft before skipping." };
   }
+  if (error instanceof WeeklySkipRefusal) {
+    return { kind: "message", text: error.message };
+  }
+  return unconfirmedEmailAction(action);
+}
+
+function requestFailedNotice(error: DocRequestFailed, action: EmailAction): EmailNotice {
+  const unsafe = parseUnsafeCopyRefusal(error.payload);
+  if (unsafe) return { kind: "unsafe_copy", explanation: unsafe.explanation, sentence: unsafe.sentence };
+  const refusal = emailRefusal.safeParse(error.payload).data;
+  if (refusal?.error === "guidance_changed") {
+    return { kind: "message", text: "The guidance for this email changed. Ask Doc for a fresh draft." };
+  }
+  if (refusal?.reason === "recipient_blocked" || refusal?.error === "recipient_blocked") {
+    return { kind: "recipient_blocked", holdReason: refusal.hold_reason ?? null };
+  }
+  if (refusal?.reason === "destination_unavailable" || error.status === 404) {
+    return { kind: "message", text: "This email draft or its destination is no longer available." };
+  }
+  if (error.status === 409) {
+    return { kind: "stale", text: "This email draft changed. Load the latest draft and review your edits." };
+  }
+  if (error.status === 400 || error.status === 422) {
+    return {
+      kind: "message",
+      text:
+        action.kind === "retry"
+          ? "This copy couldn’t be retried. Open the chat again to check its status."
+          : "Check the To addresses, the subject length and the body, then try again.",
+    };
+  }
+  return unconfirmedEmailAction(action);
+}
+
+function emailWriteNotice(error: unknown, action: EmailAction): EmailNotice {
+  if (action.kind === "skip") return skipWriteNotice(error, action);
+  if (error instanceof DocRequestFailed) return requestFailedNotice(error, action);
   return unconfirmedEmailAction(action);
 }
 
@@ -207,7 +236,22 @@ export type PolishProps = {
   apply: (text: AttributedDraft) => void;
   undo: (() => void) | undefined;
   block: (busy: boolean) => void;
+  onStaleChange?: ((stale: boolean) => void) | undefined;
   refresh: (signal: AbortSignal) => Promise<void>;
+};
+export type WeeklyCardConfig = {
+  audienceLabel: string;
+  recipientName?: string | undefined;
+  address: string;
+  callId: string;
+  updateId: string;
+  revision: number;
+  sources?: readonly WeeklyUpdateSource[] | undefined;
+  stale?: boolean | undefined;
+  skipped?: boolean | undefined;
+  skip: (version: number, idempotencyKey: string, signal: AbortSignal) => Promise<void>;
+  onApproved?: ((draft: EmailDraft) => void) | undefined;
+  onSkipped?: (() => void) | undefined;
 };
 type EmailDraftProps = {
   docFetch: EmailFetch;
@@ -218,9 +262,111 @@ type EmailDraftProps = {
   targetLabel?: string | undefined;
   storage: (field: "doc-email-action", id: string) => TextDraft;
   disabled: boolean;
+  weekly?: WeeklyCardConfig | undefined;
   onRevise?: ((draft: EmailDraft) => void) | undefined;
   onOutreachRefused?: () => void;
 };
+function computeWeeklyGuards(
+  weekly: WeeklyCardConfig | undefined,
+  card: EmailDraft,
+  inputs: EmailInputs,
+  edits: EmailEdits | undefined,
+) {
+  if (!weekly) {
+    return {
+      weeklyDirty: false,
+      localUnsafe: null,
+      hasForbiddenAttachments: false,
+      recipientMismatch: false,
+      hasStaleSources: false,
+    };
+  }
+  const weeklyDirty = !!edits && (inputs.subject !== card.subject || inputs.body !== card.body);
+  const localUnsafe = edits ? checkWeeklyLocalCopy({ subject: inputs.subject, body: inputs.body }) : null;
+  const hasForbiddenAttachments = (card.attachments?.length ?? 0) > 0;
+  const recipientMismatch =
+    card.recipients.length !== 1 || card.recipients[0]?.toLowerCase() !== weekly.address.toLowerCase();
+  const hasStaleSources =
+    !!weekly.stale || !!weekly.sources?.some((source) => source.status !== undefined && source.status !== "current");
+  return { weeklyDirty, localUnsafe, hasForbiddenAttachments, recipientMismatch, hasStaleSources };
+}
+
+function slotForAction(
+  action: EmailAction,
+  cardId: string,
+  weekly: WeeklyCardConfig | undefined,
+  actionStorage: (id: string) => TextDraft,
+) {
+  if (action.kind === "edit") return undefined;
+  if (action.kind === "skip") return weekly ? actionStorage(`weekly-skip:${weekly.updateId}`) : undefined;
+  return actionStorage(action.kind === "retry" ? action.copyId : cardId);
+}
+
+function copyWithAttempt(card: EmailDraft, receipt: z.infer<typeof emailRetryReceipt>): EmailDraft {
+  return {
+    ...card,
+    copies: card.copies.map((copy) =>
+      copy.draft_id === receipt.draft_id
+        ? {
+            ...copy,
+            ...receipt,
+            outcome: "pending",
+            // eslint-disable-next-line no-restricted-syntax -- The successor stays ineligible until the Engine reports a fresh failure.
+            retry_eligible: false,
+            refusal_reason: null,
+            failure_reason: null,
+          }
+        : copy,
+    ),
+  };
+}
+
+function buildEditAction(
+  command: z.infer<typeof emailCommand> & ReturnType<typeof serializeDraftProvenance>,
+  edits: EmailEdits,
+  recipients: string[],
+  subject: string,
+  body: string,
+  revise: boolean,
+  fullCopy: boolean,
+): Extract<EmailAction, { kind: "edit" }> {
+  if (fullCopy) {
+    const payload: EmailEdit = { ...command, recipients, subject, body };
+    return { kind: "edit", revise, body: payload };
+  }
+  return {
+    kind: "edit",
+    revise,
+    body: {
+      ...command,
+      ...(edits.values.recipients !== undefined && { recipients }),
+      ...(edits.values.subject !== undefined && { subject }),
+      ...(edits.values.body !== undefined && { body }),
+    },
+  };
+}
+
+function computeLocks(options: {
+  weekly: WeeklyCardConfig | undefined;
+  saveLocked: boolean;
+  polishStale: boolean;
+  skipped: boolean;
+  notice: EmailNotice | undefined;
+  conflict: boolean;
+  guards: ReturnType<typeof computeWeeklyGuards>;
+}) {
+  const { weekly, saveLocked, polishStale, skipped, notice, conflict, guards } = options;
+  if (!weekly) return { effectiveSaveLocked: saveLocked, approveLocked: saveLocked, skipLocked: true };
+  const unsafe = !!guards.localUnsafe || notice?.kind === "unsafe_copy";
+  const editBlocked = polishStale || guards.weeklyDirty || unsafe || conflict || skipped;
+  const copyBlocked = guards.hasForbiddenAttachments || guards.recipientMismatch || guards.hasStaleSources;
+  return {
+    effectiveSaveLocked: saveLocked || !!guards.localUnsafe || conflict,
+    approveLocked: saveLocked || editBlocked || copyBlocked,
+    skipLocked: saveLocked || editBlocked,
+  };
+}
+
 function useDraftEditor({
   docFetch,
   polish: Polish,
@@ -228,14 +374,18 @@ function useDraftEditor({
   vendorOutreach,
   disabled,
   storage,
+  weekly,
   onRevise,
   onOutreachRefused,
 }: EmailDraftProps) {
   const [polishing, block] = useState(false);
+  const [polishStale, setPolishStale] = useState(false);
+  const [skipped, setSkipped] = useState(weekly?.skipped ?? false);
+  const [conflict, setConflict] = useState<{ local: DraftText; latest: EmailDraft }>();
   const actionStorage = useCallback((id: string) => storage("doc-email-action", id), [storage]);
   const [updated, setUpdated] = useState<EmailDraft>();
   const [notice, setNotice] = useState<EmailNotice | undefined>(() => {
-    const recovered = recoverEmailAction(draft, actionStorage);
+    const recovered = recoverEmailAction(draft, actionStorage, weekly && !weekly.skipped ? weekly.updateId : undefined);
     return recovered && unconfirmedEmailAction(recovered);
   });
   const [edits, setEdits] = useState<EmailEdits | undefined>(() => {
@@ -256,7 +406,13 @@ function useDraftEditor({
   const path = `/email-drafts/${card.id}`;
 
   const pending = card.copies.some(({ outcome, review_required_at }) => outcome === "pending" && !review_required_at);
-  const inputs = { recipients: card.recipients.join(", "), subject: card.subject, body: card.body, ...edits?.values };
+  const inputs: EmailInputs = {
+    recipients: weekly ? weekly.address : card.recipients.join(", "),
+    subject: card.subject,
+    body: card.body,
+    ...edits?.values,
+    ...(weekly && { recipients: weekly.address }),
+  };
   const provenance = edits?.provenance ?? manualDraft;
   const text = useMemo(
     () => ({ subject: inputs.subject, body: inputs.body, provenance }),
@@ -264,8 +420,8 @@ function useDraftEditor({
   );
   const undo =
     previous?.applied.subject === text.subject && previous.applied.body === text.body ? previous.text : undefined;
-  const locked = disabled || busy || notice?.kind === "uncertain" || notice?.kind === "stale";
-  const chooseVendorRecipients = !!vendorOutreach && card.target_kind === "vendor" && !card.approved;
+  const locked = disabled || busy || skipped || notice?.kind === "uncertain" || notice?.kind === "stale";
+  const chooseVendorRecipients = !weekly && !!vendorOutreach && card.target_kind === "vendor" && !card.approved;
   const eligibleContacts = vendorOutreach?.eligible_contacts ?? [];
   const draftRecipients = emailRecipients(inputs.recipients);
   const selectedRecipients = chooseVendorRecipients
@@ -273,8 +429,9 @@ function useDraftEditor({
     : draftRecipients;
   const recipientsEligible = selectedRecipients.length > 0;
   const version = edits?.version ?? card.version;
-  const changedRecipients = !!Polish && inputs.recipients !== card.recipients.join(", ");
-  const canPolish = !locked && version === card.version && !changedRecipients;
+  const changedRecipients = !weekly && !!Polish && inputs.recipients !== card.recipients.join(", ");
+  const guards = computeWeeklyGuards(weekly, card, inputs, edits);
+  const canPolish = !locked && !conflict && version === card.version && !changedRecipients;
   const rewrite = ({ subject, body, rewrite_id }: AttributedDraft) =>
     applyRewrite({ subject, body, provenance: readDraftProvenance(rewrite_id) }, text);
   const restore = undo && (() => applyRewrite(undo));
@@ -282,6 +439,7 @@ function useDraftEditor({
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (card.approved) actionStorage(card.id).write("");
+    if ((card.approved || skipped) && weekly) actionStorage(`weekly-skip:${weekly.updateId}`).write("");
     for (const copy of card.copies) {
       const slot = actionStorage(copy.draft_id);
       const action = readPendingEmailAction(slot);
@@ -292,7 +450,7 @@ function useDraftEditor({
         slot.write("");
       }
     }
-  }, [card, actionStorage]);
+  }, [card, skipped, weekly, actionStorage]);
   useEffect(() => {
     if (!pending || busy || notice?.kind === "uncertain") return;
     return refreshWhileVisible(
@@ -309,15 +467,30 @@ function useDraftEditor({
   }, [docFetch, path, pending, busy, notice?.kind]);
 
   function change(field: EmailField, value: string) {
+    if (weekly && field === "recipients") return;
     setPrevious(undefined);
     setEdits((previous) => {
       const provenance = previous?.provenance ?? manualDraft;
+      const nextValues = { ...previous?.values, [field]: value };
+      if (
+        weekly &&
+        (nextValues.subject ?? card.subject) === card.subject &&
+        (nextValues.body ?? card.body) === card.body
+      ) {
+        return undefined;
+      }
       return {
         version: previous?.version ?? card.version,
         provenance: field === "body" ? editDraftBody(provenance) : provenance,
-        values: { ...previous?.values, [field]: value },
+        values: nextValues,
       };
     });
+    setNotice(undefined);
+  }
+
+  function restoreSafeCopy() {
+    setPrevious(undefined);
+    setEdits(undefined);
     setNotice(undefined);
   }
 
@@ -336,11 +509,15 @@ function useDraftEditor({
 
   function applyRewrite(next: DraftTextWithProvenance, restore?: DraftTextWithProvenance) {
     setPrevious(restore && { text: restore, applied: next });
-    setEdits({
-      version,
-      provenance: next.provenance,
-      values: { ...edits?.values, subject: next.subject, body: next.body },
-    });
+    if (weekly && next.subject === card.subject && next.body === card.body) {
+      setEdits(undefined);
+    } else {
+      setEdits({
+        version,
+        provenance: next.provenance,
+        values: { ...edits?.values, subject: next.subject, body: next.body },
+      });
+    }
     setNotice(undefined);
   }
 
@@ -357,96 +534,124 @@ function useDraftEditor({
     }
   }
 
+  async function executeAction(action: EmailAction, signal: AbortSignal, slot: TextDraft | undefined) {
+    if (action.kind === "skip") {
+      if (!weekly) return false;
+      await weekly.skip(action.body.version, action.body.idempotency_key, signal);
+      slot?.write("");
+      setSkipped(true);
+      setPrevious(undefined);
+      setEdits(undefined);
+      setConflict(undefined);
+      weekly.onSkipped?.();
+      return false;
+    }
+    if (action.kind === "retry") {
+      const receipt = await docFetch(`/api/engine/reply-drafts/${action.copyId}/retry`, emailRetryReceipt, {
+        body: action.body,
+        signal,
+      });
+      setUpdated(copyWithAttempt(card, receipt));
+      return true;
+    }
+    const saved = await docFetch(`${path}/${action.kind}`, docEmailDraft, { body: action.body, signal });
+    setUpdated(saved);
+    setPrevious(undefined);
+    setEdits(undefined);
+    setConflict(undefined);
+    if (action.kind === "edit") {
+      if (action.revise && !saved.approved) onRevise?.(saved);
+      else setNotice({ kind: "message", text: "Draft saved." });
+      return false;
+    }
+    weekly?.onApproved?.(saved);
+    return true;
+  }
+
   function submit(action: EmailAction) {
     void work(async (signal) => {
       setNotice(undefined);
-      const slot =
-        action.kind === "edit" ? undefined : actionStorage(action.kind === "retry" ? action.copyId : card.id);
+      const slot = slotForAction(action, card.id, weekly, actionStorage);
       slot?.write(JSON.stringify(action));
+      let reconcile = false;
       try {
-        if (action.kind === "retry") {
-          const receipt = await docFetch(`/api/engine/reply-drafts/${action.copyId}/retry`, emailRetryReceipt, {
-            body: action.body,
-            signal,
-          });
-          setUpdated({
-            ...card,
-            copies: card.copies.map((copy) =>
-              copy.draft_id === receipt.draft_id
-                ? {
-                    ...copy,
-                    ...receipt,
-                    outcome: "pending",
-                    // eslint-disable-next-line no-restricted-syntax -- The successor stays ineligible until the Engine reports a fresh failure.
-                    retry_eligible: false,
-                    refusal_reason: null,
-                    failure_reason: null,
-                  }
-                : copy,
-            ),
-          });
-        } else {
-          const saved = await docFetch(`${path}/${action.kind}`, docEmailDraft, { body: action.body, signal });
-          setUpdated(saved);
-          setPrevious(undefined);
-          setEdits(undefined);
-          if (action.kind === "edit") {
-            if (action.revise && !saved.approved) onRevise?.(saved);
-            else setNotice({ kind: "message", text: "Draft saved." });
-            return;
-          }
-        }
+        reconcile = await executeAction(action, signal, slot);
       } catch (error) {
         if (!signal.aborted) refuse(action, error, slot);
         return;
       }
+      if (!reconcile) return;
       slot?.write("");
       try {
         const current = await docFetch(path, docEmailDraft, { signal, boundRead: true });
-        if (!signal.aborted) setUpdated(current);
+        if (!signal.aborted) {
+          setUpdated(current);
+          if (action.kind === "approval") weekly?.onApproved?.(current);
+        }
       } catch (error) {
         reportDocReadFailure("read email after reconciliation", error, signal);
       }
     });
   }
 
+  const saveLocked = polishing || locked || (chooseVendorRecipients && !recipientsEligible);
+  const { effectiveSaveLocked, approveLocked, skipLocked } = computeLocks({
+    weekly,
+    saveLocked,
+    polishStale,
+    skipped,
+    notice,
+    conflict: !!conflict,
+    guards,
+  });
+
   function save(kind: "edit" | "approval", revise = false) {
-    if (locked || polishing || card.approved || (chooseVendorRecipients && !recipientsEligible)) return;
-    const recipients = selectedRecipients;
-    if (!recipients.length || !inputs.subject.trim() || !inputs.body.trim()) {
+    if (card.approved || (kind === "approval" ? approveLocked : effectiveSaveLocked)) return;
+    const exactCopy = !!weekly && kind === "approval";
+    const recipients = weekly ? [weekly.address] : selectedRecipients;
+    const subject = exactCopy ? card.subject : inputs.subject;
+    const emailBody = exactCopy ? card.body : inputs.body;
+    if (!recipients.length || !subject.trim() || !emailBody.trim()) {
       setNotice({ kind: "message", text: "Enter at least one To address, a subject and an email body." });
       return;
     }
-    const command = { idempotency_key: crypto.randomUUID(), version, ...serializeDraftProvenance(provenance) };
+    const command = {
+      idempotency_key: crypto.randomUUID(),
+      version: exactCopy ? card.version : version,
+      ...serializeDraftProvenance(provenance),
+    };
     if (kind === "approval") {
       if (!card.cc) return;
-      const body: EmailApproval = { ...command, recipients, subject: inputs.subject, body: inputs.body, cc: card.cc };
+      const body: EmailApproval = { ...command, recipients, subject, body: emailBody, cc: card.cc };
       submit({ kind, body });
-    } else if (edits) {
-      if (Polish) {
-        const body: EmailEdit = { ...command, recipients, subject: inputs.subject, body: inputs.body };
-        submit({ kind, revise, body });
-        return;
-      }
-      submit({
-        kind,
-        revise,
-        body: {
-          ...command,
-          ...(edits.values.recipients !== undefined && { recipients }),
-          ...(edits.values.subject !== undefined && { subject: inputs.subject }),
-          ...(edits.values.body !== undefined && { body: inputs.body }),
-        },
-      });
-    } else if (revise) {
-      onRevise?.(card);
+      return;
     }
+    if (edits) {
+      submit(buildEditAction(command, edits, recipients, subject, emailBody, revise, !!Polish));
+      return;
+    }
+    if (revise) onRevise?.(card);
+  }
+
+  function skipCopy() {
+    if (!weekly || card.approved || skipLocked) return;
+    submit({ kind: "skip", body: { idempotency_key: crypto.randomUUID(), version: card.version } });
   }
 
   async function refresh(signal: AbortSignal) {
     const current = await docFetch(path, docEmailDraft, { signal });
     setUpdated(current);
     setPrevious(undefined);
+    if (
+      weekly &&
+      edits &&
+      (current.version !== version || current.subject !== card.subject || current.body !== card.body)
+    ) {
+      setConflict({ local: { subject: inputs.subject, body: inputs.body }, latest: current });
+      setEdits(undefined);
+      setNotice(undefined);
+      return;
+    }
     setEdits(
       (previous) =>
         previous && {
@@ -475,6 +680,23 @@ function useDraftEditor({
     });
   }
 
+  function keepLatestVersion() {
+    setConflict(undefined);
+    setEdits(undefined);
+    setNotice(undefined);
+  }
+
+  function applyConflictingEdits() {
+    if (!conflict) return;
+    setEdits({
+      version: conflict.latest.version,
+      provenance: manualDraft,
+      values: { subject: conflict.local.subject, body: conflict.local.body },
+    });
+    setConflict(undefined);
+    setNotice(undefined);
+  }
+
   return {
     card,
     locked,
@@ -486,93 +708,313 @@ function useDraftEditor({
     loadLatest,
     save,
     submit,
+    skipCopy,
+    skipped,
+    ...guards,
+    conflict,
+    keepLatestVersion,
+    applyConflictingEdits,
+    restoreSafeCopy,
     vendor: { chooseVendorRecipients, eligibleContacts, selectedRecipients, recipientsEligible },
-    steering: { id: card.id, version, text, disabled: !canPolish, apply: rewrite, undo: restore, block, refresh },
+    steering: {
+      id: card.id,
+      version,
+      text,
+      disabled: !canPolish,
+      apply: rewrite,
+      undo: restore,
+      block,
+      onStaleChange: setPolishStale,
+      refresh,
+    },
     changedRecipients,
-    saveLocked: polishing || locked || (chooseVendorRecipients && !recipientsEligible),
+    saveLocked: effectiveSaveLocked,
+    approveLocked,
+    skipLocked,
   };
 }
 
-export function EmailDraftCard(props: EmailDraftProps) {
-  const { primary = "v2-btn v2-btn--primary", polish: Polish, vendorOutreach, targetLabel, disabled, onRevise } = props;
-  const {
-    card,
-    locked,
-    busy,
-    notice,
-    inputs,
-    change,
-    edits,
-    loadLatest,
-    save,
-    submit,
-    vendor,
-    steering,
-    changedRecipients,
-    saveLocked,
-  } = useDraftEditor(props);
-  const { chooseVendorRecipients, eligibleContacts, selectedRecipients, recipientsEligible } = vendor;
-  const fieldId = useId();
-  const destination = emailDestination[card.target_kind] + card.target_id;
-  const { check, reviewedCc, noticeText } = emailStatus(card, notice, vendorOutreach);
-  function emailInput(field: EmailField) {
-    const id = `${fieldId}-${field}`;
-    const props = {
-      id,
-      value: inputs[field],
-      readOnly: card.approved,
-      onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-        change(field, event.currentTarget.value),
-    };
-    return (
-      <div className="doc-chat__email-field">
-        <label htmlFor={id}>{emailFieldLabels[field]}</label>
-        {field === "body" ? <textarea {...props} /> : <input {...props} />}
-      </div>
-    );
-  }
+const weeklySourceKinds: Record<WeeklyUpdateSource["kind"], string> = {
+  activity: "Activity",
+  email: "Email",
+  document: "Document",
+  tour_plan: "Tour",
+  offer: "Offer",
+  deal_phase_change: "Phase change",
+  next_step: "Next step",
+  weekly_call_excerpt: "Call excerpt",
+};
 
+function WeeklySourcesDrawer({ sources }: { sources: readonly WeeklyUpdateSource[] }) {
   return (
-    <section className="v2-decision-card doc-chat__proposal doc-chat__email" aria-label="Email draft">
-      <h3>{Polish ? "Saved draft" : "Email draft"}</h3>
+    <details className="home-doc-work-part">
+      <summary>Review sources ({sources.length})</summary>
+      {sources.length === 0 ? (
+        <p className="home-doc-work-copy">No verified sources attached to this copy.</p>
+      ) : (
+        <ul className="home-doc-work-notes">
+          {sources.map((source) => (
+            <li key={`${source.kind}:${source.id}:${source.revision}`}>
+              <strong>{weeklySourceKinds[source.kind]}</strong>
+              {source.label ? ` · ${source.label}` : ""}
+              {source.status && source.status !== "current" ? ` (${source.status})` : ""}
+              {source.happened_on ? ` · ${source.happened_on}` : ""}
+              {source.summary ? <p className="home-doc-work-copy">{source.summary}</p> : null}
+              {source.excerpt ? <p className="home-doc-work-copy">{source.excerpt}</p> : null}
+              {source.href ? (
+                <a className="doc-chat__action" href={source.href}>
+                  Open source
+                </a>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
+function WeeklyNotices({
+  hasForbiddenAttachments,
+  recipientMismatch,
+  hasStaleSources,
+  unsafeNotice,
+  restoreSafeCopy,
+  conflict,
+  keepLatestVersion,
+  applyConflictingEdits,
+}: {
+  hasForbiddenAttachments: boolean;
+  recipientMismatch: boolean;
+  hasStaleSources: boolean;
+  unsafeNotice: { explanation: string; sentence?: string | undefined } | undefined;
+  restoreSafeCopy: () => void;
+  conflict: { local: DraftText; latest: EmailDraft } | undefined;
+  keepLatestVersion: () => void;
+  applyConflictingEdits: () => void;
+}) {
+  return (
+    <>
+      {hasForbiddenAttachments && <p role="alert">Attachments are not allowed on weekly updates.</p>}
+      {recipientMismatch && <p role="alert">Recipient does not match the prepared weekly update.</p>}
+      {hasStaleSources && <p role="alert">Review facts before approving. Source details changed.</p>}
+      {unsafeNotice && (
+        <div className="home-doc-work-part" role="alert">
+          <p>{unsafeNotice.explanation}</p>
+          {unsafeNotice.sentence && <p className="home-doc-work-copy">Sentence: “{unsafeNotice.sentence}”</p>}
+          <p>Last safe copy is kept. Approval is blocked until you fix or restore it.</p>
+          <div className="doc-chat__waiting-actions">
+            <button type="button" className="v2-btn v2-btn--secondary" onClick={restoreSafeCopy}>
+              Restore last safe copy
+            </button>
+          </div>
+        </div>
+      )}
+      {conflict && (
+        <section className="home-doc-work-part" aria-label="Version conflict comparison">
+          <h4>Compare versions (latest v{conflict.latest.version})</h4>
+          <div>
+            <strong>Latest saved version</strong>
+            <p>{conflict.latest.subject}</p>
+            <p className="home-doc-work-copy">{conflict.latest.body}</p>
+          </div>
+          <div>
+            <strong>Your unsaved edits</strong>
+            <p>{conflict.local.subject}</p>
+            <p className="home-doc-work-copy">{conflict.local.body}</p>
+          </div>
+          <div className="doc-chat__waiting-actions">
+            <button type="button" className="v2-btn v2-btn--secondary" onClick={keepLatestVersion}>
+              Keep latest version
+            </button>
+            <button type="button" className="v2-btn v2-btn--quiet" onClick={applyConflictingEdits}>
+              Use my edits
+            </button>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function EmailHeader({
+  weekly,
+  card,
+  hasPolish,
+  destination,
+  targetLabel,
+  skipped,
+}: {
+  weekly: WeeklyCardConfig | undefined;
+  card: EmailDraft;
+  hasPolish: boolean;
+  destination: string;
+  targetLabel: string | undefined;
+  skipped: boolean;
+}) {
+  const heading = weekly ? "Weekly update" : hasPolish ? "Saved draft" : "Email draft";
+  return (
+    <>
+      {weekly ? (
+        <header className="v2-pane-band">
+          <span className="v2-tag">{weekly.audienceLabel}</span>
+          <span>v{card.version}</span>
+        </header>
+      ) : null}
+      <h3>{heading}</h3>
       <p className="doc-chat__proposal-for">
+        {weekly?.recipientName ? `${weekly.recipientName} · ` : ""}
         Email from your CARR mailbox · saved to{" "}
         <a className="doc-chat__action" href={destination}>
           {targetLabel ?? `the ${card.target_kind}`}
         </a>{" "}
         when sent
       </p>
-      {chooseVendorRecipients && (
-        <fieldset disabled={locked} className="doc-chat__vendor-recipients">
-          <legend>To</legend>
-          {eligibleContacts.map(({ contact_id, email, name }) => (
-            <label key={`${contact_id}:${email}`}>
-              <input
-                type="checkbox"
-                checked={selectedRecipients.includes(email)}
-                onChange={(event) => {
-                  const checked = event.currentTarget.checked;
-                  const addresses = eligibleContacts
-                    .map((contact) => contact.email)
-                    .filter((address) => (address === email ? checked : selectedRecipients.includes(address)));
-                  change("recipients", [...new Set(addresses)].join(", "));
-                }}
-              />
-              <span>
-                <span>{name}</span>
-                <small>{email}</small>
-              </span>
-            </label>
-          ))}
-          {!notice && !recipientsEligible && (
-            <p role="status">
-              {vendorOutreach?.hold_reason ??
-                (eligibleContacts.length ? "Choose an eligible contact." : "No eligible contacts are available.")}
-            </p>
-          )}
-        </fieldset>
+      {skipped && <p role="status">Skipped</p>}
+    </>
+  );
+}
+
+function VendorRecipientsFieldset({
+  locked,
+  eligibleContacts,
+  selectedRecipients,
+  notice,
+  recipientsEligible,
+  holdReason,
+  change,
+}: {
+  locked: boolean;
+  eligibleContacts: VendorOutreachSession["eligible_contacts"];
+  selectedRecipients: string[];
+  notice: EmailNotice | undefined;
+  recipientsEligible: boolean;
+  holdReason: string | null | undefined;
+  change: (field: EmailField, value: string) => void;
+}) {
+  return (
+    <fieldset disabled={locked} className="doc-chat__vendor-recipients">
+      <legend>To</legend>
+      {eligibleContacts.map(({ contact_id, email, name }) => (
+        <label key={`${contact_id}:${email}`}>
+          <input
+            type="checkbox"
+            checked={selectedRecipients.includes(email)}
+            onChange={(event) => {
+              const checked = event.currentTarget.checked;
+              const addresses = eligibleContacts
+                .map((contact) => contact.email)
+                .filter((address) => (address === email ? checked : selectedRecipients.includes(address)));
+              change("recipients", [...new Set(addresses)].join(", "));
+            }}
+          />
+          <span>
+            <span>{name}</span>
+            <small>{email}</small>
+          </span>
+        </label>
+      ))}
+      {!notice && !recipientsEligible && (
+        <p role="status">
+          {holdReason ??
+            (eligibleContacts.length ? "Choose an eligible contact." : "No eligible contacts are available.")}
+        </p>
       )}
-      <fieldset disabled={!card.approved && locked}>
+    </fieldset>
+  );
+}
+
+function DraftSteeringSlot({
+  Polish,
+  card,
+  edits,
+  steering,
+}: {
+  Polish: EmailDraftProps["polish"];
+  card: EmailDraft;
+  edits: EmailEdits | undefined;
+  steering: PolishProps;
+}) {
+  if (Polish) return <Polish {...steering} />;
+  return (
+    <DraftSteering
+      target={{ kind: "doc_email", draft_id: card.id, version: steering.version }}
+      liveVersion={String(card.version)}
+      owner={edits ?? card}
+      text={steering.text}
+      disabled={steering.disabled}
+      apply={steering.apply}
+      undo={steering.undo}
+    />
+  );
+}
+
+function resolveUnsafeNotice(localUnsafe: ReturnType<typeof checkWeeklyLocalCopy>, notice: EmailNotice | undefined) {
+  if (localUnsafe) return { explanation: localUnsafe.message, sentence: localUnsafe.sentence };
+  if (notice?.kind === "unsafe_copy") return { explanation: notice.explanation, sentence: notice.sentence };
+  return undefined;
+}
+
+export function EmailDraftCard(props: EmailDraftProps) {
+  const {
+    primary = "v2-btn v2-btn--primary",
+    polish: Polish,
+    vendorOutreach,
+    targetLabel,
+    disabled,
+    weekly,
+    onRevise,
+  } = props;
+  const editor = useDraftEditor(props);
+  const { card, locked, busy, notice, inputs, change, edits, loadLatest, save, submit, skipCopy, skipped, vendor } =
+    editor;
+  const { chooseVendorRecipients, eligibleContacts, selectedRecipients, recipientsEligible } = vendor;
+  const fieldId = useId();
+  const destination = emailDestination[card.target_kind] + card.target_id;
+  const { check, reviewedCc, noticeText } = emailStatus(card, notice, vendorOutreach);
+  const unsafeNotice = resolveUnsafeNotice(editor.localUnsafe, notice);
+  const editable = !card.approved && !skipped;
+
+  function emailInput(field: EmailField) {
+    const id = `${fieldId}-${field}`;
+    const readOnlyField = !editable || (!!weekly && field === "recipients");
+    const fieldProps = {
+      id,
+      value: inputs[field],
+      readOnly: readOnlyField,
+      onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+        change(field, event.currentTarget.value),
+    };
+    return (
+      <div className="doc-chat__email-field">
+        <label htmlFor={id}>{emailFieldLabels[field]}</label>
+        {field === "body" ? <textarea {...fieldProps} /> : <input {...fieldProps} />}
+      </div>
+    );
+  }
+
+  return (
+    <section className="v2-decision-card doc-chat__proposal doc-chat__email" aria-label="Email draft">
+      <EmailHeader
+        weekly={weekly}
+        card={card}
+        hasPolish={!!Polish}
+        destination={destination}
+        targetLabel={targetLabel}
+        skipped={skipped}
+      />
+      {chooseVendorRecipients && (
+        <VendorRecipientsFieldset
+          locked={locked}
+          eligibleContacts={eligibleContacts}
+          selectedRecipients={selectedRecipients}
+          notice={notice}
+          recipientsEligible={recipientsEligible}
+          holdReason={vendorOutreach?.hold_reason}
+          change={change}
+        />
+      )}
+      <fieldset disabled={editable && locked}>
         {!chooseVendorRecipients && emailInput("recipients")}
         {!card.approved && (
           <div className="doc-chat__email-field">
@@ -588,7 +1030,7 @@ export function EmailDraftCard(props: EmailDraftProps) {
         {emailInput("subject")}
         {emailInput("body")}
       </fieldset>
-      {card.attachments?.length ? (
+      {!weekly && card.attachments?.length ? (
         <ul aria-label="Attachments">
           {card.attachments.map((file) => (
             <li key={file.document_id}>
@@ -597,22 +1039,20 @@ export function EmailDraftCard(props: EmailDraftProps) {
           ))}
         </ul>
       ) : null}
-      {!card.approved && changedRecipients && <p role="status">Save and review the recipients before rewriting.</p>}
-      {!card.approved &&
-        (Polish ? (
-          <Polish {...steering} />
-        ) : (
-          <DraftSteering
-            target={{ kind: "doc_email", draft_id: card.id, version: steering.version }}
-            liveVersion={String(card.version)}
-            owner={edits ?? card}
-            text={steering.text}
-            disabled={steering.disabled}
-            apply={steering.apply}
-            undo={steering.undo}
-          />
-        ))}
-      {noticeText && <p role="alert">{noticeText}</p>}
+      {weekly?.sources && <WeeklySourcesDrawer sources={weekly.sources} />}
+      {editable && editor.changedRecipients && <p role="status">Save and review the recipients before rewriting.</p>}
+      {editable && <DraftSteeringSlot Polish={Polish} card={card} edits={edits} steering={editor.steering} />}
+      <WeeklyNotices
+        hasForbiddenAttachments={editor.hasForbiddenAttachments}
+        recipientMismatch={editor.recipientMismatch}
+        hasStaleSources={editor.hasStaleSources}
+        unsafeNotice={unsafeNotice}
+        restoreSafeCopy={editor.restoreSafeCopy}
+        conflict={editor.conflict}
+        keepLatestVersion={editor.keepLatestVersion}
+        applyConflictingEdits={editor.applyConflictingEdits}
+      />
+      {noticeText && notice?.kind !== "unsafe_copy" && <p role="alert">{noticeText}</p>}
       {notice?.kind === "stale" && (
         <div className="doc-chat__waiting-actions">
           <button type="button" className="v2-btn v2-btn--secondary" disabled={busy || disabled} onClick={loadLatest}>
@@ -620,19 +1060,27 @@ export function EmailDraftCard(props: EmailDraftProps) {
           </button>
         </div>
       )}
-      <DraftActions
-        primary={primary}
-        card={card}
-        revise={!!onRevise}
-        edited={!!edits}
-        check={check}
-        busy={busy || disabled}
-        locked={saveLocked}
-        reviewedCc={reviewedCc}
-        save={save}
-        submit={submit}
-      />
-      <SendOutcomes {...{ card, destination, check, busy, disabled, locked, submit }} />
+      {!skipped && (
+        <DraftActions
+          primary={primary}
+          card={card}
+          revise={!weekly && !!onRevise}
+          edited={!!edits}
+          weekly={!!weekly}
+          weeklyDirty={editor.weeklyDirty}
+          check={check}
+          busy={busy || disabled}
+          locked={editor.saveLocked}
+          approveLocked={editor.approveLocked}
+          skipLocked={editor.skipLocked}
+          reviewedCc={reviewedCc}
+          save={save}
+          submit={submit}
+          cancelEdit={editor.restoreSafeCopy}
+          skip={skipCopy}
+        />
+      )}
+      <SendOutcomes {...{ card, destination, check, busy, disabled, locked, weekly: !!weekly, submit }} />
     </section>
   );
 }
@@ -644,6 +1092,7 @@ function SendOutcomes({
   busy,
   disabled,
   locked,
+  weekly,
   submit,
 }: {
   card: EmailDraft;
@@ -652,6 +1101,7 @@ function SendOutcomes({
   busy: boolean;
   disabled: boolean;
   locked: boolean;
+  weekly: boolean;
   submit: (action: EmailAction) => void;
 }) {
   return (
@@ -689,7 +1139,10 @@ function SendOutcomes({
                     <Icon path={icon} /> {label}
                   </span>
                 )}
-                {copy.outcome === "failed" && reason && <small>{reason}</small>}
+                {weekly && copy.outcome === "pending" && !copy.review_required_at && (
+                  <small>Waiting for Outlook confirmation. Do not resend.</small>
+                )}
+                {(copy.outcome === "failed" || Boolean(copy.review_required_at)) && reason && <small>{reason}</small>}
                 {replay ? (
                   <button
                     type="button"
@@ -734,23 +1187,35 @@ function DraftActions({
   card,
   revise,
   edited,
+  weekly,
+  weeklyDirty,
   check,
   busy,
   locked,
+  approveLocked,
+  skipLocked,
   reviewedCc,
   save,
   submit,
+  cancelEdit,
+  skip,
 }: {
   primary: string;
   card: EmailDraft;
   revise: boolean;
   edited: boolean;
+  weekly: boolean;
+  weeklyDirty: boolean;
   check: EmailAction | undefined;
   busy: boolean;
   locked: boolean;
+  approveLocked: boolean;
+  skipLocked: boolean;
   reviewedCc: EmailDraft["cc"];
   save: (kind: "edit" | "approval", revise?: boolean) => void;
   submit: (action: EmailAction) => void;
+  cancelEdit: () => void;
+  skip: () => void;
 }) {
   return (
     <>
@@ -772,14 +1237,31 @@ function DraftActions({
               Save draft
             </button>
           )}
+          {weekly && weeklyDirty && !check && (
+            <button type="button" className="v2-btn v2-btn--quiet" onClick={cancelEdit} disabled={busy}>
+              Cancel
+            </button>
+          )}
           {check && check.kind !== "retry" ? (
             <button type="button" className="v2-btn v2-btn--secondary" onClick={() => submit(check)} disabled={busy}>
               {emailCheckLabel[check.kind]}
             </button>
           ) : (
-            <button type="button" className={primary} onClick={() => save("approval")} disabled={!reviewedCc || locked}>
-              Approve and send
-            </button>
+            <>
+              <button
+                type="button"
+                className={primary}
+                onClick={() => save("approval")}
+                disabled={!reviewedCc || approveLocked}
+              >
+                Approve and send
+              </button>
+              {weekly && (
+                <button type="button" className="v2-btn v2-btn--quiet" onClick={skip} disabled={skipLocked}>
+                  Skip
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -797,6 +1279,8 @@ function emailStatus(
   const noticeText =
     notice?.kind === "recipient_blocked"
       ? notice.holdReason || vendorOutreach?.hold_reason || recipientBlocked
-      : notice?.text;
+      : notice?.kind === "unsafe_copy"
+        ? notice.explanation
+        : notice?.text;
   return { check, reviewedCc, noticeText };
 }

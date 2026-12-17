@@ -73,7 +73,11 @@ const item = (n: number, choice: FixtureChoice | null): FixtureItem => ({
   history: [],
 });
 
-async function mount(t: TestContext, props: Omit<ComponentProps<typeof DocWatches>, "request"> = {}) {
+async function mount(
+  t: TestContext,
+  props: Omit<ComponentProps<typeof DocWatches>, "request"> = {},
+  items = [item(4, stalled), item(5, thread)],
+) {
   const { window } = new JSDOM("<main></main>");
   const host = window.document.body;
   const root = createRoot(host);
@@ -101,7 +105,7 @@ async function mount(t: TestContext, props: Omit<ComponentProps<typeof DocWatche
   const reads: string[] = [];
   const writes: { path: string; body: string }[] = [];
   const fixture = {
-    items: [item(4, stalled), item(5, thread)],
+    items,
     choices: [stalled, deadline, thread],
     status: 200,
     write: () => Response.json({ ok: true }),
@@ -178,6 +182,18 @@ test("Home skips covered watch IDs in the highlight and Doc still shows them", a
   await render({ coveredWatchIds: [id(4)] });
   assert.match(host.querySelector(".watch-launch")?.textContent ?? "", /Sample stalled deal/u);
 });
+
+const launchCases: [string, Omit<ComponentProps<typeof DocWatches>, "request">, FixtureItem[], string | null][] = [
+  ["no watch and no record in view", {}, [], null],
+  ["a record in view", { scope: deal }, [], "Watch thisAsk Doc to keep track"],
+  ["a Home move", { move: true }, [], "Watch thisAsk Doc to keep track"],
+  ["a saved watch", {}, [{ ...item(4, stalled), state: "paused" }], "Watch this1 private watch"],
+];
+for (const [name, props, items, expected] of launchCases)
+  test(`Doc's Watch this launcher with ${name}`, async (t) => {
+    const { host } = await mount(t, props, items);
+    assert.equal(host.querySelector(".watch-launch")?.textContent ?? null, expected);
+  });
 
 test("a deadline can be snoozed as its first control", async (t) => {
   const { click, writes, openControls } = await mount(t, { move: true });

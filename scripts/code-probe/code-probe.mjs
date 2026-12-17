@@ -1491,7 +1491,7 @@ function p07(context, add, { minNameLength }) {
     const columns = context.usage.columns.get(table.name);
     if (!references.some((reference) => !reference.sql) || columns?.has("*")) continue;
     for (const [name, location] of table.columns) {
-      if (name.length < minNameLength || columns?.has(name)) continue;
+      if (name.length < minNameLength || columns?.has(name) || /\bgenerated\s+always\s+as\b/i.test(location.declaration ?? "")) continue;
       add(location.file, location.at, "unreferenced_column", `No source references ${table.name}.${name}.`, `${table.name}.${name}`);
     }
   }
@@ -3511,7 +3511,7 @@ function fixtureChecks() {
     {
       bad: { "schema/next.sql": "CREATE TABLE active_orders (order_id int, unused_code text); CREATE TABLE stale_orders (entry_id int);", "engine/order.ts": 'const orders = db.selectFrom("active_orders").select("order_id").limit(5).execute(); const sample = sql`select \'insert into stale_orders\'`; // insert into stale_orders' },
       good: {
-        "schema/next.sql": "CREATE TABLE orders (order_id int); CREATE TABLE delivery (item_id int); CREATE TABLE audit.removed (item_id int); CREATE TABLE next.changed (item_id int); CREATE TABLE archived (item_id int); CREATE TABLE lookup (item_id int);",
+        "schema/next.sql": "CREATE TABLE orders (order_id int, order_key text GENERATED ALWAYS AS ('order-' || order_id::text) STORED); CREATE TABLE delivery (item_id int); CREATE TABLE audit.removed (item_id int); CREATE TABLE next.changed (item_id int); CREATE TABLE archived (item_id int); CREATE TABLE lookup (item_id int);",
         "engine/order.ts": 'db.selectFrom("orders").select("order_id").limit(10).execute(); await sql<{ ok: boolean }>`with eligible as (select ${sql`1`}), reserved as (insert into "next"."delivery" (item_id) select 1 from eligible returning *) select * from reserved`.execute(db); db.query("delete from audit.removed where item_id = 1"); const update = "update next.changed set item_id = 2"; db.query(update); db.query("select a.item_id from archived a join lookup l on a.item_id = l.item_id");',
         "src/database.d.ts": "export interface DB {\n  'public.frozen_legacy': Frozen;\n}",
       },

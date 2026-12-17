@@ -1,5 +1,5 @@
 {
-  "source": "Successful merge group Actions run 49531176813 at four workers per shard; top-level JUnit case and suite durations summed per scheduled file. The Home first reply, new email, weekly review and vendor focus entries come from local native Chromium JUnit runs at four workers.",
+  "source": "Successful merge group Actions run 49531176813 at four workers per shard; top-level JUnit case and suite durations summed per scheduled file. The Home first reply, new email, weekly review, vendor focus and weekly call entries come from local native Chromium JUnit runs at four workers.",
   "milliseconds": {
     "test/accounts-clarity.browser.ts": 20000,
     "test/accounts-priority.browser.ts": 47229,
@@ -358,6 +358,11 @@
     "test/w6-planner-browser.test.mjs": 1626,
     "test/walk-privacy-browser.test.mjs": 21129,
     "test/watch-controls.browser.ts": 13442,
+    "test/weekly-call.browser.ts": 5431,
+    "test/weekly-capture.browser.ts": 3319,
+    "test/weekly-email.browser.ts": 8990,
+    "test/weekly-presence.browser.ts": 1411,
+    "test/weekly-workspace.browser.ts": 2251,
     "test/workbench-host-mounts.browser.ts": 13359,
     "test/workspace-shell.browser.ts": 7227,
     "test/workspace-zoom.browser.ts": 4988

@@ -505,3 +505,89 @@ test("a banked post carries the guidance hash it was written against", async () 
 	assert.equal(JSON.parse(String(request.body)).guidance_hash, guidance_hash);
 	await engineAccepts(request);
 });
+
+test("structural AI writing patterns are refused at enqueue time without manual voice rules", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const photo = files.file("chart.png", 4);
+	for (const [text, expected] of [
+		[
+			"It's not just a lease, it's a growth plan for your practice.",
+			"Caption: AI writing pattern (contrast-reframe template)",
+		],
+		[
+			"No fluff. No jargon. Just clear lease terms.",
+			"Caption: AI writing pattern (slogan fragment triplet)",
+		],
+		[
+			"Here's why: landlords rarely extend missed notice deadlines.",
+			"Caption: AI writing pattern (teaser transition)",
+		],
+		[
+			"Let's dive into renewal notice deadlines before you tour.",
+			"Caption: AI writing pattern (generic AI opener)",
+		],
+		[
+			"At the end of the day, location drives patient retention.",
+			"Caption: AI writing pattern (filler signpost or chatbot ending)",
+		],
+		[
+			"Before renewing:\n✅ Check the notice deadline\n✅ Audit CAM caps",
+			"Caption: AI writing pattern (emoji-prefixed bullet line)",
+		],
+		[
+			"A cutting-edge clinic buildout needs a seamless handover.",
+			"Caption: AI-slop token (cutting-edge)",
+		],
+	] as const) {
+		const result = await enqueuePost(
+			intake,
+			spec({ format: "photo", text, media_paths: [photo] }),
+		);
+		assert.equal(result.status, "refused", text);
+		assert.ok(
+			"findings" in result && result.findings.includes(expected),
+			`Expected ${expected} for ${JSON.stringify(text)}, got ${JSON.stringify(result)}`,
+		);
+	}
+	assert.deepEqual(sent, []);
+});
+
+test("plainspoken healthcare CRE copy with domain terms and trailing emoji passes enqueue lint", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const photo = files.file("clinic.jpg", 8);
+	for (const updates of [
+		{
+			platform: "linkedin",
+			format: "text",
+			text: "Tenant leverage starts early in a tight retail landscape. Ask for a robust HVAC inspection to navigate buildout risk. The lease covers not just base rent, but operating expenses.",
+		},
+		{
+			platform: "facebook",
+			format: "photo",
+			media_paths: [photo],
+			text: "Did the landlord share the CAM reconciliation? Check the renewal window before touring. 😊",
+		},
+		{
+			platform: "instagram",
+			format: "photo",
+			media_paths: [photo],
+			text: "Not only does the renewal window close early, it also sets your escalation. Happy to compare terms anytime! 🙌",
+		},
+	]) {
+		const result = await enqueuePost(intake, spec(updates), { dryRun: true });
+		assert.equal(result.status, "dry_run", updates.platform);
+		assert.deepEqual(
+			result.checks.find(({ check_kind }) => check_kind === "writing_lint"),
+			{
+				check_kind: "writing_lint",
+				attempt: 1,
+				provider: "studio/enqueue",
+				result: "passed",
+				findings: [],
+			},
+		);
+	}
+	assert.deepEqual(sent, []);
+});

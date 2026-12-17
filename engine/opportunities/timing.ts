@@ -175,7 +175,10 @@ export const confirmedLeadStep = sql<boolean>`s.party_id is not null and s.call_
 			and r.stage <> 'archived' and (r.owner_user_id is null or r.owner_user_id = s.owner_party_id)
 	) and ${leadConfirmedAt} is not null`;
 
-export const earlyConfirmedLeadChange = (at: RawBuilder<unknown>) => sql<{
+export const earlyConfirmedLeadChange = (
+	at: RawBuilder<unknown>,
+	confirmedAt: RawBuilder<unknown> = leadConfirmedAt,
+) => sql<{
 	label: string;
 	href: string;
 	observed_at: string;
@@ -184,7 +187,7 @@ export const earlyConfirmedLeadChange = (at: RawBuilder<unknown>) => sql<{
 			'label', coalesce(nullif(btrim(r.location_text), '') || ' location added', r.title),
 			'href', r.source_url, 'observed_at', r.observed_at)
 		from (${practiceRadar(sql.ref("s.party_id"))}) r
-		where r.detected_at <= ${at} and r.observed_at <= ${at} and r.observed_at > ${leadConfirmedAt}
+		where r.detected_at <= ${at} and r.observed_at <= ${at} and r.observed_at > ${confirmedAt}
 		order by r.observed_at desc, r.id limit 1
 	) end`;
 

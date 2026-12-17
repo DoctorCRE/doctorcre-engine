@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { WritingChanged } from "../draft-steering.ts";
 import {
+  checkWeeklyLocalCopy,
   composition,
   emailRequest,
   emailStatus,
   instructionFor,
+  parseUnsafeCopyRefusal,
+  requestEmail,
   selectedPassage,
+  skipWeeklyUpdate,
+  UnconfirmedWeeklySkip,
+  WeeklySkipRefusal,
   withinPassage,
 } from "./email-edit.ts";
 
@@ -112,4 +119,156 @@ test("a new email requires one explicit record and address, polish uses the save
   };
   assert.ok(emailRequest.safeParse(request).success);
   assert.ok(!emailRequest.safeParse({ ...request, recipients: ["other@example.test"] }).success);
+});
+
+test("weekly local copy check flags invisible characters, markup and links with the offending sentence", () => {
+  assert.equal(
+    checkWeeklyLocalCopy({
+      subject: "Weekly update · Oak Plaza",
+      body: "Tour is confirmed for Thursday at 2:00 PM. Please let us know if that still works.",
+    }),
+    null,
+  );
+  const hidden = checkWeeklyLocalCopy({
+    subject: "Weekly update",
+    body: "Tour is confirmed for Thursday. Call us at\u200Bnoon for access.",
+  });
+  assert.equal(hidden?.reason, "invisible_character");
+  assert.equal(hidden?.field, "body");
+  assert.match(hidden?.sentence ?? "", /Call us at/);
+
+  const markup = checkWeeklyLocalCopy({
+    subject: "Weekly update",
+    body: "Confirmed schedule. <b>Private fee</b> stays internal.",
+  });
+  assert.equal(markup?.reason, "markup");
+  assert.match(markup?.sentence ?? "", /Private fee/);
+
+  const link = checkWeeklyLocalCopy({
+    subject: "Weekly update",
+    body: "See https://example.test/private for notes.",
+  });
+  assert.equal(link?.reason, "link");
+  assert.match(link?.sentence ?? "", /https:\/\/example\.test\/private/);
+});
+
+test("parseUnsafeCopyRefusal explains the Engine's own unsafe weekly copy refusal", () => {
+  assert.equal(parseUnsafeCopyRefusal({ error: "version_conflict" }), null);
+  assert.equal(parseUnsafeCopyRefusal({ error: "draft_changed", reason: "weekly_basis_changed", version: 2 }), null);
+  assert.deepEqual(
+    parseUnsafeCopyRefusal({
+      error: "draft_changed",
+      reason: "unsafe_weekly_copy",
+      copy_reason: "unsupported_sentence",
+      sentence: "We reduced the fee to 2%.",
+      version: 2,
+    }),
+    {
+      sentence: "We reduced the fee to 2%.",
+      explanation: "No confirmed fact supports this sentence. Remove it or restore the last safe copy.",
+    },
+  );
+  assert.deepEqual(parseUnsafeCopyRefusal({ error: "draft_changed", reason: "unsafe_weekly_copy", version: 2 }), {
+    sentence: undefined,
+    explanation: "Review facts before saving this wording.",
+  });
+});
+
+test("skipWeeklyUpdate sends versioned skip, handles conflicts, refusals and uncertain drops", async () => {
+  const callId = crypto.randomUUID();
+  const updateId = crypto.randomUUID();
+  const key = crypto.randomUUID();
+  const seen: { path: string; method: string | undefined; body: unknown }[] = [];
+  const ok = await skipWeeklyUpdate(
+    async (path, init) => {
+      seen.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
+      return Response.json({ state: "skipped" });
+    },
+    callId,
+    updateId,
+    { idempotency_key: key, version: 2 },
+    new AbortController().signal,
+  );
+  assert.equal(ok.state, "skipped");
+  assert.deepEqual(seen, [
+    {
+      path: `/api/engine/weekly-calls/${callId}/updates/${updateId}/skip`,
+      method: "POST",
+      body: { idempotency_key: key, version: 2 },
+    },
+  ]);
+
+  await assert.rejects(
+    () =>
+      skipWeeklyUpdate(
+        async () => Response.json({ error: "version_conflict" }, { status: 409 }),
+        callId,
+        updateId,
+        { idempotency_key: key, version: 2 },
+        new AbortController().signal,
+      ),
+    WritingChanged,
+  );
+
+  await assert.rejects(
+    () =>
+      skipWeeklyUpdate(
+        async () => Response.json({ error: "not_owner" }, { status: 403 }),
+        callId,
+        updateId,
+        { idempotency_key: key, version: 2 },
+        new AbortController().signal,
+      ),
+    WeeklySkipRefusal,
+  );
+
+  await assert.rejects(
+    () =>
+      skipWeeklyUpdate(
+        async () => {
+          throw new TypeError("network down");
+        },
+        callId,
+        updateId,
+        { idempotency_key: key, version: 2 },
+        new AbortController().signal,
+      ),
+    UnconfirmedWeeklySkip,
+  );
+});
+
+test("requestEmail supports an injected fetch client and aborts cleanly on copy switch", async () => {
+  const id = crypto.randomUUID();
+  const draftId = crypto.randomUUID();
+  const statuses: string[] = [];
+  const controller = new AbortController();
+  let polls = 0;
+  const result = await requestEmail(
+    {
+      idempotency_key: id,
+      target: { kind: "doc_email", draft_id: draftId, version: 1 },
+      subject: "Weekly update",
+      body: "Site access is set for Thursday.",
+      instruction: "Shorter",
+    },
+    controller.signal,
+    (state) => statuses.push(state),
+    async (path, init) => {
+      if (init.method === "POST") {
+        assert.equal(path, "/api/engine/doc/email-rewrites");
+        return Response.json({ id }, { status: 202 });
+      }
+      assert.equal(path, `/api/engine/doc/email-rewrites/${id}`);
+      polls++;
+      return Response.json({ state: "answered", subject: "Weekly update", body: "Site access is Thursday." });
+    },
+  );
+  assert.equal(polls, 1);
+  assert.deepEqual(statuses, ["queued"]);
+  assert.deepEqual(result, {
+    state: "answered",
+    subject: "Weekly update",
+    body: "Site access is Thursday.",
+    rewrite_id: id,
+  });
 });

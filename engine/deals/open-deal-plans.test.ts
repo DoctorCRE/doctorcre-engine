@@ -37,6 +37,7 @@ const closedDealStep = id(19);
 const openTour = id(20);
 const parkedTour = id(21);
 const closedTour = id(22);
+const closedExecutionDate = id(23);
 
 const HEAVY_BOARD_TABLES = new Set([
 	"activity_about",
@@ -119,10 +120,11 @@ before(async () => {
 		insert into critical_date (id, deal_id, kind, due_on, status, source) values
 			('${openCriticalDate}', '${openDeal}', 'loi_expiry', '2026-01-20', 'proposed', 'partner'),
 			('${parkedCriticalDate}', '${parkedDeal}', 'loi_expiry', '2026-01-21', 'proposed', 'partner'),
-			('${closedCriticalDate}', '${closedDeal}', 'loi_expiry', '2026-01-22', 'proposed', 'partner');
+			('${closedCriticalDate}', '${closedDeal}', 'lease_end', '2026-01-22', 'proposed', 'partner'),
+			('${closedExecutionDate}', '${closedDeal}', 'loi_expiry', '2026-01-23', 'proposed', 'partner');
 		set local engine.job = '';
 		update critical_date set status = 'open'
-			where id in ('${openCriticalDate}', '${parkedCriticalDate}', '${closedCriticalDate}');
+			where id in ('${openCriticalDate}', '${parkedCriticalDate}', '${closedCriticalDate}', '${closedExecutionDate}');
 		set local engine.job = 'old_system';
 		insert into calendar_agenda (user_id, observed_at, snapshot) values (
 			'${joe}', '2026-01-15T14:00:00Z',
@@ -277,7 +279,7 @@ test("Home meetings and stepTargetFields avoid full board scans and preserve par
 	assert.equal(stepRun.result[0]?.building_deal_id, openDeal);
 });
 
-test("Calendar dates and list avoid full board scans and include confirmed dates on active and won deals", async () => {
+test("Calendar dates and list avoid full board scans and include confirmed post-close dates on won deals but not their execution dates", async () => {
 	const datesRun = await readWithPlans(
 		readerUrl,
 		joe,

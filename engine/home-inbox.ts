@@ -27,13 +27,12 @@ import {
 	visibleAttention,
 } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
+import { practiceContactHeld } from "./contact-holds.ts";
 import { failureKind } from "./failure.ts";
-import { homeDisplayDeal } from "./home-deal-context.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	approvedReplyWork,
 	type HomeReviewLink,
-	homeVendorParty,
 	readHomeDealDecisions,
 	readHomeMailPriorities,
 	readHomeReviewCards,
@@ -44,10 +43,21 @@ import {
 	type CompletionReview,
 	completionReviewCard,
 	completionReviewText,
-	readHomeUpdates,
+	formatHomeUpdates,
+	formatPartnerAsks,
+	type HomeUpdateRow,
+	homeUpdatesSql,
+	type PartnerAskRow,
+	partnerAsksSql,
 	readPartnerAsks,
 } from "./home-inbox-reviews-updates.ts";
-import { isKnowledgeReviewKind, readHomeKnowledge } from "./home-knowledge.ts";
+import {
+	formatHomeKnowledge,
+	type HomeKnowledgeRow,
+	homeKnowledgeSql,
+	isKnowledgeReviewKind,
+	readHomeKnowledge,
+} from "./home-knowledge.ts";
 import { dealStakesById, noPreps } from "./home-meeting-prep.ts";
 import {
 	type HomeActivity,
@@ -64,13 +74,11 @@ import {
 	homeWhy,
 	lateLabel,
 	leadReminderCopy,
-	opportunityStepFields,
 	type StepItem,
 	stepItemFields,
 	stepItemId,
 	stepOnHeldDeal,
 	stepOpenUrl,
-	stepTargetFields,
 } from "./home-steps.ts";
 import { readAgendaPreps } from "./home-today.ts";
 import {
@@ -86,11 +94,13 @@ import type { NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
+import { earlyConfirmedLeadChange } from "./opportunities/timing.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { ActivityContact } from "./plain-activity.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
+import { affiliationOn } from "./vendors/meetings-calendar.ts";
 
 const LIMIT = 1000;
 const QUIET_LIMIT = 10;
@@ -137,60 +147,244 @@ type DraftDelivery = {
 
 function stepHistoryCtes(cover: { stepId?: string } | undefined) {
 	return sql`
-		-- Scope step and mark audit history to only the visible steps instead of materializing all step history.
-		step_history as materialized (
-			select c.id, c.record ->> 'id' as step_id, c.action, c.changed_by_user_id, c.old_value, c.new_value
+		-- Materialize scoped change rows once so small visible_steps sets never nested-loop the security-barrier view.
+		step_keys as materialized (
+			select distinct jsonb_build_object('id', id) as record from visible_steps
+		),
+		step_change_rows as materialized (
+			select c.id, c.record, c.action, c.changed_by_user_id, c.changed_at, c.old_value, c.new_value
 			from change c
 			where c.table_name = 'next_step'
-				and exists (select from visible_steps)
-				and c.record = any(array(select jsonb_build_object('id', id) from visible_steps))
+				and exists (select from step_keys)
 		),
-		mark_history as (
-			select c.record, max(c.id) as id
+		step_history as materialized (
+			select c.id, c.record ->> 'id' as step_id, c.action, c.changed_by_user_id, c.changed_at, c.old_value, c.new_value
+			from step_change_rows c
+			join step_keys keys on keys.record = c.record
+		),
+		mark_keys as materialized (
+			select distinct jsonb_build_object('user_id', owner_party_id, 'item_id', id,
+				'item_kind', case when call_activity_id is null then 'next_step' else 'call_follow_up' end) as record
+			from visible_steps
+			where ${cover === undefined}
+		),
+		mark_change_rows as materialized (
+			select c.record, c.id
 			from change c
 			where ${cover === undefined}
 				and c.table_name = 'home_mark'
-				and exists (select from visible_steps)
-				and c.record = any(array(
-					select jsonb_build_object('user_id', owner_party_id, 'item_id', id,
-						'item_kind', case when call_activity_id is null then 'next_step' else 'call_follow_up' end)
-					from visible_steps
-				))
+				and exists (select from mark_keys)
+		),
+		mark_history as (
+			select c.record, max(c.id) as id
+			from mark_change_rows c
+			join mark_keys keys on keys.record = c.record
 			group by c.record
 		)
 	`;
 }
 
+function stepContextCtes(
+	today: typeof homeDay,
+	view: HomeView,
+	cover: { stepId?: string } | undefined,
+) {
+	return sql`
+		step_parties as materialized (
+			select distinct party_id from visible_steps where party_id is not null
+		),
+		step_properties as materialized (
+			select distinct property_id from visible_steps where property_id is not null
+		),
+		building_deals as (
+			select dp.property_id,
+				case when count(*) = 1 then (array_agg(dp.deal_id))[1] end as deal_id
+			from deal_property dp
+			join deal d on d.id = dp.deal_id
+			join deal_state state on state.deal_id = d.id
+			where dp.property_id in (select property_id from step_properties)
+				and state.cohort = 'open'
+			group by dp.property_id
+		),
+		party_vendor_role as (
+			select distinct party_id from (
+				select r.party_id from party_role r
+				where r.role = 'vendor' and r.party_id in (select party_id from step_parties)
+				union all
+				select pc.person_id from party_company pc
+				join party_role r on r.party_id = pc.company_id and r.role = 'vendor'
+				where pc.person_id in (select party_id from step_parties)
+					and (pc.started_on is null or pc.started_on <= ${today})
+					and (pc.ended_on is null or pc.ended_on > ${today})
+			) v
+		),
+		party_prospect as (
+			select r.party_id from party_role r
+			where r.role = 'lead' and r.stage = 'opportunity'
+				and r.party_id in (select party_id from step_parties)
+				and not exists (select from deal_party dp where dp.party_id = r.party_id)
+		),
+		step_accepted as materialized (
+			select accepted.id as step_id, accepted.activity_id, accepted.activity_kind,
+				accepted.evidence, accepted.party_id, accepted.decided_at
+			from proposal accepted
+			where accepted.kind = 'next_step' and accepted.status = 'accepted'
+				${cover ? sql`and accepted.activity_kind in ('call', 'meeting')` : sql``}
+				and accepted.id in (select id from visible_steps)
+		),
+		step_origins as materialized (
+			select distinct on (step_id) step_id, changed_by_user_id
+			from step_history
+			where action = 'insert'
+			order by step_id, id
+		),
+		step_setters as materialized (
+			select setter.id,
+				case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
+					and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
+					then initcap(setter_user.slug) else setter.name end as set_by
+			from (
+				select distinct changed_by_user_id as id
+				from step_origins where changed_by_user_id is not null
+			) ids
+			join party setter on setter.id = ids.id
+			left join app_user setter_user on setter_user.id = setter.id
+		),
+		step_sources as materialized (
+			select s.id as step_id, s.party_id,
+				coalesce(s.call_activity_id, accepted.activity_id) as source_id
+			from visible_steps s
+			left join step_accepted accepted on accepted.step_id = s.id
+			where s.party_id is not null
+				and coalesce(s.call_activity_id, accepted.activity_id) is not null
+		),
+		source_deals as materialized (
+			select about.activity_id as source_id,
+				jsonb_build_object('deal',
+					case when count(*) = 1 and bool_and(state.cohort = 'open' and not state.parked)
+						then jsonb_build_object('id', min(d.id::text), 'name', min(d.name::text)) end
+				) as decision
+			from activity_about about
+			join deal d on d.id = about.deal_id
+			join deal_state state on state.deal_id = d.id
+			where about.activity_id in (select source_id from step_sources)
+			group by about.activity_id
+		),
+		party_client_deals as materialized (
+			select dp.party_id,
+				count(*) = 1 and bool_and(not state.parked) as single_active,
+				jsonb_build_object('id', min(d.id::text), 'name', min(d.name::text)) as deal
+			from deal_party dp
+			join deal d on d.id = dp.deal_id
+			join deal_state state on state.deal_id = d.id
+			where dp.party_id in (select party_id from step_parties)
+				and dp.role = 'client' and state.cohort = 'open'
+			group by dp.party_id
+		),
+		candidate_unlinked_sources as materialized (
+			select distinct ss.source_id::text as id_text
+			from step_sources ss
+			left join source_deals sd on sd.source_id = ss.source_id
+			join party_client_deals pcd on pcd.party_id = ss.party_id and pcd.single_active
+			where sd.source_id is null
+		),
+		source_unlinked_rows as materialized (
+			select removed.old_value ->> 'activity_id' as source_id
+			from change removed
+			where exists (select from candidate_unlinked_sources)
+				and removed.table_name = 'activity_about' and removed.action = 'delete'
+				and removed.changed_by_user_id is not null
+				and removed.old_value ->> 'deal_id' is not null
+		),
+		source_unlinked as (
+			select distinct removed.source_id
+			from source_unlinked_rows removed
+			join candidate_unlinked_sources src on removed.source_id = src.id_text
+		)
+		${
+			view === "home-inbox.v6"
+				? sql`,
+		step_vendor_party as (
+			select sp.party_id,
+				coalesce(aff_vendor.party_id, direct_vendor.party_id) as vendor_party_id
+			from step_parties sp
+			left join merged_party mp on mp.id = sp.party_id
+			join party p on p.id = coalesce(mp.survivor_id, sp.party_id)
+			left join (
+				select pc.person_id, min(pc.company_id::text)::uuid as company_id
+				from party_company pc
+				where ${affiliationOn(today)}
+				group by pc.person_id
+				having count(distinct pc.company_id) = 1
+			) aff on aff.person_id = p.id
+			left join party_role aff_vendor on aff_vendor.role = 'vendor' and aff_vendor.party_id = aff.company_id
+			left join party_role direct_vendor on direct_vendor.role = 'vendor' and direct_vendor.party_id = p.id
+		),
+		step_vendor_warm as (
+			select distinct party_id from (
+				select link.party_id from activity_about link join activity a on a.id = link.activity_id
+				where link.party_id in (select party_id from step_parties)
+					and a.kind in ('email', 'call', 'meeting')
+				union all
+				select r.party_id from party_role r
+				where r.party_id in (select party_id from step_parties)
+					and r.role = 'vendor' and r.relationship_level >= 2
+			) w
+		),
+		step_active_leads as (
+			select r.party_id, r.owner_user_id
+			from party_role r
+			where r.party_id in (select party_id from step_parties)
+				and r.role = 'lead' and r.stage <> 'archived'
+		)`
+				: sql``
+		}
+	`;
+}
+
 function stepSelect(
-	db: Transaction<DB>,
 	today: typeof homeDay,
 	view: HomeView,
 	cover?: { stepId?: string },
 	now?: ReturnType<typeof sql>,
 ) {
+	const leadConfirmedAt = sql`coalesce(
+		case when accepted.party_id = s.party_id then accepted.decided_at end,
+		confirmed_insert.changed_at
+	)`;
+	const confirmedLead = sql`s.party_id is not null and s.call_activity_id is null and s.item_title is null
+		and s.deal_id is null and s.property_id is null
+		and active_lead.party_id is not null
+		and ${leadConfirmedAt} is not null`;
 	return sql`
+		with ${stepContextCtes(today, view, cover)}
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
-			${now ? opportunityStepFields(db, now) : stepTargetFields(db, today)},
-			case when s.party_id is not null then ${homeDisplayDeal({
-				source: sql`coalesce(s.call_activity_id, accepted.activity_id)`,
-				party: sql.ref("s.party_id"),
-			})} end as display_deal,
+			bd.deal_id as building_deal_id,
+			coalesce(d.name, p.name, property.name, property.address) as context_label,
+			(vr.party_id is not null) as has_vendor_role,
+			(pr.party_id is not null) as prospect,
+			${
+				now
+					? sql`case when ${confirmedLead} then jsonb_build_object(
+				'research_only', ${practiceContactHeld(sql.ref("s.party_id"))},
+				'early', case when s.due_on > ${today} then ${earlyConfirmedLeadChange(now, leadConfirmedAt)} end
+			) end as lead_reminder,`
+					: sql``
+			}
+			case
+				when s.party_id is null then null
+				when sd.decision is not null then nullif(sd.decision -> 'deal', 'null'::jsonb)
+				when pcd.single_active and unlinked.source_id is null then pcd.deal
+			end as display_deal,
 			${
 				view === "home-inbox.v6"
 					? sql`target.party_role,
-			${!cover ? sql`${homeVendorParty(sql.ref("s.party_id"), today)} as vendor_party_id,` : sql``}
-			coalesce(s.party_id in (
-				select link.party_id from activity_about link join activity a on a.id = link.activity_id
-				where a.kind in ('email', 'call', 'meeting')
-				union all
-				select r.party_id from party_role r where r.role = 'vendor' and r.relationship_level >= 2
-			), false) as vendor_warm,`
+			${!cover ? sql`vp.vendor_party_id,` : sql``}
+			(vw.party_id is not null) as vendor_warm,`
 					: sql``
 			}
 			s.due_on, s.repeat_cadence, s.purpose, items.step_items, s.created_at,
-			case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
-				and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
-				then initcap(setter_user.slug) else setter.name end as set_by,
+			setter.set_by,
 			coalesce(s.done_at, s.changed_at) as activity_at, s.done_at as completed_at,
 			case when s.hold_until > ${today}
 				then s.hold_until::timestamp at time zone 'America/Chicago' end as hold_until,
@@ -212,29 +406,43 @@ function stepSelect(
 		join next_partner.next_step_items items on items.id = s.id
 		left join deal d on d.id = s.deal_id
 		left join party p on p.id = s.party_id
+		left join building_deals bd on bd.property_id = s.property_id
+		left join party_vendor_role vr on vr.party_id = s.party_id
+		left join party_prospect pr on pr.party_id = s.party_id
+		left join step_accepted accepted on accepted.step_id = s.id
+		left join source_deals sd on s.party_id is not null
+			and sd.source_id = coalesce(s.call_activity_id, accepted.activity_id)
+		left join party_client_deals pcd on pcd.party_id = s.party_id
+		left join source_unlinked unlinked on s.party_id is not null
+			and unlinked.source_id = coalesce(s.call_activity_id, accepted.activity_id)::text
 		${
 			view === "home-inbox.v6"
 				? sql`left join (
 			select party_id, min(role) as party_role from party_role
-			where party_id in (select party_id from visible_steps)
+			where party_id in (select party_id from step_parties)
 				and role in (select slug from role where category_of is null)
 			group by party_id having count(*) = 1
-		) target on target.party_id = s.party_id`
+		) target on target.party_id = s.party_id
+		${!cover ? sql`left join step_vendor_party vp on vp.party_id = s.party_id` : sql``}
+		left join step_vendor_warm vw on vw.party_id = s.party_id
+		left join step_active_leads active_lead on active_lead.party_id = s.party_id
+			and (active_lead.owner_user_id is null or active_lead.owner_user_id = s.owner_party_id)`
 				: sql``
 		}
 		left join property on property.id = s.property_id
 		left join activity c on c.id = s.call_activity_id
 		left join party contact on c.id is not null and contact.id = coalesce(s.call_contact_party_id, c.from_party_id)
-		left join proposal accepted on accepted.id = s.id and accepted.kind = 'next_step'
-			and accepted.status = 'accepted'
-			${cover ? sql`and accepted.activity_kind in ('call', 'meeting')` : sql``}
 		left join activity source on source.id = accepted.activity_id
-		left join (
-			select distinct on (step_id) step_id, changed_by_user_id from step_history
-			where action = 'insert' order by step_id, id
-		) origin on origin.step_id = s.id::text
-		left join party setter on setter.id = origin.changed_by_user_id
-		left join app_user setter_user on setter_user.id = setter.id
+		left join step_origins origin on origin.step_id = s.id::text
+		${
+			now
+				? sql`left join (
+			select distinct on (step_id) step_id, changed_at from step_history
+			where action = 'insert' and changed_by_user_id is not null order by step_id, id
+		) confirmed_insert on confirmed_insert.step_id = s.id::text`
+				: sql``
+		}
+		left join step_setters setter on setter.id = origin.changed_by_user_id
 		left join (
 			select distinct on (step_id) step_id, id, changed_by_user_id, old_value, new_value
 			from step_history order by step_id, id desc
@@ -574,7 +782,7 @@ async function readCoveredBundle(
 			${dealStakesById("move_deals")} as deal_stakes,
 			coalesce((
 				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
-				from (${stepSelect(db, day, "home-inbox.v5", cover)}) step
+				from (${stepSelect(day, "home-inbox.v5", cover)}) step
 			), '[]'::jsonb) as steps
 	`.execute(db);
 	if (!bundle?.cover) return null;
@@ -803,13 +1011,14 @@ async function inboxDraftApprovals(
 	userId: string,
 	deliveries: (DraftDelivery & { doc_work_id: string | null })[],
 	writer: string | undefined,
-	approvedWork: readonly string[] | undefined,
+	approvedWork: readonly string[] | Promise<readonly string[]> | undefined,
 ) {
 	const approvals =
-		approvedWork ??
-		(deliveries.some((draft) => draft.doc_work_id)
-			? await approvedReplyWork(writer, userId)
-			: []);
+		approvedWork !== undefined
+			? await approvedWork
+			: deliveries.some((draft) => draft.doc_work_id)
+				? await approvedReplyWork(writer, userId)
+				: [];
 	const held = new Set(
 		deliveries.flatMap(({ id, doc_work_id }) =>
 			doc_work_id && !approvals.includes(doc_work_id) ? [id] : [],
@@ -818,33 +1027,33 @@ async function inboxDraftApprovals(
 	return { approvals, held };
 }
 
-async function readInboxSnapshot(
+type SnapshotBundle = {
+	today: string;
+	steps: Step[];
+	deal_stakes: Record<string, HomeDealStakes>;
+	completion_reviews: CompletionReview[];
+	draft_deliveries: (DraftDelivery & { doc_work_id: string | null })[];
+	attention: ReleasedAttentionItem[];
+	agenda: unknown;
+	quiet_follow_ups: Omit<HomeQuietFollowUp, "open_url">[];
+	inquiry_count: number;
+	warm_replies: Omit<HomeWarmReply, "open_url">[];
+	updates: HomeUpdateRow[];
+	asks: PartnerAskRow[];
+	knowledge: HomeKnowledgeRow[];
+};
+
+function snapshotBundleQuery(
 	db: Transaction<DB>,
 	userId: string,
 	view: HomeView,
 	now: string,
-	writer?: string,
-	requireMailbox = false,
-	hidden?: ReadonlySet<string>,
-	approvedWork?: readonly string[],
+	day: ReturnType<typeof homeDayAt>,
+	at: ReturnType<typeof sql>,
+	dashboard: boolean,
+	limit: number | null,
 ) {
-	const dashboard = view !== "list";
-	const at = sql`${now}::timestamptz`;
-	const day = homeDayAt(at);
-	const {
-		rows: [bundle],
-	} = await sql<{
-		today: string;
-		steps: Step[];
-		deal_stakes: Record<string, HomeDealStakes>;
-		completion_reviews: CompletionReview[];
-		draft_deliveries: (DraftDelivery & { doc_work_id: string | null })[];
-		attention: ReleasedAttentionItem[];
-		agenda: unknown;
-		quiet_follow_ups: Omit<HomeQuietFollowUp, "open_url">[];
-		inquiry_count: number;
-		warm_replies: Omit<HomeWarmReply, "open_url">[];
-	}>`
+	return sql<SnapshotBundle>`
 		with visible_steps as materialized (
 			select s.*,
 				case when m.snoozed_until > ${now}::timestamptz then m.snoozed_until end as snoozed_until,
@@ -884,7 +1093,7 @@ async function readInboxSnapshot(
 			${day}::text as today,
 			coalesce((
 				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
-				from (${stepSelect(db, day, view, undefined, view === "home-inbox.v6" ? at : undefined)}) step
+				from (${stepSelect(day, view, undefined, view === "home-inbox.v6" ? at : undefined)}) step
 			), '[]'::jsonb) as steps,
 			coalesce((
 				select jsonb_agg(to_jsonb(review))
@@ -935,8 +1144,60 @@ async function readInboxSnapshot(
 			} as agenda,
 			${quietFollowUpsColumn(view, userId)} as quiet_follow_ups,
 			${view === "home-inbox.v6" ? pendingInquiryCount(userId) : sql`0`} as inquiry_count,
-			${warmRepliesColumn(view, userId, now)} as warm_replies
-	`.execute(db);
+			${warmRepliesColumn(view, userId, now)} as warm_replies,
+			coalesce((
+				select jsonb_agg(to_jsonb(upd))
+				from (${homeUpdatesSql(db, userId, limit, dashboard ? "dashboard" : "inbox", day)}) upd
+			), '[]'::jsonb) as updates,
+			coalesce((
+				select jsonb_agg(to_jsonb(ask))
+				from (${partnerAsksSql(userId, { home: true, limit })}) ask
+			), '[]'::jsonb) as asks,
+			${
+				view === "home-inbox.v6"
+					? sql`coalesce((select jsonb_agg(to_jsonb(kn)) from (${homeKnowledgeSql(db, userId)}) kn), '[]'::jsonb)`
+					: sql`'[]'::jsonb`
+			} as knowledge
+	`;
+}
+
+async function readInboxSnapshot(
+	db: Transaction<DB>,
+	userId: string,
+	view: HomeView,
+	now: string,
+	writer?: string,
+	requireMailbox = false,
+	hidden?: ReadonlySet<string>,
+	approvedWork?: readonly string[] | Promise<readonly string[]>,
+) {
+	const dashboard = view !== "list";
+	const limit = dashboard ? null : LIMIT + 1;
+	const at = sql`${now}::timestamptz`;
+	const day = homeDayAt(at);
+	// Run the independent writer-pool Doc attention read concurrently with the main reader snapshot.
+	const docPromise =
+		view === "home-inbox.v6" && writer
+			? readActionableDocAttention(writer, userId, now)
+			: undefined;
+	const [
+		{
+			rows: [bundle],
+		},
+		doc,
+	] = await Promise.all([
+		snapshotBundleQuery(
+			db,
+			userId,
+			view,
+			now,
+			day,
+			at,
+			dashboard,
+			limit,
+		).execute(db),
+		docPromise,
+	]);
 	const {
 		today = "",
 		steps: rows = [],
@@ -947,6 +1208,9 @@ async function readInboxSnapshot(
 		agenda = null,
 		quiet_follow_ups = [],
 		warm_replies = [],
+		updates: updateRows = [],
+		asks: askRows = [],
+		knowledge: knowledgeRows = [],
 	} = bundle ?? {};
 	const { approvals, held } = await inboxDraftApprovals(
 		userId,
@@ -958,10 +1222,6 @@ async function readInboxSnapshot(
 		view === "home-inbox.v6" && agenda
 			? await readAgendaPreps(db, userId, agenda, now)
 			: noPreps;
-	const doc =
-		view === "home-inbox.v6" && writer
-			? await readActionableDocAttention(writer, userId, now)
-			: undefined;
 	const cleared = doc?.cleared ?? hidden ?? new Set<string>();
 	const attention = visibleAttention(
 		released.filter(
@@ -1033,13 +1293,11 @@ async function readInboxSnapshot(
 			};
 		},
 	);
-	const limit = dashboard ? null : LIMIT + 1;
-	const updates = await readHomeUpdates(
+	const updates = await formatHomeUpdates(
 		db,
 		userId,
-		limit,
+		updateRows,
 		dashboard ? "dashboard" : "inbox",
-		day,
 	);
 	const mail = await readHomeMailCards(db, userId, {
 		limit,
@@ -1070,7 +1328,9 @@ async function readInboxSnapshot(
 		),
 	);
 	const mailProposals = new Set(mail.flatMap((card) => card.merged_source_ids));
-	const asks = await readPartnerAsks(db, userId, { home: true, limit });
+	const asks = formatPartnerAsks(askRows);
+	const knowledge =
+		view === "home-inbox.v6" ? formatHomeKnowledge(knowledgeRows) : [];
 	const items = [
 		...steps,
 		...updates.filter((item) => !cleared.has(item.item_id)),
@@ -1169,7 +1429,7 @@ async function readInboxSnapshot(
 				hold_until: null,
 				primary_action: "Open",
 			})),
-		...(view === "home-inbox.v6" ? await readHomeKnowledge(db, userId) : []),
+		...knowledge,
 	].sort(
 		(a, b) =>
 			Number(a.source_state === "done") - Number(b.source_state === "done") ||
@@ -1344,7 +1604,7 @@ homeInbox.get("/home/inbox", (c) => {
 			readOnly ? undefined : writer,
 			false,
 			undefined,
-			readOnly ? await approvedReplyWork(writer, userId) : undefined,
+			readOnly ? approvedReplyWork(writer, userId) : undefined,
 		);
 	});
 });

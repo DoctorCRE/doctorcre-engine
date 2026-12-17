@@ -1229,7 +1229,7 @@ test("deep-linking an Activity note focuses its pane title even when the board r
             return Response.json(deal);
           }
           if (path === "/api/engine/deals") {
-            // The live hello queues the refresh while the opening detail is still in flight.
+            // The live notice queues the refresh while the opening detail is still in flight.
             if (++boardCalls === 2) firstDetailGate.resolve();
             return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [deal] });
           }
@@ -1250,6 +1250,7 @@ test("deep-linking an Activity note focuses its pane title even when the board r
   await firstDetailStarted.promise;
   const socket = await liveSocket.promise;
   socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+  socket.send(JSON.stringify({ type: "notice", topic: "deal", id: dealId, seq: 1, version: 2 }));
   await secondDetailStarted.promise;
   const exact = page.getByRole("dialog", { name: "Activity" });
   const title = exact.locator("#activityPaneTitle:focus");
@@ -1350,6 +1351,7 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   const socket = await liveSocket.promise;
   subject = refreshedSubject;
   socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+  socket.send(JSON.stringify({ type: "notice", topic: "deal", id: dealId, seq: 1, version: 2 }));
   await pane.getByRole("heading", { name: refreshedSubject, exact: true }).waitFor();
 
   await page.evaluate(

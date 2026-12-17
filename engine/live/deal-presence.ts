@@ -1,6 +1,6 @@
 import { type LiveSocket, safeSend } from "./core.ts";
 
-const LEASE_MS = 60_000;
+export const LEASE_MS = 60_000;
 type Partner = "joe" | "dell";
 
 export type DealPresenceLease = {

@@ -4,7 +4,11 @@ import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
 import { sweepDocEvents } from "./doc-events.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { claimDocWork, finishDocWork } from "./doc-work.ts";
+import {
+	acceptsWeeklyDocWork,
+	claimDocWork,
+	finishDocWork,
+} from "./doc-work.ts";
 import { listReadyDocWork, rejectDocWork } from "./doc-work-decisions.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { runNextSave, stampNextSave } from "./next-save.ts";
@@ -336,4 +340,24 @@ test("weekly approval adds only the partner's planned stop and drafts the email 
 	assert.partialDeepStrictEqual(await plan(partner), [
 		{ stops: [{ id: office, field_notes: notes }] },
 	]);
+});
+
+test("acceptsWeeklyDocWork matches only explicit non-zero v2 media types", () => {
+	assert.equal(acceptsWeeklyDocWork(undefined), false);
+	assert.equal(acceptsWeeklyDocWork("*/*"), false);
+	assert.equal(acceptsWeeklyDocWork("application/json"), false);
+	assert.equal(
+		acceptsWeeklyDocWork("application/vnd.doctorcre.doc-work.v2+json;q=0"),
+		false,
+	);
+	assert.equal(
+		acceptsWeeklyDocWork("application/vnd.doctorcre.doc-work.v2+json"),
+		true,
+	);
+	assert.equal(
+		acceptsWeeklyDocWork(
+			"application/vnd.doctorcre.doc-work.v2+json; charset=utf-8, application/json;q=0.9",
+		),
+		true,
+	);
 });

@@ -37,7 +37,7 @@ import { mountNotificationBadge, mountPrefs } from './shell.js';
 import { formatCalendarDate } from './visual-system.js';
 import { BUSINESS_TIME_ZONE, businessDay } from './business-date.js';
 import {
-  createBoardSync, batchTouchesBoard, HEALTH, SYNC_STATES,
+  createBoardSync, batchTouchesBoard, createLiveRefreshGate, HEALTH, SYNC_STATES,
 } from './board-sync.mjs';
 import {
   cellKey, createPhaseObserver, performFieldWrite as writeField, unresolvedFieldWrites, fieldWriteMessage, nextCellBase, prepareAutomaticPhaseUndo,
@@ -201,6 +201,7 @@ const state = {
 };
 
 let prospects, boardControls;
+let boardFromSnapshot = false;
 /** The phase Home linked to, focused once on the first painted board. */
 let linkedColumn = incomingScope.get('column');
 
@@ -1216,6 +1217,8 @@ function applyBoardSnapshot(board, { ticket }) {
   const previousPanelRow = state.deals.get(state.panelDeal);
   const previousActor = state.selfActor;
   const firstRead = !state.boardRead;
+  const wasSnapshot = boardFromSnapshot;
+  boardFromSnapshot = ticket.reason === 'snapshot';
   state.boardRead = true;
   const saveSwitchChanged = Boolean(state.nextDealSaves) !== (board.next_deal_saves === true);
   state.selfActor = board.actor || state.client.selfActor || state.selfActor;
@@ -1227,7 +1230,7 @@ function applyBoardSnapshot(board, { ticket }) {
   // Legacy boards do not return a metric; an unavailable metric must not be recomputed.
   state.openDealCount = board.open_deals === undefined ? undefined : Number.isSafeInteger(count) && count >= 0 ? count : null;
   $('mondayReviewLink').hidden = board.engine_prospects !== true;
-  syncProspects(board.engine_prospects === true);
+  syncProspects(board.engine_prospects === true, { refresh: !(wasSnapshot && ticket.reason === 'load-board') });
   if (boardSourceChanged || saveSwitchChanged) renderReceipts();
   const actorChanged = previousActor && previousActor !== state.selfActor;
   if (firstRead || previousActor !== state.selfActor) {
@@ -1291,9 +1294,11 @@ function applyBoardSnapshot(board, { ticket }) {
     }
   }
   if (!state.panelDeal || $('recordPanel')?.hidden) return;
-  const rowChanged = ticket.reason !== 'live-notice' && previousPanelRow
+  const rowChanged = !wasSnapshot && ticket.reason !== 'live-notice' && previousPanelRow
     && JSON.stringify(previousPanelRow) !== JSON.stringify(state.deals.get(state.panelDeal));
-  if ((state.panelDetail && saveSwitchChanged) || rowChanged) {
+  const panelSaveSwitchChanged = saveSwitchChanged && Boolean(state.panelDetail)
+    && (state.panelDetail.next_deal_saves === true) !== state.nextDealSaves;
+  if (panelSaveSwitchChanged || rowChanged) {
     void refreshPanel({changed:true});
   }
 }
@@ -1435,7 +1440,7 @@ function showProspects() {
   if (host) updateProspectsCount();
 }
 
-function syncProspects(enabled) {
+function syncProspects(enabled, { refresh = true } = {}) {
   if (!enabled) {
     prospects?.dispose();
     $('prospectRecords')?.remove();
@@ -1443,7 +1448,7 @@ function syncProspects(enabled) {
     state.prospectCount = null;
     return;
   }
-  if ($('prospectRecords')) { prospects?.refresh(); return; }
+  if ($('prospectRecords')) { if (refresh) prospects?.refresh(); return; }
   ensureProspectsLane();
   const host = el("div", { "id": "prospectRecords", "hidden": "" });
   $('prospectsCards').append(host);
@@ -1491,7 +1496,7 @@ async function pollOnce(initial = false) {
       if (deal) showToast(`${actorName(event.actor)} moved ${dealTitle(deal)}`);
     }
   }
-  if (state.feed.caught_up && batchTouchesBoard(batch)) state.boardSync.requestRefresh('change-feed');
+  if (!initial && state.feed.caught_up && batchTouchesBoard(batch)) state.boardSync.requestRefresh('change-feed');
   if (!initial && state.feed.caught_up && batch.some(event => event.subject_id === state.panelDeal)) void refreshPanel({changed:true});
   state.receipts = ingestChangeEvents(state.receipts, batch, {
     dealName: (dealId) => (state.deals.has(dealId) ? dealTitle(state.deals.get(dealId)) : null),
@@ -5563,13 +5568,15 @@ async function boot() {
   mountVisibilityPoll({ periodic: !live, lifecycle: live || state.client.changeFeedEnabled === false,
     poll: () => state.boardSync.requestRefresh(live ? 'return' : 'periodic') });
   if (live) {
+    const liveGate = createLiveRefreshGate();
     const unsubscribe = mountLiveRefresh(document, ['pipeline'], notice => {
+      if (!liveGate.shouldRefresh(notice)) return;
       // Board sync queues this read behind one still open, so the saved board retires now.
       boardSnapshotGate.invalidate(boardSnapshotStore());
       void state.boardSync.requestRefresh('live-notice');
       // Step and date notices carry child IDs, including records the open deal has yet to read.
       if (notice?.topic !== 'deal' || notice.id === state.panelDeal) void refreshPanel({ changed: true });
-    });
+    }, { onResume: () => liveGate.markConnected() });
     window.addEventListener('doctorcre-session-invalidated', unsubscribe, { once: true });
     window.addEventListener('pagehide', event => { if (!event.persisted) unsubscribe(); });
   }

@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import type { DocLinkRequest } from "../doc-link.ts";
 import {
   approvalEdits,
   type DocWorkRejectReason,
@@ -10,6 +11,7 @@ import {
   type WorkEdits,
 } from "./doc-work-client.ts";
 import { EmailDraftFields } from "./email-composer.tsx";
+import { WeeklyEmailReview } from "./weekly-email.tsx";
 
 const reasons = {
   not_needed: "Not needed",
@@ -81,7 +83,83 @@ function WorkPane({
   );
 }
 
-export function DocWorkCard({
+function WeeklyWorkCard({
+  work,
+  rankReason,
+  phone,
+  readOnly,
+  actor,
+  docLinkRequest,
+  close,
+  changed,
+  decided,
+}: {
+  work: ReadyDocWork;
+  rankReason: string;
+  phone: boolean;
+  readOnly: boolean;
+  actor?: string | null | undefined;
+  docLinkRequest?: DocLinkRequest | undefined;
+  close: () => void;
+  changed: (work: ReadyDocWork) => Promise<ReadyDocWork | undefined>;
+  decided: (work: ReadyDocWork, message: string, undo: DocWorkUndo[]) => void;
+}) {
+  return (
+    <WorkPane phone={phone} close={close} busy={false}>
+      <article className="v2-pane home-doc-work-card">
+        <header className="v2-pane-band">
+          <span className="v2-tag">Weekly call</span>
+          {phone && (
+            <button type="button" className="v2-btn v2-btn--quiet" onClick={close}>
+              Back
+            </button>
+          )}
+        </header>
+        <h2 className="v2-pane-title" id="home-doc-work-title">
+          {work.title}
+        </h2>
+        <p className="home-rank-reason">{rankReason}</p>
+        <WhyNow work={work} />
+        {work.weekly_update ? (
+          <WeeklyEmailReview
+            key={`${work.weekly_update.call_id}:${work.weekly_update.update_id}:${work.weekly_update.turn_id}`}
+            weekly={work.weekly_update}
+            actor={actor}
+            readOnly={readOnly}
+            request={docLinkRequest}
+            onApproved={() => void changed(work)}
+            onSkipped={() => decided(work, "Weekly update skipped.", [])}
+          />
+        ) : (
+          <p role="status">
+            {readOnly
+              ? "Private weekly drafts and send authority stay with the deal owner."
+              : "Weekly draft details are unavailable. Refresh Home to try again."}
+          </p>
+        )}
+      </article>
+    </WorkPane>
+  );
+}
+
+export function DocWorkCard(props: {
+  work: ReadyDocWork;
+  rankReason: string;
+  phone: boolean;
+  disabled: boolean;
+  readOnly: boolean;
+  actor?: string | null | undefined;
+  docLinkRequest?: DocLinkRequest | undefined;
+  close: () => void;
+  saving: (value: boolean) => void;
+  changed: (work: ReadyDocWork) => Promise<ReadyDocWork | undefined>;
+  decided: (work: ReadyDocWork, message: string, undo: DocWorkUndo[]) => void;
+}) {
+  if (props.work.kind === "weekly_update") return <WeeklyWorkCard {...props} />;
+  return <OrdinaryDocWorkCard {...props} />;
+}
+
+function OrdinaryDocWorkCard({
   work: latestWork,
   rankReason,
   phone,

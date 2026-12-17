@@ -3,6 +3,7 @@ import type {
 	DocEventKind,
 	DocWorkApproveRequest,
 	DocWorkRejectRequest,
+	WeeklyWorkRef,
 } from "../shared/doc-work.ts";
 import { lockEmail, recordActivity } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
@@ -69,9 +70,10 @@ type ReadyWork = {
 	all_parts_owned: boolean;
 	proposals: Proposal[];
 	drafts: Draft[];
+	weekly_update: WeeklyWorkRef | null;
 };
 
-function readyWork(tx: Tx, id?: string) {
+function readyWork(tx: Tx, id?: string, includeWeekly = false) {
 	return sql<ReadyWork>`
 		select w.id, w.owner_user_id, e.kind, e.record_kind, e.record_id, w.title, w.why_now,
 			to_jsonb(w.finished_at) as finished_at, ${finishedVersion} as source_version,
@@ -92,9 +94,42 @@ function readyWork(tx: Tx, id?: string) {
 					select id, owner_user_id, revision, status, subject, body, email_activity_id
 					from reply_draft where doc_work_id = w.id and owner_user_id = w.owner_user_id and status = 'pending'
 				) d
-			), '[]'::jsonb) as drafts
+			), '[]'::jsonb) as drafts,
+			${
+				includeWeekly
+					? sql`case when wu.id is not null and wd.id is not null then jsonb_build_object(
+						'call_id', wu.call_id,
+						'update_id', wu.id,
+						'deal_id', wu.deal_id,
+						'deal_name', wdeal.name,
+						'conversation_id', wt.conversation_id,
+						'turn_id', wu.turn_id,
+						'draft_version', wd.version,
+						'revision', wu.revision,
+						'audience', wu.audience,
+						'role', wu.role,
+						'recipient_name', wcontact.name,
+						'address', wu.address::text
+					) end`
+					: sql`null::jsonb`
+			} as weekly_update
 		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+		${
+			includeWeekly
+				? sql`left join weekly_update wu on e.kind = 'weekly_update'
+					and wu.event_id = e.id and wu.owner_user_id = w.owner_user_id and wu.retired_at is null
+				left join doc_email_draft wd on wd.id = wu.turn_id and wd.owner_user_id = wu.owner_user_id
+				left join doc_turn wt on wt.id = wu.turn_id
+				left join deal wdeal on wdeal.id = wu.deal_id
+				left join party wcontact on wcontact.id = wu.contact_id`
+				: sql``
+		}
 		where w.owner_user_id = knowledge_partner() and w.state = 'ready'
+			${
+				includeWeekly
+					? sql`and e.kind <> 'weekly_call' and (e.kind <> 'weekly_update' or (wu.id is not null and wd.id is not null))`
+					: sql`and e.kind not in ('weekly_call', 'weekly_update')`
+			}
 			${id ? sql`and w.id = ${id}` : sql``}
 		order by w.created_at, w.id
 	`.execute(tx);
@@ -104,9 +139,11 @@ function present({
 	owner_user_id: _owner,
 	source_current: _sourceCurrent,
 	all_parts_owned: _owned,
+	weekly_update,
 	...item
 }: ReadyWork) {
-	return { ...item, version: sortedHash(item) };
+	const value = weekly_update ? { ...item, weekly_update } : item;
+	return { ...value, version: sortedHash(value) };
 }
 
 export async function pendingLetters(tx: Tx, id?: string) {
@@ -125,8 +162,13 @@ export async function pendingLetters(tx: Tx, id?: string) {
 	return rows;
 }
 
-export async function listReadyDocWork(tx: Tx) {
-	const ready = (await readyWork(tx)).rows.map(present);
+export async function listReadyDocWork(
+	tx: Tx,
+	options: { includeWeekly?: boolean } = {},
+) {
+	const ready = (
+		await readyWork(tx, undefined, options.includeWeekly)
+	).rows.map(present);
 	const letters = (await pendingLetters(tx)).map(
 		({ owner_user_id: _owner, ...item }) => ({
 			...item,
@@ -153,8 +195,12 @@ function notYours(): never {
 async function lockWork(tx: Tx, id: string) {
 	const {
 		rows: [work],
-	} = await sql<{ record_kind: string; record_id: string }>`
-		select e.record_kind, e.record_id
+	} = await sql<{
+		kind: DocEventKind;
+		record_kind: string;
+		record_id: string;
+	}>`
+		select e.kind, e.record_kind, e.record_id
 		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
 		where w.id = ${id} and w.owner_user_id = knowledge_partner() and w.state = 'ready'
 		for update of w
@@ -229,7 +275,11 @@ async function lockSource(tx: Tx, table: string, id: string) {
 }
 
 async function decisionWork(tx: Tx, target: Target) {
-	const { record_kind, record_id } = await lockWork(tx, target.id);
+	const { kind, record_kind, record_id } = await lockWork(tx, target.id);
+	if (kind === "weekly_call" || kind === "weekly_update")
+		throw new SaveRefusal(
+			new Refusal(409, "draft_changed", { reason: "weekly_review_required" }),
+		);
 	const activitySource = record_kind === "activity" || record_kind === "email";
 	await lockParts(tx, target.id, activitySource ? record_id : null);
 	for (const table of activitySource ? ["activity", "email"] : [record_kind])

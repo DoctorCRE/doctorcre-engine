@@ -493,25 +493,54 @@ function Skipped({ steps }: { steps: StepView[] }) {
   );
 }
 
+function PlaybookProgress({
+  dealState,
+  todoProgress,
+}: {
+  dealState: CommandCenter["dealState"];
+  todoProgress: PhaseView["todoProgress"];
+}) {
+  if (dealState !== "active") {
+    return <span className="dcc-caption">{dealState === "closed" ? "Deal closed" : "Deal lost"}</span>;
+  }
+  const { done, total } = todoProgress;
+  if (!total) return null;
+  const percent = Math.round((done / total) * 100);
+  return (
+    <span className="dcc-caption">
+      {done} of {total} to-dos done
+      <span className="dcc-meter">
+        <i style={{ width: `${percent}%` }} />
+      </span>
+    </span>
+  );
+}
+
+function playbookEmptyText(dealState: CommandCenter["dealState"], phaseState: PhaseView["state"]) {
+  if (dealState !== "active") return "No recorded steps.";
+  return phaseState === "upcoming" ? "No steps yet." : "No steps.";
+}
+
 function Playbook({
   phase,
+  dealState,
   ports,
   canSave,
   showAll,
 }: {
   phase: PhaseView;
+  dealState: CommandCenter["dealState"];
   ports: CommandCenterPorts;
   canSave: boolean;
   showAll(key: TrackPhase): void;
 }) {
   const [showDone, setShowDone] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
+  const ended = dealState !== "active";
   const listing = showDone && phase.done.length > 0;
   useEffect(() => {
     if (listing) back.current?.focus();
   }, [listing]);
-  const { done, total } = phase.todoProgress;
-  const percent = total ? Math.round((done / total) * 100) : 0;
   const latest = phase.done.at(-1);
   let body: ReactNode;
   if (listing) {
@@ -563,7 +592,7 @@ function Playbook({
         </ul>
         {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
         {!latest && !phase.active && !phase.upcoming.length && (
-          <p className="dcc-empty">{phase.state === "upcoming" ? "No steps yet." : "No steps."}</p>
+          <p className="dcc-empty">{playbookEmptyText(dealState, phase.state)}</p>
         )}
       </>
     );
@@ -583,18 +612,11 @@ function Playbook({
             <Icon name="chevron" />
           </button>
         </h2>
-        {total > 0 && (
-          <span className="dcc-caption">
-            {done} of {total} to-dos done
-            <span className="dcc-meter">
-              <i style={{ width: `${percent}%` }} />
-            </span>
-          </span>
-        )}
+        <PlaybookProgress dealState={dealState} todoProgress={phase.todoProgress} />
         {listing && (
           <button className="dcc-back" type="button" ref={back} onClick={() => setShowDone(false)}>
             <Icon name="chevron" />
-            {phase.state === "done" ? "Collapse" : "Back to active"}
+            {phase.state === "done" || ended ? "Collapse" : "Back to active"}
           </button>
         )}
       </div>
@@ -1025,7 +1047,16 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
           <Stand view={view} ports={ports} phaseKey={selected} />
           {ports.mailReview && <MailChanges deal={input.deal.id} port={ports.mailReview} canSave={view.canSave} />}
           {view.completedStep && <CompletedStep step={view.completedStep} />}
-          {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}
+          {phase && (
+            <Playbook
+              key={phase.key}
+              phase={phase}
+              dealState={view.dealState}
+              ports={ports}
+              canSave={view.canSave}
+              showAll={setDrawer}
+            />
+          )}
           <Properties view={view} ports={ports} input={input} />
         </section>
         <Rail view={view} ports={ports} input={input} />

@@ -24,6 +24,12 @@ Keep the original App origin check on a partner socket. Job and Doc-link credent
 
 Presence answers whether the other partner is viewing this exact deal right now. Require current permission to view the deal and expire abandoned presence. Treat a heartbeat as presence evidence only. It is not a view of mail, actions, drafts or unrelated tabs.
 
+## Weekly call presence
+
+During the weekly call each partner sees the other's selected deal, field and pointer. Only a writable partner session can join. Read-only tabs, Macs and jobs neither join nor receive. Each join and 20-second renewal asks the Engine for the open call and its deals. Motion never reads the database. Presence lives only in the hub's memory and never reaches storage, replay or logs. A lease ends 60 seconds after its last confirmation on both sides, even without a close.
+
+A pointer travels as a fraction of a named cell, at most once every 60 ms per partner. It lands at the same fraction of the receiver's own cell, or nowhere when that cell is filtered, scrolled away or covered. After hibernation the hub asks surviving partner tabs to rejoin once. It holds any list that would drop a partner still returning and never restores a pointer. Page bundles import the shell's live channel module, so a tab keeps one socket.
+
 ## The Doc link
 
 A connected Mac signals the availability of the configured plan and eligible mail work for its partner. A notice can prompt a claim, but the committed claim decides who can start work. A disappearing Mac or missing readiness is an availability signal. It does not prove that a model never started. [Doc backup](new-database.md#doc-backup), [mail readiness migration](../schema/add-doc-mail-work-ready.sql)

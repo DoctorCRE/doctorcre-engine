@@ -25,6 +25,7 @@ const completedUpcomingDeal = id(0xd408);
 const resultDeal = id(0xd409);
 const closedDeal = id(0xd410);
 const lostDeal = id(0xd411);
+const closedWonDeal = id(0xd413);
 const stepId = id(0xa400);
 const actionsDeal = id(0xd412);
 const unansweredEmail = id(0xe501);
@@ -531,6 +532,93 @@ async function openDeal(
     [resultDeal, results.read],
     [negotiatingDeal, negotiating],
     [closedDeal, () => ({ ...bare(), id: closedDeal, deal_id: closedDeal, phase: "closed" })],
+    [
+      closedWonDeal,
+      () => {
+        const read = detail(closedWonDeal, "site_selection");
+        return {
+          ...read,
+          phase: "closed",
+          outcome: "won",
+          closed_on: "2026-12-04",
+          next_actions: [],
+          offers: read.offers.map((offer, index) => (index === 0 ? { ...offer, status: "accepted" } : offer)),
+          plan: {
+            ...read.plan,
+            phases: [
+              {
+                phase: "research",
+                from_on: "2026-10-01",
+                to_on: "2026-10-20",
+                expected_from_on: null,
+                expected_to_on: null,
+              },
+              {
+                phase: "closing",
+                from_on: "2026-11-20",
+                to_on: "2026-12-04",
+                expected_from_on: null,
+                expected_to_on: null,
+              },
+            ],
+            rows: [
+              ...phaseTodos("research", ["Example kickoff call", "Example budget"], 2),
+              ...phaseTodos(
+                "closing",
+                ["Example keys", "Example move-in", "Example closing gift", "Example final walk"],
+                0,
+              ).map((row) => ({ ...row, state: "not_recorded" })),
+              {
+                kind: "critical_date",
+                id: "closed:loi",
+                phase: "negotiation",
+                label: "LOI expiry",
+                on: "2026-12-20",
+                status: "open",
+                at_risk: false,
+              },
+              {
+                kind: "critical_date",
+                id: "closed:commence",
+                phase: "closing",
+                label: "Lease commencement",
+                on: "2027-01-01",
+                status: "open",
+                at_risk: false,
+              },
+              {
+                kind: "critical_date",
+                id: "closed:past-end",
+                phase: null,
+                label: "Lease end",
+                on: "2026-12-06",
+                status: "open",
+                at_risk: false,
+              },
+              {
+                kind: "critical_date",
+                id: "closed:option",
+                phase: null,
+                label: "Option notice",
+                on: "2029-12-31",
+                status: "open",
+                at_risk: false,
+              },
+              {
+                kind: "critical_date",
+                id: "closed:lease-end",
+                phase: null,
+                label: "Lease expiration",
+                on: "2030-06-30",
+                status: "open",
+                at_risk: false,
+              },
+            ],
+            expected_signing_on: null,
+          },
+        };
+      },
+    ],
     [
       lostDeal,
       () => {
@@ -2292,7 +2380,7 @@ test("Overview property dialog keeps the scroll position and Deal tabs retain th
   await expect(page).toHaveURL(/tab=overview$/);
 });
 
-test("Overview contacts show five rows per column with local scrolling on a phone", { timeout: 120_000 }, async (t) => {
+test("Overview contacts show five rows per column with no nested scroll", { timeout: 120_000 }, async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const width of [1440, 390]) {
@@ -2307,21 +2395,87 @@ test("Overview contacts show five rows per column with local scrolling on a phon
       }),
     );
     const [first, second, , , fifth, sixth, , , , tenth, eleventh] = boxes;
-    assert.ok(first && second && fifth && sixth && tenth && eleventh, "extra contacts are in the scrollable container");
+    assert.ok(first && second && fifth && sixth && tenth && eleventh, "more than ten contacts");
     assert.equal(first.left, fifth.left);
     assert.equal(first.top, sixth.top);
     assert.ok(sixth.left > first.left);
     assert.equal(second.left, second.waysLeft);
     assert.ok(second.waysTop && second.waysTop > second.top);
+    assert.ok(eleventh.top >= tenth.bottom - 1);
     const frame = await list.boundingBox();
     assert.ok(frame);
-    const bottom = frame.y + frame.height;
-    assert.ok(fifth.bottom <= bottom + 1 && tenth.bottom <= bottom + 1);
-    assert.ok(eleventh.top >= bottom - 1);
-    await list.evaluate((node) => {
-      node.scrollTop = node.scrollHeight;
-    });
-    assert.ok((await list.evaluate((node) => node.scrollTop)) > 0);
+    assert.ok(Math.max(...boxes.map(({ bottom }) => bottom)) <= frame.y + frame.height + 1, "no contact is clipped");
+    assert.deepEqual(
+      await list.evaluate((node) => [getComputedStyle(node).overflowY, node.scrollHeight <= node.clientHeight]),
+      ["visible", true],
+    );
     await expect(contacts.getByRole("button", { name: /more/ })).toHaveCount(0);
+  }
+});
+
+test("closed won and lost deals show outcome-aware Ask Doc prompts, dates and playbooks", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, touch] of [
+    [1440, 900, false],
+    [390, 844, true],
+  ] as const) {
+    await t.test(`closed won ${width}x${height}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, closedWonDeal, { width, height, touch });
+      const askBox = page.getByRole("textbox", { name: "Ask Doc about this deal" });
+      await expect(askBox).toHaveValue("What key lease terms or upcoming renewal dates should I keep on my radar?");
+      const quick = page.getByRole("region", { name: "Quick actions" });
+      for (const label of ["Lease terms", "Client check-in", "Deal recap"])
+        await expect(quick.getByRole("button", { name: label, exact: true })).toBeVisible();
+      await expect(quick.getByRole("button", { name: "Compare LOIs" })).toHaveCount(0);
+      await expect(quick.getByRole("button", { name: "Update portal" })).toHaveCount(0);
+      await expect(
+        page.getByRole("region", { name: "Properties and offers" }).getByRole("button", { name: "Compare LOIs" }),
+      ).toHaveCount(0);
+
+      const dates = page.getByRole("region", { name: "Critical dates" });
+      await expect(dates.locator(".dcc-date .dcc-caption")).toHaveText(["Option notice", "Lease expiration"]);
+
+      const playbook = page.getByRole("tabpanel", { name: "Closing playbook" });
+      await expect(playbook.locator(".dcc-meter")).toHaveCount(0);
+      await expect(playbook).not.toContainText("to-dos done");
+      await expect(playbook).not.toContainText("Example keys");
+      await expect(playbook).toContainText("Deal closed");
+      await playbook.getByRole("button", { name: "Closing playbook" }).click();
+      const sheet = page.getByRole("dialog", { name: "Playbook steps" });
+      await expect(sheet.getByText("Example kickoff call", { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      assert.equal((await overflow(page)).horizontal, 0);
+      assert.deepEqual(errors, []);
+    });
+
+    await t.test(`lost ${width}x${height}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, lostDeal, { width, height, touch });
+      const askBox = page.getByRole("textbox", { name: "Ask Doc about this deal" });
+      await expect(askBox).toHaveValue("What happened on this lost deal, and is there a reason to re-engage?");
+      const quick = page.getByRole("region", { name: "Quick actions" });
+      for (const label of ["Loss recap", "Re-engage check", "Client check-in"])
+        await expect(quick.getByRole("button", { name: label, exact: true })).toBeVisible();
+      await expect(quick.getByRole("button", { name: "Compare LOIs" })).toHaveCount(0);
+      await expect(quick.getByRole("button", { name: "Update portal" })).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Critical dates" })).toHaveCount(0);
+
+      const closingPlaybook = page.getByRole("tabpanel", { name: "Closing playbook" });
+      await expect(closingPlaybook.locator(".dcc-meter")).toHaveCount(0);
+      await expect(closingPlaybook).not.toContainText("to-dos done");
+      await expect(closingPlaybook).not.toContainText("Example keys");
+
+      await page
+        .getByRole("tablist", { name: "Phases" })
+        .getByRole("tab", { name: /^Site Selection/ })
+        .click();
+      const sitePlaybook = page.getByRole("tabpanel", { name: "Site Selection playbook" });
+      await expect(sitePlaybook.locator(".dcc-meter")).toHaveCount(0);
+      await expect(sitePlaybook.getByRole("button", { name: /^3 done/ })).toBeVisible();
+      await expect(sitePlaybook.getByText("Review the example landlord counter", { exact: true })).toBeVisible();
+      await expect(sitePlaybook).not.toContainText("Example tour day");
+      assert.equal((await overflow(page)).horizontal, 0);
+      assert.deepEqual(errors, []);
+    });
   }
 });

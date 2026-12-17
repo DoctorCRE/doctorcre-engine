@@ -6,6 +6,27 @@ import { formatCentralDate, safeSourceUrl } from "./territory-radar/model.ts";
 const touch: CSSProperties = { minBlockSize: 44, minInlineSize: 44, overflowWrap: "anywhere" };
 const list: CSSProperties = { listStyle: "none", margin: 0, padding: 0, overflowWrap: "anywhere" };
 const kindLabel = { email: "Email", call: "Call", meeting: "Meeting", note: "Note", mail: "Mail" };
+const lineLength = 140;
+const internalNotes = [
+  /\s*[([][^()[\]]*(?:\bL-\d+\b|\.md\b)[^()[\]]*[)\]]/g,
+  /\b(?:registry |lead )?L-\d+\b/g,
+  /`?[\w./-]+\.md\b`?/g,
+  /Recording transcribed locally[^\n]*/g,
+];
+const markdownMarks = /^\s*(?:#+|[-*](?:\s*\[[ xX]\])?)\s+|\*+|`/g;
+
+function oneLine(text: string | null) {
+  const flat = internalNotes
+    .reduce((rest, note) => rest.replace(note, ""), text ?? "")
+    .split("\n")
+    .map((line) => line.replace(markdownMarks, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" · ");
+  if (flat.length <= lineLength) return flat;
+  const cut = flat.slice(0, lineLength - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${space > 0 ? cut.slice(0, space) : cut}…`;
+}
 
 function ContextLink({ href, children, external }: { href: string; children: ReactNode; external?: boolean }) {
   return (
@@ -40,43 +61,34 @@ export function DealLeadContext({
   radar_matches: NextDealTimeline["radar_matches"];
 }) {
   const { activities = [], documents = [], research = [] } = before_deal ?? {};
+  const highlights = activities
+    .flatMap((activity) => {
+      const text = oneLine(activity.summary) || oneLine(activity.body);
+      return text ? [{ ...activity, text }] : [];
+    })
+    .slice(0, 3);
+  const findings = research.flatMap((item) => {
+    const text = oneLine(item.summary);
+    return text ? [{ ...item, text }] : [];
+  });
   return (
     <>
-      {(activities.length > 0 || documents.length > 0 || research.length > 0) && (
-        <details className="dcc-panel">
-          <summary className="v2-row v2-row-title" style={{ ...touch, display: "list-item" }}>
-            From before this deal
-          </summary>
-          {activities.length > 0 && (
-            <>
-              <h3>Activity</h3>
-              <ul style={list}>
-                {activities.map(({ id, kind, summary, occurred_at, body }) => {
-                  const label = (
-                    <>
-                      <span className="v2-row-title">{summary}</span>
-                      <span className="v2-row-meta">
-                        {kindLabel[kind]} · {formatCentralDate(occurred_at)}
-                      </span>
-                    </>
-                  );
-                  return (
-                    <li key={id}>
-                      {body ? (
-                        <details>
-                          <summary className="v2-row" style={{ ...touch, display: "list-item" }}>
-                            {label}
-                          </summary>
-                          <p style={{ whiteSpace: "pre-wrap" }}>{body}</p>
-                        </details>
-                      ) : (
-                        <div className="v2-card">{label}</div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
+      {(highlights.length > 0 || documents.length > 0 || findings.length > 0) && (
+        <section className="dcc-panel" aria-label="Lead history">
+          <div className="dcc-panel-head">
+            <h2>Lead history</h2>
+          </div>
+          {highlights.length > 0 && (
+            <ul style={list}>
+              {highlights.map(({ id, kind, text, occurred_at }) => (
+                <li className="v2-card" key={id}>
+                  <span className="v2-row-title">{text}</span>
+                  <span className="v2-row-meta">
+                    {kindLabel[kind]} · {formatCentralDate(occurred_at)}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
           {documents.length > 0 && (
             <>
@@ -90,13 +102,13 @@ export function DealLeadContext({
               </ul>
             </>
           )}
-          {research.length > 0 && (
+          {findings.length > 0 && (
             <>
               <h3>Research</h3>
               <ul style={list}>
-                {research.map(({ id, summary, source_name, source_url, date }) => (
+                {findings.map(({ id, text, source_name, source_url, date }) => (
                   <li className="v2-card" key={id}>
-                    <div className="v2-card-title">{summary}</div>
+                    <div className="v2-card-title">{text}</div>
                     <div className="v2-card-meta" style={{ flexWrap: "wrap" }}>
                       <Source name={source_name} url={source_url} />
                       {date && <time dateTime={date}>{formatCentralDate(`${date}T12:00:00Z`)}</time>}
@@ -106,7 +118,7 @@ export function DealLeadContext({
               </ul>
             </>
           )}
-        </details>
+        </section>
       )}
       {radar_matches && radar_matches.length > 0 && (
         <section className="dcc-panel" aria-label="Territory Radar matches">

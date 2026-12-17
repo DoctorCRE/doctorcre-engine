@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { parseCallTabMessage } from "../../shared/live.ts";
 import { docLiveReady, docReadiness } from "../doc-models.ts";
 import { failureKind } from "../failure.ts";
 import type { LiveDoor } from "../worker-entry.ts";
+import { type CallPartner, CallPresence } from "./call-presence.ts";
 import {
 	type ChannelState,
 	connectSocket,
@@ -25,6 +27,7 @@ export const tabHeaders = {
 	user: "x-live-user",
 	session: "x-live-session",
 	expiry: "x-live-expiry",
+	partner: "x-live-partner",
 };
 export const macHeaders = {
 	user: tabHeaders.user,
@@ -39,7 +42,7 @@ export function isWebSocketUpgrade(request: Request) {
 }
 
 type LiveChannelEnv = {
-	LIVE_DOOR: Pick<LiveDoor, "due" | "dueReplies" | "phonePush">;
+	LIVE_DOOR: Pick<LiveDoor, "due" | "dueReplies" | "phonePush" | "callAccess">;
 };
 type ChannelSocket = Pick<
 	WebSocket,
@@ -58,9 +61,12 @@ type ChannelContext = Pick<
 	};
 };
 
+const callPartner = z.enum(["joe", "dell"]) satisfies z.ZodType<CallPartner>;
+// Only a writable partner session carries a partner, so only it may join a call.
 const tabAttachment = z.object({
 	userId: z.guid(),
 	sessionExpiresAt: z.int().positive(),
+	partner: callPartner.optional(),
 });
 const jobAttachment = z.object({ jobSlug: z.string().min(1) });
 const credentialHash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -118,6 +124,7 @@ const replyRetryKey = ({ readyAt }: ReplyDue) => `reply_delivery:${readyAt}`;
 export class LiveChannel {
 	readonly #ctx: ChannelContext;
 	readonly #door: LiveChannelEnv["LIVE_DOOR"];
+	readonly #calls: CallPresence<ChannelSocket>;
 	#workRetryAt: number | undefined;
 	readonly #openSockets = {
 		getWebSockets: (tag?: string) =>
@@ -130,6 +137,10 @@ export class LiveChannel {
 	constructor(ctx: ChannelContext, env: LiveChannelEnv) {
 		this.#ctx = ctx;
 		this.#door = env.LIVE_DOOR;
+		this.#calls = new CallPresence(
+			(partner, callId) => this.#door.callAccess(partner, callId),
+			callMember,
+		);
 		ctx.setWebSocketAutoResponse(
 			new WebSocketRequestResponsePair("ping", "pong"),
 		);
@@ -190,9 +201,13 @@ export class LiveChannel {
 			return new Response(null, { status: 426 });
 		if (sessionExpiresAt <= now || (revoked[hash] ?? 0) > now)
 			return new Response(null, { status: 401 });
+		const partner = callPartner.safeParse(
+			request.headers.get(tabHeaders.partner),
+		);
 		const tab = tabAttachment.safeParse({
 			userId: request.headers.get(tabHeaders.user),
 			sessionExpiresAt,
+			...(partner.success && { partner: partner.data }),
 		});
 		if (!tab.success) return new Response(null, { status: 400 });
 		const response = this.#connect(
@@ -327,6 +342,7 @@ export class LiveChannel {
 
 	async alarm() {
 		const now = Date.now();
+		this.#calls.wake(this.#ctx.getWebSockets("tab"), now);
 		const tabAlarmAt = this.#expireTabs(now);
 		const retryAt = now + minuteMs;
 		if (this.#workRetryAt !== undefined && this.#workRetryAt <= now)
@@ -481,29 +497,42 @@ export class LiveChannel {
 			if (expiry <= now) socket.close(1008, "Session expired");
 			else next = Math.min(next, expiry);
 		}
-		return next;
+		return Math.min(next, this.#calls.sweep(now));
 	}
 
-	webSocketMessage(socket: ChannelSocket, message: string | ArrayBuffer) {
+	async webSocketMessage(socket: ChannelSocket, message: string | ArrayBuffer) {
 		const tags = this.#ctx.getTags(socket);
+		const now = Date.now();
+		this.#calls.wake(this.#ctx.getWebSockets("tab"), now);
 		if (tags.includes("mac")) {
 			if (socket.readyState === WebSocket.OPEN)
 				setMacReadiness(socket, message);
 			return;
 		}
-		if (tags.includes("tab") && tabExpiry(socket) <= Date.now())
-			return this.#armAlarm(Date.now());
+		if (!tags.includes("tab")) return;
+		if (tabExpiry(socket) <= now) return this.#armAlarm(now);
+		const call = parseCallTabMessage(message);
+		if (call && (await this.#calls.receive(socket, call, now)))
+			await this.#armAlarm(Date.now());
 	}
 
-	webSocketClose() {
+	webSocketClose(socket: ChannelSocket) {
+		this.#calls.drop(socket, Date.now());
 		return this.#armAlarm(Date.now());
 	}
 
 	webSocketError(socket: ChannelSocket) {
 		if (socket.readyState === WebSocket.OPEN)
 			socket.close(1011, "WebSocket error");
+		this.#calls.drop(socket, Date.now());
 		return this.#armAlarm(Date.now());
 	}
+}
+
+function callMember(socket: ChannelSocket, now: number) {
+	if (socket.readyState !== WebSocket.OPEN) return;
+	const tab = tabAttachment.safeParse(socket.deserializeAttachment());
+	if (tab.success && tab.data.sessionExpiresAt > now) return tab.data.partner;
 }
 
 function tabExpiry(socket: ChannelSocket) {

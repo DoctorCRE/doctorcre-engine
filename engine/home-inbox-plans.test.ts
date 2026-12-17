@@ -122,8 +122,8 @@ test("readHomeInbox scopes step history, batches step/review/delivery reads, and
 		({ sql }) => sql.includes("step_history"),
 	);
 	assert.ok(
-		queries.length <= 5,
-		`expected <= 5 DB queries for home-inbox.v6 (steps+today+reviews+deliveries batched), got ${queries.length}`,
+		queries.length <= 2,
+		`expected <= 2 DB queries for home-inbox.v6 (snapshot + reviews batched), got ${queries.length}`,
 	);
 	assert.equal(plans.length, 1);
 	const stepSql =
@@ -236,5 +236,67 @@ test("readHomeInbox reads review and mark versions in one pass however many sugg
 	assert.ok(
 		changeLoops <= 6,
 		`expected change history read once per table, not once per card; got ${changeLoops} change scans`,
+	);
+});
+
+test("readHomeInbox evaluates party display deals and lead reminders in set-based passes, not per step", async () => {
+	const leadCount = 15;
+	await db.query(`begin;
+		set local engine.job = '';
+		set local engine.user_id = '${joe}';
+		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client') on conflict do nothing;
+		insert into stage (role, slug, label) values ('lead', 'new', 'New') on conflict do nothing;
+		insert into how_found values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found)
+		select ('00000000-0000-4000-8000-' || lpad((5000 + n)::text, 12, '0'))::uuid,
+			'person', 'Example Lead ' || n, 'referral'
+		from generate_series(1, ${leadCount}) n;
+		insert into party_role (party_id, role, stage, owner_user_id)
+		select ('00000000-0000-4000-8000-' || lpad((5000 + n)::text, 12, '0'))::uuid,
+			'lead', 'new', '${joe}'
+		from generate_series(1, ${leadCount}) n;
+		insert into next_step (id, party_id, owner_party_id, what, due_on)
+		select ('00000000-0000-4000-8000-' || lpad((6000 + n)::text, 12, '0'))::uuid,
+			('00000000-0000-4000-8000-' || lpad((5000 + n)::text, 12, '0'))::uuid,
+			'${joe}', 'Follow up on lease renewal ' || n, '2026-06-01'
+		from generate_series(1, ${leadCount}) n;
+		commit;
+		analyze;`);
+	const now = "2026-06-01T14:00:00.000Z";
+	const { result, queries, plans } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readHomeInbox(tx, joe, "home-inbox.v6", now),
+		({ sql }) => sql.includes("step_history"),
+	);
+	assert.ok(
+		queries.length <= 2,
+		`expected <= 2 DB queries for home-inbox.v6 with lead steps, got ${queries.length}`,
+	);
+	assert.equal(plans.length, 1);
+	const [plan] = plans;
+	assert.ok(plan);
+	const changeLoops = [...planNodes(plan)]
+		.filter((node) => node["Relation Name"] === "change")
+		.reduce((total, node) => total + node["Actual Loops"], 0);
+	assert.ok(
+		changeLoops <= 3,
+		`expected <= 3 change scans across step_history + mark_history + quiet lead steps (never per lead step), got ${changeLoops}`,
+	);
+	const dealPartyLoops = [...planNodes(plan)]
+		.filter((node) => node["Relation Name"] === "deal_party")
+		.reduce((total, node) => total + node["Actual Loops"], 0);
+	assert.ok(
+		dealPartyLoops <= leadCount * 2,
+		`expected set-based deal_party lookup for party steps instead of per-deal probes, got ${dealPartyLoops}`,
+	);
+	assert.ok("reminders" in result);
+	const leadSteps = result.reminders.items.filter((item) =>
+		item.source_id.startsWith("00000000-0000-4000-8000-0000000060"),
+	);
+	assert.equal(leadSteps.length, leadCount);
+	assert.ok(
+		leadSteps.every((item) => item.title === "Follow up"),
+		"confirmed lead steps keep lead reminder copy",
 	);
 });

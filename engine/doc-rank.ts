@@ -380,8 +380,12 @@ async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
 	}));
 }
 
-async function readyWork(db: Tx, partnerId: string): Promise<Candidate[]> {
-	const work = await db
+async function readyWork(
+	db: Tx,
+	partnerId: string,
+	includeWeekly = false,
+): Promise<Candidate[]> {
+	let query = db
 		.selectFrom("doc_work as w")
 		.innerJoin("doc_event as e", (join) =>
 			join
@@ -400,8 +404,30 @@ async function readyWork(db: Tx, partnerId: string): Promise<Candidate[]> {
 			sql<number | null>`fee.expected::float8`.as("estimated_fee"),
 		])
 		.where("w.owner_user_id", "=", partnerId)
-		.where("w.state", "=", "ready")
-		.execute();
+		.where("w.state", "=", "ready");
+	if (includeWeekly) {
+		query = query.where("e.kind", "<>", "weekly_call").where((eb) =>
+			eb.or([
+				eb("e.kind", "<>", "weekly_update"),
+				eb.exists(
+					eb
+						.selectFrom("weekly_update as u")
+						.innerJoin("doc_email_draft as d", (join) =>
+							join
+								.onRef("d.id", "=", "u.turn_id")
+								.onRef("d.owner_user_id", "=", "u.owner_user_id"),
+						)
+						.select("u.id")
+						.whereRef("u.event_id", "=", "e.id")
+						.whereRef("u.owner_user_id", "=", "w.owner_user_id")
+						.where("u.retired_at", "is", null),
+				),
+			]),
+		);
+	} else {
+		query = query.where("e.kind", "not in", ["weekly_call", "weekly_update"]);
+	}
+	const work = await query.execute();
 	return work.map(({ id, title, ...facts }) => ({
 		record: attentionSource(id, title ?? "Review Doc work", "/"),
 		kind: "doc_work",
@@ -537,6 +563,7 @@ export async function readRankedHome(
 	at: string,
 	cleared?: ReadonlySet<string>,
 	ownerDb: Tx = db,
+	options: { includeWeekly?: boolean } = {},
 ) {
 	const unavailable_sources: string[] = [];
 	async function source(
@@ -564,7 +591,7 @@ export async function readRankedHome(
 	});
 	if (!home) unavailable_sources.push("home");
 	const work = await source(ownerDb, "doc_work", () =>
-		readyWork(ownerDb, partnerId),
+		readyWork(ownerDb, partnerId, options.includeWeekly),
 	);
 	const dates = await source(db, "critical_dates", () =>
 		confirmedDates(db, partnerId),

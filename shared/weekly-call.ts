@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+	WEEKLY_INPUT_KINDS,
+	type WeeklyExcerptDecision,
+} from "./weekly-call-wire.ts";
+
+export * from "./weekly-call-wire.ts";
 
 const key = z.uuid();
 const revision = z.int().positive();
@@ -9,7 +15,7 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const mediaBytes = 2 * 1024 ** 3;
 const textBytes = 2 * 1024 ** 2;
 
-const sourceKind = z.enum(["recording", "media", "text"]);
+const sourceKind = z.enum(WEEKLY_INPUT_KINDS);
 
 // What a claimed extraction may read: only its own sealed input.
 export const weeklyCallSource = z
@@ -94,4 +100,4 @@ export const weeklyExcerptDecision = z.discriminatedUnion("decision", [
 		at: z.int().positive(),
 	}),
 	z.strictObject({ ...decided, decision: z.literal("exclude") }),
-]);
+]) satisfies z.ZodType<WeeklyExcerptDecision>;
