@@ -331,6 +331,12 @@ export type DocPresentationGuidanceRef = {
 	version: number;
 };
 
+export type DocPresentationFactChange = {
+	field: string;
+	value: string;
+	sources: string[];
+};
+
 export type DocPresentationEditChange =
 	| {
 			op: "dropCandidate";
@@ -356,6 +362,7 @@ export type DocPresentationEditChange =
 			candidateId: string;
 			label: string;
 			fields: string[];
+			details: DocPresentationFactChange[];
 	  }
 	| {
 			op: "setWebsiteNote";

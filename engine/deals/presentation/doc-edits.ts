@@ -3,20 +3,23 @@ import { z } from "zod";
 import type {
 	DocPresentationEditChange,
 	DocPresentationEditProposal,
+	DocPresentationFactChange,
 	DocPresentationGuidanceRef,
 } from "../../../shared/doc.ts";
 import {
 	type Candidate,
 	type EvidenceRef,
 	type ListingFacts,
-	listingFactsSchema,
+	listingFacts,
 	type Presentation,
 	type PresentationEdit,
 	presentationDigestSchema,
+	presentationPageSchema,
 } from "../../../shared/presentation.ts";
 import type { PresentationGuidanceReader } from "../../../shared/presentation-guidance.ts";
 import type { DB } from "../../next-database.d.ts";
 import { isStoredText } from "../../request-shape.ts";
+import { sortedHash } from "../../save.ts";
 import { applyEdits } from "./contract.ts";
 import {
 	currentCentralDate,
@@ -46,16 +49,55 @@ const plainText = (max: number) =>
 			{ message: "Use plain text without HTML, scripts, or control markup" },
 		);
 
-const htmlMarkupPattern =
-	/<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?>|<!--|-->|javascript:|data\s*:\s*text\/html|on[a-z]+\s*=/i;
+const label = z.string().trim().min(1).max(300);
+const box = z.strictObject({
+	x: z.number().nonnegative().max(20_000),
+	y: z.number().nonnegative().max(20_000),
+	width: z.number().positive().max(20_000),
+	height: z.number().positive().max(20_000),
+});
+type DocFactEvidenceRef = Exclude<EvidenceRef, { kind: "partner" }>;
+const docFactEvidenceSchema = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("listing"),
+		documentId: id,
+		digest: presentationDigestSchema,
+		page: presentationPageSchema,
+		anchor: label,
+		bounds: box.optional(),
+		provider: label,
+		reportDate: z.iso.date().optional(),
+	}),
+	z.strictObject({
+		kind: z.literal("research"),
+		provider: label,
+		recordKey: label,
+		field: label,
+		asOf: z.iso.date().optional(),
+		retrievedOn: z.iso.date(),
+		dataset: label,
+		sourceUrl: z.httpUrl().max(2048).optional(),
+	}),
+]) satisfies z.ZodType<DocFactEvidenceRef>;
+const docListingFactsSchema = listingFacts(docFactEvidenceSchema);
+
 const instructionInjectionPattern =
 	/\b(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions?|system\s+prompt|override\s+policy|bypass\s+review)\b/i;
-const numericClaimPattern =
-	/(?:\$\s*\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:usd|dollars?|\/\s*(?:sf|sq\.?\s*ft)|per\s+(?:sf|sq\.?\s*ft|month|year)|%))/gi;
+const numericTokenPattern = /\d+(?:,\d+)*(?:\.\d+)?|\.\d+/g;
+
+function containsMarkupOrScript(text: string): boolean {
+	if (text.includes("<") || text.includes(">")) return true;
+	const lower = text.toLowerCase();
+	return (
+		lower.includes("javascript:") ||
+		/data\s*:\s*text\/html/.test(lower) ||
+		/\bon[a-z]+\s*=/.test(lower)
+	);
+}
 
 function isSafePresentationPlainText(text: string): boolean {
 	return (
-		!htmlMarkupPattern.test(text) && !instructionInjectionPattern.test(text)
+		!containsMarkupOrScript(text) && !instructionInjectionPattern.test(text)
 	);
 }
 
@@ -74,9 +116,12 @@ const docPresentationEditSchema = z.discriminatedUnion("op", [
 	z.strictObject({
 		op: z.literal("setSourcedFact"),
 		candidateId: id,
-		facts: listingFactsSchema.refine((facts) => Object.keys(facts).length > 0, {
-			message: "Supply at least one fact field",
-		}),
+		facts: docListingFactsSchema.refine(
+			(facts) => Object.keys(facts).length > 0,
+			{
+				message: "Supply at least one fact field",
+			},
+		),
 	}),
 	z.strictObject({
 		op: z.literal("setWebsiteNote"),
@@ -101,6 +146,12 @@ export const presentationEditStageInput = z.strictObject({
 export type PresentationEditStageInput = z.infer<
 	typeof presentationEditStageInput
 >;
+
+const presentationFactChangeSchema = z.strictObject({
+	field: z.string().min(1).max(80),
+	value: z.string().min(1).max(400),
+	sources: z.array(z.string().min(1).max(400)).max(24),
+}) satisfies z.ZodType<DocPresentationFactChange>;
 
 const presentationEditChangeSchema = z.discriminatedUnion("op", [
 	z.strictObject({
@@ -127,6 +178,7 @@ const presentationEditChangeSchema = z.discriminatedUnion("op", [
 		candidateId: id,
 		label: z.string().min(1).max(400),
 		fields: z.array(z.string().min(1).max(80)).min(1),
+		details: z.array(presentationFactChangeSchema).min(1),
 	}),
 	z.strictObject({
 		op: z.literal("setWebsiteNote"),
@@ -322,7 +374,7 @@ export function planTenantAllowanceEdit(
 	supported?: {
 		amount: number;
 		unit: "USD" | "USD_per_sq_ft";
-		evidence: EvidenceRef;
+		evidence: DocFactEvidenceRef;
 	},
 ): DocPresentationEdit {
 	if (!presentation.candidates[candidateId]) {
@@ -348,11 +400,22 @@ export function planTenantAllowanceEdit(
 	};
 }
 
+function extractNumericClaims(text: string): number[] {
+	const claims: number[] = [];
+	for (const match of text.matchAll(numericTokenPattern)) {
+		const parsed = Number(match[0].replaceAll(",", ""));
+		if (Number.isFinite(parsed)) claims.push(parsed);
+	}
+	return claims;
+}
+
 function collectSourcedNumbers(facts: ListingFacts): Set<number> {
 	const numbers = new Set<number>();
 	const recordValue = (value: unknown) => {
 		if (typeof value === "number" && Number.isFinite(value)) {
 			numbers.add(value);
+		} else if (typeof value === "string") {
+			for (const parsed of extractNumericClaims(value)) numbers.add(parsed);
 		} else if (Array.isArray(value)) {
 			for (const entry of value) recordValue(entry);
 		} else if (value && typeof value === "object") {
@@ -361,22 +424,180 @@ function collectSourcedNumbers(facts: ListingFacts): Set<number> {
 	};
 	for (const fact of Object.values(facts)) {
 		if (fact?.state === "sourced") recordValue(fact.value);
-		else if (fact?.state === "conflict") {
-			for (const choice of fact.choices) recordValue(choice.value);
-		}
 	}
 	return numbers;
 }
 
-function extractNumericClaims(text: string): number[] {
-	const claims: number[] = [];
-	for (const match of text.matchAll(numericClaimPattern)) {
-		const digits = match[0].match(/\d[\d,]*(?:\.\d+)?/)?.[0];
-		if (!digits) continue;
-		const parsed = Number(digits.replaceAll(",", ""));
-		if (Number.isFinite(parsed)) claims.push(parsed);
+function formatNumber(amount: number): string {
+	return amount.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+function formatUsd(amount: number): string {
+	const hasCents = !Number.isInteger(amount);
+	return `$${amount.toLocaleString("en-US", {
+		minimumFractionDigits: hasCents ? 2 : 0,
+		maximumFractionDigits: 2,
+	})}`;
+}
+
+const rateBasisLabels: Record<string, string> = {
+	base: "base",
+	all_in: "all-in",
+	nnn: "NNN",
+	cam: "CAM",
+};
+
+function formatRateValue(record: Record<string, unknown>): string {
+	const rawAmount = record.amount;
+	const amountText = Array.isArray(rawAmount)
+		? `${formatUsd(Number(rawAmount[0]))}–${formatUsd(Number(rawAmount[1]))}`
+		: formatUsd(Number(rawAmount));
+	const unitText = record.unit === "USD_per_sq_ft" ? "/SF" : "";
+	const periodText = record.period === "month" ? "/mo" : "/yr";
+	const basis = rateBasisLabels[String(record.basis)] ?? String(record.basis);
+	return `${amountText}${unitText}${periodText} (${basis})`;
+}
+
+function formatObjectFactValue(record: Record<string, unknown>): string {
+	if ("period" in record && "basis" in record && "unit" in record) {
+		return formatRateValue(record);
 	}
-	return claims;
+	if ("taxYear" in record && "amount" in record) {
+		return `${formatUsd(Number(record.amount))} (${String(record.taxYear)})`;
+	}
+	const amount = Number(record.amount);
+	switch (record.unit) {
+		case "sq_ft":
+			return `${formatNumber(amount)} SF`;
+		case "acre":
+			return `${formatNumber(amount)} ${amount === 1 ? "acre" : "acres"}`;
+		case "USD_per_sq_ft":
+			return `${formatUsd(amount)}/SF`;
+		case "USD":
+			return formatUsd(amount);
+		default:
+			return String(record);
+	}
+}
+
+function formatFactValue(field: string, value: unknown): string {
+	if (typeof value === "string") return value;
+	if (typeof value === "number") {
+		return field === "yearBuilt" ? String(value) : formatNumber(value);
+	}
+	if (Array.isArray(value)) return value.map(String).join(", ");
+	if (value && typeof value === "object") {
+		return formatObjectFactValue(value as Record<string, unknown>);
+	}
+	return String(value);
+}
+
+function formatEvidenceLabel(ref: EvidenceRef): string {
+	switch (ref.kind) {
+		case "listing":
+			return `${ref.provider} · p. ${ref.page} · ${ref.anchor}${ref.reportDate ? ` (${ref.reportDate})` : ""}`;
+		case "research":
+			return `${ref.provider} (${ref.dataset}) · ${ref.recordKey} · ${ref.field}${ref.asOf ? ` (as of ${ref.asOf})` : ` (retrieved ${ref.retrievedOn})`}`;
+		case "partner":
+			return `Partner · ${ref.rowKey}`;
+	}
+}
+
+type ExistingFactChoice = { valueHash: string; evidenceHashes: Set<string> };
+
+function existingFieldChoices(
+	candidate: Candidate,
+	field: keyof ListingFacts,
+): ExistingFactChoice[] {
+	const existing = candidate.facts[field];
+	if (!existing || existing.state === "unknown") return [];
+	const entries =
+		existing.state === "sourced" ? [existing] : [...existing.choices];
+	return entries.map((entry) => ({
+		valueHash: sortedHash(entry.value),
+		evidenceHashes: new Set(entry.evidence.map((ref) => sortedHash(ref))),
+	}));
+}
+
+function assertVerifiedEvidenceRef(
+	ref: EvidenceRef,
+	valueHash: string,
+	existing: readonly ExistingFactChoice[],
+) {
+	if (ref.kind === "partner") {
+		throw new Error(
+			"Doc cannot attach partner-attested evidence; cite a deal listing PDF or existing candidate research",
+		);
+	}
+	if (ref.kind !== "research") return;
+	const refHash = sortedHash(ref);
+	const matched = existing.some(
+		(choice) =>
+			choice.valueHash === valueHash && choice.evidenceHashes.has(refHash),
+	);
+	if (!matched) {
+		throw new Error(
+			"Research evidence must match an existing staged fact on this candidate; cite a deal listing PDF for new facts",
+		);
+	}
+}
+
+function assertVerifiedDocFactEvidence(
+	candidate: Candidate,
+	facts: ListingFacts,
+) {
+	for (const [fieldName, fact] of Object.entries(facts)) {
+		if (!fact || fact.state === "unknown") continue;
+		const existing = existingFieldChoices(
+			candidate,
+			fieldName as keyof ListingFacts,
+		);
+		const entries = fact.state === "sourced" ? [fact] : [...fact.choices];
+		for (const entry of entries) {
+			const valueHash = sortedHash(entry.value);
+			for (const ref of entry.evidence) {
+				assertVerifiedEvidenceRef(ref, valueHash, existing);
+			}
+		}
+	}
+}
+
+function describeSourcedFactDetails(
+	facts: ListingFacts,
+): DocPresentationFactChange[] {
+	return Object.keys(facts)
+		.sort()
+		.flatMap((field) => {
+			const fact = facts[field as keyof ListingFacts];
+			if (!fact) return [];
+			if (fact.state === "sourced") {
+				return [
+					{
+						field,
+						value: formatFactValue(field, fact.value),
+						sources: fact.evidence.map(formatEvidenceLabel),
+					},
+				];
+			}
+			if (fact.state === "conflict") {
+				return [
+					{
+						field,
+						value: `Conflict: ${fact.choices.map((choice) => formatFactValue(field, choice.value)).join(" vs ")}`,
+						sources: fact.choices.flatMap((choice) =>
+							choice.evidence.map(formatEvidenceLabel),
+						),
+					},
+				];
+			}
+			return [
+				{
+					field,
+					value: `Unknown (${fact.reason.replaceAll("_", " ")})`,
+					sources: [],
+				},
+			];
+		});
 }
 
 function assertSupportedNoteNumbers(note: string, candidate: Candidate) {
@@ -497,11 +718,13 @@ function describeOperation(
 			const fields = Object.keys(operation.facts).sort();
 			if (fields.length === 0)
 				throw new Error("Supply at least one fact field");
+			assertVerifiedDocFactEvidence(candidate, operation.facts);
 			return {
 				op: "setSourcedFact",
 				candidateId: operation.candidateId,
 				label: candidateLabel(candidate),
 				fields,
+				details: describeSourcedFactDetails(operation.facts),
 			};
 		}
 		case "setWebsiteNote": {

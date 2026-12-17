@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { type ComponentType, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { z } from "zod";
 import type { DocConversationDetail, DocPresentationEditProposal } from "../../shared/doc.ts";
 import type { Candidate, PresentationDraft, Stop } from "../../shared/presentation-wire.ts";
@@ -495,13 +500,20 @@ test("Doc panel composer sends scoped turns, dismiss leaves draft intact, stale 
                           candidateId: c2,
                           label: "200 Cedar Medical Park",
                           fields: ["tenantAllowance"],
+                          details: [
+                            {
+                              field: "tenantAllowance",
+                              value: "$40/SF",
+                              sources: ["Example Survey · p. 4 · TI Allowance row"],
+                            },
+                          ],
                         },
                         {
                           op: "setWebsiteNote",
                           candidateId: c1,
                           label: "100 North Oak Plaza",
                           fields: ["websiteNote"],
-                          note: "TI allowance unconfirmed",
+                          note: "TI allowance unconfirmed <img src=x onerror=alert(1)>",
                         },
                       ],
                       guidance_refs: [{ itemId: "99999999-9999-4999-8999-999999999991", version: 1 }],
@@ -578,7 +590,10 @@ test("Doc panel composer sends scoped turns, dismiss leaves draft intact, stale 
   });
   assert.equal(docHost.querySelector("img"), null, "Reply text must render as plain text without HTML injection");
   assert.match(docHost.textContent ?? "", /tenantAllowance/);
+  assert.match(docHost.textContent ?? "", /\$40\/SF/);
+  assert.match(docHost.textContent ?? "", /Example Survey · p\. 4 · TI Allowance row/);
   assert.match(docHost.textContent ?? "", /websiteNote/);
+  assert.match(docHost.textContent ?? "", /TI allowance unconfirmed/);
   assert.match(docHost.textContent ?? "", /99999999-9999-4999-8999-999999999991 v1/);
 
   // Dismiss leaves active draft intact with zero confirmation requests
@@ -604,4 +619,271 @@ test("Doc panel composer sends scoped turns, dismiss leaves draft intact, stale 
 
   panel.dispose();
   workspace.close();
+});
+
+test("Doc panel follows queued turns to completion automatically and cancels polls on dispose", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { window } = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://app.example.test/deals" });
+  const workspace = createPresentationWorkspace(dealA, async () => Response.json(makeDraft(1)));
+  await workspace.load();
+  const docHost = window.document.createElement("div");
+  window.document.body.append(docHost);
+
+  let readCount = 0;
+
+  const panel = mountPresentationDocPanel(docHost, workspace, {
+    pollIntervalMs: 10,
+    fetchDoc: async (path, init) => {
+      if (path === `/api/engine/doc/skill-sessions/deal/${dealA}/presentation`) {
+        return Response.json({
+          skill: "presentation",
+          title: "Edit presentation",
+          record: { ref: { kind: "deal", id: dealA }, label: "Example Deal", href: `/deals?deal=${dealA}` },
+          conversation_id: null,
+          state: "not_started",
+          completed_at: null,
+        });
+      }
+      if (path === "/api/engine/doc/turns" && init?.method === "POST") {
+        return Response.json({ conversation_id: chatA, turn_id: turn1 }, { status: 202 });
+      }
+      if (path === `/api/engine/doc/conversations/${chatA}`) {
+        readCount += 1;
+        if (readCount === 1) {
+          return Response.json({
+            conversation: { id: chatA, title: "Edit presentation", created_at: "2026-12-17T10:00:00Z" },
+            turns: [
+              {
+                id: turn1,
+                position: 1,
+                created_at: "2026-12-17T10:00:00Z",
+                question: "Add TI note",
+                idempotency_key: "66666666-6666-4666-8666-666666666666",
+                context: { kind: "deal", id: dealA, skill: "presentation" },
+                draft_review: null,
+                state: "queued",
+                answer: null,
+                confirmation: null,
+                waiting_reason: null,
+              },
+            ],
+            child_jobs: [],
+          } satisfies DocConversationDetail);
+        }
+        if (readCount === 2) {
+          return Response.json({
+            conversation: { id: chatA, title: "Edit presentation", created_at: "2026-12-17T10:00:00Z" },
+            turns: [
+              {
+                id: turn1,
+                position: 1,
+                created_at: "2026-12-17T10:00:00Z",
+                question: "Add TI note",
+                idempotency_key: "66666666-6666-4666-8666-666666666666",
+                context: { kind: "deal", id: dealA, skill: "presentation" },
+                draft_review: null,
+                state: "working",
+                answer: null,
+                confirmation: null,
+                waiting_reason: null,
+              },
+            ],
+            child_jobs: [],
+          } satisfies DocConversationDetail);
+        }
+        return Response.json({
+          conversation: { id: chatA, title: "Edit presentation", created_at: "2026-12-17T10:00:00Z" },
+          turns: [
+            {
+              id: turn1,
+              position: 1,
+              created_at: "2026-12-17T10:00:00Z",
+              question: "Add TI note",
+              idempotency_key: "66666666-6666-4666-8666-666666666666",
+              context: { kind: "deal", id: dealA, skill: "presentation" },
+              draft_review: null,
+              state: "answered",
+              answer: {
+                kind: "answer",
+                text: "Prepared TI commentary proposal.",
+                sources: [],
+                proposal: {
+                  kind: "presentation_edit",
+                  deal_id: dealA,
+                  sha256: shaA,
+                  preview_href: `/api/engine/doc/turns/${turn1}/skill-artifact/${shaA}`,
+                  base_revision: 1,
+                  summary: "Highlight covered patient parking",
+                  changes: [
+                    {
+                      op: "setWebsiteNote",
+                      candidateId: c1,
+                      label: "100 North Oak Plaza",
+                      fields: ["websiteNote"],
+                      note: "Highlight covered patient parking and strong corner visibility",
+                    },
+                  ],
+                  guidance_refs: [],
+                },
+              },
+              confirmation: null,
+              waiting_reason: null,
+            },
+          ],
+          child_jobs: [],
+        } satisfies DocConversationDetail);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  await panel.ready;
+  const textarea = docHost.querySelector<HTMLTextAreaElement>('textarea[name="presentationDocQuestion"]');
+  const form = docHost.querySelector("form");
+  assert.ok(textarea && form);
+  textarea.value = "Add TI note";
+  form.dispatchEvent(new window.Event("submit", { cancelable: true }));
+  await panel.flush();
+
+  assert.equal(readCount, 1);
+  assert.match(docHost.textContent ?? "", /Doc is working/);
+  assert.equal(docHost.querySelector('button[data-action="apply-presentation-edit"]'), null);
+
+  t.mock.timers.tick(10);
+  await panel.flush();
+  assert.equal(readCount, 2);
+  assert.match(docHost.textContent ?? "", /Doc is working/);
+
+  t.mock.timers.tick(10);
+  await panel.flush();
+  assert.equal(readCount, 3);
+  assert.match(docHost.textContent ?? "", /Highlight covered patient parking and strong corner visibility/);
+  assert.ok(docHost.querySelector('button[data-action="apply-presentation-edit"]'));
+
+  // No additional poll fires after completion
+  t.mock.timers.tick(50);
+  await panel.flush();
+  assert.equal(readCount, 3);
+
+  panel.dispose();
+
+  // Verify disposing while still queued stops further polls
+  let disposedReads = 0;
+  const queuedPanel = mountPresentationDocPanel(docHost, workspace, {
+    pollIntervalMs: 10,
+    fetchDoc: async (path) => {
+      if (path === `/api/engine/doc/skill-sessions/deal/${dealA}/presentation`) {
+        return Response.json({
+          skill: "presentation",
+          title: "Edit presentation",
+          record: { ref: { kind: "deal", id: dealA }, label: "Example Deal", href: `/deals?deal=${dealA}` },
+          conversation_id: chatA,
+          state: "working",
+          completed_at: null,
+        });
+      }
+      if (path === `/api/engine/doc/conversations/${chatA}`) {
+        disposedReads += 1;
+        return Response.json({
+          conversation: { id: chatA, title: "Edit presentation", created_at: "2026-12-17T10:00:00Z" },
+          turns: [
+            {
+              id: turn1,
+              position: 1,
+              created_at: "2026-12-17T10:00:00Z",
+              question: "Still working",
+              idempotency_key: "66666666-6666-4666-8666-666666666666",
+              context: { kind: "deal", id: dealA, skill: "presentation" },
+              draft_review: null,
+              state: "queued",
+              answer: null,
+              confirmation: null,
+              waiting_reason: null,
+            },
+          ],
+          child_jobs: [],
+        } satisfies DocConversationDetail);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  await queuedPanel.ready;
+  queuedPanel.dispose();
+  const countAtDispose = disposedReads;
+  t.mock.timers.tick(50);
+  await queuedPanel.flush();
+  assert.equal(disposedReads, countAtDispose);
+  workspace.close();
+});
+
+test("Full Doc chat renders websiteNote text, setSourcedFact values and source citations, and escapes HTML", async () => {
+  const docChatPath = fileURLToPath(new URL("../src/ui/doc-chat.tsx", import.meta.url));
+  const bundle = await build({
+    entryPoints: [docChatPath],
+    bundle: true,
+    write: false,
+    format: "esm",
+    define: { "process.env.NODE_ENV": '"production"' },
+    plugins: [
+      {
+        name: "doc-presentation-change",
+        setup(builder) {
+          builder.onLoad({ filter: /\/doc-chat\.tsx$/ }, async ({ path }) => ({
+            contents: `${await readFile(path, "utf8")}\nexport { presentationEditChange, PresentationEditChangeItem };\n`,
+            loader: "tsx",
+          }));
+        },
+      },
+    ],
+  });
+  const dom = new JSDOM();
+  const originalDocument = globalThis.document;
+  globalThis.document = dom.window.document;
+  const code = bundle.outputFiles[0]?.contents;
+  assert.ok(code);
+  // The test bundle exports the presentation edit schema and item component from doc-chat.tsx.
+  const { presentationEditChange, PresentationEditChangeItem } = (await import(
+    `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
+  )) as {
+    presentationEditChange: { parse(value: unknown): unknown };
+    PresentationEditChangeItem: ComponentType<{ change: unknown }>;
+  };
+  globalThis.document = originalDocument;
+
+  const factChange = presentationEditChange.parse({
+    op: "setSourcedFact",
+    candidateId: c2,
+    label: "200 Cedar Medical Park",
+    fields: ["tenantAllowance"],
+    details: [
+      {
+        field: "tenantAllowance",
+        value: "$40/SF",
+        sources: ["Example Survey · p. 4 · TI Allowance row <img src=x onerror=alert(1)>"],
+      },
+    ],
+  });
+  const noteChange = presentationEditChange.parse({
+    op: "setWebsiteNote",
+    candidateId: c1,
+    label: "100 North Oak Plaza",
+    fields: ["websiteNote"],
+    note: "Highlight covered patient parking <script>alert(1)</script>",
+  });
+
+  const markup = renderToStaticMarkup(
+    createElement(
+      "ul",
+      null,
+      createElement("li", null, createElement(PresentationEditChangeItem, { change: factChange })),
+      createElement("li", null, createElement(PresentationEditChangeItem, { change: noteChange })),
+    ),
+  );
+  dom.window.document.body.innerHTML = markup;
+  const text = dom.window.document.body.textContent ?? "";
+  assert.match(text, /\$40\/SF/);
+  assert.match(text, /Example Survey · p\. 4 · TI Allowance row/);
+  assert.match(text, /Highlight covered patient parking/);
+  assert.equal(dom.window.document.querySelector("img"), null);
+  assert.equal(dom.window.document.querySelector("script"), null);
 });

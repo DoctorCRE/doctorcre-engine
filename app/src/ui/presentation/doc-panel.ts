@@ -6,7 +6,8 @@ import type {
 } from "../../../../shared/doc.ts";
 import { presentationDocFocus, presentationDocHref, setDocFocus } from "../doc-companion.ts";
 import { dom } from "../dom.ts";
-import { readAppResponseJson } from "../failure-report.ts";
+import { readAppResponseJson, reportAppFailure } from "../failure-report.ts";
+import { mountLiveRefresh } from "../live-channel.ts";
 import type { PresentationWorkspace } from "./workspace.ts";
 
 async function defaultDocFetch(path: string, options?: RequestInit) {
@@ -17,6 +18,12 @@ async function defaultDocFetch(path: string, options?: RequestInit) {
 }
 
 const guidanceRefSchema = z.object({ itemId: z.string(), version: z.int().positive() });
+
+const presentationFactChangeSchema = z.object({
+  field: z.string(),
+  value: z.string(),
+  sources: z.array(z.string()),
+});
 
 const presentationEditChangeSchema = z.discriminatedUnion("op", [
   z.object({
@@ -43,6 +50,7 @@ const presentationEditChangeSchema = z.discriminatedUnion("op", [
     candidateId: z.string(),
     label: z.string(),
     fields: z.array(z.string()),
+    details: z.array(presentationFactChangeSchema).default([]),
   }),
   z.object({
     op: z.literal("setWebsiteNote"),
@@ -111,10 +119,14 @@ const confirmResponseSchema = z.object({
 
 type PanelTurn = z.infer<typeof turnSchema>;
 
+const DEFAULT_POLL_INTERVAL_MS = 1_500;
+const MAX_POLL_ATTEMPTS = 120;
+
 export type PresentationDocPanelOptions = {
   dealLabel?: string | undefined;
   fetchDoc?: typeof defaultDocFetch | undefined;
   onApplied?: ((receipt: DocPresentationEditReceipt) => void) | undefined;
+  pollIntervalMs?: number | undefined;
 };
 
 function renderChangeItem(doc: Document, change: DocPresentationEditChange): HTMLElement {
@@ -161,6 +173,23 @@ function renderChangeItem(doc: Document, change: DocPresentationEditChange): HTM
           { class: "presentation-doc__meta" },
           ` (ID: ${change.candidateId} · Fields: ${change.fields.join(", ")})`,
         ),
+        change.details.length > 0
+          ? el(
+              "ul",
+              { class: "presentation-doc__fact-details" },
+              change.details.map((detail) =>
+                el(
+                  "li",
+                  null,
+                  el("strong", null, `${detail.field}: `),
+                  detail.value,
+                  detail.sources.length > 0
+                    ? el("span", { class: "presentation-doc__source" }, ` · Source: ${detail.sources.join("; ")}`)
+                    : null,
+                ),
+              ),
+            )
+          : null,
       );
     case "setWebsiteNote":
       return el(
@@ -189,6 +218,7 @@ export function mountPresentationDocPanel(
   const doc = host.ownerDocument;
   const { el } = dom(doc);
   const fetchDoc = options.fetchDoc ?? defaultDocFetch;
+  const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const lifecycle = new AbortController();
   const focus = presentationDocFocus(workspace.deal, options.dealLabel);
   const releaseFocus = setDocFocus(focus);
@@ -197,6 +227,9 @@ export function mountPresentationDocPanel(
   let turns: PanelTurn[] = [];
   let busy = false;
   let statusText = "";
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollAttempts = 0;
+  let polling = false;
   const dismissedTurns = new Set<string>();
   const pendingConfirmKeys = new Map<string, string>();
   const pendingOperations = new Set<Promise<unknown>>();
@@ -366,6 +399,49 @@ export function mountPresentationDocPanel(
     );
   }
 
+  function hasPendingTurn() {
+    return turns.some((turn) => turn.state === "queued" || turn.state === "working" || turn.state === "waiting");
+  }
+
+  function clearPoll() {
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  }
+
+  function schedulePollIfNeeded() {
+    clearPoll();
+    if (lifecycle.signal.aborted || !conversationId || !hasPendingTurn() || pollAttempts >= MAX_POLL_ATTEMPTS) {
+      return;
+    }
+    // eslint-disable-next-line no-restricted-syntax -- Bounded fallback poll for pending Doc turn until completion or panel dispose.
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      void track(pollConversation());
+    }, pollIntervalMs);
+  }
+
+  async function pollConversation() {
+    if (lifecycle.signal.aborted || !conversationId || polling) return;
+    polling = true;
+    pollAttempts += 1;
+    try {
+      await loadConversation(conversationId);
+    } catch (error) {
+      reportAppFailure("Could not refresh presentation Doc conversation.", error);
+      schedulePollIfNeeded();
+    } finally {
+      polling = false;
+    }
+  }
+
+  function refreshActiveConversation() {
+    if (lifecycle.signal.aborted || !conversationId) return;
+    pollAttempts = 0;
+    void track(pollConversation());
+  }
+
   async function loadConversation(id: string) {
     const response = await fetchDoc(`/api/engine/doc/conversations/${encodeURIComponent(id)}`, {
       signal: requestSignal(),
@@ -378,10 +454,13 @@ export function mountPresentationDocPanel(
     conversationId = parsed.conversation.id;
     turns = parsed.turns;
     render();
+    schedulePollIfNeeded();
   }
 
   async function reload() {
     if (lifecycle.signal.aborted) return;
+    clearPoll();
+    pollAttempts = 0;
     const response = await fetchDoc(
       `/api/engine/doc/skill-sessions/deal/${encodeURIComponent(workspace.deal)}/presentation`,
       { signal: requestSignal() },
@@ -429,7 +508,11 @@ export function mountPresentationDocPanel(
         pendingConfirmKeys.delete(turnId);
         statusText =
           "The presentation draft or guidance changed since this proposal was prepared. Ask Doc for a fresh proposal.";
-        await workspace.load().catch(() => undefined);
+        try {
+          await workspace.load();
+        } catch (error) {
+          reportAppFailure("Could not reload presentation draft after conflict.", error);
+        }
         return;
       }
       if (!response.ok) {
@@ -485,6 +568,7 @@ export function mountPresentationDocPanel(
       conversationId = posted.conversation_id;
       input.value = "";
       statusText = "";
+      pollAttempts = 0;
       await loadConversation(conversationId);
     } catch {
       if (!lifecycle.signal.aborted) statusText = "Could not send your request to Doc.";
@@ -502,9 +586,13 @@ export function mountPresentationDocPanel(
   });
 
   const unsubscribeWorkspace = workspace.subscribe(() => render());
+  const unsubscribeLive = mountLiveRefresh(doc, ["doc-turn"], () => refreshActiveConversation(), {
+    onResume: () => refreshActiveConversation(),
+  });
   render();
   const ready = track(
-    reload().catch(() => {
+    reload().catch((error) => {
+      reportAppFailure("Could not load presentation Doc session.", error);
       if (!lifecycle.signal.aborted) {
         statusText = "Could not load Doc session.";
         render();
@@ -525,6 +613,8 @@ export function mountPresentationDocPanel(
       if (next.length) await Promise.allSettled(next);
     },
     dispose() {
+      clearPoll();
+      unsubscribeLive();
       lifecycle.abort();
       unsubscribeWorkspace();
       releaseFocus();

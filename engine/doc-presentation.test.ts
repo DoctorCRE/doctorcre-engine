@@ -551,6 +551,19 @@ test("presentation Doc skill isolates capabilities, executes all four drawing re
 		"Proposed adding the cited $40/SF TI allowance and marking North Oak's TI as unconfirmed.",
 	);
 	assert.equal(res3.applied.result.revision, revAfter2 + 1);
+	const factChange = res3.artifact.changes[0] as {
+		op: string;
+		fields: string[];
+		details?: { field: string; value: string; sources: string[] }[];
+	};
+	assert.equal(factChange.op, "setSourcedFact");
+	assert.deepEqual(factChange.details, [
+		{
+			field: "tenantAllowance",
+			value: "$40/SF",
+			sources: ["Example Survey · p. 4 · TI Allowance row"],
+		},
+	]);
 	const after3 = await readDraft(deal);
 	assert.equal(
 		after3.presentation.candidates[c2]?.facts.tenantAllowance?.state,
@@ -779,47 +792,63 @@ test("rejects stale revision, wrong-deal, wrong-turn, malformed, non-allowlisted
 			bindings,
 		);
 
-		// 3. Pasted HTML / instruction injection in websiteNote rejected
-		await skillToolFails(
-			credential,
-			claimed.claim_id,
-			"stage_skill_result",
-			{
-				kind: "presentation_edit",
-				base_revision: seeded.revision,
-				summary: "Inject HTML",
-				operations: [
-					{
-						op: "setWebsiteNote",
-						candidateId: c1,
-						note: "<script>alert(1)</script>Great space",
-					},
-				],
-			},
-			bindings,
-		);
+		// 3. Pasted HTML / comment end / instruction injection in websiteNote rejected
+		for (const badNote of [
+			"<script>alert(1)</script>Great space",
+			"Great space <!-- hidden --!>",
+		]) {
+			await skillToolFails(
+				credential,
+				claimed.claim_id,
+				"stage_skill_result",
+				{
+					kind: "presentation_edit",
+					base_revision: seeded.revision,
+					summary: "Inject HTML",
+					operations: [
+						{
+							op: "setWebsiteNote",
+							candidateId: c1,
+							note: badNote,
+						},
+					],
+				},
+				bindings,
+			);
+		}
 
-		// 4. Unsupported numeric economic claim in websiteNote rejected
-		await skillToolFails(
-			credential,
-			claimed.claim_id,
-			"stage_skill_result",
-			{
-				kind: "presentation_edit",
-				base_revision: seeded.revision,
-				summary: "Unsourced TI amount in note",
-				operations: [
-					{
-						op: "setWebsiteNote",
-						candidateId: c1,
-						note: "Landlord offers $55/SF TI allowance.",
-					},
-				],
-			},
-			bindings,
-		);
+		// 4. Unsupported numeric claims in websiteNote rejected (areas, rates, years, counts, money)
+		for (const unsourcedNumericNote of [
+			"Landlord offers $55/SF TI allowance.",
+			"Suite offers 2,400 SF",
+			"12,000 square feet available",
+			"Asking 28.50 per square foot NNN",
+			"Built in 2019",
+			"Built in 1998 with 40 parking spaces",
+			"18 parking spaces",
+			"14 parking spaces with 3 suites on 2.5 acres",
+		]) {
+			await skillToolFails(
+				credential,
+				claimed.claim_id,
+				"stage_skill_result",
+				{
+					kind: "presentation_edit",
+					base_revision: seeded.revision,
+					summary: "Unsourced numeric claim in note",
+					operations: [
+						{
+							op: "setWebsiteNote",
+							candidateId: c1,
+							note: unsourcedNumericNote,
+						},
+					],
+				},
+				bindings,
+			);
+		}
 
-		// 5. Cross-deal PDF evidence in setSourcedFact rejected
+		// 5. Cross-deal PDF, fabricated partner, and fabricated research evidence in setSourcedFact rejected
 		await skillToolFails(
 			credential,
 			claimed.claim_id,
@@ -844,6 +873,74 @@ test("rejects stale revision, wrong-deal, wrong-turn, malformed, non-allowlisted
 										page: 1,
 										anchor: "Row 1",
 										provider: "Other Deal",
+									},
+								],
+							},
+						},
+					},
+				],
+			},
+			bindings,
+		);
+		await skillToolFails(
+			credential,
+			claimed.claim_id,
+			"stage_skill_result",
+			{
+				kind: "presentation_edit",
+				base_revision: seeded.revision,
+				summary: "Fabricated partner evidence",
+				operations: [
+					{
+						op: "setSourcedFact",
+						candidateId: c1,
+						facts: {
+							leaseRate: {
+								state: "sourced",
+								value: {
+									amount: 99,
+									unit: "USD_per_sq_ft",
+									period: "year",
+									basis: "nnn",
+								},
+								evidence: [
+									{
+										kind: "partner",
+										rowKey: "doc-fabricated",
+										attestation: "Doc says so",
+									},
+								],
+							},
+						},
+					},
+				],
+			},
+			bindings,
+		);
+		await skillToolFails(
+			credential,
+			claimed.claim_id,
+			"stage_skill_result",
+			{
+				kind: "presentation_edit",
+				base_revision: seeded.revision,
+				summary: "Fabricated research evidence",
+				operations: [
+					{
+						op: "setSourcedFact",
+						candidateId: c1,
+						facts: {
+							tenantAllowance: {
+								state: "sourced",
+								value: { amount: 80, unit: "USD_per_sq_ft" },
+								evidence: [
+									{
+										kind: "research",
+										provider: "Made Up Data",
+										recordKey: "fake-80",
+										field: "tenantAllowance",
+										retrievedOn: "2026-12-17",
+										dataset: "Fabricated",
 									},
 								],
 							},
@@ -1054,4 +1151,164 @@ test("other partner cannot access presentation skill session or confirm another 
 			base_revision: artifact.base_revision,
 		},
 	});
+});
+
+test("setSourcedFact allows existing candidate research facts while blocking reuse on invented values, and qualitative website notes pass", async () => {
+	const deal = (await sharedDeal("Example Research Guard Deal")).ref.id;
+	const existingResearch = {
+		kind: "research" as const,
+		provider: "County Appraisal",
+		recordKey: "parcel-501",
+		field: "assessedValue",
+		asOf: "2026-01-01",
+		retrievedOn: "2026-12-01",
+		dataset: "Tax Roll",
+	};
+	const scope = { database: connectionString, user: "joe", deal };
+	const staged = await stageCandidates(scope, 0, randomUUID(), {
+		schemaVersion: 1,
+		candidates: [
+			{
+				...partnerCandidate("res-1", "500 Oak Clinic", "100"),
+				facts: {
+					assessedValue: {
+						state: "conflict",
+						choices: [
+							{
+								state: "sourced",
+								value: { amount: 1250000, unit: "USD", taxYear: 2026 },
+								evidence: [existingResearch],
+							},
+							{
+								state: "sourced",
+								value: { amount: 1300000, unit: "USD", taxYear: 2026 },
+								evidence: [
+									{
+										kind: "partner",
+										rowKey: "partner-assessed",
+										attestation: "Broker estimate",
+									},
+								],
+							},
+						],
+					},
+				},
+			},
+		],
+	});
+	const candidateId = staged.presentation.websiteOrder[0];
+	assert.ok(candidateId);
+	const { bindings } = fakeBucket();
+	const credential = await issue(owner);
+	const send = client("joe", connectionString, bindings);
+	await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Resolve assessed value using county research and add commentary",
+		context: { kind: "deal", id: deal, skill: "presentation" },
+	});
+	const claimed = await claim(credential);
+	await skillTool(
+		credential,
+		claimed.claim_id,
+		"read",
+		{ source: `deal:${deal}` },
+		bindings,
+	);
+
+	// Reusing existing research reference to fabricate another field is rejected
+	await skillToolFails(
+		credential,
+		claimed.claim_id,
+		"stage_skill_result",
+		{
+			kind: "presentation_edit",
+			base_revision: staged.revision,
+			summary: "Reuse research ref on invented TI allowance",
+			operations: [
+				{
+					op: "setSourcedFact",
+					candidateId,
+					facts: {
+						tenantAllowance: {
+							state: "sourced",
+							value: { amount: 80, unit: "USD_per_sq_ft" },
+							evidence: [existingResearch],
+						},
+					},
+				},
+			],
+		},
+		bindings,
+	);
+
+	// Reusing existing research reference with an altered value on the same field is rejected
+	await skillToolFails(
+		credential,
+		claimed.claim_id,
+		"stage_skill_result",
+		{
+			kind: "presentation_edit",
+			base_revision: staged.revision,
+			summary: "Alter research-backed assessed value",
+			operations: [
+				{
+					op: "setSourcedFact",
+					candidateId,
+					facts: {
+						assessedValue: {
+							state: "sourced",
+							value: { amount: 9999999, unit: "USD", taxYear: 2026 },
+							evidence: [existingResearch],
+						},
+					},
+				},
+			],
+		},
+		bindings,
+	);
+
+	// Selecting the exact existing research-backed choice plus qualitative note succeeds
+	const stagedEdit = (await skillTool(
+		credential,
+		claimed.claim_id,
+		"stage_skill_result",
+		{
+			kind: "presentation_edit",
+			base_revision: staged.revision,
+			summary: "Keep county assessed value and highlight parking",
+			operations: [
+				{
+					op: "setSourcedFact",
+					candidateId,
+					facts: {
+						assessedValue: {
+							state: "sourced",
+							value: { amount: 1250000, unit: "USD", taxYear: 2026 },
+							evidence: [existingResearch],
+						},
+					},
+				},
+				{
+					op: "setWebsiteNote",
+					candidateId,
+					note: "Highlight covered patient parking and strong corner visibility",
+				},
+			],
+		},
+		bindings,
+	)) as {
+		changes: {
+			op: string;
+			details?: { field: string; value: string; sources: string[] }[];
+		}[];
+	};
+	assert.deepEqual(stagedEdit.changes[0]?.details, [
+		{
+			field: "assessedValue",
+			value: "$1,250,000 (2026)",
+			sources: [
+				"County Appraisal (Tax Roll) · parcel-501 · assessedValue (as of 2026-01-01)",
+			],
+		},
+	]);
 });

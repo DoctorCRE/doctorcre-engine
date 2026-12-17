@@ -557,6 +557,12 @@ const fileArtifact = z.object({
   supersedes_id: z.guid().optional(),
 });
 const fileReceipt = z.object({ deal_id: z.guid(), document_id: z.guid(), href: z.string() });
+const presentationFactChange = z.object({
+  field: z.string(),
+  value: z.string(),
+  sources: z.array(z.string()),
+});
+
 const presentationEditChange = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("dropCandidate"),
@@ -582,6 +588,7 @@ const presentationEditChange = z.discriminatedUnion("op", [
     candidateId: z.string(),
     label: z.string(),
     fields: z.array(z.string()),
+    details: z.array(presentationFactChange).default([]),
   }),
   z.object({
     op: z.literal("setWebsiteNote"),
@@ -3194,6 +3201,36 @@ function describePresentationChange(change: z.infer<typeof presentationEditChang
   }
 }
 
+function PresentationEditChangeItem({ change }: { change: z.infer<typeof presentationEditChange> }) {
+  switch (change.op) {
+    case "setWebsiteNote":
+      return (
+        <>
+          <span>{describePresentationChange(change)}</span>
+          {change.note !== null && <p className="doc-chat__note">{change.note}</p>}
+        </>
+      );
+    case "setSourcedFact":
+      return (
+        <>
+          <span>{describePresentationChange(change)}</span>
+          {change.details.length > 0 && (
+            <ul>
+              {change.details.map((detail) => (
+                <li key={detail.field}>
+                  <strong>{detail.field}:</strong> {detail.value}
+                  {detail.sources.length > 0 && <span> · Source: {detail.sources.join("; ")}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      );
+    default:
+      return <>{describePresentationChange(change)}</>;
+  }
+}
+
 function matchesArtifactReceipt(result: SkillReceipt, artifact: SkillArtifact) {
   if (result.kind !== artifact.kind || result.deal_id !== artifact.deal_id) return false;
   if (result.kind === "presentation_edit") {
@@ -3771,7 +3808,9 @@ function SkillResultCard({
               <p className="doc-chat__note">Base draft revision {presentationEdit.base_revision}</p>
               <ul>
                 {presentationEdit.changes.map((change) => (
-                  <li key={presentationChangeKey(change)}>{describePresentationChange(change)}</li>
+                  <li key={presentationChangeKey(change)}>
+                    <PresentationEditChangeItem change={change} />
+                  </li>
                 ))}
               </ul>
             </>
