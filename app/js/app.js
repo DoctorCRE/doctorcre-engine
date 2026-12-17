@@ -266,7 +266,7 @@ async function pollOnce(initial = false, { force = false } = {}) {
   // one this board has never seen, which is what a new record looks like to an
   // empty board — is a reason to re-read the board. Requests coalesce into one
   // read, so a burst of partner edits costs one refresh, not one per event.
-  if (state.feed.caught_up && batchTouchesBoard(batch)) state.boardSync.requestRefresh('change-feed');
+  if (!initial && state.feed.caught_up && batchTouchesBoard(batch)) state.boardSync.requestRefresh('change-feed');
   // Same events, kept instead of discarded once the toast fades. No second
   // read: this is the batch the board just consumed.
   state.receipts = ingestChangeEvents(state.receipts, batch, {
