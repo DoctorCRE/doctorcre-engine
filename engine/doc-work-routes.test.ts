@@ -653,7 +653,7 @@ test("an approved weekly letter stays on Home until its owner records one mailin
 	assert.equal(await ranked(), false);
 });
 
-test("GET /doc/work/ranked batches owner reads, skips duplicate meeting preps, and emits Server-Timing", async (t) => {
+test("GET /doc/work/ranked batches owner reads and skips duplicate meeting preps", async (t) => {
 	const f = await fixture(t);
 	const workId = await f.ready([f.deal], f.mail);
 	const contact = randomUUID();
@@ -765,12 +765,6 @@ test("GET /doc/work/ranked batches owner reads, skips duplicate meeting preps, a
 		patch.mock.restore();
 	}
 	assert.equal(response.status, 200, await response.clone().text());
-	const serverTiming = response.headers.get("Server-Timing") ?? "";
-	assert.match(
-		serverTiming,
-		/\bdb;dur=\d+(?:\.\d+)?\b/,
-		`expected Server-Timing db;dur on /doc/work/ranked, got ${JSON.stringify(serverTiming)}`,
-	);
 	const payload =
 		await response.json<Awaited<ReturnType<typeof readRankedHome>>>();
 	assert.deepEqual(payload.unavailable_sources, []);

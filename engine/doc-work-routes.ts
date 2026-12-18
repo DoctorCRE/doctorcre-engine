@@ -33,16 +33,6 @@ import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { markSentVerb } from "./opportunities/doc-weekly.ts";
 import { SaveRefusal } from "./save.ts";
-import { getServerTimingStore } from "./server-timing.ts";
-
-function emitFallbackTiming(c: Context<NextSaveEnv>, startedAt?: number) {
-	if (startedAt === undefined) return;
-	const elapsed = performance.now() - startedAt;
-	c.header(
-		"Server-Timing",
-		`db;dur=${Math.round(Math.max(0, elapsed) * 10) / 10}`,
-	);
-}
 
 async function readWork<T>(
 	c: Context<NextSaveEnv>,
@@ -53,24 +43,19 @@ async function readWork<T>(
 	c.header("Vary", "Accept");
 	const connection = c.env.DATABASE_WRITER?.connectionString;
 	if (!connection) return refuse(c, new Refusal(503, "database_unavailable"));
-	const fallbackStart = !getServerTimingStore() ? performance.now() : undefined;
-	let result: T;
 	try {
-		result = await nextTransaction(connection, "job", async (tx) => {
-			await stampNextSave(tx, c.get("stamp"));
-			return read(tx);
-		});
+		return c.json(
+			await nextTransaction(connection, "job", async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				return read(tx);
+			}),
+			200,
+			contentType ? { "Content-Type": contentType } : undefined,
+		);
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 		throw error;
-	} finally {
-		emitFallbackTiming(c, fallbackStart);
 	}
-	return c.json(
-		result,
-		200,
-		contentType ? { "Content-Type": contentType } : undefined,
-	);
 }
 
 async function readRankedOwnerBundle(
@@ -122,10 +107,6 @@ export const docWorkDecisionRoutes = new Hono<NextSaveEnv>()
 		if (!writer || !reader)
 			return refuse(c, new Refusal(503, "database_unavailable"));
 		if (!partner) return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
-		const fallbackStart = !getServerTimingStore()
-			? performance.now()
-			: undefined;
-		let home: Awaited<ReturnType<typeof readRankedHome>>;
 		try {
 			const at = new Date().toISOString();
 			// Run owner-RLS Doc queries concurrently with the partner-reader snapshot.
@@ -158,7 +139,7 @@ export const docWorkDecisionRoutes = new Hono<NextSaveEnv>()
 					return { id, home: rankedHome };
 				}),
 			]);
-			home = ranked.home;
+			const home = ranked.home;
 			for (const letter of ownerData.pendingLetters) {
 				home.items.push({
 					kind: "doc_work",
@@ -175,17 +156,15 @@ export const docWorkDecisionRoutes = new Hono<NextSaveEnv>()
 					days_late: null,
 				});
 			}
+			return c.json(
+				home,
+				200,
+				includeWeekly ? { "Content-Type": docWorkWeeklyMediaType } : undefined,
+			);
 		} catch (error) {
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			throw error;
-		} finally {
-			emitFallbackTiming(c, fallbackStart);
 		}
-		return c.json(
-			home,
-			200,
-			includeWeekly ? { "Content-Type": docWorkWeeklyMediaType } : undefined,
-		);
 	})
 	.get("/work/ready", (c) => {
 		const includeWeekly = acceptsWeeklyDocWork(c.req.header("Accept"));
