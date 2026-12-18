@@ -323,10 +323,6 @@ const SEARCH_DEBOUNCE_MS = 350;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const errorFacts = (error: unknown) => (isRecord(error) ? error : {});
-const isElement = (target: EventTarget | null): target is Element =>
-  isRecord(target) && "closest" in target && typeof target.closest === "function";
-const closestFrom = <E extends Element = HTMLElement>(target: EventTarget | null, selector: string) =>
-  isElement(target) ? target.closest<E>(selector) : null;
 const RELATIONSHIP_KEYS: readonly string[] = [
   "core",
   "established",
@@ -344,7 +340,7 @@ const isLevel = (value: number): value is 0 | 1 | 2 | 3 => value === 0 || value 
 
 function required<E extends Element>(selector: string): E {
   const node = document.querySelector<E>(selector);
-  if (!node) throw new Error(`Missing ${selector}`);
+  if (!node) throw new TypeError(`Missing ${selector}`);
   return node;
 }
 function present<T>(node: T | null | undefined, name: string): T {
@@ -2435,7 +2431,7 @@ function renderTiles() {
   const dataset = presentDataset();
   dom.summary.textContent = `${all} ${(all === 1 ? DATASET_SINGULAR : DATASET_LABEL)[dataset].toLowerCase()}`;
   dom.observedAt.textContent = view.tiles.at ? updatedLabel(view.tiles.at, BUSINESS_TIME_ZONE) : "";
-  const focused = closestFrom(document.activeElement, "#vendorTiles [data-tile]")?.dataset.tile;
+  const focused = document.activeElement?.closest<HTMLElement>("#vendorTiles [data-tile]")?.dataset.tile;
   const tileItem = (tile: VendorTile | ClientTileCard) =>
     el(
       "li",
@@ -4114,14 +4110,14 @@ function closeRecord() {
 
 // ------------------------------------------------------------------ events
 
-const plainClick = (event: MouseEvent) =>
-  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 const hrefOf = (link: Element) => String(link.getAttribute("href"));
 
 function wireControls() {
   required<HTMLElement>("#refreshList").addEventListener("click", () => loadList("background"));
   dom.territories?.addEventListener("click", (event) => {
-    const market = closestFrom(event.target, "[data-market-filter]")?.dataset.marketFilter;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const market = target.closest<HTMLElement>("[data-market-filter]")?.dataset.marketFilter;
     if (market === undefined) return;
     dom.territoryList.hidePopover?.();
     dom.listRegion.scrollTop = 0;
@@ -4129,18 +4125,20 @@ function wireControls() {
   });
   dom.tableFilters.addEventListener("click", (event) => {
     const query = presentQuery();
-    const status = closestFrom(event.target, "[data-status-filter]")?.dataset.statusFilter;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const status = target.closest<HTMLElement>("[data-status-filter]")?.dataset.statusFilter;
     if (status) return updateQuery({ status: query.status === status ? "" : status });
-    if (closestFrom(event.target, "[data-quiet-filter]")) return updateQuery({ quiet: query.quiet ? "" : "true" });
-    const type = closestFrom(event.target, "[data-practice-type-filter]")?.dataset.practiceTypeFilter;
+    if (target.closest<HTMLElement>("[data-quiet-filter]")) return updateQuery({ quiet: query.quiet ? "" : "true" });
+    const type = target.closest<HTMLElement>("[data-practice-type-filter]")?.dataset.practiceTypeFilter;
     if (type)
       return updateQuery({
         practice_type: present(query.practice_type, "practice_type").toLowerCase() === type.toLowerCase() ? "" : type,
         not_set: "",
       });
-    if (closestFrom(event.target, "[data-not-set-filter]"))
+    if (target.closest<HTMLElement>("[data-not-set-filter]"))
       return updateQuery({ not_set: query.not_set ? "" : "true", practice_type: "" });
-    const account = closestFrom(event.target, "[data-account-filter]")?.dataset.accountFilter;
+    const account = target.closest<HTMLElement>("[data-account-filter]")?.dataset.accountFilter;
     if (account) updateQuery({ national_account: query.national_account === account ? "" : account });
   });
   dom.filterMenu.addEventListener("toggle", (event) =>
@@ -4148,7 +4146,9 @@ function wireControls() {
     dom.filterButton.setAttribute("aria-expanded", String((event as ToggleEvent).newState === "open")),
   );
   dom.tabs.addEventListener("click", (event) => {
-    const tab = closestFrom(event.target, "button");
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const tab = target.closest<HTMLElement>("button");
     if (!tab) return;
     if ("directoryView" in tab.dataset) return showDirectoryView(String(tab.dataset.directoryView));
     if (document.body.dataset.directoryView === "meetings") showDirectoryView("list");
@@ -4160,25 +4160,29 @@ function wireControls() {
   });
   // A tile opens its list with focus on the list's name; Categories goes back with focus on the tile it left.
   dom.vendorTiles.addEventListener("click", (event) => {
-    if (closestFrom(event.target, "[data-retry='tiles']"))
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest<HTMLElement>("[data-retry='tiles']"))
       return void loadPlaceCounts(`${view.dataset}:${presentQuery().owner}`);
-    const link = closestFrom(event.target, "a[data-tile]");
-    if (!link || !plainClick(event)) return;
+    const link = target.closest<HTMLElement>("a[data-tile]");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     navigate(hrefOf(link));
     focusWithoutScrolling(dom.vendorScope.querySelector("#vendorScopeTitle"));
   });
   dom.vendorScope.addEventListener("click", (event) => {
     const left = scopeTile(presentQuery());
-    const back = closestFrom(event.target, "a[data-tiles-back]");
-    if (back && plainClick(event)) {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const back = target.closest<HTMLElement>("a[data-tiles-back]");
+    if (back && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       navigate(hrefOf(back));
       return focusWithoutScrolling(
         dom.vendorTiles.querySelector(`[data-tile="${CSS.escape(String(left))}"]`) ?? dom.summary,
       );
     }
-    const stage = closestFrom(event.target, "[data-stage]")?.dataset.stage;
+    const stage = target.closest<HTMLElement>("[data-stage]")?.dataset.stage;
     if (stage !== undefined) updateQuery({ relationship: toggledRelationship(presentQuery(), stage) });
   });
   for (const button of groupButtons)
@@ -4202,12 +4206,9 @@ function wireControls() {
     closeRecord();
   });
   dom.sheet.addEventListener("click", (event) => {
-    if (
-      isElement(event.target) &&
-      event.target.matches("#recordSheet") &&
-      event.clientY < dom.sheet.getBoundingClientRect().top
-    )
-      closeRecord();
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.matches("#recordSheet") && event.clientY < dom.sheet.getBoundingClientRect().top) closeRecord();
   });
   const sentinel = required<HTMLElement>("#scrollSentinel");
   if (typeof IntersectionObserver === "function") {
@@ -4264,7 +4265,9 @@ function wireControls() {
   }
 
   dom.chips?.addEventListener("click", (event) => {
-    const chip = closestFrom(event.target, "[data-chip]");
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const chip = target.closest<HTMLElement>("[data-chip]");
     if (!chip) return;
     updateQuery({ [String(chip.dataset.chip)]: chip.dataset.chipReset ?? "" });
   });
@@ -4334,27 +4337,40 @@ function wireControls() {
   }
 
   dom.list?.addEventListener("click", (event) => {
-    const column = closestFrom(event.target, "[data-column-sort]")?.dataset.columnSort;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const column = target.closest<HTMLElement>("[data-column-sort]")?.dataset.columnSort;
     if (column) return updateQuery({ sort: presentQuery().sort === column ? defaultSort(presentDataset()) : column });
-    if (closestFrom(event.target, "[data-chip='all']")) {
+    if (target.closest<HTMLElement>("[data-chip='all']")) {
       event.preventDefault();
       return navigate(viewHref(clearedQuery(), view.recordId));
     }
-    if (closestFrom(event.target, "[data-retry='list']")) {
+    if (target.closest<HTMLElement>("[data-retry='list']")) {
       event.preventDefault();
       return void loadList("retry");
     }
-    const row = closestFrom(event.target, "a[data-record-id]");
+    const row = target.closest<HTMLElement>("a[data-record-id]");
     // Modifier clicks and middle clicks stay ordinary link activations, so a
     // record can still be opened in a new tab from its own real address.
-    if (!row || event.defaultPrevented || !plainClick(event)) return;
+    if (
+      !row ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     event.preventDefault();
     view.returnFocusId = row.id;
     navigate(hrefOf(row));
   });
 
   dom.notices?.addEventListener("click", (event) => {
-    if (closestFrom(event.target, "[data-retry='list']")) void loadList("background");
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest<HTMLElement>("[data-retry='list']")) void loadList("background");
   });
 
   dom.panelClose?.addEventListener("click", () => closeRecord());
@@ -4370,11 +4386,13 @@ function wireControls() {
     openDoc(docHref(text, record), { label });
   });
   dom.panelFooter.addEventListener("click", (event) => {
-    const note = closestFrom(event.target, "[data-pane-note]");
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const note = target.closest<HTMLElement>("[data-pane-note]");
     if (note) openNoteForm(String(note.dataset.paneNote));
   });
   dom.panelOpen.addEventListener("click", (event) => {
-    if (!plainClick(event)) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     pageOriginHref = currentHref();
     navigate(hrefOf(dom.panelOpen));
@@ -4388,19 +4406,21 @@ function wireControls() {
     true,
   );
   dom.panelRelationship.addEventListener("click", (event) => {
-    if (closestFrom(event.target, "[data-retry='relationship']")) return void loadRole(view.recordId);
-    const level = closestFrom(event.target, "[data-rel-level]")?.dataset.relLevel;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest<HTMLElement>("[data-retry='relationship']")) return void loadRole(view.recordId);
+    const level = target.closest<HTMLElement>("[data-rel-level]")?.dataset.relLevel;
     if (level !== undefined) {
       const value = Number(level);
       if (level === "null") return void chooseRelationship({ level: null });
       if (isLevel(value)) return void chooseRelationship({ level: value });
       return;
     }
-    const ruling = closestFrom(event.target, "[data-rel-ruling]")?.dataset.relRuling;
+    const ruling = target.closest<HTMLElement>("[data-rel-ruling]")?.dataset.relRuling;
     if (ruling) return showRulingQuestion(isRuling(ruling) ? ruling : null);
-    if (closestFrom(event.target, "[data-rel-target]"))
+    if (target.closest<HTMLElement>("[data-rel-target]"))
       return void chooseRelationship({ wantToMeet: !view.role.value?.is_target });
-    if (closestFrom(event.target, "[data-rel-cancel]")) closePanelMenu();
+    if (target.closest<HTMLElement>("[data-rel-cancel]")) closePanelMenu();
   });
   dom.panelRelationship.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -4416,20 +4436,22 @@ function wireControls() {
     dom.panelMore?.setAttribute("aria-expanded", String((event as ToggleEvent).newState === "open"));
   });
   dom.panel?.addEventListener("click", (event) => {
-    if (closestFrom(event.target, "#recordActions button")) closePanelMenu();
-    const copy = closestFrom(event.target, "[data-copy-record-link]");
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest<HTMLElement>("#recordActions button")) closePanelMenu();
+    const copy = target.closest<HTMLElement>("[data-copy-record-link]");
     if (copy) return void copyRecordLink();
-    if (closestFrom(event.target, "[data-launch-vendor-email]")) return void launchVendorEmail();
-    const addEmail = closestFrom(event.target, "[data-add-vendor-email]");
+    if (target.closest<HTMLElement>("[data-launch-vendor-email]")) return void launchVendorEmail();
+    const addEmail = target.closest<HTMLElement>("[data-add-vendor-email]");
     if (addEmail) return partyEditor?.addContactEmail(String(addEmail.dataset.addVendorEmail), addEmail);
-    const edit = closestFrom(event.target, "[data-party-edit]");
+    const edit = target.closest<HTMLElement>("[data-party-edit]");
     if (edit) return partyEditor?.edit();
-    if (closestFrom(event.target, "[data-party-link]"))
+    if (target.closest<HTMLElement>("[data-party-link]"))
       return partyEditor?.link(view.record.payload?.record?.name ?? "");
-    if (closestFrom(event.target, "[data-retry='record']") && view.recordId) void loadRecord(view.recordId);
+    if (target.closest<HTMLElement>("[data-retry='record']") && view.recordId) void loadRecord(view.recordId);
     const opened = view.record.payload?.record;
     if (
-      closestFrom(event.target, "[data-retry='activity']") &&
+      target.closest<HTMLElement>("[data-retry='activity']") &&
       !view.signedOut &&
       opened &&
       view.recordId === opened.id
@@ -4441,7 +4463,9 @@ function wireControls() {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (closestFrom(event.target, "dialog:modal") || dom.filterMenu.matches(":popover-open")) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest<HTMLElement>("dialog:modal") || dom.filterMenu.matches(":popover-open")) return;
     if (event.key !== "Escape" || !view.recordId) return;
     // Escape leaves the panel, never the page, and never the reader's place.
     event.preventDefault();

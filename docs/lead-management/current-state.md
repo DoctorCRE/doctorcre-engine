@@ -42,7 +42,7 @@ K-studio-press-outlook|engine|present|studio/mail/outlook.py|^def press_outlook\
 K-app-leads-route|engine|present|app/js/routes.js|\["/leads","leads\.html","/leads"\]
 K-app-ui-entries|engine|present|app/scripts/ui-bundle.mjs|export const UI_ENTRIES =
 K-app-shared-source|engine|present|app/scripts/ui-bundle.mjs|export const SHARED_SOURCE = "\.\./shared"
-K-app-leads-html|engine|present|app/leads.html|leads-workspace-app\.js
+K-app-leads-html|engine|present|app/leads.html|ui-leads-workspace-app\.generated\.js
 N-lead-mgmt-worker-mount|engine|absent|engine/worker.ts|leadManagementJobs|leadManagement
 N-lead-mgmt-schema|engine|absent|schema/next.sql|lead_outreach_send|lead_sequence_enrollment
 N-lead-mgmt-email-stop|engine|absent|engine/leads/email-intake.ts|stopOutreachOnReplyOrBounce

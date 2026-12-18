@@ -241,10 +241,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const leadError = (error: unknown): LeadError => (isRecord(error) ? error : {});
 const canFocus = (node: Element | null | undefined): node is HTMLElement =>
   isRecord(node) && "focus" in node && typeof node.focus === "function";
-const isElement = (target: EventTarget | null): target is Element =>
-  isRecord(target) && "closest" in target && typeof target.closest === "function";
-const closestFrom = (target: EventTarget | null, selector: string): HTMLElement | null =>
-  isElement(target) ? target.closest<HTMLElement>(selector) : null;
 const historyKeys = { correspondence: "id", stage_history: "event_id" } as const;
 // historyKeys is keyed by exactly the history kinds.
 const historyKinds = Object.keys(historyKeys) as HistoryKind[];
@@ -3547,21 +3543,27 @@ export function mountLeadsWorkspace(
     });
   }
   node("ownerScope").addEventListener("click", (event) => {
-    const control = closestFrom(event.target, "[data-owner]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const control = target.closest<HTMLElement>("[data-owner]");
     if (control) {
       state.filters.owner = String(control.dataset.owner);
       render();
     }
   });
   node("leadView").addEventListener("click", (event) => {
-    const control = closestFrom(event.target, "[data-lead-view]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const control = target.closest<HTMLElement>("[data-lead-view]");
     if (control) {
       state.view = control.dataset.leadView;
       render();
     }
   });
   node("leadChips").addEventListener("click", (event) => {
-    const control = closestFrom(event.target, "[data-chip]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const control = target.closest<HTMLElement>("[data-chip]");
     if (!control) return;
     const key = control.dataset.chip;
     if (key === "group") {
@@ -3605,7 +3607,9 @@ export function mountLeadsWorkspace(
     if (id) void readDetail(id, { viewMode: "beside", updateUrl: true });
   });
   node("leadPaneTabs").addEventListener("click", (event) => {
-    const control = closestFrom(event.target, "[data-pane-tab]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const control = target.closest<HTMLElement>("[data-pane-tab]");
     if (!control) return;
     const docTab = control.dataset.paneTab === "doc";
     for (const tab of node("leadPaneTabs").querySelectorAll("[data-pane-tab]"))
@@ -3624,7 +3628,9 @@ export function mountLeadsWorkspace(
     render();
   });
   node("marketCounts").addEventListener("click", (event) => {
-    const button = closestFrom(event.target, "[data-market]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const button = target.closest<HTMLElement>("[data-market]");
     if (button) selectMarket(button.dataset.market);
   });
   const moreMarkets = node("moreMarkets");
@@ -3774,14 +3780,15 @@ export function mountLeadsWorkspace(
 
   function clickLead(event: Event) {
     const target = event.target;
-    if (closestFrom(target, ".directory-select")) return;
-    const notFit = closestFrom(target, "[data-not-fit]");
+    if (!(target instanceof win.Element)) return;
+    if (target.closest<HTMLElement>(".directory-select")) return;
+    const notFit = target.closest<HTMLElement>("[data-not-fit]");
     if (notFit) {
       if (!(notFit instanceof win.HTMLButtonElement && notFit.disabled))
         void openReview(notFit.dataset.notFit, "archived");
       return;
     }
-    const expand = closestFrom(target, "[data-expand-stage]");
+    const expand = target.closest<HTMLElement>("[data-expand-stage]");
     if (expand) {
       const key = String(expand.dataset.expandStage);
       const expanding = !expandedStages.has(key);
@@ -3795,18 +3802,20 @@ export function mountLeadsWorkspace(
       }
       return;
     }
-    const reachOut = closestFrom(target, "[data-reach-out]");
+    const reachOut = target.closest<HTMLElement>("[data-reach-out]");
     if (reachOut) {
       void openOutreach(reachOut.dataset.reachOut);
       return;
     }
     const action =
-      closestFrom(target, "[data-undo]") || closestFrom(target, "[data-link]") || closestFrom(target, "[data-claim]");
+      target.closest<HTMLElement>("[data-undo]") ||
+      target.closest<HTMLElement>("[data-link]") ||
+      target.closest<HTMLElement>("[data-claim]");
     if (action) {
       clickLeadAction(action);
       return;
     }
-    const card = closestFrom(target, "[data-lead-id]");
+    const card = target.closest<HTMLElement>("[data-lead-id]");
     if (card)
       void readDetail(String(card.dataset.leadId), {
         viewMode: "beside",
@@ -3869,8 +3878,9 @@ export function mountLeadsWorkspace(
   board.addEventListener("click", clickLead);
   board.addEventListener("keydown", (event) => {
     const target = event.target;
-    if (closestFrom(target, "button:not([data-open]), .directory-select")) return;
-    const card = closestFrom(target, "[data-lead-id]");
+    if (!(target instanceof win.Element)) return;
+    if (target.closest<HTMLElement>("button:not([data-open]), .directory-select")) return;
+    const card = target.closest<HTMLElement>("[data-lead-id]");
     if (!card) return;
     if (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
       event.preventDefault();
@@ -3882,8 +3892,9 @@ export function mountLeadsWorkspace(
   });
   board.addEventListener("dragstart", (event) => {
     const target = event.target;
-    const card = closestFrom(target, "[data-lead-id][draggable='true']");
-    if (!card || state.pending || closestFrom(target, ".directory-select")) {
+    if (!(target instanceof win.Element)) return;
+    const card = target.closest<HTMLElement>("[data-lead-id][draggable='true']");
+    if (!card || state.pending || target.closest<HTMLElement>(".directory-select")) {
       event.preventDefault();
       return;
     }
@@ -3893,20 +3904,26 @@ export function mountLeadsWorkspace(
     card.setAttribute("aria-grabbed", "true");
   });
   board.addEventListener("dragover", (event) => {
-    const column = closestFrom(event.target, ".stage-column[data-stage]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const column = target.closest<HTMLElement>(".stage-column[data-stage]");
     if (column && state.drag) {
       event.preventDefault();
       column.dataset.dropActive = "true";
     }
   });
   board.addEventListener("dragleave", (event) => {
-    const column = closestFrom(event.target, ".stage-column[data-stage]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const column = target.closest<HTMLElement>(".stage-column[data-stage]");
     const related = event.relatedTarget;
     if (column && !(related instanceof win.Node && column.contains(related))) delete column.dataset.dropActive;
   });
   board.addEventListener("drop", (event) => {
     event.preventDefault();
-    const column = closestFrom(event.target, ".stage-column[data-stage]");
+    const target = event.target;
+    if (!(target instanceof win.Element)) return;
+    const column = target.closest<HTMLElement>(".stage-column[data-stage]");
     if (column && state.drag) void openReview(state.drag, column.dataset.stage);
     state.drag = null;
   });

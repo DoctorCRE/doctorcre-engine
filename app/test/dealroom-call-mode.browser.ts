@@ -110,7 +110,7 @@ const {
   CALL_CONTEXT_BATCH,
   CALL_MODE_URL,
   CALL_MODE_HEADER,
-}: CallModule = await import(new URL("../src/ui/js/call-mode.ts", import.meta.url).href);
+}: CallModule = await import(new URL("../js/ui-call-mode.generated.js", import.meta.url).href);
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const file = (path: string) => readFile(ROOT + path, "utf8");
@@ -1338,7 +1338,10 @@ test("the shipped Deal Room carries Call Mode: button, consent, both call kinds,
 
 test("the shell wires Call Mode to its own controls and boots only inside its own page", async () => {
   const app = await file("js/app.js");
-  assert.match(app, /import \{ createCallMode, CALL_MODE_URL, CALL_MODE_HEADER \} from '\.\/call-mode\.js';/);
+  assert.match(
+    app,
+    /import \{ createCallMode, CALL_MODE_URL, CALL_MODE_HEADER \} from '\.\/ui-call-mode\.generated\.js';/,
+  );
   assert.match(app, /\$\('#callModeButton'\)\.onclick = \(\) => state\.callModeUi\.open\(\);/);
   assert.match(app, /\$\('#callModeStop'\)\.onclick = \(\) => state\.callModeUi\.stop\(\);/);
   assert.match(

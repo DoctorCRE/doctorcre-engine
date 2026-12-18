@@ -198,7 +198,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             await shellModule.promise;
             await route.continue();
           });
-          await page.route(/\/js\/(pipeline|workspace-business)\.js(?:\?|$)/, async (route) => {
+          await page.route(/\/js\/(pipeline|ui-workspace-business\.generated)\.js(?:\?|$)/, async (route) => {
             await pageModule.promise;
             await route.continue();
           });
