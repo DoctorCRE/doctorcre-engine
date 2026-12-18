@@ -299,7 +299,10 @@ function homeBootRead(request, env, url, path) {
       url.searchParams.has('cover') || url.searchParams.has('mode')) return null;
   return engineFetch(new Request(new URL('/api/engine/home/boot', url), {
     headers: request.headers, signal: AbortSignal.timeout(HOME_BOOT_MS),
-  }), env).catch(() => null);
+  }), env).catch(() => {
+    console.warn('Could not read Home boot reads.');
+    return null;
+  });
 }
 
 // Any failure leaves the script out, and Home asks each route itself.

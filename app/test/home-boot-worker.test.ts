@@ -122,5 +122,8 @@ test("a refused gate drops the boot read unread, and a failed boot read leaves H
     assert.equal(bootScript(html), undefined);
     assert.match(html, /id="doctorcre-session"/);
   }
-  assert.deepEqual(warn.mock.calls, []);
+  assert.deepEqual(
+    warn.mock.calls.map((call) => call.arguments),
+    [["Could not read Home boot reads."]],
+  );
 });
