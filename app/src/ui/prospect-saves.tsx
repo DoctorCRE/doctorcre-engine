@@ -1,6 +1,6 @@
 import { type ComponentProps, type FormEvent, type RefObject, useRef, useState } from "react";
-import type { ProspectClient } from "./js/live-client.ts";
 import { FormDate } from "./form-date.tsx";
+import type { ProspectClient } from "./js/live-client.ts";
 import { submitOnEnter } from "./keyboard-input";
 import { bindNoteBullets } from "./note-bullets";
 import { privateEditorDraft } from "./private-editor-draft";

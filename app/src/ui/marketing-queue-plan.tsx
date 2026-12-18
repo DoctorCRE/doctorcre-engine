@@ -6,8 +6,8 @@ import {
   MARKETING_RECIPIENT_SCOPES,
   type MarketingPlan,
 } from "../../../shared/marketing-plan-wire.ts";
-import { fetchRead } from "./js/live-client.ts";
 import { openDoc } from "./doc-companion.ts";
+import { fetchRead } from "./js/live-client.ts";
 import type { Api } from "./marketing.tsx";
 
 const planPath = "/api/engine/marketing/queue/plan";

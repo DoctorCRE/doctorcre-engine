@@ -699,6 +699,13 @@ export function renderEndedDealList(
   );
 }
 
+function automaticMoveLabel(event: DealPhaseReceipt): string {
+  if (event.source === "invoice") return "Closed automatically: Invoice received";
+  return isPhaseMoveReceipt(event) && event.phase?.toLowerCase() === "closed"
+    ? "Closed automatically"
+    : "Moved automatically";
+}
+
 export function automaticPhaseReceipt(
   deal: ItemDeal,
   entry: PhaseFeedback | null | undefined,
@@ -732,12 +739,7 @@ export function automaticPhaseReceipt(
           date: formatCalendarDate(day),
           callTime,
           action,
-          label:
-            event.source === "invoice"
-              ? "Closed automatically: Invoice received"
-              : isPhaseMoveReceipt(event) && event.phase?.toLowerCase() === "closed"
-                ? "Closed automatically"
-                : "Moved automatically",
+          label: automaticMoveLabel(event),
         }
       : null;
   return { move, message };

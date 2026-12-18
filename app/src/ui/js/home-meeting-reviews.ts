@@ -147,6 +147,31 @@ export async function dismissMeetingReview(actor: string, key: string): Promise<
   return saveEngineReview({ args, key, action: "dismiss" });
 }
 
+function answerNotice(engine: boolean, receipt: unknown, action: ReviewAction, deal: ReviewDeal | undefined): string {
+  if (engine) return isRecord(receipt) && typeof receipt.notice === "string" ? receipt.notice : "";
+  return action === "dismiss" ? "" : `Meeting logged on ${deal?.name}.`;
+}
+
+function unsavedDecision(error: unknown, deal: ReviewDeal | undefined, action: ReviewAction): ReviewDecision {
+  const dismiss = action === "dismiss";
+  if (pendingRequestOf(error))
+    return {
+      state: "uncertain",
+      deal,
+      action,
+      error: dismiss
+        ? "Dismissal not confirmed yet. Check dismissal before choosing again."
+        : "Not confirmed yet. Check the meeting log before choosing again.",
+    };
+  return {
+    state: "failed",
+    action,
+    error: dismiss
+      ? "The meeting was not dismissed. Try again."
+      : "The meeting was not logged. Try again or choose another deal.",
+  };
+}
+
 const isReviewDeal = (deal: unknown): deal is ReviewDeal => isRecord(deal) && text(deal.id) && text(deal.name);
 
 const verifiedClientAnswer = (receipt: unknown, action: ReviewAction, key: string): boolean => {
@@ -420,35 +445,11 @@ export function mountHomeMeetingReviews({
       decisions.delete(review.key);
       handled.add(review.key);
       if (openKey === review.key) openKey = null;
-      notice = engine
-        ? isRecord(receipt) && typeof receipt.notice === "string"
-          ? receipt.notice
-          : ""
-        : action === "dismiss"
-          ? ""
-          : `Meeting logged on ${deal?.name}.`;
+      notice = answerNotice(engine, receipt, action, deal);
       onAnswer?.(notice);
     } catch (error) {
       if (disposed || ticket !== generation || actor !== binding) return;
-      if (pendingRequestOf(error))
-        decisions.set(review.key, {
-          state: "uncertain",
-          deal,
-          action,
-          error:
-            action === "dismiss"
-              ? "Dismissal not confirmed yet. Check dismissal before choosing again."
-              : "Not confirmed yet. Check the meeting log before choosing again.",
-        });
-      else
-        decisions.set(review.key, {
-          state: "failed",
-          action,
-          error:
-            action === "dismiss"
-              ? "The meeting was not dismissed. Try again."
-              : "The meeting was not logged. Try again or choose another deal.",
-        });
+      decisions.set(review.key, unsavedDecision(error, deal, action));
     } finally {
       onSaving?.(false);
     }

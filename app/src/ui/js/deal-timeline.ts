@@ -39,14 +39,6 @@ type RecordedDate = {
   status?: string | undefined;
   review_reason?: string | null | undefined;
 };
-type TimelineLease = {
-  id?: unknown;
-  status?: unknown;
-  commencement_on?: unknown;
-  expiration_on?: unknown;
-  evidence_ref?: unknown;
-  source?: string | null | undefined;
-};
 export type TimelineEntry = {
   id?: string | undefined;
   source?: string | undefined;
@@ -65,7 +57,7 @@ export type TimelineDetail = {
     client_name?: string | null;
     client_email?: string | null;
   };
-  lease?: TimelineLease | null | undefined;
+  lease?: Readonly<Record<string, unknown>> | null | undefined;
   critical_dates?: readonly RecordedDate[] | null | undefined;
   entries?: readonly TimelineEntry[] | null | undefined;
   email_follow_ups?: unknown;
@@ -203,28 +195,33 @@ function timelineDate(row: RecordedDate, index: number, detail: TimelineDetail):
   };
 }
 
-export function dealTimeline(detail: TimelineDetail, now = Date.now(), dateDecisions = false) {
+function timelinePhases(detail: TimelineDetail): TimelinePhase[] {
   const entryByPhase = new Map<string, string>();
   for (const [phase, value] of Object.entries(detail.deal.phase_started_on || {})) {
     const column = columnBySlug(phase) || columnByValue(phase);
     const day = calendarDay(value);
     if (column && day) entryByPhase.set(column.slug, day);
   }
-  const phases: TimelinePhase[] = COLUMNS.map((c) => ({
+  return COLUMNS.map((c) => ({
     ...c,
     day: entryByPhase.get(c.slug) || null,
     current: detail.deal.phase === c.value,
   }));
+}
+
+function recordedDatesOf(detail: TimelineDetail): RecordedDate[] {
   const lease = detail.lease?.status === "current" ? detail.lease : null;
   const recordedDates: RecordedDate[] = [...(detail.critical_dates || [])];
   if (lease) {
+    const { source } = lease;
+    const leaseSource = source === null || typeof source === "string" ? source : undefined;
     if (calendarDay(lease.commencement_on))
       recordedDates.unshift({
         id: `lease-${lease.id}-commencement`,
         kind: "lease_commencement",
         due_on: lease.commencement_on,
         note: lease.evidence_ref,
-        source: lease.source,
+        source: leaseSource,
       });
     if (calendarDay(lease.expiration_on))
       recordedDates.push({
@@ -232,13 +229,15 @@ export function dealTimeline(detail: TimelineDetail, now = Date.now(), dateDecis
         kind: "lease_expiration",
         due_on: lease.expiration_on,
         note: lease.evidence_ref,
-        source: lease.source,
+        source: leaseSource,
       });
   }
-  const rows = recordedDates.map((row, i) => timelineDate(row, i, detail));
+  return recordedDates;
+}
+
+function groupDates(rows: TimelineDate[], dateDecisions: boolean): DatedDate[] {
   // Co-located dates share a card, preserving every original and status.
   const grouped = new Map<string, DatedDate & { references: string[] }>();
-  const undated = rows.filter((row) => !row.day);
   for (const row of rows.filter((row): row is DatedDate => Boolean(row.day))) {
     const key =
       dateDecisions && isSavedDate(row)
@@ -254,9 +253,16 @@ export function dealTimeline(detail: TimelineDetail, now = Date.now(), dateDecis
     if (existing) existing.references.push(...references);
     else grouped.set(key, { ...row, references });
   }
-  const dates: DatedDate[] = [...grouped.values()]
+  return [...grouped.values()]
     .map(({ references, ...row }) => ({ ...row, original: [...new Set(references)].join("\n\n") }))
     .sort((a, b) => a.day.localeCompare(b.day));
+}
+
+export function dealTimeline(detail: TimelineDetail, now = Date.now(), dateDecisions = false) {
+  const phases = timelinePhases(detail);
+  const rows = recordedDatesOf(detail).map((row, i) => timelineDate(row, i, detail));
+  const undated = rows.filter((row) => !row.day);
+  const dates = groupDates(rows, dateDecisions);
   const entries = (detail.entries || [])
     .filter((e) => e.source !== "hold")
     .map((e) => ({ ...e, day: calendarDay(e.when), type: e.kind }));
@@ -403,25 +409,28 @@ export function changeText({ verb, field, new_value }: ChangeEvent, planTours?: 
     const phase = new_value === "dead" ? "Lost" : columnBySlug(new_value)?.label || readableValue(field, new_value);
     return `Moved to ${phase}`;
   }
-  if (field === "operating_state") {
-    if (isRecord(new_value) && new_value.state === "parked") {
-      const reason = typeof new_value.reason === "string" ? PARKING_REASONS.get(new_value.reason) : undefined;
-      const note = typeof new_value.note === "string" ? new_value.note : "";
-      return ["Parked", reason, note].filter(Boolean).join(" · ");
-    }
-    const state = typeof new_value === "string" ? new_value : readableValue(field, new_value);
-    return /^(active|active work)$/i.test(state) ? "Active again" : state;
-  }
+  if (field === "operating_state") return operatingStateText(new_value);
   if (field === "attention" && typeof new_value === "boolean") {
     return new_value ? "Needs attention" : "Needs attention cleared";
   }
   const label = field === "won_value" ? "Closed value" : fieldLabel(field);
-  let value = readableValue(field, new_value, { actorLabel: timelineActor });
-  if (field === "won_value" && typeof new_value === "number" && Number.isFinite(new_value))
-    value = closedMoney.format(new_value);
-  if (typeof new_value === "string" && new_value.length === 10 && calendarDay(new_value))
-    value = dateCaption(new_value);
-  return label ? `${label} · ${value}` : "Deal changed";
+  return label ? `${label} · ${changedValue(field, new_value)}` : "Deal changed";
+}
+
+function operatingStateText(value: unknown): string {
+  if (isRecord(value) && value.state === "parked") {
+    const reason = typeof value.reason === "string" ? PARKING_REASONS.get(value.reason) : undefined;
+    const note = typeof value.note === "string" ? value.note : "";
+    return ["Parked", reason, note].filter(Boolean).join(" · ");
+  }
+  const state = typeof value === "string" ? value : readableValue("operating_state", value);
+  return /^(active|active work)$/i.test(state) ? "Active again" : state;
+}
+
+function changedValue(field: ChangeEvent["field"], value: unknown): string {
+  if (field === "won_value" && typeof value === "number" && Number.isFinite(value)) return closedMoney.format(value);
+  if (typeof value === "string" && value.length === 10 && calendarDay(value)) return dateCaption(value);
+  return readableValue(field, value, { actorLabel: timelineActor });
 }
 
 const OLD_HISTORY_ACTION = new Map(

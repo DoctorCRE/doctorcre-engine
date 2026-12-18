@@ -22,6 +22,7 @@
 //  4. A no-match is a 200 with six empty arrays. A missing source is a thrown
 //     error carrying a status. They are two different facts, not two paints of
 //     one, and they are never allowed to collapse into each other.
+import type { LegacyFind } from "../../../../shared/search.ts";
 import { readSearchRecords } from "../relationship-shapes.ts";
 import { isCalendarDay } from "./calendar-model.ts";
 import { PREFERENCES_KEY } from "./shell.ts";
@@ -47,18 +48,8 @@ type SearchOrganization = {
   role_refs: (string | null)[];
   all_retired: boolean;
 };
-type SearchDeal = {
-  name: string;
-  phase: string | null;
-  owner: string | null;
-  client_ref: string | null;
-  invoiced_on: string | null;
-  closed_on: string | null;
-  lane: string | null;
-  outcome: string | null;
-  id?: string;
-  ref?: string | null;
-};
+// Find's deal columns; the page requires a name and versioned Search adds id and ref.
+type SearchDeal = Omit<LegacyFind["deals"][number], "name"> & { name: string; id?: string; ref?: string | null };
 type SearchRow = Readonly<Record<string, unknown>>;
 export type SearchPayload = {
   schema_version?: typeof SEARCH_RELATIONS_VERSION;

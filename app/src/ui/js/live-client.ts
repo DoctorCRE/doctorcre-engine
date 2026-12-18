@@ -23,7 +23,7 @@ import {
   prepareDealDetail,
   prepareNextStep,
 } from "./local-deals-model.ts";
-import { createMcpRequests, unknownMcpOutcome } from "./mcp-requests.ts";
+import { createMcpRequests, type McpOutcome, unknownMcpOutcome } from "./mcp-requests.ts";
 import {
   parseChangesPage,
   parseEnginePreference,
@@ -255,6 +255,161 @@ function problemOf(error: unknown): Payload {
   return isRecord(problem) ? problem : { error: field(error, "code") };
 }
 
+// Older next_step rows become archived steps; the newest is the fallback current step.
+function archiveSteps(thread: unknown) {
+  let currentSeen = false;
+  const uiThread: Payload[] = [];
+  let currentStep: unknown = null;
+  for (const row of rows(thread)) {
+    const n = payload(row);
+    if (n.kind === "next_step") {
+      if (!currentSeen) {
+        currentSeen = true;
+        currentStep = n.text;
+      }
+      uiThread.push({ ...n, kind: "archived_step" });
+    } else {
+      uiThread.push(n);
+    }
+  }
+  return { uiThread, currentStep };
+}
+const dealHistory = (events: unknown) =>
+  rows(events).map((row) => {
+    const e = payload(row);
+    unwrapEventValues(e);
+    const val = e.field === "phase" && typeof e.new_value === "string" ? uiPhase(e.new_value) : e.new_value;
+    const verb = String(e.verb).replace(/-/g, " ");
+    const summary = e.field ? `${verb} · ${e.field} → ${typeof val === "string" ? val : JSON.stringify(val)}` : verb;
+    return { ...e, summary };
+  });
+const dealLists = (page: Payload) => ({
+  next_actions: page.next_actions || [],
+  items: page.items || [],
+  item_schema_version: page.item_schema_version,
+  activities: page.activities || [],
+  participants: page.participants || [],
+  premises: page.premises || [],
+  negotiation_rounds: page.negotiation_rounds || [],
+  documents: page.documents || [],
+});
+const engineDealSections = (page: Payload, sections: Payload) => ({
+  email_follow_ups: page.email_follow_ups,
+  next_deal_saves: page.next_deal_saves === true,
+  imported_deal_history: sections.imported_deal_history,
+  correspondence: sections.correspondence,
+  properties: sections.properties,
+  offers: Array.isArray(sections.offers) ? sections.offers : [],
+  workflow_suggestions: sections.workflow_suggestions,
+  commission: sections.commission,
+  commission_split: sections.commission_split,
+  invoice: page.invoice ?? null,
+  ...(Array.isArray(sections.proposal_ball_holders) && { proposal_ball_holders: sections.proposal_ball_holders }),
+  ...(sections.client_copy ? { client_copy: sections.client_copy } : {}),
+});
+const dealPlanFields = (page: Payload) => ({
+  lease: page.lease ?? null,
+  checklist: page.checklist ?? null,
+  plan: page.plan ?? null,
+  record_links: page.record_links ?? [],
+  schema_version: page.schema_version,
+});
+
+function nextDealRequest(args: Payload, key: unknown, phase: unknown, owner: unknown): Payload {
+  const legacyKind = args.deal_type === "purchase" || args.deal_type === "other" ? args.deal_type : undefined;
+  const legacyReason = args.deal_type === "startup" ? "start_up" : args.deal_type || undefined;
+  return {
+    next_deal_save: true,
+    idempotency_key: key,
+    name: args.name,
+    phase,
+    owner,
+    client_id: args.client_id,
+    prospect_id: args.prospect_id,
+    seen_prospect_change_id: args.seen_prospect_change_id,
+    kind: args.kind ?? legacyKind,
+    reason: args.reason ?? (legacyKind ? undefined : legacyReason),
+    market_id: args.market_id,
+    renews_lease_id: args.renews_lease_id,
+    seen_lease_version_id: args.seen_lease_version_id,
+  };
+}
+const legacyDealRequest = (args: Payload, key: unknown, phase: unknown): Payload => ({
+  client: args.client,
+  name: args.name,
+  deal_type: args.deal_type || "other",
+  phase,
+  segment: args.segment || undefined,
+  city: args.market || undefined,
+  lane: args.lane || "territory",
+  reason: "Created in the Deal Room",
+  idempotency_key: key,
+});
+
+function uiChangeEvent(e: Payload) {
+  if (e.field === "client_id") e.move_name = field(e.new_value, "client_name") || field(e.new_value, "name");
+  unwrapEventValues(e);
+  // BOTH sides, through the one table above. A change receipt states what
+  // the value WAS as well as what it became, and a prior phase left as a
+  // record-layer slug names a phase no surface has ever shown: the board
+  // says "Diligence", never "due_diligence" — and never "Due diligence"
+  // either, which is what a generic slug-humanizer would produce.
+  if (e.field !== "phase") return;
+  for (const side of ["old_value", "new_value"]) {
+    const value = e[side];
+    if (typeof value === "string") e[side] = uiPhase(value);
+  }
+}
+
+// A call that produced no payload: refused access, an HTTP or RPC failure, or an unknown outcome.
+function unansweredError(verb: string, outcome: Exclude<McpOutcome, { kind: "payload" }>): unknown {
+  if (outcome.kind === "authorization")
+    return Object.assign(new Error(`live ${verb} -> HTTP ${outcome.status}`), { status: outcome.status });
+  if (outcome.reason === "http")
+    return Object.assign(new Error(`live ${verb} -> HTTP ${outcome.status}`), {
+      status: outcome.status,
+      body: outcome.body,
+    });
+  if (outcome.reason === "rpc")
+    return Object.assign(new Error(`live ${verb} rpc error: ${field(outcome.cause, "message")}`), {
+      rpcCode: field(outcome.cause, "code"),
+    });
+  if (["network", "deadline", "envelope", "payload"].includes(outcome.reason)) return outcome.cause;
+  return unknownMcpOutcome(outcome.cause);
+}
+function refusalError(verb: string, args: Readonly<Payload>, answer: unknown, refusal: unknown) {
+  const err = Object.assign(new Error(`live ${verb} refused: ${refusal || "tool_error"}`), { payload: answer });
+  if (verb === "new-deal") Object.assign(err, { creationStage: "new-deal" });
+  const creationRefusal =
+    verb === "new-deal" &&
+    (CREATION_REFUSALS.has(text(refusal)) ||
+      (args.next_deal_save === true && NEXT_CREATION_REFUSALS.has(text(refusal))));
+  const candidateRefusal =
+    ["resolve-candidate", "resolve-post-call-candidate"].includes(verb) &&
+    ["refused", "conflict"].includes(classifyCommandOutcome({ error: err }).status);
+  return Object.assign(err, { writeRefusal: creationRefusal || candidateRefusal });
+}
+function emailConfirmation(verb: string, args: Readonly<Payload>, answer: unknown) {
+  const contract = verb === "confirm-email-next-step" ? "email-next-step.v1" : "email-deal-progress.v1";
+  const receipt = isRecord(answer) ? answer : null;
+  if (
+    receipt?.contract !== contract ||
+    receipt.status !== "confirmed" ||
+    receipt.requires_confirmation !== false ||
+    receipt.deal !== args.deal ||
+    field(receipt.source, "activity_id") !== args.activity_id ||
+    receipt.proposal_digest !== args.proposal_digest
+  )
+    throw unknownMcpOutcome(new Error("Email confirmation receipt unavailable"));
+  return { ...receipt, ok: true };
+}
+function requireDraftReceipt(verb: string, args: Readonly<Payload>, answer: unknown) {
+  if (verb === "edit-email-draft" && !(isEmailDraftRequest(args) && validEmailDraftSaveReceipt(answer, args)))
+    throw unknownMcpOutcome(new Error("Draft save receipt unavailable"));
+  if (verb === "submit-email-draft" && !(isEmailDraftRequest(args) && validEmailDraftReceipt(answer, args)))
+    throw unknownMcpOutcome(new Error("Reply submission receipt unavailable"));
+}
+
 export function createLiveClient(opts: LiveClientOptions = {}) {
   const baseUrl = (opts.baseUrl || "").replace(/\/$/, "");
   let selfActor = opts.selfActor || null;
@@ -289,6 +444,12 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     if (selfActor && selfActor !== slug)
       throw Object.assign(new Error("Session changed. Reopen the record before writing."), { code: "session_changed" });
     return `${slug}:${csrf}`;
+  };
+  // Browser call decisions survive this client, so a reopened page can still reconcile them.
+  const callDecisionCommands = () => {
+    if (!page || opts.fetchImpl) return sessionCommands;
+    browserCallDecisions ??= createRetainedCommands({ scope: commandSession });
+    return browserCallDecisions;
   };
   const postPartnerRecord = async (
     path: string,
@@ -424,51 +585,14 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     headers?: Headers,
   ): Promise<unknown> {
     const outcome = await requestMcp(verb, args, { signal, timeoutMs, headers });
-    if (outcome.kind === "authorization" || (outcome.kind === "unconfirmed" && outcome.reason === "http")) {
-      const error = Object.assign(new Error(`live ${verb} -> HTTP ${outcome.status}`), { status: outcome.status });
-      if (outcome.kind !== "authorization") Object.assign(error, { body: outcome.body });
-      throw error;
-    }
-    if (outcome.kind === "unconfirmed") {
-      if (outcome.reason === "rpc")
-        throw Object.assign(new Error(`live ${verb} rpc error: ${field(outcome.cause, "message")}`), {
-          rpcCode: field(outcome.cause, "code"),
-        });
-      if (["network", "deadline", "envelope", "payload"].includes(outcome.reason)) throw outcome.cause;
-      throw unknownMcpOutcome(outcome.cause);
-    }
+    if (outcome.kind !== "payload") throw unansweredError(verb, outcome);
     const { payload: answer, isError } = outcome;
     const refusal = field(answer, "error");
-    if (isError || (refusal && field(answer, "ok") !== true)) {
-      const err = Object.assign(new Error(`live ${verb} refused: ${refusal || "tool_error"}`), { payload: answer });
-      if (verb === "new-deal") Object.assign(err, { creationStage: "new-deal" });
-      const writeRefusal =
-        (verb === "new-deal" &&
-          (CREATION_REFUSALS.has(text(refusal)) ||
-            (args.next_deal_save === true && NEXT_CREATION_REFUSALS.has(text(refusal))))) ||
-        (["resolve-candidate", "resolve-post-call-candidate"].includes(verb) &&
-          ["refused", "conflict"].includes(classifyCommandOutcome({ error: err }).status));
-      throw Object.assign(err, { writeRefusal });
-    }
+    if (isError || (refusal && field(answer, "ok") !== true)) throw refusalError(verb, args, answer, refusal);
     if (verb === "start-deal-review") requireReviewReceipt(answer);
-    if (["confirm-email-next-step", "confirm-email-deal-progress"].includes(verb)) {
-      const contract = verb === "confirm-email-next-step" ? "email-next-step.v1" : "email-deal-progress.v1";
-      const receipt = isRecord(answer) ? answer : null;
-      if (
-        receipt?.contract !== contract ||
-        receipt.status !== "confirmed" ||
-        receipt.requires_confirmation !== false ||
-        receipt.deal !== args.deal ||
-        field(receipt.source, "activity_id") !== args.activity_id ||
-        receipt.proposal_digest !== args.proposal_digest
-      )
-        throw unknownMcpOutcome(new Error("Email confirmation receipt unavailable"));
-      return { ...receipt, ok: true };
-    }
-    if (verb === "edit-email-draft" && !(isEmailDraftRequest(args) && validEmailDraftSaveReceipt(answer, args)))
-      throw unknownMcpOutcome(new Error("Draft save receipt unavailable"));
-    if (verb === "submit-email-draft" && !(isEmailDraftRequest(args) && validEmailDraftReceipt(answer, args)))
-      throw unknownMcpOutcome(new Error("Reply submission receipt unavailable"));
+    if (verb === "confirm-email-next-step" || verb === "confirm-email-deal-progress")
+      return emailConfirmation(verb, args, answer);
+    requireDraftReceipt(verb, args, answer);
     return answer;
   }
 
@@ -658,29 +782,7 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     // Older next_step rows remain archived; notes pass through.
     const hasCanonicalStep = Object.hasOwn(fields, "next_step") || Object.hasOwn(fields, "next_action");
     const canonicalStep = fields.next_step ?? fields.next_action ?? "";
-    let currentSeen = false;
-    const uiThread: Payload[] = [];
-    let currentStep: unknown = null;
-    for (const row of rows(thread)) {
-      const n = payload(row);
-      if (n.kind === "next_step") {
-        if (!currentSeen) {
-          currentSeen = true;
-          currentStep = n.text;
-        }
-        uiThread.push({ ...n, kind: "archived_step" });
-      } else {
-        uiThread.push(n);
-      }
-    }
-    const history = rows(events).map((row) => {
-      const e = payload(row);
-      unwrapEventValues(e);
-      const val = e.field === "phase" && typeof e.new_value === "string" ? uiPhase(e.new_value) : e.new_value;
-      const verb = String(e.verb).replace(/-/g, " ");
-      const summary = e.field ? `${verb} · ${e.field} → ${typeof val === "string" ? val : JSON.stringify(val)}` : verb;
-      return { ...e, summary };
-    });
+    const { uiThread, currentStep } = archiveSteps(thread);
     return {
       deal: dealToUi({ id: deal_id, ...fields, next_step: hasCanonicalStep ? canonicalStep : (currentStep ?? "") }),
       thread: uiThread,
@@ -688,38 +790,24 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
         const cd = payload(row);
         return { ...cd, label: cd.note || cd.kind, date: cd.due_on };
       }),
-      history,
-      next_actions: page.next_actions || [],
-      items: page.items || [],
-      item_schema_version: page.item_schema_version,
-      activities: page.activities || [],
-      participants: page.participants || [],
-      premises: page.premises || [],
-      negotiation_rounds: page.negotiation_rounds || [],
-      documents: page.documents || [],
+      history: dealHistory(events),
+      ...dealLists(page),
       ...(isEngineDealDetail(page)
-        ? {
-            email_follow_ups: page.email_follow_ups,
-            next_deal_saves: page.next_deal_saves === true,
+        ? engineDealSections(page, {
             imported_deal_history,
             correspondence,
             properties,
-            offers: Array.isArray(offers) ? offers : [],
+            offers,
             workflow_suggestions,
             commission,
             commission_split,
-            invoice: page.invoice ?? null,
-            ...(Array.isArray(proposal_ball_holders) && { proposal_ball_holders }),
-            ...(client_copy ? { client_copy } : {}),
-          }
+            proposal_ball_holders,
+            client_copy,
+          })
         : Object.hasOwn(page, "email_threads")
           ? { email_threads }
           : {}),
-      lease: page.lease ?? null,
-      checklist: page.checklist ?? null,
-      plan: page.plan ?? null,
-      record_links: page.record_links ?? [],
-      schema_version: page.schema_version,
+      ...dealPlanFields(page),
     };
   }
 
@@ -727,37 +815,10 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     const key = args.idempotency_key || uuidv4();
     const phase = enginePhase(args.phase) || args.phase || "pending";
     const owner = args.owner || selfActor;
-    const legacyKind = args.deal_type === "purchase" || args.deal_type === "other" ? args.deal_type : undefined;
-    const request: Payload =
+    const request =
       args.next_deal_save || args.prospect_id !== undefined
-        ? {
-            next_deal_save: true,
-            idempotency_key: key,
-            name: args.name,
-            phase,
-            owner,
-            client_id: args.client_id,
-            prospect_id: args.prospect_id,
-            seen_prospect_change_id: args.seen_prospect_change_id,
-            kind: args.kind ?? legacyKind,
-            reason:
-              args.reason ??
-              (legacyKind ? undefined : args.deal_type === "startup" ? "start_up" : args.deal_type || undefined),
-            market_id: args.market_id,
-            renews_lease_id: args.renews_lease_id,
-            seen_lease_version_id: args.seen_lease_version_id,
-          }
-        : {
-            client: args.client,
-            name: args.name,
-            deal_type: args.deal_type || "other",
-            phase,
-            segment: args.segment || undefined,
-            city: args.market || undefined,
-            lane: args.lane || "territory",
-            reason: "Created in the Deal Room",
-            idempotency_key: key,
-          };
+        ? nextDealRequest(args, key, phase, owner)
+        : legacyDealRequest(args, key, phase);
     const intent = { ...request, client: args.client, owner, notes: args.notes || "" };
     let operation = dealCreations.get(key);
     if (operation && JSON.stringify(operation.intent) !== JSON.stringify(intent))
@@ -770,50 +831,17 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     if (operation.inFlight) return operation.inFlight;
     const creation = operation;
     creation.inFlight = (async () => {
-      let res: unknown = creation.receipt;
-      if (!res) {
-        try {
-          res = await write("new-deal", creation.request);
-        } catch (error) {
-          // Only a verified first creation refusal proves no deal was made.
-          // A refusal after an uncertain attempt cannot retire that intent.
-          if (field(error, "writeRefusal") && !creation.creationUncertain) {
-            dealCreations.delete(key);
-            if (isRecord(error)) error.creationRefused = true;
-          } else creation.creationUncertain = true;
-          throw error;
-        }
-      }
-      const dealId = field(res, "deal_id");
-      if (!isRecord(res) || typeof dealId !== "string" || !dealId.trim()) {
-        creation.creationUncertain = true;
-        throw new Error("Created deal receipt is unavailable. Reconcile the same request.");
-      }
-      creation.receipt = { ...res, deal_id: dealId };
-      if (!request.next_deal_save && !creation.lead) {
-        const fresh = await rpc("get-deal-room", { deal: dealId });
-        const baseVersion = field(fresh, "base_version");
-        if (!Number.isInteger(baseVersion))
-          throw new Error("Created deal version is unavailable; lead was not assigned.");
-        creation.lead = {
-          deal: dealId,
-          new_lead: creation.actor,
-          base_version: baseVersion,
-          idempotency_key: uuidv4(),
-        };
-      }
-      if (!request.next_deal_save && !creation.leadConfirmed) {
-        const lead = await write("set-lead", creation.lead ?? {});
-        if (field(lead, "ok") !== true) throw new Error("Lead receipt is unavailable. Reconcile the same request.");
-        creation.leadConfirmed = true;
-      }
+      const res = await creationReceipt(creation, key);
+      const dealId = res.deal_id;
+      if (!request.next_deal_save) await assignCreatedLead(creation, dealId);
       if (intent.notes && !creation.noteConfirmed) {
-        const noteRequest = (creation.note ||= {
+        creation.note ||= {
           deal: dealId,
           text: intent.notes,
           idempotency_key: uuidv4(),
           ...(request.next_deal_save ? { seen_change_id: res.change_id, happened_at: new Date().toISOString() } : {}),
-        });
+        };
+        const noteRequest = creation.note;
         const note = await write("add-deal-note", noteRequest);
         if (field(note, "ok") !== true) throw new Error("Note receipt is unavailable. Reconcile the same request.");
         creation.noteConfirmed = true;
@@ -825,6 +853,51 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
       return await creation.inFlight;
     } finally {
       creation.inFlight = null;
+    }
+  }
+
+  async function sendCreation(creation: DealCreation, key: unknown) {
+    try {
+      return await write("new-deal", creation.request);
+    } catch (error) {
+      // Only a verified first creation refusal proves no deal was made.
+      // A refusal after an uncertain attempt cannot retire that intent.
+      if (field(error, "writeRefusal") && !creation.creationUncertain) {
+        dealCreations.delete(key);
+        if (isRecord(error)) error.creationRefused = true;
+      } else creation.creationUncertain = true;
+      throw error;
+    }
+  }
+
+  async function creationReceipt(creation: DealCreation, key: unknown) {
+    const res: unknown = creation.receipt ?? (await sendCreation(creation, key));
+    const dealId = field(res, "deal_id");
+    if (!isRecord(res) || typeof dealId !== "string" || !dealId.trim()) {
+      creation.creationUncertain = true;
+      throw new Error("Created deal receipt is unavailable. Reconcile the same request.");
+    }
+    creation.receipt = { ...res, deal_id: dealId };
+    return creation.receipt;
+  }
+
+  async function assignCreatedLead(creation: DealCreation, dealId: string) {
+    if (!creation.lead) {
+      const fresh = await rpc("get-deal-room", { deal: dealId });
+      const baseVersion = field(fresh, "base_version");
+      if (!Number.isInteger(baseVersion))
+        throw new Error("Created deal version is unavailable; lead was not assigned.");
+      creation.lead = {
+        deal: dealId,
+        new_lead: creation.actor,
+        base_version: baseVersion,
+        idempotency_key: uuidv4(),
+      };
+    }
+    if (!creation.leadConfirmed) {
+      const lead = await write("set-lead", creation.lead ?? {});
+      if (field(lead, "ok") !== true) throw new Error("Lead receipt is unavailable. Reconcile the same request.");
+      creation.leadConfirmed = true;
     }
   }
 
@@ -859,21 +932,7 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
       { signal, timeoutMs: readTimeoutMs },
     );
     if (!changeFeedEnabled()) return null;
-    for (const row of rows(payload(data).events || [])) {
-      const e = payload(row);
-      if (e.field === "client_id") e.move_name = field(e.new_value, "client_name") || field(e.new_value, "name");
-      unwrapEventValues(e);
-      // BOTH sides, through the one table above. A change receipt states what
-      // the value WAS as well as what it became, and a prior phase left as a
-      // record-layer slug names a phase no surface has ever shown: the board
-      // says "Diligence", never "due_diligence" — and never "Due diligence"
-      // either, which is what a generic slug-humanizer would produce.
-      if (e.field === "phase") {
-        for (const side of ["old_value", "new_value"]) {
-          if (typeof e[side] === "string") e[side] = uiPhase(e[side]);
-        }
-      }
-    }
+    for (const row of rows(payload(data).events || [])) uiChangeEvent(payload(row));
     return data;
   }
 
@@ -1245,10 +1304,7 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
       decision?: string | null | undefined;
       seen_current_step?: unknown;
     }) {
-      const retained =
-        page && !opts.fetchImpl
-          ? (browserCallDecisions ??= createRetainedCommands({ scope: commandSession }))
-          : sessionCommands;
+      const retained = callDecisionCommands();
       const key = JSON.stringify(["call-decision", proposal_id]);
       const args = decision
         ? { decision, ...(seen_current_step !== undefined && { seen_current_step }) }
@@ -1655,34 +1711,32 @@ export function createWeeklyReviewClient(week: string): ReviewData {
           const operationKey = isNote ? dealUpdateKey(actor, row.id) : nextStepKey(row.id);
           const pending = pendingCommand(commands, operationKey);
           const seen = pending ? pending.request.seen_change_id : row.seen;
-          let args: Payload = { deal: row.id, text: edit.text };
-          if (edit.kind === "note")
-            args = dealNoteArgs(
+          // A retained step replays its request; a new one is checked against the deal's current step.
+          const stepArgs = async (args: Payload & { deal: string }, current: DealStep | null) => {
+            if (pending) return { status: "ready" as const, args: { ...pending.request, ...args } };
+            const detail = await readCurrentStepDeal(client, row.id);
+            return prepareNextStep({
+              detail: hasDealId(detail) ? detail : null,
+              actor,
               args,
-              versionOf(seen),
-              pending && {
-                request: {
-                  happened_at:
-                    typeof pending.request.happened_at === "string" ? pending.request.happened_at : undefined,
-                },
-              },
-              new Date().toISOString(),
-            );
-          else {
-            args = { ...args, seen_change_id: seen, next_date: edit.due };
-            if (pending) args = { ...pending.request, ...args };
-            else {
-              const detail = await readCurrentStepDeal(client, row.id);
-              const prepared = prepareNextStep({
-                detail: hasDealId(detail) ? detail : null,
-                actor,
-                args: { ...args, deal: row.id },
-                reviewed: { currentStep: edit.current },
-              });
-              if (prepared.status !== "ready") return prepared.status === "failed" ? null : prepared;
-              args = prepared.args;
-            }
-          }
+              reviewed: { currentStep: current },
+            });
+          };
+          const base = { deal: row.id, text: edit.text };
+          const happenedAt = pending?.request.happened_at;
+          const prepared = isNote
+            ? {
+                status: "ready" as const,
+                args: dealNoteArgs(
+                  base,
+                  versionOf(seen),
+                  pending && { request: { happened_at: typeof happenedAt === "string" ? happenedAt : undefined } },
+                  new Date().toISOString(),
+                ),
+              }
+            : await stepArgs({ ...base, seen_change_id: seen, next_date: edit.due }, edit.current);
+          if (prepared.status !== "ready") return prepared.status === "failed" ? null : prepared;
+          const args: Payload = prepared.args;
           return performCommand({
             operationKey,
             args,

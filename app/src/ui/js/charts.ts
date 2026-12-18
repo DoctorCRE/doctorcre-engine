@@ -20,6 +20,7 @@ import {
   barShare,
   bucketRows,
   CHARTS_STATE_COPY,
+  type ChartBoardPayload,
   type ChartDealRow,
   type ChartsState,
   type ChartsViewStorage,
@@ -559,57 +560,7 @@ function render({ focusFallback = null }: { focusFallback?: string | null } = {}
       // back out is offered, and not one chart is painted from the empty set.
       canvas.replaceChildren(selectionCard(deals, all));
     } else {
-      const coverage = nextDateCoverage(deals);
-      const touch = touchCoverage(deals);
-      const waiting = waitingSummary(deals);
-      canvas.replaceChildren(
-        ...childNodes([
-          selectionCard(deals, all),
-          chartCard({ id: "chartPhase", title: "By phase", rows: phaseRows(deals), group: "phase" }),
-          chartCard({ id: "chartType", title: "By deal type", rows: bucketRows(deals, "type"), group: "type" }),
-          chartCard({
-            id: "chartSegment",
-            title: "By segment",
-            rows: bucketRows(deals, "segment"),
-            group: "segment",
-            note: "A record with no segment is counted in its own row, never dropped.",
-          }),
-          marketAttentionCard(deals),
-          chartCard({
-            id: "chartWaiting",
-            title: "By operating state",
-            rows: waiting.states,
-            group: "operating_state",
-            note: `${waiting.attentionLine}.`,
-            after: parkedRows(waiting.parked),
-          }),
-          el(
-            "section",
-            { class: "chart-card", id: "chartCoverage", tabindex: "0", "aria-labelledby": "chartCoverageTitle" },
-            "\n          ",
-            tileHead("chartCoverage", "Coverage"),
-            "\n          ",
-            el("p", { class: "count-line" }, String(coverage.sentence ?? "")),
-            "\n          ",
-            el(
-              "p",
-              { class: "caption" },
-              String(touch.sentence ?? ""),
-              '. A record with no last review recorded is "',
-              String(NEVER_REVIEWED ?? ""),
-              '"; this board carried no review time on any record, so no review clock is drawn.',
-            ),
-            "\n        ",
-          ),
-          accountsCard(accountRows(board?.accounts)),
-          ownerCard(deals),
-        ]),
-      );
-      // `--share` is set through CSSOM: the Worker's CSP (src/worker.ts)
-      // refuses a `style` attribute written into markup, so the bar cell
-      // above only emits `data-share`, and this reads it back.
-      for (const node of canvas.querySelectorAll(".chart-bar[data-share]"))
-        htmlElement(node)?.style.setProperty("--share", `${node.getAttribute("data-share")}%`);
+      paintCharts(canvas, deals, all, board);
     }
     if (focused) restoreFocus(canvas, [focused, focusFallback]);
   }
@@ -622,6 +573,69 @@ function render({ focusFallback = null }: { focusFallback?: string | null } = {}
     view.ownerOpen = openDetails(disclosure);
     writeChartsView(storage, { ownerOpen: view.ownerOpen });
   });
+}
+
+function coverageCard(deals: readonly ChartDealRow[]) {
+  const coverage = nextDateCoverage(deals);
+  const touch = touchCoverage(deals);
+  return el(
+    "section",
+    { class: "chart-card", id: "chartCoverage", tabindex: "0", "aria-labelledby": "chartCoverageTitle" },
+    "\n          ",
+    tileHead("chartCoverage", "Coverage"),
+    "\n          ",
+    el("p", { class: "count-line" }, String(coverage.sentence ?? "")),
+    "\n          ",
+    el(
+      "p",
+      { class: "caption" },
+      String(touch.sentence ?? ""),
+      '. A record with no last review recorded is "',
+      String(NEVER_REVIEWED ?? ""),
+      '"; this board carried no review time on any record, so no review clock is drawn.',
+    ),
+    "\n        ",
+  );
+}
+
+function paintCharts(
+  canvas: Element,
+  deals: readonly ChartDealRow[],
+  all: readonly ChartDealRow[],
+  board: ChartBoardPayload | null,
+) {
+  const waiting = waitingSummary(deals);
+  canvas.replaceChildren(
+    ...childNodes([
+      selectionCard(deals, all),
+      chartCard({ id: "chartPhase", title: "By phase", rows: phaseRows(deals), group: "phase" }),
+      chartCard({ id: "chartType", title: "By deal type", rows: bucketRows(deals, "type"), group: "type" }),
+      chartCard({
+        id: "chartSegment",
+        title: "By segment",
+        rows: bucketRows(deals, "segment"),
+        group: "segment",
+        note: "A record with no segment is counted in its own row, never dropped.",
+      }),
+      marketAttentionCard(deals),
+      chartCard({
+        id: "chartWaiting",
+        title: "By operating state",
+        rows: waiting.states,
+        group: "operating_state",
+        note: `${waiting.attentionLine}.`,
+        after: parkedRows(waiting.parked),
+      }),
+      coverageCard(deals),
+      accountsCard(accountRows(board?.accounts)),
+      ownerCard(deals),
+    ]),
+  );
+  // `--share` is set through CSSOM: the Worker's CSP (src/worker.ts)
+  // refuses a `style` attribute written into markup, so the bar cell
+  // above only emits `data-share`, and this reads it back.
+  for (const node of canvas.querySelectorAll(".chart-bar[data-share]"))
+    htmlElement(node)?.style.setProperty("--share", `${node.getAttribute("data-share")}%`);
 }
 
 /* --------------------------------------------------------------------- reading */

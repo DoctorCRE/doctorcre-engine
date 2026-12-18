@@ -611,8 +611,7 @@ export function mountEmailFollowups({
     line.title = sourceTime(row.source.occurred_at);
   }
 
-  function render() {
-    if (disposed) return;
+  function rememberDisclosures() {
     for (const article of container.querySelectorAll("[data-email-id]")) {
       const disclosure = disclosures.get(emailId(article) ?? "");
       if (disclosure) disclosure.open = article.querySelector("details")?.open === true;
@@ -621,39 +620,63 @@ export function mountEmailFollowups({
       const source = sourceIdentity(row);
       if (disclosures.get(row.id)?.source !== source) disclosures.set(row.id, { source, open: false });
     }
+  }
+
+  const FOCUS_FIELDS = ["subject", "body", "deal-name", "deal-client"] as const;
+  // What held focus before a repaint, so the same control can take it back.
+  function captureFocus() {
     const active = container.contains(doc.activeElement) ? doc.activeElement : null;
+    if (!active) return null;
     const activeField = textField(active);
-    const selection = activeField ? ([activeField.selectionStart, activeField.selectionEnd] as const) : null;
-    const focusSummary = active?.matches("summary");
-    const focusTitle = active?.matches(".work-card-title");
-    const focusField = active?.hasAttribute("data-email-subject")
-      ? "subject"
-      : active?.hasAttribute("data-email-body")
-        ? "body"
-        : active?.hasAttribute("data-email-deal-name")
-          ? "deal-name"
-          : active?.hasAttribute("data-email-deal-client")
-            ? "deal-client"
-            : "reason";
-    const focusId = emailId(active?.closest("[data-email-id]")),
-      focusAction = active?.getAttribute("data-email-action");
-    container.setAttribute("aria-busy", String(loadState === "loading"));
-    const notice =
-      signedOut()
-        ? el("p", { role: "status" }, "Sign in to review email follow-ups.")
-        : loadState === "error"
-          ? [
-              el(
-                "p",
-                { role: "status" },
-                "Could not load email follow-ups.",
-                loaded && rows.length ? " Showing the last successful read." : "",
-              ),
-              button("retry", "Retry email follow-ups"),
-            ]
-          : loadState === "loading" && !loaded
-            ? el("div", { class: "home-followup-skeleton", role: "status" }, "Loading email follow-ups…")
-            : "";
+    return {
+      active,
+      selection: activeField ? ([activeField.selectionStart, activeField.selectionEnd] as const) : null,
+      summary: active.matches("summary"),
+      title: active.matches(".work-card-title"),
+      field: FOCUS_FIELDS.find((name) => active.hasAttribute(`data-email-${name}`)) ?? "reason",
+      id: emailId(active.closest("[data-email-id]")),
+      action: active.getAttribute("data-email-action"),
+    };
+  }
+
+  function restoreFocus(focus: NonNullable<ReturnType<typeof captureFocus>>) {
+    const article = articleFor(focus.id);
+    const scope = article ?? container;
+    const replacement = container.contains(focus.active)
+      ? focus.active
+      : (focus.title && article?.querySelector(".work-card-title")) ||
+        (focus.summary && article?.querySelector("summary")) ||
+        (focus.selection && article?.querySelector(`[data-email-${focus.field}]`)) ||
+        [...scope.querySelectorAll("[data-email-action]")].find(
+          (node) => node.getAttribute("data-email-action") === focus.action && !node.hasAttribute("disabled"),
+        ) ||
+        article?.querySelector("button:not(:disabled), a") ||
+        container.querySelector("button:not(:disabled), h2");
+    if (!isHtml(replacement)) return;
+    if (focus.title && replacement.matches(".work-card-title")) replacement.tabIndex = -1;
+    replacement.focus();
+    const field = textField(replacement);
+    if (focus.selection && field) field.setSelectionRange(...focus.selection);
+  }
+
+  function loadNotice(): DomChild {
+    if (signedOut()) return el("p", { role: "status" }, "Sign in to review email follow-ups.");
+    if (loadState === "error")
+      return [
+        el(
+          "p",
+          { role: "status" },
+          "Could not load email follow-ups.",
+          loaded && rows.length ? " Showing the last successful read." : "",
+        ),
+        button("retry", "Retry email follow-ups"),
+      ];
+    return loadState === "loading" && !loaded
+      ? el("div", { class: "home-followup-skeleton", role: "status" }, "Loading email follow-ups…")
+      : "";
+  }
+
+  function panelChildren(): DomChild[] {
     const partial =
       rejectedRows && loadState === "ready"
         ? [
@@ -667,89 +690,85 @@ export function mountEmailFollowups({
       linkedEmailId && loadState === "ready" && !rows.some((row) => row.id === linkedEmailId)
         ? el("p", { role: "status" }, "This email is unavailable for review.")
         : "";
-    container.replaceChildren(
-      ...childNodes([
-        el(
-          "header",
-          { class: "home-panel-head" },
-          el("h2", null, "Email follow-ups"),
-          !deal && remainingRows
-            ? el(
-                "span",
-                { class: "home-list-count" },
-                "Showing ",
-                visibleRows.length,
-                " of ",
-                rows.length,
-                cursor ? "+" : "",
-              )
-            : "",
-        ),
-        notice,
-        actionNotice ? el("p", { role: "status" }, actionNotice) : "",
-        partial,
-        missingEmail,
-        loaded && !missingEmail && !rejectedRows && !rows.length && loadState === "ready"
-          ? el("p", { class: "home-empty" }, "No email follow-ups.")
-          : "",
-        visibleRows.map(proposalCard),
-        remainingRows ? button("show", `Show ${remainingRows} more`) : "",
-        cursor && loadState === "ready" ? button("more", "Load more email follow-ups") : "",
-      ]),
-    );
-    if (actionModule)
-      for (const placeholder of container.querySelectorAll("[data-followup-host]")) {
-        const row = rows.find((item) => item.id === placeholder.getAttribute("data-followup-host"));
-        if (!row) continue;
-        let view = actionViews.get(row.id);
-        if (!view) {
-          const host = doc.createElement("div");
-          host.className = "email-home-actions";
-          view = {
-            host,
-            ...actionModule.mountEmailActions(
-              host,
-              row,
-              client,
-              actionModule.actionModel(),
-              (message) => {
-                actionNotice = message || "";
-                onChange();
-                void refresh();
-              },
-              retire,
-              session?.deviceTextDraft("home-filing-note", row.id),
-            ),
-          };
-          actionViews.set(row.id, view);
-        }
-        placeholder.replaceWith(view.host);
-        const status = decisions.get(row.id)?.status ?? "";
-        view.update(row, loadState === "ready" && !["editing", "grace", "submitting", "unknown"].includes(status));
-      }
+    const count =
+      !deal && remainingRows
+        ? el(
+            "span",
+            { class: "home-list-count" },
+            "Showing ",
+            visibleRows.length,
+            " of ",
+            rows.length,
+            cursor ? "+" : "",
+          )
+        : "";
+    return [
+      el("header", { class: "home-panel-head" }, el("h2", null, "Email follow-ups"), count),
+      loadNotice(),
+      actionNotice ? el("p", { role: "status" }, actionNotice) : "",
+      partial,
+      missingEmail,
+      loaded && !missingEmail && !rejectedRows && !rows.length && loadState === "ready"
+        ? el("p", { class: "home-empty" }, "No email follow-ups.")
+        : "",
+      visibleRows.map(proposalCard),
+      remainingRows ? button("show", `Show ${remainingRows} more`) : "",
+      cursor && loadState === "ready" ? button("more", "Load more email follow-ups") : "",
+    ];
+  }
+
+  function actionView(module: ActionsModule, row: Proposal): ActionView {
+    const existing = actionViews.get(row.id);
+    if (existing) return existing;
+    const host = doc.createElement("div");
+    host.className = "email-home-actions";
+    const view = {
+      host,
+      ...module.mountEmailActions(
+        host,
+        row,
+        client,
+        module.actionModel(),
+        (message) => {
+          actionNotice = message || "";
+          onChange();
+          void refresh();
+        },
+        retire,
+        session?.deviceTextDraft("home-filing-note", row.id),
+      ),
+    };
+    actionViews.set(row.id, view);
+    return view;
+  }
+
+  function mountActionViews(module: ActionsModule) {
+    for (const placeholder of container.querySelectorAll("[data-followup-host]")) {
+      const row = rows.find((item) => item.id === placeholder.getAttribute("data-followup-host"));
+      if (!row) continue;
+      const view = actionView(module, row);
+      placeholder.replaceWith(view.host);
+      const status = decisions.get(row.id)?.status ?? "";
+      view.update(row, loadState === "ready" && !["editing", "grace", "submitting", "unknown"].includes(status));
+    }
+  }
+
+  function paintSources() {
     for (const article of container.querySelectorAll("[data-email-id]")) {
       const row = rows.find((item) => item.id === emailId(article));
       if (row) paintSource(article, row);
     }
-    if (active) {
-      const article = articleFor(focusId);
-      const scope = article ?? container;
-      const replacement = container.contains(active)
-        ? active
-        : (focusTitle && article?.querySelector(".work-card-title")) ||
-          (focusSummary && article?.querySelector("summary")) ||
-          (selection && article?.querySelector(`[data-email-${focusField}]`)) ||
-          [...scope.querySelectorAll("[data-email-action]")].find(
-            (node) => node.getAttribute("data-email-action") === focusAction && !node.hasAttribute("disabled"),
-          ) ||
-          article?.querySelector("button:not(:disabled), a") ||
-          container.querySelector("button:not(:disabled), h2");
-      if (!isHtml(replacement)) return;
-      if (focusTitle && replacement.matches(".work-card-title")) replacement.tabIndex = -1;
-      replacement.focus();
-      const field = textField(replacement);
-      if (selection && field) field.setSelectionRange(...selection);
-    }
+  }
+
+  function render() {
+    if (disposed) return;
+    rememberDisclosures();
+    const focus = captureFocus();
+    container.setAttribute("aria-busy", String(loadState === "loading"));
+    container.replaceChildren(...childNodes(panelChildren()));
+    if (actionModule) mountActionViews(actionModule);
+    paintSources();
+    if (focus) restoreFocus(focus);
   }
   // A grace is one Submit's cancellation token. It outlives the countdown until submit-email-draft actually starts,
   // so leaving the page while the command loads still cancels it. Ending it cancels; restore puts the edited draft back on its card.
@@ -814,6 +833,45 @@ export function mountEmailFollowups({
     title.focus({ preventScroll: true });
     title.scrollIntoView({ block: "center", behavior: "instant" });
   }
+  async function readProposalPages(pageCursor: string | null, ticket: number) {
+    const next: Proposal[] = pageCursor ? [...rows] : [];
+    let rejected = pageCursor ? rejectedRows : false,
+      currentCursor = pageCursor;
+    const pageCount = pageCursor ? 1 : pages;
+    let findingEmail = !pageCursor && !loaded && Boolean(linkedEmailId),
+      pagesRead = 0;
+    const takePage = createPageBudget({ document: doc });
+    // eslint-disable-next-line no-restricted-syntax -- Stop after at most 100 pages even when the linked email is missing.
+    while (pagesRead < pageCount || findingEmail) {
+      takePage();
+      const result = await readEmailProposalPage(client, { deal, cursor: currentCursor });
+      if (disposed || ticket !== epoch) return null;
+      pagesRead++;
+      const known = result.proposals.filter((row) => isKind(prop(row, "kind"))).filter(isRecord);
+      const valid = known.filter((row) => validProposal(row, deal));
+      rejected ||= valid.length !== known.length;
+      next.push(...valid.filter((item) => !next.some((row) => row.id === item.id)));
+      if (findingEmail && valid.some((row) => row.id === linkedEmailId)) findingEmail = false;
+      currentCursor = result.next_cursor;
+      if (!currentCursor) break;
+    }
+    return { next, rejected, cursor: currentCursor, pagesRead };
+  }
+  // A row whose send or filing is still unsettled stays on screen until it settles.
+  function keepUnsettledRows(next: Proposal[]) {
+    const accepted = new Set(next.map((row) => row.id));
+    for (const id of disclosures.keys()) if (!accepted.has(id)) disclosures.delete(id);
+    const listed = (id: string) => next.some((item) => item.id === id);
+    for (const row of rows)
+      if (!listed(row.id) && ["grace", "submitting", "unknown"].includes(decisions.get(row.id)?.status ?? ""))
+        next.push(row);
+    for (const row of rows) if (!listed(row.id) && actionViews.get(row.id)?.pending()) next.push(row);
+    for (const [id, view] of actionViews)
+      if (view.done() && !listed(id)) {
+        view.dispose();
+        actionViews.delete(id);
+      }
+  }
   async function refresh(pageCursor: string | null = null): Promise<void> {
     if (disposed || signedOut()) return;
     const ticket = ++epoch;
@@ -823,46 +881,13 @@ export function mountEmailFollowups({
     try {
       if (!actionModule) actionModule = await import("../email-followup-actions.tsx");
       if (disposed || ticket !== epoch) return;
-      const next: Proposal[] = pageCursor ? [...rows] : [];
-      let nextRejected = pageCursor ? rejectedRows : false,
-        currentCursor = pageCursor;
-      const pageCount = pageCursor ? 1 : pages;
-      let findingEmail = !pageCursor && !loaded && Boolean(linkedEmailId),
-        pagesRead = 0;
-      const takePage = createPageBudget({ document: doc });
-      // eslint-disable-next-line no-restricted-syntax -- Stop after at most 100 pages even when the linked email is missing.
-      while (pagesRead < pageCount || findingEmail) {
-        takePage();
-        const result = await readEmailProposalPage(client, { deal, cursor: currentCursor });
-        if (disposed || ticket !== epoch) return;
-        pagesRead++;
-        const known = result.proposals.filter((row) => isKind(prop(row, "kind"))).filter(isRecord);
-        const valid = known.filter((row) => validProposal(row, deal));
-        nextRejected ||= valid.length !== known.length;
-        next.push(...valid.filter((item) => !next.some((row) => row.id === item.id)));
-        if (findingEmail && valid.some((row) => row.id === linkedEmailId)) findingEmail = false;
-        currentCursor = result.next_cursor;
-        if (!currentCursor) break;
-      }
-      if (!pageCursor) pages = pagesRead;
-      cursor = currentCursor;
-      const accepted = new Set(next.map((row) => row.id));
-      for (const id of disclosures.keys()) if (!accepted.has(id)) disclosures.delete(id);
-      for (const row of rows)
-        if (
-          !next.some((item) => item.id === row.id) &&
-          ["grace", "submitting", "unknown"].includes(decisions.get(row.id)?.status ?? "")
-        )
-          next.push(row);
-      for (const row of rows)
-        if (!next.some((item) => item.id === row.id) && actionViews.get(row.id)?.pending()) next.push(row);
-      for (const [id, view] of actionViews)
-        if (view.done() && !next.some((row) => row.id === id)) {
-          view.dispose();
-          actionViews.delete(id);
-        }
-      rows = next;
-      rejectedRows = nextRejected;
+      const read = await readProposalPages(pageCursor, ticket);
+      if (!read) return;
+      if (!pageCursor) pages = read.pagesRead;
+      cursor = read.cursor;
+      keepUnsettledRows(read.next);
+      rows = read.next;
+      rejectedRows = read.rejected;
       loaded = true;
       loadState = "ready";
     } catch (error) {
@@ -871,6 +896,15 @@ export function mountEmailFollowups({
       loadState = "error";
     }
     render();
+  }
+  // A saved draft's new version and text replace the row's, unless a newer read already moved past it.
+  function applySavedDraft(id: string, decision: Decision) {
+    const current = rows.find((item) => item.id === id);
+    const { baseVersion, subject, body } = decision;
+    if (!decision.saved || current?.kind !== "reply_draft" || baseVersion === undefined) return;
+    if (current.version > baseVersion || subject === undefined || body === undefined) return;
+    current.version = baseVersion;
+    current.reply_draft = { ...current.reply_draft, subject, body };
   }
   async function submit(row: Proposal, state: Decision, grace?: Grace): Promise<void> {
     decisions.set(row.id, { ...state, status: "submitting" });
@@ -883,21 +917,9 @@ export function mountEmailFollowups({
       if (!command) throw Error(`Unknown proposal method ${state.method}`);
       const decision = settle(state, await submitEmailProposal(client, command));
       if (disposed || signedOut()) return;
-      const current = rows.find((item) => item.id === row.id);
       if ((decision.saved || decision.status === "done") && state.deviceSnapshot)
         deviceDrafts().remove(row.id, state.deviceSnapshot);
-      const { baseVersion, subject, body } = decision;
-      if (
-        decision.saved &&
-        current?.kind === "reply_draft" &&
-        baseVersion !== undefined &&
-        current.version <= baseVersion &&
-        subject !== undefined &&
-        body !== undefined
-      ) {
-        current.version = baseVersion;
-        current.reply_draft = { ...current.reply_draft, subject, body };
-      }
+      applySavedDraft(row.id, decision);
       decisions.set(row.id, {
         ...decision,
         ...(!decision.saved && decision.status !== "done" ? { deviceSnapshot: state.deviceSnapshot } : {}),
@@ -915,35 +937,159 @@ export function mountEmailFollowups({
     }
     render();
   }
-  async function click(event: { target: EventTarget | null | undefined }): Promise<void> {
-    const target = event.target;
-    const elementType = win?.Element ?? (typeof Element === "function" ? Element : null);
-    if (!elementType || !(target instanceof elementType)) return;
-    const button = target.closest("[data-email-action]");
-    if (!button || button.hasAttribute("disabled") || !container.contains(button) || disposed || signedOut())
-      return;
-    const action = button.getAttribute("data-email-action");
+  // Actions on the list itself; a returned refresh is awaited so a click settles with its read.
+  async function listAction(action: string | null): Promise<boolean> {
     if (action === "show") {
       visibleCount = rows.length;
       render();
-      return;
+      return true;
     }
-    if (action === "retry") return refresh(retryCursor);
-    if (action === "refresh-rows") return refresh();
-    if (action === "more" && cursor) {
+    if (action === "retry") await refresh(retryCursor);
+    else if (action === "refresh-rows") await refresh();
+    else if (action === "more" && cursor) {
       pages++;
-      return refresh(cursor);
+      await refresh(cursor);
+    } else return false;
+    return true;
+  }
+  function undoSend(row: Proposal) {
+    stopGrace(row.id, true);
+    render();
+    const submitButton = articleFor(row.id)?.querySelector('[data-email-action="submit-draft"]');
+    if (isHtml(submitButton)) submitButton.focus();
+  }
+  function editDraft(row: Proposal) {
+    if (!ownsDraft(row)) return;
+    const { reply_draft: draft } = row;
+    const restored = deviceDrafts().restore({
+      id: row.id,
+      version: row.version,
+      reply_draft: { subject: draft.subject, body: draft.body, ...addresses(draft) },
+    });
+    decisions.set(row.id, {
+      ...editingFrom(row),
+      ...restored,
+      ...(restored
+        ? {
+            deviceSnapshot: restored,
+            method: "editEmailDraft",
+            deviceMessage: restored.conflict
+              ? "Device draft restored. The saved reply changed. Reload draft to review it before saving or submitting."
+              : "Device draft restored. Nothing was sent.",
+          }
+        : {}),
+    });
+    render();
+    const input = articleFor(row.id)?.querySelector("input");
+    input?.focus();
+  }
+  async function reviewUpdatedDraft(row: Proposal, state: Decision) {
+    await refresh();
+    if (disposed || loadState !== "ready" || decisions.get(row.id) !== state) return;
+    const current = rows.find((item) => item.id === row.id && item.kind === "reply_draft");
+    if (current && ownsDraft(current)) {
+      const { to, cc } = addresses(current.reply_draft);
+      decisions.set(row.id, {
+        ...state,
+        baseVersion: current.version,
+        to,
+        cc,
+        conflict: false,
+        message: "",
+        updatedDraft: current.reply_draft,
+      });
     }
-    const row = rows.find((item) => item.id === emailId(button.closest("[data-email-id]")));
-    if (!row || actionViews.get(row.id)?.locked()) return;
-    const state: Decision = decisions.get(row.id) || { status: "pending" };
-    if (action === "undo-send" && state.status === "grace") {
-      stopGrace(row.id, true);
+    render();
+  }
+  function saveOrSubmitDraft(action: "save-draft" | "submit-draft", row: Proposal, state: Decision) {
+    const subject = state.subject ?? "";
+    const body = state.body ?? "";
+    if (!subject.trim() || /[\r\n]/.test(subject) || subject.length > 998 || !body.trim() || body.length > 20000) {
+      decisions.set(row.id, {
+        ...state,
+        message: "Enter a subject without line breaks and a message before saving or submitting.",
+      });
       render();
-      const submitButton = articleFor(row.id)?.querySelector('[data-email-action="submit-draft"]');
-      if (isHtml(submitButton)) submitButton.focus();
       return;
     }
+    if (action === "save-draft")
+      return submit(row, {
+        ...state,
+        saved: false,
+        method: "editEmailDraft",
+        request: { proposal_id: row.id, base_version: state.baseVersion, subject, body, idempotency_key: uuidv4() },
+      });
+    return startGrace(
+      row,
+      { ...state, message: "" },
+      {
+        proposal_id: row.id,
+        base_version: state.baseVersion,
+        subject,
+        body,
+        to: [...(state.to ?? [])],
+        cc: [...(state.cc ?? [])],
+        idempotency_key: uuidv4(),
+      },
+    );
+  }
+  // Controls inside an open reply editor.
+  function editingAction(action: string | null, row: Proposal, state: Decision) {
+    if (action === "discard-device-draft" && row.kind === "reply_draft") {
+      deviceDrafts().remove(row.id);
+      decisions.set(row.id, { ...editingFrom(row), deviceMessage: "Device draft discarded. Showing the saved draft." });
+      render();
+      return;
+    }
+    if (action === "review-updated" && state.conflict) return reviewUpdatedDraft(row, state);
+    if ((action === "save-draft" || action === "submit-draft") && !state.conflict && ownsDraft(row))
+      return saveOrSubmitDraft(action, row, state);
+    if (action === "undo-edit" && state.undo) {
+      const restored: Decision = { ...state, ...state.undo, undo: null, editField: null };
+      persistDraft(row.id, restored);
+      decisions.set(row.id, restored);
+      render();
+    }
+  }
+  async function previewChange(row: Proposal) {
+    const changeKind = changeOf(row.kind);
+    if (!changeKind || !row.preview || !validPreview(row, row.preview)) return;
+    const reviewed = row.preview;
+    decisions.set(row.id, { status: "previewing" });
+    render();
+    try {
+      const preview = await readWithDeadline(() => client[changeKind.preview](argsFor(row, reviewed)), {
+        timeoutMs: 10_000,
+      });
+      if (disposed || signedOut()) return;
+      if (!validPreview(row, preview)) throw Error("Invalid preview");
+      decisions.set(row.id, { status: "reviewing", preview });
+    } catch (error) {
+      if (disposed || signedOut()) return;
+      if (denied(error)) return retire();
+      decisions.set(row.id, {
+        status: "refused",
+        message: "Could not preview this change. Refresh and review it again.",
+      });
+    }
+    render();
+  }
+  function confirmChange(row: Proposal, state: Decision) {
+    const changeKind = changeOf(row.kind);
+    if (state.status !== "reviewing" || !changeKind || !state.preview) return;
+    return submit(row, {
+      status: "reviewing",
+      method: changeKind.confirm,
+      request: {
+        ...argsFor(row, state.preview),
+        proposal_digest: state.preview.proposal_digest,
+        idempotency_key: uuidv4(),
+      },
+    });
+  }
+  async function rowAction(action: string | null, row: Proposal): Promise<void> {
+    const state: Decision = decisions.get(row.id) || { status: "pending" };
+    if (action === "undo-send" && state.status === "grace") return undoSend(row);
     if (["grace", "previewing", "submitting", "done"].includes(state.status)) return;
     if (action === "replay" && state.status === "unknown") return submit(row, state);
     if (state.status === "unknown") return;
@@ -953,134 +1099,22 @@ export function mountEmailFollowups({
       return;
     }
     if (loadState !== "ready") return;
-    if (action === "edit-draft" && ownsDraft(row)) {
-      const { reply_draft: draft } = row;
-      const restored = deviceDrafts().restore({
-        id: row.id,
-        version: row.version,
-        reply_draft: { subject: draft.subject, body: draft.body, ...addresses(draft) },
-      });
-      decisions.set(row.id, {
-        ...editingFrom(row),
-        ...restored,
-        ...(restored
-          ? {
-              deviceSnapshot: restored,
-              method: "editEmailDraft",
-              deviceMessage: restored.conflict
-                ? "Device draft restored. The saved reply changed. Reload draft to review it before saving or submitting."
-                : "Device draft restored. Nothing was sent.",
-            }
-          : {}),
-      });
-      render();
-      const input = articleFor(row.id)?.querySelector("input");
-      input?.focus();
-    }
-    if (action === "discard-device-draft" && state.status === "editing" && row.kind === "reply_draft") {
-      deviceDrafts().remove(row.id);
-      decisions.set(row.id, {
-        ...editingFrom(row),
-        deviceMessage: "Device draft discarded. Showing the saved draft.",
-      });
-      render();
-      return;
-    }
-    if (action === "review-updated" && state.status === "editing" && state.conflict) {
-      await refresh();
-      if (disposed || loadState !== "ready" || decisions.get(row.id) !== state) return;
-      const current = rows.find((item) => item.id === row.id && item.kind === "reply_draft");
-      if (current && ownsDraft(current)) {
-        const { to, cc } = addresses(current.reply_draft);
-        decisions.set(row.id, {
-          ...state,
-          baseVersion: current.version,
-          to,
-          cc,
-          conflict: false,
-          message: "",
-          updatedDraft: current.reply_draft,
-        });
-      }
-      render();
-      return;
-    }
-    if (
-      (action === "save-draft" || action === "submit-draft") &&
-      state.status === "editing" &&
-      !state.conflict &&
-      ownsDraft(row)
-    ) {
-      const subject = state.subject ?? "";
-      const body = state.body ?? "";
-      if (!subject.trim() || /[\r\n]/.test(subject) || subject.length > 998 || !body.trim() || body.length > 20000) {
-        decisions.set(row.id, {
-          ...state,
-          message: "Enter a subject without line breaks and a message before saving or submitting.",
-        });
-        render();
-        return;
-      }
-      if (action === "save-draft")
-        return submit(row, {
-          ...state,
-          saved: false,
-          method: "editEmailDraft",
-          request: { proposal_id: row.id, base_version: state.baseVersion, subject, body, idempotency_key: uuidv4() },
-        });
-      return startGrace(
-        row,
-        { ...state, message: "" },
-        {
-          proposal_id: row.id,
-          base_version: state.baseVersion,
-          subject,
-          body,
-          to: [...(state.to ?? [])],
-          cc: [...(state.cc ?? [])],
-          idempotency_key: uuidv4(),
-        },
-      );
-    }
-    if (action === "undo-edit" && state.status === "editing" && state.undo) {
-      const restored: Decision = { ...state, ...state.undo, undo: null, editField: null };
-      persistDraft(row.id, restored);
-      decisions.set(row.id, restored);
-      render();
-      return;
-    }
-    const changeKind = changeOf(row.kind);
-    if (action === "preview" && changeKind && row.preview && validPreview(row, row.preview)) {
-      const reviewed = row.preview;
-      decisions.set(row.id, { status: "previewing" });
-      render();
-      try {
-        const preview = await readWithDeadline(() => client[changeKind.preview](argsFor(row, reviewed)), {
-          timeoutMs: 10_000,
-        });
-        if (disposed || signedOut()) return;
-        if (!validPreview(row, preview)) throw Error("Invalid preview");
-        decisions.set(row.id, { status: "reviewing", preview });
-      } catch (error) {
-        if (disposed || signedOut()) return;
-        if (denied(error)) return retire();
-        decisions.set(row.id, {
-          status: "refused",
-          message: "Could not preview this change. Refresh and review it again.",
-        });
-      }
-      render();
-    }
-    if (action === "confirm" && state.status === "reviewing" && changeKind && state.preview)
-      return submit(row, {
-        status: "reviewing",
-        method: changeKind.confirm,
-        request: {
-          ...argsFor(row, state.preview),
-          proposal_digest: state.preview.proposal_digest,
-          idempotency_key: uuidv4(),
-        },
-      });
+    if (action === "edit-draft") return editDraft(row);
+    if (action === "preview") return previewChange(row);
+    if (action === "confirm") return confirmChange(row, state);
+    if (state.status === "editing") return editingAction(action, row, state);
+  }
+  async function click(event: { target: EventTarget | null | undefined }): Promise<void> {
+    const target = event.target;
+    const elementType = win?.Element ?? (typeof Element === "function" ? Element : null);
+    if (!elementType || !(target instanceof elementType)) return;
+    const button = target.closest("[data-email-action]");
+    if (!button || button.hasAttribute("disabled") || !container.contains(button) || disposed || signedOut()) return;
+    const action = button.getAttribute("data-email-action");
+    if (await listAction(action)) return;
+    const row = rows.find((item) => item.id === emailId(button.closest("[data-email-id]")));
+    if (!row || actionViews.get(row.id)?.locked()) return;
+    return rowAction(action, row);
   }
   const input = (event: Event) => {
     const target = event.target;
@@ -1130,12 +1164,7 @@ export function mountEmailFollowups({
     document: doc,
     window: win ?? undefined,
     intervalMs: 60_000,
-    tick: () => {
-      for (const article of container.querySelectorAll("[data-email-id]")) {
-        const row = rows.find((item) => item.id === emailId(article));
-        if (row) paintSource(article, row);
-      }
-    },
+    tick: paintSources,
   });
   win?.addEventListener("doctorcre-session-invalidated", retire);
   // A pending send never outlives the page, even one restored from the back-forward cache.

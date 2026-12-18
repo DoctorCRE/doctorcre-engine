@@ -163,26 +163,26 @@ export function mountDealItemSheet({
     if (!visible || !dialog.open || visible.deal !== selection.deal || visible.item !== selection.item) return;
     body.removeAttribute("aria-busy");
     if (result?.status === "ok") await load(visible, "Item marked done");
-    else if (body.querySelector("[data-complete-item]")) {
-      controls().forEach((node) => {
-        node.disabled = false;
-      });
-      const submit = body.querySelector<HTMLButtonElement>('[type="submit"]');
-      if (submit) submit.disabled = true;
-      if (result?.code === "version_conflict") {
-        offerReload(result.hint || "This item changed while it was open. Reload it before marking it done.")?.focus();
-        return;
-      }
-      const status = statusLine();
-      if (status) status.textContent = result?.message || "Change not confirmed";
-      syncPending(visible);
-      if (result?.status !== "failed") {
-        const textarea = body.querySelector("textarea");
-        if (textarea) textarea.readOnly = true;
-        const button = body.querySelector("[data-complete-item]");
-        if (button) button.textContent = "Check outcome";
-      }
+    else if (body.querySelector("[data-complete-item]")) showUnsaved(visible, result);
+  }
+  function showUnsaved(visible: ItemSelection, result: ItemSaveResult | null | undefined) {
+    controls().forEach((node) => {
+      node.disabled = false;
+    });
+    const submit = body.querySelector<HTMLButtonElement>('[type="submit"]');
+    if (submit) submit.disabled = true;
+    if (result?.code === "version_conflict") {
+      offerReload(result.hint || "This item changed while it was open. Reload it before marking it done.")?.focus();
+      return;
     }
+    const status = statusLine();
+    if (status) status.textContent = result?.message || "Change not confirmed";
+    syncPending(visible);
+    if (result?.status === "failed") return;
+    const textarea = body.querySelector("textarea");
+    if (textarea) textarea.readOnly = true;
+    const button = body.querySelector("[data-complete-item]");
+    if (button) button.textContent = "Check outcome";
   }
   dialog.addEventListener("submit", (event) => {
     event.preventDefault();
