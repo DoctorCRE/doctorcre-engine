@@ -188,27 +188,24 @@ function withoutCitation<T extends Cited>({
 }
 
 test("Doc deal board pages the App's open and closed deals without private mail", async () => {
-	const screen = await route<NextDealBoard>("joe", "deals");
+	const screen = await route<NextDealBoard>("joe", "deals?include=all");
+	const closed = screen.closed_deals ?? [];
+	const lost = screen.lost_deals ?? [];
 	assert.ok(screen.deals.some(({ id }) => id === deal));
-	assert.ok(screen.closed_deals.some(({ id }) => id === sameNameDeal));
+	assert.ok(closed.some(({ id }) => id === sameNameDeal));
 	const { request, result } = await read("list_deals", { limit: 1 });
 	assert.deepEqual(
 		result.items.map(({ id }: { id: string }) => id),
 		[screen.deals[0]?.id],
 	);
 	assert.equal(result.next_offset, 1);
-	assert.equal(
-		result.total,
-		screen.deals.length + screen.closed_deals.length + screen.lost_deals.length,
-	);
+	assert.equal(result.total, screen.deals.length + closed.length + lost.length);
 	const next = await tool(request, "list_deals", {
 		offset: result.next_offset,
 	});
 	assert.deepEqual(
 		next.items.map(({ id }: { id: string }) => id),
-		[...screen.deals, ...screen.closed_deals, ...screen.lost_deals]
-			.slice(1)
-			.map(({ id }) => id),
+		[...screen.deals, ...closed, ...lost].slice(1).map(({ id }) => id),
 	);
 	assert.equal(next.next_offset, null);
 	await cite(request, [...result.items, ...next.items]);

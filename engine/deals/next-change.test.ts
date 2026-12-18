@@ -402,7 +402,7 @@ for (const [name, number, phase, outcome] of [
 				? null
 				: { event_id, reason: "Example recorded phase" },
 		};
-		assert.partialDeepStrictEqual(await read("deals"), {
+		assert.partialDeepStrictEqual(await read("deals?include=all"), {
 			[lost ? "lost_deals" : "closed_deals"]: [{ id: deal, ...facts }],
 		});
 		assert.partialDeepStrictEqual(await read(`deals/${deal}`), facts);
@@ -464,7 +464,7 @@ test("an invoice-dated copied close keeps its receipt and refuses phase Undo", a
 	const { phase, phase_change, seen: currentVersion } = beforeUndo;
 	const facts = { phase, phase_change, invoiced_on, seen: currentVersion };
 	assert.partialDeepStrictEqual(await read(`deals/${deal}`), facts);
-	assert.partialDeepStrictEqual(await read("deals"), {
+	assert.partialDeepStrictEqual(await read("deals?include=all"), {
 		closed_deals: [{ id: deal, ...facts }],
 	});
 });
@@ -904,7 +904,7 @@ test("Client Fit counts a prospect deal closed won with a new client", async () 
 
 	const board = await request(
 		partner,
-		"deals",
+		"deals?include=all",
 		{},
 		{ DEALS_READ_SCHEMA: "next" },
 	);
@@ -1099,7 +1099,12 @@ for (const { deal, caller, phase, fields, outcome, value } of [
 		]);
 
 		const bindings = { DEALS_READ_SCHEMA: "next" };
-		const board = await request(partner, "deals", { method: "GET" }, bindings);
+		const board = await request(
+			partner,
+			"deals?include=all",
+			{ method: "GET" },
+			bindings,
+		);
 		assert.equal(board.status, 200);
 		const lists: Record<
 			"closed_deals" | "lost_deals" | "deals",

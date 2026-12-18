@@ -621,13 +621,24 @@ const boardKeys = [
 	"open_session",
 	"schema_version",
 ];
+const openBoardKeys = [
+	"accounts",
+	"actor",
+	"closed_counts",
+	"deals",
+	"open_session",
+	"schema_version",
+];
 
 const boardRow = z.looseObject({ id: z.string() });
 const boardShape = z.looseObject({
 	actor: z.string(),
 	deals: z.array(boardRow.extend({ name: z.string() })),
-	closed_deals: z.array(boardRow),
-	lost_deals: z.array(boardRow),
+	closed_deals: z.array(boardRow).optional(),
+	lost_deals: z.array(boardRow).optional(),
+	closed_counts: z
+		.object({ all: z.number(), by_owner: z.record(z.string(), z.number()) })
+		.optional(),
 	accounts: z.array(z.unknown()),
 });
 
@@ -733,8 +744,8 @@ const publishOpenDealsRevisionTwo = `
 function boardInventory(board: z.infer<typeof boardShape>) {
 	return {
 		open: board.deals.map(({ id }) => id).sort(),
-		closed: board.closed_deals.map(({ id }) => id).sort(),
-		lost: board.lost_deals.map(({ id }) => id).sort(),
+		closed: (board.closed_deals ?? []).map(({ id }) => id).sort(),
+		lost: (board.lost_deals ?? []).map(({ id }) => id).sort(),
 		accounts: board.accounts,
 	};
 }
@@ -1189,10 +1200,15 @@ test("both partners get the published Local Deals count with the team board rows
 			boardInventory(board),
 			{
 				open: teamDeals,
-				closed: [closed],
+				closed: [],
 				lost: [],
 				accounts: [nationalCard],
 			},
+			user,
+		);
+		assert.deepEqual(
+			board.closed_counts,
+			{ all: 1, by_owner: { dell: 1 } },
 			user,
 		);
 		assert.partialDeepStrictEqual(board, {
@@ -1277,11 +1293,11 @@ test("the board and metric use one PostgreSQL snapshot across a concurrent publi
 
 	let before: Awaited<ReturnType<typeof getBoard>>;
 	try {
-		before = await getBoard(teamBoard);
+		before = await getBoard(`${teamBoard}&include=all`);
 	} finally {
 		observer.mock.restore();
 	}
-	const after = await getBoard(teamBoard);
+	const after = await getBoard(`${teamBoard}&include=all`);
 	const priorRows = {
 		open: teamDeals,
 		closed: [closed],
@@ -1358,7 +1374,7 @@ for (const { reason, change, code } of unavailableDefinitions) {
 				values ('${lost}', 'dead', '2020-01-02 12:00Z', 'Example no longer looking');
 			commit;
 		`);
-		const healthy = await getBoard(teamBoard);
+		const healthy = await getBoard(`${teamBoard}&include=all`);
 		assert.deepEqual(boardInventory(healthy), {
 			open: teamDeals,
 			closed: [closed],
@@ -1376,7 +1392,7 @@ for (const { reason, change, code } of unavailableDefinitions) {
 		} finally {
 			await db.query("rollback");
 		}
-		const degraded = await getBoard(teamBoard);
+		const degraded = await getBoard(`${teamBoard}&include=all`);
 		assert.deepEqual(boardInventory(degraded), boardInventory(healthy));
 		assert.deepEqual(degraded.open_deals, { status: "unavailable" });
 		assert.partialDeepStrictEqual(healthy.open_deals, {
@@ -1388,7 +1404,7 @@ for (const { reason, change, code } of unavailableDefinitions) {
 }
 
 test("only the next-schema team board adds the metric across the signed-in workspace reads", async (t) => {
-	const { db, getBoard, connectionString, readerUrl } =
+	const { db, getBoard, request, connectionString, readerUrl } =
 		await dealsBoardFixture(t);
 	await db.query(`
 		begin;
@@ -1472,6 +1488,12 @@ test("only the next-schema team board adds the metric across the signed-in works
 	const defaultBoard = await getBoard("deals");
 	const allBoard = await getBoard("deals?workspace=all");
 	assert.deepEqual(defaultBoard, allBoard);
+	assert.deepEqual(Object.keys(defaultBoard).sort(), openBoardKeys);
+	assert.deepEqual(defaultBoard.closed_counts, {
+		all: 2,
+		by_owner: { dell: 2 },
+	});
+	const fullAllBoard = await getBoard("deals?workspace=all&include=all");
 	for (const [
 		board,
 		workspace,
@@ -1481,7 +1503,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 		lostIds,
 	] of [
 		[
-			allBoard,
+			fullAllBoard,
 			"all",
 			null,
 			[...teamDeals, national, otherNational],
@@ -1489,7 +1511,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 			[nationalLost],
 		],
 		[
-			await getBoard("deals?workspace=national_account"),
+			await getBoard("deals?workspace=national_account&include=all"),
 			"national_account",
 			null,
 			[national, otherNational],
@@ -1498,7 +1520,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 		],
 		[
 			await getBoard(
-				`deals?workspace=national_account&account_client_id=${nationalAccount}`,
+				`deals?workspace=national_account&account_client_id=${nationalAccount}&include=all`,
 			),
 			"national_account",
 			nationalAccount,
@@ -1518,20 +1540,46 @@ test("only the next-schema team board adds the metric across the signed-in works
 			board,
 			plain(
 				await nextPartnerRead(readerUrl, "joe", (tx) =>
-					readNextBoard(tx, { partner: "joe", workspace, account_client_id }),
+					readNextBoard(tx, {
+						partner: "joe",
+						workspace,
+						account_client_id,
+						include: "all",
+					}),
 				),
 			),
 		);
 	}
 
+	const closedOnly = await getBoard("deals?workspace=all&include=closed");
+	assert.deepEqual(closedOnly.deals, []);
+	assert.deepEqual(closedOnly.closed_deals, fullAllBoard.closed_deals);
+	assert.equal(closedOnly.lost_deals, undefined);
+	assert.deepEqual(closedOnly.accounts, []);
+
+	const lostOnly = await getBoard("deals?workspace=all&include=lost");
+	assert.deepEqual(lostOnly.deals, []);
+	assert.equal(lostOnly.closed_deals, undefined);
+	assert.deepEqual(lostOnly.lost_deals, fullAllBoard.lost_deals);
+	assert.deepEqual(lostOnly.accounts, []);
+
+	const badInclude = await request(
+		{ user: "joe" },
+		"deals?include=bogus",
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(badInclude.status, 400);
+
 	const { open_deals, ...team } = await getBoard(teamBoard);
-	assert.deepEqual(Object.keys(team).sort(), boardKeys);
+	assert.deepEqual(Object.keys(team).sort(), openBoardKeys);
 	assert.deepEqual(boardInventory(team), {
 		open: teamDeals,
-		closed: [closed],
+		closed: [],
 		lost: [],
 		accounts,
 	});
+	assert.deepEqual(team.closed_counts, { all: 1, by_owner: { dell: 1 } });
 	assert.partialDeepStrictEqual(open_deals, {
 		count: 2,
 		parked_count: 1,

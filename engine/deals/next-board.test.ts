@@ -391,7 +391,11 @@ test("batched lists match the individual lists for every workspace and keep acco
 			{ workspace: "national_account", account },
 			{ workspace: "national_account", account: id(999) },
 		] satisfies Scope[]) {
-			const board = await boardReadQuery(tx, scope).executeTakeFirstOrThrow();
+			const board = await boardReadQuery(
+				tx,
+				scope,
+				"all",
+			).executeTakeFirstOrThrow();
 			assert.deepEqual(
 				board.deals.map(
 					({
@@ -549,8 +553,11 @@ test("the deal page shares the card's copied phase, outcome and close date", asy
 
 test("copied ended renewals show the unrecorded lease and copied parking names automation", async () => {
 	await nextTransaction(connectionString, "read", async (tx) => {
-		const board = await readNextBoard(tx, { partner: "partner_one" });
-		const closed = board.closed_deals.find((deal) => deal.id === id(39));
+		const board = await readNextBoard(tx, {
+			partner: "partner_one",
+			include: "all",
+		});
+		const closed = board.closed_deals?.find((deal) => deal.id === id(39));
 		const renewal = {
 			kind: null,
 			type: "renewal",
@@ -572,7 +579,7 @@ test("copied ended renewals show the unrecorded lease and copied parking names a
 			checklist: { template_state: "deal_type_unknown", deal_type: null },
 		});
 		assert.partialDeepStrictEqual(
-			board.lost_deals.find((deal) => deal.id === id(40)),
+			board.lost_deals?.find((deal) => deal.id === id(40)),
 			renewal,
 		);
 		assert.partialDeepStrictEqual(
@@ -635,7 +642,10 @@ test("Deals reads show separate kind and reason and the earliest confirmed date 
 			await sql`update critical_date set status = 'done', resolution_reason = 'Example completed'
 				where id = ${id(503)}`.execute(tx);
 
-			const board = await readNextBoard(tx, { partner: "partner_one" });
+			const board = await readNextBoard(tx, {
+				partner: "partner_one",
+				include: "all",
+			});
 			const facts = {
 				kind: "purchase",
 				reason: "renewal",
@@ -648,7 +658,7 @@ test("Deals reads show separate kind and reason and the earliest confirmed date 
 				},
 			};
 			assert.partialDeepStrictEqual(
-				board.closed_deals.find((deal) => deal.id === id(39)),
+				board.closed_deals?.find((deal) => deal.id === id(39)),
 				facts,
 			);
 			assert.partialDeepStrictEqual(
@@ -1200,7 +1210,10 @@ test("batched attention, card attention and unanswered mail match attention.ts a
 			await sql`insert into commission_payment (deal_id, amount, invoiced_on, due_on)
 				values (${dInv}, 5000, '2025-01-01', '2025-01-15')`.execute(tx);
 
-			const board = await readNextBoard(tx, { partner: "partner_one" });
+			const board = await readNextBoard(tx, {
+				partner: "partner_one",
+				include: "all",
+			});
 			const dealsList = await readNextBoardDeals(tx, allBoards, "open");
 			const closedList = await readNextBoardDeals(tx, allBoards, "closed");
 			const today = sql`(now() at time zone 'America/Chicago')::date`;
@@ -1287,7 +1300,7 @@ test("batched attention, card attention and unanswered mail match attention.ts a
 					.find((d) => d.id === dDocProp)
 					?.card_attention?.reason.includes("Current Draft.pdf"),
 			);
-			const closedInvBoard = board.closed_deals.find((d) => d.id === dInv);
+			const closedInvBoard = board.closed_deals?.find((d) => d.id === dInv);
 			const closedInvList = closedList.find((d) => d.id === dInv);
 			assert.deepEqual(
 				closedInvBoard?.attention,
@@ -1543,4 +1556,123 @@ test("national account counts a forecast-only attention deal once across all, te
 		}),
 		rollback,
 	);
+});
+
+test("default board read returns open deals with lightweight closed counts and skips archived cohorts; include=closed/lost/all match full parity", async () => {
+	await nextPartnerRead(connectionString, "partner_one", async (tx) => {
+		const account = id(16);
+		for (const scope of [
+			allBoards,
+			{ workspace: "team", account: null },
+			{ workspace: "national_account", account: null },
+			{ workspace: "national_account", account },
+		] satisfies Scope[]) {
+			const input = {
+				partner: "partner_one",
+				workspace: scope.workspace,
+				account_client_id: scope.account,
+			};
+			const full = await readNextBoard(tx, {
+				...input,
+				include: "all",
+			});
+			const openOnly = await readNextBoard(tx, input);
+			const closedOnly = await readNextBoard(tx, {
+				...input,
+				include: "closed",
+			});
+			const lostOnly = await readNextBoard(tx, {
+				...input,
+				include: "lost",
+			});
+
+			assert.deepEqual(
+				openOnly.deals,
+				full.deals,
+				`${scope.workspace} open deals match include=all`,
+			);
+			assert.deepEqual(
+				openOnly.accounts,
+				full.accounts,
+				`${scope.workspace} accounts match include=all`,
+			);
+			assert.equal(
+				openOnly.closed_deals,
+				undefined,
+				`${scope.workspace} default open read omits closed_deals`,
+			);
+			assert.equal(
+				openOnly.lost_deals,
+				undefined,
+				`${scope.workspace} default open read omits lost_deals`,
+			);
+			const expectedByOwner: Record<string, number> = {};
+			for (const deal of full.closed_deals ?? []) {
+				if (deal.owner) {
+					expectedByOwner[deal.owner] = (expectedByOwner[deal.owner] ?? 0) + 1;
+				}
+			}
+			assert.deepEqual(
+				openOnly.closed_counts,
+				{
+					all: (full.closed_deals ?? []).length,
+					by_owner: expectedByOwner,
+				},
+				`${scope.workspace} lightweight closed_counts match include=all`,
+			);
+
+			assert.deepEqual(
+				closedOnly.deals,
+				[],
+				`${scope.workspace} include=closed skips open deals`,
+			);
+			assert.deepEqual(
+				closedOnly.closed_deals,
+				full.closed_deals,
+				`${scope.workspace} include=closed matches include=all`,
+			);
+			assert.equal(
+				closedOnly.lost_deals,
+				undefined,
+				`${scope.workspace} include=closed omits lost_deals`,
+			);
+			assert.deepEqual(
+				closedOnly.accounts,
+				[],
+				`${scope.workspace} include=closed skips accounts`,
+			);
+
+			assert.deepEqual(
+				lostOnly.deals,
+				[],
+				`${scope.workspace} include=lost skips open deals`,
+			);
+			assert.equal(
+				lostOnly.closed_deals,
+				undefined,
+				`${scope.workspace} include=lost omits closed_deals`,
+			);
+			assert.deepEqual(
+				lostOnly.lost_deals,
+				full.lost_deals,
+				`${scope.workspace} include=lost matches include=all`,
+			);
+			assert.deepEqual(
+				lostOnly.accounts,
+				[],
+				`${scope.workspace} include=lost skips accounts`,
+			);
+		}
+
+		const openSql = boardReadQuery(
+			tx,
+			{ workspace: "team", account: null },
+			"open",
+		).compile().sql;
+		assert.doesNotMatch(
+			openSql,
+			/"closed_deals"|"lost_deals"/,
+			"open-only boardReadQuery SQL does not compute closed_deals or lost_deals",
+		);
+	});
 });

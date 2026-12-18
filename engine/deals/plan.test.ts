@@ -2223,13 +2223,13 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 				milestone,
 			);
 			assert.equal(plan.forecast_gap, null);
-			const board = await get<Board>("deals?workspace=all");
+			const board = await get<Board>("deals?workspace=all&include=all");
 			assert.deepEqual(await savedState(deal), saved);
 			if (state === "parked")
 				assert.equal(board.deals.find(({ id }) => id === deal)?.timeline, null);
 			else
 				assert.ok(
-					(state === "closed" ? board.closed_deals : board.lost_deals).some(
+					(state === "closed" ? board.closed_deals : board.lost_deals)?.some(
 						({ id }) => id === deal,
 					),
 				);
