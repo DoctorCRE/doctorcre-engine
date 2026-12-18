@@ -203,13 +203,19 @@ const state = {
 
 let prospects, boardControls;
 let boardFromSnapshot = false;
-const archiveCohorts = {
+const archiveCohorts = Object.assign(Object.create(null), {
   closed: { inFlight: null, generation: 0, loadedGeneration: -1, failed: false, actor: null },
   lost: { inFlight: null, generation: 0, loadedGeneration: -1, failed: false, actor: null },
-};
+});
+
+function archiveCohortSlot(cohort) {
+  if (cohort === 'closed') return archiveCohorts.closed;
+  if (cohort === 'lost') return archiveCohorts.lost;
+  return null;
+}
 
 function ensureArchiveCohort(cohort, { force = false } = {}) {
-  const slot = archiveCohorts[cohort];
+  const slot = archiveCohortSlot(cohort);
   if (!slot || !state.client) return Promise.resolve();
   const current = cohort === 'lost' ? state.lostDeals : state.closedDeals;
   if (!force && current !== null && slot.loadedGeneration === slot.generation && slot.actor === state.selfActor) {
@@ -621,7 +627,7 @@ function historyStatusMessage({ offerReload, view, archived, loading, unavailabl
 function renderHistoryStatus(status = state.boardSync?.status()) {
   const cohort = state.view === 'lost' ? 'lost' : 'closed';
   const archived = cohort === 'lost' ? state.lostDeals : state.closedDeals;
-  const read = archiveCohorts[cohort];
+  const read = archiveCohortSlot(cohort);
   const loading = Boolean(read?.inFlight);
   const failed = Boolean(read?.failed) || Boolean(status && (!status.online || status.board_health === HEALTH.FAILED));
   const missing = !loading && !failed && status?.board_health === HEALTH.OK && archived === null;
