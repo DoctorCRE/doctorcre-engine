@@ -58,7 +58,12 @@ async function networkOnly(request: Request) {
 async function shell(request: Request) {
   try {
     const response = await fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) });
-    if (cacheable(response)) await (await caches.open(SHELL_CACHE)).put(request, response.clone());
+    if (cacheable(response)) {
+      const cache = await caches.open(SHELL_CACHE);
+      // Each release names assets by a new ?v= token; keep only the current copy.
+      await cache.delete(request, { ignoreSearch: true });
+      await cache.put(request, response.clone());
+    }
     return response;
   } catch {
     return (await caches.match(request)) || new Response("Offline", { status: 503 });

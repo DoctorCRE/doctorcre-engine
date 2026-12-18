@@ -16,6 +16,7 @@
     "test/answer-table-sourced-csv-download.browser.ts": 14345,
     "test/app-honest-controls.browser.ts": 33650,
     "test/app-shell-navigation.browser.ts": 28585,
+    "test/asset-caching.browser.ts": 6000,
     "test/brief-owner-home-browser.browser.ts": 8283,
     "test/broker-cheat-sheet.browser.ts": 23291,
     "test/browser-results-critical.browser.ts": 21310,

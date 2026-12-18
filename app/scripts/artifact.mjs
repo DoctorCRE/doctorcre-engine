@@ -1,4 +1,5 @@
 import { assetBudget } from "./asset-budget.ts";
+import { ASSET_VERSIONS, versionAssets } from "./asset-versions.ts";
 import { parseSync } from "@babel/core";
 import { APP_REPOSITORY, isAppRepository } from '../js/repository-identity.mjs';
 import { init, parse } from "es-module-lexer";
@@ -21,6 +22,7 @@ const BUILDER_INPUTS = [
   "scripts/ui-bundle.mjs",
   "scripts/offline-tour-shell.mjs",
   "scripts/asset-budget.ts",
+  "scripts/asset-versions.ts",
   "package-lock.json",
 ];
 const ROUTE_CONTRACT = "js/routes.js";
@@ -92,8 +94,7 @@ const PRELOADED_ENTRIES = { "workspace.html": ["js/ui-inbox.generated.js"], "lea
 
 async function assembleArtifact(commit, paths, readSource) {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("source commit must be a full Git SHA");
-  const payload = [];
-  const files = new Map();
+  const built = new Map();
   for (const path of paths) {
     let content = await readSource(path);
     if (Object.hasOwn(PRELOADED_ENTRIES, path)) {
@@ -126,9 +127,12 @@ async function assembleArtifact(commit, paths, readSource) {
       const result = await transform(content.toString("utf8"), { loader: "js", format: "esm", target: "es2022", minifyWhitespace: true, legalComments: "none" });
       content = Buffer.from(result.code);
     }
-    files.set(path, content);
-    payload.push({ path, bytes: content.length, sha256: digest(content) });
+    built.set(path, content);
   }
+  const { files, versions } = versionAssets(built);
+  files.set(ASSET_VERSIONS, Buffer.from(`${JSON.stringify(Object.fromEntries([...versions].sort()), null, 2)}\n`));
+  const filePaths = [...files.keys()].sort();
+  const payload = filePaths.map(path => ({ path, bytes: files.get(path).length, sha256: digest(files.get(path)) }));
 
   const content = await readSource(ROUTE_CONTRACT);
   const ast = parseSync(content.toString('utf8'), { configFile: false, babelrc: false, sourceType: 'module' });
@@ -154,7 +158,7 @@ async function assembleArtifact(commit, paths, readSource) {
   assetBudget(payload.length);
   const manifestContent = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   const entries = [{ path: "artifact-manifest.json", content: manifestContent }];
-  for (const path of paths) entries.push({ path, content: files.get(path) });
+  for (const path of filePaths) entries.push({ path, content: files.get(path) });
   entries.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
   const archive = await tar(entries);
   const archiveSha256 = digest(archive);

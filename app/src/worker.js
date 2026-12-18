@@ -305,7 +305,7 @@ async function gatedAsset(request, env, gateRequest, path) {
   return gatedPage(request, env, gate, path, switches);
 }
 
-function secure(response, path, portalOrigin = null, view = null) {
+function secure(response, path, portalOrigin = null, view = null, nonce = null) {
   const headers = new Headers(response.headers);
   const capture = path === "/tours/day.html";
   const weeklyReview = path === "/monday-review.html";
@@ -313,9 +313,9 @@ function secure(response, path, portalOrigin = null, view = null) {
   const microphone = capture || weeklyCapture || path === "/marketing.html";
   const tourEditor = path === '/tours/route-editor.html';
   // This hash must match the inline script in workspace.html byte for byte.
-  const scriptSource = path === '/workspace.html'
-    ? "script-src 'self' 'sha256-ZQOvYToMEIrNx53KivSME59FBJx2z9eGzyhNjydGFbo='"
-    : "script-src 'self'";
+  const inlineHash = path === '/workspace.html' ? " 'sha256-ZQOvYToMEIrNx53KivSME59FBJx2z9eGzyhNjydGFbo='" : '';
+  // The nonce admits the page's import map (scripts/asset-versions.ts), the one other inline script.
+  const scriptSource = `script-src 'self'${inlineHash}${nonce ? ` 'nonce-${nonce}'` : ''}`;
   headers.set("content-security-policy", [
     "default-src 'self'", "base-uri 'none'", "object-src 'none'", `frame-ancestors ${tourEditor ? "'self'" : "'none'"}`,
     `form-action 'self'${portalOrigin ? ` ${portalOrigin}` : ''}`, scriptSource,
@@ -355,15 +355,36 @@ function paintWorkPage(rewriter, pathname, search) {
   }
 }
 
-// esbuild's [hash] in scripts/ui-bundle.mjs; entry files keep stable names and must stay revalidated.
+// esbuild's [hash] in scripts/ui-bundle.mjs names shared chunks by content.
 const HASHED_CHUNK = /^\/js\/ui-shared-[A-Z0-9]{8}\.generated\.js$/;
+const VERSION_QUERY = /^\?v=([0-9a-f]{16})$/;
 const VALIDATORS = ["if-none-match", "if-modified-since"];
+const assetVersionTables = new WeakMap();
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
-function assetCacheControl(path, status) {
+// scripts/asset-versions.ts writes each file's content token; one read serves the isolate.
+function assetVersions(env, url) {
+  let table = assetVersionTables.get(env.ASSETS);
+  if (!table) {
+    table = env.ASSETS.fetch(new Request(new URL("/asset-versions.json", url)))
+      .then(response => response.ok ? response.json() : Promise.reject(new Error("asset versions unavailable")));
+    assetVersionTables.set(env.ASSETS, table);
+    table.catch(() => assetVersionTables.delete(env.ASSETS));
+  }
+  return table.catch(() => ({}));
+}
+
+// A rollout or rollback can serve another release's bytes, so only this build's exact token is cached for good.
+async function currentVersion(env, url, path) {
+  const token = VERSION_QUERY.exec(url.search)?.[1];
+  if (!token || path.endsWith(".html") || path === "/public-shell/sw.js") return false;
+  return (await assetVersions(env, url))[path.slice(1)] === token;
+}
+
+function assetCacheControl(path, status, versioned) {
   if (path === "/artifact-manifest.json") return "no-store";
-  if (HASHED_CHUNK.test(path) && (status === 200 || status === 304)) return IMMUTABLE;
+  if ((versioned || HASHED_CHUNK.test(path)) && (status === 200 || status === 304)) return IMMUTABLE;
   return path.endsWith(".html") || path.endsWith(".js") || path.endsWith(".css") ? "no-cache" : "public, max-age=300";
 }
 
@@ -382,6 +403,7 @@ async function assetResponse(request, env, path, switches, session = '') {
   const url = new URL(request.url);
   const { pathname, search } = url;
   const view = pathname === '/deals' ? url.searchParams.get('view') : null;
+  const versioned = currentVersion(env, url, path);
   url.pathname = path;
   url.search = "";
   const forwarded = new Headers({ accept: request.headers.get("accept") || "*/*" });
@@ -397,7 +419,7 @@ async function assetResponse(request, env, path, switches, session = '') {
     headers: forwarded,
   }));
   const headers = new Headers(response.headers);
-  headers.set("cache-control", assetCacheControl(path, response.status));
+  headers.set("cache-control", assetCacheControl(path, response.status, await versioned));
   if (path === "/public-shell/sw.js") headers.set("service-worker-allowed", "/");
   let body = response.body;
   // The old offline Tour shell loads this module at startup but never caches it.
@@ -409,7 +431,8 @@ ${await response.text()}`;
   }
   const portal = path === '/pipeline.html' ? URL.parse(env.CLIENT_PORTAL_ORIGIN ?? '') : null;
   const portalOrigin = portal?.protocol === 'https:' && portal.origin === env.CLIENT_PORTAL_ORIGIN ? portal.origin : null;
-  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path, portalOrigin, view);
+  const nonce = path.endsWith('.html') ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))) : null;
+  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path, portalOrigin, view, nonce);
   if (request.method !== 'GET' || !asset.ok || !path.endsWith('.html')) return asset;
   const workPage = (path === '/pipeline.html' && pathname === '/deals')
     || (path === '/business.html' && pathname === '/clients');
@@ -429,6 +452,7 @@ ${await response.text()}`;
       node.setAttribute('data-deals-saves-from-engine', /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '');
     },
   });
+  rewriter.on('script[type="importmap"]', { element(node) { node.setAttribute('nonce', nonce); } });
   if (session) rewriter.on('head', { element(node) {
     node.append(`<script type="application/json" id="doctorcre-session">${session}</script>`, { html: true });
   } });
