@@ -76,6 +76,7 @@ import {
 	commissionsOf,
 	criticalDatesOf,
 	currentLeaseOf,
+	hasWorkflowReferencesOf,
 	ownDatesOf,
 	phaseSpansOf,
 	planForRead,
@@ -852,7 +853,12 @@ async function readDealTimeline(
 				sql<
 					string[]
 				>`array(select step ->> 'todo_key' from jsonb_array_elements(detail.workflow -> 'steps') step)`,
+				"steps",
 			)} else '[]'::jsonb end`.as("workflow_guidance"),
+			sql<boolean>`case when detail.workflow ->> 'state' = 'current' then ${hasWorkflowReferencesOf(
+				sql.ref("detail.id"),
+				sql<string>`detail.workflow ->> 'id'`,
+			)} else false end`.as("has_reference_guidance"),
 			sql<WorkflowSuggestionContext | null>`case when exists (
 				select from json_array_elements(detail.workflow_suggestions) ws
 				where ws ->> 'todo_key' is not null
@@ -902,6 +908,7 @@ async function readDealTimeline(
 		workflow,
 		step_evidence,
 		workflow_guidance,
+		has_reference_guidance,
 		workflow_suggestion_context,
 		workflow_suggestions,
 		latest_released,
@@ -941,8 +948,9 @@ async function readDealTimeline(
 		workflow_guidance,
 		({ todo_key }) => todo_key,
 	);
-	const references = guidanceByTodo.get(null) ?? [];
-	const workflowRevision = references.find(({ kind }) => kind === "workflow");
+	const workflowRevision = guidanceByTodo
+		.get(null)
+		?.find(({ kind }) => kind === "workflow");
 	const workflowChecklist =
 		workflowRevision && checklist.workflow
 			? {
@@ -952,9 +960,7 @@ async function readDealTimeline(
 						notes: workflowRevision.notes,
 						sources: workflowRevision.sources,
 					},
-					reference_guidance: references.filter(
-						({ kind }) => kind !== "workflow",
-					),
+					has_reference_guidance,
 					phases: checklist.phases.map((phase) => ({
 						...phase,
 						items: phase.items.map((item) => ({

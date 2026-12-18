@@ -462,51 +462,70 @@ type Guidance = SourcedRevision & {
 	} | null;
 };
 
+type GuidanceScope = "all" | "steps" | "references";
+
+const knowledgeItemsForDeal = (deal: Expression<string>) =>
+	sql`from knowledge_item i cross join lateral current_knowledge_revision(i.id) r cross join lateral (${accessibleRevisionSources}) source cross join lateral (${dealKnowledgeTraits(deal)}) traits`;
+
+const knowledgeScopeMatch = (workflowId: Expression<string>) =>
+	sql`(s.item_id, s.version) = (r.item_id, r.version) and i.kind <> 'workflow' and ${matchingKnowledgeTraits()} and (s.workflow_id is null or s.workflow_id = (${workflowId})::uuid) and (s.market_city is null or market_town_current(s.market_id, s.market_city)) and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)`;
+
+const unscopedRevision = sql`not exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))`;
+
 export const workflowGuidanceOf = (
 	deal: Expression<string>,
 	workflowId: Expression<string>,
-	workflowSteps: Expression<string[]>,
-) => sql<Guidance[]>`coalesce((
-	select jsonb_agg(to_jsonb(guidance) order by guidance.title, guidance.item_id, guidance.todo_key nulls first)
-	from (
-		select ${sourcedRevisionFields}, placement.todo_key, placement.conditions,
-			to_jsonb(exception) as override,
-			case when r.vendor_party_id is not null then jsonb_build_object(
-				'party_id', r.vendor_party_id, 'program', r.loan_program,
-				'chosen_deals', track.chosen, 'completed_deals', track.completed) end as lender
-		from knowledge_item i
-		cross join lateral current_knowledge_revision(i.id) r
-		cross join lateral (${accessibleRevisionSources}) source
-		cross join lateral (${dealKnowledgeTraits(deal)}) traits
-		cross join lateral (
-			select s.todo_key, jsonb_agg(to_jsonb(s) - array['id', 'item_id', 'version', 'todo_key',
-				'client_role', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id',
-				'created_at', 'changed_at'] order by s.id) as conditions
-			from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
-				and i.kind <> 'workflow' and ${matchingKnowledgeTraits()}
-				and (s.workflow_id is null or s.workflow_id = (${workflowId})::uuid)
-				and (s.todo_key is null or s.todo_key = any((${workflowSteps})::text[]))
-				and (s.market_city is null or market_town_current(s.market_id, s.market_city))
-				and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)
-			group by s.todo_key
-			union all
-			select null, '[]' where i.kind = 'workflow' or not exists (
-				select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
-		) placement
-		left join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception on true
-		left join lateral (
-			select count(*) as chosen, count(*) filter (where state.outcome = 'won'
-				or state.outcome is null and (state.phase_events[1]).phase in ('closed', 'invoiced')) as completed
-			from (
-				select dp.deal_id from deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
-				union
-				select dp.deal_id from imported_deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
-			) chosen join deal_state state on state.deal_id = chosen.deal_id
-		) track on r.vendor_party_id is not null
-		where i.kind not in ('lesson', 'playbook')
-			and (i.kind <> 'workflow' or i.id = (${workflowId})::uuid)
-	) guidance
-), '[]'::jsonb)`;
+	workflowSteps: Expression<string[]> | null,
+	scope: GuidanceScope = "all",
+) => {
+	const todoFilter =
+		scope === "steps"
+			? sql`and s.todo_key is not null and s.todo_key = any((${workflowSteps})::text[])`
+			: scope === "references"
+				? sql`and s.todo_key is null`
+				: sql`and (s.todo_key is null or s.todo_key = any((${workflowSteps})::text[]))`;
+	const fallback =
+		scope === "steps"
+			? sql`i.kind = 'workflow'`
+			: scope === "references"
+				? unscopedRevision
+				: sql`i.kind = 'workflow' or ${unscopedRevision}`;
+	const kindFilter =
+		scope === "references"
+			? sql`i.kind not in ('lesson', 'playbook', 'workflow')`
+			: sql`i.kind not in ('lesson', 'playbook') and (i.kind <> 'workflow' or i.id = (${workflowId})::uuid)`;
+	return sql<
+		Guidance[]
+	>`coalesce((select jsonb_agg(to_jsonb(guidance) order by guidance.title, guidance.item_id, guidance.todo_key nulls first) from (select ${sourcedRevisionFields}, placement.todo_key, placement.conditions, to_jsonb(exception) as override, case when r.vendor_party_id is not null then jsonb_build_object('party_id', r.vendor_party_id, 'program', r.loan_program, 'chosen_deals', track.chosen, 'completed_deals', track.completed) end as lender ${knowledgeItemsForDeal(deal)} cross join lateral (select s.todo_key, jsonb_agg(to_jsonb(s) - array['id', 'item_id', 'version', 'todo_key', 'client_role', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id', 'created_at', 'changed_at'] order by s.id) as conditions from knowledge_scope s where ${knowledgeScopeMatch(workflowId)} ${todoFilter} group by s.todo_key union all select null, '[]' where ${fallback}) placement left join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception on true left join lateral (select count(*) as chosen, count(*) filter (where state.outcome = 'won' or state.outcome is null and (state.phase_events[1]).phase in ('closed', 'invoiced')) as completed from (select dp.deal_id from deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id union select dp.deal_id from imported_deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id) chosen join deal_state state on state.deal_id = chosen.deal_id) track on r.vendor_party_id is not null where ${kindFilter}) guidance), '[]'::jsonb)`;
+};
+
+export const hasWorkflowReferencesOf = (
+	deal: Expression<string>,
+	workflowId: Expression<string>,
+) =>
+	sql<boolean>`exists (select ${knowledgeItemsForDeal(deal)} where i.kind not in ('lesson', 'playbook', 'workflow') and (exists (select from knowledge_scope s where ${knowledgeScopeMatch(workflowId)} and s.todo_key is null) or ${unscopedRevision}))`;
+
+export async function readDealWorkflowReferences(
+	db: Transaction<DB>,
+	deal: string,
+) {
+	const row = await db
+		.selectFrom("deal as target")
+		.crossJoinLateral(workflowForRead(sql.ref("target.id")))
+		.select([
+			sql<
+				Guidance[]
+			>`case when selected_workflow.workflow ->> 'state' = 'current' then ${workflowGuidanceOf(
+				sql.ref("target.id"),
+				sql<string>`selected_workflow.workflow ->> 'id'`,
+				null,
+				"references",
+			)} else '[]'::jsonb end`.as("reference_guidance"),
+		])
+		.where("target.id", "=", deal)
+		.executeTakeFirst();
+	return row ?? null;
+}
 
 export async function readWorkflowGuidance(
 	db: Transaction<DB>,

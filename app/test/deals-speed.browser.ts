@@ -38,8 +38,12 @@ async function openDeals(t: TestContext) {
     signedIn: true,
     nextDealSaves: false,
   };
-  const counts = { board: 0, writes: 0 };
-  const gates: { board: Gate | null; write: Gate | null } = { board: null, write: null };
+  const counts = { board: 0, deal: 0, writes: 0 };
+  const gates: { board: Gate | null; deal: Gate | null; write: Gate | null } = {
+    board: null,
+    deal: null,
+    write: null,
+  };
   const deal = () => ({
     id: data.actor === "joe" ? dealId : otherDealId,
     name: data.actor === "joe" ? data.name : dellDeal,
@@ -86,6 +90,8 @@ async function openDeals(t: TestContext) {
             return Response.json({ deal_id: dealId, change_id: 7 + counts.writes });
           }
           if (pathname === `/api/engine/deals/${dealId}`) {
+            counts.deal++;
+            await gates.deal?.promise;
             return Response.json({
               ...deal(),
               deal_id: dealId,
@@ -146,6 +152,7 @@ async function openDeals(t: TestContext) {
   });
   t.after(async () => {
     gates.board?.resolve();
+    gates.deal?.resolve();
     gates.write?.resolve();
     await server.close();
   });
@@ -207,7 +214,7 @@ async function openDeals(t: TestContext) {
     async leave() {
       await page.goto("about:blank");
     },
-    hold(kind: "board" | "write") {
+    hold(kind: "board" | "deal" | "write") {
       const gate = Promise.withResolvers<void>();
       gates[kind] = gate;
       return () => {
@@ -619,4 +626,18 @@ test("hovering or focusing a nav link prefetches that page's module once, never 
   await card(deals.page, joeDeal).waitFor();
   await nav("/vendors").hover();
   assert.deepEqual(await hints(), []);
+});
+
+test("opening a Deal link directly waits to load the board until the deal read settles", async (t) => {
+  const deals = await openDeals(t);
+  const releaseDeal = deals.hold("deal");
+  await deals.visit(`&deal=${dealId}`);
+  await expect.poll(() => deals.counts.deal).toBe(1);
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.equal(deals.counts.board, 0, "direct deal load must not contend with deal-room-board while deal detail runs");
+  releaseDeal();
+  await expect(deals.page.getByRole("heading", { name: joeDeal, exact: true })).toBeVisible();
+  await expect.poll(() => deals.counts.board).toBe(1);
 });

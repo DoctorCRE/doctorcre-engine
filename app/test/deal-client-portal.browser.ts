@@ -35,6 +35,7 @@ type PortalOptions = {
   overview?: boolean;
   collecting?: boolean;
   touch?: boolean;
+  lazyReferences?: boolean;
 };
 
 const confirmedUpload = "00000000-0000-4000-8000-00000000f301";
@@ -113,9 +114,12 @@ async function openPortal(
     overview = false,
     collecting = false,
     touch = false,
+    lazyReferences = false,
   }: PortalOptions = {},
 ) {
   const filings: unknown[] = [];
+  let referenceFetches = 0;
+  let failReferenceFetch = false;
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -191,7 +195,9 @@ async function openPortal(
         schema_version: "deal-checklist.v1",
         template_state: "current",
         workflow: { id: "00000000-0000-4000-8000-00000000d172", version: 1, state: "current" },
-        reference_guidance: [{ ...guidance, title: "Example metro vacancy" }],
+        ...(lazyReferences
+          ? { has_reference_guidance: true }
+          : { reference_guidance: [{ ...guidance, title: "Example metro vacancy" }] }),
         phases: [
           {
             id: "site_selection",
@@ -393,6 +399,11 @@ async function openPortal(
               },
             });
         }
+        if (path === `/api/engine/deals/${dealId}/workflow-references`) {
+          referenceFetches++;
+          if (failReferenceFetch) return Response.json({ error: "database_unavailable" }, { status: 503 });
+          return Response.json({ reference_guidance: [{ ...guidance, title: "Example metro vacancy" }] });
+        }
         if (path === `/api/engine/deals/${dealId}`)
           return Response.json({
             ...deal,
@@ -452,6 +463,10 @@ async function openPortal(
     channels,
     parityApprovals,
     filings,
+    referenceFetches: () => referenceFetches,
+    setFailReferenceFetch: (fail: boolean) => {
+      failReferenceFetch = fail;
+    },
     loseWorkflow: () => {
       workflowAvailable = false;
     },
@@ -939,7 +954,7 @@ test("a fresh portal downloads the saved copy even without a current workflow", 
 });
 
 test("the deal dialog labels stale attached guidance and references beside the dated evidence", async (t) => {
-  const { page } = await openPortal(t, { clientCopy: true });
+  const { page, referenceFetches } = await openPortal(t, { clientCopy: true });
   await page.getByRole("tab", { name: "Overview" }).click();
   // The Command Center keeps the deal path in Edit details.
   await page.getByRole("button", { name: "Edit details" }).click();
@@ -957,6 +972,40 @@ test("the deal dialog labels stale attached guidance and references beside the d
     await article.getByText("Example vacancy survey", { exact: true }).waitFor();
     await article.getByText("Aug 24, 2026", { exact: true }).waitFor();
   }
+  assert.equal(referenceFetches(), 0, "pre-populated reference_guidance renders without fetching");
+});
+
+test("Workflow references lazy-load on expand, recover from failure, and do not re-fetch", async (t) => {
+  const { page, referenceFetches, setFailReferenceFetch } = await openPortal(t, {
+    clientCopy: true,
+    lazyReferences: true,
+  });
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await page.getByRole("button", { name: "Review <space needs>" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review <space needs>" });
+  const summary = dialog.getByText("Workflow references", { exact: true });
+  await summary.waitFor();
+  assert.equal(referenceFetches(), 0, "references are not fetched before expanding disclosure");
+
+  setFailReferenceFetch(true);
+  await summary.click();
+  await dialog.getByText("Workflow references are unavailable right now.", { exact: true }).waitFor();
+  assert.equal(referenceFetches(), 1);
+  assert.equal(await dialog.getByText(/database_unavailable|503/).count(), 0);
+
+  setFailReferenceFetch(false);
+  await dialog.getByRole("button", { name: "Try again", exact: true }).click();
+  const reference = dialog
+    .getByRole("article")
+    .filter({ has: page.getByRole("heading", { name: "Example metro vacancy", exact: true }) });
+  await reference.getByText("20%", { exact: true }).waitFor();
+  assert.equal(referenceFetches(), 2);
+
+  await summary.click();
+  await summary.click();
+  await reference.getByText("20%", { exact: true }).waitFor();
+  assert.equal(referenceFetches(), 2, "re-opening disclosure reuses loaded references");
 });
 
 for (const [name, closed, recordedMarket, expectedMarket] of [

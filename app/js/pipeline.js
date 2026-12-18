@@ -844,7 +844,7 @@ function renderPlan(detail) {
     reload: () => refreshPanel({ changed: true }), plan: detail.plan, deal: detail.deal.id,
     phase: columnByValue(detail.deal.phase)?.slug, steps: detail.next_actions || [],
     active: !isClosedDeal(detail.deal) && detail.deal.operating_state !== 'parked',
-    kind: detail.deal.kind, canSave: state.nextDealSaves, statusHost: $('workspacePlanStatus'),
+    kind: detail.deal.kind, canSave: panelSaves(detail), statusHost: $('workspacePlanStatus'),
     openWorkflow: detail.checklist?.workflow?.state === 'current' ? {
       items: new Set(detail.checklist.phases?.flatMap(phase => phase.items.filter(todo => todo.position != null).map(todo => todo.id))),
       open: showWorkflowTodo,
@@ -1420,6 +1420,7 @@ function dealTarget(deal) {
   return { kind: 'deal', id: deal.id, label: dealName(deal.name) };
 }
 
+const panelSaves = (detail = state.panelDetail) => state.nextDealSaves || detail?.next_deal_saves === true;
 function canAddDealDate(detail) {
   return detail?.next_deal_saves === true && Number.isSafeInteger(detail.deal.seen);
 }
@@ -1728,7 +1729,7 @@ async function runFollowUp(operationKey, step) {
   if (['add-deal-note', 'set-next-step', 'record-deal-item', 'complete-deal-item', 'add-critical-date'].includes(step.verb)) {
     const deal = (state.panelDeal === args.deal ? state.panelDetail?.deal : state.deals.get(args.deal)) ?? step.reviewed;
     const seen = pending ? pending.request.seen_change_id
-      : step.verb === 'add-critical-date' && !state.nextDealSaves ? undefined : deal?.seen;
+      : step.verb === 'add-critical-date' && !panelSaves() ? undefined : deal?.seen;
     if (Number.isSafeInteger(seen)) {
       args = step.verb === 'add-deal-note' ? dealNoteArgs(args, seen, pending, new Date().toISOString()) : { ...args, seen_change_id: seen };
     }
@@ -2916,7 +2917,7 @@ function dueDateHtml(day, today) {
 function undoInvoiceClose() {
   const deal = state.panelDetail?.deal;
   const invoice = invoiceClose(deal);
-  if (!state.nextDealSaves || !invoice) return;
+  if (!panelSaves() || !invoice) return;
   return runFollowUp(`invoice-undo:${invoice.event_id}`, {
     verb: 'undo-invoice-close', summary: 'Undo invoice close',
     args: { deal: deal.id, invoice_id: invoice.event_id, seen_change_id: deal.seen },
@@ -3910,16 +3911,17 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const parker = fromEngine && parked ? parkingAttributionHtml(d) : '';
   const parkingNote = concise(parkingNoteText(d));
   const nextParking = detail.next_deal_saves === true;
+  const nextSaves = panelSaves(detail);
   const engineSaves = nextParking || dealsSaveToEngine();
   const parkingSummary = nextParking && parked ? parkingDetailsHtml(d)
     : parkingNote ? [el("p", null, parkingNote), parker] : parker || el("p", null, "Parked");
-  const controlsAvailable = (state.deals.has(d.id) || (state.nextDealSaves && Number.isSafeInteger(d.seen))) && !ended;
+  const controlsAvailable = (state.deals.has(d.id) || (nextSaves && Number.isSafeInteger(d.seen))) && !ended;
   const canAddCriticalDate = canAddDealDate(detail);
   const phaseMove = !fromEngine && !ended ? automaticMoveNode(el, d) : '';
   const stepsHtml = (tail = '') => el("section", { "class": "deal-opening-snapshot", "aria-label": "Deal snapshot" },
     el("div", { "data-detail-read": "step-overview" },
       "\n      ",
-      invoiceCloseNodes(el, d, state.nextDealSaves),
+      invoiceCloseNodes(el, d, nextSaves),
       "\n      ",
       phaseMove ? el("div", { "data-phase-move": "", "aria-live": "polite" }, phaseMove) : '',
       "\n      ",
@@ -3977,7 +3979,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     ) : '',
   );
   const datesHtml = [
-    criticalDateNodes(el, detail, Date.now(), state.nextDealSaves && Number.isSafeInteger(d.seen), canAddCriticalDate),
+    criticalDateNodes(el, detail, Date.now(), nextSaves && Number.isSafeInteger(d.seen), canAddCriticalDate),
     "\n    ",
     el("div", { "data-detail-read": "add-critical-date", "data-available": canAddCriticalDate },
       canAddCriticalDate ? criticalDateFormHtml() : '',
@@ -4006,7 +4008,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     el("div", { "class": "deal-parked-line notice", "data-tone": "hold", "data-detail-read": "parked" },
       parked ? [parkingSummary, controlsAvailable ? el("button", { "type": "button", "class": "btn", "data-revive": d.id }, "Revive") : ''] : '',
     ),
-    el("div", { "data-detail-read": "invoice-close" }, invoiceCloseNodes(el, d, state.nextDealSaves)),
+    el("div", { "data-detail-read": "invoice-close" }, invoiceCloseNodes(el, d, nextSaves)),
     engineMode ? el("div", { "id": "dealHeldInvoices" }) : '',
     el("div", { "id": "dealCommandCenter", "class": "deal-command-center" }),
     overviewDialogHtml("dealDetailsDialog", "Deal details",
@@ -5531,7 +5533,7 @@ function wire() {
       return;
     }
     const date = e.target.dataset.dateDecision;
-    if (date && state.nextDealSaves && Number.isSafeInteger(state.panelDetail?.deal?.seen)) {
+    if (date && panelSaves() && Number.isSafeInteger(state.panelDetail?.deal?.seen)) {
       const decision = e.submitter?.value;
       const reason = String(form.get('reason') || '').trim();
       if (decision !== 'confirm' && (!['done', 'dropped', 'passed'].includes(decision) || !reason)) {
@@ -5684,7 +5686,9 @@ async function boot() {
   document.documentElement.removeAttribute('data-first-paint');
   const linkedDeal = incomingScope.get('deal');
   const opening = linkedDeal && openWorkspace(linkedDeal);
-  const board = loadBoard();
+  const board = opening
+    ? opening.catch(error => reportDealFailure('open deal', error)).then(() => loadBoard())
+    : loadBoard();
   if (!linkedDeal && !requestedAdd && incomingScope.has('renew')) void board.then(reviewRenewal);
   if (requestedAdd && !linkedDeal) void board.then(() => {
     if (requestedAdd && !openQuickAddForm(requestedAdd) && state.boardRead)
