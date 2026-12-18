@@ -1,16 +1,12 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { HeldSteps } from "../shared/deals.ts";
-import { Refusal, refuse } from "./answer.ts";
-import { failureKind } from "./failure.ts";
 import { checkInWording } from "./home-steps.ts";
-import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
-import type { NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER, stampNextSave } from "./next-save.ts";
+import { answerStampedRead, type NextSaveEnv } from "./next-door.ts";
+import { ACTING_USER } from "./next-save.ts";
 import { automaticResolutions, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
-import { SaveRefusal } from "./save.ts";
 
 const heldSteps = (tx: Transaction<DB>) =>
 	tx
@@ -102,20 +98,5 @@ export async function readHeldSteps(tx: Transaction<DB>): Promise<HeldSteps> {
 
 export const heldStepReviews = new Hono<NextSaveEnv>().get(
 	"/home/held-steps",
-	async (c) => {
-		const reader = c.env.DATABASE;
-		if (!reader) return refuse(c, new Refusal(503, "database_unavailable"));
-		try {
-			return c.json(
-				await nextTransaction(reader.connectionString, "read", async (tx) => {
-					await stampNextSave(tx, c.get("stamp"));
-					return readHeldSteps(tx);
-				}),
-			);
-		} catch (error) {
-			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
-			console.warn("held steps read failed:", failureKind(error));
-			return refuse(c, new Refusal(503, "database_unavailable"));
-		}
-	},
+	(c) => answerStampedRead(c, readHeldSteps, { mode: "read" }),
 );

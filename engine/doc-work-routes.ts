@@ -31,33 +31,25 @@ import type { SnapshotBundle } from "./home-inbox.ts";
 import { approvedReplyWorkSql } from "./home-inbox-review.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
-import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import {
+	answerNextSave,
+	answerStampedRead,
+	type NextSaveEnv,
+} from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { markSentVerb } from "./opportunities/doc-weekly.ts";
 import { SaveRefusal } from "./save.ts";
 
-async function readWork<T>(
+function readWork(
 	c: Context<NextSaveEnv>,
-	read: Parameters<typeof nextTransaction<T>>[2],
+	read: (tx: Transaction<DB>) => Promise<unknown>,
 	contentType?: string,
 ) {
 	c.header("Cache-Control", "private, no-store");
 	c.header("Vary", "Accept");
-	const connection = c.env.DATABASE_WRITER?.connectionString;
-	if (!connection) return refuse(c, new Refusal(503, "database_unavailable"));
-	try {
-		return c.json(
-			await nextTransaction(connection, "job", async (tx) => {
-				await stampNextSave(tx, c.get("stamp"));
-				return read(tx);
-			}),
-			200,
-			contentType ? { "Content-Type": contentType } : undefined,
-		);
-	} catch (error) {
-		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
-		throw error;
-	}
+	return answerStampedRead(c, read, {
+		headers: contentType ? { "Content-Type": contentType } : undefined,
+	});
 }
 
 export async function readRankedOwnerReads(

@@ -21,13 +21,14 @@ import {
 	undoEffect,
 } from "./deals/call-capture.ts";
 import { recordSignal } from "./doc-preference-learning.ts";
-import { failureKind } from "./failure.ts";
 import { handledHomeNotes } from "./home-doc-notes.ts";
 import { homeDayAt } from "./home-steps.ts";
-import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
-import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { stampNextSave } from "./next-save.ts";
+import {
+	answerNextSave,
+	answerStampedRead,
+	type NextSaveEnv,
+} from "./next-door.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import { fit, fitting, isOneOf, isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
@@ -233,30 +234,16 @@ export const docHandledRoutes = new Hono<
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["day"] }),
 			);
-		const writer = c.env.DATABASE_WRITER;
-		if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
-		try {
-			const result = await nextTransaction(
-				writer.connectionString,
-				"job",
-				async (tx) => {
-					await stampNextSave(tx, c.get("stamp"));
-					return handled(
-						tx,
-						day,
-						view === "updates",
-						!c.get("partnerSession")?.readOnly &&
-							!c.get("stamp").job &&
-							!c.req.queries("cover"),
-					);
-				},
-			);
-			return c.json(result);
-		} catch (error) {
-			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
-			console.warn("Handled updates read failed:", failureKind(error));
-			return refuse(c, new Refusal(503, "database_unavailable"));
-		}
+		return answerStampedRead(c, (tx) =>
+			handled(
+				tx,
+				day,
+				view === "updates",
+				!c.get("partnerSession")?.readOnly &&
+					!c.get("stamp").job &&
+					!c.req.queries("cover"),
+			),
+		);
 	})
 	.post("/handled/undo", (c) =>
 		answerNextSave(c, "undo-handled-mail", parseUndo, undo, 200, undefined, {

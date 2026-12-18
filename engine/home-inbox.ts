@@ -29,7 +29,6 @@ import {
 } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import { practiceContactHeld } from "./contact-holds.ts";
-import { failureKind } from "./failure.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	approvedReplyWork,
@@ -89,10 +88,9 @@ import {
 import { contactSummary } from "./leads/follow-up-reads.ts";
 import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
 import { pendingInquiryCount } from "./marketing/inquiries/policy.ts";
-import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
-import type { NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER, stampNextSave } from "./next-save.ts";
+import { answerStampedRead, type NextSaveEnv } from "./next-door.ts";
+import { ACTING_USER } from "./next-save.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
 import { earlyConfirmedLeadChange } from "./opportunities/timing.ts";
@@ -100,7 +98,6 @@ import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { ActivityContact } from "./plain-activity.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
-import { SaveRefusal } from "./save.ts";
 import { affiliationOn } from "./vendors/meetings-calendar.ts";
 
 const LIMIT = 1000;
@@ -1746,25 +1743,14 @@ export async function actingOwner(tx: Transaction<DB>) {
 export async function homeDealDecisions(c: Context<NextSaveEnv>) {
 	const invalid = checkFields(new URL(c.req.url).searchParams, []);
 	if (invalid) return refuse(c, invalid);
-	const writer = c.env.DATABASE_WRITER;
-	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
-	try {
-		const result = await nextTransaction(
-			writer.connectionString,
-			"job",
-			async (tx) => {
-				await stampNextSave(tx, c.get("stamp"));
-				return readHomeDealDecisions(
-					tx,
-					await actingOwner(tx),
-					new Date().toISOString(),
-				);
-			},
-		);
-		return c.json(result, 200, { "Cache-Control": "private, no-store" });
-	} catch (error) {
-		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
-		console.warn("Deal decisions read failed:", failureKind(error));
-		return refuse(c, new Refusal(503, "database_unavailable"));
-	}
+	return answerStampedRead(
+		c,
+		async (tx) =>
+			readHomeDealDecisions(
+				tx,
+				await actingOwner(tx),
+				new Date().toISOString(),
+			),
+		{ headers: { "Cache-Control": "private, no-store" } },
+	);
 }

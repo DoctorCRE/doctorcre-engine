@@ -36,9 +36,12 @@ import { docLinkCredential } from "./doc-link-routes.ts";
 import { recentWorkSignals } from "./doc-preference-learning.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { failureKind, sqlState } from "./failure.ts";
-import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
-import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import {
+	answerNextSave,
+	answerStampedRead,
+	type NextSaveEnv,
+} from "./next-door.ts";
 import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { lockDraftConversation, replyEvidence } from "./reply-drafts.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
@@ -807,21 +810,15 @@ async function retryDocWork(tx: Tx, id: string) {
 }
 
 export const docWorkRoutes = new Hono<NextSaveEnv>()
-	.get("/work", async (c) => {
+	.get("/work", (c) => {
 		c.header("Cache-Control", "private, no-store");
 		c.header("Vary", "Accept");
-		const connection = c.env.DATABASE_WRITER?.connectionString;
-		if (!connection) return c.json({ error: "database_unavailable" }, 503);
 		const includeWeekly = acceptsWeeklyDocWork(c.req.header("Accept"));
-		const data = await nextTransaction(connection, "job", async (tx) => {
-			await stampNextSave(tx, c.get("stamp"));
-			return listWork(tx, includeWeekly);
+		return answerStampedRead(c, (tx) => listWork(tx, includeWeekly), {
+			headers: includeWeekly
+				? { "Content-Type": docWorkWeeklyMediaType }
+				: undefined,
 		});
-		return c.json(
-			data,
-			200,
-			includeWeekly ? { "Content-Type": docWorkWeeklyMediaType } : undefined,
-		);
 	})
 	.post("/work/:id/retry", (c) =>
 		answerNextSave<DocWorkRetryRequest & { id: string }>(

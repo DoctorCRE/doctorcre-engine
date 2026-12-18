@@ -35,16 +35,18 @@ type OwnerHead = {
 	ranked: Awaited<ReturnType<typeof readRankedOwnerReads>>;
 };
 
+const api = "/api/engine/";
+
 // A failed read is left out, so the App asks its own route for it.
-async function put<T>(
-	reads: Reads,
-	tx: Tx,
-	path: string,
-	read: () => Promise<T>,
-) {
-	const result = await isolate(tx, read, undefined, path);
-	if (result != null && !(result instanceof Refusal)) reads[path] = result;
-	return result;
+function boot(tx: Tx) {
+	const reads: Reads = {};
+	const put = async <T>(path: string, read: () => Promise<T>) => {
+		const result = await isolate(tx, read, undefined, path);
+		if (result != null && !(result instanceof Refusal))
+			reads[api + path] = result;
+		return result;
+	};
+	return { reads, put };
 }
 
 async function readOwner(
@@ -53,7 +55,7 @@ async function readOwner(
 	readOnly: boolean,
 	head: (value: OwnerHead | undefined) => void,
 ) {
-	const reads: Reads = {};
+	const { reads, put } = boot(tx);
 	const owner = await actingOwner(tx);
 	const doc = readOnly
 		? undefined
@@ -64,17 +66,13 @@ async function readOwner(
 		undefined,
 	);
 	head(ranked && (readOnly || doc) ? { doc, ranked } : undefined);
-	await put(reads, tx, "/api/engine/doc/work/ready", () =>
+	await put("doc/work/ready", () =>
 		listReadyDocWork(tx, { includeWeekly: true }),
 	);
-	await put(reads, tx, "/api/engine/doc/work", () => listWork(tx, true));
-	await put(reads, tx, "/api/engine/doc/work/pause-offers", () =>
-		docWorkPauseOffers(tx),
-	);
-	await put(reads, tx, "/api/engine/doc/deal-decisions", () =>
-		readHomeDealDecisions(tx, owner, at),
-	);
-	await put(reads, tx, "/api/engine/doc/handled?view=updates", () =>
+	await put("doc/work", () => listWork(tx, true));
+	await put("doc/work/pause-offers", () => docWorkPauseOffers(tx));
+	await put("doc/deal-decisions", () => readHomeDealDecisions(tx, owner, at));
+	await put("doc/handled?view=updates", () =>
 		handled(tx, undefined, true, !readOnly),
 	);
 	return reads;
@@ -88,7 +86,7 @@ async function readPartner(
 	head: Promise<OwnerHead | undefined>,
 	deals: boolean,
 ) {
-	const reads: Reads = {};
+	const { reads, put } = boot(db);
 	const owner = async () => {
 		const ready = await head;
 		if (!ready) throw new Error("Owner reads unavailable");
@@ -99,24 +97,19 @@ async function readPartner(
 		() => readSnapshotBundle(db, id, at),
 		undefined,
 	);
-	await put(
-		reads,
-		db,
-		"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6",
-		async () => {
-			const { doc, ranked } = await owner();
-			return readHomeInbox(db, id, "home-inbox.v6", at, {
-				bundle: snapshot,
-				...(doc
-					? {
-							doc: Promise.resolve(doc),
-							loadApprovedWork: async () => ranked.approvedWork,
-						}
-					: { approvedWork: ranked.approvedWork }),
-			});
-		},
-	);
-	await put(reads, db, "/api/engine/doc/work/ranked", async () => {
+	await put("home/inbox?view=dashboard&contract=home-inbox.v6", async () => {
+		const { doc, ranked } = await owner();
+		return readHomeInbox(db, id, "home-inbox.v6", at, {
+			bundle: snapshot,
+			...(doc
+				? {
+						doc: Promise.resolve(doc),
+						loadApprovedWork: async () => ranked.approvedWork,
+					}
+				: { approvedWork: ranked.approvedWork }),
+		});
+	});
+	await put("doc/work/ranked", async () => {
 		const { ranked } = await owner();
 		return readRankedDesk(
 			db,
@@ -128,27 +121,21 @@ async function readPartner(
 			snapshot,
 		);
 	});
-	const today = await put(reads, db, "/api/engine/home/today", () =>
-		readHomeToday(db, id, "all", at),
-	);
+	const today = await put("home/today", () => readHomeToday(db, id, "all", at));
 	if (today && !(today instanceof Refusal)) {
 		const day = today.meetings.agenda_date;
 		await put(
-			reads,
-			db,
-			`/api/engine/calendar/meetings?${new URLSearchParams({ from: day, to: day })}`,
+			`calendar/meetings?${new URLSearchParams({ from: day, to: day })}`,
 			() => readCalendarMeetings(db, id, { from: day, to: day }, at),
 		);
 	}
-	await put(reads, db, "/api/engine/home/held-steps", () => readHeldSteps(db));
+	await put("home/held-steps", () => readHeldSteps(db));
 	if (deals)
-		await put(reads, db, "/api/engine/calendar/critical-dates", () =>
+		await put("calendar/critical-dates", () =>
 			readNextCalendarDates(db, id, at),
 		);
-	await put(reads, db, "/api/engine/deals/home-context", () =>
-		readHomeDeals(db),
-	);
-	await put(reads, db, "/api/engine/lead-management/outreach/daily-batch", () =>
+	await put("deals/home-context", () => readHomeDeals(db));
+	await put("lead-management/outreach/daily-batch", () =>
 		readDailyOutreach(db, id),
 	);
 	return reads;
