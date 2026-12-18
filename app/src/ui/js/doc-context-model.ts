@@ -1,7 +1,7 @@
-import { businessDay, isoTimestamp, parseBusinessDate, parseTimestamp } from "../../../js/business-date.js";
-import { partnerName, withoutRecordCodes } from "../../../js/visual-system.js";
+import { businessDay, isoTimestamp, parseBusinessDate, parseTimestamp } from "./business-date.ts";
 import { compareInstants } from "./change-receipts.ts";
 import { leadName } from "./leads-model.ts";
+import { partnerName, withoutRecordCodes } from "./visual-system.ts";
 
 // App-owned, ephemeral context. Values come from the same authorized responses
 // as the page; names and screen text never resolve an identity or authorize work.
@@ -603,8 +603,9 @@ export function createDocContext({ page: initialPage = "home", now }: { page?: D
       emit();
       return records !== null;
     },
-    fail(ticket: DocContextTicket | null | undefined, error: { status?: unknown; code?: unknown } = {}) {
-      if (error.status === 401 || error.status === 403 || error.code === "authentication_required") {
+    fail(ticket: DocContextTicket | null | undefined, error: unknown = {}) {
+      const { status, code } = isRecord(error) ? error : {};
+      if (status === 401 || status === 403 || code === "authentication_required") {
         clear();
         return;
       }

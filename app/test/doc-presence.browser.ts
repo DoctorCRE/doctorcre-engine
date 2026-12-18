@@ -73,7 +73,7 @@ type SetupOptions = {
   engine?: typeof chromium;
 };
 const root = new URL("../", import.meta.url);
-const contract = (await import("../js/routes.js")).routeContract;
+const contract = (await import("../src/ui/js/routes.ts")).routeContract;
 async function setup(
   t: TestContext,
   { width = 1440, motion = "no-preference", onRoute, engine = chromium }: SetupOptions = {},
@@ -87,7 +87,7 @@ async function setup(
     window.addEventListener(
       "DOMContentLoaded",
       () => {
-        void import(new URL("/js/doc-context.js", location.href).href).then(
+        void import(new URL("/js/ui-doc-context.generated.js", location.href).href).then(
           ({ pageDocContext }: { pageDocContext: DocContext }) => {
             window.docContext = pageDocContext;
           },
@@ -173,7 +173,7 @@ async function setup(
 
 const readContext = (page: Page) =>
   page.evaluate(async () => {
-    const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+    const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/ui-doc-context.generated.js"));
     return pageDocContext.snapshot();
   });
 // Native close is queued separately from the key press. Wait for the product
@@ -298,7 +298,9 @@ test("close readiness waits until queued context cleanup finishes", async (t) =>
   await goto("/leads?mode=live");
   await page.locator(".lead-open").first().click();
   await page.evaluate(async () => {
-    const { pageDocContext: c }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+    const { pageDocContext: c }: { pageDocContext: DocContext } = await import(
+      String("/js/ui-doc-context.generated.js")
+    );
     const select = c.select;
     c.select = (kind, id) => (id === null ? setTimeout(() => select(kind, id), 250) : select(kind, id));
   });
@@ -533,7 +535,9 @@ test("R13/R18 incomplete conversation reports unknown recent activity in the ret
     return c?.ready && c.active?.activityComplete === false;
   });
   const answer = await page.evaluate(async (id) => {
-    const { pageDocContext: c }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+    const { pageDocContext: c }: { pageDocContext: DocContext } = await import(
+      String("/js/ui-doc-context.generated.js")
+    );
     const {
       docAnswer,
     }: {
@@ -613,7 +617,9 @@ test("R18 a held Search response cannot publish under a later query scope", asyn
   });
   await page.goto("https://app.doctorcre.com/search");
   await page.evaluate(async () => {
-    const { pageDocContext: c }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+    const { pageDocContext: c }: { pageDocContext: DocContext } = await import(
+      String("/js/ui-doc-context.generated.js")
+    );
     const finish = c.finish;
     c.finish = (ticket, ...args) => {
       const result = finish(ticket, ...args);

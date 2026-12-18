@@ -1,6 +1,6 @@
 // Shared presentation preferences, notification badge and local page tabs.
 // The app shell owns header controls. Legacy preference keys migrate on entry.
-import { DEFAULT_PREFERENCES, preferenceAttributes, resolvePreferences } from "./visual-system.js";
+import { DEFAULT_PREFERENCES, preferenceAttributes, resolvePreferences } from "./ui-visual-system.generated.js";
 import { mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 
 export const PREFERENCES_KEY = "doctorcre.visual-preferences";

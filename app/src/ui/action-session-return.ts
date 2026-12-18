@@ -1,4 +1,4 @@
-import { sessionReturnPath } from "../../js/routes.js";
+import { sessionReturnPath } from "./js/routes.ts";
 
 const returnTo = new URL(location.href).searchParams.get("return_to");
 const login = document.querySelector('a[href="/auth/login"]');

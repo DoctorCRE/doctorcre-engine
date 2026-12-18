@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Browser, Page } from "playwright";
 import { chromium as driver } from "playwright";
-import { withoutRecordCodes } from "../js/visual-system.js";
+import { withoutRecordCodes } from "../src/ui/js/visual-system.ts";
 import { parseMeetingPage, researchReason } from "../src/ui/vendor-meetings-client.ts";
 import { launchProofBrowser, readAppRelease } from "./app-release-reader.ts";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";

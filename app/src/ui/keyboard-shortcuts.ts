@@ -1,5 +1,5 @@
-import { navigationItems } from "../../js/routes.js";
 import { reportAppFailure } from "./failure-report.ts";
+import { navigationItems } from "./js/routes.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
 
 // One owner for the app shell's single-key shortcuts: 'g' sequences, '/',

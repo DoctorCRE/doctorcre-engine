@@ -114,7 +114,9 @@ async function seedPrivate(page: Page) {
       JSON.stringify([{ name: "Joe private query", query: "Joe private intention" }]),
     );
     sessionStorage.setItem("doctorcre-tour-pending-v1", "Joe private editor");
-    const { offlineTourSession }: OfflineTourSessionModule = await import(String("/js/offline-tour-session.js"));
+    const { offlineTourSession }: OfflineTourSessionModule = await import(
+      String("/js/ui-offline-tour-session.generated.js")
+    );
     offlineTourSession(window).save({ scope: "Joe-scope", userRef: "joe", tourId: "Joe-tour" });
     const { createDayStore }: DayStoreModule = await import(String("/js/ui-tour-day-store.generated.js"));
     window.previousStore = createDayStore(indexedDB);
@@ -130,7 +132,9 @@ async function seedPrivate(page: Page) {
 }
 async function assertPreviousSessionRetired(page: Page) {
   const state = await page.evaluate(async () => {
-    const { offlineTourSession }: OfflineTourSessionModule = await import(String("/js/offline-tour-session.js"));
+    const { offlineTourSession }: OfflineTourSessionModule = await import(
+      String("/js/ui-offline-tour-session.generated.js")
+    );
     const records = await new Promise<DraftRecord[]>((resolve, reject) => {
       const req = indexedDB.open("doctorcre-tour-day-drafts-v1", 1);
       req.onerror = reject;
@@ -183,7 +187,9 @@ test("S1 browser: sign-out retires both tabs and offline access while retaining 
   await assertPreviousSessionRetired(other);
   await app.context.setOffline(true);
   const restored = await other.evaluate(async () => {
-    const { offlineTourSession }: OfflineTourSessionModule = await import(String("/js/offline-tour-session.js"));
+    const { offlineTourSession }: OfflineTourSessionModule = await import(
+      String("/js/ui-offline-tour-session.generated.js")
+    );
     return offlineTourSession(window).read("Joe-tour");
   });
   assert.equal(restored, null);

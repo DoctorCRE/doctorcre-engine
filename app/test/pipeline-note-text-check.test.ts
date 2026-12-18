@@ -7,8 +7,8 @@ type PipelineModel = {
 function isPipelineModel(value: unknown): value is PipelineModel {
   return typeof value === "object" && value !== null && "noteText" in value && typeof value.noteText === "function";
 }
-const pipelineModel: unknown = await import(import.meta.resolve("../js/pipeline-model.js"));
-if (!isPipelineModel(pipelineModel)) throw new Error("Missing expected exports from ../js/pipeline-model.js");
+const pipelineModel: unknown = await import(import.meta.resolve("../src/ui/js/pipeline-model.ts"));
+if (!isPipelineModel(pipelineModel)) throw new Error("Missing expected exports from ../src/ui/js/pipeline-model.ts");
 const { noteText } = pipelineModel;
 
 type LocalDealsModel = {

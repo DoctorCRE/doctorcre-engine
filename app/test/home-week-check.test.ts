@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { meetingTime } from "../js/business-date.js";
+import { meetingTime } from "../src/ui/js/business-date.ts";
 import { moduleExports, required } from "./home-check-support.ts";
 
 type Meeting = { title: string; start: string; all_day: boolean; attendee_count?: number; location?: string | null };

@@ -15,7 +15,7 @@ const navigationModule: unknown = await import(import.meta.resolve("../js/naviga
 const { navigationItems, appShellMarkup, activeDestination, mountNavigation } = navigationModule as NavigationModule;
 
 const root = new URL("../", import.meta.url);
-const routes = (await import("../js/routes.js")).routeContract.routes;
+const routes = (await import("../src/ui/js/routes.ts")).routeContract.routes;
 const pages = [...new Set(Object.values(routes))];
 const expected = navigationItems.map((item) => item.label);
 

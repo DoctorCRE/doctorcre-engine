@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { type SpendMeasure, spendKnown } from "../../../shared/marketing-ads.ts";
 import { MARKETING_ATTRIBUTION_ORIGINS, type MarketingAttribution } from "../../../shared/marketing-attribution.ts";
-import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
+import { BUSINESS_TIME_ZONE } from "./js/business-date.ts";
 
 // Zod probes dynamic code support when constructing object schemas.
 z.config({ jitless: true });

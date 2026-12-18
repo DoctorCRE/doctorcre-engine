@@ -1698,7 +1698,7 @@ for (const outcome of ["success", "stale", "missing-version", "changed-before-su
     });
     try {
       await componentDocument(page, server.origin, {
-        html: '<!doctype html><html><head><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/app.css"><link rel="stylesheet" href="/css/call-review.css"></head><body><script type="module">import "/js/doc-context.js";</script></body></html>',
+        html: '<!doctype html><html><head><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/app.css"><link rel="stylesheet" href="/css/call-review.css"></head><body><script type="module">import "/js/ui-doc-context.generated.js";</script></body></html>',
         dispose: (page) => page.evaluate(() => window.guide?.dispose()),
       });
       await page.evaluate(async (sessionId) => {
@@ -1827,7 +1827,7 @@ for (const width of [390, 1440])
         });
         try {
           await componentDocument(page, server.origin, {
-            html: '<!doctype html><html><head><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/app.css"><link rel="stylesheet" href="/css/call-review.css"></head><body><script type="module">import "/js/doc-context.js";</script></body></html>',
+            html: '<!doctype html><html><head><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/app.css"><link rel="stylesheet" href="/css/call-review.css"></head><body><script type="module">import "/js/ui-doc-context.generated.js";</script></body></html>',
             dispose: (p) => p.evaluate(() => window.guide.dispose()),
           });
           await page.evaluate((theme) => {

@@ -18,8 +18,8 @@ import type {
   KnowledgeList as List,
   KnowledgeRevisionKey as RevisionKey,
 } from "../../../shared/knowledge.ts";
-import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { openDoc, setDocFocus } from "./doc-companion.ts";
+import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { Coverage } from "./knowledge-coverage.tsx";
 import { PracticeDiagnostics } from "./knowledge-diagnostics.tsx";
 import { SourceChanges } from "./knowledge-manifest.tsx";

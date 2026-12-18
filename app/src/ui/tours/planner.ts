@@ -1,7 +1,7 @@
-import { dealsSaveToEngine } from "../../../js/boot-mode.js";
-import { onDialogClosed } from "../../../js/dialog-lifecycle.js";
-import { pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "../../../js/doc-context.js";
 import { mountAutoRefresh, updatedLabel } from "../js/auto-refresh.ts";
+import { dealsSaveToEngine } from "../js/boot-mode.ts";
+import { onDialogClosed } from "../js/dialog-lifecycle.ts";
+import { pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "../js/doc-context.ts";
 import { createPlannerClient, type TourSummary, validateTourDetail, validateTourList } from "./planner-client.ts";
 import { tourGroups } from "./planner-model.ts";
 import { cheatSheetText, tourDisplayName } from "./tour-format.ts";

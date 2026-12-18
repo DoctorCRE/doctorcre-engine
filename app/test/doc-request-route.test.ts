@@ -5,7 +5,7 @@ import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 const deepLinkModule: unknown = await import(new URL("../js/notifications-model.js", import.meta.url).href);
 const navigation: unknown = await import(new URL("../js/navigation.js", import.meta.url).href);
-const routeModule: unknown = await import(new URL("../js/routes.js", import.meta.url).href);
+const routeModule: unknown = await import(new URL("../src/ui/js/routes.ts", import.meta.url).href);
 
 type DeepLinkModule = { deepLinkView(path: string): { href: string | null; routed: boolean } };
 function isDeepLinkModule(value: unknown): value is DeepLinkModule {

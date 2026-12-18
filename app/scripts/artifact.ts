@@ -54,7 +54,7 @@ const BUILDER_INPUTS = [
   "scripts/asset-versions.ts",
   "package-lock.json",
 ];
-const ROUTE_CONTRACT = "js/routes.js";
+const ROUTE_CONTRACT = "src/ui/js/routes.ts";
 const SHA = /^[0-9a-f]{64}$/;
 
 const digest = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
@@ -162,7 +162,7 @@ function routeContractField(declaration: ObjectExpression, key: string): string 
 }
 
 function routeContractVersion(content: Buffer): { schema: string; version: string } {
-  const ast = parseJavaScript(content.toString("utf8"), { sourceType: "module" });
+  const ast = parseJavaScript(content.toString("utf8"), { sourceType: "module", plugins: ["typescript"] });
   const declaration = ast.program.body
     .flatMap((node) =>
       node.type === "ExportNamedDeclaration" && node.declaration?.type === "VariableDeclaration"

@@ -1,5 +1,5 @@
 import { createLiveClient } from "./live-client.js";
-import { resolveDealroomBoot } from "./boot-mode.js";
+import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { createLeadBoardClient } from './leads-client.js';
 import { mountIdealClientProfile } from './ui-ideal-client-profile.generated.js';
 import { mountCharts } from "./charts.js";

@@ -1,6 +1,6 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { businessDay } from "../../js/business-date.js";
+import { businessDay } from "../../src/ui/js/business-date.ts";
 
 const today = businessDay();
 

@@ -766,7 +766,7 @@ test("Leads asks for leads without waiting for the identity check", async (t) =>
   assert.equal(
     await page.evaluate(
       async (path) => (await import(path)).pageDocContext.snapshot().records.length,
-      "/js/doc-context.js",
+      "/js/ui-doc-context.generated.js",
     ),
     0,
     "Ask Doc gets no leads before the identity check answers",

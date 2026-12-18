@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import type { Page, Route } from "playwright";
 import { chromium } from "./browser-harness.ts";
@@ -19,13 +19,12 @@ for (const width of [390, 1440])
       t.after(() => browser.close());
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
       // Keep board reads synthetic; exercise the real live writer at the form seam.
-      const source = await readFile(new URL("../js/client.js", import.meta.url), "utf8");
-      await page.route("**/js/client.js{,?v=*}", (route: Route) =>
+      await page.route("**/js/ui-client.generated.js{,?v=*}", (route: Route) =>
         route.fulfill({
           contentType: "text/javascript",
-          body: `${source}
-    const fixtureCreateClient = createClient;
-    createClient = async (...args) => {
+          body: `import { createClient as fixtureCreateClient } from "/js/ui-client.generated.js?original";
+    export * from "/js/ui-client.generated.js?original";
+    export const createClient = async (...args) => {
       const client = await fixtureCreateClient(...args);
       const {createLiveClient} = await import('./live-client.js');
       const live = createLiveClient({docContext:false});

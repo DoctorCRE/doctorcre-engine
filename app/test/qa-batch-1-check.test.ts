@@ -72,7 +72,7 @@ test("no page or script points Home or sign-in at /business", async () => {
 
 test("the Review workflows guidance links to routed pages", async () => {
   const html = await read("review-workflows-moved.html");
-  const routes = (await import("../js/routes.js")).routeContract;
+  const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   if (!("redirects" in routes) || typeof routes.redirects !== "object" || routes.redirects === null) {
     throw new Error("Expected route redirects");
   }

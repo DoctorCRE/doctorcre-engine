@@ -1,5 +1,5 @@
-import { FEEDBACK_STATES, type FeedbackState, feedbackLabel } from "../../../js/visual-system.js";
 import { escapeText } from "./change-receipts.ts";
+import { FEEDBACK_STATES, type FeedbackState, feedbackLabel } from "./visual-system.ts";
 
 /** Codes that mean the server BROKE, not that it declined. */
 const SERVER_FAULT_CODES = new Set([

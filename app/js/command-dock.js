@@ -8,7 +8,7 @@
 //
 import { domElements } from "./navigation.js";
 import { commandDockHtml, commandReceiptView } from './ui-command-feedback.generated.js';
-import { showToast } from './toast.js';
+import { showToast } from './ui-toast.generated.js';
 
 function dockAction(view) {
   if (view.reload) return ["reload", "Reload deal", "btn-quiet"];

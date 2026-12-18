@@ -591,7 +591,7 @@ test("shared reads never join across signed-in users", async () => {
 });
 
 test("note authors never resolve through the object prototype", async () => {
-  const module: unknown = await import(import.meta.resolve("../js/client.js"));
+  const module: unknown = await import(import.meta.resolve("../src/ui/js/client.ts"));
   // The legacy client forwards this label helper from its live adapter.
   const { authorLabel } = module as { authorLabel: (slug: string | null | undefined) => string };
   assert.deepEqual(["joe", "dell", "joe-local", "claude", "constructor", "toString"].map(authorLabel), [
@@ -605,7 +605,7 @@ test("note authors never resolve through the object prototype", async () => {
 });
 
 test("a job author says plainly who wrote it, never a partner", async () => {
-  const module: unknown = await import(import.meta.resolve("../js/client.js"));
+  const module: unknown = await import(import.meta.resolve("../src/ui/js/client.ts"));
   // The legacy client forwards this label helper from its live adapter.
   const { authorLabel } = module as { authorLabel: (slug: string | null | undefined) => string };
   assert.deepEqual(["agent", "old_system", "mail_capture"].map(authorLabel), [

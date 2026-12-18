@@ -13,7 +13,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 
 type VisualSystemModule = { FEEDBACK_STATES: readonly string[] };
-const visualSystemModule: unknown = await import(import.meta.resolve("../js/visual-system.js"));
+const visualSystemModule: unknown = await import(import.meta.resolve("../src/ui/js/visual-system.ts"));
 // The legacy visual-system.js module has no types for these exports.
 const { FEEDBACK_STATES } = visualSystemModule as VisualSystemModule;
 

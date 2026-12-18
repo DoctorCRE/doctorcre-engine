@@ -31,7 +31,7 @@ type ReviewModule = { createPostCallClient(options: { fetchImpl?: FetchCall; loo
 
 const { createCallMode }: CallModule = await import(new URL("../js/call-mode.js", import.meta.url).href);
 const { CALL_MODE_URL, CALL_MODE_HEADER }: { CALL_MODE_URL: string; CALL_MODE_HEADER: Record<string, string> } =
-  await import(new URL("../js/post-call-client.js", import.meta.url).href);
+  await import(new URL("../src/ui/js/post-call-client.ts", import.meta.url).href);
 const { createPostCallClient }: ReviewModule = await import(
   new URL("../js/post-call-review-client.js", import.meta.url).href
 );

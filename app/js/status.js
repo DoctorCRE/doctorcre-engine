@@ -4,10 +4,10 @@ import { fetchRead, mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 import {
   APP_READ_ID, INTEGRATION_GAPS, PROVIDER_LINKS, REFUSAL_SENTENCE,
   readSnapshot, snapshotFromReads, appCheckText, statusHeadline, writeSnapshot,
-} from "./status-model.js";
+} from "./ui-status-model.generated.js";
 import { assuranceHealthRequest, assuranceHealthState, loadAssuranceHealth } from "./ui-assurance-health-model.generated.js";
 import { createLiveClient } from "./live-client.js";
-import { resolveDealroomBoot } from "./boot-mode.js";
+import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountPrefs } from "./shell.js";
 
 const { el } = domElements();

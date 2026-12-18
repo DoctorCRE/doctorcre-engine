@@ -1,5 +1,5 @@
 import { compareInstants } from './ui-change-receipts.generated.js';
-import { businessDay } from './business-date.js';
+import { businessDay } from './ui-business-date.generated.js';
 import { isClosedDeal } from './ui-deal-review-model.generated.js';
 import { addDays, centralMinutes, localToday } from './calendar-model.js';
 import { relationshipNetworkFixture } from './ui-relationship-network-fixture.generated.js';
@@ -8,9 +8,9 @@ import { createInvoiceFixture } from './ui-invoice-tracker-fixture.generated.js'
  * Fixture client: full WO-1 contract against in-memory state seeded from
  * data/board-seed.json. Zero network. Live and fixture share one interface.
  */
-import { uuidv4 } from './uuid.js';
-import { observeDocClient } from './doc-context.js';
-import { PHASES } from './client.js';
+import { uuidv4 } from './ui-uuid.generated.js';
+import { observeDocClient } from './ui-doc-context.generated.js';
+import { PHASES } from './ui-client.generated.js';
 
 const EXAMPLE_LENDER = '00000000-0000-4000-8000-000000000001';
 const EXAMPLE_RATE = '00000000-0000-4000-8000-00000000b001';
@@ -2406,7 +2406,7 @@ export async function createFixtureClient(opts = {}) {
       const text = typeof query === 'string' ? query.trim().toLowerCase() : '';
       // No fixture session is closed.
       void include_closed;
-      const {EXAMPLE_SESSION_ROWS, BRANCH_SESSION_ROWS} = await import('./example-sessions.js');
+      const {EXAMPLE_SESSION_ROWS, BRANCH_SESSION_ROWS} = await import('./ui-example-sessions.generated.js');
       const rows = [...EXAMPLE_SESSION_ROWS, ...BRANCH_SESSION_ROWS];
       const matched = text.length === 0
         ? rows

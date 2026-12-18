@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { expect, test } from "@playwright/test";
-import * as routes from "../../js/routes.js";
+import * as routes from "../../src/ui/js/routes.ts";
 
 test("the partner menu and switcher omit retired destinations", async () => {
   const navigation: unknown = await import(new URL("../../js/navigation.js", import.meta.url).href);

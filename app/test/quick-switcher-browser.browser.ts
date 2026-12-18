@@ -541,7 +541,7 @@ for (const variant of ["composing", "229", "AltGraph", "printable"])
       await page.getByRole("button", { name: "Quick switcher" }).waitFor();
       const result = await page.evaluate(async (variant) => {
         const { openWalkthrough }: { openWalkthrough(root: Document): void } = await import(
-          String("/js/app-walkthrough.js")
+          String("/js/ui-app-walkthrough.generated.js")
         );
         openWalkthrough(document);
         const field = document.createElement("input");

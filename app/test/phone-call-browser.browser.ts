@@ -9,7 +9,7 @@ import { moduleExports, required } from "./test-values.ts";
 const renderedText = "innerText";
 
 const { contrastRatio } = moduleExports<{ contrastRatio(foreground: string, background: string): number }>(
-  await import("../js/visual-system.js"),
+  await import("../src/ui/js/visual-system.ts"),
   { contrastRatio: "function" },
 );
 

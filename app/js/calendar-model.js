@@ -1,6 +1,6 @@
 import { createPageBudget } from './ui-read-budget.generated.js';
-import { BUSINESS_TIME_ZONE, businessDay, meetingTime } from './business-date.js';
-import { partnerName } from './visual-system.js';
+import { BUSINESS_TIME_ZONE, businessDay, meetingTime } from './ui-business-date.generated.js';
+import { partnerName } from './ui-visual-system.generated.js';
 // Calendar days use UTC arithmetic. Today uses America/Chicago.
 
 export const CALENDAR_VIEWS = Object.freeze(["month", "week", "list"]);

@@ -1,7 +1,7 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { homeWorkCard } from "./home-call-tasks.js";
 import { sessionFetch } from './private-session.js';
-import { BUSINESS_TIME_ZONE } from './business-date.js';
+import { BUSINESS_TIME_ZONE } from './ui-business-date.generated.js';
 
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const instant = value => text(value) && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;

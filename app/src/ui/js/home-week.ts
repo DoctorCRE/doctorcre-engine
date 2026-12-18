@@ -1,5 +1,5 @@
-import { BUSINESS_TIME_ZONE, meetingTime } from "../../../js/business-date.js";
 import { addDays, toDay } from "../../../js/calendar-model.js";
+import { BUSINESS_TIME_ZONE, meetingTime } from "./business-date.ts";
 
 export type HomeWeekAgendaEntry = {
   day: string | null;

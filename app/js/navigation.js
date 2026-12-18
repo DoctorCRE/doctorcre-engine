@@ -1,5 +1,5 @@
-import { recordDestinationIcons, navigationGroups, navigationItems, sectionForRoute, routeKey, actionLinkRoute } from "./routes.js";
-import { RAIL_LAYOUT, TOUCH_LAYOUT } from "./touch-layout.js";
+import { recordDestinationIcons, navigationGroups, navigationItems, sectionForRoute, routeKey, actionLinkRoute } from "./ui-routes.generated.js";
+import { RAIL_LAYOUT, TOUCH_LAYOUT } from "./ui-touch-layout.generated.js";
 export { navigationItems };
 
 const sidebarPreferenceKey = "doctorcre:sidebar-mode";

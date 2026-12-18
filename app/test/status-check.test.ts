@@ -61,8 +61,8 @@ function isStatusModel(value: unknown): value is StatusModel {
     Array.isArray(value.SNAPSHOT_READ_KEYS)
   );
 }
-const statusModel: unknown = await import(import.meta.resolve("../js/status-model.js"));
-if (!isStatusModel(statusModel)) throw new Error("Missing expected exports from ../js/status-model.js");
+const statusModel: unknown = await import(import.meta.resolve("../src/ui/js/status-model.ts"));
+if (!isStatusModel(statusModel)) throw new Error("Missing expected exports from ../src/ui/js/status-model.ts");
 const {
   appCheckText,
   readSnapshot,
@@ -80,7 +80,7 @@ const root = new URL("..", import.meta.url);
 const read = (file: string) => readFile(new URL(file, root), "utf8");
 const html = await read("status.html");
 const pageJs = await read("js/status.js");
-const routes = (await import("../js/routes.js")).routeContract;
+const routes = (await import("../src/ui/js/routes.ts")).routeContract;
 
 const LEAKY = "database probe failed: connection refused. Runbook: DNA/runbooks/database-down.md";
 const CLOCK = "2026-09-17T15:04:00.000Z";

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { businessDay } from "../js/business-date.js";
 import type { ActivityPorts } from "../src/ui/deal-activity.ts";
 import { activityGroupLabel, activityItems, renderDealActivity as activityView } from "../src/ui/deal-activity.ts";
 import { chartRow, prerequisiteParents, range, rowsUnderMilestones } from "../src/ui/deal-plan-model.ts";
 import { foldEmailBody } from "../src/ui/home/email-signature.ts";
+import { businessDay } from "../src/ui/js/business-date.ts";
 
 type LiveClientModule = {
   createLiveClient: (options: {
@@ -43,7 +43,7 @@ const recordActivityModelModule: unknown = await import(import.meta.resolve("../
 const { activityState } = recordActivityModelModule as RecordActivityModelModule;
 
 type PipelineModelModule = { noteText: ActivityPorts["noteText"] };
-const pipelineModelModule: unknown = await import(import.meta.resolve("../js/pipeline-model.js"));
+const pipelineModelModule: unknown = await import(import.meta.resolve("../src/ui/js/pipeline-model.ts"));
 // The legacy pipeline-model.js module has no types for these exports.
 const { noteText } = pipelineModelModule as PipelineModelModule;
 
@@ -53,7 +53,7 @@ const emailSourceLineModule: unknown = await import(import.meta.resolve("../src/
 const { sourceTime } = emailSourceLineModule as EmailSourceLineModule;
 
 type CorrespondenceModule = { emailSubject: ActivityPorts["emailSubject"] };
-const correspondenceModule: unknown = await import(import.meta.resolve("../js/correspondence.js"));
+const correspondenceModule: unknown = await import(import.meta.resolve("../src/ui/js/correspondence.ts"));
 // The legacy correspondence.js module has no types for these exports.
 const { emailSubject } = correspondenceModule as CorrespondenceModule;
 

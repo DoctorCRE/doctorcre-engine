@@ -1,5 +1,5 @@
-import { uuidv4 } from "../../../js/uuid.js";
 import { unknownMcpOutcome } from "./mcp-requests.ts";
+import { uuidv4 } from "./uuid.ts";
 
 const refusals = new Set([
   "human_confirmation_required",

@@ -46,7 +46,7 @@ const { createFixtureClient }: { createFixtureClient(options: { seedUrl: string 
   await import(import.meta.resolve("../js/fixture-client.js"));
 
 const root = new URL("../", import.meta.url);
-const contract = (await import("../js/routes.js")).routeContract;
+const contract = (await import("../src/ui/js/routes.ts")).routeContract;
 async function open(
   t: TestContext,
   {

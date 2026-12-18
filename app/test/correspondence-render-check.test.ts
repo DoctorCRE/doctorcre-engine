@@ -12,7 +12,7 @@ type CorrespondenceModule = {
   loadEvidence: (detail: unknown) => Promise<Evidence>;
   renderEvidence: (evidence: Evidence) => string;
 };
-const correspondenceModule: unknown = await import(import.meta.resolve("../js/correspondence.js"));
+const correspondenceModule: unknown = await import(import.meta.resolve("../src/ui/js/correspondence.ts"));
 // The legacy correspondence.js module has no types for these exports.
 const correspondenceExports = correspondenceModule as CorrespondenceModule;
 const {

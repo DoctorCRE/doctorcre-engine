@@ -1,7 +1,7 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { createCurrentRead } from "./ui-current-read.generated.js";
 import { mountAutoRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
-import { formatDueStamp, formatClock } from "./visual-system.js";
+import { formatDueStamp, formatClock } from "./ui-visual-system.generated.js";
 import { BIVARIATE_GRID } from "./ui-bivariate-palette.generated.js";
 // V5-UX-B06 — Commercial charts and linked drilldown: DOM wiring only.
 //

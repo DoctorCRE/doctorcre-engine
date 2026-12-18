@@ -16,15 +16,17 @@ const generated = await uiAssets((path) => readFile(resolve(root, path)));
 const builtSource = generated.get("js/ui-email-source-line.generated.js");
 if (!builtSource) throw new Error("Missing built js/ui-email-source-line.generated.js");
 const source: Buffer = builtSource;
-const business = await readFile("js/business-date.js");
+const builtBusiness = generated.get("js/ui-business-date.generated.js");
+if (!builtBusiness) throw new Error("Missing built js/ui-business-date.generated.js");
+const business: Buffer = builtBusiness;
 async function fixture(t: TestContext, mode?: string) {
   const assets = new Map([
     [resolve(root, "js/ui-email-source-line.generated.js"), source],
-    [resolve(root, "js/business-date.js"), business],
+    [resolve(root, "js/ui-business-date.generated.js"), business],
   ]);
   if (mode === "contradiction")
     assets.set(
-      resolve(root, "js/business-date.js"),
+      resolve(root, "js/ui-business-date.generated.js"),
       Buffer.from(business.toString().replace("America/Chicago", "UTC")),
     );
   if (mode === "foreign")
@@ -123,7 +125,7 @@ test("CLI executes exact deployed graph and emits identity hashes and named asse
     f.seen.every(
       ([method, path]) =>
         method === "GET" &&
-        ["/app-release", "/js/ui-email-source-line.generated.js", "/js/business-date.js"].includes(path),
+        ["/app-release", "/js/ui-email-source-line.generated.js", "/js/ui-business-date.generated.js"].includes(path),
     ),
   );
   console.log(JSON.stringify({ mode: "pass", code, assertions: receipt.assertions.length, assets: receipt.assets }));

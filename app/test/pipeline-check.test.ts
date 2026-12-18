@@ -134,7 +134,7 @@ function isPhaseList(value: unknown): value is string[] {
 function isClientModule(value: unknown): value is ClientModule {
   return record(value) && isPhaseList(value.PHASES) && typeof value.phaseLabel === "function";
 }
-const clientModule: unknown = await import(import.meta.resolve("../js/client.js"));
+const clientModule: unknown = await import(import.meta.resolve("../src/ui/js/client.ts"));
 if (!isClientModule(clientModule)) throw new Error("Expected client phases");
 const { PHASES, phaseLabel } = clientModule;
 
@@ -193,7 +193,7 @@ function isPipelineModel(value: unknown): value is PipelineModel {
     typeof value.presenceChip === "function"
   );
 }
-const pipelineModel: unknown = await import(import.meta.resolve("../js/pipeline-model.js"));
+const pipelineModel: unknown = await import(import.meta.resolve("../src/ui/js/pipeline-model.ts"));
 if (!isPipelineModel(pipelineModel)) throw new Error("Expected board model exports");
 const {
   CLOSED_SLUG,
@@ -773,7 +773,7 @@ test("the fixture accepts every one of the eight phases by its board value", asy
 /* ------------------------------------------------------------ what the page says */
 
 test("the old pipeline route redirects to the Deals board", async () => {
-  const routes = (await import("../js/routes.js")).routeContract;
+  const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   if (!("redirects" in routes) || !record(routes.redirects)) throw new Error("Expected route redirects");
   assert.equal(routes.redirects["/pipeline"], "/deals?view=board");
   assert.equal(routes.routes["/deals"], "pipeline.html", "the existing Deal Room keeps its route");

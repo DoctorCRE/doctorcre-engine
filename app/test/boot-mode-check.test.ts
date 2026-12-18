@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { resolveDealroomBoot } from "../js/boot-mode.js";
+import { resolveDealroomBoot } from "../src/ui/js/boot-mode.ts";
 
-const bootMode: unknown = await import(import.meta.resolve("../js/boot-mode.js"));
+const bootMode: unknown = await import(import.meta.resolve("../src/ui/js/boot-mode.ts"));
 // The boot mode declaration omits the deployment label helper.
 const { deploymentIdentity } = bootMode as {
   deploymentIdentity: (mode: ReturnType<typeof resolveDealroomBoot>["mode"]) => {

@@ -82,8 +82,8 @@ function isDocContextModule(value: unknown): value is DocContextModule {
     typeof value.observeDocRead === "function"
   );
 }
-const docContextModule: unknown = await import(import.meta.resolve("../js/doc-context.js"));
-if (!isDocContextModule(docContextModule)) throw new Error("Missing expected exports from ../js/doc-context.js");
+const docContextModule: unknown = await import(import.meta.resolve("../src/ui/js/doc-context.ts"));
+if (!isDocContextModule(docContextModule)) throw new Error("Missing expected exports from ../src/ui/js/doc-context.ts");
 const { currentDocFocus, observeDocClient, observeDocRead } = docContextModule;
 
 const docClock = () => Date.parse("2026-10-01T15:00:00Z");

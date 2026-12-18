@@ -724,7 +724,7 @@ test("the calendar reads through the fixture adapter's real getBoard/getDeal sha
 /* ----------------------------------------------------------------- the page */
 
 test("the Calendar is a routed, shipped read-only surface", async () => {
-  const routes = (await import("../js/routes.js")).routeContract;
+  const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   assert.equal(routes.routes["/calendar"], "calendar.html");
 
   const js = await read("js/calendar.js");

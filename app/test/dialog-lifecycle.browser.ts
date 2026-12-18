@@ -33,7 +33,7 @@ async function open(t: TestContext, width: number) {
         window.tourDay?.dispose();
         window.dialogOwner?.dispose?.();
       }),
-    html: `<script type="module" src="/js/doc-context.js"></script><button id="first">First record</button><button id="second">Second record</button>
+    html: `<script type="module" src="/js/ui-doc-context.generated.js"></script><button id="first">First record</button><button id="second">Second record</button>
     <dialog id="jobDialog"><h2 id="jobTitle"></h2><div id="jobBody"></div><button id="jobClose">Close</button></dialog>`,
   });
   return page;
@@ -43,7 +43,7 @@ test("shared close cleanup runs only for true native closes and can be disposed"
   const page = await open(t, 1440);
   const result = await page.evaluate(async () => {
     const { onDialogClosed }: { onDialogClosed(dialog: HTMLDialogElement, cleanup: () => void): () => void } =
-      await import(String("/js/dialog-lifecycle.js"));
+      await import(String("/js/ui-dialog-lifecycle.generated.js"));
     const dialog = document.querySelector<HTMLDialogElement>("#jobDialog");
     const trigger = document.getElementById("second");
     if (!dialog || !trigger) throw Error("Missing dialog or trigger");
@@ -140,7 +140,9 @@ for (const width of [390, 1440]) {
     assert.deepEqual(stale, { trusted: true, open: true });
     assert.deepEqual(
       await page.evaluate(async () => {
-        const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+        const { pageDocContext }: { pageDocContext: DocContext } = await import(
+          String("/js/ui-doc-context.generated.js")
+        );
         return pageDocContext.snapshot().selected;
       }),
       { kind: "tour", id: "22222222-2222-4222-8222-222222222222" },
@@ -149,7 +151,9 @@ for (const width of [390, 1440]) {
     assert.equal(await page.locator("#detail-title").textContent(), "Synthetic tour 2");
     assert.equal(await page.locator("#detail-message").textContent(), "");
     const closed = await page.evaluate(async () => {
-      const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+      const { pageDocContext }: { pageDocContext: DocContext } = await import(
+        String("/js/ui-doc-context.generated.js")
+      );
       const dialog = document.querySelector<HTMLDialogElement>("#tour-dialog");
       if (!dialog) throw Error("Missing tour dialog");
       const event = new Promise((resolve) =>

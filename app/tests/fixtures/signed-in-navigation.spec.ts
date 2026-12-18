@@ -39,7 +39,7 @@ test("serves a burst of app asset requests during signed-in navigation", async (
   const statuses = await page.evaluate(() =>
     Promise.all(
       Array.from({ length: 384 }, async (_, index) => {
-        const response = await fetch(`/js/market-map-shell.js?asset=${index}`);
+        const response = await fetch(`/js/ui-market-map-shell.generated.js?asset=${index}`);
         await response.arrayBuffer();
         return response.status;
       }),

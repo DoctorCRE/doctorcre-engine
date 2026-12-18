@@ -155,7 +155,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const root = new URL("..", import.meta.url);
 const read = (file: string) => readFile(new URL(file, root), "utf8");
 
-const routes = (await import("../js/routes.js")).routeContract;
+const routes = (await import("../src/ui/js/routes.ts")).routeContract;
 
 const fixture = async (options = {}) => {
   const seed = await read("data/board-seed.json");

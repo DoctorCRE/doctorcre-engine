@@ -58,7 +58,7 @@ test("source disclosure lifecycle at phone and desktop widths in both themes", a
         try {
           await componentDocument(page, server.origin, {
             owner: "email source disclosure",
-            html: '<script type="module" src="/js/doc-context.js"></script>',
+            html: '<script type="module" src="/js/ui-doc-context.generated.js"></script>',
           });
           await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
           const receipt = await observe(page);

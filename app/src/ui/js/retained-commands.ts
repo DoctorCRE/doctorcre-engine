@@ -1,4 +1,3 @@
-import { uuidv4 } from "../../../js/uuid.js";
 import {
   beginCommand,
   type CommandEntry,
@@ -8,6 +7,7 @@ import {
   settleCommand,
   stableText,
 } from "./command-feedback.ts";
+import { uuidv4 } from "./uuid.ts";
 
 export type RetainedSend<Binding> = (request: Readonly<CommandRequest>, binding: Binding) => Promise<unknown>;
 

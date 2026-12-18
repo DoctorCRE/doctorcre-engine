@@ -1,8 +1,8 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DealWorkflowGuidance, DealWorkflowReferences } from "../../../shared/deals.ts";
-import { businessDay } from "../../js/business-date.js";
 import { type EvidenceItem, PHASES, partner, proofRecordLabel } from "./deal-plan-model.ts";
+import { businessDay } from "./js/business-date.ts";
 import {
   type KnowledgeSource,
   KnowledgeSources,

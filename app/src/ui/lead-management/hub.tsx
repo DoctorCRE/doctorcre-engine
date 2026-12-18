@@ -1,4 +1,4 @@
-import { markPageEntryLoaded } from "../../../js/boot-mode.js";
+import { markPageEntryLoaded } from "../js/boot-mode.ts";
 import type { LeadClient } from "./client.ts";
 import type { NonBoardTab } from "./hub-views.tsx";
 

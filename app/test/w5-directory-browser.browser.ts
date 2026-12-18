@@ -104,7 +104,9 @@ for (const width of [1440, 390])
     assert.equal(await page.title(), "Vendors · DoctorCRE");
     assert.equal(await page.locator("#resultsTitle")[renderedText](), "Vendors");
     const context = await page.evaluate(async () => {
-      const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+      const { pageDocContext }: { pageDocContext: DocContext } = await import(
+        String("/js/ui-doc-context.generated.js")
+      );
       return pageDocContext.snapshot();
     });
     assert.equal(context.page, "vendors");
@@ -119,7 +121,9 @@ for (const width of [1440, 390])
     assert.equal(await page.title(), "Clients · DoctorCRE");
     assert.equal(await page.locator("#resultsTitle")[renderedText](), "Clients");
     const clientContext = await page.evaluate(async () => {
-      const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+      const { pageDocContext }: { pageDocContext: DocContext } = await import(
+        String("/js/ui-doc-context.generated.js")
+      );
       return pageDocContext.snapshot();
     });
     assert.equal(clientContext.page, "clients");
@@ -296,7 +300,9 @@ test("W5 filters, traversal and autonomous refresh recover without losing search
   await settles(() => assert.equal(held.length, 1));
   assert.equal(
     await page.evaluate(async () => {
-      const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+      const { pageDocContext }: { pageDocContext: DocContext } = await import(
+        String("/js/ui-doc-context.generated.js")
+      );
       return pageDocContext.snapshot().state;
     }),
     "updating",
@@ -308,7 +314,7 @@ test("W5 filters, traversal and autonomous refresh recover without losing search
   await heldRead.fulfill({ json: directoryFixture(heldRead.request().url()) });
   // Online coalesces with an in-flight poll; start the failure only after that read settles.
   await waitForAsync(page, async () => {
-    const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/doc-context.js"));
+    const { pageDocContext }: { pageDocContext: DocContext } = await import(String("/js/ui-doc-context.generated.js"));
     return pageDocContext.snapshot().state === "ready";
   });
   assert.ok((await page.locator(".record-row").count()) >= count);

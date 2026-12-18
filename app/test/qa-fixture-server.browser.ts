@@ -52,7 +52,7 @@ const {
     }
   >;
 } = await import(import.meta.resolve("../js/fixture-client.js"));
-const { PHASES }: { PHASES: string[] } = await import(import.meta.resolve("../js/client.js"));
+const { PHASES }: { PHASES: string[] } = await import(import.meta.resolve("../src/ui/js/client.ts"));
 
 test("QA partners share deal writes, receipts and event cursors after both sessions have read", async () => {
   const { dispatch } = await createQaServer();

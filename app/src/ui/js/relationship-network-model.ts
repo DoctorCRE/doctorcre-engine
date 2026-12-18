@@ -1,4 +1,3 @@
-import { dealName } from "../../../js/pipeline-model.js";
 import {
   compareIds,
   compareNames,
@@ -7,6 +6,7 @@ import {
   readNetworkNodeIds,
   relationshipTime,
 } from "../relationship-shapes.ts";
+import { dealName } from "./pipeline-model.ts";
 
 export { escapeText as escapeHtml } from "./change-receipts.ts";
 

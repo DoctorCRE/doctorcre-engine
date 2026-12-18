@@ -218,7 +218,9 @@ test("an actor change clears the previous detail from Doc while its replacement 
   });
   assert.equal(await page.locator("#detailUpdateForm").count(), 0);
   const context = await page.evaluate(async () => {
-    const { pageDocContext }: { pageDocContext: { snapshot(): unknown } } = await import(String("/js/doc-context.js"));
+    const { pageDocContext }: { pageDocContext: { snapshot(): unknown } } = await import(
+      String("/js/ui-doc-context.generated.js")
+    );
     return pageDocContext.snapshot();
   });
   assert.doesNotMatch(JSON.stringify(context), /Synthetic actor-only detail/);

@@ -76,7 +76,7 @@ export async function mountHomeTodayPanel(
       sessionFetch: session.sessionFetch,
     })),
     sibling("./calendar-model.js"),
-    sibling("./business-date.js"),
+    sibling("./ui-business-date.generated.js"),
     sibling("./home-meeting-reviews.js"),
   ]);
   const document = rail.ownerDocument;

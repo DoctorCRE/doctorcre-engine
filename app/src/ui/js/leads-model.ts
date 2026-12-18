@@ -1,4 +1,4 @@
-import { withoutRecordCodes } from "../../../js/visual-system.js";
+import { withoutRecordCodes } from "./visual-system.ts";
 
 export type StageEntry = readonly [string, string];
 

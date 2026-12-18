@@ -1,10 +1,10 @@
-import { dealsSaveToEngine } from "../../../js/boot-mode.js";
-import { observeDocRead, selectDocRecord } from "../../../js/doc-context.js";
-import { TOUR_DRAFT_KEYS } from "../../../js/offline-tour-session.js";
 import { fetchPartnerIdentity, sessionFetch } from "../../../js/private-session.js";
 import { appendSheetSections, generatedSheet, sheetHistory } from "../broker-cheat-sheet.ts";
 import { mountAutoRefresh } from "../js/auto-refresh.ts";
+import { dealsSaveToEngine } from "../js/boot-mode.ts";
+import { observeDocRead, selectDocRecord } from "../js/doc-context.ts";
 import { createMcpRequests } from "../js/mcp-requests.ts";
+import { TOUR_DRAFT_KEYS } from "../js/offline-tour-session.ts";
 import { createPageBudget } from "../js/read-budget.ts";
 import { navigationFromEvidence } from "../tour-navigation.ts";
 import { mountStopDrag, reorderFlexibleStops } from "../tour-stop-drag.ts";

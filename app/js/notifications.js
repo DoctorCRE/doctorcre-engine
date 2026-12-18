@@ -3,7 +3,7 @@ import { performCommand } from "./ui-command-feedback.generated.js";
 import { mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 import { createLiveClient } from "./live-client.js";
 import { privateSession, sessionFetch } from "./private-session.js";
-import { resolveDealroomBoot } from "./boot-mode.js";
+import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountPrefs } from "./shell.js";
 import {
   PREFERENCE_OPERATION_KEY,
@@ -11,7 +11,7 @@ import {
   preferenceState, preferenceSummary, preferenceView, setPreferenceArgs,
   preferenceSaveView, preferenceTimeLabel,
 } from "./notifications-model.js";
-import { uuidv4 } from "./uuid.js";
+import { uuidv4 } from "./ui-uuid.generated.js";
 
 /** Settings: notification preferences, the opening page and the account sections. */
 const $ = (id) => document.getElementById(id);

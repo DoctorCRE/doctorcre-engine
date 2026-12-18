@@ -56,7 +56,7 @@ for (const width of [390, 1440])
       const page = await open(t, width, theme);
       assert.equal(await page.locator(".confirm-chip, #agendaPanel:not([hidden])").count(), 0);
       await page.evaluate(async () => {
-        const { showToast }: typeof import("../js/toast.js") = await import(String("/js/toast.js"));
+        const { showToast }: typeof import("../src/ui/js/toast.ts") = await import(String("/js/ui-toast.generated.js"));
         showToast("Demo next step updated on the sample practice", { eventId: "demo-event", error: true });
       });
       await animationsSettled(page);

@@ -1,10 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "../../js/live-client.js";
-import { pageScroller } from "../../js/touch-layout.js";
 import { dom } from "./dom.ts";
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
+import { pageScroller } from "./js/touch-layout.ts";
 import { parseReviewFacts, type ReviewFacts, reviewFactLines } from "./monday-review-facts.ts";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";

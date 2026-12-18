@@ -1,5 +1,5 @@
-import { formatCalendarDate, formatClock as formatWallClock } from "../../../js/visual-system.js";
 import { centralToday, centralWallTime } from "../central-time.ts";
+import { formatCalendarDate, formatClock as formatWallClock } from "../js/visual-system.ts";
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 

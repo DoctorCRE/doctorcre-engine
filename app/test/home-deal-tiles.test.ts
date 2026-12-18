@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { comingUp, dealContext, parseCriticalDates, parseHomeDeals } from "../src/ui/home/deal-tiles.ts";
+import { columnBySlug } from "../src/ui/js/pipeline-model.ts";
 
-const { columnBySlug } = await import("../js/" + "pipeline-model.js");
 const columnLabel = (phase: string): string | undefined => columnBySlug(phase)?.label;
 
 const TODAY = "2026-11-25";

@@ -10,8 +10,8 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../shared/territory-radar-wire.ts";
-import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
-import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
+import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { createRadarClient, type RadarClient } from "./territory-radar/client.ts";
 import { FeedView, shownItems } from "./territory-radar/feed-view.tsx";
 import {

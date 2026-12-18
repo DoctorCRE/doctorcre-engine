@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import { markPageEntryLoaded, resolveDealroomBoot } from "../../../js/boot-mode.js";
+import { markPageEntryLoaded, resolveDealroomBoot } from "../js/boot-mode.ts";
 import { createLeadClient, type LeadClient } from "./client.ts";
 import { LeadProfileScreen } from "./profile-view.tsx";
 

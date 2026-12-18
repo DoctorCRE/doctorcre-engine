@@ -11,9 +11,9 @@
 //
 // It also never fills a blank. A missing value reads "Not recorded", never 0,
 // never an empty string that reads as "none", and never a guessed label.
-import { parseTimestamp } from "./business-date.js";
-import { isLegacyDirectoryRef } from "./routes.js";
-import { partnerName } from "./visual-system.js";
+import { parseTimestamp } from "./ui-business-date.generated.js";
+import { isLegacyDirectoryRef } from "./ui-routes.generated.js";
+import { partnerName } from "./ui-visual-system.generated.js";
 import { directoryName } from "./ui-relationship-shapes.generated.js";
 
 

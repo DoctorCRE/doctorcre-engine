@@ -288,7 +288,7 @@ const html = await read("search.html");
 const pageJs = await read("js/search.js");
 const modelJs = await read("js/search-model.js");
 const css = await read("css/business-workspace.css");
-const routes = (await import("../js/routes.js")).routeContract;
+const routes = (await import("../src/ui/js/routes.ts")).routeContract;
 
 const seedText = await read("data/board-seed.json");
 const fixture = async () =>

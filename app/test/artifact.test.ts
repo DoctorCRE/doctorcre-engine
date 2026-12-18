@@ -138,16 +138,16 @@ test("verification binds every payload file and rejects changed bytes", async (t
 });
 
 test("every contracted page is present in the deployment and archive", async (t) => {
-  const routes = (await import("../js/routes.js")).routeContract;
+  const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   const outDir = await temporaryDirectory("doctorcre-route-artifact-", t);
   const built = await buildArtifact({ root: ROOT, outDir, commit: COMMIT });
   const verified = await verifyArtifact(built.archive, built.archiveSha256);
   assert.deepEqual(verified.manifest.route_contract, {
-    path: "js/routes.js",
+    path: "src/ui/js/routes.ts",
     schema: routes.schema,
     version: routes.version,
     sha256: createHash("sha256")
-      .update(await readFile(join(ROOT, "js/routes.js")))
+      .update(await readFile(join(ROOT, "src/ui/js/routes.ts")))
       .digest("hex"),
   });
   for (const path of new Set(Object.values(routes.routes))) {
@@ -174,7 +174,7 @@ async function committedFixture(t: TestContext) {
     "src/ui/node-host.tsx",
     "js/navigation.js",
     "js/app-shell.js",
-    "js/routes.js",
+    "src/ui/js/routes.ts",
     "package.json",
     "package-lock.json",
   ]) {
@@ -190,7 +190,7 @@ async function committedFixture(t: TestContext) {
     "src/ui/node-host.tsx",
     "js/navigation.js",
     "js/app-shell.js",
-    "js/routes.js",
+    "src/ui/js/routes.ts",
     "package.json",
     "package-lock.json",
   ]);
@@ -267,7 +267,7 @@ test("a valid-looking source SHA cannot substitute for HEAD", async (t) => {
 
 test("changed route contract source is refused after the build", async (t) => {
   const { root } = await committedFixture(t);
-  const path = join(root, "js/routes.js");
+  const path = join(root, "src/ui/js/routes.ts");
   await writeFile(path, `${await readFile(path, "utf8")}\n`);
   await assert.rejects(runCli(root, ["verify"]), /source input mismatch/);
 });
@@ -365,7 +365,7 @@ test("the static artifact ships no unsupported diagnostic sender", async (t) => 
 test("Home remains in the artifact while retired Work pages are gone", async (t) => {
   const outDir = await temporaryDirectory("doctorcre-home-retirement-", t);
   const built = await buildArtifact({ root: ROOT, outDir, commit: COMMIT });
-  const { routeContract, isRetiredPage } = await import("../js/routes.js");
+  const { routeContract, isRetiredPage } = await import("../src/ui/js/routes.ts");
   assert.equal(routeContract.routes["/"], "workspace.html");
   const redirects = z.object({ redirects: z.record(z.string(), z.string()) }).parse(routeContract).redirects;
   assert.equal(redirects["/business"], "/");
@@ -388,7 +388,7 @@ test("Home remains in the artifact while retired Work pages are gone", async (t)
   for (const path of [
     "workspace.html",
     "review-workflows-moved.html",
-    "js/visual-system.js",
+    "js/ui-visual-system.generated.js",
     "js/ui-command-feedback.generated.js",
     "css/business-workspace.css",
   ]) {
