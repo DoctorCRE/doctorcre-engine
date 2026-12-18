@@ -987,3 +987,121 @@ test("verifyAppPages ignores commented-out scripts and parses script tags with q
     "/auth/session",
   ]);
 });
+
+const liveToken = "708bac1f0b0454f9";
+const themeToken = "df19aae6c75edb1f";
+const currentAssets: Record<string, string> = {
+  [`/js/live.js?v=${liveToken}`]: "export const live = 2;",
+  [`/js/theme-boot.js?v=${themeToken}`]: "window.__theme = 'dark';",
+};
+const previousAssets: Record<string, string> = {
+  [`/js/live.js?v=${liveToken}`]: 'import "./deleted.js";\nexport const live = 1;',
+  [`/js/theme-boot.js?v=${themeToken}`]: "window.__theme = 'light';",
+};
+const tokenStatusHtml = [
+  `<!doctype html><html><head><script src="/js/theme-boot.js?v=${themeToken}"></script></head><body>`,
+  `<script type="module" src="/js/live.js?v=${liveToken}"></script></body></html>`,
+].join("");
+
+function tokenAssetPages(origin: string, staleReads: number) {
+  const routes = stagingRoutes(origin);
+  const attempts = new Map<string, number>();
+  const fetchPage = async (url: URL) => {
+    const key = `${url.pathname}${url.search}`;
+    const attempt = (attempts.get(key) ?? 0) + 1;
+    attempts.set(key, attempt);
+    if (url.pathname === "/status") {
+      return new Response(tokenStatusHtml, {
+        headers: { "content-type": "text/html", "server-timing": `version;desc="${uploaded}"` },
+      });
+    }
+    if (key in currentAssets) {
+      const body = attempt <= staleReads ? previousAssets[key] : currentAssets[key];
+      return new Response(body, { headers: { "content-type": "text/javascript" } });
+    }
+    if (url.pathname === "/deals") return routes["/deals"]();
+    if (url.pathname === "/auth/session") return routes["/auth/session"]();
+    throw new Error(`Unexpected request ${key}`);
+  };
+  return { attempts, fetchPage };
+}
+
+test("verifyAppPages retries module and classic scripts whose bytes do not match their ?v= content token", async () => {
+  const origin = "https://app.example.invalid";
+  const { attempts, fetchPage } = tokenAssetPages(origin, 1);
+  await verifyAppPages(origin, {
+    environment: "staging",
+    providerVersion: uploaded,
+    random: () => 0.5,
+    pause: async () => {},
+    fetchPage,
+  });
+  assert.equal(attempts.get(`/js/live.js?v=${liveToken}`), 2);
+  assert.equal(attempts.get(`/js/theme-boot.js?v=${themeToken}`), 2);
+  assert.equal(attempts.has("/js/deleted.js"), false);
+});
+
+test("verifyAppPages names the expected and observed content token when a script stays stale", async () => {
+  const origin = "https://app.example.invalid";
+  const { attempts, fetchPage } = tokenAssetPages(origin, Number.POSITIVE_INFINITY);
+  await assert.rejects(
+    verifyAppPages(origin, {
+      environment: "production",
+      providerVersion: uploaded,
+      random: () => 0.5,
+      pause: async () => {},
+      fetchPage,
+    }),
+    /\/js\/(live|theme-boot)\.js\?v=[0-9a-f]{16} .*expected content token [0-9a-f]{16}, observed (4bfcbb5c|6b6d1aa2)/,
+  );
+  assert.equal(attempts.get(`/js/live.js?v=${liveToken}`), 12);
+  assert.equal(attempts.get(`/js/theme-boot.js?v=${themeToken}`), 12);
+  assert.equal(attempts.has("/js/deleted.js"), false);
+});
+
+test("verifyAppPages retries an unversioned script served by another provider version", async () => {
+  const origin = "https://app.example.invalid";
+  const routes = stagingRoutes(origin);
+  const statusHtml = '<script type="module" src="/js/ui-shared-1234ABCD.generated.js"></script>';
+  const sharedTimings = [`version;desc="${before}"`, "asset"];
+  const reads = (timing: () => string | undefined) => async (url: URL) => {
+    if (url.pathname === "/status") {
+      return new Response(statusHtml, {
+        headers: { "content-type": "text/html", "server-timing": `version;desc="${uploaded}"` },
+      });
+    }
+    if (url.pathname === "/js/ui-shared-1234ABCD.generated.js") {
+      const headers = new Headers({ "content-type": "text/javascript" });
+      const value = timing();
+      if (value) headers.set("server-timing", value);
+      return new Response("export const shared = 1;", { headers });
+    }
+    if (url.pathname === "/deals") return routes["/deals"]();
+    if (url.pathname === "/auth/session") return routes["/auth/session"]();
+    throw new Error(`Unexpected request ${url.pathname}`);
+  };
+  await verifyAppPages(origin, {
+    environment: "staging",
+    providerVersion: uploaded,
+    random: () => 0.5,
+    pause: async () => {},
+    fetchPage: reads(() => sharedTimings.shift()),
+  });
+  assert.equal(sharedTimings.length, 0);
+
+  let staleReads = 0;
+  await assert.rejects(
+    verifyAppPages(origin, {
+      environment: "staging",
+      providerVersion: uploaded,
+      random: () => 0.5,
+      pause: async () => {},
+      fetchPage: reads(() => {
+        staleReads++;
+        return `version;desc="${before}"`;
+      }),
+    }),
+    new RegExp(`ui-shared-1234ABCD\\.generated\\.js.*expected provider version ${uploaded}, observed ${before}`),
+  );
+  assert.equal(staleReads, 12);
+});
