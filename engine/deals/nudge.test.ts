@@ -4,7 +4,7 @@ import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
 import type { PrepareDealEmail } from "../doc-deal-contract.ts";
 import { docLinkOwnerTransaction } from "../doc-link.ts";
-import { changeDecisionWatch } from "../doc-watches.ts";
+import { changeDecisionWatch, readWatches } from "../doc-watches.ts";
 import { copyTest } from "../test-copy.ts";
 import { quietEmail } from "../test-follow-up.ts";
 import { readNudges, reconcileNudges, validateNudgeSource } from "./nudge.ts";
@@ -346,5 +346,37 @@ test("custom thread due time wins and neither client-only nor inbound mail becom
 	assert.deepEqual(
 		after.decisions.map((d) => d.target),
 		[`thread:${mail}`],
+	);
+});
+
+test("an ended thread watch stays listed while its request is live or it keeps a private note", async (t) => {
+	const f = await fixture(t);
+	const live = await quietEmail(f.db, f.deal, f.owner, "request", {
+		sender: "first@example.test",
+		to: ["broker@example.test"],
+		body: "Please confirm availability.",
+	});
+	const noted = await quietEmail(f.db, f.deal, f.owner, "noted");
+	await f.write(
+		`update activity set happened_at='2026-12-12T05:59Z' where id='${live}'`,
+	);
+	const watch = (mail: string, note: string | null) =>
+		`('${f.owner}','thread:${mail}','${JSON.stringify({ action: "create", key: `thread:${mail}` })}',true,${note === null ? "null,null" : `'${note}','${"0".repeat(64)}'`})`;
+	await f.db.query(
+		`insert into next.doc_watch(owner_user_id,target,settings,ended,note,note_revision) values ${watch(live, null)},${watch(noted, "Private recap")}`,
+	);
+	const items = await docLinkOwnerTransaction(
+		f.connectionString,
+		f.owner,
+		(tx) => readWatches(tx, tue, false, true, true),
+	);
+	assert.deepEqual(
+		items
+			.map((i) => [i.state, i.choice?.key ?? null, i.note])
+			.sort((a, b) => String(a[2]).localeCompare(String(b[2]))),
+		[
+			["ended", `thread:${live}`, null],
+			["ended", null, "Private recap"],
+		],
 	);
 });

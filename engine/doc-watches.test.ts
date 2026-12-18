@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
+import pg from "pg";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import {
 	allowance,
@@ -476,4 +477,44 @@ test("decision watches stay off legacy reads and lose private notes on reassignm
 	assert.equal(lost.choice, null);
 	assert.doesNotMatch(JSON.stringify(lost), /Private reminder|Fixture/);
 	assert.equal(lost.note, null);
+});
+
+test("an ended decision watch without a note returns only while its nudge is live, without rereading its thread", async (t) => {
+	const user = randomUUID();
+	const deal = randomUUID();
+	const mail = randomUUID();
+	const watch = (target: string) =>
+		`('${user}','${target}','${JSON.stringify({ action: "create", key: target })}',true)`;
+	await db.query(`begin; set local engine.job='old_system';
+ insert into party(id,kind,name) values ('${user}','person','Demo Five');
+ insert into app_user(id,slug,is_account_partner) values ('${user}','demo-five',true);
+ insert into activity(id,kind,happened_at) values ('${mail}','email','2026-12-11');
+ insert into email(activity_id,message_id,conversation_id,sender,subject,body) values ('${mail}','five','five','someone@example.test','Example','Body');
+ insert into activity_about(activity_id,party_id) values ('${mail}','${user}');
+ insert into email_mailbox(activity_id,user_id) values ('${mail}','${user}');
+ set local engine.job=''; set local engine.user_id='${user}';
+ insert into deal(id,owner_user_id,name,created_at) values ('${deal}','${user}','Ended fixture','2026-11-01');
+ commit;`);
+	await db.query(
+		`insert into next.doc_watch(owner_user_id,target,settings,ended) values ${watch(`stalled:${deal}`)},${watch(`thread:${mail}`)}`,
+	);
+	const sent: string[] = [];
+	const query = pg.Client.prototype.query;
+	t.mock.method(
+		pg.Client.prototype,
+		"query",
+		function (this: pg.Client, ...args: unknown[]) {
+			sent.push(String(args[0]));
+			return Reflect.apply(query, this, args);
+		},
+	);
+	const items = await docLinkOwnerTransaction(connectionString, user, (tx) =>
+		readWatches(tx, now, false, true, true),
+	);
+	assert.deepEqual(
+		items.map((i) => [i.state, i.choice?.key]),
+		[["ended", `stalled:${deal}`]],
+	);
+	assert.ok(!sent.some((text) => /with picked as/.test(text)));
+	assert.ok(!sent.some((text) => /^select nullif\(current_setting/.test(text)));
 });

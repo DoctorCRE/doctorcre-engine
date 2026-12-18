@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
+import type { Transaction } from "kysely";
+import pg from "pg";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
+import { handled, handledDays } from "./doc-handled.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import type { DB } from "./next-database.d.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, save } = doorTest();
+const { db, setup, cleanup, save, writerUrl } = doorTest();
 const a = randomUUID();
 const b = randomUUID();
 const deal = randomUUID();
@@ -81,6 +86,35 @@ async function filed() {
 }
 const feed = (day: string, caller = partner) =>
 	save(caller, `doc/handled?day=${day}`, {}, "GET");
+async function statements<T>(
+	t: TestContext,
+	read: (tx: Transaction<DB>) => Promise<T>,
+): Promise<[T, string[]]> {
+	const sent: string[] = [];
+	let counting = false;
+	const query = pg.Client.prototype.query;
+	const spy = t.mock.method(
+		pg.Client.prototype,
+		"query",
+		function (this: pg.Client, ...args: unknown[]) {
+			if (counting) sent.push(String(args[0]));
+			return Reflect.apply(query, this, args);
+		},
+	);
+	try {
+		const result = await docLinkOwnerTransaction(writerUrl, a, async (tx) => {
+			counting = true;
+			try {
+				return await read(tx);
+			} finally {
+				counting = false;
+			}
+		});
+		return [result, sent];
+	} finally {
+		spy.mock.restore();
+	}
+}
 const undo = (effect: object, key: string = randomUUID(), caller = partner) =>
 	save(caller, "doc/handled/undo", { effect, idempotency_key: key });
 
@@ -338,7 +372,7 @@ test("a job deletion cannot confirm a second Undo", async () => {
 	]);
 });
 
-test("Central calendar days include both ends of the spring and fall clock changes", async () => {
+test("Central calendar days include both ends of the spring and fall clock changes", async (t) => {
 	for (const [previous, day, start, end] of [
 		["2020-03-07", "2020-03-08", "2020-03-08T06:00Z", "2020-03-09T05:00Z"],
 		["2020-10-31", "2020-11-01", "2020-11-01T05:00Z", "2020-11-02T06:00Z"],
@@ -365,6 +399,12 @@ test("Central calendar days include both ends of the spring and fall clock chang
 			200,
 			{ day, count: 2, items: [effects[2], effects[1]] },
 		]);
+		const [both, sent] = await statements(t, async (tx) => {
+			const [shown, earlier] = await handledDays(tx, day, 2, false, false);
+			return [await shown?.read(), await earlier?.read()];
+		});
+		assert.deepEqual(both, [(await feed(day))[1], (await feed(previous))[1]]);
+		assert.equal(sent.length, 1);
 	}
 	assert.deepEqual(await feed("2000-01-01"), [
 		200,
@@ -372,6 +412,19 @@ test("Central calendar days include both ends of the spring and fall clock chang
 	]);
 	assert.equal((await feed("2026-02-29"))[0], 400);
 	assert.equal((await undo({ kind: "mail_link", change_id: 1 }))[0], 400);
+});
+
+test("an updates day reads every handled source in one statement", async (t) => {
+	const [day, sent] = await statements(t, (tx) =>
+		handled(tx, "2000-01-02", true, true),
+	);
+	assert.deepEqual(day, {
+		day: "2000-01-02",
+		home_notes: [],
+		count: 0,
+		items: [],
+	});
+	assert.equal(sent.length, 1);
 });
 
 test("a failed read does not look like an empty day", async () => {

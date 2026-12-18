@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import type { HandledVendorFacts } from "../../shared/doc-handled.ts";
 import { isoMillis, Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
@@ -70,23 +70,21 @@ function vendorEffects(filter: ReturnType<typeof sql>) {
 		) effects`;
 }
 
-export async function handledVendorFacts(
-	tx: Transaction<DB>,
-	start: string,
-	end: string,
-) {
-	const { rows } = await sql<HandledVendorFacts>`
+export const handledVendorFacts = (
+	start: Expression<unknown>,
+	end: Expression<unknown>,
+) => sql<HandledVendorFacts[]>`(
+	select coalesce(json_agg(item order by changed_at desc, activity_id), '[]')
+	from (${vendorEffects(sql`r.created_at >= ${start} and r.created_at < ${end}`)}) filings
+	cross join lateral (
 		select jsonb_build_object('kind', 'vendor_facts', 'source_activity_id', activity_id) as effect,
 			${isoMillis(sql.ref("changed_at"))} as time, coalesce(nullif(btrim(subject), ''), 'Email') as subject,
 			destinations, 'vendor_facts' as reason,
 			jsonb_build_object('activity_id', activity_id, 'href', '/doc-chats?email=' || activity_id) as source,
 			state
-		from (${vendorEffects(sql`r.created_at >= ${start}::timestamptz and r.created_at < ${end}::timestamptz`)}) filings
-		where owner_user_id = knowledge_partner()
-		order by changed_at desc, activity_id
-	`.execute(tx);
-	return rows;
-}
+	) item
+	where owner_user_id = knowledge_partner()
+)`;
 
 export async function undoVendorFacts(tx: Transaction<DB>, activityId: string) {
 	const target = sql`m.activity_id = ${activityId}`;

@@ -48,6 +48,7 @@ const update = z.strictObject({
 });
 type Row = {
 	id: string;
+	owner: string;
 	settings: Settings;
 	version: number;
 	paused: boolean;
@@ -407,12 +408,11 @@ async function leases(
 	}));
 }
 
-async function decisionSources(tx: Tx, now: string) {
-	const owner = await tx
-		.selectNoFrom(ACTING_USER.as("id"))
-		.executeTakeFirstOrThrow();
-	if (!owner.id) return [];
-	return nudgeSources(tx, owner.id, now);
+async function decisionSources(tx: Tx, now: string, owner?: string) {
+	const id =
+		owner ??
+		(await tx.selectNoFrom(ACTING_USER.as("id")).executeTakeFirstOrThrow()).id;
+	return id ? nudgeSources(tx, id, now) : [];
 }
 
 function decisionEvidence(
@@ -460,14 +460,23 @@ async function evidence(
 	now: string,
 	keys?: string[],
 	decisions = false,
+	owner?: string,
+	retired: ReadonlySet<string> = new Set(),
 ) {
-	const wants = (kind: string) =>
-		!keys || keys.some((key) => key.startsWith(kind + ":"));
+	const wants = (kind: string, among = keys) =>
+		!among || among.some((key) => key.startsWith(kind + ":"));
 	const needsDecisions = keys
 		? wants("stalled") || wants("deadline") || (decisions && wants("thread"))
 		: decisions;
-	const sources = needsDecisions ? await decisionSources(tx, now) : [];
-	const mail = wants("thread") ? await threads(tx, now, keys ?? [], !keys) : [];
+	const sources = needsDecisions ? await decisionSources(tx, now, owner) : [];
+	const live = keys?.filter(
+		(key) =>
+			!retired.has(key) ||
+			sources.some((s) => s.target === key && s.conversation),
+	);
+	const mail = wants("thread", live)
+		? await threads(tx, now, live ?? [], !keys)
+		: [];
 	if (decisions) {
 		for (const { choice } of mail) {
 			const source = sources.find((s) => s.target === choice.key);
@@ -501,7 +510,7 @@ async function lockRows(
 	)`
 		: sql``;
 	const { rows } =
-		await sql<Row>`select id,settings,version,paused,ended,doc_only,
+		await sql<Row>`select id,owner_user_id owner,settings,version,paused,ended,doc_only,
  case when target like 'stalled:%' or target like 'deadline:%' then
  case when exists(select from deal d where d.id::text=split_part(target,':',2) and d.owner_user_id=doc_watch.owner_user_id) then note end
  when target like 'thread:%' then
@@ -639,10 +648,22 @@ export async function readWatches(
 	);
 	const decision = (r: Row) =>
 		decisions && /^(stalled|deadline|thread):/.test(r.settings.key);
-	const keys = rows
-		.filter((r) => (!r.paused && !r.ended) || decision(r))
-		.map((r) => r.settings.key);
-	const sources = await evidence(tx, now, keys, decisions);
+	const checked = rows.filter((r) => (!r.paused && !r.ended) || decision(r));
+	const keys = checked.map((r) => r.settings.key);
+	// An ended decision watch without a note shows only while its nudge is live.
+	const retired = new Set(
+		keys.filter((key) =>
+			checked.every((r) => r.settings.key !== key || (r.ended && !r.note)),
+		),
+	);
+	const sources = await evidence(
+		tx,
+		now,
+		keys,
+		decisions,
+		rows[0]?.owner,
+		retired,
+	);
 	const items: Item[] = [];
 	for (const r of rows) {
 		const source = sources.find((e) => e.choice.key === r.settings.key);

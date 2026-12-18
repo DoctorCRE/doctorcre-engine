@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { HandledHomeNote } from "../shared/doc-handled.ts";
 import type { HomeDocNotes, HomeDocNotice } from "../shared/home.ts";
@@ -510,21 +510,28 @@ export async function bindHomeCommand(tx: Tx, command: Command) {
 	};
 }
 
-export async function handledHomeNotes(
-	tx: Tx,
-	start: string,
-	end: string,
-): Promise<HandledHomeNote[]> {
-	const { rows } = await sql<
-		Omit<HandledHomeNote, "source_href"> & { target: Target }
-	>`
+export type HandledHomeNoteRow = Omit<HandledHomeNote, "source_href"> & {
+	target: Target;
+};
+
+export const handledHomeNoteRows = (
+	start: Expression<unknown>,
+	end: Expression<unknown>,
+) => sql<HandledHomeNoteRow[]>`(
+	select coalesce(json_agg(note order by answered_at desc, id desc), '[]')
+	from doc_turn cross join lateral (
 		select conversation_id, id turn_id, to_jsonb(answered_at) #>> '{}' time,
 			answer ->> 'text' text, answer #> '{home_effect,target}' target
-		from doc_turn where owner_user_id = knowledge_partner()
-			and state = 'answered' and answer ? 'home_effect'
-			and answered_at >= ${start}::timestamptz and answered_at < ${end}::timestamptz
-		order by answered_at desc,id desc
-	`.execute(tx);
+	) note
+	where owner_user_id = knowledge_partner()
+		and state = 'answered' and answer ? 'home_effect'
+		and answered_at >= ${start} and answered_at < ${end}
+)`;
+
+export async function handledHomeNotes(
+	tx: Tx,
+	rows: HandledHomeNoteRow[],
+): Promise<HandledHomeNote[]> {
 	if (!rows.length) return [];
 	const sources = await readHomeDocSources(
 		tx,
