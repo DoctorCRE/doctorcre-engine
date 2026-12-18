@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 
 const {

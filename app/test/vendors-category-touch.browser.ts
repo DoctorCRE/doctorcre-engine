@@ -7,7 +7,7 @@ import {
   vendorCategoryPath,
   vendorCategoryRead,
 } from "../tests/fixtures/vendors-category-spatial.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
 /** Controls and links narrower or shorter than a fingertip on a touch screen, inside a Vendors category and its card. */

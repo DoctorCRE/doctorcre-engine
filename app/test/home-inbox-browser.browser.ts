@@ -6,7 +6,7 @@ import test, { after, before } from "node:test";
 import axe from "axe-core";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
 

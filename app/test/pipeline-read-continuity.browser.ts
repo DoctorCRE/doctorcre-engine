@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import type { Page } from "playwright";
-import { chromium, pausedClock } from "./browser-harness.mjs";
+import { chromium, pausedClock } from "./browser-harness.ts";
 
 declare const window: Window &
   typeof globalThis & {
@@ -35,7 +35,7 @@ const {
     arg?: T,
     budgetMs?: number,
   ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 const root = new URL("../", import.meta.url);
 async function open(t: TestContext, { deal = "", holdBoard = false, holdFeed = false } = {}) {

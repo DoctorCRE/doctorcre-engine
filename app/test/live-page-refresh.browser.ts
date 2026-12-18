@@ -6,9 +6,9 @@ import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import searchFixture from "./fixtures/search-synthetic.json" with { type: "json" };
-import { detail, emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.mjs";
+import { detail, emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.ts";
 
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-session" };
 const oldName = "Example Original Practice";

@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
 

@@ -6,7 +6,7 @@ import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
 import { observeV2Accessibility } from "../scripts/prove-v2-phone-accessibility.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const execute = promisify(execFile);
 test("Inspector measures the same-origin tour frame rather than only the parent", async (t) => {

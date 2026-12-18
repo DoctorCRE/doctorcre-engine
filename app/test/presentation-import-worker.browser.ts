@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import type { workerListingReader } from "../src/ui/presentation/pdf-import.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { fixtureReports } from "./fixtures/presentation-import/reports.ts";
 
 const origin = "http://listing.test";

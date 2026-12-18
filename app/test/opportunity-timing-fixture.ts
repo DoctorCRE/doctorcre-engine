@@ -1,6 +1,6 @@
 import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
 import { parseOpportunityTiming } from "../src/ui/lead-opportunity-timing.ts";
-import { detail, emptyQuietFollowUps, lead } from "./leads-workspace-fixture.mjs";
+import { detail, emptyQuietFollowUps, lead } from "./leads-workspace-fixture.ts";
 export const unknownTiming = {
   contract: "lead-opportunity-timing.v1",
   record_added_at: "2026-11-01T02:30:00Z",

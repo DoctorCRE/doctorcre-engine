@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 const shots = "out/test-artifacts/vendor-drawer";
 await mkdir(shots, { recursive: true });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { walkV2Accessibility } from "../scripts/v2-accessibility-walk.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const names = [
   "Home",

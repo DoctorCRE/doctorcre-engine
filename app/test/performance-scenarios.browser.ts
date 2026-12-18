@@ -7,7 +7,7 @@ import type { BrowserContext, CDPSession, Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { homeReminder } from "./fixtures/home-reminder.ts";
 

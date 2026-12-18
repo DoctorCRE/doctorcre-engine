@@ -1,5 +1,5 @@
 import type { ClientDeal } from "../../src/ui/deal-diagram.tsx";
-import { directoryFixture } from "../../test/fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "../../test/fixtures/vendor-directory.synthetic.ts";
 
 /**
  * Made-up Clients reads shaped like the real directory's extremes (issue #2206). Heavy is 28 practice types and

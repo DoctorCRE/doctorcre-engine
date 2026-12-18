@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { chromium, settles } from './browser-harness.mjs';
+import { chromium, settles } from './browser-harness.ts';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { relationshipNetworkFixture } from '../js/relationship-network-fixture.js';
 import { createLiveClient } from '../js/live-client.js';

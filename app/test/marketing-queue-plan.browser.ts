@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { marketingBrief, marketingPaths, marketingQueue, marketingSyncs } from "../tests/fixtures/marketing-spatial.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 test("only a social plan draft can queue for approval and refresh the week", async (t) => {
   const planUrl = `${marketingPaths.queue}/plan`;

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
-import { directoryFixture, type VendorRoster, vendorRoster } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture, type VendorRoster, vendorRoster } from "./fixtures/vendor-directory.synthetic.ts";
 
 const banking = "/vendors?category=banker";
 

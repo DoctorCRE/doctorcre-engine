@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { type Browser, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { workspace } from "../../test/leads-workspace-fixture.mjs";
+import { workspace } from "../../test/leads-workspace-fixture.ts";
 
 const deals = JSON.parse(readFileSync(new URL("../../test/fixtures/charts-synthetic.json", import.meta.url), "utf8"));
 

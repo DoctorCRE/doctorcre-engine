@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import test, { after, before } from "node:test";
 import type { Locator } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
-import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
+import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 
 async function renderedText(locator: Locator): Promise<string> {
   await locator.waitFor({ state: "attached" });

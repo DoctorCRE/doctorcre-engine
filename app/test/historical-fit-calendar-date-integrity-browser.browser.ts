@@ -3,10 +3,10 @@ import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import type { Locator } from "playwright";
 import { calendarAssertions } from "../scripts/prove-historical-fit-calendar-date-integrity.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { routeLeads } from "./leads-browser-fixture.mjs";
+import { routeLeads } from "./leads-browser-fixture.ts";
 
 async function renderedText(locator: Locator): Promise<string> {
   await locator.waitFor({ state: "attached" });

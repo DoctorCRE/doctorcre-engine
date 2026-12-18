@@ -5,7 +5,7 @@ import test from "node:test";
 import { setImmediate as flushTasks } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import type { Page } from "playwright";
-import { animationsSettled, chromium, settles } from "./browser-harness.mjs";
+import { animationsSettled, chromium, settles } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 import { openDom } from "./jsdom-harness.ts";
 import { required } from "./test-values.ts";

@@ -3,9 +3,9 @@ import test from "node:test";
 import type { Locator, Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
 
 const nextPaint = (page: Page) =>
   page.evaluate(

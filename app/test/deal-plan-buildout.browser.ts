@@ -5,7 +5,7 @@ import type { DealBuildout } from "../../shared/buildout.ts";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
 import type { Plan } from "../src/ui/deal-plan-model.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const draft = (kind: "missing_bid" | "estoppel", to: string) => ({
   kind,

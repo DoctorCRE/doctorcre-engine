@@ -9,7 +9,7 @@ import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import type { ChannelRanking, QueuePost, VisualRevision } from "../src/ui/marketing.tsx";
 import type { Ad, AdVersion, PaidAds, PaidScorecard } from "../src/ui/marketing-ads-model.ts";
 import { marketingSlideSvg } from "../tests/fixtures/marketing-spatial.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedServer } from "./fixture-probe.ts";
 

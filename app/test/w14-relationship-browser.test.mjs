@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { animationsSettled, chromium, returnToTab } from "./browser-harness.mjs";
+import { animationsSettled, chromium, returnToTab } from "./browser-harness.ts";
 import { isUiAsset, uiAssets } from "../scripts/ui-bundle.mjs";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import axe from "axe-core";

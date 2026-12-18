@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import type { HomeDocNotes, HomeWarmReply } from "../../shared/home.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, returnToTab } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let site: string;

@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import type { Locator } from "playwright";
-import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 
 let browser: Awaited<ReturnType<typeof chromium.launch>>;

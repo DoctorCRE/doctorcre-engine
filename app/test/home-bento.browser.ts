@@ -6,7 +6,7 @@ import { expect } from "@playwright/test";
 import type { Page, Request, WebSocketRoute } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, quietLiveSocket, returnToTab } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, returnToTab } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;

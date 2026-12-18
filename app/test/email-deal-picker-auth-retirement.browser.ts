@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { exercise } from "../scripts/prove-email-deal-picker-auth-retirement.ts";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const assets = await uiAssets((path) => readFile(path, "utf8"));
 for (const width of [390, 1280])

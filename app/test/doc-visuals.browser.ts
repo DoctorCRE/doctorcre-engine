@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { build } from "esbuild";
 import worker from "../src/worker.js";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 
 function showAnswer(page: Page, visuals?: unknown[]) {
   return page.evaluate(

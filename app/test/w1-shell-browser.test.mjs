@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
-import { chromium, returnToTab, settles, waitForAsync } from './browser-harness.mjs';
+import { chromium, returnToTab, settles, waitForAsync } from './browser-harness.ts';
 // v2 controls are 28px with a mouse and 44px on a touch screen; the harness gives phone-wide viewports a touch screen.
 const controlFloor = (width) => (width > 760 ? 28 : 44);
 const root = new URL('../', import.meta.url);

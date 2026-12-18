@@ -1,5 +1,5 @@
 import type { VendorRelationships } from "../../src/ui/vendor-relationships.tsx";
-import { directoryFixture, type VendorRoster, vendorRoster } from "../../test/fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture, type VendorRoster, vendorRoster } from "../../test/fixtures/vendor-directory.synthetic.ts";
 
 /**
  * Synthetic vendors shaped like the real directory's extremes (issue #2161): a heavy category of 50 lenders with

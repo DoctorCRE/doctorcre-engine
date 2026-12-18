@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.ts";
 
 const meetings = JSON.parse(
   await readFile(new URL("./fixtures/vendor-meetings/recordings.json", import.meta.url), "utf8"),

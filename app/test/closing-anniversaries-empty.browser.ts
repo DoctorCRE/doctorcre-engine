@@ -4,7 +4,7 @@ import type { Route } from "playwright";
 import { careDraft } from "../../shared/client-care.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const server = await startWorkerFixture({
   routes: await appAssetSnapshot(),

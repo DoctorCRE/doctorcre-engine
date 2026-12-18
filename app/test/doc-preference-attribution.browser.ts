@@ -12,7 +12,7 @@ import {
   id,
   savedId,
 } from "./doc-chat-fixture.ts";
-import { dashboard, draftCard, useHomeSectionsArtifact as prepareHome } from "./home-sections-fixture.mjs";
+import { dashboard, draftCard, useHomeSectionsArtifact as prepareHome } from "./home-sections-fixture.ts";
 
 prepareHome();
 

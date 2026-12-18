@@ -6,7 +6,7 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 
 const shots = "out/test-artifacts/deal-command-center";
 await mkdir(shots, { recursive: true });

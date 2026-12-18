@@ -20,7 +20,7 @@ test("temporary directory is removed at test completion while the process stays 
 
 test("importing the browser harness without launching a browser creates no profile root", (t) => {
   const root = temporaryDirectory("doctorcre-unused-browser-", t);
-  const harness = new URL("./browser-harness.mjs", import.meta.url).href;
+  const harness = new URL("./browser-harness.ts", import.meta.url).href;
   const result = spawnSync(
     process.execPath,
     [

@@ -3,7 +3,7 @@ import { access, mkdir, readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import type { Locator, Page } from "playwright";
-import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 import { required } from "./test-values.ts";
 
@@ -35,7 +35,7 @@ const {
     arg?: T,
     budgetMs?: number,
   ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 const root = new URL("../", import.meta.url);
 const longestNextStep = "Confirm the Demo Clinic appointment and send notes";

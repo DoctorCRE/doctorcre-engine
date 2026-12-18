@@ -39,7 +39,7 @@ export function fixture(t: TestContext, { browser = false } = {}) {
     "scripts/release-environment.mjs",
     "scripts/provider-release.mjs",
     "scripts/provider-version.mjs",
-    "test/invoice-tracker-browser.test.mjs",
+    "test/invoice-tracker-browser.browser.ts",
   ];
   for (const path of paths) if (existsSync(join(ROOT, path))) copyFileSync(join(ROOT, path), join(root, path));
   const pkg: typeof import("../package.json") = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -49,7 +49,7 @@ export function fixture(t: TestContext, { browser = false } = {}) {
     ? "node scripts/prepare-offline-tour.mjs && node scripts/check-repository.mjs"
     : 'node -e ""';
   pkg.scripts.test = browser
-    ? 'node --test --test-name-pattern="invoice amounts and drawer at 1440px in light" test/invoice-tracker-browser.test.mjs'
+    ? 'node --test --test-name-pattern="invoice amounts and drawer at 1440px in light" test/invoice-tracker-browser.browser.ts'
     : 'node -e ""';
   writeFileSync(join(root, "package.json"), JSON.stringify(pkg));
   mkdirSync(join(root, "node_modules"), { recursive: true });

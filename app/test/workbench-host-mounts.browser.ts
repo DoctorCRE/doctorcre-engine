@@ -3,8 +3,8 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { chromium } from "./browser-harness.ts";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });

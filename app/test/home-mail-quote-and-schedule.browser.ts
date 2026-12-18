@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { answeredTurn, conversation, docSocket } from "./doc-chat-fixture.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 

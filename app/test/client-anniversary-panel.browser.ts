@@ -28,7 +28,7 @@ after(() => stop());
 
 import { createHash } from "node:crypto";
 import { resolve, sep } from "node:path";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 function renderedText(locator: Locator) {
   return locator.evaluate((element, property: "innerText") => {

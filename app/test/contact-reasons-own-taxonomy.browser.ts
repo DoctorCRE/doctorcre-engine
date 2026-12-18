@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
 
 const {
   componentDocument,
@@ -12,7 +12,7 @@ const {
     origin: string,
     options: { html?: string; owner?: string; dispose?(page: Page): Promise<void> },
   ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 const {
   exerciseContactReasons,
 }: {

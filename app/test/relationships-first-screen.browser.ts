@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
-import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
 const shots = "out/test-artifacts/relationships-first-screen";

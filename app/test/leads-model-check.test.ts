@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { validateLeadWorkspace } from "../js/leads-client.js";
 import { leadTitle, marketCounts, visibleLeads } from "../js/leads-model.js";
 import { ensureBrowserAssets } from "./browser-assets.ts";
-import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
 
 type LeadsWorkspaceAppModule = {
   mountLeadsWorkspace: (
@@ -45,9 +45,9 @@ function isLeadsWorkspaceFixtureModule(value: unknown): value is LeadsWorkspaceF
     value.leads.every(isFixtureLead)
   );
 }
-const leadsWorkspaceFixtureModule: unknown = await import(import.meta.resolve("./leads-workspace-fixture.mjs"));
+const leadsWorkspaceFixtureModule: unknown = await import(import.meta.resolve("./leads-workspace-fixture.ts"));
 if (!isLeadsWorkspaceFixtureModule(leadsWorkspaceFixtureModule))
-  throw new Error("Missing expected exports from ./leads-workspace-fixture.mjs");
+  throw new Error("Missing expected exports from ./leads-workspace-fixture.ts");
 const { leads } = leadsWorkspaceFixtureModule;
 
 type LeadsTerritoryMapModule = {

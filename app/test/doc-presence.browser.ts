@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page, Route } from "playwright";
-import { chromium, returnToTab } from "./browser-harness.mjs";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
-import { detail, emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium, returnToTab } from "./browser-harness.ts";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
+import { detail, emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.ts";
 
 type FixtureDeal = {
   deal: { id: string };

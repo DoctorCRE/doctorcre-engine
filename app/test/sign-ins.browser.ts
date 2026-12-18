@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 
 const fixture = `
   import { mountSignIns } from "./src/ui/sign-ins.ts";

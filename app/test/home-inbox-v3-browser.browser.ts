@@ -8,7 +8,7 @@ import type { Route } from "playwright";
 import type { HomeDeal } from "../../shared/deals.ts";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, quietLiveSocket, returnToTab } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, returnToTab } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { homeReminder } from "./fixtures/home-reminder.ts";
 import { required } from "./test-values.ts";

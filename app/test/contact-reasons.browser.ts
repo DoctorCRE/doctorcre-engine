@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
 
 test("Leads removed the reasons strip and its report request", async (t) => {
   const browser = await chromium.launch();

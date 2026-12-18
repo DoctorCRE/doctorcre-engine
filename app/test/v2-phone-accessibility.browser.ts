@@ -7,7 +7,7 @@ import { assertPhoneTargets } from "../scripts/phone-target-contract.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { walkV2Accessibility } from "../scripts/v2-accessibility-walk.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
 
 const properties = [

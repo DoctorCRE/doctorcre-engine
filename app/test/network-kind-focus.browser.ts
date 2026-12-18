@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 type NetworkNode = { id: string; kind: string; record_id: string; name: string };
 type Link = { id: string; from: string; to: string; via?: string | null; kind: string };

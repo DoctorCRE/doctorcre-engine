@@ -4,7 +4,7 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const captures = "out/test-artifacts/live-channel";
 const hint = "Changes show when you come back to this tab or reload";

@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import type { Locator } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";

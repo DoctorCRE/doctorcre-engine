@@ -3,9 +3,9 @@ import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import type { Locator } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { chromium, returnToTab } from "./browser-harness.mjs";
-import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
-import { id, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium, returnToTab } from "./browser-harness.ts";
+import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
+import { id, workspace } from "./leads-workspace-fixture.ts";
 import { required } from "./test-values.ts";
 
 function renderedText(locator: Locator) {

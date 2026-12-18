@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import type { Locator } from "playwright";
-import { returnToTab, settles } from "./browser-harness.mjs";
+import { returnToTab, settles } from "./browser-harness.ts";
 
 const {
   handleDoctorcreRequest,

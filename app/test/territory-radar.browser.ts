@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import type { RadarFeed, RadarLiveMatches } from "../../shared/territory-radar-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import {
   DEAL,
   edition as editionFixture,

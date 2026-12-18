@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
-import { animationsSettled, chromium, componentDocument } from "./browser-harness.mjs";
+import { animationsSettled, chromium, componentDocument } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
 // Register all cases before waiting for the fixture server.

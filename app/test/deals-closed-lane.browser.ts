@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import type { Plan } from "../src/ui/deal-plan-model.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const openDeal = { id: "open-example", name: "Example Open Deal", owner: "joe", phase: "research" };
 const won = {

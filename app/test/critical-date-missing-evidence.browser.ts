@@ -7,7 +7,7 @@ import type { Locator, Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, returnToTab } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.ts";
 
 async function requiredText(locator: Locator) {
   const text = await locator.textContent();
@@ -19,7 +19,7 @@ const {
   waitForAsync,
 }: {
   waitForAsync<T>(page: Page, predicate: (arg: T) => boolean | Promise<boolean>, arg?: T): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 const root = fileURLToPath(new URL("../", import.meta.url));
 const evidence = join(root, "out/test-artifacts/WR39.S1.J6");
 let outDir: string;

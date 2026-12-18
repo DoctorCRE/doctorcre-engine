@@ -5,7 +5,7 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 

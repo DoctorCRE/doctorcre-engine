@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { chromium } from './browser-harness.mjs';
-import { routeLeads } from './leads-browser-fixture.mjs';
+import { chromium } from './browser-harness.ts';
+import { routeLeads } from './leads-browser-fixture.ts';
 import { validateQuietFollowUps, validateLeadWorkspace, validateLeadDetail } from '../js/leads-client.js';
 
 const recording = JSON.parse(await readFile(new URL('./fixtures/quiet-lead-owner-pages/recordings.json', import.meta.url)));
@@ -16,7 +16,7 @@ test('malformed owners are unavailable, omitted owners remain unrecorded', () =>
 test('quiet reads keep the latest cohort and clear on session refusal', async t => {
   const { JSDOM } = await import('jsdom');
   const { mountLeadsWorkspace } = await import('../js/leads-workspace-app.js');
-  const { workspace, id } = await import('./leads-workspace-fixture.mjs');
+  const { workspace, id } = await import('./leads-workspace-fixture.ts');
   const dom = new JSDOM(await readFile(new URL('../leads.html', import.meta.url), 'utf8'), { url: 'http://localhost/leads', pretendToBeVisual: true });
   const { window: w } = dom;
   w.HTMLDialogElement.prototype.close = function () { this.open = false; };

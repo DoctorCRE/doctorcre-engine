@@ -4,8 +4,8 @@ import { buildArtifact } from "../scripts/artifact.mjs";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { chromium } from "./browser-harness.ts";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 test("Home audit rejects a new unreachable target at 390px", async (t) => {
   const root = await temporaryDirectory("review-837-obstructed-", t);

@@ -655,7 +655,7 @@ test("B5 Leads reads top to bottom on a phone and a small touch screen", {
     { width: 320, height: 568 },
     { width: 700, height: 900 },
     // At 844x390 only a coarse pointer, which this engine cannot emulate, brings the phone list; a mouse gets the
-    // computer board. test/leads-touch-browser.test.mjs proves that size with real touch.
+    // computer board. test/leads-touch-browser.browser.ts proves that size with real touch.
     { width: 740, height: 390 },
   ]) {
     await browser.setViewport(viewport);
@@ -747,7 +747,7 @@ function leadsPhone(browser: Browser, top: boolean) {
         .filter((node) => visible(node) && !node.closest(".sr-only") && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim().slice(0, 40)),
       // The page's own target size: 44px under a coarse pointer, 28px with a mouse. A coarse pointer's 44px is also
-      // proven with real touch in test/leads-touch-browser.test.mjs, since this engine cannot emulate one.
+      // proven with real touch in test/leads-touch-browser.browser.ts, since this engine cannot emulate one.
       coarse: matchMedia("(pointer: coarse)").matches,
       target: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--touch")),
       // Every control a finger can reach is a whole target in both directions, links and disclosures included; with a

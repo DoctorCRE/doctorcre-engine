@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import type { Page } from "playwright";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 import { required } from "./test-values.ts";
 
@@ -18,7 +18,7 @@ const {
     arg?: T,
     budgetMs?: number,
   ): Promise<void>;
-} = await import(new URL("./browser-harness.mjs", import.meta.url).href);
+} = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 const {
   default: worker,

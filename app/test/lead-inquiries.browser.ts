@@ -4,8 +4,8 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import { chromium, type Locator, type Page } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
-import { detail, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { routeLeads } from "./leads-browser-fixture.ts";
+import { detail, lead, workspace } from "./leads-workspace-fixture.ts";
 
 const path = "/api/engine/marketing/inquiries";
 const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");

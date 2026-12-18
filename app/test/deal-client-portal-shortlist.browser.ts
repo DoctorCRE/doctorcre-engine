@@ -4,7 +4,7 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import { renderShortlistReview } from "../../shared/client-shortlist.ts";
 import { websiteSection } from "../src/portal/website.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { answeredTurn, conversation, detailPath, docChatFixture, id } from "./doc-chat-fixture.ts";
 
 const deal = "00000000-0000-4000-8000-000000000001";

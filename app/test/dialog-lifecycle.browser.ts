@@ -3,7 +3,7 @@ import { stripTypeScriptTypes } from "node:module";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 

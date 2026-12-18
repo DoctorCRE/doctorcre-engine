@@ -4,7 +4,7 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Page, WebSocketRoute } from "playwright";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const call = "00000000-0000-4000-8000-000000000101";
 const deals = Array.from({ length: 8 }, (_, index) => `00000000-0000-4000-8000-0000000000${String(index + 11)}`);

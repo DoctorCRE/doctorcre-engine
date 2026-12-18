@@ -3,7 +3,7 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const deal = "00000000-0000-4000-8000-000000000001";
 const reply = "00000000-0000-4000-8000-000000000002";

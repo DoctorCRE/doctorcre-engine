@@ -7,7 +7,7 @@ import { buildArtifact } from "../scripts/artifact.mjs";
 import { startFixture } from "../scripts/fixture-http.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 
 type QaServer = { origin: string; close(): Promise<void> };

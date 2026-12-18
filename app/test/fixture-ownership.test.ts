@@ -9,7 +9,7 @@ for (const shape of ["re-export", "direct worker", "URL worker"] as const) {
   test(`unowned fixture via ${shape} receives a typed refusal before acquisition`, async () => {
     const directory = await temporaryDirectory("doctorcre-fixture-ownership-");
     try {
-      const harness = new URL("./browser-harness.mjs", import.meta.url).href;
+      const harness = new URL("./browser-harness.ts", import.meta.url).href;
       await writeFile(join(directory, "relay.ts"), `export { fixtureServer } from "${harness}";`);
       const source = `import { fixtureServer } from "${shape === "re-export" ? "./relay.ts" : harness}";
 try { const server = await fixtureServer(); await server.close(); console.log("UNOWNED_STARTED"); }

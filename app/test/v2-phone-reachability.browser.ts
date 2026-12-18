@@ -4,7 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { webkit } from "playwright";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const cases = [
   ["hidden", false, "<button hidden>Hidden</button>"],

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { build } from "esbuild";
 import type { RecorderUiStatus, WeeklyCallRecorder, WeeklyCallRecorderProps } from "../src/ui/weekly-call/recorder.tsx";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 
 const verifyRecorderContract = (
   _component: typeof WeeklyCallRecorder,

@@ -5,7 +5,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { hasClaudeWriteProof } from "../src/own-claude.ts";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { examplePlaybook, exampleWorkflowId, workflowDealId } from "./fixtures/deal-playbook.synthetic.ts";
 
 const playbookPath = "/api/engine/knowledge/workflow-playbook";

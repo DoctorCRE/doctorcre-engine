@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const shots = "out/test-artifacts/page-panels";
 const today = {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 for (const top of [-100, 100])
   test(`Exclude noninteractive hidden small targets at top ${top}`, async (t) => {

@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import type { WeeklyPrepared } from "../../shared/weekly-call-wire.ts";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 import type { PartnerSlug, WeeklyCallSnapshot } from "../src/ui/weekly-call/client.ts";
-import { animationsSettled, chromium, componentDocument } from "./browser-harness.mjs";
+import { animationsSettled, chromium, componentDocument } from "./browser-harness.ts";
 
 const CALL_ID = "11111111-1111-4111-8111-111111111101";
 const DEAL_JOE = "22222222-2222-4222-8222-222222222201";

@@ -5,10 +5,10 @@ import { expect } from "@playwright/test";
 import type { Locator, Page, Route } from "playwright";
 import type { OpportunityOutcomes, OpportunityPractice, OpportunityWeek } from "../../shared/opportunities.ts";
 import worker from "../src/worker.js";
-import { animationsSettled } from "./browser-harness.mjs";
+import { animationsSettled } from "./browser-harness.ts";
 import { docCompanionReads } from "./doc-companion-fixture.ts";
-import { dashboard, id, mailCard, outDir, step, useHomeSectionsArtifact } from "./home-sections-fixture.mjs";
-import { emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.mjs";
+import { dashboard, id, mailCard, outDir, step, useHomeSectionsArtifact } from "./home-sections-fixture.ts";
+import { emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.ts";
 
 const reviewAt = "2026-12-15T15:00:00Z";
 const week = "2026-12-14";

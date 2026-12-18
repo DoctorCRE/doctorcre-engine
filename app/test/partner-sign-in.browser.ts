@@ -9,14 +9,14 @@ import { isRetiredPage } from "../js/routes.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { centralToday } from "../src/ui/central-time.ts";
-import { chromium, returnToTab, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, returnToTab, WAIT_MS } from "./browser-harness.ts";
 import carrReply from "./fixtures/action-link-reply.v2.json" with { type: "json" };
 import anniversaries from "./fixtures/client-anniversary-panel/recordings.json" with { type: "json" };
 import carrDocumentText from "./fixtures/deal-document-text/produced.json" with { type: "json" };
 import legacyTourDay from "./fixtures/legacy-tour-day-0f52b2e2.json" with { type: "json" };
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
-import { detail, emptyQuietFollowUps, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { detail, emptyQuietFollowUps, lead, workspace } from "./leads-workspace-fixture.ts";
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 

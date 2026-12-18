@@ -6,7 +6,7 @@ import type { PlanClosingRoom } from "../../shared/deals.ts";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
 import type { Plan } from "../src/ui/deal-plan-model.ts";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const packet = (subject: string, lines: number) => ({
   to: "Example Counsel, Example Dental PLLC",

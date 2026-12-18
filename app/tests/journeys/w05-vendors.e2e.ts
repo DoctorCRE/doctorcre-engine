@@ -1,6 +1,6 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { directoryFixture } from "../../test/fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "../../test/fixtures/vendor-directory.synthetic.ts";
 
 // W5: the Vendors directory filters by owner and opens a vendor's full record.
 test("W5 Vendors filters by owner and opens a vendor with its original entries", async ({ app, browser }) => {

@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-joe" };
 

@@ -8,7 +8,7 @@ import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, WAIT_MS } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });

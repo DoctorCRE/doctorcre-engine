@@ -5,7 +5,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { chromium } from './browser-harness.mjs';
+import { chromium } from './browser-harness.ts';
 const root=new URL('../',import.meta.url);
 async function open(t) {
  const outDir=await temporaryDirectory('session-lifecycle-');

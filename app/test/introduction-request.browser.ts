@@ -6,7 +6,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startFixture, startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { observeIntroduction, prove as proveIntroduction } from "../scripts/prove-introduction-review.ts";
 import type { mountIntroductionRequest as MountIntroductionRequest } from "../src/ui/introduction-request.ts";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { chromium, componentDocument } from "./browser-harness.ts";
 import introRecording from "./fixtures/introduction-request.json" with { type: "json" };
 
 const assets = await appAssetSnapshot();

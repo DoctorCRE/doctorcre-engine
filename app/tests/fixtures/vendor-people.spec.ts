@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { ownedServer as startFixtureServer } from "../../test/fixture-probe.ts";
-import { directoryFixture } from "../../test/fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture } from "../../test/fixtures/vendor-directory.synthetic.ts";
 
 test.use({
   baseURL: async ({ browserName: _browserName }, use) => {

@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const shots = "out/test-artifacts/deal-path";
 await mkdir(shots, { recursive: true });

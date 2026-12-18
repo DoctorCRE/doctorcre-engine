@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 test("standalone inbox task absent from board opens its exact card in each viewport and theme", async (t) => {
   const server = await startWorkerFixture({

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
-import { lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chromium } from "./browser-harness.ts";
+import { routeLeads } from "./leads-browser-fixture.ts";
+import { lead, workspace } from "./leads-workspace-fixture.ts";
 
 const longMarket =
   "Northwest Synthetic County, the Greater Example River Valley Region and the Sample Lakes Metropolitan Service Area";

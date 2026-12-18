@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { stepItemProgressFixture } from "./step-item-progress-fixture.ts";
 
 const shots = "out/test-artifacts/deal-next-steps";

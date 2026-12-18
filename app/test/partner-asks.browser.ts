@@ -5,10 +5,10 @@ import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
-import { detail, emptyQuietFollowUps, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
+import { detail, emptyQuietFollowUps, lead, workspace } from "./leads-workspace-fixture.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
 let browser: Awaited<ReturnType<typeof chromium.launch>>;

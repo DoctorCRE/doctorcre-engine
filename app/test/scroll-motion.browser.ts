@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const REST_BAR = "matrix(0, 0, 0, 1, 0, 0)";
 

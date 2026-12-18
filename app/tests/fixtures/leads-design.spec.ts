@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { routeLeads } from "../../test/leads-browser-fixture.mjs";
+import { routeLeads } from "../../test/leads-browser-fixture.ts";
 import { targetFloor } from "./target-floor.ts";
 
 for (const width of [1440, 390])

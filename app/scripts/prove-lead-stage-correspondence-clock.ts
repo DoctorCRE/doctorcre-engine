@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { init, parse } from "es-module-lexer";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
-import { detail, workspace } from "../test/leads-workspace-fixture.mjs";
+import { detail, workspace } from "../test/leads-workspace-fixture.ts";
 import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 

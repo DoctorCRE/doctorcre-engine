@@ -6,7 +6,7 @@ import type { TestContext } from "node:test";
 import test from "node:test";
 import type { Locator, Page } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 import capture from "./fixtures/charts-synthetic.json" with { type: "json" };
 
 async function renderedText(locator: Locator): Promise<string> {

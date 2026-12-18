@@ -165,7 +165,7 @@ export async function runTaskScenario({ page, context, origin, task }) {
   });
   await seedPerformanceScreen(page, task.fixture);
   if (task.fixture === 'leads') {
-    const { workspace, lead, detail: leadDetail, emptyQuietFollowUps } = await import('../test/leads-workspace-fixture.mjs');
+    const { workspace, lead, detail: leadDetail, emptyQuietFollowUps } = await import('../test/leads-workspace-fixture.ts');
     const board = { ...workspace(), leads: Array.from({ length: 375 }, (_, index) => lead(index + 1)) };
     await page.route('**/mcp', async route => {
       const params = route.request().postDataJSON().params;

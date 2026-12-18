@@ -5,7 +5,7 @@ import type { Locator, Page } from "playwright";
 import type { NationalAccountRollup } from "../../shared/national-accounts.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { animationsSettled, chromium, componentDocument } from "./browser-harness.mjs";
+import { animationsSettled, chromium, componentDocument } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 declare const window: Window & {
