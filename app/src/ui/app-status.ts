@@ -1,6 +1,5 @@
 import { reportAppFailure } from "./failure-report.ts";
 import { replySender } from "./home/reply-schedule.ts";
-import { fetchRead } from "./js/current-read.ts";
 
 // Settings' App status: the same release read and headline the ungated Status page uses.
 type Release = { state: "read"; payload: unknown; observed_at: string } | { state: "unknown"; reason: string };
@@ -13,6 +12,7 @@ type StatusModel = {
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
 async function readRelease(refusal: string): Promise<Release> {
+  const { fetchRead } = await import("./js/current-read.ts");
   try {
     const response: Response = await fetchRead("/app-release", {
       headers: { accept: "application/json" },
@@ -45,6 +45,7 @@ function releaseFacts(payload: unknown): ReleaseFacts {
 }
 
 async function readSender() {
+  const { fetchRead } = await import("./js/current-read.ts");
   try {
     const response: Response = await fetchRead("/api/engine/reply-drafts/sender", {
       cache: "no-store",

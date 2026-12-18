@@ -1,6 +1,6 @@
 import type { StepItemProgressReceipt, StepItemProgressRequest } from "../../../shared/deals.ts";
 import { readAppResponseJson } from "./failure-report.ts";
-import { type CommandState, pendingCommand, performCommand, settleCommand } from "./js/command-feedback.ts";
+import type { CommandState } from "./js/command-feedback.ts";
 import { record } from "./step-checklist.ts";
 
 export { stepChecklist } from "./step-checklist.ts";
@@ -29,6 +29,7 @@ export async function saveStepItemProgress(
   change: Change,
   send: Sender,
 ): Promise<{ refresh: boolean; message: string }> {
+  const { pendingCommand, performCommand, settleCommand } = await import("./js/command-feedback.ts");
   const operationKey = `step-item:${actor}:${stepId}:${itemId}`;
   const pending = pendingCommand(commands, operationKey);
   const retry = pending?.request.completed === change.completed ? pending.request : null;

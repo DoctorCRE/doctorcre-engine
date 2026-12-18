@@ -113,3 +113,92 @@ test("Home critical imports keep other panels behind the lazy boundary", async (
     assert.ok(!found.has(path), `${path} must load only when its UI is requested`);
   }
 });
+
+test("shared UI js helpers emit 1-to-1 without pulling split chunks into lightweight pages", async () => {
+  const assets = await uiAssets(readSource);
+  await init;
+  async function staticDependencies(entry: string, found = new Set<string>()): Promise<Set<string>> {
+    if (found.has(entry)) return found;
+    found.add(entry);
+    const source = (assets.get(entry) ?? (await readSource(entry))).toString();
+    const [imports] = parse(source);
+    for (const reference of imports.filter((row) => row.d === -1 && row.n?.startsWith("."))) {
+      await staticDependencies(
+        new URL(required(reference.n), `https://fixture.invalid/${entry}`).pathname.slice(1),
+        found,
+      );
+    }
+    return found;
+  }
+
+  const deadlineGraph = await staticDependencies("js/deal-timeline.js");
+  assert.ok(deadlineGraph.size < 20, `deal-timeline.js static graph (${deadlineGraph.size}) stays under 20 assets`);
+  assert.deepEqual(
+    [...deadlineGraph].filter((path) => /^js\/ui-shared-.*\.generated\.js$/.test(path)),
+    [],
+    "deal-timeline.js pulls no split React-island chunks through src/ui/js helpers",
+  );
+
+  const inboxBootGraph = await staticDependencies("js/ui-inbox.generated.js");
+  assert.ok(
+    !inboxBootGraph.has("js/ui-command-feedback.generated.js"),
+    "ui-inbox.generated.js keeps command-feedback behind its lazy save boundary",
+  );
+  await staticDependencies("js/private-session.js", inboxBootGraph);
+  await staticDependencies("js/ui-mcp-requests.generated.js", inboxBootGraph);
+  assert.ok(inboxBootGraph.size < 64, `inbox live boot graph (${inboxBootGraph.size}) stays under 64 assets`);
+
+  for (const helper of [
+    "js/ui-auto-refresh.generated.js",
+    "js/ui-change-receipts.generated.js",
+    "js/ui-current-read.generated.js",
+    "js/ui-field-write-reconciliation.generated.js",
+    "js/ui-mcp-requests.generated.js",
+  ]) {
+    const [imports] = parse(required(assets.get(helper)).toString());
+    const sharedChunks = imports.map((row) => row.n).filter((name) => name?.includes("ui-shared-"));
+    assert.deepEqual(sharedChunks, [], `${helper} imports no split React-island chunk`);
+  }
+
+  const [contactReasonImports] = parse(required(assets.get("js/ui-contact-reasons.generated.js")).toString());
+  assert.deepEqual(contactReasonImports.map((row) => row.n).sort(), [
+    "./ui-auto-refresh.generated.js",
+    "./ui-limit.generated.js",
+    "./ui-reasons.generated.js",
+  ]);
+
+  const [reconciliationImports] = parse(
+    required(assets.get("js/ui-field-write-reconciliation.generated.js")).toString(),
+  );
+  assert.ok(
+    reconciliationImports.some((row) => row.d >= 0 && row.n === "./ui-automatic-phase-undo.generated.js"),
+    "field-write-reconciliation keeps automatic-phase-undo lazy via its generated entry",
+  );
+
+  const [tourDayImports] = parse(required(assets.get("js/ui-tour-day.generated.js")).toString());
+  assert.ok(
+    tourDayImports.some((row) => row.d === -1 && row.n === "./ui-auto-refresh.generated.js"),
+    "split UI entries externalize src/ui/js helpers to their generated entries",
+  );
+
+  const [appStatusImports] = parse(required(assets.get("js/ui-app-status.generated.js")).toString());
+  assert.ok(
+    !appStatusImports.some((row) => row.d === -1 && row.n === "./ui-current-read.generated.js") &&
+      appStatusImports.some((row) => row.d >= 0 && row.n === "./ui-current-read.generated.js"),
+    "app-status keeps current-read behind its lazy read boundary",
+  );
+
+  const [recoveryImports] = parse(required(assets.get("js/ui-phone-call-recovery.generated.js")).toString());
+  assert.ok(
+    !recoveryImports.some((row) => row.d === -1 && row.n === "./ui-read-on-resume.generated.js") &&
+      recoveryImports.some((row) => row.d >= 0 && row.n === "./ui-read-on-resume.generated.js"),
+    "phone-call-recovery keeps read-on-resume behind its lazy mount boundary",
+  );
+
+  const [portalImports] = parse(required(assets.get("js/ui-client-portal-deal.generated.js")).toString());
+  assert.deepEqual(
+    portalImports.map((row) => row.n).filter((name) => name?.includes("ui-")),
+    [],
+    "client portal deal bundle stays self-contained",
+  );
+});
