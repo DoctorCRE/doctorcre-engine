@@ -27,7 +27,7 @@ type DealMatch = Record<"email", string> &
 	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
 		parked: boolean | null;
 	};
-type Occurrence = {
+export type Occurrence = {
 	key: string;
 	status: string;
 	starts_at: string;
@@ -369,7 +369,7 @@ export function linkMeetings(upcoming: Meeting[], matches: DealMatch[]) {
 	});
 }
 
-function currentOccurrence(
+export function currentOccurrence(
 	meeting: Meeting,
 	occurrence: Occurrence,
 	at: string,

@@ -7,15 +7,24 @@ import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
-import { selectOpenDeals } from "./deals/next-read.ts";
 import { readHomeAttentionInbox } from "./home-inbox.ts";
 import {
 	authorizedProposalRoutes,
 	readApprovedReplyWork,
 } from "./home-inbox-review.ts";
-import { linkMeetings, meetingId, prepMeetings } from "./home-meeting-prep.ts";
+import {
+	currentOccurrence,
+	linkMeetings,
+	meetingId,
+	type Occurrence,
+	prepMeetings,
+} from "./home-meeting-prep.ts";
 import { dealStepUrl } from "./home-steps.ts";
-import { emailsOf } from "./home-today.ts";
+import {
+	emailsOf,
+	type MeetingMatch,
+	meetingMatchesSql,
+} from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { activityDay, daysUntil } from "./plain-activity.ts";
 
@@ -447,18 +456,6 @@ async function confirmedDates(db: Tx, partnerId: string): Promise<Candidate[]> {
 	}));
 }
 
-type MeetingMatch = Record<"email" | "party_name", string> &
-	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
-		parked: boolean | null;
-	};
-type MeetingOccurrence = {
-	key: string;
-	status: string;
-	starts_at: string;
-	ends_at: string;
-	observed_at: string;
-};
-
 async function meetingPreps(
 	db: Tx,
 	partnerId: string,
@@ -467,90 +464,44 @@ async function meetingPreps(
 	const agenda = await readStoredAgenda(db, partnerId);
 	if (!agenda) return [];
 	const { upcoming } = prepMeetings(agenda, at);
-	if (!upcoming.length) return [];
 	const addresses = [...new Set(upcoming.flatMap(emailsOf))];
 	if (!addresses.length) return [];
 	const keys = upcoming.flatMap((meeting) => meeting.key ?? []);
-	const openDeals = selectOpenDeals(db)
-		.where(
-			sql<boolean>`state.deal_id = any(array(select linked.deal_id from links linked))`,
-		)
-		.leftJoin("deal_party as c", (join) =>
-			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
-		)
-		.leftJoin("party as cp", "cp.id", "c.party_id")
-		.select(["d.id", "d.name", "cp.name as client_name", "state.parked"]);
 	const {
 		rows: [bundle],
 	} = await sql<{
 		matches: MeetingMatch[];
-		occurrences: MeetingOccurrence[];
+		occurrences: Occurrence[];
 	}>`
-		with matched as (
-			select distinct pe.address::text as email, p.id as party_id, p.name as party_name, true as direct
-			from party_email pe join party p on p.id = pe.party_id
-			where pe.address::text = any(${addresses}::text[]) and not exists (select from app_user u where u.id = p.id)
-		), scope as (
-			select email, party_id, party_name, direct from matched
-			union select m.email, c.id, c.name, false from matched m
-			join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
-			join party c on c.id = pc.company_id
-		), links as (
-			select s.email, s.party_name, s.direct, dp.deal_id
-			from scope s left join deal_party dp on dp.party_id = s.party_id
-		), open_deals as (${openDeals})
 		select
+			coalesce((select jsonb_agg(m) from (${meetingMatchesSql(db, addresses)}) m), '[]'::jsonb) as matches,
 			coalesce((
-				select jsonb_agg(m order by m.deal_name nulls last, m.deal_id nulls last, m.direct desc, m.party_name)
-				from (
-					select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, o.parked, l.direct
-					from links l left join open_deals o on o.id = l.deal_id
-				) m
-			), '[]'::jsonb) as matches,
-			${
-				keys.length
-					? sql`coalesce((
 				select jsonb_agg(o) from calendar_occurrence o
 				where o.user_id = ${partnerId}::uuid and o.key = any(${keys}::text[])
-			), '[]'::jsonb)`
-					: sql`'[]'::jsonb`
-			} as occurrences
+			), '[]'::jsonb) as occurrences
 	`.execute(db);
-	const matches = bundle?.matches ?? [];
-	const occurrences = new Map(
-		(bundle?.occurrences ?? []).map((row) => [row.key, row]),
+	const occurrences = new Map(bundle?.occurrences.map((row) => [row.key, row]));
+	return linkMeetings(upcoming, bundle?.matches ?? []).flatMap(
+		({ meeting, deal }) => {
+			const occurrence = meeting.key ? occurrences.get(meeting.key) : undefined;
+			if (occurrence && !currentOccurrence(meeting, occurrence, at)) return [];
+			return {
+				record: attentionSource(
+					meetingId(meeting),
+					meeting.title,
+					`/deals?deal=${deal.deal_id}`,
+				),
+				kind: "meeting_prep",
+				record_name: deal.deal_name,
+				ball_user_id: partnerId,
+				ball_display_name: null,
+				tier: null,
+				due_on: activityDay(meeting.start),
+				created_at: agenda.observed_at,
+				start_at: meeting.start,
+			} satisfies Candidate;
+		},
 	);
-	const atMs = Date.parse(at);
-	const candidates: Candidate[] = [];
-	for (const { meeting, deal } of linkMeetings(upcoming, matches)) {
-		const occurrence = meeting.key ? occurrences.get(meeting.key) : undefined;
-		if (
-			occurrence &&
-			!(
-				occurrence.status !== "cancelled" &&
-				Date.parse(occurrence.starts_at) === Date.parse(meeting.start) &&
-				Date.parse(occurrence.ends_at) === Date.parse(meeting.end) &&
-				Date.parse(occurrence.observed_at) <= atMs
-			)
-		)
-			continue;
-		candidates.push({
-			record: attentionSource(
-				meetingId(meeting),
-				meeting.title,
-				`/deals?deal=${deal.deal_id}`,
-			),
-			kind: "meeting_prep",
-			record_name: deal.deal_name,
-			ball_user_id: partnerId,
-			ball_display_name: null,
-			tier: null,
-			due_on: activityDay(meeting.start),
-			created_at: agenda.observed_at,
-			start_at: meeting.start,
-		});
-	}
-	return candidates;
 }
 
 function priority(item: Candidate, days: number | null) {

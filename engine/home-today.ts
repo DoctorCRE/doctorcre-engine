@@ -50,7 +50,7 @@ type Clock = Record<
 	| "viewer",
 	string
 > & { is_partner: boolean | null; partners: { slug: string; name: string }[] };
-type Match = Record<"email" | "party_name", string> &
+export type MeetingMatch = Record<"email" | "party_name", string> &
 	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
 		parked: boolean | null;
 	};
@@ -112,11 +112,7 @@ function handledReviewKeys(stored: unknown) {
 	);
 }
 
-export async function readMeetingMatches(
-	db: Transaction<DB>,
-	addresses: string[],
-) {
-	if (!addresses.length) return [];
+export function meetingMatchesSql(db: Transaction<DB>, addresses: string[]) {
 	// Filtering the view's deal_id limits deal_state to linked deals; filtering d.id let the planner rescan deal per open deal.
 	const openDeals = selectOpenDeals(db)
 		.where(
@@ -127,29 +123,35 @@ export async function readMeetingMatches(
 		)
 		.leftJoin("party as cp", "cp.id", "c.party_id")
 		.select(["d.id", "d.name", "cp.name as client_name", "state.parked"]);
-	return (
-		await sql<Match>`
-			with matched as (
-				select distinct pe.address::text as email, p.id as party_id, p.name as party_name, true as direct
-				from party_email pe join party p on p.id = pe.party_id
-				where pe.address::text = any(${addresses}::text[]) and not exists (select from app_user u where u.id = p.id)
-			), scope as (
-				select email, party_id, party_name, direct from matched
-				union select m.email, c.id, c.name, false from matched m
-				join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
-				join party c on c.id = pc.company_id
-			), links as (
-				select s.email, s.party_name, s.direct, dp.deal_id
-				from scope s left join deal_party dp on dp.party_id = s.party_id
-			), open_deals as (${openDeals})
-			select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, o.parked, l.direct
-			from links l left join open_deals o on o.id = l.deal_id
-			order by o.name nulls last, o.id nulls last, l.direct desc, l.party_name
-		`.execute(db)
-	).rows;
+	return sql<MeetingMatch>`
+		with matched as (
+			select distinct pe.address::text as email, p.id as party_id, p.name as party_name, true as direct
+			from party_email pe join party p on p.id = pe.party_id
+			where pe.address::text = any(${addresses}::text[]) and not exists (select from app_user u where u.id = p.id)
+		), scope as (
+			select email, party_id, party_name, direct from matched
+			union select m.email, c.id, c.name, false from matched m
+			join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
+			join party c on c.id = pc.company_id
+		), links as (
+			select s.email, s.party_name, s.direct, dp.deal_id
+			from scope s left join deal_party dp on dp.party_id = s.party_id
+		), open_deals as (${openDeals})
+		select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, o.parked, l.direct
+		from links l left join open_deals o on o.id = l.deal_id
+		order by o.name nulls last, o.id nulls last, l.direct desc, l.party_name
+	`;
 }
 
-export function attachMatches(items: Meeting[], matches: Match[]) {
+export async function readMeetingMatches(
+	db: Transaction<DB>,
+	addresses: string[],
+) {
+	if (!addresses.length) return [];
+	return (await meetingMatchesSql(db, addresses).execute(db)).rows;
+}
+
+export function attachMatches(items: Meeting[], matches: MeetingMatch[]) {
 	return items.map((meeting) => {
 		const emails = new Set(emailsOf(meeting));
 		const rows = matches.filter((row) => emails.has(row.email));
