@@ -97,9 +97,10 @@ for (const width of [390, 1280])
       await from.fill("2026-10-21");
       await through.fill("2026-10-21");
       await apply();
-      assert.deepEqual(await host.locator("time").evaluateAll((rows: HTMLTimeElement[]) => rows.map((row) => row.dateTime)), [
-        "2026-10-21",
-      ]);
+      assert.deepEqual(
+        await host.locator("time").evaluateAll((rows: HTMLTimeElement[]) => rows.map((row) => row.dateTime)),
+        ["2026-10-21"],
+      );
       assert.match(await host[renderedText](), /1 matching loaded reason/);
       for (const [a, b] of [
         ["2026-02-30", ""],

@@ -82,13 +82,11 @@ test("focusing Tour notes keeps native typing through an automatic detail read",
   await page.waitForLoadState("networkidle");
   hold = true;
   await editor.locator("#cheat-content").focus();
-  await editor
-    .locator("#cheat-content")
-    .evaluate((node) => {
-      const view = node.ownerDocument.defaultView;
-      if (!view) throw Error("Missing tour editor window");
-      view.dispatchEvent(new Event("focus"));
-    });
+  await editor.locator("#cheat-content").evaluate((node) => {
+    const view = node.ownerDocument.defaultView;
+    if (!view) throw Error("Missing tour editor window");
+    view.dispatchEvent(new Event("focus"));
+  });
   await started.promise;
   await page.keyboard.insertText("Synthetic workspace edit");
   gate.resolve();

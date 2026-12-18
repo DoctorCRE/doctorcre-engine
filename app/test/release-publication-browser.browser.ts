@@ -26,6 +26,9 @@ test("real browser preparation preserves tracked source and both publishers acce
     const result = f.run(`release-${lane}`);
     assert.equal(result.status, 0, result.stderr);
   }
-  assert.equal(f.rows().filter((row) => record(row) && Array.isArray(row.args) && row.args.includes("upload")).length, 2);
+  assert.equal(
+    f.rows().filter((row) => record(row) && Array.isArray(row.args) && row.args.includes("upload")).length,
+    2,
+  );
   assert.equal(readFileSync(runnerOutput, "utf8"), "", "publishers leave the test runner output alone");
 });
