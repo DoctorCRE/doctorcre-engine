@@ -146,19 +146,23 @@ function present({
 	return { ...value, version: sortedHash(value) };
 }
 
-export async function pendingLetters(tx: Tx, id?: string) {
-	const { rows } = await sql<
-		Pick<
-			ReadyWork,
-			"id" | "owner_user_id" | "record_kind" | "record_id" | "title" | "why_now"
-		>
-	>`
+export type PendingLetter = Pick<
+	ReadyWork,
+	"id" | "owner_user_id" | "record_kind" | "record_id" | "title" | "why_now"
+>;
+
+export function pendingLettersSql(id?: string) {
+	return sql<PendingLetter>`
 		select w.id, w.owner_user_id, e.record_kind, e.record_id, w.title, w.why_now
 		from doc_work w join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
 		where w.owner_user_id = knowledge_partner() and ${unsentLetter}
 			${id ? sql`and w.id = ${id}` : sql``}
 		order by w.decided_at, w.id
-	`.execute(tx);
+	`;
+}
+
+async function pendingLetters(tx: Tx, id?: string) {
+	const { rows } = await pendingLettersSql(id).execute(tx);
 	return rows;
 }
 

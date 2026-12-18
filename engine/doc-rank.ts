@@ -1,26 +1,21 @@
-import { sql, type Transaction } from "kysely";
-import {
-	type AttentionTier,
-	type ReleasedAttentionItem,
-	readReleasedAttention,
-	visibleAttention,
+import { type Expression, sql, type Transaction } from "kysely";
+import type {
+	AttentionTier,
+	ReleasedAttentionItem,
 } from "./attention-sweeps.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
-import { readHomeAttentionInbox, readHomeInbox } from "./home-inbox.ts";
+import { selectOpenDeals } from "./deals/next-read.ts";
+import { readHomeAttentionInbox } from "./home-inbox.ts";
 import {
 	authorizedProposalRoutes,
 	readApprovedReplyWork,
 } from "./home-inbox-review.ts";
-import {
-	datedPartnerSteps,
-	dealStepUrl,
-	stepItemId,
-	visibleLeadReminder,
-} from "./home-steps.ts";
-import { readAgendaPreps } from "./home-today.ts";
+import { linkMeetings, meetingId, prepMeetings } from "./home-meeting-prep.ts";
+import { dealStepUrl } from "./home-steps.ts";
+import { emailsOf } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { activityDay, daysUntil } from "./plain-activity.ts";
 
@@ -62,78 +57,7 @@ function attentionSource(
 	return { ref: { kind: "attention_item", id }, label, href };
 }
 
-async function leadReminders(
-	db: Tx,
-	partnerId: string,
-	at: string,
-	cleared: ReadonlySet<string>,
-) {
-	const now = sql`${at}::timestamptz`;
-	const { rows } = await sql<{
-		id: string;
-		party_id: string;
-		name: string;
-		due_on: string;
-		created_at: string;
-	}>`
-		select s.id, s.party_id, p.name, s.due_on, s.created_at
-		${datedPartnerSteps(now)}
-			and s.owner_party_id = ${partnerId}::uuid and ${visibleLeadReminder(now)}
-	`.execute(db);
-	return rows.flatMap(({ id, party_id, name, due_on, created_at }) => {
-		const item_id = stepItemId({ id, call_follow_up: false });
-		if (cleared.has(item_id)) return [];
-		return [
-			{
-				item_id,
-				source_id: id,
-				action_id: id,
-				section: "inbox",
-				title: "Follow up",
-				context_label: name,
-				open_url: `/leads/${party_id}?step=${id}`,
-				activity_at: created_at,
-				due_on,
-				deal_id: null,
-				estimated_fee: null,
-				merged_source_ids: [id],
-			},
-		];
-	});
-}
-
-// The calendar-free dashboard predates lead reminders. A lead with another
-// role can already have a card, so keep one move per Home item.
-async function homeWithoutCalendar(
-	db: Tx,
-	partnerId: string,
-	at: string,
-	cleared: ReadonlySet<string> = new Set(),
-	approvedWork?: readonly string[],
-) {
-	const home = await readHomeInbox(
-		db,
-		partnerId,
-		"home-inbox.v5",
-		at,
-		undefined,
-		true,
-		cleared,
-		approvedWork,
-	);
-	const attention = await readReleasedAttention(db, partnerId, at);
-	const leads = await leadReminders(db, partnerId, at, cleared);
-	const leadIds = new Set(leads.map((card) => card.item_id));
-	const cards = "reminders" in home ? home.reminders.items : [];
-	return {
-		cards: [...cards.filter((card) => !leadIds.has(card.item_id)), ...leads],
-		attention: visibleAttention(attention, cleared),
-	};
-}
-
-type Inbox = Awaited<
-	ReturnType<typeof readHomeAttentionInbox | typeof homeWithoutCalendar>
->;
+type Inbox = Awaited<ReturnType<typeof readHomeAttentionInbox>>;
 type HomeCard = Inbox["cards"][number];
 
 function moveLink(card: HomeCard, review: boolean, ask: boolean) {
@@ -189,28 +113,140 @@ type OlderSuggestion = {
 	routing_revision: string;
 };
 
-async function versionedSuggestions(
-	db: Tx,
+type WorkflowRow = {
+	created_at: string;
+	estimated_fee: number | null;
+	id: string;
+	what: string | null;
+	due_on: string | null;
+	record_name: string;
+	ball_user_id: string;
+	ball_display_name: string;
+	changed_at: string;
+};
+
+function shelveOlderSuggestion(
+	byItem: Map<string, ReleasedAttentionItem>,
 	older: Map<string, OlderSuggestion>,
+	cutoff: number,
+	id: string,
+	title: string,
+	activity_id: string | null = null,
 ) {
-	if (!older.size) return [];
-	const rows = await db
-		.selectFrom("proposal")
-		.select(["id", "changed_at"])
-		.where("id", "in", [...older.keys()])
-		.limit(older.size)
-		.execute();
-	const versions = new Map(rows.map(({ id, changed_at }) => [id, changed_at]));
-	return [...older.values()].flatMap((item) => {
-		const version = versions.get(item.id);
-		return version ? [{ ...item, version }] : [];
+	const item = byItem.get(`suggestion:${id}`);
+	if (
+		item?.source_kind !== "proposal" ||
+		item.routing_revision === null ||
+		Date.parse(item.created_at) > cutoff
+	)
+		return false;
+	older.set(id, {
+		id,
+		title,
+		activity_id,
+		routing_revision: item.routing_revision,
 	});
+	return true;
+}
+
+async function readHomeMoveProposals(
+	db: Tx,
+	partnerId: string,
+	releasedProposalIds: string[],
+	olderCardIds: string[],
+) {
+	const versions = new Map<string, string>();
+	if (!releasedProposalIds.length && !olderCardIds.length)
+		return { workflows: [] as WorkflowRow[], versions };
+	const {
+		rows: [batch],
+	} = await sql<{
+		workflows: WorkflowRow[];
+		versions: { id: string; changed_at: string }[];
+	}>`
+		select
+			${
+				releasedProposalIds.length
+					? sql`coalesce((
+				select jsonb_agg(to_jsonb(w)) from (
+					select p.created_at::text as created_at, fee.expected::float8 as estimated_fee,
+						p.id, p.what, p.due_on::text as due_on, d.name as record_name,
+						route.ball_user_id, route.ball_display_name, p.changed_at::text as changed_at
+					from proposal p
+					join ${authorizedProposalRoutes} route on route.proposal_id = p.id
+					join deal d on d.id = p.deal_id
+					left join commission fee on fee.deal_id = p.deal_id
+					where p.kind = 'workflow_step'
+						and route.ball_user_id = ${partnerId}::uuid
+						and p.id = any(${releasedProposalIds}::uuid[])
+				) w
+			), '[]'::jsonb)`
+					: sql`'[]'::jsonb`
+			} as workflows,
+			${
+				olderCardIds.length
+					? sql`coalesce((
+				select jsonb_agg(jsonb_build_object('id', id, 'changed_at', changed_at::text))
+				from proposal
+				where id = any(${olderCardIds}::uuid[])
+			), '[]'::jsonb)`
+					: sql`'[]'::jsonb`
+			} as versions
+	`.execute(db);
+	const workflows = batch?.workflows ?? [];
+	for (const row of batch?.versions ?? []) versions.set(row.id, row.changed_at);
+	for (const workflow of workflows)
+		versions.set(workflow.id, workflow.changed_at);
+	return { workflows, versions };
+}
+
+function cardToMove(
+	card: Inbox["cards"][number],
+	byItem: Map<string, ReleasedAttentionItem>,
+	stepCreatedAt: Map<string, string>,
+	partnerId: string,
+): Candidate[] {
+	if (card.section !== "inbox") return [];
+	const completion =
+		"completion_review" in card ? card.completion_review : null;
+	const released = byItem.get(
+		completion ? `suggestion:${completion.proposal_id}` : card.item_id,
+	);
+	if (
+		(!released &&
+			!card.action_id &&
+			!("kind" in card && card.kind === "tour_feedback")) ||
+		(released?.source_kind === "home_update" && !released.unseen)
+	)
+		return [];
+	const target = moveTarget(card, released);
+	if (!target) return [];
+	const priority =
+		card.merged_source_ids
+			.map((id) => byItem.get(`suggestion:${id}`))
+			.find((item) => item?.tier === 1) ?? released;
+	return [
+		{
+			...target,
+			...releaseRank(priority),
+			created_at:
+				(card.action_id && stepCreatedAt.get(card.action_id)) ||
+				released?.created_at ||
+				card.activity_at,
+			estimated_fee: card.estimated_fee ?? null,
+			ball_user_id: "ball_user_id" in card ? card.ball_user_id : partnerId,
+			ball_display_name:
+				"ball_display_name" in card ? card.ball_display_name : null,
+			due_on: card.due_on,
+			...(card.context_label && { record_name: card.context_label }),
+		},
+	];
 }
 
 async function homeMoves(
 	db: Tx,
 	partnerId: string,
-	{ cards, attention }: Inbox,
+	{ cards, attention, stepCreatedAt }: Inbox,
 	at: string,
 ) {
 	const byItem = new Map(attention.map((item) => [item.item_id, item]));
@@ -219,121 +255,47 @@ async function homeMoves(
 
 	const cutoff = Date.parse(at) - 21 * 86_400_000;
 	const older = new Map<string, OlderSuggestion>();
-	function shelve(
-		id: string,
-		title: string,
-		activity_id: string | null = null,
-	) {
-		const item = byItem.get(`suggestion:${id}`);
-		if (
-			item?.source_kind !== "proposal" ||
-			item.routing_revision === null ||
-			Date.parse(item.created_at) > cutoff
-		)
-			return false;
-		older.set(id, {
-			id,
-			title,
-			activity_id,
-			routing_revision: item.routing_revision,
-		});
-		return true;
-	}
-
 	for (const card of cards) {
-		if (card.section !== "inbox") continue;
-		if ("suggestions" in card) {
-			for (const suggestion of card.suggestions ?? [])
-				shelve(suggestion.id, card.title);
-			for (const filing of card.filing_members ?? [])
-				shelve(
-					filing.proposal_id,
-					filing.subject || card.title,
-					filing.activity_id,
-				);
-		}
+		if (card.section !== "inbox" || !("suggestions" in card)) continue;
+		for (const suggestion of card.suggestions ?? [])
+			shelveOlderSuggestion(byItem, older, cutoff, suggestion.id, card.title);
+		for (const filing of card.filing_members ?? [])
+			shelveOlderSuggestion(
+				byItem,
+				older,
+				cutoff,
+				filing.proposal_id,
+				filing.subject || card.title,
+				filing.activity_id,
+			);
 	}
 	for (const id of older.keys()) byItem.delete(`suggestion:${id}`);
 	const releasedProposalIds = attention
 		.map((item) => item.proposal_id)
 		.filter((id) => id !== null);
-	const workflows = await db
-		.selectFrom("proposal as p")
-		.innerJoin(
-			authorizedProposalRoutes.as("route"),
-			"route.proposal_id",
-			"p.id",
-		)
-		.innerJoin("deal as d", "d.id", "p.deal_id")
-		.leftJoin("commission as fee", "fee.deal_id", "p.deal_id")
-		.select([
-			"p.created_at",
-			sql<number | null>`fee.expected::float8`.as("estimated_fee"),
-			"p.id",
-			"p.what",
-			"p.due_on",
-			"d.name as record_name",
-			"route.ball_user_id",
-			"route.ball_display_name",
-		])
-		.where("p.kind", "=", "workflow_step")
-		.where("route.ball_user_id", "=", partnerId)
-		.where(sql<boolean>`p.id = any(${releasedProposalIds}::uuid[])`)
-		.execute();
-
-	const steps = await db
-		.selectFrom("next_step")
-		.select(["id", "created_at"])
-		.where("owner_party_id", "=", partnerId)
-		.where(
-			sql<boolean>`id = any(${cards.flatMap((card) => card.action_id ?? [])}::uuid[])`,
-		)
-		.execute();
-	const created = new Map(steps.map((step) => [step.id, step.created_at]));
-	const items = cards.flatMap<Candidate>((card) => {
-		if (card.section !== "inbox") return [];
-		const completion =
-			"completion_review" in card ? card.completion_review : null;
-		const released = byItem.get(
-			completion ? `suggestion:${completion.proposal_id}` : card.item_id,
-		);
-
-		if (
-			(!released &&
-				!card.action_id &&
-				!("kind" in card && card.kind === "tour_feedback")) ||
-			(released?.source_kind === "home_update" && !released.unseen)
-		)
-			return [];
-
-		const target = moveTarget(card, released);
-		if (!target) return [];
-		const priority =
-			card.merged_source_ids
-				.map((id) => byItem.get(`suggestion:${id}`))
-				.find((item) => item?.tier === 1) ?? released;
-		return [
-			{
-				...target,
-				...releaseRank(priority),
-				created_at:
-					(card.action_id && created.get(card.action_id)) ||
-					released?.created_at ||
-					card.activity_at,
-				estimated_fee: card.estimated_fee ?? null,
-				ball_user_id: "ball_user_id" in card ? card.ball_user_id : partnerId,
-				ball_display_name:
-					"ball_display_name" in card ? card.ball_display_name : null,
-				due_on: card.due_on,
-				...(card.context_label && { record_name: card.context_label }),
-			},
-		];
-	});
+	const { workflows, versions } = await readHomeMoveProposals(
+		db,
+		partnerId,
+		releasedProposalIds,
+		[...older.keys()],
+	);
+	const items = cards.flatMap((card) =>
+		cardToMove(card, byItem, stepCreatedAt, partnerId),
+	);
 	const moves: Candidate[] = [
 		...items,
 		...workflows
-			.filter(({ id, what }) => !shelve(id, what ?? "Review suggestion"))
-			.map(({ id, what, ...facts }) => {
+			.filter(
+				({ id, what }) =>
+					!shelveOlderSuggestion(
+						byItem,
+						older,
+						cutoff,
+						id,
+						what ?? "Review suggestion",
+					),
+			)
+			.map(({ id, what, changed_at: _changed, ...facts }) => {
 				const itemId = `suggestion:${id}`;
 				return {
 					record: attentionSource(
@@ -347,7 +309,11 @@ async function homeMoves(
 				} satisfies Candidate;
 			}),
 	];
-	return { moves, older_suggestions: await versionedSuggestions(db, older) };
+	const older_suggestions = [...older.values()].flatMap((item) => {
+		const version = versions.get(item.id);
+		return version ? [{ ...item, version }] : [];
+	});
+	return { moves, older_suggestions };
 }
 
 async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
@@ -356,18 +322,35 @@ async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
 		{ workspace: "all", account: null },
 		partner,
 	);
-	const active = deals
-		.filter((deal) => deal.operating_state === "active")
-		.map((deal) => deal.id);
-	const { rows } = await sql<{ id: string }>`
-		select id from unnest(${active}::uuid[]) as d(id)
-		where not exists (
-			select from next_step s where s.deal_id = d.id and s.status = 'open' and s.item_title is null
-		) and not exists (
-			select from proposal p where p.deal_id = d.id and p.status = 'pending'
+	// In batchedAttention, 'No next step' already proves no open step and no pending proposal;
+	// only 'Date due within 7d' sits above it without implying an open step.
+	const blocked = new Set(
+		deals
+			.filter(
+				(deal) =>
+					deal.operating_state === "active" &&
+					deal.attention.reason === "No next step",
+			)
+			.map((deal) => deal.id),
+	);
+	const maybeBlocked = deals
+		.filter(
+			(deal) =>
+				deal.operating_state === "active" &&
+				deal.attention.reason === "Date due within 7d",
 		)
-	`.execute(db);
-	const blocked = new Set(rows.map((row) => row.id));
+		.map((deal) => deal.id);
+	if (maybeBlocked.length) {
+		const { rows } = await sql<{ id: string }>`
+			select id from unnest(${maybeBlocked}::uuid[]) as d(id)
+			where not exists (
+				select from next_step s where s.deal_id = d.id and s.status = 'open' and s.item_title is null
+			) and not exists (
+				select from proposal p where p.deal_id = d.id and p.status = 'pending'
+			)
+		`.execute(db);
+		for (const row of rows) blocked.add(row.id);
+	}
 	return deals.map(({ id, name, attention }) => ({
 		record: attentionSource(id, name, `/deals?deal=${id}`),
 		kind: "deal",
@@ -380,54 +363,36 @@ async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
 	}));
 }
 
-async function readyWork(
-	db: Tx,
-	partnerId: string,
+export type ReadyWorkRow = {
+	id: string;
+	title: string | null;
+	created_at: string;
+	estimated_fee: number | null;
+};
+
+export function readyWorkSql(
+	partnerId: string | Expression<string>,
 	includeWeekly = false,
-): Promise<Candidate[]> {
-	let query = db
-		.selectFrom("doc_work as w")
-		.innerJoin("doc_event as e", (join) =>
-			join
-				.onRef("e.id", "=", "w.event_id")
-				.onRef("e.owner_user_id", "=", "w.owner_user_id"),
-		)
-		.leftJoin("commission as fee", (join) =>
-			join
-				.on("e.record_kind", "=", "deal")
-				.onRef("fee.deal_id", "=", "e.record_id"),
-		)
-		.select([
-			"w.id",
-			"w.title",
-			"w.created_at",
-			sql<number | null>`fee.expected::float8`.as("estimated_fee"),
-		])
-		.where("w.owner_user_id", "=", partnerId)
-		.where("w.state", "=", "ready");
-	if (includeWeekly) {
-		query = query.where("e.kind", "<>", "weekly_call").where((eb) =>
-			eb.or([
-				eb("e.kind", "<>", "weekly_update"),
-				eb.exists(
-					eb
-						.selectFrom("weekly_update as u")
-						.innerJoin("doc_email_draft as d", (join) =>
-							join
-								.onRef("d.id", "=", "u.turn_id")
-								.onRef("d.owner_user_id", "=", "u.owner_user_id"),
-						)
-						.select("u.id")
-						.whereRef("u.event_id", "=", "e.id")
-						.whereRef("u.owner_user_id", "=", "w.owner_user_id")
-						.where("u.retired_at", "is", null),
-				),
-			]),
-		);
-	} else {
-		query = query.where("e.kind", "not in", ["weekly_call", "weekly_update"]);
-	}
-	const work = await query.execute();
+) {
+	return sql<ReadyWorkRow>`
+		select w.id, w.title, w.created_at::text as created_at, fee.expected::float8 as estimated_fee
+		from doc_work w
+		join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+		left join commission fee on e.record_kind = 'deal' and fee.deal_id = e.record_id
+		where w.owner_user_id = ${partnerId} and w.state = 'ready'
+			${
+				includeWeekly
+					? sql`and e.kind <> 'weekly_call' and (e.kind <> 'weekly_update' or exists (
+						select u.id from weekly_update u
+						join doc_email_draft d on d.id = u.turn_id and d.owner_user_id = u.owner_user_id
+						where u.event_id = e.id and u.owner_user_id = w.owner_user_id and u.retired_at is null
+					))`
+					: sql`and e.kind not in ('weekly_call', 'weekly_update')`
+			}
+	`;
+}
+
+function mapReadyWork(work: ReadyWorkRow[], partnerId: string): Candidate[] {
 	return work.map(({ id, title, ...facts }) => ({
 		record: attentionSource(id, title ?? "Review Doc work", "/"),
 		kind: "doc_work",
@@ -437,6 +402,18 @@ async function readyWork(
 		due_on: null,
 		...facts,
 	}));
+}
+
+async function readyWork(
+	db: Tx,
+	partnerId: string,
+	includeWeekly = false,
+): Promise<Candidate[]> {
+	const { rows } = await readyWorkSql(
+		sql`${partnerId}::uuid`,
+		includeWeekly,
+	).execute(db);
+	return mapReadyWork(rows, partnerId);
 }
 
 async function confirmedDates(db: Tx, partnerId: string): Promise<Candidate[]> {
@@ -470,6 +447,18 @@ async function confirmedDates(db: Tx, partnerId: string): Promise<Candidate[]> {
 	}));
 }
 
+type MeetingMatch = Record<"email" | "party_name", string> &
+	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
+		parked: boolean | null;
+	};
+type MeetingOccurrence = {
+	key: string;
+	status: string;
+	starts_at: string;
+	ends_at: string;
+	observed_at: string;
+};
+
 async function meetingPreps(
 	db: Tx,
 	partnerId: string,
@@ -477,20 +466,91 @@ async function meetingPreps(
 ): Promise<Candidate[]> {
 	const agenda = await readStoredAgenda(db, partnerId);
 	if (!agenda) return [];
-	const { briefs } = await readAgendaPreps(db, partnerId, agenda, at);
-	return briefs.map(
-		({ meeting_id, subject, start_at, deal_id, deal_name }) => ({
-			record: attentionSource(meeting_id, subject, `/deals?deal=${deal_id}`),
+	const { upcoming } = prepMeetings(agenda, at);
+	if (!upcoming.length) return [];
+	const addresses = [...new Set(upcoming.flatMap(emailsOf))];
+	if (!addresses.length) return [];
+	const keys = upcoming.flatMap((meeting) => meeting.key ?? []);
+	const openDeals = selectOpenDeals(db)
+		.where(
+			sql<boolean>`state.deal_id = any(array(select linked.deal_id from links linked))`,
+		)
+		.leftJoin("deal_party as c", (join) =>
+			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
+		)
+		.leftJoin("party as cp", "cp.id", "c.party_id")
+		.select(["d.id", "d.name", "cp.name as client_name", "state.parked"]);
+	const {
+		rows: [bundle],
+	} = await sql<{
+		matches: MeetingMatch[];
+		occurrences: MeetingOccurrence[];
+	}>`
+		with matched as (
+			select distinct pe.address::text as email, p.id as party_id, p.name as party_name, true as direct
+			from party_email pe join party p on p.id = pe.party_id
+			where pe.address::text = any(${addresses}::text[]) and not exists (select from app_user u where u.id = p.id)
+		), scope as (
+			select email, party_id, party_name, direct from matched
+			union select m.email, c.id, c.name, false from matched m
+			join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
+			join party c on c.id = pc.company_id
+		), links as (
+			select s.email, s.party_name, s.direct, dp.deal_id
+			from scope s left join deal_party dp on dp.party_id = s.party_id
+		), open_deals as (${openDeals})
+		select
+			coalesce((
+				select jsonb_agg(m order by m.deal_name nulls last, m.deal_id nulls last, m.direct desc, m.party_name)
+				from (
+					select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, o.parked, l.direct
+					from links l left join open_deals o on o.id = l.deal_id
+				) m
+			), '[]'::jsonb) as matches,
+			${
+				keys.length
+					? sql`coalesce((
+				select jsonb_agg(o) from calendar_occurrence o
+				where o.user_id = ${partnerId}::uuid and o.key = any(${keys}::text[])
+			), '[]'::jsonb)`
+					: sql`'[]'::jsonb`
+			} as occurrences
+	`.execute(db);
+	const matches = bundle?.matches ?? [];
+	const occurrences = new Map(
+		(bundle?.occurrences ?? []).map((row) => [row.key, row]),
+	);
+	const atMs = Date.parse(at);
+	const candidates: Candidate[] = [];
+	for (const { meeting, deal } of linkMeetings(upcoming, matches)) {
+		const occurrence = meeting.key ? occurrences.get(meeting.key) : undefined;
+		if (
+			occurrence &&
+			!(
+				occurrence.status !== "cancelled" &&
+				Date.parse(occurrence.starts_at) === Date.parse(meeting.start) &&
+				Date.parse(occurrence.ends_at) === Date.parse(meeting.end) &&
+				Date.parse(occurrence.observed_at) <= atMs
+			)
+		)
+			continue;
+		candidates.push({
+			record: attentionSource(
+				meetingId(meeting),
+				meeting.title,
+				`/deals?deal=${deal.deal_id}`,
+			),
 			kind: "meeting_prep",
-			record_name: deal_name,
+			record_name: deal.deal_name,
 			ball_user_id: partnerId,
 			ball_display_name: null,
 			tier: null,
-			due_on: activityDay(start_at),
+			due_on: activityDay(meeting.start),
 			created_at: agenda.observed_at,
-			start_at,
-		}),
-	);
+			start_at: meeting.start,
+		});
+	}
+	return candidates;
 }
 
 function priority(item: Candidate, days: number | null) {
@@ -556,47 +616,97 @@ function compare(a: Ranked, b: Ranked) {
 	);
 }
 
+const DOC_RANK_SAVEPOINTS = [
+	{
+		save: sql`savepoint doc_rank_0`,
+		rollback: sql`rollback to savepoint doc_rank_0`,
+	},
+	{
+		save: sql`savepoint doc_rank_1`,
+		rollback: sql`rollback to savepoint doc_rank_1`,
+	},
+	{
+		save: sql`savepoint doc_rank_2`,
+		rollback: sql`rollback to savepoint doc_rank_2`,
+	},
+	{
+		save: sql`savepoint doc_rank_3`,
+		rollback: sql`rollback to savepoint doc_rank_3`,
+	},
+] as const;
+
 export async function readRankedHome(
 	db: Tx,
 	partnerId: string,
 	partner: string,
 	at: string,
-	cleared?: ReadonlySet<string>,
+	cleared?: ReadonlySet<string> | (() => Promise<ReadonlySet<string>>),
 	ownerDb: Tx = db,
-	options: { includeWeekly?: boolean } = {},
+	options: {
+		includeWeekly?: boolean;
+		approvedWork?: readonly string[] | (() => Promise<readonly string[]>);
+		readyWork?: ReadyWorkRow[] | (() => Promise<ReadyWorkRow[]>);
+		releaseSavepoints?: boolean;
+	} = {},
 ) {
 	const unavailable_sources: string[] = [];
+	const releaseSavepoints = options.releaseSavepoints ?? true;
+	let savepoints = 0;
+	async function attemptDb<T>(load: () => Promise<T>): Promise<T | null> {
+		const sp = DOC_RANK_SAVEPOINTS[savepoints++];
+		if (!sp) return attempt(db, load);
+		await sp.save.execute(db);
+		try {
+			return await load();
+		} catch {
+			await sp.rollback.execute(db);
+			return null;
+		}
+	}
 	async function source(
 		tx: Tx,
 		name: string,
 		load: () => Promise<Candidate[]>,
 	) {
-		const rows = await attempt(tx, load);
+		const rows = tx === db ? await attemptDb(load) : await attempt(tx, load);
 		if (!rows) unavailable_sources.push(name);
 		return rows ?? [];
 	}
-	const meetings = await attempt(db, () => meetingPreps(db, partnerId, at));
+	const meetings = await attemptDb(() => meetingPreps(db, partnerId, at));
 	if (!meetings) unavailable_sources.push("meeting_preps");
-	const home = await attempt(db, async () => {
-		const readInbox = meetings ? readHomeAttentionInbox : homeWithoutCalendar;
-		const approvedWork = await attempt(ownerDb, () =>
-			readApprovedReplyWork(ownerDb, partnerId),
-		);
+	const home = await attemptDb(async () => {
+		const approvedWork =
+			typeof options.approvedWork === "function"
+				? await options.approvedWork()
+				: (options.approvedWork ??
+					(await attempt(ownerDb, () =>
+						readApprovedReplyWork(ownerDb, partnerId),
+					)) ??
+					[]);
 		return homeMoves(
 			db,
 			partnerId,
-			await readInbox(db, partnerId, at, cleared, approvedWork ?? []),
+			await readHomeAttentionInbox(db, partnerId, at, cleared, approvedWork),
 			at,
 		);
 	});
 	if (!home) unavailable_sources.push("home");
-	const work = await source(ownerDb, "doc_work", () =>
-		readyWork(ownerDb, partnerId, options.includeWeekly),
-	);
+	const work = options.readyWork
+		? mapReadyWork(
+				typeof options.readyWork === "function"
+					? await options.readyWork()
+					: options.readyWork,
+				partnerId,
+			)
+		: await source(ownerDb, "doc_work", () =>
+				readyWork(ownerDb, partnerId, options.includeWeekly),
+			);
 	const dates = await source(db, "critical_dates", () =>
 		confirmedDates(db, partnerId),
 	);
 	const deals = await source(db, "deals", () => flaggedDeals(db, partner));
+	if (releaseSavepoints && savepoints > 0)
+		await sql`release savepoint doc_rank_0`.execute(db);
 	const confirmed = new Set(dates.map((date) => date.record.ref.id));
 	const today = activityDay(at);
 	const items = [

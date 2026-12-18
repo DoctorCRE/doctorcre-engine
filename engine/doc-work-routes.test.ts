@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { type TestContext, test } from "node:test";
+import { mock, type TestContext, test } from "node:test";
+import pg from "pg";
 import { docWorkClaimPayload } from "../shared/doc-work.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import type { readRankedHome } from "./doc-rank.ts";
@@ -10,7 +11,9 @@ import {
 	queueDocWorkForEvent,
 } from "./doc-work.ts";
 import type { listReadyDocWork } from "./doc-work-decisions.ts";
+import { bindHomeCommand } from "./home-doc-notes.ts";
 import { nextTransaction } from "./next-connection.ts";
+import { stampNextSave } from "./next-save.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import worker from "./worker.ts";
@@ -145,6 +148,7 @@ async function fixture(t: TestContext) {
 		queue,
 		claim,
 		read,
+		request,
 		list,
 		save,
 		addMail,
@@ -647,4 +651,164 @@ test("an approved weekly letter stays on Home until its owner records one mailin
 	);
 	assert.deepEqual(await f.list(), []);
 	assert.equal(await ranked(), false);
+});
+
+test("GET /doc/work/ranked batches owner reads, skips duplicate meeting preps, and emits Server-Timing", async (t) => {
+	const f = await fixture(t);
+	const workId = await f.ready([f.deal], f.mail);
+	const contact = randomUUID();
+	const stepId = randomUUID();
+	const clearedStepId = randomUUID();
+	const olderProposal = randomUUID();
+	const noteConv = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client_contact', 'Client contact') on conflict do nothing;
+		insert into party (id, kind, name) values ('${contact}', 'person', 'Example Guest');
+		insert into party_email (party_id, address, label) values ('${contact}', 'guest@example.test', 'work');
+		insert into deal_party (deal_id, party_id, role) values ('${f.deal}', '${contact}', 'client_contact');
+		insert into next_step (id, deal_id, owner_party_id, what, due_on)
+			values ('${stepId}', '${f.deal}', '${f.owner}', 'Confirm lease terms', (now() at time zone 'America/Chicago')::date - 2),
+				('${clearedStepId}', '${f.second}', '${f.owner}', 'Cleared by home note', (now() at time zone 'America/Chicago')::date - 1);
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
+			values ('${olderProposal}', 'next_step', '${f.mail}', 'email', 'Example', 'old_system', '${f.second}', 'Older plan', '${f.owner}', now() - interval '25 days');
+		set local engine.job = 'mail_capture';
+		insert into calendar_agenda (user_id, observed_at, snapshot)
+		values ('${f.owner}', date_trunc('second', now()) - interval '1 minute', json_build_object(
+			'schema', 'carr-calendar-agenda.v1',
+			'observed_at', to_char((date_trunc('second', now()) - interval '1 minute') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+			'warnings', '[]'::json,
+			'follow_up_reviews', '[]'::json,
+			'items', json_build_array(
+				json_build_object(
+					'key', 'a000000000000099',
+					'title', 'Example lease review',
+					'start', to_char((date_trunc('second', now()) + interval '2 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+					'end', to_char((date_trunc('second', now()) + interval '3 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+					'location', 'Online',
+					'organizer', json_build_object('name', 'Example Guest', 'email', 'guest@example.test'),
+					'attendees', '[]'::json
+				),
+				json_build_object(
+					'key', 'a000000000000098',
+					'title', 'Cancelled review',
+					'start', to_char((date_trunc('second', now()) + interval '4 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+					'end', to_char((date_trunc('second', now()) + interval '5 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+					'location', 'Online',
+					'organizer', json_build_object('name', 'Example Guest', 'email', 'guest@example.test'),
+					'attendees', '[]'::json
+				)
+			)
+		));
+		insert into calendar_occurrence (user_id, key, revision, status, starts_at, ends_at, observed_at)
+		values
+			('${f.owner}', 'a000000000000099', 1, 'scheduled', date_trunc('second', now()) + interval '2 hours', date_trunc('second', now()) + interval '3 hours', date_trunc('second', now()) - interval '1 minute'),
+			('${f.owner}', 'a000000000000098', 1, 'cancelled', date_trunc('second', now()) + interval '4 hours', date_trunc('second', now()) + interval '5 hours', date_trunc('second', now()) - interval '1 minute');
+	`);
+	const versionResult = await f.db.query<{ version: string }>(
+		`select coalesce(max(id), 0)::text as version from change where table_name = 'next_step' and record = jsonb_build_object('id', $1::uuid)`,
+		[clearedStepId],
+	);
+	const clearedStepVersion = versionResult.rows[0]?.version ?? "0";
+	await nextTransaction(f.writerUrl, "save", async (tx) => {
+		await stampNextSave(tx, partner);
+		const { binding } = await bindHomeCommand(tx, {
+			action: "leave",
+			idempotency_key: randomUUID(),
+			target: {
+				kind: "step",
+				item_id: `next_action:${clearedStepId}`,
+				base_version: `${clearedStepVersion}:0:inbox`,
+			},
+			question: "Handle this for me",
+		});
+		await tx
+			.insertInto("doc_conversation")
+			.values({ id: noteConv, owner_user_id: f.owner })
+			.execute();
+		await tx
+			.insertInto("doc_turn")
+			.values({
+				conversation_id: noteConv,
+				owner_user_id: f.owner,
+				position: 1,
+				idempotency_key: randomUUID(),
+				request_hash: "note-hash",
+				question: "Handle this for me",
+				state: "queued",
+				context: { home_note: binding },
+			})
+			.execute();
+	});
+
+	const calls: string[] = [];
+	const origQuery = pg.Client.prototype.query;
+	const patch = mock.method(
+		pg.Client.prototype,
+		"query",
+		function (this: pg.Client, ...args: unknown[]) {
+			const [first] = args;
+			const text =
+				typeof first === "string"
+					? first
+					: first && typeof first === "object" && "text" in first
+						? String(first.text)
+						: "";
+			calls.push(text.replace(/\s+/g, " ").trim());
+			return Reflect.apply(origQuery, this, args);
+		},
+	);
+	let response: Response;
+	try {
+		response = await f.request(partner, `${base}/ranked`, { method: "GET" });
+	} finally {
+		patch.mock.restore();
+	}
+	assert.equal(response.status, 200, await response.clone().text());
+	const serverTiming = response.headers.get("Server-Timing") ?? "";
+	assert.match(
+		serverTiming,
+		/\bdb;dur=\d+(?:\.\d+)?\b/,
+		`expected Server-Timing db;dur on /doc/work/ranked, got ${JSON.stringify(serverTiming)}`,
+	);
+	const payload =
+		await response.json<Awaited<ReturnType<typeof readRankedHome>>>();
+	assert.deepEqual(payload.unavailable_sources, []);
+	const ids = payload.items.map((item) => item.record.ref.id);
+	assert.ok(ids.includes(workId), "includes ready doc_work");
+	assert.ok(ids.includes(stepId), "includes overdue step");
+	assert.ok(!ids.includes(clearedStepId), "excludes step cleared by home note");
+	assert.ok(ids.includes("a000000000000099"), "includes upcoming meeting prep");
+	assert.ok(
+		!ids.includes("a000000000000098"),
+		"excludes cancelled meeting occurrence",
+	);
+	assert.deepEqual(
+		payload.older_suggestions.map((s) => s.id),
+		[olderProposal],
+	);
+	assert.equal(
+		calls.filter((q) => q.includes("meeting_links as materialized")).length,
+		0,
+		"ranked read must not run heavy readMeetingPreps context queries",
+	);
+	assert.equal(
+		calls.filter(
+			(q) =>
+				q.includes("visible_steps as materialized") &&
+				q.includes("calendar_agenda"),
+		).length,
+		0,
+		"ranked snapshot must not re-query calendar_agenda or unused dashboard sections",
+	);
+	assert.equal(
+		calls.filter((q) => q.includes('from "next_step" where "owner_party_id"'))
+			.length,
+		0,
+		"ranked read must reuse step created_at instead of re-querying next_step",
+	);
+	assert.ok(
+		calls.length <= 25,
+		`expected <= 25 total DB calls for GET /doc/work/ranked with active home note (excluding auth), got ${calls.length}`,
+	);
 });

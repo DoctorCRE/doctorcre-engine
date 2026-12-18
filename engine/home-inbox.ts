@@ -184,6 +184,9 @@ function stepHistoryCtes(cover: { stepId?: string } | undefined) {
 	`;
 }
 
+const inStepParties = (col: string) =>
+	sql`exists (select from step_parties) and ${sql.ref(col)} in (select party_id from step_parties)`;
+
 function stepContextCtes(
 	today: typeof homeDay,
 	view: HomeView,
@@ -202,26 +205,26 @@ function stepContextCtes(
 			from deal_property dp
 			join deal d on d.id = dp.deal_id
 			join deal_state state on state.deal_id = d.id
-			where dp.property_id in (select property_id from step_properties)
+			where exists (select from step_properties)
+				and dp.property_id in (select property_id from step_properties)
 				and state.cohort = 'open'
 			group by dp.property_id
 		),
 		party_vendor_role as (
 			select distinct party_id from (
 				select r.party_id from party_role r
-				where r.role = 'vendor' and r.party_id in (select party_id from step_parties)
+				where ${inStepParties("r.party_id")} and r.role = 'vendor'
 				union all
 				select pc.person_id from party_company pc
 				join party_role r on r.party_id = pc.company_id and r.role = 'vendor'
-				where pc.person_id in (select party_id from step_parties)
+				where ${inStepParties("pc.person_id")}
 					and (pc.started_on is null or pc.started_on <= ${today})
 					and (pc.ended_on is null or pc.ended_on > ${today})
 			) v
 		),
 		party_prospect as (
 			select r.party_id from party_role r
-			where r.role = 'lead' and r.stage = 'opportunity'
-				and r.party_id in (select party_id from step_parties)
+			where ${inStepParties("r.party_id")} and r.role = 'lead' and r.stage = 'opportunity'
 				and not exists (select from deal_party dp where dp.party_id = r.party_id)
 		),
 		step_accepted as materialized (
@@ -267,7 +270,8 @@ function stepContextCtes(
 			from activity_about about
 			join deal d on d.id = about.deal_id
 			join deal_state state on state.deal_id = d.id
-			where about.activity_id in (select source_id from step_sources)
+			where exists (select from step_sources)
+				and about.activity_id in (select source_id from step_sources)
 			group by about.activity_id
 		),
 		party_client_deals as materialized (
@@ -277,7 +281,7 @@ function stepContextCtes(
 			from deal_party dp
 			join deal d on d.id = dp.deal_id
 			join deal_state state on state.deal_id = d.id
-			where dp.party_id in (select party_id from step_parties)
+			where ${inStepParties("dp.party_id")}
 				and dp.role = 'client' and state.cohort = 'open'
 			group by dp.party_id
 		),
@@ -313,7 +317,8 @@ function stepContextCtes(
 			left join (
 				select pc.person_id, min(pc.company_id::text)::uuid as company_id
 				from party_company pc
-				where ${affiliationOn(today)}
+				where exists (select from step_parties)
+					and ${affiliationOn(today)}
 				group by pc.person_id
 				having count(distinct pc.company_id) = 1
 			) aff on aff.person_id = p.id
@@ -323,18 +328,16 @@ function stepContextCtes(
 		step_vendor_warm as (
 			select distinct party_id from (
 				select link.party_id from activity_about link join activity a on a.id = link.activity_id
-				where link.party_id in (select party_id from step_parties)
-					and a.kind in ('email', 'call', 'meeting')
+				where ${inStepParties("link.party_id")} and a.kind in ('email', 'call', 'meeting')
 				union all
 				select r.party_id from party_role r
-				where r.party_id in (select party_id from step_parties)
-					and r.role = 'vendor' and r.relationship_level >= 2
+				where ${inStepParties("r.party_id")} and r.role = 'vendor' and r.relationship_level >= 2
 			) w
 		),
 		step_active_leads as (
 			select r.party_id, r.owner_user_id
 			from party_role r
-			where r.party_id in (select party_id from step_parties)
+			where ${inStepParties("r.party_id")}
 				and r.role = 'lead' and r.stage <> 'archived'
 		)`
 				: sql``
@@ -390,7 +393,7 @@ function stepSelect(
 				then s.hold_until::timestamp at time zone 'America/Chicago' end as hold_until,
 			s.snoozed_until, s.waiting_reason,
 			coalesce(step_change.id, 0)::text as step_version, mark_change.id::text as mark_version,
-			coalesce(s.status = 'done' and step_change.changed_by_user_id = s.owner_party_id
+			coalesce(${view === "list" ? sql`true` : sql`false`} and s.status = 'done' and step_change.changed_by_user_id = s.owner_party_id
 				and step_change.old_value @> '{"resolution":null}'
 				and step_change.new_value @> '{"resolution":"done"}'
 				and ${repeatUndoEligible}
@@ -419,7 +422,7 @@ function stepSelect(
 			view === "home-inbox.v6"
 				? sql`left join (
 			select party_id, min(role) as party_role from party_role
-			where party_id in (select party_id from step_parties)
+			where ${inStepParties("party_id")}
 				and role in (select slug from role where category_of is null)
 			group by party_id having count(*) = 1
 		) target on target.party_id = s.party_id
@@ -1052,7 +1055,9 @@ function snapshotBundleQuery(
 	at: ReturnType<typeof sql>,
 	dashboard: boolean,
 	limit: number | null,
+	attentionOnly = false,
 ) {
+	const fullV6 = view === "home-inbox.v6" && !attentionOnly;
 	return sql<SnapshotBundle>`
 		with visible_steps as materialized (
 			select s.*,
@@ -1075,7 +1080,7 @@ function snapshotBundleQuery(
 			${dashboard ? sql`` : sql`limit ${LIMIT + 1}`}
 		),
 		${stepHistoryCtes(undefined)},
-		latest_completion_review as (
+		latest_completion_review as materialized (
 			select distinct on (p.next_step_id) p.*
 			from proposal p
 			where p.kind = 'next_step_done'
@@ -1085,7 +1090,9 @@ function snapshotBundleQuery(
 		move_deals as materialized (
 			select deal_id from visible_steps where deal_id is not null
 			union select deal_id from latest_completion_review where status = 'pending' and deal_id is not null
-			union select deal_id from next_partner.home_update where user_id = ${userId}::uuid and deal_id is not null
+			union select deal_id from next_partner.home_update
+				where user_id = ${userId}::uuid and deal_id is not null and read_at is null
+					${dashboard ? sql`and (kind <> 'update' or checklist_item_ref is not null)` : sql``}
 			union select deal_id from partner_ask where recipient_id = ${userId}::uuid
 				and resolved_at is null and deal_id is not null
 		)
@@ -1138,13 +1145,13 @@ function snapshotBundleQuery(
 					: sql`'[]'::jsonb`
 			} as attention,
 			${
-				view === "home-inbox.v6"
+				fullV6
 					? sql`(select a.snapshot from calendar_agenda a where a.user_id = ${userId}::uuid)`
 					: sql`null`
 			} as agenda,
-			${quietFollowUpsColumn(view, userId)} as quiet_follow_ups,
-			${view === "home-inbox.v6" ? pendingInquiryCount(userId) : sql`0`} as inquiry_count,
-			${warmRepliesColumn(view, userId, now)} as warm_replies,
+			${fullV6 ? quietFollowUpsColumn(view, userId) : sql`'[]'::jsonb`} as quiet_follow_ups,
+			${fullV6 ? pendingInquiryCount(userId) : sql`0`} as inquiry_count,
+			${fullV6 ? warmRepliesColumn(view, userId, now) : sql`'[]'::jsonb`} as warm_replies,
 			coalesce((
 				select jsonb_agg(to_jsonb(upd))
 				from (${homeUpdatesSql(db, userId, limit, dashboard ? "dashboard" : "inbox", day)}) upd
@@ -1154,7 +1161,7 @@ function snapshotBundleQuery(
 				from (${partnerAsksSql(userId, { home: true, limit })}) ask
 			), '[]'::jsonb) as asks,
 			${
-				view === "home-inbox.v6"
+				fullV6
 					? sql`coalesce((select jsonb_agg(to_jsonb(kn)) from (${homeKnowledgeSql(db, userId)}) kn), '[]'::jsonb)`
 					: sql`'[]'::jsonb`
 			} as knowledge
@@ -1168,8 +1175,9 @@ async function readInboxSnapshot(
 	now: string,
 	writer?: string,
 	requireMailbox = false,
-	hidden?: ReadonlySet<string>,
+	hidden?: ReadonlySet<string> | (() => Promise<ReadonlySet<string>>),
 	approvedWork?: readonly string[] | Promise<readonly string[]>,
+	attentionOnly = false,
 ) {
 	const dashboard = view !== "list";
 	const limit = dashboard ? null : LIMIT + 1;
@@ -1177,7 +1185,7 @@ async function readInboxSnapshot(
 	const day = homeDayAt(at);
 	// Run the independent writer-pool Doc attention read concurrently with the main reader snapshot.
 	const docPromise =
-		view === "home-inbox.v6" && writer
+		view === "home-inbox.v6" && !attentionOnly && writer
 			? readActionableDocAttention(writer, userId, now)
 			: undefined;
 	const [
@@ -1195,6 +1203,7 @@ async function readInboxSnapshot(
 			at,
 			dashboard,
 			limit,
+			attentionOnly,
 		).execute(db),
 		docPromise,
 	]);
@@ -1212,17 +1221,15 @@ async function readInboxSnapshot(
 		asks: askRows = [],
 		knowledge: knowledgeRows = [],
 	} = bundle ?? {};
-	const { approvals, held } = await inboxDraftApprovals(
-		userId,
-		draft_deliveries,
-		writer,
-		approvedWork,
-	);
+	const [{ approvals, held }, resolvedHidden] = await Promise.all([
+		inboxDraftApprovals(userId, draft_deliveries, writer, approvedWork),
+		typeof hidden === "function" ? hidden() : hidden,
+	]);
 	const preps =
-		view === "home-inbox.v6" && agenda
+		view === "home-inbox.v6" && !attentionOnly && agenda
 			? await readAgendaPreps(db, userId, agenda, now)
 			: noPreps;
-	const cleared = doc?.cleared ?? hidden ?? new Set<string>();
+	const cleared = doc?.cleared ?? resolvedHidden ?? new Set<string>();
 	const attention = visibleAttention(
 		released.filter(
 			(item) => item.source_kind !== "reply_draft" || !held.has(item.source_id),
@@ -1527,8 +1534,8 @@ export async function readHomeAttentionInbox(
 	db: Transaction<DB>,
 	userId: string,
 	at: string,
-	cleared?: ReadonlySet<string>,
-	approvedWork?: readonly string[],
+	cleared?: ReadonlySet<string> | (() => Promise<ReadonlySet<string>>),
+	approvedWork?: readonly string[] | Promise<readonly string[]>,
 ) {
 	const { items, attention, today, stepRows } = await readInboxSnapshot(
 		db,
@@ -1539,9 +1546,13 @@ export async function readHomeAttentionInbox(
 		true,
 		cleared,
 		approvedWork,
+		true,
 	);
 	const buildingSteps = new Set(
 		stepRows.filter((step) => step.property_id !== null).map((step) => step.id),
+	);
+	const stepCreatedAt = new Map(
+		stepRows.map((step) => [step.id, step.created_at]),
 	);
 	const cards = items.flatMap((item) => {
 		const { reason, days_late } = homeCardTiming(item, today);
@@ -1552,7 +1563,7 @@ export async function readHomeAttentionInbox(
 				: item.open_url;
 		return [{ ...item, days_late, open_url }];
 	});
-	return { cards, attention };
+	return { cards, attention, stepCreatedAt };
 }
 
 export const homeInbox = new Hono<

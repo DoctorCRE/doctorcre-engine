@@ -67,16 +67,23 @@ function standaloneReplyDraft(
 	return sql<boolean>`(r.doc_work_id is null or ${approved})`;
 }
 
+export function approvedReplyWorkSql(
+	owner: string | Expression<string>,
+	draftId?: string,
+) {
+	return sql<{ id: string }>`
+		select distinct w.id from doc_work w join reply_draft r on r.doc_work_id = w.id
+		where w.owner_user_id = ${owner} and w.state = 'approved' and r.owner_user_id = ${owner}
+		${draftId ? sql`and r.id = ${draftId}` : sql``}
+	`;
+}
+
 export async function readApprovedReplyWork(
 	tx: Transaction<DB>,
 	owner: string,
 	draftId?: string,
 ) {
-	const { rows } = await sql<{ id: string }>`
-		select distinct w.id from doc_work w join reply_draft r on r.doc_work_id = w.id
-		where w.owner_user_id = ${owner} and w.state = 'approved' and r.owner_user_id = ${owner}
-		${draftId ? sql`and r.id = ${draftId}` : sql``}
-	`.execute(tx);
+	const { rows } = await approvedReplyWorkSql(owner, draftId).execute(tx);
 	return rows.map(({ id }) => id);
 }
 
@@ -240,25 +247,6 @@ export function homeVendorParty(
 	) end`;
 }
 
-// The few cards a read returns probe their own party by key instead of hashing every role and link.
-const reviewPartyFacts = (
-	party: Expression<string | null>,
-) => sql<PartyFacts | null>`
-	case when ${party} is not null then jsonb_build_object(
-		'role', (select min(r.role) from party_role r
-			where r.party_id = ${party} and r.role in (select slug from role where category_of is null)
-			having count(*) = 1),
-		'vendor', exists (select from party_role r where r.party_id = ${party} and r.role = 'vendor')
-			or exists (select from party_company pc join party_role r on r.party_id = pc.company_id and r.role = 'vendor'
-				where pc.person_id = ${party} and (pc.started_on is null or pc.started_on <= ${homeDay})
-					and (pc.ended_on is null or pc.ended_on > ${homeDay})),
-		'prospect', exists (select from party_role r where r.party_id = ${party} and r.role = 'lead'
-			and r.stage = 'opportunity' and not exists (select from deal_party dp where dp.party_id = r.party_id)),
-		'warm', exists (select from party_role r where r.party_id = ${party} and r.role = 'vendor' and r.relationship_level >= 2)
-			or exists (select from activity_about link join activity a on a.id = link.activity_id
-				where link.party_id = ${party} and a.kind in ('email', 'call', 'meeting'))
-	) end`;
-
 export const replacedStepReason =
 	"Replaced by the accepted next step for this person";
 const mailSource = sql<
@@ -282,6 +270,37 @@ const changeVersions = (table: string, records: RawBuilder<unknown>) => sql`
 	group by c.record
 `;
 
+const senderPartySql = (senders: RawBuilder<unknown>) => sql`
+	select pe.address, min(p.name) as party_name, min(partner.slug) as partner_slug
+	from party_email pe, party p
+	left join app_user partner on partner.id = p.id
+		and partner.is_account_partner and partner.slug in ('joe', 'dell')
+	where p.id = pe.party_id
+		and pe.address = any(array(${senders}))
+	group by pe.address
+	having count(*) = 1
+`;
+
+function resolvedSenderLabel(
+	sender: Expression<string | null>,
+	senderNameExpr: Expression<string | null>,
+	spAlias: string,
+	fallbackToAddress = true,
+) {
+	const senderName = sql`nullif(btrim(${senderNameExpr}), '')`;
+	const spAddr = sql.ref(`${spAlias}.address`);
+	const partyName = sql.ref(`${spAlias}.party_name`);
+	const partnerSlug = sql.ref(`${spAlias}.partner_slug`);
+	const resolvedName = sql`coalesce(${senderName}, ${partyName})`;
+	return sql<string | null>`coalesce(
+		case when ${spAddr} is not null then
+			case when lower(split_part(btrim(${resolvedName}), ' ', 1)) = ${partnerSlug}
+				then initcap(${partnerSlug}) else ${resolvedName} end
+		end,
+		${senderName}, ${fallbackToAddress ? sender : null}::text
+	)`;
+}
+
 function draftRows(
 	userId: string,
 	mailGroups: RawBuilder<unknown> | undefined,
@@ -291,6 +310,11 @@ function draftRows(
 	requireMailbox = false,
 	approvedWork?: readonly string[] | "owner-session",
 ) {
+	const sender = resolvedSenderLabel(
+		sql.ref("e.sender"),
+		sql.ref("e.sender_name"),
+		"sp",
+	);
 	return sql`
 		with candidate_drafts as materialized (
 			select r.id, r.status, r.sent_at, r.failure_reason, r.revision, r.changed_at, r.created_at,
@@ -314,6 +338,31 @@ function draftRows(
 				and r.status in ('pending', 'approved', 'failed', 'sent')
 				and not (r.status = 'sent' and delivery.sent_confirmed and not coalesce(r.sent_at >= now() - interval '7 days', false))
 		),
+		draft_emails as materialized (
+			select distinct on (e.activity_id) e.activity_id, e.conversation_id, e.sender, e.sender_name, e.body, a.happened_at
+			from candidate_drafts cd
+			join email e on e.activity_id = cd.email_activity_id
+			join activity a on a.id = e.activity_id
+			order by e.activity_id
+		),
+		draft_sender_party as (
+			${senderPartySql(sql`select distinct sender from draft_emails where sender is not null`)}
+		),
+		${
+			!draftId
+				? sql`dismissed_drafts as materialized (
+			select newer.conversation_id, source.happened_at, source.id, dismissed.decided_at
+			from reply_draft dismissed
+			join email newer on newer.activity_id = dismissed.email_activity_id
+			join activity source on source.id = newer.activity_id
+			where exists (select from candidate_drafts where status = 'pending')
+				and dismissed.owner_user_id = ${userId}::uuid
+				and dismissed.status = 'dismissed' and dismissed.changed_by_job is null
+				and newer.conversation_id is not null
+				and ${sourceInMailbox(sql.ref("newer.activity_id"), userId, { requireMailbox })}
+		),`
+				: sql``
+		}
 		draft_deals as (
 			select about.activity_id, (array_agg(about.deal_id))[1] as deal_id
 			from activity_about about
@@ -327,39 +376,37 @@ function draftRows(
 				r.schedule_waiting,
 				${mailGroup} as mail_group, 'email:' || md5(${mailGroup}) as mail_card_id,
 				${repliedFromOutlook} as replaced,
-				exists (select from home_mark m where m.user_id = r.owner_user_id
-					and m.item_kind = 'reply_draft' and m.item_id = r.id and m.disposition = 'dropped') as dropped,
+				(dropped_mark.item_id is not null) as dropped,
 				coalesce(r.sent_at, r.changed_at) as activity_at, e.activity_id as email_activity_id, d.id as deal_id,
-				a.happened_at as email_at, ${senderLabel("e")} as email_sender,
+				e.happened_at as email_at, ${sender} as email_sender,
 				case when strpos(e.body, r.evidence) > 0 then r.evidence end as email_quote,
-				coalesce(d.name, ${senderLabel("e")}) as context_label,
+				coalesce(d.name, ${sender}) as context_label,
 				'/deals?deal=' || d.id as open_url,
 				row_number() over (
 					partition by r.sent_confirmed, e.conversation_id,
 						case when e.conversation_id is null or r.sent_confirmed then e.activity_id end
 					order by (r.outcome is not distinct from 'confirmed_sent'), (r.status = 'sent'), (r.status = 'approved') desc,
-						a.happened_at desc, a.id desc
+						e.happened_at desc, e.activity_id desc
 				) as position
 			from candidate_drafts r
-			join email e on e.activity_id = r.email_activity_id
-			join activity a on a.id = e.activity_id
-			left join draft_deals dd on dd.activity_id = a.id
+			join draft_emails e on e.activity_id = r.email_activity_id
+			left join home_mark dropped_mark on dropped_mark.user_id = r.owner_user_id
+				and dropped_mark.item_kind = 'reply_draft' and dropped_mark.item_id = r.id
+				and dropped_mark.disposition = 'dropped'
+			left join draft_sender_party sp on sp.address = e.sender
+			left join draft_deals dd on dd.activity_id = e.activity_id
 			left join deal d on d.id = dd.deal_id
 			where true
 				${mailGroups ? sql`and ${mailGroup} in (${mailGroups})` : sql``}
 				${
 					!draftId
 						? sql`and not exists (
-					select from email newer
-					join activity source on source.id = newer.activity_id
-					join reply_draft dismissed on dismissed.email_activity_id = newer.activity_id
-						and dismissed.owner_user_id = ${userId}::uuid
-					where r.status = 'pending' and newer.conversation_id = e.conversation_id
-						and (source.happened_at, source.id) > (a.happened_at, a.id)
-						and dismissed.status = 'dismissed' and dismissed.changed_by_job is null
+					select from dismissed_drafts dismissed
+					where r.status = 'pending'
+						and dismissed.conversation_id = e.conversation_id
+						and (dismissed.happened_at, dismissed.id) > (e.happened_at, e.activity_id)
 						-- A draft created after the dismissal is fresh work, even on earlier mail.
 						and dismissed.decided_at >= r.created_at
-						and ${sourceInMailbox(sql.ref("newer.activity_id"), userId, { requireMailbox })}
 				)`
 						: sql``
 				}
@@ -582,7 +629,13 @@ function visibleSuggestions(
 	releasedIds?: string[],
 	requireMailbox = false,
 ) {
+	const sender = resolvedSenderLabel(
+		sql.ref("r.raw_sender"),
+		sql.ref("r.raw_sender_name"),
+		"sp",
+	);
 	return sql`
+		with raw_suggestions as materialized (
 			select p.id, p.kind, p.status, a.id as activity_id,
 				route.ball_user_id, route.ball_display_name, route.routing_revision, ask.id as partner_ask_id,
 				case when lead_email.activity_id is not null then 'email' else coalesce(a.kind, p.activity_kind) end as activity_kind,
@@ -595,8 +648,7 @@ function visibleSuggestions(
 				p.evidence,
 				case when p.kind = 'possible_new_deal' then ${filingScope("p")} end as filing_scope,
 				coalesce(phase.label, lead_stage.label) as decision_label,
-				coalesce(d.name, party.name, property.name, property.address, candidate.name,
-					${senderLabel("e")}) as context_label,
+				coalesce(d.name, party.name, property.name, property.address, candidate.name) as base_context_label,
 				case when p.activity_kind = 'call' then '/calls?session=' || a.id
 					when d.id is not null then '/deals?deal=' || d.id
 					when party.id is not null then '/relationships?node=party:' || party.id end as open_url,
@@ -617,7 +669,10 @@ function visibleSuggestions(
 					when p.kind = 'email_lead' then candidate.name || ' · Possible lead'
 					else 'Review new lead'
 				end as suggestion_title,
-				coalesce(${senderLabel("e")}, nullif(btrim(candidate.name), ''), candidate.source_row->>'address') as email_sender,
+				e.sender as raw_sender,
+				e.sender_name as raw_sender_name,
+				candidate.name as raw_candidate_name,
+				candidate.source_row->>'address' as raw_candidate_address,
 				e.subject as email_subject,
 				case when p.kind in ('file_to_deal', 'possible_new_deal') and p.activity_kind = 'email' then
 					jsonb_build_object('subject', e.subject, 'scope', ${mailFilingScope(userId)},
@@ -680,6 +735,22 @@ function visibleSuggestions(
 						requireMailbox &&
 						sql<boolean>`p.activity_kind is not distinct from 'email'`,
 				})}
+		),
+		suggestion_sender_party as (
+			${senderPartySql(sql`select distinct raw_sender from raw_suggestions where raw_sender is not null`)}
+		)
+		select r.id, r.kind, r.status, r.activity_id,
+			r.ball_user_id, r.ball_display_name, r.routing_revision, r.partner_ask_id,
+			r.activity_kind, r.activity_at, r.due_on, r.late_target,
+			r.contact_name, r.source_summary, r.evidence, r.filing_scope, r.decision_label,
+			coalesce(r.base_context_label, ${sender}) as context_label,
+			r.open_url, r.suggestion_title,
+			coalesce(${sender}, nullif(btrim(r.raw_candidate_name), ''), r.raw_candidate_address) as email_sender,
+			r.email_subject, r.filing, r.unfiled_sender, r.email_quote, r.source_at, r.email_at,
+			r.mail_group, r.source_key, r.decision_position, r.mail_card_id,
+			r.group_activity_id, r.group_source_at, r.reference
+		from raw_suggestions r
+		left join suggestion_sender_party sp on sp.address = r.raw_sender
 	`;
 }
 
@@ -800,6 +871,20 @@ function homeReviewGroups(
 				d.needs_attention
 			from deal d, deal_state state
 			where state.deal_id = d.id
+		),
+		review_source_deals as materialized (
+			select about.activity_id,
+				jsonb_build_object('deal',
+					case when count(*) = 1 and bool_and(d.active)
+						then jsonb_build_object('id', min(d.id::text), 'name', min(d.name)) end
+				) as decision
+			from activity_about about
+			join review_deal_state d on d.id = about.deal_id
+			where about.activity_id in (
+				select email_activity_id from draft_groups
+				union select activity_id from visible_suggestions where activity_id is not null
+			)
+			group by about.activity_id
 		),`
 				: sql``
 		}
@@ -852,16 +937,12 @@ const cardDeal = (reference: string) => (field: string) =>
 // and an open filing question is the doubt itself rather than an answer. Two distinct values already mean doubt.
 const draftEvidence = (
 	field: string,
-	source = sql.ref("card.email_activity_id"),
+	source: Expression<string | null> = sql.ref("card.email_activity_id"),
 ) => sql`
 	select distinct (ref->>${field})::uuid from jsonb_array_elements(coalesce(card.suggestions, '[]')) ref
 	where (ref->>'activity_id')::uuid = ${source} and ref->>${field} is not null
 		and ref->>'kind' not in ('file_to_deal', 'possible_new_deal')
 	limit 2`;
-
-const draftParty = sql<string | null>`(
-	select min(party::text)::uuid from (${draftEvidence("party_id")}) evidence(party) having count(distinct party) = 1
-)`;
 
 const mailDay = (at: string) =>
 	sql`(${at}::timestamptz at time zone 'America/Chicago')::date`;
@@ -876,19 +957,16 @@ const reviewDecide = (
 	from (${from} limit 2) c
 )`;
 
-function reviewDisplayDeal({
-	explicit,
-	building,
-	source,
-	party,
-	hasEvidence = sql<boolean>`true`,
-}: {
-	explicit: RawBuilder<unknown>;
-	building: RawBuilder<unknown>;
-	source: Expression<string | null>;
-	party: RawBuilder<unknown>;
-	hasEvidence?: RawBuilder<boolean>;
-}) {
+const dealDecision = (sure: RawBuilder<unknown> = sql`true`) => sql`
+	jsonb_build_object('deal',
+		case when count(*) = 1 and bool_and(d.active) and ${sure}
+			then jsonb_build_object('id', min(d.id::text), 'name', min(d.name)) end
+	) as decision`;
+
+const inRefParties = (col: string) =>
+	sql`exists (select from ref_parties) and ${sql.ref(col)} in (select party_id from ref_parties)`;
+
+function replyDisplayDeal(source: Expression<string | null>) {
 	const unlinked = sql<boolean>`exists (
 		select from change removed
 		where ${source} is not null and removed.table_name = 'activity_about' and removed.action = 'delete'
@@ -897,27 +975,22 @@ function reviewDisplayDeal({
 			and removed.old_value ->> 'deal_id' is not null
 	)`;
 	return sql<HomeDisplayDeal | null>`nullif(coalesce(
-		case when ${hasEvidence} then ${reviewDecide(sql`
-			select d.id, d.name, d.active
-			from (${explicit}) ev(id)
+		case when card.suggestions is not null then ${reviewDecide(sql`
+			select d.id, d.name, d.active from (${draftEvidence("deal_id", source)}) ev(id)
 			join review_deal_state d on d.id = ev.id
 		`)} end,
-		case when ${hasEvidence} then ${reviewDecide(sql`
-			select d.id, d.name, d.active
-			from (${building}) ev(id)
+		case when card.suggestions is not null then ${reviewDecide(sql`
+			select d.id, d.name, d.active from (${draftEvidence("property_id", source)}) ev(id)
 			join deal_property dp on dp.property_id = ev.id
 			join review_deal_state d on d.id = dp.deal_id and d.cohort = 'open'
 		`)} end,
 		case when ${source} is not null then ${reviewDecide(sql`
-			select d.id, d.name, d.active
-			from activity_about about
-			join review_deal_state d on d.id = about.deal_id
-			where about.activity_id = ${source}
+			select d.id, d.name, d.active from activity_about about
+			join review_deal_state d on d.id = about.deal_id where about.activity_id = ${source}
 		`)} end,
-		case when ${hasEvidence} then ${reviewDecide(
+		case when card.suggestions is not null then ${reviewDecide(
 			sql`
-			select d.id, d.name, d.active
-			from (${party}) ev(id)
+			select d.id, d.name, d.active from (${draftEvidence("party_id", source)}) ev(id)
 			join deal_party dp on dp.party_id = ev.id and dp.role = 'client'
 			join review_deal_state d on d.id = dp.deal_id and d.cohort = 'open'
 		`,
@@ -926,47 +999,261 @@ function reviewDisplayDeal({
 	) -> 'deal', 'null'::jsonb)`;
 }
 
-function replyDisplayDeal(
-	source = sql.ref<string | null>("card.email_activity_id"),
-) {
-	return reviewDisplayDeal({
-		explicit: draftEvidence("deal_id", source),
-		building: draftEvidence("property_id", source),
-		source,
-		party: draftEvidence("party_id", source),
-		hasEvidence: sql<boolean>`card.suggestions is not null`,
-	});
+function reviewPartyContextCtes(urgencyAt?: string) {
+	return sql`
+		party_role_single as (
+			select r.party_id, min(r.role) as role from party_role r
+			where ${inRefParties("r.party_id")}
+				and r.role in (select slug from role where category_of is null)
+			group by r.party_id having count(*) = 1
+		),
+		party_vendor_set as (
+			select distinct party_id from (
+				select r.party_id from party_role r
+				where ${inRefParties("r.party_id")} and r.role = 'vendor'
+				union all
+				select pc.person_id from party_company pc
+				join party_role r on r.party_id = pc.company_id and r.role = 'vendor'
+				where ${inRefParties("pc.person_id")}
+					and (pc.started_on is null or pc.started_on <= ${homeDay})
+					and (pc.ended_on is null or pc.ended_on > ${homeDay})
+			) v
+		),
+		party_prospect_set as (
+			select r.party_id from party_role r
+			where ${inRefParties("r.party_id")}
+				and r.role = 'lead' and r.stage = 'opportunity'
+				and not exists (select from deal_party dp where dp.party_id = r.party_id)
+		),
+		party_warm_set as (
+			select distinct party_id from (
+				select r.party_id from party_role r
+				where ${inRefParties("r.party_id")} and r.role = 'vendor' and r.relationship_level >= 2
+				union all
+				select link.party_id from activity_about link join activity a on a.id = link.activity_id
+				where ${inRefParties("link.party_id")} and a.kind in ('email', 'call', 'meeting')
+			) w
+		),
+		${
+			urgencyAt
+				? sql`party_vendor_target as (
+			select rp.party_id,
+				coalesce(aff_vendor.party_id, direct_vendor.party_id) as vendor_party_id
+			from ref_parties rp
+			left join merged_party mp on mp.id = rp.party_id
+			join party p on p.id = coalesce(mp.survivor_id, rp.party_id)
+			left join (
+				select pc.person_id, min(pc.company_id::text)::uuid as company_id
+				from party_company pc
+				where exists (select from ref_parties)
+					and ${affiliationOn(mailDay(urgencyAt))}
+				group by pc.person_id
+				having count(distinct pc.company_id) = 1
+			) aff on aff.person_id = p.id
+			left join party_role aff_vendor on aff_vendor.role = 'vendor' and aff_vendor.party_id = aff.company_id
+			left join party_role direct_vendor on direct_vendor.role = 'vendor' and direct_vendor.party_id = p.id
+		),`
+				: sql``
+		}
+		party_context as (
+			select rp.party_id,
+				${urgencyAt ? sql`pvt.vendor_party_id,` : sql`null::uuid as vendor_party_id,`}
+				jsonb_build_object(
+					'role', prs.role,
+					'vendor', pvs.party_id is not null,
+					'prospect', pps.party_id is not null,
+					'warm', pws.party_id is not null
+				) as party_facts
+			from ref_parties rp
+			left join party_role_single prs on prs.party_id = rp.party_id
+			left join party_vendor_set pvs on pvs.party_id = rp.party_id
+			left join party_prospect_set pps on pps.party_id = rp.party_id
+			left join party_warm_set pws on pws.party_id = rp.party_id
+			${urgencyAt ? sql`left join party_vendor_target pvt on pvt.party_id = rp.party_id` : sql``}
+		)`;
 }
 
-function dealMailMembers(draft: boolean) {
+function dealMailMembersCtes(draft: boolean) {
 	const ref = cardDeal("member");
-	return sql`(
-		with members as (
-			select ${ref("id")} as id, ${ref("activity_id")} as activity_id
-			from jsonb_array_elements(coalesce(card.suggestions, '[]') || coalesce(card.filing_members, '[]')) member
+	return sql`,
+		card_members as materialized (
+			select card.id as card_id, ${ref("id")} as member_id, ${ref("activity_id")} as activity_id
+			from filtered card
+			cross join lateral jsonb_array_elements(coalesce(card.suggestions, '[]') || coalesce(card.filing_members, '[]')) member
 			where member ->> 'activity_kind' = 'email' and member ->> 'activity_id' is not null
 			${
 				draft
-					? sql`union select card.id, card.email_activity_id
-				where card.status in ('pending', 'approved', 'failed')`
-					: sql`
-				union select r.id, r.email_activity_id
-				from reply_draft r where card.fallback_reply_draft is not null
-					and r.id = (card.fallback_reply_draft ->> 'id')::uuid and r.status in ('approved', 'failed')`
+					? sql`union select card.id, card.id, card.email_activity_id
+				from filtered card where card.status in ('pending', 'approved', 'failed')`
+					: sql`union select card.id, r.id, r.email_activity_id
+				from filtered card
+				join reply_draft r on r.id = (card.fallback_reply_draft ->> 'id')::uuid
+				where card.fallback_reply_draft is not null and r.status in ('approved', 'failed')`
 			}
-		), deal_flags as materialized (
-			select mail.activity_id,
-				case when filed.activity_id is not null then filed.flagged
-					else (select d.needs_attention from review_deal_state d
-						where d.id = (${replyDisplayDeal(sql.ref("mail.activity_id"))} ->> 'id')::uuid)
-				end as flagged
-			from (select distinct activity_id from members) mail
-			left join mail_filings filed using (activity_id)
-		)
-		select jsonb_agg(jsonb_build_object('id', members.id, 'flagged', deal_flags.flagged))
-		from members join deal_flags using (activity_id)
-		where deal_flags.flagged is not null
-	)`;
+		),
+		card_member_activities as materialized (
+			select distinct card_id, activity_id from card_members
+		),
+		unfiled_member_activities as materialized (
+			select ma.card_id, ma.activity_id
+			from card_member_activities ma
+			left join mail_filings filed on filed.activity_id = ma.activity_id
+			where filed.activity_id is null
+		),
+		unfiled_member_flags as (
+			select u.card_id, u.activity_id,
+				(select d.needs_attention from review_deal_state d
+					where d.id = (${replyDisplayDeal(sql.ref("u.activity_id"))} ->> 'id')::uuid) as flagged
+			from unfiled_member_activities u
+			join filtered card on card.id = u.card_id
+			where exists (select from unfiled_member_activities)
+		),
+		card_mail_members as (
+			select m.card_id,
+				jsonb_agg(jsonb_build_object('id', m.member_id, 'flagged', f.flagged)) as deal_mail_members
+			from card_members m
+			join (
+				select ma.card_id, ma.activity_id, filed.flagged
+				from card_member_activities ma
+				join mail_filings filed on filed.activity_id = ma.activity_id
+				where filed.flagged is not null
+				union all
+				select card_id, activity_id, flagged
+				from unfiled_member_flags
+				where flagged is not null
+			) f on f.card_id = m.card_id and f.activity_id = m.activity_id
+			group by m.card_id
+		)`;
+}
+
+function unlinkedSourcesCte() {
+	return sql`
+		unlinked_change_rows as materialized (
+			select removed.old_value ->> 'activity_id' as source_id
+			from change removed
+			where exists (select from party_ev where source_id is not null)
+				and removed.table_name = 'activity_about' and removed.action = 'delete'
+				and removed.changed_by_user_id is not null
+				and removed.old_value ->> 'deal_id' is not null
+		),
+		unlinked_sources as (
+			select distinct r.source_id
+			from unlinked_change_rows r
+			join (select distinct source_id::text as id_text from party_ev where source_id is not null) s
+				on r.source_id = s.id_text
+		)`;
+}
+
+function reviewCards<Row>(
+	kind: "draft" | "suggestion",
+	limit: number | null,
+	filter?: RawBuilder<boolean>,
+	urgencyAt?: string,
+) {
+	const isDraft = kind === "draft";
+	const sourceTable = isDraft ? sql`draft_cards` : sql`suggestion_cards`;
+	const order = isDraft ? draftOrder : suggestionOrder;
+	const activityCol = isDraft
+		? sql`card.email_activity_id`
+		: sql`card.activity_id`;
+	const evRef = cardDeal(isDraft ? "ref" : "card.reference");
+	return sql<Row>`
+		select * from (
+		with filtered as materialized (
+			select card.*
+			from ${sourceTable} card
+			${filter ? sql`where ${filter}` : sql``}
+			order by ${order} limit ${limit}
+		),
+		card_ev as materialized (
+			select card.id as card_id,
+				${evRef("deal_id")} as deal_id,
+				${evRef("property_id")} as property_id,
+				${evRef("party_id")} as party_id
+			from filtered card
+			${
+				isDraft
+					? sql`cross join lateral jsonb_array_elements(coalesce(card.suggestions, '[]')) ref
+			where card.suggestions is not null
+				and (ref->>'activity_id')::uuid = card.email_activity_id
+				and ref->>'kind' not in ('file_to_deal', 'possible_new_deal')`
+					: sql``
+			}
+		),
+		explicit_deals as materialized (
+			select ev.card_id, ${dealDecision()}
+			from (select distinct card_id, deal_id from card_ev where deal_id is not null) ev
+			join review_deal_state d on d.id = ev.deal_id
+			group by ev.card_id
+		),
+		building_ev as materialized (
+			select distinct ev.card_id, ev.property_id
+			from card_ev ev
+			left join explicit_deals ed on ed.card_id = ev.card_id
+			where ev.property_id is not null and ed.card_id is null
+		),
+		building_deals as materialized (
+			select ev.card_id, ${dealDecision()}
+			from building_ev ev
+			join deal_property dp on dp.property_id = ev.property_id
+			join review_deal_state d on d.id = dp.deal_id and d.cohort = 'open'
+			where exists (select from building_ev)
+			group by ev.card_id
+		),
+		party_ev as materialized (
+			select distinct ev.card_id, ev.party_id, ${activityCol} as source_id
+			from card_ev ev
+			join filtered card on card.id = ev.card_id
+			left join explicit_deals ed on ed.card_id = ev.card_id
+			left join building_deals bd on bd.card_id = ev.card_id
+			left join review_source_deals sd on sd.activity_id = ${activityCol}
+			where ev.party_id is not null and ed.card_id is null and bd.card_id is null and sd.activity_id is null
+		),
+		${unlinkedSourcesCte()},
+		party_deals as (
+			select ev.card_id, ${dealDecision(sql`bool_and(ul.source_id is null)`)}
+			from party_ev ev
+			join deal_party dp on dp.party_id = ev.party_id and dp.role = 'client'
+			join review_deal_state d on d.id = dp.deal_id and d.cohort = 'open'
+			left join unlinked_sources ul on ul.source_id = ev.source_id::text
+			where exists (select from party_ev)
+			group by ev.card_id
+		),
+		card_ref_party as materialized (
+			select card_id, min(party_id::text)::uuid as reference_party_id
+			from card_ev
+			where party_id is not null
+			group by card_id
+			having count(distinct party_id) = 1
+		),
+		ref_parties as materialized (
+			select distinct reference_party_id as party_id from card_ref_party
+		),
+		${reviewPartyContextCtes(urgencyAt)}
+		${urgencyAt ? dealMailMembersCtes(isDraft) : sql``}
+		select card.*, ${summaryFields},
+			nullif(coalesce(ed.decision, bd.decision, sd.decision, pd.decision) -> 'deal', 'null'::jsonb) as display_deal,
+			${
+				urgencyAt
+					? sql`
+				pc.vendor_party_id,
+				mm.deal_mail_members,`
+					: sql``
+			}
+			rp.reference_party_id,
+			pc.party_facts
+		from filtered card
+		${cardSummary(isDraft ? "card.email_activity_id" : "card.activity_id")}
+		left join explicit_deals ed on ed.card_id = card.id
+		left join building_deals bd on bd.card_id = card.id
+		left join review_source_deals sd on sd.activity_id = ${activityCol}
+		left join party_deals pd on pd.card_id = card.id
+		left join card_ref_party rp on rp.card_id = card.id
+		left join party_context pc on pc.party_id = rp.reference_party_id
+		${urgencyAt ? sql`left join card_mail_members mm on mm.card_id = card.id` : sql``}
+		order by ${order}
+		) card_rows
+	`;
 }
 
 function draftCards(
@@ -974,24 +1261,7 @@ function draftCards(
 	filter?: RawBuilder<boolean>,
 	urgencyAt?: string,
 ) {
-	const displayDeal = replyDisplayDeal();
-	return sql<Draft>`
-		select card.*, ${summaryFields},
-			${displayDeal} as display_deal,
-			${
-				urgencyAt
-					? sql`
-				${homeVendorParty(draftParty, mailDay(urgencyAt))} as vendor_party_id,
-				${dealMailMembers(true)} as deal_mail_members,`
-					: sql``
-			}
-			${draftParty} as reference_party_id,
-			${reviewPartyFacts(draftParty)} as party_facts
-		from draft_cards card
-		${cardSummary("card.email_activity_id")}
-		${filter ? sql`where ${filter}` : sql``}
-		order by ${draftOrder} limit ${limit}
-	`;
+	return reviewCards<Draft>("draft", limit, filter, urgencyAt);
 }
 
 function suggestionCards(
@@ -999,32 +1269,7 @@ function suggestionCards(
 	filter?: RawBuilder<boolean>,
 	urgencyAt?: string,
 ) {
-	const target = cardDeal("card.reference");
-	const one = (value: RawBuilder<string | null>) =>
-		sql`select ${value} as id where ${value} is not null`;
-	const displayDeal = reviewDisplayDeal({
-		explicit: one(target("deal_id")),
-		building: one(target("property_id")),
-		source: sql.ref("card.activity_id"),
-		party: one(target("party_id")),
-	});
-	return sql<Suggestion>`
-		select card.*, ${summaryFields},
-			${displayDeal} as display_deal,
-			${
-				urgencyAt
-					? sql`
-				${homeVendorParty(target("party_id"), mailDay(urgencyAt))} as vendor_party_id,
-				${dealMailMembers(false)} as deal_mail_members,`
-					: sql``
-			}
-			${target("party_id")} as reference_party_id,
-			${reviewPartyFacts(target("party_id"))} as party_facts
-		from suggestion_cards card
-		${cardSummary("card.activity_id")}
-		${filter ? sql`where ${filter}` : sql``}
-		order by ${suggestionOrder} limit ${limit}
-	`;
+	return reviewCards<Suggestion>("suggestion", limit, filter, urgencyAt);
 }
 
 export function vendorPartyField(
@@ -1085,21 +1330,31 @@ function markedReviews<Row extends ReviewRow>(
 	kind: ReviewKind,
 ) {
 	// A filing question the email has since answered leaves the card, but a snooze it carried still holds the card.
-	const members =
+	const cardMembers =
 		kind === "proposal"
-			? sql`card.member_ids || array(select answered.id from answered
-				where card.activity_kind = 'email' and answered.mail_group = card.mail_group)`
+			? sql`card.member_ids || coalesce(ans.ids, '{}'::uuid[])`
 			: sql`array[card.id]`;
 	return sql<Row & ReviewMark>`select * from (
 		with cards as materialized (${rows}), answered as materialized (
-			select answered.id, ${mailGroup} as mail_group
-			from proposal answered join email e on e.activity_id = answered.activity_id
-			where ${kind} = 'proposal' and exists (select from cards)
+			select ${mailGroup} as mail_group, array_agg(answered.id) as ids
+			from proposal answered, email e
+			where e.activity_id = answered.activity_id
+				and ${kind} = 'proposal' and exists (select from cards)
 				and answered.status = 'pending'
 				and answered.kind in ('file_to_deal', 'possible_new_deal') and ${filedDealRequest("answered")}
+			group by ${mailGroup}
+		), card_member_list as materialized (
+			select card.id as card_id, member.item_id
+			from cards card
+			${
+				kind === "proposal"
+					? sql`left join answered ans on card.activity_kind = 'email' and ans.mail_group = card.mail_group`
+					: sql``
+			}
+			cross join unnest(${cardMembers}) member(item_id)
 		), mark_keys as materialized (
-			select distinct jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', ${kind}::text, 'item_id', member.item_id) as record
-			from cards card cross join unnest(${members}) member(item_id)
+			select distinct jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', ${kind}::text, 'item_id', item_id) as record
+			from card_member_list
 		), mark_change_rows as materialized (
 			select h.record, h.id
 			from change h
@@ -1110,17 +1365,17 @@ function markedReviews<Row extends ReviewRow>(
 			from mark_change_rows h
 			join mark_keys k on k.record = h.record
 			group by h.record
+		), card_history as (
+			select distinct on (cml.card_id) cml.card_id, marks.item_id, marks.mark_version
+			from card_member_list cml
+			join marks on marks.item_id = cml.item_id
+			order by cml.card_id, marks.mark_version desc
 		)
 		select card.*, history.mark_version::text, coalesce(history.item_id, card.id) as mark_item_id,
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
 			m.waiting_reason
 		from cards card
-		left join lateral (
-			select marks.item_id, marks.mark_version
-			from unnest(${members}) member(item_id)
-			join marks on marks.item_id = member.item_id
-			order by marks.mark_version desc limit 1
-		) history on true
+		left join card_history history on history.card_id = card.id
 		left join home_mark m on m.user_id = ${userId}::uuid
 			and m.item_kind = ${kind} and m.item_id = coalesce(history.item_id, card.id)
 	) marked`;
