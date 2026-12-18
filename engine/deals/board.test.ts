@@ -579,7 +579,7 @@ test("closed and lost deals split, sort and filter by workspace", () =>
 				...(workspace && { workspace }),
 				...(account_client_id && { account_client_id }),
 			});
-			const pick = (rows: { id: string | null }[]) =>
+			const pick = (rows: { id: string | null }[] = []) =>
 				rows.map((r) => r.id).filter((id) => id && mine.includes(id));
 			return {
 				closed: pick(board.closed_deals),
@@ -598,7 +598,7 @@ test("closed and lost deals split, sort and filter by workspace", () =>
 		]);
 		assert.deepEqual(all.lost, [lost]);
 		assert.deepEqual(
-			all.board.closed_deals.find((d) => d.id === late),
+			all.board.closed_deals?.find((d) => d.id === late),
 			{
 				id: late,
 				name: "Example Late",
@@ -617,7 +617,7 @@ test("closed and lost deals split, sort and filter by workspace", () =>
 		);
 		assert.deepEqual(
 			all.board.closed_deals
-				.filter((d) => d.id === national)
+				?.filter((d) => d.id === national)
 				.map((d) => [d.account_client_id, d.workspace_kind]),
 			[[account.id, "national_account"]],
 		);
@@ -635,7 +635,7 @@ test("closed and lost deals split, sort and filter by workspace", () =>
 			workspace: null,
 		});
 		assert.deepEqual(
-			unscoped.closed_deals
+			(unscoped.closed_deals ?? [])
 				.map((d) => d.id)
 				.filter((id) => id && mine.includes(id)),
 			all.closed,

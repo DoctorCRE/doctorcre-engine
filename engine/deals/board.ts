@@ -33,16 +33,23 @@ const EDITABLE_FIELDS = [
 ];
 export async function readBoard(
 	db: Kysely<DB>,
-	{ partner, workspace, account_client_id }: BoardInputs,
+	{ partner, workspace, account_client_id, include }: BoardInputs,
 ) {
 	const scope = {
 		workspace: workspace ?? "all",
 		account: account_client_id || null,
 	};
-	const deals = await openDeals(db, scope).execute();
-	const closed = await closedDeals(db, scope).execute();
-	const accounts = await accountRows(db).execute();
-	const session = await openSession(db, partner, scope).executeTakeFirst();
+	const cohort = include ?? "all";
+	const wantOpen = cohort === "open" || cohort === "all";
+	const wantClosed = cohort === "closed" || cohort === "all";
+	const wantLost = cohort === "lost" || cohort === "all";
+	const deals = wantOpen ? await openDeals(db, scope).execute() : [];
+	const closed =
+		wantClosed || wantLost ? await closedDeals(db, scope).execute() : [];
+	const accounts = wantOpen ? await accountRows(db).execute() : [];
+	const session = wantOpen
+		? await openSession(db, partner, scope).executeTakeFirst()
+		: null;
 
 	return {
 		schema_version: DEAL_BOARD_VERSION,
@@ -57,8 +64,12 @@ export async function readBoard(
 			),
 			short_name: shortName(deal),
 		})),
-		closed_deals: closed.filter((deal) => deal.outcome !== "lost"),
-		lost_deals: closed.filter((deal) => deal.outcome === "lost"),
+		...(wantClosed && {
+			closed_deals: closed.filter((deal) => deal.outcome !== "lost"),
+		}),
+		...(wantLost && {
+			lost_deals: closed.filter((deal) => deal.outcome === "lost"),
+		}),
 		accounts,
 		open_session: session ?? null,
 	} satisfies DealBoard;

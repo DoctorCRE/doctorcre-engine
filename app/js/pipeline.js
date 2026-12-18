@@ -180,6 +180,7 @@ const state = {
   pickedForDoc: null,
   closedDeals: null,
   lostDeals: null,
+  closedCounts: null,
   parkedOpen: false,
   closedOpen: false,
   boardFolds: new Set(),
@@ -202,6 +203,52 @@ const state = {
 
 let prospects, boardControls;
 let boardFromSnapshot = false;
+const archiveCohorts = {
+  closed: { inFlight: null, generation: 0, loadedGeneration: -1, failed: false, actor: null },
+  lost: { inFlight: null, generation: 0, loadedGeneration: -1, failed: false, actor: null },
+};
+
+function ensureArchiveCohort(cohort, { force = false } = {}) {
+  const slot = archiveCohorts[cohort];
+  if (!slot || !state.client) return Promise.resolve();
+  const current = cohort === 'lost' ? state.lostDeals : state.closedDeals;
+  if (!force && current !== null && slot.loadedGeneration === slot.generation && slot.actor === state.selfActor) {
+    return Promise.resolve();
+  }
+  if (!force && slot.inFlight) return slot.inFlight;
+  const requestGen = slot.generation;
+  const requestActor = state.selfActor;
+  slot.failed = false;
+  if (state.view === cohort) renderHistoryStatus(state.boardSync?.status());
+  const read = Promise.resolve()
+    .then(() => state.client.getBoard({ workspace: 'team', include: cohort }))
+    .then((board) => {
+      if (slot.inFlight !== read) return;
+      if (requestActor && state.selfActor && state.selfActor !== requestActor) return;
+      const rows = cohort === 'lost' ? board?.lost_deals : board?.closed_deals;
+      if (!Array.isArray(rows)) {
+        slot.failed = true;
+      } else {
+        if (cohort === 'lost') state.lostDeals = rows;
+        else state.closedDeals = rows;
+        slot.loadedGeneration = requestGen;
+        slot.actor = board.actor || state.selfActor;
+        slot.failed = false;
+      }
+      syncBoardControls();
+      renderBoard();
+    })
+    .catch(() => {
+      if (slot.inFlight !== read) return;
+      slot.failed = true;
+      if (state.view === cohort) renderHistoryStatus(state.boardSync?.status());
+    })
+    .finally(() => {
+      if (slot.inFlight === read) slot.inFlight = null;
+    });
+  slot.inFlight = read;
+  return read;
+}
 /** The phase Home linked to, focused once on the first painted board. */
 let linkedColumn = incomingScope.get('column');
 
@@ -564,14 +611,24 @@ function renderClosedDeals() {
   renderHistoryStatus(state.boardSync.status());
 }
 
-function renderHistoryStatus(status) {
-  const archived = state.view === 'lost' ? state.lostDeals : state.closedDeals;
-  const failed = !status.online || status.board_health === HEALTH.FAILED;
-  const missing = status.board_health === HEALTH.OK && archived === null;
-  const retry = (failed || missing) && (state.boardFromEngine || status.board_error_code === 'engine_unavailable');
-  $('retryHistory').hidden = !retry;
-  const message = retry ? `Could not load ${state.view} deals.`
-    : archived === null ? (failed || missing ? 'Closed history is unavailable. Refresh to try again.' : 'Updating…') : '';
+function historyStatusMessage({ offerReload, view, archived, loading, unavailable }) {
+  if (offerReload) return `Could not load ${view} deals.`;
+  if (archived !== null) return '';
+  if (loading || !unavailable) return 'Updating…';
+  return 'Closed history is unavailable. Refresh to try again.';
+}
+
+function renderHistoryStatus(status = state.boardSync?.status()) {
+  const cohort = state.view === 'lost' ? 'lost' : 'closed';
+  const archived = cohort === 'lost' ? state.lostDeals : state.closedDeals;
+  const read = archiveCohorts[cohort];
+  const loading = Boolean(read?.inFlight);
+  const failed = Boolean(read?.failed) || Boolean(status && (!status.online || status.board_health === HEALTH.FAILED));
+  const missing = !loading && !failed && status?.board_health === HEALTH.OK && archived === null;
+  const unavailable = failed || missing;
+  const offerReload = unavailable && (state.boardFromEngine || Boolean(read?.failed) || status?.board_error_code === 'engine_unavailable');
+  $('retryHistory').hidden = !offerReload;
+  const message = historyStatusMessage({ offerReload, view: state.view, archived, loading, unavailable });
   const readStatus = $('closedReadStatus');
   if (readStatus.textContent !== message) readStatus.textContent = message;
   readStatus.hidden = !message;
@@ -641,11 +698,21 @@ function setParked(open) {
   renderBoard();
 }
 
+function closedLaneCount() {
+  if (state.closedDeals !== null) return visibleClosedDeals()?.length ?? 0;
+  if (state.closedCounts) {
+    const owner = ownerScope();
+    return owner === 'all' ? (state.closedCounts.all ?? 0) : (state.closedCounts.by_owner?.[owner] ?? 0);
+  }
+  return visibleClosedDeals()?.length ?? 0;
+}
+
 function changeView(view) {
   state.view = view;
   const url = new URL(location.href);
   url.searchParams.set('view', view);
   writeWorkspaceHistory({}, url);
+  if (view === 'closed' || view === 'lost') void ensureArchiveCohort(view);
   renderBoard();
 }
 
@@ -689,15 +756,15 @@ function dealListGroups({ columns, unplaced }) {
   return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label) || a.slug.localeCompare(b.slug));
 }
 
-function dealListGroupHtml({ slug, label, deals }, expanded, index) {
+function dealListGroupHtml({ slug, label, deals, count = deals.length }, expanded, index) {
   const headingId = `deal-list-group-${index}`;
-  const region = slug === "parked" ? { "aria-label": `${label} · ${deals.length}` } : { "aria-labelledby": headingId };
+  const region = slug === "parked" ? { "aria-label": `${label} · ${count}` } : { "aria-labelledby": headingId };
   const rows = !expanded ? [] : slug === 'closed'
     ? deals.map(deal => closedCardHtml(deal, 'row'))
     : urgencyOrder(deals, businessDay()).map(rowHtml);
   return el("section", { "class": "deal-list-phase", "data-column": slug, ...region },
     el("h3", { "id": headingId },
-      el("button", { "type": "button", "data-collapse-stage": slug, "aria-expanded": expanded }, label, " ", el("small", null, deals.length)),
+      el("button", { "type": "button", "data-collapse-stage": slug, "aria-expanded": expanded }, label, " ", el("small", null, count)),
     ),
     "\n    ",
     rows,
@@ -709,7 +776,7 @@ function dealListHtml(grouped, closed) {
   const groups = dealListGroups(grouped).map((group, index) =>
     dealListGroupHtml(group, !state.list.folds.has(group.slug), index));
   groups.push(dealListGroupHtml({ slug: 'parked', label: 'Parked', deals: grouped.parked }, state.list.parkedOpen, groups.length));
-  if (closed) groups.push(dealListGroupHtml({ slug: 'closed', label: 'Closed', deals: closed }, state.closedOpen, groups.length));
+  if (closed) groups.push(dealListGroupHtml({ slug: 'closed', label: 'Closed', deals: closed, count: closedLaneCount() }, state.closedOpen, groups.length));
   return dealListFrame(groups);
 }
 
@@ -910,7 +977,7 @@ function boardControlsState() {
     filters: [...state.filters],
     lanes: board ? {
       parked: { count: groupByColumn(visibleBoardDeals()).parked.length, shown: state.parkedOpen },
-      closed: { count: visibleClosedDeals()?.length ?? 0, shown: state.closedOpen },
+      closed: { count: closedLaneCount(), shown: state.closedOpen },
     } : null,
     listOptionsVisible: state.view === 'list' && state.boardRead,
     groupBy: state.list.groupBy,
@@ -948,7 +1015,10 @@ function mountBoardControls() {
     },
     onLaneToggle: (lane, shown) => {
       if (lane === 'parked') state.parkedOpen = shown;
-      else state.closedOpen = shown;
+      else {
+        state.closedOpen = shown;
+        if (shown) void ensureArchiveCohort('closed');
+      }
       renderBoard();
     },
     onGroupByChange: (groupBy) => {
@@ -1261,9 +1331,38 @@ function applyBoardSnapshot(board, { ticket }) {
     $('workspaceFacts').replaceChildren();
     $('panelBody').replaceChildren(dealPlaceholder(document));
   }
+  if (actorChanged) {
+    state.closedDeals = null;
+    state.lostDeals = null;
+    state.closedCounts = null;
+    archiveCohorts.closed.generation++;
+    archiveCohorts.closed.loadedGeneration = -1;
+    archiveCohorts.closed.failed = false;
+    archiveCohorts.closed.inFlight = null;
+    archiveCohorts.lost.generation++;
+    archiveCohorts.lost.loadedGeneration = -1;
+    archiveCohorts.lost.failed = false;
+    archiveCohorts.lost.inFlight = null;
+  }
   if (state.personalScope && ['joe','dell'].includes(state.selfActor)) state.filter = state.selfActor;
-  state.lostDeals = Array.isArray(board.lost_deals) ? board.lost_deals : null;
-  state.closedDeals = Array.isArray(board.closed_deals) ? board.closed_deals : null;
+  if (Array.isArray(board.lost_deals)) {
+    state.lostDeals = board.lost_deals;
+    archiveCohorts.lost.loadedGeneration = archiveCohorts.lost.generation;
+    archiveCohorts.lost.actor = state.selfActor;
+    archiveCohorts.lost.failed = false;
+  } else if (ticket.reason !== 'snapshot') {
+    archiveCohorts.lost.generation++;
+  }
+  if (Array.isArray(board.closed_deals)) {
+    state.closedDeals = board.closed_deals;
+    state.closedCounts = null;
+    archiveCohorts.closed.loadedGeneration = archiveCohorts.closed.generation;
+    archiveCohorts.closed.actor = state.selfActor;
+    archiveCohorts.closed.failed = false;
+  } else {
+    state.closedCounts = board.closed_counts ?? null;
+    if (ticket.reason !== 'snapshot') archiveCohorts.closed.generation++;
+  }
   state.deals = new Map((board.deals || []).map((deal) => [deal.id, deal]));
   // A saved board is only shown; phase moves and write bases come from the fresh read that replaces it.
   if (ticket.reason !== 'snapshot') {
@@ -1276,6 +1375,14 @@ function applyBoardSnapshot(board, { ticket }) {
   }
   syncBoardControls();
   renderBoard();
+  if (ticket.reason !== 'snapshot') {
+    if ((state.view === 'closed' || state.closedOpen) && !Array.isArray(board.closed_deals)) {
+      void ensureArchiveCohort('closed', { force: true });
+    }
+    if (state.view === 'lost' && !Array.isArray(board.lost_deals)) {
+      void ensureArchiveCohort('lost', { force: true });
+    }
+  }
   if (actorChanged && state.panelDeal) {
     void refreshPanel();
     return;
@@ -4917,6 +5024,7 @@ function wireBoard() {
     if (slug === 'parked') { toggleParked(); return; }
     if (slug === 'closed') {
       state.closedOpen = !state.closedOpen;
+      if (state.closedOpen) void ensureArchiveCohort('closed');
       renderBoard({ revealFocusedStage: true });
       return;
     }
@@ -5283,7 +5391,11 @@ function wire() {
   $('retryHistory').addEventListener('click', async event => {
     const button = event.currentTarget;
     button.disabled = true;
-    try { await state.boardSync.refreshBoard({ reason: 'retry-history' }); }
+    try {
+      const status = state.boardSync.status();
+      if (status.board_health === HEALTH.FAILED) await state.boardSync.refreshBoard({ reason: 'retry-history' });
+      else if (state.view === 'closed' || state.view === 'lost') await ensureArchiveCohort(state.view, { force: true });
+    }
     finally { button.disabled = false; }
   });
   compactBoard?.addEventListener('change', renderPane);

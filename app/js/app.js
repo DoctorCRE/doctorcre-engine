@@ -2249,7 +2249,7 @@ async function boot() {
   badge.setAttribute('aria-label', identity.detail);
   state.client = await createClient(bootConfig.mode, bootConfig.options);
   state.boardSync = createBoardSync({
-    readBoard: () => state.client.getBoard({ workspace:'all' }),
+    readBoard: () => state.client.getBoard({ workspace:'all', include:'all' }),
     readChanges: (cursor) => state.client.getChanges(cursor),
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client.changeFeedEnabled !== false,
     // Only a snapshot that is still current reaches this callback, and it

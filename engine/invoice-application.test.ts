@@ -231,7 +231,7 @@ test("lead stages close and date an invoice once, and a partner can undo both ch
 		call: null,
 		undoable: true,
 	};
-	assert.partialDeepStrictEqual(await readDeals("deals"), {
+	assert.partialDeepStrictEqual(await readDeals("deals?include=all"), {
 		closed_deals: [{ id: deal, closed_on: close.closed_on, phase_change }],
 	});
 	assert.partialDeepStrictEqual(await readDeals(`deals/${deal}`), {

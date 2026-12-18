@@ -478,7 +478,7 @@ const homeDetail = (path, query = {}) => ({ path: '/api/engine/' + path, segment
 // A `segment` argument becomes the last path segment. `search` seeds fixed query parameters.
 // A business GET keeps its query text and, unless listOnly, its record id. The engine checks both.
 const ENGINE_READS = new Map([
-  ['deal-room-board', { path: '/api/engine/deals', args: { workspace: isString, account_client_id: isString } }],
+  ['deal-room-board', { path: '/api/engine/deals', args: { workspace: isString, account_client_id: isString, include: isString } }],
   ['get-deal-room', { path: '/api/engine/deals', segment: 'deal', args: { deal: isString },
     accepts: ({ deal }) => !['', '.', '..', undefined].includes(deal) }],
   ['get-call-context', { path: '/api/engine/call-context',
