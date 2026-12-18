@@ -237,36 +237,39 @@ const accessDenied = (status: unknown) => status === 401 || status === 403;
     );
     return;
   }
-  $<HTMLDetailsElement>("#create-tour-panel").hidden = readOnly || !embedded;
-  if (readOnly) {
-    for (const selector of [
-      "#route-editing",
-      "#coordinate-review",
-      "#regenerate-sheet",
-      "#restore-sheet",
-      "#save-sheet",
-      "#retry-tour-action",
-    ])
-      $(selector).hidden = true;
-    $<HTMLTextAreaElement>("#cheat-content").readOnly = true;
-    $("#internal-cheat-sheet > p").hidden = true;
-    $<HTMLDetailsElement>("#route-editing").before($("#route-stops"));
+  function presentPageMode() {
+    $<HTMLDetailsElement>("#create-tour-panel").hidden = readOnly || !embedded;
+    if (readOnly) {
+      for (const selector of [
+        "#route-editing",
+        "#coordinate-review",
+        "#regenerate-sheet",
+        "#restore-sheet",
+        "#save-sheet",
+        "#retry-tour-action",
+      ])
+        $(selector).hidden = true;
+      $<HTMLTextAreaElement>("#cheat-content").readOnly = true;
+      $("#internal-cheat-sheet > p").hidden = true;
+      $<HTMLDetailsElement>("#route-editing").before($("#route-stops"));
+    }
+    if (embedded) {
+      document.body.classList.add("tour-embedded");
+      $(".discovery").hidden = readOnly;
+      $(".library").hidden = true;
+      const heading = $(".tours-heading").querySelector("h1");
+      if (heading) heading.textContent = readOnly ? "Tour" : "Tour planner";
+      const observer = new ResizeObserver(() => notify({ type: "deal-tour-size", height: document.body.scrollHeight }));
+      observer.observe(document.body);
+      window.addEventListener("pagehide", () => observer.disconnect(), { once: true });
+    }
+    if (dealContext) {
+      $<HTMLSelectElement>("#create-subject-type").value = "deal";
+      $<HTMLInputElement>("#create-subject-id").value = dealContext;
+      $<HTMLDetailsElement>("#create-tour-panel").open = !new URLSearchParams(window.location.search).has("tour");
+    }
   }
-  if (embedded) {
-    document.body.classList.add("tour-embedded");
-    $(".discovery").hidden = readOnly;
-    $(".library").hidden = true;
-    const heading = $(".tours-heading").querySelector("h1");
-    if (heading) heading.textContent = readOnly ? "Tour" : "Tour planner";
-    const observer = new ResizeObserver(() => notify({ type: "deal-tour-size", height: document.body.scrollHeight }));
-    observer.observe(document.body);
-    window.addEventListener("pagehide", () => observer.disconnect(), { once: true });
-  }
-  if (dealContext) {
-    $<HTMLSelectElement>("#create-subject-type").value = "deal";
-    $<HTMLInputElement>("#create-subject-id").value = dealContext;
-    $<HTMLDetailsElement>("#create-tour-panel").open = !new URLSearchParams(window.location.search).has("tour");
-  }
+  presentPageMode();
   async function sha256(value: string) {
     const bytes = new TextEncoder().encode(value);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));

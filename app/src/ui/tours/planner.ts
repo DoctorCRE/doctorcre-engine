@@ -44,34 +44,33 @@ export function mountPlanner({
   };
   const workspace = (tour: TourSummary) =>
     `/deals?deal=${encodeURIComponent(String(tour.deal_id))}&tab=tours&tour=${encodeURIComponent(tour.id)}`;
+  function tourRow(tour: TourSummary) {
+    const row = node("li", "");
+    const link = document.createElement("a");
+    link.textContent = tourDisplayName(tour.name);
+    link.className = "tour-button";
+    link.dataset.tourId = tour.id;
+    link.href = tour.deal_id ? workspace(tour) : `/tours/route-editor.html?tour=${encodeURIComponent(tour.id)}`;
+    if (!tour.deal_id)
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        void openTour(tour.id, link);
+      });
+    row.append(link, node("span", tour.deal_name || (tour.deal_id ? "Open deal workspace" : "Legacy tour")));
+    return row;
+  }
+  function emptyLabel(group: "upcoming" | "history") {
+    if (filter().value) return "No matching tours";
+    return group === "upcoming" ? "No upcoming tours" : "No past tours";
+  }
   function render() {
     const groups = tourGroups(tours, filter().value);
     publishDocRead("tourLibrary", { tours: [...groups.upcoming, ...groups.history] });
     for (const group of ["upcoming", "history"] as const) {
       const list = $(`#${group}-tours`);
       list.replaceChildren();
-      for (const tour of groups[group]) {
-        const row = node("li", "");
-        const link = document.createElement("a");
-        link.textContent = tourDisplayName(tour.name);
-        link.className = "tour-button";
-        link.dataset.tourId = tour.id;
-        link.href = tour.deal_id ? workspace(tour) : `/tours/route-editor.html?tour=${encodeURIComponent(tour.id)}`;
-        if (!tour.deal_id)
-          link.addEventListener("click", (event) => {
-            event.preventDefault();
-            void openTour(tour.id, link);
-          });
-        row.append(link, node("span", tour.deal_name || (tour.deal_id ? "Open deal workspace" : "Legacy tour")));
-        list.append(row);
-      }
-      if (!groups[group].length)
-        list.append(
-          node(
-            "li",
-            filter().value ? "No matching tours" : group === "upcoming" ? "No upcoming tours" : "No past tours",
-          ),
-        );
+      list.append(...groups[group].map(tourRow));
+      if (!groups[group].length) list.append(node("li", emptyLabel(group)));
     }
   }
   function clear() {

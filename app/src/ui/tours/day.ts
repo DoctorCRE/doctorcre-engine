@@ -287,23 +287,24 @@ export function mountTourDay({
       details.dataset.noteId = note.id;
       summary.dataset.focusKey = `details:${note.id}`;
       details.append(summary, make("p", string(note.transcript, "Transcript pending")));
-      if (note.audio?.size) {
-        const audio = make("audio");
-        audio.controls = true;
-        audio.preload = "none";
-        audio.dataset.focusKey = `audio:${note.id}`;
-        const url = window.URL.createObjectURL(note.audio);
-        urls.push(url);
-        audio.src = url;
-        const download = make("a", "Download audio");
-        download.href = url;
-        download.download = `tour-note.${note.audio.type.includes("mp4") ? "m4a" : note.audio.type.includes("ogg") ? "ogg" : "webm"}`;
-        download.dataset.focusKey = `download:${note.id}`;
-        details.append(audio, download);
-      }
+      if (note.audio?.size) details.append(...noteAudio(note.id, note.audio));
       node.append(details);
     }
     return node;
+  }
+  function noteAudio(noteId: string, recording: Blob) {
+    const audio = make("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.dataset.focusKey = `audio:${noteId}`;
+    const url = window.URL.createObjectURL(recording);
+    urls.push(url);
+    audio.src = url;
+    const download = make("a", "Download audio");
+    download.href = url;
+    download.download = `tour-note.${recording.type.includes("mp4") ? "m4a" : recording.type.includes("ogg") ? "ogg" : "webm"}`;
+    download.dataset.focusKey = `download:${noteId}`;
+    return [audio, download];
   }
   function renderNotes() {
     const focus = rememberFocus();
@@ -413,6 +414,28 @@ export function mountTourDay({
     render();
     if (popup) openDetails(trigger);
   }
+  function stopRow(stop: TourStop) {
+    const row = make("li"),
+      stopButton = make("button", null, "day-stop"),
+      text = make("span");
+    stopButton.type = "button";
+    stopButton.dataset.stopId = stop.id;
+    stopButton.dataset.focusKey = `stop:${stop.id}`;
+    if (stop.id === selected) stopButton.setAttribute("aria-current", "step");
+    text.append(
+      make("strong", title(stop)),
+      make("small", address(stop)),
+      make("small", string(stop.contact_name, "Contact unavailable"), "stop-contact"),
+      make("small", string(stop.access_notes, "Access notes unavailable")),
+    );
+    const location = map?.projection?.list.find((item) => item.route_stop_id === stop.id);
+    if (location?.display === "unknown") text.append(make("small", location.precision_label, "note-state"));
+    stopButton.append(make("span", stop.route_label || String(stop.route_sequence), "stop-letter"), text);
+    stopButton.disabled = Boolean(recorder.active);
+    stopButton.onclick = () => select(stop.id, true, stopButton);
+    row.append(stopButton);
+    return row;
+  }
   function render() {
     if (!tour) return;
     const focus = rememberFocus();
@@ -420,29 +443,7 @@ export function mountTourDay({
     $("#day-title").title = tour.name || "Tour day";
     const stops = orderedDayStops(tour),
       root = $("#day-stops");
-    root.replaceChildren();
-    for (const stop of stops) {
-      const row = make("li"),
-        stopButton = make("button", null, "day-stop"),
-        text = make("span");
-      stopButton.type = "button";
-      stopButton.dataset.stopId = stop.id;
-      stopButton.dataset.focusKey = `stop:${stop.id}`;
-      if (stop.id === selected) stopButton.setAttribute("aria-current", "step");
-      text.append(
-        make("strong", title(stop)),
-        make("small", address(stop)),
-        make("small", string(stop.contact_name, "Contact unavailable"), "stop-contact"),
-        make("small", string(stop.access_notes, "Access notes unavailable")),
-      );
-      const location = map?.projection?.list.find((item) => item.route_stop_id === stop.id);
-      if (location?.display === "unknown") text.append(make("small", location.precision_label, "note-state"));
-      stopButton.append(make("span", stop.route_label || String(stop.route_sequence), "stop-letter"), text);
-      stopButton.disabled = Boolean(recorder.active);
-      stopButton.onclick = () => select(stop.id, true, stopButton);
-      row.append(stopButton);
-      root.append(row);
-    }
+    root.replaceChildren(...stops.map(stopRow));
     const stop = selectedStop(),
       current = $("#day-current");
     current.replaceChildren();
@@ -553,53 +554,56 @@ export function mountTourDay({
       $("#day-updated").textContent = updatedLabel(new Date());
       renderStatus();
     } catch (error) {
-      if (disposed || seq !== epoch) return;
-      if (prop(error, "authentication")) {
-        reset();
-        status("Sign in to continue");
-        return;
-      }
-      offline = true;
-      if (
-        !scope &&
-        (error instanceof TypeError || prop(error, "code") === "read_timeout" || prop(error, "transport"))
-      ) {
-        const saved = offlineSession.read(tourId);
-        if (saved) {
-          scope = saved.scope;
-          userRef = saved.userRef;
-        }
-      }
-      if (!tour && scope) {
-        const saved = await store.getTour(scope, tourId).catch((error: unknown) => {
-          const name = prop(error, "name");
-          if (
-            !disposed &&
-            seq === epoch &&
-            name !== "AbortError" &&
-            name !== "SecurityError" &&
-            name !== "QuotaExceededError"
-          )
-            console.warn("Could not read the saved Tour", { name });
-          return null;
-        });
-        if (disposed || seq !== epoch) return;
-        if (saved) {
-          tour = saved.tour;
-          itineraryReady = true;
-          void ensureOfflineShell();
-          showState("ready");
-          $("#day-updated").textContent = `Saved ${new Date(saved.updated_at).toLocaleString()}`;
-          await present();
-        }
-      }
-      renderControls();
-      if (!tour) {
-        showState("unavailable", EMPTY_COPY.failed);
-        $("#day-updated").textContent = "Not loaded";
-        status("Tour unavailable");
+      await recoverRead(error, seq, tourId);
+    }
+  }
+  async function recoverRead(error: unknown, seq: number, tourId: string) {
+    if (disposed || seq !== epoch) return;
+    if (prop(error, "authentication")) {
+      reset();
+      status("Sign in to continue");
+      return;
+    }
+    offline = true;
+    if (!scope && (error instanceof TypeError || prop(error, "code") === "read_timeout" || prop(error, "transport"))) {
+      const saved = offlineSession.read(tourId);
+      if (saved) {
+        scope = saved.scope;
+        userRef = saved.userRef;
       }
     }
+    if (!tour && scope) {
+      const saved = await readSavedTour(scope, tourId, seq);
+      if (disposed || seq !== epoch) return;
+      if (saved) {
+        tour = saved.tour;
+        itineraryReady = true;
+        void ensureOfflineShell();
+        showState("ready");
+        $("#day-updated").textContent = `Saved ${new Date(saved.updated_at).toLocaleString()}`;
+        await present();
+      }
+    }
+    renderControls();
+    if (!tour) {
+      showState("unavailable", EMPTY_COPY.failed);
+      $("#day-updated").textContent = "Not loaded";
+      status("Tour unavailable");
+    }
+  }
+  function readSavedTour(savedScope: string, tourId: string, seq: number) {
+    return store.getTour(savedScope, tourId).catch((error: unknown) => {
+      const name = prop(error, "name");
+      if (
+        !disposed &&
+        seq === epoch &&
+        name !== "AbortError" &&
+        name !== "SecurityError" &&
+        name !== "QuotaExceededError"
+      )
+        console.warn("Could not read the saved Tour", { name });
+      return null;
+    });
   }
   async function present() {
     const stops = orderedDayStops(tour);

@@ -17,6 +17,8 @@ import {
 
 type Navigation = NonNullable<ReturnType<typeof navigationFromEvidence>>;
 export type NavigationReader = (tourId: string, route: TourRoute, input: unknown) => Navigation | null;
+type ListItem = RouteProjection["list"][number];
+type CardItem = NonNullable<RouteProjection["card"]>;
 export type AcceptedRoute = NonNullable<ReturnType<typeof acceptedRouteFromDetail>>;
 type RouteStopInput = AcceptedRoute["stops"][number];
 export type ItineraryOptions = {
@@ -352,6 +354,119 @@ export function mountAcceptedItinerary(root: HTMLElement, initial: ItineraryOpti
       button.title = day ? item.accessible_name : `${item.accessible_name}. ${provenance(item.route_stop_id)}`;
     }
   }
+  function stopRow(item: ListItem, view: RouteProjection) {
+    const row = make("li", "", `itinerary-stop ${item.display}${item.selected ? " selected" : ""}`);
+    row.dataset.itineraryStop = item.route_stop_id;
+    row.dataset.propertyId = item.property_id;
+    if (item.current) row.setAttribute("aria-current", "step");
+    const button = make("button");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(item.selected));
+    button.append(make("b", item.label, "itinerary-stop-label"), make("span", item.title));
+    button.addEventListener("click", () => select(item.route_stop_id));
+    const offlineStop = view.offline_itinerary.find((stop) => stop.route_stop_id === item.route_stop_id);
+    row.append(button);
+    if (item.selected) row.append(card);
+    else
+      row.append(
+        make("small", offlineStop?.address_line || "Address unknown"),
+        make(
+          "small",
+          `${item.precision_label} · ${item.current ? "Current stop · " : ""}${item.locked_state === "locked" ? "Fixed" : "Flexible"}`,
+        ),
+        make("small", `Dwell ${item.dwell_minutes ?? "unknown"} min · Buffer ${item.buffer_minutes ?? "unknown"} min`),
+        make("small", provenance(item.route_stop_id)),
+      );
+    if (!item.selected && item.appointment)
+      row.append(
+        make(
+          "small",
+          `${new Date(item.appointment.start).toLocaleString(undefined, { hour12: true })} → ${new Date(item.appointment.end).toLocaleString(undefined, { hour12: true })}`,
+        ),
+      );
+    return row;
+  }
+  function renderCard(current: RouteState, selected: CardItem) {
+    card.dataset.propertyId = selected.property_id;
+    card.append(
+      make("p", selected.address_line || "Address unknown", "hint"),
+      make("p", selected.precision_label, `itinerary-precision ${selected.display}`),
+      make("p", provenance(selected.route_stop_id), "hint"),
+      make(
+        "p",
+        `${selected.locked_state === "locked" ? "Fixed appointment" : "Flexible stop"} · Dwell ${selected.dwell_minutes ?? "unknown"} min · Buffer ${selected.buffer_minutes ?? "unknown"} min`,
+        "hint",
+      ),
+    );
+    if (selected.appointment) {
+      const local = (value: string) =>
+        new Date(value).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          hour12: true,
+        });
+      card.append(make("p", `${local(selected.appointment.start)} → ${local(selected.appointment.end)}`, "hint"));
+    }
+    const actions = make("div", "", "itinerary-navigation");
+    for (const [platform, label] of [
+      ["google_maps", "Google Maps"],
+      ["apple_maps", "Apple Maps"],
+    ] as const) {
+      const handoff = buildNativeNavLink(current, {
+        route_stop_id: selected.route_stop_id,
+        platform,
+        travel_mode: "driving",
+        now: new Date().toISOString(),
+        promotion_receipt: options.promotion_receipt,
+        user_ref: options.user_ref,
+      });
+      if (!handoff.available) continue;
+      const link = make("a", platform === "google_maps" ? "Navigate" : label);
+      link.className = platform === "google_maps" ? "primary" : "navigation-alternate";
+      link.setAttribute("aria-label", `Navigate with ${label}`);
+      link.href = handoff.link;
+      link.rel = "noopener noreferrer";
+      link.addEventListener("click", (event) => {
+        if (routeInput?.navigation && routeInput.navigation.expires_at <= Date.now()) options.promotion_receipt = null;
+        if (!state) return;
+        const freshHandoff = buildNativeNavLink(state, {
+          route_stop_id: selected.route_stop_id,
+          platform,
+          travel_mode: "driving",
+          now: new Date().toISOString(),
+          promotion_receipt: options.promotion_receipt,
+          user_ref: options.user_ref,
+        });
+        if (!freshHandoff.available) {
+          event.preventDefault();
+          render();
+          return;
+        }
+        link.href = freshHandoff.link;
+        // Search can inspect a property; navigation explicitly makes it current.
+        state = reduceMapEvent(state, {
+          type: "mode_change",
+          mode: "tour",
+          route_version: state.route_version,
+        }).state;
+        state = reduceMapEvent(state, {
+          type: "route_stop_change",
+          route_stop_id: selected.route_stop_id,
+          route_version: state.route_version,
+        }).state;
+        persist(freshHandoff);
+        render();
+      });
+      actions.append(link);
+    }
+    if (actions.children.length) card.append(actions);
+    else
+      card.append(
+        make("p", `Navigation unavailable. ${selected.native_navigation.reason}`, "hint itinerary-navigation-reason"),
+      );
+  }
   function render() {
     if (!state) return;
     const current = state;
@@ -369,38 +484,7 @@ export function mountAcceptedItinerary(root: HTMLElement, initial: ItineraryOpti
     list.replaceChildren();
     const rows: HTMLLIElement[] = [];
     for (const item of projection.list) {
-      const row = make("li", "", `itinerary-stop ${item.display}${item.selected ? " selected" : ""}`);
-      row.dataset.itineraryStop = item.route_stop_id;
-      row.dataset.propertyId = item.property_id;
-      if (item.current) row.setAttribute("aria-current", "step");
-      const button = make("button");
-      button.type = "button";
-      button.setAttribute("aria-pressed", String(item.selected));
-      button.append(make("b", item.label, "itinerary-stop-label"), make("span", item.title));
-      button.addEventListener("click", () => select(item.route_stop_id));
-      const offlineStop = projection.offline_itinerary.find((stop) => stop.route_stop_id === item.route_stop_id);
-      row.append(button);
-      if (item.selected) row.append(card);
-      else
-        row.append(
-          make("small", offlineStop?.address_line || "Address unknown"),
-          make(
-            "small",
-            `${item.precision_label} · ${item.current ? "Current stop · " : ""}${item.locked_state === "locked" ? "Fixed" : "Flexible"}`,
-          ),
-          make(
-            "small",
-            `Dwell ${item.dwell_minutes ?? "unknown"} min · Buffer ${item.buffer_minutes ?? "unknown"} min`,
-          ),
-          make("small", provenance(item.route_stop_id)),
-        );
-      if (!item.selected && item.appointment)
-        row.append(
-          make(
-            "small",
-            `${new Date(item.appointment.start).toLocaleString(undefined, { hour12: true })} → ${new Date(item.appointment.end).toLocaleString(undefined, { hour12: true })}`,
-          ),
-        );
+      const row = stopRow(item, projection);
       list.append(row);
       rows.push(row);
     }
@@ -413,88 +497,8 @@ export function mountAcceptedItinerary(root: HTMLElement, initial: ItineraryOpti
     card.replaceChildren();
     card.removeAttribute("data-property-id");
     const selected = projection.card;
-    if (selected) {
-      card.dataset.propertyId = selected.property_id;
-      card.append(
-        make("p", selected.address_line || "Address unknown", "hint"),
-        make("p", selected.precision_label, `itinerary-precision ${selected.display}`),
-        make("p", provenance(selected.route_stop_id), "hint"),
-        make(
-          "p",
-          `${selected.locked_state === "locked" ? "Fixed appointment" : "Flexible stop"} · Dwell ${selected.dwell_minutes ?? "unknown"} min · Buffer ${selected.buffer_minutes ?? "unknown"} min`,
-          "hint",
-        ),
-      );
-      if (selected.appointment) {
-        const local = (value: string) =>
-          new Date(value).toLocaleString(undefined, {
-            month: "short",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-            hour12: true,
-          });
-        card.append(make("p", `${local(selected.appointment.start)} → ${local(selected.appointment.end)}`, "hint"));
-      }
-      const actions = make("div", "", "itinerary-navigation");
-      for (const [platform, label] of [
-        ["google_maps", "Google Maps"],
-        ["apple_maps", "Apple Maps"],
-      ] as const) {
-        const handoff = buildNativeNavLink(current, {
-          route_stop_id: selected.route_stop_id,
-          platform,
-          travel_mode: "driving",
-          now: new Date().toISOString(),
-          promotion_receipt: options.promotion_receipt,
-          user_ref: options.user_ref,
-        });
-        if (!handoff.available) continue;
-        const link = make("a", platform === "google_maps" ? "Navigate" : label);
-        link.className = platform === "google_maps" ? "primary" : "navigation-alternate";
-        link.setAttribute("aria-label", `Navigate with ${label}`);
-        link.href = handoff.link;
-        link.rel = "noopener noreferrer";
-        link.addEventListener("click", (event) => {
-          if (routeInput?.navigation && routeInput.navigation.expires_at <= Date.now())
-            options.promotion_receipt = null;
-          if (!state) return;
-          const freshHandoff = buildNativeNavLink(state, {
-            route_stop_id: selected.route_stop_id,
-            platform,
-            travel_mode: "driving",
-            now: new Date().toISOString(),
-            promotion_receipt: options.promotion_receipt,
-            user_ref: options.user_ref,
-          });
-          if (!freshHandoff.available) {
-            event.preventDefault();
-            render();
-            return;
-          }
-          link.href = freshHandoff.link;
-          // Search can inspect a property; navigation explicitly makes it current.
-          state = reduceMapEvent(state, {
-            type: "mode_change",
-            mode: "tour",
-            route_version: state.route_version,
-          }).state;
-          state = reduceMapEvent(state, {
-            type: "route_stop_change",
-            route_stop_id: selected.route_stop_id,
-            route_version: state.route_version,
-          }).state;
-          persist(freshHandoff);
-          render();
-        });
-        actions.append(link);
-      }
-      if (actions.children.length) card.append(actions);
-      else
-        card.append(
-          make("p", `Navigation unavailable. ${selected.native_navigation.reason}`, "hint itinerary-navigation-reason"),
-        );
-    } else card.append(make("p", "Select a stop to inspect its recorded location.", "hint"));
+    if (selected) renderCard(current, selected);
+    else card.append(make("p", "Select a stop to inspect its recorded location.", "hint"));
     renderMarkers();
     renderStatus();
   }
