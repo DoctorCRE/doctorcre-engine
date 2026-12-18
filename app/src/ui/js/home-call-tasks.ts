@@ -480,9 +480,9 @@ export function mountHomeCallTasks({ document, client, host, onChanged, openRepo
   }
 
   const decide = async (event: Event): Promise<void> => {
+    const target = event.target;
     const elCtor = document.defaultView?.Element ?? (typeof Element === "function" ? Element : null);
-    const target = elCtor && event.target instanceof elCtor ? event.target : null;
-    if (!target) return;
+    if (!elCtor || !(target instanceof elCtor)) return;
     const draftButton = target.closest<HTMLElement>("[data-call-draft-id]");
     if (draftButton) {
       await openDraftButton(draftButton);

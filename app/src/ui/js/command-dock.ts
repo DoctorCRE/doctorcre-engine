@@ -239,9 +239,9 @@ export function createCommandDock({
     if (!root || wired) return;
     wired = true;
     root.addEventListener("click", (event) => {
+      const target = event.target;
       const elCtor = root.ownerDocument.defaultView?.Element ?? (typeof Element === "function" ? Element : null);
-      const target = elCtor && event.target instanceof elCtor ? event.target : null;
-      if (!target) return;
+      if (!elCtor || !(target instanceof elCtor)) return;
       const close = target.closest<HTMLButtonElement>("button[data-dock-close][data-op]");
       if (close && root.contains(close)) {
         handleDismiss(close);
