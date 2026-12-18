@@ -1233,10 +1233,10 @@ test("handled vendor facts undo together and keep the intake association and rec
 			);
 		assert.equal((await vendorLink()).rowCount, 1);
 		const effect = { kind: "vendor_facts", source_activity_id: activity };
-		const lookup = async (caller = partner) => {
+		const lookup = async (caller = partner, day = "") => {
 			const [status, feed] = await save(
 				caller,
-				"doc/handled?view=updates",
+				`doc/handled?view=updates${day}`,
 				{},
 				"GET",
 			);
@@ -1255,6 +1255,7 @@ test("handled vendor facts undo together and keep the intake association and rec
 				effect,
 			});
 		assert.equal((await lookup()).length, 1);
+		assert.deepEqual(await lookup(partner, "&day=2001-01-01"), []);
 		const [, legacy] = await save(partner, "doc/handled", {}, "GET");
 		assert.ok(Array.isArray(legacy.items));
 		assert.ok(

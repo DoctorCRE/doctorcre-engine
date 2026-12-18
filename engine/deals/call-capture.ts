@@ -599,11 +599,13 @@ export async function undoEffect(
 }
 
 // Call capture is installed by a separate migration.
+export const callCaptureInstalled = sql<boolean>`to_regclass('call_capture_effect') is not null`;
+
 export async function hasCallCapture(tx: Transaction<DB>) {
 	const {
 		rows: [schema],
 	} = await sql<{ installed: boolean }>`
-		select to_regclass('call_capture_effect') is not null as installed
+		select ${callCaptureInstalled} as installed
 	`.execute(tx);
 	return schema?.installed === true;
 }
@@ -626,19 +628,19 @@ async function callState(
 	}
 }
 
-export async function handledCalls(
+type HandledCallRow = Omit<HandledCall, "state"> & {
+	applied: Applied;
+	undone: boolean;
+	note_state: HandledState;
+};
+
+// Callers check callCaptureInstalled first.
+export async function handledCallRows(
 	tx: Transaction<DB>,
 	start: string,
 	end: string,
 ) {
-	if (!(await hasCallCapture(tx))) return [];
-	const { rows } = await sql<
-		Omit<HandledCall, "state"> & {
-			applied: Applied;
-			undone: boolean;
-			note_state: HandledState;
-		}
-	>`
+	const { rows } = await sql<HandledCallRow>`
 		select jsonb_build_object('kind', 'call_effect', 'source_session_id', s.source_session_id,
 			'effect_key', e.effect_key) as effect,
 			${isoMillis(sql.ref("r.changed_at"))} as time,
@@ -659,6 +661,13 @@ export async function handledCalls(
 			and r.changed_at >= ${start}::timestamptz and r.changed_at < ${end}::timestamptz
 		order by r.id desc, e.effect_key
 	`.execute(tx);
+	return rows;
+}
+
+export async function handledCalls(
+	tx: Transaction<DB>,
+	rows: HandledCallRow[],
+) {
 	const items: HandledCall[] = [];
 	for (const { applied, undone, note_state, ...item } of rows) {
 		const state = undone

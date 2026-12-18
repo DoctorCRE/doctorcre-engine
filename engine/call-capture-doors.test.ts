@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { z } from "zod";
+import { handledDays } from "./doc-handled.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, save, request } = doorTest();
+const { db, setup, cleanup, save, request, writerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ALEX = id(1),
@@ -848,6 +850,25 @@ test("handled calls keep the report and refuse Undo after a concurrent step repl
 	);
 	assert.deepEqual(await getItems(other), []);
 	assert.deepEqual(await getItems(user, "&day=2026-01-07"), []);
+	const [, shown] = await save(user, "doc/handled?view=updates", {}, "GET");
+	const ahead = new Date(`${z.string().parse(shown.day)}T00:00:00Z`);
+	ahead.setUTCDate(ahead.getUTCDate() + 1);
+	const [tomorrow, today] = await docLinkOwnerTransaction(
+		writerUrl,
+		ALEX,
+		async (tx) => {
+			const days = await handledDays(
+				tx,
+				ahead.toISOString().slice(0, 10),
+				2,
+				true,
+				true,
+			);
+			return [await days[0]?.read(), await days[1]?.read()];
+		},
+	);
+	assert.deepEqual(tomorrow?.items, []);
+	assert.deepEqual(today, shown);
 	assert.equal((await undo("note", other))[0], 404);
 	const edited = applied.effects.find((item) => item.effect_key === "edited");
 	assert.ok(edited?.applied.kind === "log_call");

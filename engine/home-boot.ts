@@ -5,7 +5,7 @@ import { actionableDocAttention } from "./attention-sweeps.ts";
 import { readCalendarMeetings } from "./calendar/range.ts";
 import { readNextCalendarDates } from "./deals/calendar.ts";
 import { readHomeDeals } from "./deals/next-read.ts";
-import { handled } from "./doc-handled.ts";
+import { handledDays } from "./doc-handled.ts";
 import { docWorkPauseOffers } from "./doc-preference-learning.ts";
 import { readWatches } from "./doc-watches.ts";
 import { listWork } from "./doc-work.ts";
@@ -41,12 +41,6 @@ const api = "/api/engine/";
 // Keep concurrent Neon/Hyperdrive connections bounded below Workers' 6-connection cap.
 const MAX_BOOT_CONCURRENCY = 5;
 const laneAborted = Symbol("laneAborted");
-
-function previousDay(day: string) {
-	const date = new Date(`${day}T00:00:00Z`);
-	date.setUTCDate(date.getUTCDate() - 1);
-	return date.toISOString().slice(0, 10);
-}
 
 // Reusing one savepoint name avoids a separate RELEASE SAVEPOINT RTT per section;
 // the final read in a lane needs no savepoint and rolls back via laneAborted on error.
@@ -272,28 +266,29 @@ export const homeBoot = new Hono<
 			}),
 		() =>
 			runOwnerLane(writer, stamp, "job", async (tx, owner, reads) => {
-				const { put } = laneBoot(tx, reads);
+				const { attempt, put } = laneBoot(tx, reads);
 				await put("doc/deal-decisions", () =>
 					readHomeDealDecisions(tx, owner, at),
 				);
-				const today = await put(
-					"doc/handled?view=updates",
-					() => handled(tx, undefined, true, !readOnly),
-					false,
-				);
+				const [today, yesterday] =
+					(await attempt(
+						"doc/handled?view=updates",
+						() => handledDays(tx, undefined, 2, true, !readOnly),
+						false,
+					)) ?? [];
+				const shown =
+					today && (await put("doc/handled?view=updates", today.read, false));
 				if (
-					today &&
-					!(today instanceof Refusal) &&
-					today.items.length === 0 &&
-					!today.home_notes?.length
-				) {
-					const previous = previousDay(today.day);
+					yesterday &&
+					shown &&
+					!shown.items.length &&
+					!shown.home_notes?.length
+				)
 					await put(
-						`doc/handled?view=updates&day=${previous}`,
-						() => handled(tx, previous, true, !readOnly),
+						`doc/handled?view=updates&day=${yesterday.day}`,
+						yesterday.read,
 						false,
 					);
-				}
 			}),
 		() =>
 			runOwnerLane(

@@ -1,10 +1,12 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import type {
 	DocHandled,
 	HandledEffect,
+	HandledItem,
 	HandledMail,
 	HandledReceipt,
+	HandledVendorFacts,
 	UndoHandled,
 } from "../shared/doc-handled.ts";
 import {
@@ -15,13 +17,19 @@ import { lockEmail } from "./activity/next-record.ts";
 import { isoMillis, Refusal, refuse } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import {
+	callCaptureInstalled,
+	handledCallRows,
 	handledCalls,
 	hasCallCapture,
 	isCallEffectKey,
 	undoEffect,
 } from "./deals/call-capture.ts";
 import { recordSignal } from "./doc-preference-learning.ts";
-import { handledHomeNotes } from "./home-doc-notes.ts";
+import {
+	type HandledHomeNoteRow,
+	handledHomeNoteRows,
+	handledHomeNotes,
+} from "./home-doc-notes.ts";
 import { homeDayAt } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import {
@@ -71,58 +79,112 @@ const state = sql<HandledMail["state"]>`case
 		and later.changes = 0 then 'applied'
 	else 'changed' end`;
 
+type HandledDayRow = {
+	day: string;
+	start: string;
+	end: string;
+	mail: HandledMail[];
+	vendor_facts: HandledVendorFacts[];
+	home_notes: HandledHomeNoteRow[] | null;
+	calls: boolean;
+};
+
+const mailItems = (start: Expression<unknown>, end: Expression<unknown>) =>
+	sql<HandledMail[]>`(
+		select coalesce(json_agg(item order by c.changed_at desc, c.id desc), '[]')
+		${filing}
+		cross join lateral (
+			select jsonb_build_object('kind', 'mail_link', 'change_id', c.id::text) as effect,
+				${isoMillis(sql.ref("c.changed_at"))} as time, coalesce(nullif(btrim(e.subject), ''), 'Email') as subject,
+				jsonb_build_object('deal_id', d.id, 'name', d.name) as destination, h.reason,
+				jsonb_build_object('activity_id', h.activity_id, 'href', '/doc-chats?email=' || h.activity_id) as source,
+				${state} as state
+		) item
+		where h.owner_user_id = knowledge_partner()
+			and c.changed_at >= ${start} and c.changed_at < ${end}
+	)`;
+
+const applied = (items: { state: HandledItem["state"] }[]) =>
+	items.filter((item) => item.state === "applied").length;
+
+// Each day's bounds stay plain expressions so the planner can range-scan by time.
+function handledDay(
+	first: Expression<unknown>,
+	back: number,
+	includeUpdates: boolean,
+	privateNotes: boolean,
+) {
+	const day = sql`(${first} - ${sql.lit(back)})`;
+	const start = sql`(${day}::timestamp at time zone 'America/Chicago')`;
+	const end = sql`((${day} + 1)::timestamp at time zone 'America/Chicago')`;
+	return sql`
+		select ${day}::text as day, ${isoMillis(start)} as start, ${isoMillis(end)} as "end",
+			${mailItems(start, end)} as mail,
+			${includeUpdates ? handledVendorFacts(start, end) : sql`'[]'::json`} as vendor_facts,
+			${includeUpdates && privateNotes ? handledHomeNoteRows(start, end) : sql`null`} as home_notes,
+			${includeUpdates ? callCaptureInstalled : sql`false`} as calls`;
+}
+
+// One statement reads the Central day and the days before it; each day's
+// follow-up reads wait until that day is shown.
+export async function handledDays(
+	tx: Transaction<DB>,
+	requested: string | undefined,
+	days: number,
+	includeUpdates: boolean,
+	privateNotes: boolean,
+) {
+	const first = requested === undefined ? homeDayAt() : sql`${requested}::date`;
+	const { rows } = await sql<HandledDayRow>`${sql.join(
+		Array.from({ length: days }, (_, back) =>
+			handledDay(first, back, includeUpdates, privateNotes),
+		),
+		sql` union all `,
+	)} order by day desc`.execute(tx);
+	const last = rows.at(-1);
+	const calls =
+		rows[0]?.calls && last
+			? await handledCallRows(tx, last.start, rows[0].end)
+			: [];
+	return rows.map(({ day, start, end, mail, vendor_facts, home_notes }) => ({
+		day,
+		read: async (): Promise<DocHandled> => {
+			if (!includeUpdates) return { day, count: applied(mail), items: mail };
+			const items = [
+				...mail,
+				...vendor_facts,
+				...(await handledCalls(
+					tx,
+					calls.filter(({ time }) => time >= start && time < end),
+				)),
+			].sort((a, b) => b.time.localeCompare(a.time));
+			return {
+				day,
+				...(home_notes && {
+					home_notes: await handledHomeNotes(tx, home_notes),
+				}),
+				count: applied(items),
+				items,
+			};
+		},
+	}));
+}
+
 export async function handled(
 	tx: Transaction<DB>,
 	requested: string | undefined,
 	includeUpdates: boolean,
 	privateNotes: boolean,
-): Promise<DocHandled> {
-	const day =
-		requested ??
-		(
-			await tx
-				.selectNoFrom(sql<string>`${homeDayAt()}::text`.as("day"))
-				.executeTakeFirstOrThrow()
-		).day;
-	const { rows: mail } = await sql<HandledMail>`
-		select jsonb_build_object('kind', 'mail_link', 'change_id', c.id::text) as effect,
-			${isoMillis(sql.ref("c.changed_at"))} as time, coalesce(nullif(btrim(e.subject), ''), 'Email') as subject,
-			jsonb_build_object('deal_id', d.id, 'name', d.name) as destination, h.reason,
-			jsonb_build_object('activity_id', h.activity_id, 'href', '/doc-chats?email=' || h.activity_id) as source,
-			${state} as state
-		${filing}
-		where h.owner_user_id = knowledge_partner()
-			and c.changed_at >= ${day}::date::timestamp at time zone 'America/Chicago'
-			and c.changed_at < (${day}::date + 1)::timestamp at time zone 'America/Chicago'
-		order by c.changed_at desc, c.id desc
-	`.execute(tx);
-	if (!includeUpdates)
-		return {
-			day,
-			count: mail.filter((item) => item.state === "applied").length,
-			items: mail,
-		};
-	const { start, end } = await tx
-		.selectNoFrom([
-			sql<string>`(${day}::date::timestamp at time zone 'America/Chicago')::text`.as(
-				"start",
-			),
-			sql<string>`((${day}::date + 1)::timestamp at time zone 'America/Chicago')::text`.as(
-				"end",
-			),
-		])
-		.executeTakeFirstOrThrow();
-	const items = [
-		...mail,
-		...(await handledVendorFacts(tx, start, end)),
-		...(await handledCalls(tx, start, end)),
-	].sort((a, b) => b.time.localeCompare(a.time));
-	return {
-		day,
-		...(privateNotes && { home_notes: await handledHomeNotes(tx, start, end) }),
-		count: items.filter((item) => item.state === "applied").length,
-		items,
-	};
+) {
+	const [day] = await handledDays(
+		tx,
+		requested,
+		1,
+		includeUpdates,
+		privateNotes,
+	);
+	if (!day) throw new Error("A requested day reads one row");
+	return day.read();
 }
 
 const mailLink = fitting({

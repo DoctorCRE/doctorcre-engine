@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import pg from "pg";
 import { docRoutes } from "./doc.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
@@ -246,6 +247,24 @@ test("when today's handled feed has items, boot omits yesterday's handled read",
 	const today = body[handled] as { day: string; items: unknown[] };
 	assert.equal(today.items.length, 1);
 	assert.equal(`${handled}&day=${previousDay(today.day)}` in body, false);
+});
+
+test("boot reads today's and yesterday's handled feeds in one statement", async (t) => {
+	const { read } = await fixture(t);
+	const sent: string[] = [];
+	const query = pg.Client.prototype.query;
+	t.mock.method(
+		pg.Client.prototype,
+		"query",
+		function (this: pg.Client, ...args: unknown[]) {
+			sent.push(String(args[0]));
+			return Reflect.apply(query, this, args);
+		},
+	);
+	const body = (await read(boot)).body;
+	const today = body[handled] as { day: string };
+	assert.ok(`${handled}&day=${previousDay(today.day)}` in body);
+	assert.equal(sent.filter((text) => /doc_handled_mail/.test(text)).length, 1);
 });
 
 test("homeBoot is mounted on partnerApi and absent from the unstamped compare router", async (t) => {
