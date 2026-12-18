@@ -169,8 +169,14 @@ test("a signed-in deal item restores its instruction after browser Back and Forw
   await page.goForward();
   assert.equal(await instruction.inputValue(), text);
 
+  // The dialog hides before its close event clears the draft, so wait for the event itself.
+  await page.evaluate(() =>
+    document
+      .querySelector("dialog.deal-item-sheet")
+      ?.addEventListener("close", () => document.documentElement.setAttribute("data-item-closed", ""), { once: true }),
+  );
   await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden" });
+  await page.locator("html[data-item-closed]").waitFor({ state: "attached" });
   await page.reload();
   assert.equal(await instruction.inputValue(), "");
 
