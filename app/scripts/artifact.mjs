@@ -3,7 +3,7 @@ import { ASSET_VERSIONS, versionAssets } from "./asset-versions.ts";
 import { parseSync } from "@babel/core";
 import { APP_REPOSITORY, isAppRepository } from '../js/repository-identity.mjs';
 import { init, parse } from "es-module-lexer";
-import { offlineTourShell } from "./offline-tour-shell.mjs";
+import { offlineTourShell } from "./offline-tour-shell.ts";
 import tarStream from "tar-stream";
 import { Readable } from "node:stream";
 import { isSharedSource, isUiAsset, SHARED_SOURCE, UI_SOURCE, UI_SOURCE_EXTRAS, uiAssets } from "./ui-bundle.mjs";
@@ -20,7 +20,7 @@ const ROOT_DIRECTORIES = ["css", "data", "js", "public-shell", "tours", "portal"
 const BUILDER_INPUTS = [
   "scripts/artifact.mjs",
   "scripts/ui-bundle.mjs",
-  "scripts/offline-tour-shell.mjs",
+  "scripts/offline-tour-shell.ts",
   "scripts/asset-budget.ts",
   "scripts/asset-versions.ts",
   "package-lock.json",

@@ -19,7 +19,7 @@ const {
   checkProofSource(source: string, filename?: string): string[];
   checkProofTransports(root?: URL): Promise<string[]>;
   proofRunners(): Promise<string[]>;
-} = await import(new URL("../scripts/proof-transport-check.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/proof-transport-check.ts", import.meta.url).href);
 
 const exec = promisify(execFile);
 const runners = (await proofRunners()).filter((name) => name !== "prove-loop-lint-coverage.ts");
@@ -384,8 +384,8 @@ test("reader marks requests and preserves caller User-Agent and headers", async 
 test("a local helper named proof-browser cannot bypass transport policy", async (t) => {
   const root = temporaryDirectory("proof-fake-browser-", t);
   await mkdir(root + "/scripts");
-  await writeFile(root + "/scripts/prove-fake.ts", "import { read } from './proof-browser.mjs'; await read();");
-  await writeFile(root + "/scripts/proof-browser.mjs", "export const read = () => fetch('https://example.com');");
+  await writeFile(root + "/scripts/prove-fake.ts", "import { read } from './proof-browser.ts'; await read();");
+  await writeFile(root + "/scripts/proof-browser.ts", "export const read = () => fetch('https://example.com');");
   const errors = await checkProofTransports(pathToFileURL(root + "/"));
   assert.ok(
     errors.some((error) => error.includes("fetch")),

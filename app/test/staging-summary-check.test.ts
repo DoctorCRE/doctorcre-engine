@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 
-const script = new URL("../scripts/staging-summary.mjs", import.meta.url);
+const script = new URL("../scripts/staging-summary.ts", import.meta.url);
 
 test("staging summary counts outcomes and names flakes and first failure errors across nested suites", async (t) => {
   const directory = await temporaryDirectory("staging-summary-");

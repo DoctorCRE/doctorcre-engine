@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { ClientLint } from "./client-lint-rules.mjs";
+import { ClientLint } from "./client-lint-rules.ts";
 
 const lint = new ClientLint();
 const stdin = process.argv[2] === "--stdin";

@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 
-import { type ProviderRelease, providerRelease } from "./provider-release.mjs";
-import { promoteVersion } from "./provider-version.mjs";
+import { type ProviderRelease, providerRelease } from "./provider-release.ts";
+import { promoteVersion } from "./provider-version.ts";
 
 export const shaPattern = /^[0-9a-f]{40}$/;
 const versionPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

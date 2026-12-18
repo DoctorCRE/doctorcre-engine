@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { credentialFreeEnv } from "./release-environment.mjs";
+import { credentialFreeEnv } from "./release-environment.ts";
 
 const cwd = new URL("../", import.meta.url);
 const env = credentialFreeEnv();

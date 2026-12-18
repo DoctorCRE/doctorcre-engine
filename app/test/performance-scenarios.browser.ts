@@ -32,7 +32,7 @@ type Scenarios = {
   tasks: (Task & { id: string })[];
   seedPerformanceScreen(page: Page, id: string): Promise<void>;
 };
-const scenariosURL = new URL("../scripts/performance-scenarios.mjs", import.meta.url).href;
+const scenariosURL = new URL("../scripts/performance-scenarios.ts", import.meta.url).href;
 const { applyPhoneProfile, profile, runTaskScenario, screens }: Scenarios = await import(scenariosURL);
 
 test("the phone Relationships performance scenario opens the visible connection detail", async (t) => {

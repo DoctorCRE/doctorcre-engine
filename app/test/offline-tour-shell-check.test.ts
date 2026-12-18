@@ -16,9 +16,9 @@ function isOfflineTourShellModule(value: unknown): value is OfflineTourShellModu
     typeof value.offlineTourShell === "function"
   );
 }
-const shellModule: unknown = await import(import.meta.resolve("../scripts/offline-tour-shell.mjs"));
+const shellModule: unknown = await import(import.meta.resolve("../scripts/offline-tour-shell.ts"));
 if (!isOfflineTourShellModule(shellModule))
-  throw new Error("Missing expected exports from ../scripts/offline-tour-shell.mjs");
+  throw new Error("Missing expected exports from ../scripts/offline-tour-shell.ts");
 const { offlineTourShell } = shellModule;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");

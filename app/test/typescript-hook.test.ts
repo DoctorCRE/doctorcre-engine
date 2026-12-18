@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { codeRuleIssues } from "../scripts/client-lint-rules.mjs";
+import { codeRuleIssues } from "../scripts/client-lint-rules.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 
 for (const source of [

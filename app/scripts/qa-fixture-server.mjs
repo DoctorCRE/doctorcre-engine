@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appAssetSnapshot } from './fixture-app-assets.mjs';
-import { createQaDispatcher } from './qa-fixture-dispatch.mjs';
+import { createQaDispatcher } from './qa-fixture-dispatch.ts';
 import { startWorkerFixture } from './fixture-http.mjs';
 import { v2StatesFixtureRoutes } from './v2-states-fixture.ts';
 import { freezeClock } from './fixture-clock.ts';

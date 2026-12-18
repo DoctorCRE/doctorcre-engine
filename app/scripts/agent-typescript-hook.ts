@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { codeRuleIssues } from "./client-lint-rules.mjs";
+import { codeRuleIssues } from "./client-lint-rules.ts";
 
 function markerUnavailable(error: unknown): boolean {
   return (

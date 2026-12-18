@@ -16,7 +16,7 @@ import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { cloneCommittedApp } from "./committed-app-fixture.ts";
 
 const { credentialFreeEnv }: { credentialFreeEnv(): NodeJS.ProcessEnv } = await import(
-  import.meta.resolve("../scripts/release-environment.mjs")
+  import.meta.resolve("../scripts/release-environment.ts")
 );
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 export const canary = "synthetic-publication-canary";
@@ -35,10 +35,10 @@ export function fixture(t: TestContext, { browser = false } = {}) {
     "scripts/release-production.mjs",
     "scripts/release-staging.mjs",
     "scripts/release-staging.py",
-    "scripts/release-command.mjs",
-    "scripts/release-environment.mjs",
-    "scripts/provider-release.mjs",
-    "scripts/provider-version.mjs",
+    "scripts/release-command.ts",
+    "scripts/release-environment.ts",
+    "scripts/provider-release.ts",
+    "scripts/provider-version.ts",
     "test/invoice-tracker-browser.browser.ts",
   ];
   for (const path of paths) if (existsSync(join(ROOT, path))) copyFileSync(join(ROOT, path), join(root, path));

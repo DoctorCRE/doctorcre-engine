@@ -1,4 +1,4 @@
-import { hasCrossRepositoryImport, repositoryFiles } from './repository-boundaries.mjs';
+import { hasCrossRepositoryImport, repositoryFiles } from './repository-boundaries.ts';
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { extname, relative } from "node:path";

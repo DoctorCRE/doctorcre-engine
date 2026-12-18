@@ -6,7 +6,7 @@ import type { Browser, Page } from "playwright";
 import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
-import { chromium } from "./proof-browser.mjs";
+import { chromium } from "./proof-browser.ts";
 import { closeProofResource } from "./script-errors.ts";
 
 export async function exercise(page: Page, asset: string) {

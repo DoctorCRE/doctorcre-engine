@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 
-const check = fileURLToPath(new URL("../scripts/check-typed-surfaces.mjs", import.meta.url));
+const check = fileURLToPath(new URL("../scripts/check-typed-surfaces.ts", import.meta.url));
 test("added surfaces require TSX while existing files and non-surfaces remain editable", (t) => {
   const repo = temporaryDirectory("typed-surfaces-", t);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" }).toString().trim();

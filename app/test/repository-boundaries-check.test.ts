@@ -15,9 +15,9 @@ function isRepositoryBoundariesModule(value: unknown): value is RepositoryBounda
     typeof value.repositoryFiles === "function"
   );
 }
-const repositoryBoundaries: unknown = await import(import.meta.resolve("../scripts/repository-boundaries.mjs"));
+const repositoryBoundaries: unknown = await import(import.meta.resolve("../scripts/repository-boundaries.ts"));
 if (!isRepositoryBoundariesModule(repositoryBoundaries))
-  throw new Error("Missing expected exports from ../scripts/repository-boundaries.mjs");
+  throw new Error("Missing expected exports from ../scripts/repository-boundaries.ts");
 const { hasCrossRepositoryImport, repositoryFiles } = repositoryBoundaries;
 
 test("repository ownership distinguishes source paths, runtime packages and development packages", () => {

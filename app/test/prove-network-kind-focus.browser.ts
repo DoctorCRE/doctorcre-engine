@@ -9,7 +9,7 @@ import { validNetwork } from "../js/relationship-network-model.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import type { Descriptor } from "../scripts/fixture-http.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "../scripts/proof-browser.mjs";
+import { chromium } from "../scripts/proof-browser.ts";
 import { prove } from "../scripts/prove-network-kind-focus.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";

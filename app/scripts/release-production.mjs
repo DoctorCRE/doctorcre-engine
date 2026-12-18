@@ -1,10 +1,10 @@
 import { appendFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 
-import { credentialFreeEnv } from "./release-environment.mjs";
+import { credentialFreeEnv } from "./release-environment.ts";
 import { appVersionSource, liveAppVersion, shaPattern } from "./live-app-version.mts";
-import { providerRelease } from "./provider-release.mjs";
-import { promoteVersion, uploadedVersionId } from "./provider-version.mjs";
+import { providerRelease } from "./provider-release.ts";
+import { promoteVersion, uploadedVersionId } from "./provider-version.ts";
 
 const cwd = new URL("../", import.meta.url);
 const child = { cwd, encoding: "utf8", env: credentialFreeEnv() };

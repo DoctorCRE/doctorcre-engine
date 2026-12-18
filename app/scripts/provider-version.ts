@@ -1,18 +1,24 @@
 import { setTimeout } from "node:timers/promises";
+import type { ProviderRelease } from "./provider-release.ts";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const TRIES = 6;
 const RETRY_MS = 10_000;
 
-export function uploadedVersionId(output) {
-  const matches = [...String(output).matchAll(new RegExp(`Worker Version ID:\\s*(${UUID})`, "ig"))];
-  if (matches.length !== 1) throw new Error("Cloudflare returned no unique Worker Version ID");
-  return matches[0][1].toLowerCase();
+export function uploadedVersionId(output: string): string {
+  const [match, ...others] = String(output).matchAll(new RegExp(`Worker Version ID:\\s*(${UUID})`, "ig"));
+  const id = match?.[1];
+  if (!id || others.length) throw new Error("Cloudflare returned no unique Worker Version ID");
+  return id.toLowerCase();
 }
 
 // Cloudflare can briefly answer that a version it just uploaded cannot be found
 // (code 100146), so only that answer retries the same version; traffic never moved.
-export async function promoteVersion(provider, args, { wait = setTimeout } = {}) {
+export async function promoteVersion(
+  provider: ProviderRelease,
+  args: string[],
+  { wait = setTimeout }: { wait?: (milliseconds: number) => Promise<unknown> } = {},
+): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     const result = provider(args, { capture: true, allowFailure: true });
     process.stdout.write(result.stdout);

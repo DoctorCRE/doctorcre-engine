@@ -23,7 +23,7 @@ def release(node, args):
                 env.pop("CLOUDFLARE_API_TOKEN", None)
                 env.pop("CLOUDFLARE_ACCOUNT_ID", None)
             child = subprocess.run(
-                [node, str(ROOT / "scripts/release-command.mjs")],
+                [node, str(ROOT / "scripts/release-command.ts")],
                 input=json.dumps({"command": command, "args": arguments}),
                 cwd=ROOT, env=env, text=True, capture_output=True, check=False,
             )

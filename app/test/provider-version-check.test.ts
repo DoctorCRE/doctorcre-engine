@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { uploadedVersionId } from "../scripts/provider-version.mjs";
+import { uploadedVersionId } from "../scripts/provider-version.ts";
 
 test("staging promotion uses one exact provider version ID", () => {
   assert.equal(
@@ -33,9 +33,9 @@ function isProviderVersionModule(value: unknown): value is ProviderVersionModule
     typeof value.promoteVersion === "function"
   );
 }
-const providerVersion: unknown = await import(import.meta.resolve("../scripts/provider-version.mjs"));
+const providerVersion: unknown = await import(import.meta.resolve("../scripts/provider-version.ts"));
 if (!isProviderVersionModule(providerVersion))
-  throw new Error("Missing expected exports from ../scripts/provider-version.mjs");
+  throw new Error("Missing expected exports from ../scripts/provider-version.ts");
 const { promoteVersion } = providerVersion;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
