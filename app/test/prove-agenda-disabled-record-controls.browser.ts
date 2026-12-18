@@ -5,9 +5,9 @@ import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { z } from "zod";
-import * as releaseReader from "../scripts/app-release-reader.mjs";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import * as releaseReader from "../scripts/app-release-reader.ts";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 
 if (!("APP_RELEASE_PATH" in releaseReader) || typeof releaseReader.APP_RELEASE_PATH !== "string") {
   throw new Error("Missing App release path");

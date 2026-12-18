@@ -20,7 +20,7 @@ const {
 const controlFloor = (width: number) => (width > 760 ? 28 : 44);
 
 const root = new URL("../", import.meta.url);
-const { appAssetSnapshot } = await import("../scripts/fixture-app-assets.mjs");
+const { appAssetSnapshot } = await import("../scripts/fixture-app-assets.ts");
 const assets = await appAssetSnapshot(undefined, fileURLToPath(root));
 type VendorAssignment = {
   party_id?: string;

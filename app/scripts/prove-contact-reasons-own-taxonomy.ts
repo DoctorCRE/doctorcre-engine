@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Browser, Page } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 type TaxonomyProof = {
   payload: {

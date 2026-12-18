@@ -5,8 +5,8 @@ import type { TestContext } from "node:test";
 import { after, before } from "node:test";
 import type { Page } from "playwright";
 import type { DraftText } from "../../shared/doc.ts";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { returnToTab } from "./browser-harness.ts";
 import { scenario } from "./browser-scenario.ts";
 

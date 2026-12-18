@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Locator, Page, Route } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import { requireContainingRelease } from "./containing-release.ts";
 import { signedInReplyEngine } from "./prove-reply-action-link.ts";
 

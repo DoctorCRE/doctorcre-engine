@@ -81,9 +81,9 @@ function isPracticeOriginationModule(value: unknown): value is PracticeOriginati
     typeof value.practiceOriginationFixture === "function"
   );
 }
-const practiceOrigination: unknown = await import(import.meta.resolve("../data/fixtures/practice-origination.mjs"));
+const practiceOrigination: unknown = await import(import.meta.resolve("../src/ui/fixtures/practice-origination.ts"));
 if (!isPracticeOriginationModule(practiceOrigination))
-  throw new Error("Missing expected exports from ../data/fixtures/practice-origination.mjs");
+  throw new Error("Missing expected exports from ../src/ui/fixtures/practice-origination.ts");
 const { practiceOriginationFixture } = practiceOrigination;
 type ContactReasonsModule = {
   mountContactReasons(options: {

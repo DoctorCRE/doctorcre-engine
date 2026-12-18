@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { z } from "zod";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 

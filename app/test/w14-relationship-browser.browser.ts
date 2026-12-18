@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import axe from "axe-core";
 import type { Page } from "playwright";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
-import { isUiAsset, uiAssets } from "../scripts/ui-bundle.mjs";
+import { isUiAsset, uiAssets } from "../scripts/ui-bundle.ts";
 import { animationsSettled, chromium, returnToTab } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 

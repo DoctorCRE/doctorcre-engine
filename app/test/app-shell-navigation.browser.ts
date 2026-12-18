@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { animationsSettled, chromium } from "./browser-harness.ts";
 
 const desktopDestinations = [

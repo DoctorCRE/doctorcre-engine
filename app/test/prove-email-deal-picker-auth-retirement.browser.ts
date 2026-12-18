@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 
 let assets: Map<string, Buffer>;
 before(async () => {

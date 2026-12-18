@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { exercise } from "../scripts/prove-email-deal-picker-auth-retirement.ts";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { chromium } from "./browser-harness.ts";
 
 const assets = await uiAssets((path) => readFile(path, "utf8"));

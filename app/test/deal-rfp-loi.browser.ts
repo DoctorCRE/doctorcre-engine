@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { chromium } from "./browser-harness.ts";
 
 test("live Deal Documents previews one package and holds release through review and changes", async (t) => {

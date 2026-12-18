@@ -33,7 +33,7 @@ type Reads = {
 };
 
 const { createQaServer }: { createQaServer(): Promise<{ dispatch(request: Request): Promise<Response> }> } =
-  await import(import.meta.resolve("../scripts/qa-fixture-server.mjs"));
+  await import(import.meta.resolve("../scripts/qa-fixture-server.ts"));
 const {
   createLiveClient,
 }: {

@@ -792,8 +792,8 @@ test("the route, navigation, bundle and page register Territory Radar in the v2 
     navigationItems.slice(-4).map(({ label, href }) => `${label} ${href}`),
     ["Marketing /marketing", "Knowledge /knowledge", "Reports /reports", "Territory Radar /territory-radar"],
   );
-  const bundle = readFileSync(new URL("../../../scripts/ui-bundle.mjs", import.meta.url), "utf8");
-  assert.match(bundle, /'ui-territory-radar': 'territory-radar',/);
+  const bundle = readFileSync(new URL("../../../scripts/ui-bundle.ts", import.meta.url), "utf8");
+  assert.match(bundle, /"ui-territory-radar": "territory-radar",/);
   const navigation = readFileSync(new URL("../../../js/navigation.js", import.meta.url), "utf8");
   assert.match(navigation, /"\/territory-radar": "M[^"]+"/);
   const page = readFileSync(new URL("../../../territory-radar.html", import.meta.url), "utf8");

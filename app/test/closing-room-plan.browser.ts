@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type { Locator } from "playwright";
 import type { PlanClosingRoom } from "../../shared/deals.ts";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import type { Plan } from "../src/ui/deal-plan-model.ts";
 import { chromium } from "./browser-harness.ts";
 

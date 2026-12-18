@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import type { LaunchOptions } from "playwright";
-import { launchProofBrowser } from "../scripts/app-release-reader.mjs";
+import { launchProofBrowser } from "../scripts/app-release-reader.ts";
 import { chromium } from "../scripts/proof-browser.ts";
 import { ownedBrowserProcesses } from "./proof-browser-harness.ts";
 import { required } from "./test-values.ts";

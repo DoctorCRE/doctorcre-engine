@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const run = promisify(execFile);
 const root = new URL("../", import.meta.url);
@@ -22,10 +22,10 @@ async function copyCheckout(t: TestContext) {
     "js",
     "package-lock.json",
     "scripts/checkout-ui-assets.ts",
-    "scripts/chromium-safety-args.mjs",
-    "scripts/fixture-server.mjs",
-    "scripts/temp-directory.mjs",
-    "scripts/ui-bundle.mjs",
+    "scripts/chromium-safety-args.ts",
+    "scripts/fixture-server.ts",
+    "scripts/temp-directory.ts",
+    "scripts/ui-bundle.ts",
     "src/ui",
     "src/portal",
     "test/browser-assets.ts",
@@ -70,7 +70,7 @@ function standalone(checkout: string, revision = "", action?: "edit" | "pause-bu
 const island = "src/ui/client-anniversaries.tsx";
 
 async function wrapBundler(checkout: string) {
-  const bundler = join(checkout, "scripts/ui-bundle.mjs");
+  const bundler = join(checkout, "scripts/ui-bundle.ts");
   const source = await readFile(bundler, "utf8");
   await writeFile(
     bundler,

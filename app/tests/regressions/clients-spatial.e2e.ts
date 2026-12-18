@@ -2,7 +2,7 @@ import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { chromium, type Page } from "playwright";
 import { z } from "zod";
-import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.ts";
 import { FIXTURE_NOW, freezeClock } from "../../scripts/fixture-clock.ts";
 import { type ClientsState, clientsRead, richClientId, richDeals } from "../fixtures/clients-spatial.ts";
 import { isPhone, settled, spatialTest } from "./spatial.ts";

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 import worker from "../src/worker.js";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
@@ -18,7 +18,7 @@ function isFixtureAssetLoader(value: unknown): value is FixtureAssetLoader {
     typeof value.loadFixtureAssets === "function"
   );
 }
-const loader: unknown = await import(new URL("../scripts/fixture-assets.mjs", import.meta.url).href);
+const loader: unknown = await import(new URL("../scripts/fixture-assets.ts", import.meta.url).href);
 if (!isFixtureAssetLoader(loader)) throw new Error("Missing fixture asset loader");
 const { loadFixtureAssets } = loader;
 

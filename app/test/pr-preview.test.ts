@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { z } from "zod";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 const baseConfig = z.looseObject({ compatibility_date: z.string(), compatibility_flags: z.array(z.string()) });

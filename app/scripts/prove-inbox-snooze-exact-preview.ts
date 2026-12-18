@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import type { Browser, LaunchOptions, Page } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 export const opening = "2026-11-01T06:30:00.000Z";
 export function snapshot() {

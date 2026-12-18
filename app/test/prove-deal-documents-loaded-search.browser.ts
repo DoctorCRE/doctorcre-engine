@@ -4,13 +4,13 @@ import { once } from "node:events";
 import test from "node:test";
 import type { BrowserServer, LaunchOptions } from "playwright";
 import { chromium } from "playwright";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
+import { loadFixtureAssets } from "../scripts/fixture-assets.ts";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
 import { proveLoadedSearch } from "../scripts/prove-deal-documents-loaded-search.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { required } from "./test-values.ts";
 
 test("loaded search proof executes admitted assets, fails assertions and refuses missing evidence", async (t) => {

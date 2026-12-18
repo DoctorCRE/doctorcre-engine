@@ -4,9 +4,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Request } from "playwright";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium } from "./browser-harness.ts";
 
 // v2 controls are 28px on a fine pointer (tokens.css sets --touch to 28px there) and 44px on touch.

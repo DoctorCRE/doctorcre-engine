@@ -4,10 +4,10 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { required } from "./test-values.ts";
 
 const runner = "scripts/prove-historical-fit-deal-type-filter.ts";

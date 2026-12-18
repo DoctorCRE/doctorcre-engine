@@ -5,8 +5,8 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { z } from "zod";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 
 const assets = await uiAssets((path) => readFile(new URL("../" + path, import.meta.url), "utf8"));
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");

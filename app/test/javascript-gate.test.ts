@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { unexpectedJavaScript } from "../scripts/check-javascript.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const vendorExceptions = ["maplibre-gl", "maplibre-gl-shared", "maplibre-gl-worker"].map(
   (name) => `tours/vendor/maplibre-gl-6.4.1/${name}.mjs`,

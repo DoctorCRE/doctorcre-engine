@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 
 const bundle = await uiBundle((path) => readFile(new URL("../" + path, import.meta.url), "utf8"));
 type TourMount = typeof import("../src/ui/deal-tours.tsx").mountDealTours;

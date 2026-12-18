@@ -26,9 +26,9 @@ import type {
   Request as RouteRequest,
 } from "playwright";
 import { chromium as playwrightChromium, webkit as playwrightWebkit } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { startFixtureServer } from "../scripts/fixture-server.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
+import { startFixtureServer } from "../scripts/fixture-server.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 import { steadyHistory } from "./steady-history.ts";
 

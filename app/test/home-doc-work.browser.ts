@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../shared/doc-work-wire.ts";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { chromium, quietLiveSocket } from "./browser-harness.ts";
 import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
 

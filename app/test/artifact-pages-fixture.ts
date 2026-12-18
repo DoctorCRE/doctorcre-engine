@@ -1,13 +1,13 @@
 import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const {
   verifyArtifact,
 }: {
   verifyArtifact(archive: Buffer, digest: string): Promise<Pick<Awaited<ReturnType<typeof buildArtifact>>, "manifest">>;
-} = await import(import.meta.resolve("../scripts/artifact.mjs"));
+} = await import(import.meta.resolve("../scripts/artifact.ts"));
 let pages: Promise<Set<string>> | undefined;
 export async function hasArtifactPage(page: string) {
   pages ||= (async () => {

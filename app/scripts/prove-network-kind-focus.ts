@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import type { ConnectOverCDPOptions, Page } from "playwright";
 import { chromium } from "playwright";
-import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
+import { proofFetch, readAppRelease } from "./app-release-reader.ts";
 import { guardProofReads } from "./proof-read-guard.ts";
 import { closeProofResource } from "./script-errors.ts";
 

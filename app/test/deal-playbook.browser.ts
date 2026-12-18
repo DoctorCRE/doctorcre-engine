@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { PlaybookStatus } from "../../shared/deal-playbook.ts";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { hasClaudeWriteProof } from "../src/own-claude.ts";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.ts";

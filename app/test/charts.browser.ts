@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 // Details disclosure's motion and keyboard focus across a repaint.
 import test from "node:test";
 import type { Locator, Page } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { chromium } from "./browser-harness.ts";
 import capture from "./fixtures/charts-synthetic.json" with { type: "json" };
 

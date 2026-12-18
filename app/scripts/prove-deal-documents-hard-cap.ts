@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 declare const window: Window & { proofRequests: number; proofPanel: { dispose(): void } };
 

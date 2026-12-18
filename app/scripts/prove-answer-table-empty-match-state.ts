@@ -4,8 +4,8 @@ import { init, parse } from "es-module-lexer";
 import type { Browser, LaunchOptions } from "playwright";
 import { chromium } from "playwright";
 import recordingsFixture from "../test/fixtures/answer-table-empty-match-state/recordings.json" with { type: "json" };
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 type Assertion = { name: string; passed: boolean };
 

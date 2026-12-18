@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 
 type Filed = { id: string; name: string; kind: string | null; version: number };
 type Props = {

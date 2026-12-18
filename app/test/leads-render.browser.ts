@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import type { Locator } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { chromium, returnToTab } from "./browser-harness.ts";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 import { id, workspace } from "./leads-workspace-fixture.ts";

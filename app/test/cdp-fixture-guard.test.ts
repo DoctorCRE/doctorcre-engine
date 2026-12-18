@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { cdpFixtureViolations } from "../scripts/check-cdp-fixtures.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { rawReadCorpus } from "./cdp-negative-corpus.ts";
 
 for (const source of rawReadCorpus)

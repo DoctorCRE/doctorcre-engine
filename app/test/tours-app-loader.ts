@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "@babel/parser";
 import { build } from "esbuild";
-import { UI_ENTRIES } from "../scripts/ui-bundle.mjs";
+import { UI_ENTRIES } from "../scripts/ui-bundle.ts";
 
 const appUrl = new URL("../tours/app.js", import.meta.url);
 

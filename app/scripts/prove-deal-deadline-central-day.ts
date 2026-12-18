@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { init, parse } from "es-module-lexer";
 import type { Browser, Page } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 export const zones = ["UTC", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo"];
 export const cases: [string, string, string, string][] = [

@@ -1,5 +1,5 @@
 // Aggregate exports for self-contained Node test bundles. Browser entries are
-// selected separately in scripts/ui-bundle.mjs.
+// selected separately in scripts/ui-bundle.ts.
 
 export { mountActionLink } from "./action-link";
 export { mountActivityAttributionView, parseActivityDealAttribution } from "./activity-attribution";

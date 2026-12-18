@@ -1,4 +1,4 @@
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 
 export async function proofAssetSnapshot() {
   const snapshot = await appAssetSnapshot();

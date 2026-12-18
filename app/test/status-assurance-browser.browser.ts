@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { chromium } from "./browser-harness.ts";
 import { NOW, projection, scope } from "./fixtures/assurance-health.ts";
 import { required } from "./test-values.ts";

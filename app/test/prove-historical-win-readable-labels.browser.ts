@@ -3,11 +3,11 @@ import { spawn } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { loadFixtureAssets } from "../scripts/fixture-assets.ts";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const runner = "scripts/prove-historical-win-readable-labels.ts";
 function cli(args: string[], imports: string[] = []) {

@@ -3,11 +3,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium } from "./browser-harness.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));

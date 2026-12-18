@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import committedBudget from "../contracts/performance-budget.v1.json" with { type: "json" };
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 type MetricBudget = { baseline: number; limit?: number };
 type BudgetScreen = Record<string, MetricBudget>;

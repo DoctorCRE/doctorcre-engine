@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import type { Browser, LaunchOptions, Page } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 type Fixture = { outreach_started: boolean; cards: { source: string }[]; next_cursor: string | null; contract: string };
 const { practiceOriginationFixture }: { practiceOriginationFixture(): Fixture } = await import(
-  "../data/fixtures/practice-origination.mjs" satisfies string
+  "../src/ui/fixtures/practice-origination.ts" satisfies string
 );
 type SourceProof = {
   fixture: Fixture;

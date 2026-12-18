@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { startFixture } from "../scripts/fixture-http.mjs";
+import { startFixture } from "../scripts/fixture-http.ts";
 import { chromium } from "./browser-harness.ts";
 
 function closeFixture(

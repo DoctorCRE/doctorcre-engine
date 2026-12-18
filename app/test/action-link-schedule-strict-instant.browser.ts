@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 
 const { observeActionLink }: { observeActionLink(url: string): Promise<readonly string[]> } = await import(
   new URL("../scripts/prove-action-link-schedule-strict-instant.ts", import.meta.url).href

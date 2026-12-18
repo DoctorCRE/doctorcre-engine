@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import { chromium, type Locator, type Page } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { routeLeads } from "./leads-browser-fixture.ts";
 import { detail, lead, workspace } from "./leads-workspace-fixture.ts";
 

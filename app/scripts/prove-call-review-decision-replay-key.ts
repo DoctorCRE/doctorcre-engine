@@ -4,8 +4,8 @@ import { parseArgs } from "node:util";
 import { init, parse } from "es-module-lexer";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import { requireContainingRelease } from "./containing-release.ts";
 
 // Recorded through executeRegisteredTool with synthetic database rows at CARR

@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import { requireContainingRelease } from "./containing-release.ts";
 
 export function parseArgs(args: string[]) {

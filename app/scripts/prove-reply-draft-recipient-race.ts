@@ -1,7 +1,7 @@
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import { requireContainingRelease } from "./containing-release.ts";
 
 const usage = "Usage: node scripts/prove-reply-draft-recipient-race.ts --origin URL --timeout-ms 30000 --commit SHA";

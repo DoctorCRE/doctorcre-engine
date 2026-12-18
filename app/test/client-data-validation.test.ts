@@ -7,7 +7,7 @@ import test, { type TestContext } from "node:test";
 import { gzipSync, zipSync } from "fflate";
 
 import tar from "tar-stream";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 type Corpus = { schema: string; salt: string; maxTokens: number; hashes: string[] };
 type PrivacyChecks = {

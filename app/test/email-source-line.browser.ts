@@ -109,8 +109,8 @@ test("valid leap days offsets and fractional seconds preserve Chicago and elapse
 test("email source unavailable labels retain keyboard retry at phone and desktop widths", async (t) => {
   const { chromium } = await import("./browser-harness.ts");
   const { ownedFixtureServer: fixtureServer } = await import("./fixture-probe.ts");
-  const { buildArtifact } = await import("../scripts/artifact.mjs");
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { buildArtifact } = await import("../scripts/artifact.ts");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { rm } = await import("node:fs/promises");
   const { join } = await import("node:path");
   const { fileURLToPath } = await import("node:url");

@@ -155,7 +155,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 
 ### LM-18 Dedicated Lead Profile Page (`app/lead-profile.html` + `app/js/routes.js`)
 
-- Registers `/leads/:id` -> `lead-profile.html` (gated under `/leads`), bundled via `ui-lead-profile` in `app/scripts/ui-bundle.mjs`.
+- Registers `/leads/:id` -> `lead-profile.html` (gated under `/leads`), bundled via `ui-lead-profile` in `app/scripts/ui-bundle.ts`.
 - Displays the full unified profile from `LM-9`: header & action bar (Claim, Enroll in Sequence, Log Walk-In, Convert to Deal, Mark DNC), Bio & Lease Window card, Contact & Email Verification badges, Sourcing Provenance card, nearby Territory Radar signals, and the complete chronological touch/email/walk-in timeline.
 
 ## Access boundaries

@@ -11,7 +11,7 @@ import {
   UI_SOURCE,
   UI_SOURCE_EXTRAS,
   uiAssets,
-} from "./ui-bundle.mjs";
+} from "./ui-bundle.ts";
 
 const root = new URL("../", import.meta.url);
 const cache = new URL("node_modules/.cache/", root);
@@ -48,7 +48,7 @@ async function snapshotInputs() {
     ...ui.filter((path) => /\.tsx?$/.test(path)),
     ...shared.filter(isSharedSource),
     ...UI_SOURCE_EXTRAS,
-    "scripts/ui-bundle.mjs",
+    "scripts/ui-bundle.ts",
     "package-lock.json",
   ];
   const inputs = new Map<string, Buffer>();

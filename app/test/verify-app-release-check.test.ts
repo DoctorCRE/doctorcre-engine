@@ -7,9 +7,9 @@ import type { TestContext } from "node:test";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 type Environment = "staging" | "production";
 type ReleaseModule = {

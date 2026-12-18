@@ -6,8 +6,8 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { z } from "zod";
-import { readAppRelease } from "../scripts/app-release-reader.mjs";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
+import { readAppRelease } from "../scripts/app-release-reader.ts";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 import worker from "../src/worker.js";
 
 const root = resolve(".");

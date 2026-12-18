@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { setImmediate as flushTasks } from "node:timers/promises";
 import { JSDOM } from "jsdom";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import replyFixture from "./fixtures/action-link-reply.v2.json" with { type: "json" };
 
 const startDeadline = setTimeout,

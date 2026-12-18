@@ -4,8 +4,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import type { CarrMarketStudyV1 as MarketStudy } from "../src/ui/portal/package.ts";
 import { required } from "./test-values.ts";
 

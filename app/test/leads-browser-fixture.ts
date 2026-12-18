@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 import { detail, emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.ts";
 import { moduleExports, required } from "./test-values.ts";

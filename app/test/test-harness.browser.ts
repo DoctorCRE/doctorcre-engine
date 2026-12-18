@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { startFixture } from "../scripts/fixture-http.mjs";
+import { startFixture } from "../scripts/fixture-http.ts";
 import { chromium, pausedClock, settles } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { record, required } from "./test-values.ts";

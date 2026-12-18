@@ -1,7 +1,7 @@
 import type { Browser } from "@e2e-dev/web";
 import { expect as browserExpect, chromium, type Locator, type Page } from "@playwright/test";
 import { expect, type JsonValue } from "e2e";
-import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.ts";
 import { FIXTURE_NOW, freezeClock } from "../../scripts/fixture-clock.ts";
 import { examplePlaybook } from "../../test/fixtures/deal-playbook.synthetic.ts";
 import {

@@ -245,7 +245,7 @@ export async function checkProofTransports(root = new URL("../", import.meta.url
     if (
       url.href === new URL("./proof-browser.ts", import.meta.url).href ||
       appFixtureClients.has(url.href) ||
-      url.href === new URL("app-release-reader.mjs", scripts).href ||
+      url.href === new URL("app-release-reader.ts", scripts).href ||
       (visited.get(url.href) ?? -1) >= depth
     )
       return;

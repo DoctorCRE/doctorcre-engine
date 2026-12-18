@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { chromium } from "./browser-harness.ts";
 
 type NetworkNode = { id: string; kind: string; record_id: string; name: string };

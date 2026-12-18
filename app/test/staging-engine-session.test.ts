@@ -3,8 +3,8 @@ import { execFile, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
-import { startFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { startFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { requireSafeStagingDiagnostics, requireStagingEngineSession } from "../tests/staging/engine-session.ts";
 
 const storageState = "private-staging-state.json";

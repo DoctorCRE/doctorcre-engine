@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const check = fileURLToPath(new URL("../scripts/check-typed-surfaces.ts", import.meta.url));
 test("added surfaces require TSX while existing files and non-surfaces remain editable", (t) => {

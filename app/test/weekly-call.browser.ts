@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page, Route, WebSocketRoute } from "playwright";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { scenario } from "./browser-scenario.ts";
 
 const week = "2026-12-14";

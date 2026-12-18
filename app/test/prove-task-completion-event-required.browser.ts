@@ -5,9 +5,9 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { z } from "zod";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { required } from "./test-values.ts";
 
 const assets = await uiAssets((path) => readFile(new URL("../" + path, import.meta.url), "utf8"));

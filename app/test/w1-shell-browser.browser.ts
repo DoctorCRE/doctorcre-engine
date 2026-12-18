@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Page, Route } from "playwright";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { chromium, returnToTab, settles, waitForAsync } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 

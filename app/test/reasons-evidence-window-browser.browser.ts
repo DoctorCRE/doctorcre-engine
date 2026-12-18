@@ -34,7 +34,7 @@ type LifecycleProbe = {
 declare const window: Window & typeof globalThis & { windowProbe: EvidenceProbe; lifecycleProbe: LifecycleProbe };
 
 const { practiceOriginationFixture } = moduleExports<{ practiceOriginationFixture(): Payload }>(
-  await import(import.meta.resolve("../data/fixtures/practice-origination.mjs")),
+  await import(import.meta.resolve("../src/ui/fixtures/practice-origination.ts")),
   { practiceOriginationFixture: "function" },
 );
 const renderedText = "innerText";

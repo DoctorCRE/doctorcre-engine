@@ -1,8 +1,8 @@
 import { parseArgs } from "node:util";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 const { values } = parseArgs({
   options: {

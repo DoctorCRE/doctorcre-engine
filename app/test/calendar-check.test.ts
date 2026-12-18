@@ -113,7 +113,7 @@ type DayLayout = { title: string; days: { day: string; inMonth: boolean }[] };
 //   4. the stylesheet keeps the v2 craft rules: no motion of its own, no
 //      gradients, no edge stripes, token colours and the type ramp.
 import test from "node:test";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 
 const ROOT = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, ROOT), "utf8");

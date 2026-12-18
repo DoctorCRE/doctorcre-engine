@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { chromium } from "./browser-harness.ts";
 
 const server = await (await createQaServer()).start();

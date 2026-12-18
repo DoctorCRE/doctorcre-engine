@@ -7,9 +7,9 @@ import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { prove } from "../scripts/prove-lead-research-source-dates.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 import { commandError, errorCode } from "./proof-cli-result.ts";
 

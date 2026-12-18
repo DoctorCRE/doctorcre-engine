@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
+import { proofFetch, readAppRelease } from "./app-release-reader.ts";
 
 const { isAppRepository }: { isAppRepository(value: unknown): boolean } = await import(
   "../js/repository-identity.mjs" satisfies string

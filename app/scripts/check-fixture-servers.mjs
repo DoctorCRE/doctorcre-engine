@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { SHARED_SOURCE, uiAssets } from './ui-bundle.mjs';
+import { SHARED_SOURCE, uiAssets } from './ui-bundle.ts';
 import { parseSync, traverse } from '@babel/core';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const network = /^(?:node:)?(?:https?|http2|net|tls)$/;
 const constructors = new Set(['createServer', 'createSecureServer', 'Server', 'Http2Server', 'Http2SecureServer']);
-const transport = 'scripts/fixture-http.mjs';
+const transport = 'scripts/fixture-http.ts';
 const text = node => node?.type === 'StringLiteral' ? node.value
   : node?.type === 'BinaryExpression' && node.operator === '+' && typeof text(node.left) === 'string' && typeof text(node.right) === 'string'
     ? text(node.left) + text(node.right) : undefined;
@@ -97,7 +97,7 @@ export function checkFixtureSource(source, filename = 'fixture.mjs', { strictLoa
     if (/^(?:express|serve-static|send|sirv|http-server|fastify|koa|connect)$/.test(name)) fail(node, 'Static server packages bypass fixture transport');
     if ((isTransport || transportDependency) && /^(?:node:)?fs(?:\/|$)/.test(name)) fail(node, 'Fixture transport cannot import filesystem APIs');
     if (!network.test(name) || isTransport) return;
-    if (names.some(n => constructors.has(n) || n === '*')) fail(node, 'Server construction belongs to scripts/fixture-http.mjs');
+    if (names.some(n => constructors.has(n) || n === '*')) fail(node, 'Server construction belongs to scripts/fixture-http.ts');
   };
   function namespaceReferences(binding) {
     for (const reference of binding?.referencePaths || []) {
@@ -155,11 +155,11 @@ export function checkFixtureSource(source, filename = 'fixture.mjs', { strictLoa
         && !(path.parentPath.isCallExpression() && path.parentPath.node.callee === path.node)) fail(path.node, 'Cannot alias module loader');
     },
     OptionalMemberExpression(path) {
-      if (!isTransport && constructors.has(property(path.node))) fail(path.node, 'Server construction belongs to scripts/fixture-http.mjs');
+      if (!isTransport && constructors.has(property(path.node))) fail(path.node, 'Server construction belongs to scripts/fixture-http.ts');
       if (property(path.node) === 'getBuiltinModule') fail(path.node, 'Optional builtin module capability is not verified');
     },
     MemberExpression(path) {
-      if (!isTransport && constructors.has(property(path.node))) fail(path.node, 'Server construction belongs to scripts/fixture-http.mjs');
+      if (!isTransport && constructors.has(property(path.node))) fail(path.node, 'Server construction belongs to scripts/fixture-http.ts');
       if (property(path.node) === 'getBuiltinModule' && !(path.parentPath.isCallExpression() && path.parentPath.node.callee === path.node)) fail(path.node, 'Cannot alias builtin module loader');
     },
     CallExpression(path) {
@@ -283,7 +283,7 @@ export async function checkFixtureServers(root = fileURLToPath(new URL('../', im
     }
     results.set(file, checkFixtureSource(source, file, { strictLoaders: file === transport, resolvedLoads: generated.loads }));
   }
-  if (sources.has('scripts/ui-bundle.mjs')) {
+  if (sources.has('scripts/ui-bundle.ts')) {
     try {
       for (const [file, bytes] of await uiAssets(async file => {
         const source = sources.get(file);
@@ -294,7 +294,7 @@ export async function checkFixtureServers(root = fileURLToPath(new URL('../', im
         sources.set(file,source);
         results.set(file,checkFixtureSource(source,file,{strictLoaders:false}));
       }
-    } catch (error) { return [`scripts/ui-bundle.mjs:1: Generated fixture graph failed: ${error.message}`]; }
+    } catch (error) { return [`scripts/ui-bundle.ts:1: Generated fixture graph failed: ${error.message}`]; }
   }
   const errors = [...results.values()].flatMap(r => r.errors);
   const transportVisited = new Set();
@@ -331,7 +331,7 @@ export async function checkFixtureServers(root = fileURLToPath(new URL('../', im
     }
   }
   for (const [file, result] of results) {
-    if (file === transport || result.imports.some(path => /(?:fixture-http)\.mjs$/.test(path))
+    if (file === transport || result.imports.some(path => /(?:fixture-http)\.ts$/.test(path))
       || result.errors.some(error => /Server construction|raw server|Bun server/.test(error))) checkGraph(file);
   }
   return [...new Set(errors)];

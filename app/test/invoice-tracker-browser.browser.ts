@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { WebSocketRoute } from "playwright";
 import { createInvoiceFixture, type InvoiceSnapshot, invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { chromium } from "./browser-harness.ts";
 import { moduleExports, required } from "./test-values.ts";
 

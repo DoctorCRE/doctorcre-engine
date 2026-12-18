@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
-import { buildArtifact } from "../scripts/artifact.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
 import { assertPhoneTargets } from "../scripts/phone-target-contract.ts";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { walkV2Accessibility } from "../scripts/v2-accessibility-walk.ts";
 import { chromium } from "./browser-harness.ts";
 import { homeReminderDashboard } from "./fixtures/home-reminder.ts";

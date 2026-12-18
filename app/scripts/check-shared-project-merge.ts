@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { temporaryDirectory } from "./temp-directory.mjs";
+import { temporaryDirectory } from "./temp-directory.ts";
 
 const root = resolve(".");
 const directory = temporaryDirectory("shared-project-merge-");

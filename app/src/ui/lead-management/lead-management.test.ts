@@ -39,7 +39,7 @@ async function entry<Screen>(name: string): Promise<Screen> {
   assert.ok(bundle);
   const built = { exports: {} };
   new Function("require", "module", "exports", bundle.text)(createRequire(import.meta.url), built, built.exports);
-  // The test compiles the same entry that app/scripts/ui-bundle.mjs registers.
+  // The test compiles the same entry that app/scripts/ui-bundle.ts registers.
   return built.exports as Screen;
 }
 

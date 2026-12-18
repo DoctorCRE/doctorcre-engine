@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { startFixtureServer } from "../scripts/fixture-server.mjs";
+import { startFixtureServer } from "../scripts/fixture-server.ts";
 
 const capability = {};
 export class FixtureOwnershipError extends Error {

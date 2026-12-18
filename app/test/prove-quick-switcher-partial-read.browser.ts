@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 const snapshot = await proofAssetSnapshot();

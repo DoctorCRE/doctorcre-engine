@@ -12,7 +12,7 @@ import {
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { cloneCommittedApp } from "./committed-app-fixture.ts";
 
 const { credentialFreeEnv }: { credentialFreeEnv(): NodeJS.ProcessEnv } = await import(
@@ -29,8 +29,8 @@ export function fixture(t: TestContext, { browser = false } = {}) {
   const root = cloneCommittedApp(ROOT, join(parent, "checkout"));
   const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
   const paths = [
-    "scripts/artifact.mjs",
-    "scripts/chromium-safety-args.mjs",
+    "scripts/artifact.ts",
+    "scripts/chromium-safety-args.ts",
     "scripts/prepare-release.mjs",
     "scripts/release-production.mjs",
     "scripts/release-staging.mjs",

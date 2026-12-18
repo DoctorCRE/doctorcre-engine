@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 type MeasurePerformanceModule = {
   collectScriptResponses(page: EventEmitter): { finish(): Promise<Map<string, number>> };
