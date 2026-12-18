@@ -19,7 +19,8 @@ function isDealVendorsModule(value: unknown): value is DealVendorsModule {
   );
 }
 const dealVendorsModule: unknown = await import(import.meta.resolve("../src/ui/js/deal-vendors.ts"));
-if (!isDealVendorsModule(dealVendorsModule)) throw new Error("Missing expected exports from ../src/ui/js/deal-vendors.ts");
+if (!isDealVendorsModule(dealVendorsModule))
+  throw new Error("Missing expected exports from ../src/ui/js/deal-vendors.ts");
 const { renderDealVendors } = dealVendorsModule;
 
 const vendor = (contact: { email?: string; phone?: string }) => ({

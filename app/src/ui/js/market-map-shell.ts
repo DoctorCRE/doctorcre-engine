@@ -27,8 +27,9 @@ type MarketMapOptions = {
 };
 
 const distribution = new URL("../tours/vendor/maplibre-gl-6.4.1/", import.meta.url);
-// A computed specifier keeps the vendored engine out of every bundle that imports this shell.
-const loadVendoredMapLibre = (): Promise<MapLibre> => import(new URL("maplibre-gl.mjs", distribution).href);
+// A variable specifier keeps the vendored engine out of every bundle that imports this shell.
+const engine = "../tours/vendor/maplibre-gl-6.4.1/maplibre-gl.mjs";
+const loadVendoredMapLibre = (): Promise<MapLibre> => import(new URL(engine, import.meta.url).href);
 
 function addStylesheet(doc: Document) {
   const stylesheet = new URL("maplibre-gl.css", distribution).pathname;

@@ -4,7 +4,7 @@ const FADE_MS = 90;
 
 type ToastState = {
   node: HTMLElement;
-  timers: ReturnType<typeof setTimeout>[];
+  timers: Parameters<typeof clearTimeout>[0][];
   undo?: HTMLButtonElement;
   observer?: MutationObserver;
 };

@@ -83,12 +83,12 @@ export type Feedback = Readonly<{
 export function createFeedback(operationId: unknown, summary?: unknown): Feedback {
   if (typeof operationId !== "string" || !operationId)
     throw new TypeError("a feedback record needs a logical operation id");
-  // eslint-disable-next-line no-restricted-syntax -- Feedback state transition for return Object.freeze({ operationId, summary only; 0 automatic attempts, and any retry requires a fresh user action.
   return Object.freeze({
     operationId,
     summary: String(summary || ""),
     state: "idle",
     reason: null,
+    // eslint-disable-next-line no-restricted-syntax -- A new feedback record states retryability only; 0 automatic attempts, and any retry requires a fresh user action.
     retryable: false,
     refusedEvent: null,
   });
@@ -108,11 +108,11 @@ export function transitionFeedback(record: Feedback, event: string, detail: { re
       : event === "timeout"
         ? "outcome unproven; checking before any retry"
         : null;
-  // eslint-disable-next-line no-restricted-syntax -- Feedback state transition for return Object.freeze({ ...record, state only; 0 automatic attempts, and any retry requires a fresh user action.
   return Object.freeze({
     ...record,
     state: next,
     reason,
+    // eslint-disable-next-line no-restricted-syntax -- A feedback transition states retryability only; 0 automatic attempts, and any retry requires a fresh user action.
     retryable: next === "refused" || next === "undone",
     refusedEvent: null,
   });
