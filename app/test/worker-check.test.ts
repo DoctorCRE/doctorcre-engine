@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { routeContract } from "../js/routes.js";
+import { routeContract } from "../src/ui/js/routes.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 type Upgrade = { status: 101; webSocket: EventTarget };
@@ -67,7 +67,7 @@ test("blocking 1: shared map modules, CSS and derived worker URLs pass through d
   const module = new URL("/tours/vendor/maplibre-gl-6.4.1/maplibre-gl.mjs", "https://example.test");
   for (const path of [
     "/js/leads-territory-map.js",
-    "/js/market-map-shell.js",
+    "/js/ui-market-map-shell.generated.js",
     new URL(css, "https://example.test/").pathname,
     module.pathname,
     new URL("maplibre-gl-shared.mjs", module).pathname,
@@ -296,13 +296,16 @@ test("app failures retain the generic response without invoking an unsupported s
 
 test("every response names the deployed version for open tabs, and none without a version", async () => {
   const assets = { fetch: async () => new Response("asset") };
-  const stamped = await handleDoctorcreRequest(request("/js/routes.js"), environment({ assets }));
+  const stamped = await handleDoctorcreRequest(request("/js/ui-routes.generated.js"), environment({ assets }));
   assert.equal(stamped.headers.get("server-timing"), 'version;desc="version-one"');
   const missing = await handleDoctorcreRequest(request("/no-such-page"), environment({ assets }));
   assert.equal(missing.status, 404);
   assert.equal(missing.headers.get("server-timing"), 'version;desc="version-one"');
   const local = { ...environment({ assets }), CF_VERSION_METADATA: undefined };
-  assert.equal((await handleDoctorcreRequest(request("/js/routes.js"), local)).headers.get("server-timing"), null);
+  assert.equal(
+    (await handleDoctorcreRequest(request("/js/ui-routes.generated.js"), local)).headers.get("server-timing"),
+    null,
+  );
 });
 
 test("Home forwards the exact retry key and preserves a newer-reply refusal", async () => {

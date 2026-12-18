@@ -3266,14 +3266,14 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     await page.route("**/mcp", (route) =>
       route.fulfill({ json: { result: { content: [{ type: "text", text: "{}" }] } } }),
     );
-    const gate = await run.hold("**/js/app-walkthrough.js{,?v=*}");
+    const gate = await run.hold("**/js/ui-app-walkthrough.generated.js{,?v=*}");
     await run.open(`/?mode=live`, { waitUntil: "domcontentloaded" });
     const account = page.getByRole("button", { name: "Joe: account and settings", exact: true });
     await account.click();
     assert.equal(await page.locator("#accountMenu").isVisible(), true);
     await gate.requested;
     gate.release();
-    await page.evaluate(() => import(String("/js/app-walkthrough.js")).then(() => true));
+    await page.evaluate(() => import(String("/js/ui-app-walkthrough.generated.js")).then(() => true));
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.locator("#accountMenu").isVisible(), true);
     assert.equal(await page.locator("[data-walkthrough]").count(), 0);

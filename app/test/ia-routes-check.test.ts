@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { routeContract } from "../js/routes.js";
+import { routeContract } from "../src/ui/js/routes.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 type WorkerModule = {

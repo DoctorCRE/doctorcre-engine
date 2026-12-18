@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { formatCalendarDate, formatClock, withoutRecordCodes } from "../js/visual-system.js";
+import { formatCalendarDate, formatClock, withoutRecordCodes } from "../src/ui/js/visual-system.ts";
 
 function required<T>(value: T | null | undefined): T {
   if (value == null) throw new Error("Expected a value");
@@ -62,7 +62,7 @@ function isVisualSystem(value: unknown): value is VisualSystem {
     visualFunctions.every((name) => typeof Reflect.get(value, name) === "function")
   );
 }
-const visualSystem: unknown = await import(import.meta.resolve("../js/visual-system.js"));
+const visualSystem: unknown = await import(import.meta.resolve("../src/ui/js/visual-system.ts"));
 if (!isVisualSystem(visualSystem)) throw new Error("Missing visual system functions");
 const {
   canDispatch,

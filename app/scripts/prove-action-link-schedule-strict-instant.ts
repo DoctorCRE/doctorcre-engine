@@ -295,7 +295,7 @@ export async function prove({ origin, timeoutMs }: { origin: string; timeoutMs: 
               url.origin !== origin ||
               url.search ||
               url.hash ||
-              !/^\/js\/ui-shared-[A-Z0-9]+\.generated\.js$/.test(url.pathname)
+              !/^\/js\/ui-[A-Za-z0-9-]+\.generated\.js$/.test(url.pathname)
             )
               throw Error("Asset import outside same-origin graph");
             if (!assets.has(url.href) && !pending.includes(url.pathname)) pending.push(url.pathname);

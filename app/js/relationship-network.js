@@ -1,6 +1,6 @@
 import { dom } from "./ui-dom.generated.js";
-import { BUSINESS_TIME_ZONE } from "./business-date.js";
-import { partnerName } from "./visual-system.js";
+import { BUSINESS_TIME_ZONE } from "./ui-business-date.generated.js";
+import { partnerName } from "./ui-visual-system.generated.js";
 import {
   dealCamps, drawCampBridges, drawLensWires, egoLens, LENS_CAP,
   mountIntroductionRequest, mountRelationshipKindFilter, mountRelationshipPane,
@@ -10,8 +10,8 @@ import { participants } from "./ui-relationship-shapes.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { icon, popover } from "./ui-primitives.generated.js";
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
-import { TOUCH_LAYOUT } from "./touch-layout.js";
-import { resolveDealroomBoot } from "./boot-mode.js";
+import { TOUCH_LAYOUT } from "./ui-touch-layout.generated.js";
+import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import {
   mountAutoRefresh,
   mountLiveRefresh,

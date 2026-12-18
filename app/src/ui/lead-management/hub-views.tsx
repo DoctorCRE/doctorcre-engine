@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import { resolveDealroomBoot } from "../../../js/boot-mode.js";
+import { resolveDealroomBoot } from "../js/boot-mode.ts";
 import { CampaignsView } from "./campaigns-view.tsx";
 import { createLeadClient, type LeadClient } from "./client.ts";
 import { SourcesView } from "./radar-view.tsx";

@@ -30,9 +30,9 @@
 //   6. NOTHING HERE WRITES A TURN. `add-doc-conversation-turn` is authorityOnly
 //      and the app holds no authority binding, so this page shows a sentence
 //      where a composer would be rather than a box that could not send.
-import { docRequestTarget } from "../../../js/routes.js";
-import { REFUSAL_SENTENCE } from "../../../js/status-model.js";
-import { formatClock } from "../../../js/visual-system.js";
+import { docRequestTarget } from "./routes.ts";
+import { REFUSAL_SENTENCE } from "./status-model.ts";
+import { formatClock } from "./visual-system.ts";
 
 /* --------------------------------------------------------------- the sentences */
 

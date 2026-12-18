@@ -125,7 +125,9 @@ test("email source unavailable labels retain keyboard retry at phone and desktop
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     await page.goto(server.origin + "/?mode=fixture");
     await page.evaluate(async () => {
-      const { createClient }: { createClient(mode: string): Promise<Client> } = await import(String("/js/client.js"));
+      const { createClient }: { createClient(mode: string): Promise<Client> } = await import(
+        String("/js/ui-client.generated.js")
+      );
       const {
         mountEmailFollowups,
       }: { mountEmailFollowups(options: { container: HTMLElement; client: Client }): View } = await import(

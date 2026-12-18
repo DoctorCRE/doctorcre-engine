@@ -34,9 +34,9 @@ function isPostCallClientModule(value: unknown): value is PostCallClientModule {
     value.CALL_MODE_STATES.every((state: unknown) => typeof state === "string")
   );
 }
-const postCallClientModule: unknown = await import(import.meta.resolve("../js/post-call-client.js"));
+const postCallClientModule: unknown = await import(import.meta.resolve("../src/ui/js/post-call-client.ts"));
 if (!isPostCallClientModule(postCallClientModule))
-  throw new Error("Missing expected exports from ../js/post-call-client.js");
+  throw new Error("Missing expected exports from ../src/ui/js/post-call-client.ts");
 const { CALL_MODE_STATES } = postCallClientModule;
 
 test("a recorder probe that settles after the toolbar is removed leaves the page quiet", async () => {

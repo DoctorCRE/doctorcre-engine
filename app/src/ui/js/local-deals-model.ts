@@ -1,7 +1,7 @@
-import { parseTimestamp } from "../../../js/business-date.js";
-import { noteText } from "../../../js/pipeline-model.js";
+import { parseTimestamp } from "./business-date.ts";
 import { newestFirst } from "./change-receipts.ts";
 import { attentionReason, type DealReviewRow, overdueSince } from "./deal-review-model.ts";
+import { noteText } from "./pipeline-model.ts";
 
 export type PhaseChangeReceipt = {
   source?: string | null | undefined;

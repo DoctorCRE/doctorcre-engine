@@ -279,8 +279,8 @@ const {
 const root = new URL("..", import.meta.url);
 const read = (file: string) => readFile(new URL(file, root), "utf8");
 
-const routes: typeof import("../js/routes.js").routeContract & { redirects?: unknown } = (
-  await import("../js/routes.js")
+const routes: typeof import("../src/ui/js/routes.ts").routeContract & { redirects?: unknown } = (
+  await import("../src/ui/js/routes.ts")
 ).routeContract;
 const redirects = routes.redirects;
 if (typeof redirects !== "object" || redirects === null || !("/updates" in redirects)) {

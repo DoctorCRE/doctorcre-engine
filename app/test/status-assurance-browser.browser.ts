@@ -20,7 +20,7 @@ type ToolCall = { name: string; arguments?: unknown };
 declare const window: Window & typeof globalThis & { assuranceAnnouncements: (string | null)[] };
 
 const { writeSnapshot }: { writeSnapshot(storage: unknown, snapshot: unknown): boolean } = await import(
-  import.meta.resolve("../js/status-model.js")
+  import.meta.resolve("../src/ui/js/status-model.ts")
 );
 
 async function openStatus(

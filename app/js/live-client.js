@@ -1,12 +1,12 @@
 import { validEmailDraftReceipt, validEmailDraftSaveReceipt } from './ui-email-draft.generated.js';
 import { sessionFetch } from './private-session.js';
-import { authorLabel, PHASE_BY_SLUG, TYPE_TO_UI } from './client.js';
+import { authorLabel, PHASE_BY_SLUG, TYPE_TO_UI } from './ui-client.generated.js';
 import { requireReviewReceipt } from './ui-deal-review-model.generated.js';
 import { dealNoteArgs, dealUpdateKey, isEngineDealDetail, nextStepKey, partnerDealStep, prepareDealDetail, prepareNextStep } from './ui-local-deals-model.generated.js';
-import { columnBySlug, noteText } from './pipeline-model.js';
-import { businessDay } from './business-date.js';
+import { columnBySlug, noteText } from './ui-pipeline-model.generated.js';
+import { businessDay } from './ui-business-date.generated.js';
 import { sourceTime } from './ui-email-source-line.generated.js';
-import { formatCalendarDate } from './visual-system.js';
+import { formatCalendarDate } from './ui-visual-system.generated.js';
 /**
  * Live client: same interface as fixture, against the deployed Worker.
  * Verbs travel as MCP JSON-RPC tools/call over the cookie-authenticated /mcp
@@ -14,10 +14,10 @@ import { formatCalendarDate } from './visual-system.js';
  * on each reviewed Deal Room host, so no baseUrl is needed in production or
  * staging; one may be passed directly for isolated client tests.
  */
-import { uuidv4 } from './uuid.js';
+import { uuidv4 } from './ui-uuid.generated.js';
 import { fetchRead, readWithDeadline } from './ui-current-read.generated.js';
 import { createMcpRequests, unknownMcpOutcome } from './ui-mcp-requests.generated.js';
-import { observeDocClient } from './doc-context.js';
+import { observeDocClient } from './ui-doc-context.generated.js';
 import { createEngagementWriter } from './ui-prospect-engagement.generated.js';
 import { requireEmailActionReceipt } from './ui-email-action-receipt.generated.js';
 import { classifyCommandOutcome, pendingCommand, performCommand } from './ui-command-feedback.generated.js';
@@ -40,7 +40,7 @@ const clientCopyPath = (deal) => `/api/engine/deals/${encodeURIComponent(deal)}/
 const clientCopyFile = (deal, snapshot) => `${clientCopyPath(deal)}/${encodeURIComponent(snapshot)}`;
 const installmentsPath = deal => `/api/engine/deals/${encodeURIComponent(deal)}/commission-installments`;
 
-export { dealTypeLabel } from './client.js';
+export { dealTypeLabel } from './ui-client.generated.js';
 export { createCurrentRead } from './ui-current-read.generated.js';
 export { authorLabel, fetchRead };
 

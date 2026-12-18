@@ -153,7 +153,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 - **SOPs** renders the interactive 5-Minute Inbound Speed-to-Lead decision tree, scripts, compliance rules, and Walk-In playbook.
 - **Sources** renders Wave 1 source health (Weekly NPPES, CoStar CSV upload dropzone, email verification counts, and recent run receipts).
 
-### LM-18 Dedicated Lead Profile Page (`app/lead-profile.html` + `app/js/routes.js`)
+### LM-18 Dedicated Lead Profile Page (`app/lead-profile.html` + `app/src/ui/js/routes.ts`)
 
 - Registers `/leads/:id` -> `lead-profile.html` (gated under `/leads`), bundled via `ui-lead-profile` in `app/scripts/ui-bundle.ts`.
 - Displays the full unified profile from `LM-9`: header & action bar (Claim, Enroll in Sequence, Log Walk-In, Convert to Deal, Mark DNC), Bio & Lease Window card, Contact & Email Verification badges, Sourcing Provenance card, nearby Territory Radar signals, and the complete chronological touch/email/walk-in timeline.

@@ -1,11 +1,11 @@
-import { dealsSaveToEngine } from './boot-mode.js';
-import { PHASE_BY_SLUG, phaseLabel } from './client.js';
+import { dealsSaveToEngine } from './ui-boot-mode.generated.js';
+import { PHASE_BY_SLUG, phaseLabel } from './ui-client.generated.js';
 import { privateSession } from './private-session.js';
 import { createPageBudget } from './ui-read-budget.generated.js';
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { createRetainedCommands } from './ui-retained-commands.generated.js';
 import { callChangeText, dayLabel } from './ui-call-change-words.generated.js';
-import { requestCompanion, CALL_MODE_URL, CALL_MODE_HEADER, CALL_MODE_STATES } from './post-call-client.js';
+import { requestCompanion, CALL_MODE_URL, CALL_MODE_HEADER, CALL_MODE_STATES } from './ui-post-call-client.generated.js';
 import { compareInstants } from './ui-change-receipts.generated.js';
 import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
 

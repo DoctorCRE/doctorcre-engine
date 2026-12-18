@@ -1,5 +1,5 @@
 import { Component, type ReactNode, useState, useSyncExternalStore } from "react";
-import { pageScroller } from "../../../js/touch-layout.js";
+import { pageScroller } from "../js/touch-layout.ts";
 import { draftDelivery, draftReference } from "./engine-review.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
 

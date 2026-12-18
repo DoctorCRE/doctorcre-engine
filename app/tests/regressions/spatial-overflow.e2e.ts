@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-import { routeEntries } from "../../js/routes.js";
+import { routeEntries } from "../../src/ui/js/routes.ts";
 import { chat, chatTurns, longName, withLongDeal } from "../fixtures/spatial-records.ts";
 import { measure, seed, spatialTest, stubJson } from "./spatial.ts";
 

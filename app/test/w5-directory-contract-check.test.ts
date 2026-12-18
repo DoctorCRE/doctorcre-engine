@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { clientTileGroupOf } from "../../shared/directory.ts";
-import { BUSINESS_TIME_ZONE } from "../js/business-date.js";
-import { TOUCH_LAYOUT } from "../js/touch-layout.js";
-import { withoutRecordCodes } from "../js/visual-system.js";
 import { validRecordPayload } from "../js/workspace-business-model.js";
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
+import { BUSINESS_TIME_ZONE } from "../src/ui/js/business-date.ts";
+import { TOUCH_LAYOUT } from "../src/ui/js/touch-layout.ts";
+import { withoutRecordCodes } from "../src/ui/js/visual-system.ts";
 import { isEmailActivity, recentDay } from "../src/ui/plain-activity.ts";
 import { icon } from "../src/ui/primitives/icons.ts";
 import { linkedRecordNodes } from "../src/ui/record-links.ts";
@@ -216,9 +216,9 @@ function isSessionModule(value: unknown): value is SessionModule {
 }
 
 const activityModule: unknown = await import(import.meta.resolve("../src/ui/js/record-activity-model.ts"));
-const visual: unknown = await import(import.meta.resolve("../js/visual-system.js"));
+const visual: unknown = await import(import.meta.resolve("../src/ui/js/visual-system.ts"));
 const refresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
-const correspondence: unknown = await import(import.meta.resolve("../js/correspondence.js"));
+const correspondence: unknown = await import(import.meta.resolve("../src/ui/js/correspondence.ts"));
 const session: unknown = await import(import.meta.resolve("../js/private-session.js"));
 if (
   !isActivityModule(activityModule) ||

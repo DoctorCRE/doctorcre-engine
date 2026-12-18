@@ -123,7 +123,7 @@ const read = (file: string) => readFile(`${ROOT}${file}`, "utf8");
 const pageJs = await read("js/charts.js");
 const modelJs = await read("src/ui/js/charts-model.ts");
 const css = await read("css/business-workspace.css");
-const routes = (await import("../js/routes.js")).routeContract;
+const routes = (await import("../src/ui/js/routes.ts")).routeContract;
 
 /** The synthetic fixture, generated from contract-shaped examples. */
 const rawCapture: unknown = JSON.parse(await read("test/fixtures/charts-synthetic.json"));

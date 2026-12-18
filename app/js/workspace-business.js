@@ -6,14 +6,14 @@ import { quickAddParty } from "./ui-quick-add.generated.js";
 import { privateSession, sessionFetch } from "./private-session.js";
 import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
-import { BUSINESS_TIME_ZONE } from './business-date.js';
-import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
+import { BUSINESS_TIME_ZONE } from './ui-business-date.generated.js';
+import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './ui-visual-system.generated.js';
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { createPageBudget } from './ui-read-budget.generated.js';
 import { compareInstants } from './ui-change-receipts.generated.js';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { relationshipMark } from './ui-relationship-shapes.generated.js';
-import { pageDocContext, selectDocRecord, setDocFilters } from './doc-context.js';
+import { pageDocContext, selectDocRecord, setDocFilters } from './ui-doc-context.generated.js';
 import { fetchRead, mountAutoRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
 // Clients and Vendors: the browser half of the Journey 1 business read.
 //
@@ -45,9 +45,9 @@ import {
   tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorsInSeveralCategories, vendorTileMix, vendorTiles, viewHref,
 } from "./workspace-business-model.js";
 import { icon } from "./ui-primitives.generated.js";
-import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.js";
+import { markPageEntryLoaded, resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountNotificationBadge } from "./shell.js";
-import { TOUCH_LAYOUT, pageScroller } from "./touch-layout.js";
+import { TOUCH_LAYOUT, pageScroller } from "./ui-touch-layout.generated.js";
 import { isEmailActivity, recentDay, vendorEmailThread } from './ui-plain-activity.generated.js';
 import { activityCopy, activityRequest, activityState, vendorActivity } from "./ui-record-activity-model.generated.js";
 

@@ -1,4 +1,4 @@
-import { type BusinessDateResult, businessDateChoices, parseBusinessDate } from "../../js/business-date.js";
+import { type BusinessDateResult, businessDateChoices, parseBusinessDate } from "./js/business-date.ts";
 
 type DateInputOptions = Readonly<{
   label: string;

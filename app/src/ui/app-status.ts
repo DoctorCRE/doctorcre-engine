@@ -82,8 +82,8 @@ function mountAppStatus(section: HTMLElement) {
     delete headline.dataset.status;
     headline.textContent = "Updating…";
     const [model, { BUSINESS_TIME_ZONE }]: [StatusModel, BusinessDate] = await Promise.all([
-      sibling("./status-model.js"),
-      sibling("./business-date.js"),
+      sibling("./ui-status-model.generated.js"),
+      sibling("./ui-business-date.generated.js"),
     ]);
     // Both times read in Central, as every other Updated time in the app does.
     const central = (iso: string, options: Intl.DateTimeFormatOptions) =>

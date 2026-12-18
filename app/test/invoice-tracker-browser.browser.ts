@@ -70,7 +70,7 @@ async function open(
       connection.resolve(socket);
     });
   }
-  const routes = (await import("../js/routes.js")).routeContract.routes;
+  const routes = (await import("../src/ui/js/routes.ts")).routeContract.routes;
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== "http://localhost") return route.abort();

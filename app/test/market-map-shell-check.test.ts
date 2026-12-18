@@ -36,9 +36,9 @@ function isMarketMapShellModule(value: unknown): value is MarketMapShellModule {
     typeof value.mountMarketMap === "function"
   );
 }
-const marketMapShellModule: unknown = await import(import.meta.resolve("../js/market-map-shell.js"));
+const marketMapShellModule: unknown = await import(import.meta.resolve("../src/ui/js/market-map-shell.ts"));
 if (!isMarketMapShellModule(marketMapShellModule))
-  throw new Error("Missing expected exports from ../js/market-map-shell.js");
+  throw new Error("Missing expected exports from ../src/ui/js/market-map-shell.ts");
 const { mountMarketMap } = marketMapShellModule;
 
 test("shared map lifecycle constructs once and removes listeners and renderer on disposal", async () => {

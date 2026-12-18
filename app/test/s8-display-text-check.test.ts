@@ -17,8 +17,8 @@ type PipelineModel = {
 function isPipelineModel(value: unknown): value is PipelineModel {
   return typeof value === "object" && value !== null && "dealName" in value && typeof value.dealName === "function";
 }
-const pipelineModel: unknown = await import(import.meta.resolve("../js/pipeline-model.js"));
-if (!isPipelineModel(pipelineModel)) throw new Error("Missing expected exports from ../js/pipeline-model.js");
+const pipelineModel: unknown = await import(import.meta.resolve("../src/ui/js/pipeline-model.ts"));
+if (!isPipelineModel(pipelineModel)) throw new Error("Missing expected exports from ../src/ui/js/pipeline-model.ts");
 const { dealName } = pipelineModel;
 
 test("S8 a deal name stored as a structured value paints its text, never raw braces", () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { BUSINESS_TIME_ZONE, meetingTime } from "../js/business-date.js";
+import { BUSINESS_TIME_ZONE, meetingTime } from "../src/ui/js/business-date.ts";
 import { openDom } from "./jsdom-harness.ts";
 
 function required<T>(value: T | null | undefined): T {
@@ -70,8 +70,8 @@ type Uuid = {
 function isUuid(value: unknown): value is Uuid {
   return typeof value === "object" && value !== null && "uuidv4" in value && typeof value.uuidv4 === "function";
 }
-const uuid: unknown = await import(import.meta.resolve("../js/uuid.js"));
-if (!isUuid(uuid)) throw new Error("Missing expected exports from ../js/uuid.js");
+const uuid: unknown = await import(import.meta.resolve("../src/ui/js/uuid.ts"));
+if (!isUuid(uuid)) throw new Error("Missing expected exports from ../src/ui/js/uuid.ts");
 const { uuidv4 } = uuid;
 
 type CommandFeedback = {

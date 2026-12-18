@@ -8,12 +8,15 @@ const REVIEWED_DEALROOM_HOSTS = Object.freeze([
 const LIVE_HOSTS = new Set(REVIEWED_DEALROOM_HOSTS);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
-export function deploymentIdentity(mode) {
-  if (mode === "live") return {
-    label: "LIVE · DoctorCRE",
-    detail: "Connected to the live DoctorCRE Deal Room",
-    mode: "live",
-  };
+export type DealroomBoot = { mode: "live"; options: object } | { mode: "fixture"; options: { selfActor?: string } };
+
+export function deploymentIdentity(mode: unknown) {
+  if (mode === "live")
+    return {
+      label: "LIVE · DoctorCRE",
+      detail: "Connected to the live DoctorCRE Deal Room",
+      mode: "live",
+    };
   return {
     label: "LOCAL FIXTURE · Demo",
     detail: "Local fixture data only — changes are not production records",
@@ -21,7 +24,9 @@ export function deploymentIdentity(mode) {
   };
 }
 
-export function resolveDealroomBoot(locationLike) {
+export function resolveDealroomBoot(
+  locationLike: Partial<Pick<Location, "hostname" | "search">> | null | undefined,
+): DealroomBoot {
   const hostname = String(locationLike?.hostname || "").toLowerCase();
   const params = new URLSearchParams(locationLike?.search || "");
   const requested = params.get("mode");
@@ -36,39 +41,42 @@ export function resolveDealroomBoot(locationLike) {
   return { mode: "fixture", options: selfActor ? { selfActor } : {} };
 }
 
-export function dealsSaveToEngine(root = document) {
-  return root.documentElement?.hasAttribute('data-deals-saves-from-engine') === true;
+export function dealsSaveToEngine(root: Document = document): boolean {
+  return root.documentElement?.hasAttribute("data-deals-saves-from-engine") === true;
 }
 
-export function dealToursFromEngine(root = document) {
-  return root.documentElement?.hasAttribute('data-deal-tours-from-engine') === true;
+export function dealToursFromEngine(root: Document = document): boolean {
+  return root.documentElement?.hasAttribute("data-deal-tours-from-engine") === true;
 }
 
-export function markPageEntryLoaded() {
-  document.querySelector('script[data-page-entry]')?.removeAttribute('data-page-entry');
+export function markPageEntryLoaded(): void {
+  document.querySelector("script[data-page-entry]")?.removeAttribute("data-page-entry");
 }
 
-export const AWAITING_INVOICE_PREFIX = 'awaiting:';
+export const AWAITING_INVOICE_PREFIX = "awaiting:";
 const INVOICE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-export const invoiceHref = key => `/invoices?invoice=${encodeURIComponent(key)}`;
-export function invoiceReturnPath(searchParams) {
-  const keys = searchParams.getAll('invoice');
-  if (keys.length === 0) return null;
-  if (keys.length !== 1) return '/invoices';
+export const invoiceHref = (key: string): string => `/invoices?invoice=${encodeURIComponent(key)}`;
+export function invoiceReturnPath(searchParams: URLSearchParams): string | null {
+  const keys = searchParams.getAll("invoice");
   const [key] = keys;
+  if (key === undefined) return null;
+  if (keys.length !== 1) return "/invoices";
   const id = key.startsWith(AWAITING_INVOICE_PREFIX) ? key.slice(AWAITING_INVOICE_PREFIX.length) : key;
-  return INVOICE_ID.test(id) ? invoiceHref(key) : '/invoices';
+  return INVOICE_ID.test(id) ? invoiceHref(key) : "/invoices";
 }
 
-export function sessionReturnPath(destination) {
-  const base = 'https://session-return.invalid';
-  let url;
-  try { url = new URL(destination, base); }
-  catch { return null; }
+export function sessionReturnPath(destination: string): string | null {
+  const base = "https://session-return.invalid";
+  let url: URL;
+  try {
+    url = new URL(destination, base);
+  } catch {
+    return null;
+  }
   if (url.origin !== base) return null;
 
-  let path;
-  if (url.pathname === '/invoices') path = invoiceReturnPath(url.searchParams) ?? '/invoices';
+  let path: string | undefined;
+  if (url.pathname === "/invoices") path = invoiceReturnPath(url.searchParams) ?? "/invoices";
   else if (/^\/a\/al1_[A-Za-z0-9_-]{1,120}$/.test(url.pathname)) path = url.pathname;
   // Accept only the spelling produced by an allowed route, before URL normalization.
   return destination === path ? path : null;

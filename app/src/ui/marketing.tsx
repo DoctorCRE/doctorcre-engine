@@ -2,10 +2,10 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
-import { businessDay } from "../../js/business-date.js";
 import { createCurrentRead, fetchRead } from "../../js/live-client.js";
-import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
+import { businessDay } from "./js/business-date.ts";
+import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { Accounts } from "./marketing-accounts.tsx";
 import { accountsFor, connectionWarning, signInNotice } from "./marketing-accounts-model.ts";
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";

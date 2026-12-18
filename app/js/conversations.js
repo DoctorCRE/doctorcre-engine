@@ -1,14 +1,14 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { createPageBudget } from './ui-read-budget.generated.js';
 import { mountAnswerBlocks, disposeAnswerBlocks } from './ui-answers.generated.js';
-import { selectDocRecord } from './doc-context.js';
+import { selectDocRecord } from './ui-doc-context.generated.js';
 import { mountAutoRefresh, readWithDeadline, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { createCommandDock } from "./command-dock.js";
 import { performCommand } from "./ui-command-feedback.generated.js";
 import { createLiveClient } from "./live-client.js";
-import { resolveDealroomBoot } from "./boot-mode.js";
+import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountPrefs } from "./shell.js";
-import { formatClock } from "./visual-system.js";
+import { formatClock } from "./ui-visual-system.generated.js";
 import {
   EXPOSURE_STATEMENT, LIST_EMPTY, LIST_SCOPE,
   PARTNER_SLUGS, SHARING_CAVEAT, TITLE_HISTORY_UNREADABLE,
@@ -17,7 +17,7 @@ import {
   pagingState, pinOperationKey, renameArgs, renameOperationKey, shareArgs,
   shareCandidates, shareOperationKey, turnRows, visibleCountLine,
 } from "./ui-conversations-model.generated.js";
-import { uuidv4 } from "./uuid.js";
+import { uuidv4 } from "./ui-uuid.generated.js";
 
 const { el } = domElements();
 const $ = (id) => document.getElementById(id);

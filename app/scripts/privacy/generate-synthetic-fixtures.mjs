@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXAMPLE_SESSION_ROWS, BRANCH_SESSION_ROWS } from '../../js/example-sessions.js';
+import { EXAMPLE_SESSION_ROWS, BRANCH_SESSION_ROWS } from '../../src/ui/js/example-sessions.ts';
 
 const pad = (i) => String(i).padStart(3, '0');
 const expand = (entries) => entries.flatMap(([value, count]) => Array(count).fill(value));

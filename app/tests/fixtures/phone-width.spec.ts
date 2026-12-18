@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { expect, test } from "@playwright/test";
-import { navigationItems } from "../../js/routes.js";
+import { navigationItems } from "../../src/ui/js/routes.ts";
 import { ownedServer as startFixtureServer } from "../../test/fixture-probe.ts";
 
 test.use({ viewport: { width: 390, height: 844 } });

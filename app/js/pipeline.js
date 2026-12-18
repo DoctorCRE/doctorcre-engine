@@ -1,7 +1,7 @@
 import { dom, revealHorizontalChild, sameChildren } from "./ui-dom.generated.js";
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from './ui-page-placeholders.generated.js';
-import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from './offline-tour-session.js';
+import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from './ui-offline-tour-session.generated.js';
 import { createMcpRequests } from './ui-mcp-requests.generated.js';
 import { dealPath, disclosureChevron, pathQuestion } from './ui-deal-path.generated.js';
 import { workCardNode } from './ui-work-card.generated.js';
@@ -14,13 +14,13 @@ import {
 } from './deal-items.js';
 import { OWNER_FILTERS } from './ui-owner-filters.generated.js';
 import { engagementWriterFor } from './ui-prospect-engagement.generated.js';
-import { showToast } from './toast.js';
+import { showToast } from './ui-toast.generated.js';
 import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { openDoc } from './ui-doc-companion.generated.js';
-import { dealVendorNodes } from './deal-vendors.js';
+import { dealVendorNodes } from './ui-deal-vendors.generated.js';
 import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
-import { pageDocContext, selectDocRecord, setDocFilters, publishDocRead } from './doc-context.js';
+import { pageDocContext, selectDocRecord, setDocFilters, publishDocRead } from './ui-doc-context.generated.js';
 import { createCommandDock } from './command-dock.js';
 import { readWithDeadline, updatedLabel } from './ui-auto-refresh.generated.js';
 import { fetchRead } from './ui-current-read.generated.js';
@@ -29,13 +29,13 @@ import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
 import { performCommand as sendCommand, pendingCommand } from './ui-command-feedback.generated.js';
 import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
-import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from './correspondence.js';
-import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
-import { dealsPageOrigin, returnToDealsPage } from './routes.js';
-import { ACTOR_LABEL, authorLabel } from './client.js';
+import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from './ui-correspondence.generated.js';
+import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './ui-boot-mode.generated.js';
+import { dealsPageOrigin, returnToDealsPage } from './ui-routes.generated.js';
+import { ACTOR_LABEL, authorLabel } from './ui-client.generated.js';
 import { mountNotificationBadge, mountPrefs } from './shell.js';
-import { formatCalendarDate } from './visual-system.js';
-import { BUSINESS_TIME_ZONE, businessDay } from './business-date.js';
+import { formatCalendarDate } from './ui-visual-system.generated.js';
+import { BUSINESS_TIME_ZONE, businessDay } from './ui-business-date.generated.js';
 import {
   createBoardSync, batchTouchesBoard, createLiveRefreshGate, HEALTH, SYNC_STATES,
 } from './ui-board-sync.generated.js';
@@ -50,7 +50,7 @@ import {
   CLOSED_SLUG, COLUMNS, OPEN_COLUMNS, closedColumnCaption, columnBySlug, columnByValue,
   boardColumnLabel, boardHeadline, columnLabel, completionPlan, groupByColumn, keyboardTarget,
   moveIntent, moveSummary, moveTitle, noteText, dealName,
-} from './pipeline-model.js';
+} from './ui-pipeline-model.generated.js';
 import { attentionReason, isClosedDeal, localDeals, overdueLabel, overdueSince } from './ui-deal-review-model.generated.js';
 import {
   lostDeals, closedDeals, dealsNeedingAttention, urgencyOrder, concise, invoiceClose, isEngineDealDetail,
@@ -62,12 +62,12 @@ import {
   mountActivityAttribution, dealTimelineNodes, dealUpdateNodes, criticalDateNodes, askDateReason,
   dealTimeline, dateCaption, calendarDay, changeText, importedHistoryEntries, timelineActor, CRITICAL_DATE_OPTIONS,
 } from './deal-timeline.js';
-import { uuidv4 } from './uuid.js';
+import { uuidv4 } from './ui-uuid.generated.js';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
 import { mountDealsBoardControls } from './ui-deals-board-controls.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
-import { pageScroller, TOUCH_LAYOUT } from './touch-layout.js';
+import { pageScroller, TOUCH_LAYOUT } from './ui-touch-layout.generated.js';
 import { createBoardSnapshotGate, readBoardSnapshot } from './ui-deals-snapshot.generated.js';
 import { boardPreload } from './ui-deals-board-preload.generated.js';
 

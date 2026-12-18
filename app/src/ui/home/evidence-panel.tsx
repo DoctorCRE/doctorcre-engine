@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { pageScroller, TOUCH_LAYOUT } from "../../../js/touch-layout.js";
+import { pageScroller, TOUCH_LAYOUT } from "../js/touch-layout.ts";
 import { mountRecordPanel } from "../record-panel";
 
 export function HomeEvidencePanel({

@@ -18,7 +18,7 @@ test("QA-013 vendor search destination identifies Vendors", {
   expect(await browser.evaluate(() => document.title)).toBe("Vendors · DoctorCRE");
   const context = await browser.evaluate(
     async (path) => (await import(path)).pageDocContext.snapshot(),
-    "/js/doc-context.js",
+    "/js/ui-doc-context.generated.js",
   );
   expect(context.page).toBe("vendors");
   expect(context.label).toBe("Vendors");

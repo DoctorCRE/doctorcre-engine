@@ -1,5 +1,5 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
-import { mountMarketMap } from "./market-map-shell.js";
+import { mountMarketMap } from "./ui-market-map-shell.generated.js";
 import { BIVARIATE_GRID, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
 import { leadMarket } from "./ui-leads-model.generated.js";
 

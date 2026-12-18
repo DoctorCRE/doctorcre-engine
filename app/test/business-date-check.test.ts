@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { businessDateChoices, businessDay, meetingTime, parseBusinessDate } from "../js/business-date.js";
 import { mountDateInput } from "../src/ui/date-input.ts";
+import { businessDateChoices, businessDay, meetingTime, parseBusinessDate } from "../src/ui/js/business-date.ts";
 
 function required<T>(value: T | null | undefined): T {
   if (value == null) throw new Error("Expected a value");
@@ -19,8 +19,8 @@ function isBusinessDate(value: unknown): value is BusinessDate {
     typeof value.overnightCutoff === "function"
   );
 }
-const businessDate: unknown = await import(import.meta.resolve("../js/business-date.js"));
-if (!isBusinessDate(businessDate)) throw new Error("Missing expected exports from ../js/business-date.js");
+const businessDate: unknown = await import(import.meta.resolve("../src/ui/js/business-date.ts"));
+if (!isBusinessDate(businessDate)) throw new Error("Missing expected exports from ../src/ui/js/business-date.ts");
 const { overnightCutoff } = businessDate;
 type CalendarModel = {
   localToday: (now: Date) => string;

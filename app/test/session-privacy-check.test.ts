@@ -56,9 +56,9 @@ function isOfflineTourSession(value: unknown): value is OfflineTourSession {
     typeof value.offlineTourSession === "function"
   );
 }
-const tourSessionModule: unknown = await import(import.meta.resolve("../js/offline-tour-session.js"));
+const tourSessionModule: unknown = await import(import.meta.resolve("../src/ui/js/offline-tour-session.ts"));
 if (!isOfflineTourSession(tourSessionModule))
-  throw new Error("Missing expected exports from ../js/offline-tour-session.js");
+  throw new Error("Missing expected exports from ../src/ui/js/offline-tour-session.ts");
 const { offlineTourSession } = tourSessionModule;
 
 const storage = () => {

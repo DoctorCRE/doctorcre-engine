@@ -1,7 +1,7 @@
 import { leadTimestamp } from "./ui-leads-model.generated.js";
 import { readWithDeadline } from "./ui-current-read.generated.js";
 import { fetchPartnerIdentity, sessionFetch } from './private-session.js';
-import { observeDocClient } from './doc-context.js';
+import { observeDocClient } from './ui-doc-context.generated.js';
 import { createMcpRequests, unknownMcpOutcome } from "./ui-mcp-requests.generated.js";
 import { createEngagementWriter } from './ui-prospect-engagement.generated.js';
 import { readLeadWorkspace, requireLeadProjection as projection, validateLeadRow } from "./ui-record-contracts.generated.js";

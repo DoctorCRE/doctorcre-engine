@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import test from "node:test";
-import { navigationItems, routeContract, routeEntries } from "../js/routes.js";
+import { navigationItems, routeContract, routeEntries } from "../src/ui/js/routes.ts";
 
 type RoutesModuleModule = {
   routeKey(path: string): string;
@@ -9,8 +9,8 @@ type RoutesModuleModule = {
 function isRoutesModuleModule(value: unknown): value is RoutesModuleModule {
   return typeof value === "object" && value !== null && "routeKey" in value && typeof value.routeKey === "function";
 }
-const routesModule: unknown = await import(import.meta.resolve("../js/routes.js"));
-if (!isRoutesModuleModule(routesModule)) throw new Error("Missing expected exports from ../js/routes.js");
+const routesModule: unknown = await import(import.meta.resolve("../src/ui/js/routes.ts"));
+if (!isRoutesModuleModule(routesModule)) throw new Error("Missing expected exports from ../src/ui/js/routes.ts");
 const { routeKey } = routesModule;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");

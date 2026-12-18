@@ -1,6 +1,6 @@
-import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
-import { businessDay } from "../../js/business-date.js";
-import { dealsPageOrigin, returnToDealsPage } from "../../js/routes.js";
+import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
+import { businessDay } from "./js/business-date.ts";
+import { dealsPageOrigin, returnToDealsPage } from "./js/routes.ts";
 import type { WeeklyMondaySession } from "./weekly-call/monday.tsx";
 
 type PartnerSession = {

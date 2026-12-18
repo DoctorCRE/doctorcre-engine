@@ -42,7 +42,7 @@ export async function bootInbox(host: HTMLElement) {
   if (migrate()) return;
   addEventListener("hashchange", migrate);
   try {
-    const { resolveDealroomBoot } = await sibling("./boot-mode.js");
+    const { resolveDealroomBoot } = await sibling("./ui-boot-mode.generated.js");
     let rpc: Rpc = fixtureInboxRpc();
     let stepOwners: StepOwnerRead | undefined;
     let reviewDraftStore: ReviewDraftStore | undefined;

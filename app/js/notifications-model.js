@@ -1,13 +1,13 @@
 // Notifications present only facts returned by the existing read operations.
 // Names are absent from the feed contract: use human record labels rather than
 // guessing a name or fetching a second record. Identifiers stay in Details.
-import { routeContract, docRequestTarget, proposalReviewHref } from "./routes.js";
-import { BUSINESS_TIME_ZONE, meetingTime } from "./business-date.js";
+import { routeContract, docRequestTarget, proposalReviewHref } from "./ui-routes.generated.js";
+import { BUSINESS_TIME_ZONE, meetingTime } from "./ui-business-date.generated.js";
 
-import { REFUSAL_SENTENCE } from "./status-model.js";
+import { REFUSAL_SENTENCE } from "./ui-status-model.generated.js";
 import { CONVERSATION_ID } from "./ui-conversations-model.generated.js";
-import { knownAuthor } from "./client.js";
-import { partnerName } from "./visual-system.js";
+import { knownAuthor } from "./ui-client.generated.js";
+import { partnerName } from "./ui-visual-system.generated.js";
 import { changeAction } from "./ui-change-receipts.generated.js";
 
 export { REFUSAL_SENTENCE };

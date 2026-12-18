@@ -47,8 +47,8 @@ type UuidModule = {
 function isUuidModule(value: unknown): value is UuidModule {
   return typeof value === "object" && value !== null && "uuidv4" in value && typeof value.uuidv4 === "function";
 }
-const uuidModule: unknown = await import(import.meta.resolve("../js/uuid.js"));
-if (!isUuidModule(uuidModule)) throw new Error("Missing expected exports from ../js/uuid.js");
+const uuidModule: unknown = await import(import.meta.resolve("../src/ui/js/uuid.ts"));
+if (!isUuidModule(uuidModule)) throw new Error("Missing expected exports from ../src/ui/js/uuid.ts");
 const { uuidv4 } = uuidModule;
 
 type EmailSourceLineModule = {

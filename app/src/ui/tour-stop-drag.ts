@@ -1,4 +1,4 @@
-import { scrollAtEdge } from "../../js/touch-layout.js";
+import { scrollAtEdge } from "./js/touch-layout.ts";
 
 type Stop = { property_id: string; stop_state: string; locked_appointment: boolean };
 

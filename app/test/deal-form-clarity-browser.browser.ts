@@ -242,13 +242,12 @@ for (const width of [390, 1280])
       await page.reload();
       assert.equal(await page.locator("#formDialog").isVisible(), false);
       assert.equal(await page.locator('[name="confirm_separate"]').count(), 0);
-      const clientSource = await readFile(new URL("../js/client.js", import.meta.url), "utf8");
-      await page.route("**/js/client.js{,?v=*}", (route) =>
+      await page.route("**/js/ui-client.generated.js{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
-          body:
-            clientSource +
-            '\nconst originalCreateClient=createClient; createClient=(_mode,options)=>originalCreateClient("fixture",options);',
+          body: `import { createClient as originalCreateClient } from "/js/ui-client.generated.js?original";
+export * from "/js/ui-client.generated.js?original";
+export const createClient = (_mode, options) => originalCreateClient("fixture", options);`,
         }),
       );
       await page.route("**/auth/session", (route) =>

@@ -1,16 +1,16 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
-import { recordDestinationIcons } from "./routes.js";
+import { recordDestinationIcons } from "./ui-routes.generated.js";
 import { icon } from "./ui-primitives.generated.js";
-import { withoutRecordCodes } from "./visual-system.js";
+import { withoutRecordCodes } from "./ui-visual-system.generated.js";
 import { privateSession, sessionFetch } from './private-session.js';
-import { selectDocRecord, setDocFilters } from './doc-context.js';
+import { selectDocRecord, setDocFilters } from './ui-doc-context.generated.js';
 import { docRecordHref, searchDocRole } from './ui-doc-context-model.generated.js';
-import { TOUCH_LAYOUT } from './touch-layout.js';
+import { TOUCH_LAYOUT } from './ui-touch-layout.generated.js';
 import { createCurrentRead, readWithDeadline } from "./ui-current-read.generated.js";
 import { mountAutoRefresh, mountLiveRefresh } from "./ui-auto-refresh.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
-import { columnBySlug, columnByValue, dealName } from "./pipeline-model.js";
-import { partnerName } from "./visual-system.js";
+import { columnBySlug, columnByValue, dealName } from "./ui-pipeline-model.generated.js";
+import { partnerName } from "./ui-visual-system.generated.js";
 import {
   SAVED_VIEW_SENTENCE, SEARCH_RELATIONS_VERSION, SEARCH_STATE_COPY, applyScope, buildFindArguments,
   classifySearchFailure, displaySearchGroups, parseSearchAddress, queryIsSendable,

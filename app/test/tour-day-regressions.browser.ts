@@ -56,7 +56,7 @@ const {
     revoke(): Promise<void>;
     read(id: string): unknown;
   };
-} = await import(import.meta.resolve("../js/offline-tour-session.js"));
+} = await import(import.meta.resolve("../src/ui/js/offline-tour-session.ts"));
 const drafts: { noteState(note: Note): string; createNoteSync?: unknown; matchesNote?: unknown } = await import(
   import.meta.resolve("../src/ui/tours/day-store.ts")
 );

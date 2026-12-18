@@ -45,7 +45,7 @@ const { navigationItems }: { navigationItems: { label: string; secondary?: boole
 // v2 controls are 28px with a mouse and 44px on a touch screen; the harness gives phone-wide viewports a touch screen.
 const controlFloor = (width: number) => (width > 760 ? 28 : 44);
 const root = new URL("../", import.meta.url);
-const contract = (await import("../js/routes.js")).routeContract;
+const contract = (await import("../src/ui/js/routes.ts")).routeContract;
 const primary = navigationItems.filter((item) => !item.secondary).map((item) => item.label);
 const secondary = navigationItems.filter((item) => item.secondary).map((item) => item.label);
 const registry: { verbs: { name: string; write: boolean }[] } = JSON.parse(
@@ -1184,7 +1184,7 @@ test("session revocation during the lazy walkthrough load does not expose or rem
   const { page, errors } = await open(t, { minimal: true, firstSignIn: true });
   const held = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
-  await page.route("**/js/app-walkthrough.js{,?v=*}", async (route) => {
+  await page.route("**/js/ui-app-walkthrough.generated.js{,?v=*}", async (route) => {
     requested.resolve();
     await held.promise;
     await route.fallback();
@@ -1198,7 +1198,7 @@ test("session revocation during the lazy walkthrough load does not expose or rem
   held.resolve();
   await page.getByRole("heading", { name: "Session ended", exact: true }).waitFor();
   assert.equal(await page.getByRole("dialog", { name: "How DoctorCRE works", exact: true }).count(), 0);
-  await page.unroute("**/js/app-walkthrough.js{,?v=*}");
+  await page.unroute("**/js/ui-app-walkthrough.generated.js{,?v=*}");
   await page.goto("http://localhost/?mode=live");
   await page.getByRole("dialog", { name: "How DoctorCRE works", exact: true }).waitFor();
   assert.deepEqual(errors, []);

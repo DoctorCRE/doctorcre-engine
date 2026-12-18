@@ -1,6 +1,6 @@
 import { createRequestBudget } from './ui-request-budget.generated.js';
-import { invoiceReturnPath, resolveDealroomBoot, sessionReturnPath } from './boot-mode.js';
-import { clearPrivateStorage, offlineTourSession, sessionEpoch, SESSION_EPOCH_KEY, TOUR_SIGN_IN_EPOCH_KEY, warnPrivateStorage } from './offline-tour-session.js';
+import { invoiceReturnPath, resolveDealroomBoot, sessionReturnPath } from './ui-boot-mode.generated.js';
+import { clearPrivateStorage, offlineTourSession, sessionEpoch, SESSION_EPOCH_KEY, TOUR_SIGN_IN_EPOCH_KEY, warnPrivateStorage } from './ui-offline-tour-session.generated.js';
 
 // Twice the 60 s poll, so a steady tab checks once per window. Denials still
 // end the view at once, and every /mcp POST carries the verified CSRF token,

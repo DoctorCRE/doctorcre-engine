@@ -32,7 +32,7 @@ const { appShellMarkup, navigationItems } = navigation;
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 test("workspace surfaces share navigation and standalone pages use dedicated readers", async () => {
-  const routes = (await import("../js/routes.js")).routeContract;
+  const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   for (const [route, file] of Object.entries(routes.routes)) {
     const html = await readFile(`${ROOT}/${file}`, "utf8");
     if (route === "/client-portal") {

@@ -5,7 +5,7 @@ import { createDayRecorder } from './ui-tour-day-recorder.generated.js';
 import { createPhoneCallClient, sessionId } from './phone-call-client.js';
 import { createLiveClient } from './live-client.js';
 import { callChangeText, dayLabel, undoRefusal } from './ui-call-outcomes.generated.js';
-import { dealsSaveToEngine, resolveDealroomBoot } from './boot-mode.js';
+import { dealsSaveToEngine, resolveDealroomBoot } from './ui-boot-mode.generated.js';
 
 const { el } = domElements();
 const $ = id => document.getElementById(id);

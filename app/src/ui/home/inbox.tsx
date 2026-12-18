@@ -17,8 +17,8 @@ import type {
   ReplyDraftReceipt,
 } from "../../../../shared/home.ts";
 import type { HomeCardDropReceipt, HomeCardDropRequest } from "../../../../shared/home-triage.ts";
-import { proposalReviewHref } from "../../../js/routes.js";
 import { reportAppFailure } from "../failure-report.ts";
+import { proposalReviewHref } from "../js/routes.ts";
 import { repeatMark } from "../repeat-cadence.ts";
 import type { SendOutcome } from "../send-outcome.ts";
 import { stepChecklist } from "../step-checklist.ts";

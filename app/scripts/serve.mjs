@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { realpath } from 'node:fs/promises';
 import { homeReminder, homeReminderDashboard } from '../test/fixtures/home-reminder.ts';
-import { businessDay } from '../js/business-date.js';
+import { businessDay } from '../src/ui/js/business-date.ts';
 import { appAssetSnapshot } from './fixture-app-assets.ts';
 import { startWorkerFixture } from './fixture-http.ts';
 import { v2StatesFixtureRoutes } from './v2-states-fixture.ts';

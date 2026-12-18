@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { init, parse } from "es-module-lexer";
+import { JSDOM } from "jsdom";
 import { ClientLint } from "../scripts/client-lint-rules.ts";
 import { isUiAsset, uiAssets, uiBundle } from "../scripts/ui-bundle.ts";
 
@@ -62,6 +63,26 @@ test("the public shell bootstrap registers the app service worker as a classic s
   });
   assert.deepEqual(registered, ["/sw.js"]);
   assert.doesNotThrow(() => vm.runInNewContext(source, { navigator: {} }));
+});
+
+test("the theme bootstrap paints the saved theme as a classic script at its fixed URL", async () => {
+  const source = required((await uiAssets(readSource)).get("js/theme-boot.js")).toString();
+  assert.ok(isUiAsset("js/theme-boot.js"));
+  await init;
+  assert.equal(parse(source)[0].length, 0, "a classic script has no imports");
+  const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
+    url: "https://app.test/deals",
+    runScripts: "outside-only",
+  });
+  dom.window.localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme: "light" }));
+  dom.window.localStorage.setItem("dealroom-color-assist", "on");
+  dom.window.localStorage.setItem("doctorcre:sidebar-mode", "rail");
+  dom.window.eval(source);
+  const { dataset } = dom.window.document.documentElement;
+  assert.deepEqual(
+    { theme: dataset.theme, colorAssist: dataset.colorAssist, sidebarMode: dataset.sidebarMode },
+    { theme: "light", colorAssist: "on", sidebarMode: "rail" },
+  );
 });
 
 test("generated UI files bypass source checks even after their entry is retired", async () => {

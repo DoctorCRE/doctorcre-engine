@@ -53,4 +53,6 @@ export type CurrentRead = {
   ): Promise<R | undefined>;
 };
 export declare function createCurrentRead(): CurrentRead;
-export declare function createLiveClient(): { getBoard(options: { workspace: string }): Promise<unknown> };
+export declare function createLiveClient(options?: Record<string, unknown>): {
+  getBoard(options: { workspace: string }): Promise<unknown>;
+};

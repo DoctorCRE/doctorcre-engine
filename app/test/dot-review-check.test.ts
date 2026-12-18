@@ -48,9 +48,9 @@ function isPipelineModelModule(value: unknown): value is PipelineModelModule {
     typeof value.moveIntent === "function"
   );
 }
-const pipelineModelModule: unknown = await import(import.meta.resolve("../js/pipeline-model.js"));
+const pipelineModelModule: unknown = await import(import.meta.resolve("../src/ui/js/pipeline-model.ts"));
 if (!isPipelineModelModule(pipelineModelModule))
-  throw new Error("Missing expected exports from ../js/pipeline-model.js");
+  throw new Error("Missing expected exports from ../src/ui/js/pipeline-model.ts");
 const { completionPlan, moveIntent } = pipelineModelModule;
 
 type RetainedCommandsModule = {
@@ -159,8 +159,8 @@ function isDocContextModule(value: unknown): value is DocContextModule {
     typeof value.setDocFilters === "function"
   );
 }
-const docContextModule: unknown = await import(import.meta.resolve("../js/doc-context.js"));
-if (!isDocContextModule(docContextModule)) throw new Error("Missing expected exports from ../js/doc-context.js");
+const docContextModule: unknown = await import(import.meta.resolve("../src/ui/js/doc-context.ts"));
+if (!isDocContextModule(docContextModule)) throw new Error("Missing expected exports from ../src/ui/js/doc-context.ts");
 const { observeDocRead, selectDocRecord, setDocFilters } = docContextModule;
 
 type CurrentReadModule = {

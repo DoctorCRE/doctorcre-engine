@@ -24,7 +24,7 @@
 //     one, and they are never allowed to collapse into each other.
 import { PREFERENCES_KEY } from "./shell.js";
 import { isCalendarDay } from './calendar-model.js';
-import { partnerName } from "./visual-system.js";
+import { partnerName } from "./ui-visual-system.generated.js";
 import { readSearchRecords } from "./ui-relationship-shapes.generated.js";
 
 export const SEARCH_RELATIONS_VERSION = "search-relations.v1";

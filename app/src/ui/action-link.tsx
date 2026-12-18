@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { meetingTime } from "../../js/business-date.js";
 import type { ExactCard } from "./exact-action-card.ts";
 import { parseExactCard } from "./exact-action-card.ts";
 import { ExactActionCardView } from "./exact-action-card-view.tsx";
 import { reportAppFailure } from "./failure-report.ts";
+import { meetingTime } from "./js/business-date.ts";
 
 type Request = (
   name: string,

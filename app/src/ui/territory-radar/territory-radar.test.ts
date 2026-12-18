@@ -782,7 +782,7 @@ test("phone layout keeps freshness pill outside the clipped tabbar and enforces 
 });
 
 test("the route, navigation, bundle and page register Territory Radar in the v2 shell", async () => {
-  const { routeContract, routeEntries, navigationItems } = await import("../../../js/routes.js");
+  const { routeContract, routeEntries, navigationItems } = await import("../js/routes.ts");
   assert.equal(routeContract.routes["/territory-radar"], "territory-radar.html");
   assert.deepEqual(
     routeEntries.find(([path]) => path === "/territory-radar"),

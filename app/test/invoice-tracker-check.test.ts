@@ -367,7 +367,7 @@ test("Home reads the same invoice snapshot and fails closed when it is malformed
   assert.equal(invoiceHref("demo 1"), "/invoices?invoice=demo%201");
 });
 test("the App routes invoices to the invoice tracker", async () => {
-  const routes = (await import("../js/routes.js")).routeContract;
+  const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   assert.equal(routes.routes["/invoices"], "invoices.html");
 });
 

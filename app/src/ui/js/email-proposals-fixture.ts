@@ -1,4 +1,4 @@
-import { PHASE_BY_SLUG } from "../../../js/client.js";
+import { PHASE_BY_SLUG } from "./client.ts";
 
 type FixtureDeal = {
   id: string;

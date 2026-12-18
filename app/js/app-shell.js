@@ -1,5 +1,5 @@
 import { mountDocCompanion } from './ui-doc-companion.generated.js';
-import { currentDocFocus, pageDocContext } from './doc-context.js';
+import { currentDocFocus, pageDocContext } from './ui-doc-context.generated.js';
 import { createQuickAddButton, createQuickAddCapture, mountQuickAdd, openQuickAddDealForm, quickAddDeals, quickAddParty, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { isTextEntry } from './ui-keyboard-input.generated.js';
 import { mountKeyboardShortcuts, mountSingleKeySetting } from './ui-keyboard-shortcuts.generated.js';
@@ -7,7 +7,7 @@ import { createMcpRequests } from './ui-mcp-requests.generated.js';
 import { privateSession } from './private-session.js';
 import { mountAppLayout } from "./app-layout.js";
 import { mountPrefs, warnPreferenceStorage } from "./shell.js";
-import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
+import { dealsSaveToEngine, resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 import { mountNavigation } from "./navigation.js";
 import { mountLiveChannel } from "./ui-live-channel.generated.js";
@@ -90,7 +90,7 @@ function mountShellQuickAdd(root, pathname) {
     },
     async targets() {
       if (quickAddDeals.forms) return quickAddDeals.forms.targets();
-      const [{ createClient }, { dealName }] = await Promise.all([import('./client.js'), import('./pipeline-model.js')]);
+      const [{ createClient }, { dealName }] = await Promise.all([import('./ui-client.generated.js'), import('./ui-pipeline-model.generated.js')]);
       const { mode, options } = resolveDealroomBoot(root.defaultView.location);
       const client = await createClient(mode, options);
       const board = await client.getBoard({ workspace: 'team' });
@@ -182,7 +182,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     const opener = root.activeElement instanceof HTMLElement && root.activeElement !== root.body ? root.activeElement : toggle;
     try {
       const [{ openQuickSwitcher, readQuickSwitcherSources, switcherInboxReader }, { navigationItems, switcherUtilityPages }, { createClient }] = await Promise.all([
-        import('./ui-quick-switcher.generated.js'), import('./routes.js'), import('./client.js'),
+        import('./ui-quick-switcher.generated.js'), import('./ui-routes.generated.js'), import('./ui-client.generated.js'),
       ]);
       if (retired) return;
       const boot = resolveDealroomBoot(location);
@@ -262,7 +262,7 @@ function mountAccount(root, host, pathname, ready) {
   const help = panel.querySelector("#accountHelp");
   if (help) help.onclick = async () => {
     close();
-    const { openWalkthrough } = await import("./app-walkthrough.js");
+    const { openWalkthrough } = await import("./ui-app-walkthrough.generated.js");
     if (!boundary?.revoked) openWalkthrough(root);
   };
   root.addEventListener("click", (event) => { if (!panel.contains(event.target) && !avatar.contains(event.target)) close(); });
@@ -296,7 +296,7 @@ function mountAccount(root, host, pathname, ready) {
       const identity = partnerIdentity(session);
       showPartner(identity);
       if (boot.mode === "live" && pathname === "/" && identity && help && !preferences.hasSeenWalkthrough(identity.slug)) {
-        void Promise.all([ready, import("./app-walkthrough.js")]).then(([, { openWalkthrough }]) => {
+        void Promise.all([ready, import("./ui-app-walkthrough.generated.js")]).then(([, { openWalkthrough }]) => {
           if (boundary.revoked || !panel.hidden || root.querySelector('dialog:modal') || preferences.hasSeenWalkthrough(identity.slug)) return;
           openWalkthrough(root);
           preferences.rememberWalkthrough(identity.slug);
@@ -414,7 +414,7 @@ if (typeof document !== "undefined") {
   const knowledgeHost = document.getElementById('knowledgeReview');
   if (knowledgeHost) {
     const boot = resolveDealroomBoot(location);
-    void Promise.all([import('./ui-knowledge.generated.js'), import('./client.js'), import('./business-date.js')])
+    void Promise.all([import('./ui-knowledge.generated.js'), import('./ui-client.generated.js'), import('./ui-business-date.generated.js')])
       .then(async ([{ mountKnowledge }, { createClient }, { businessDay }]) => {
         const client = await createClient(boot.mode, boot.options);
         if (!privateSession()?.revoked) mountKnowledge(knowledgeHost, client, businessDay());

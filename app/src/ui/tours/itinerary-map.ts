@@ -1,4 +1,4 @@
-import { type MapLibre, type MapMarker, type MarketMap, mountMarketMap } from "../../../js/market-map-shell.js";
+import { type MapLibre, type MapMarker, type MarketMap, mountMarketMap } from "../js/market-map-shell.ts";
 import { mountVisibilityPoll } from "../js/visibility-poll.ts";
 import type { navigationFromEvidence } from "../tour-navigation.ts";
 import type { TourDetail, TourRoute } from "./planner-client.ts";

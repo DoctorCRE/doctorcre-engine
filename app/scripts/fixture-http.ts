@@ -7,7 +7,7 @@ import {
   validateHeaderValue,
 } from "node:http";
 import type { Socket } from "node:net";
-import { actionLinkRoute, routeContract, routeKey } from "../js/routes.js";
+import { actionLinkRoute, routeContract, routeKey } from "../src/ui/js/routes.ts";
 import worker from "../src/worker.ts";
 import { FixtureHtmlRewriter } from "../test/fixtures/worker-html.ts";
 import { createQaDispatcher } from "./qa-fixture-dispatch.ts";

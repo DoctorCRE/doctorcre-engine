@@ -7,7 +7,7 @@ const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 async function readHomeDeals(signal: AbortSignal) {
   // Column labels are the Deals board's own, loaded from its module at run time.
   const [{ sessionFetch }, { columnBySlug }] = await Promise.all(
-    ["./private-session.js", "./pipeline-model.js"].map(sibling),
+    ["./private-session.js", "./ui-pipeline-model.generated.js"].map(sibling),
   );
   const response: Response = await sessionFetch("/api/engine/deals/home-context", {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),

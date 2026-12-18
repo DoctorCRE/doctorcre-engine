@@ -25,10 +25,11 @@
 //     `outcome is null`) and NO read that carries a fee, a commission or a
 //     close value. So this tab charts the open board only, says so, and draws
 //     no forecast at all rather than a fabricated one.
-import { ACTOR_LABEL, dealTypeLabel } from "../../../js/client.js";
-import { COLUMNS, columnByValue } from "../../../js/pipeline-model.js";
+
 import { BIVARIATE_CELLS, classifyBivariateCell } from "../bivariate-palette.ts";
+import { ACTOR_LABEL, dealTypeLabel } from "./client.ts";
 import { attentionReason } from "./deal-review-model.ts";
+import { COLUMNS, columnByValue } from "./pipeline-model.ts";
 
 /* --------------------------------------------------------- the frozen sentences */
 

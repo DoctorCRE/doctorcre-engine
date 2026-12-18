@@ -21,7 +21,7 @@ export async function buildToursAppScript(source?: string): Promise<string> {
     jsx: "automatic",
     target: "es2022",
     logLevel: "silent",
-    define: { "import.meta.url": JSON.stringify("https://app.doctorcre.com/js/market-map-shell.js") },
+    define: { "import.meta.url": JSON.stringify("https://app.doctorcre.com/js/ui-market-map-shell.generated.js") },
     plugins: [
       {
         name: "isolated-tour-transport",

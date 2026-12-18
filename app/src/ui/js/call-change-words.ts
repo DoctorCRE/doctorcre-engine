@@ -2,7 +2,7 @@
 // (call-outcomes.ts) and Call Mode's deal cards. Kept apart so Call Mode,
 // which loads with every Deals page, does not carry the list until a call
 // has outcomes to show.
-import { PHASE_BY_SLUG } from "../../../js/client.js";
+import { PHASE_BY_SLUG } from "./client.ts";
 
 export type CallChange = {
   kind?: string | null | undefined;

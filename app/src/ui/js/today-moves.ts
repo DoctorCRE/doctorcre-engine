@@ -1,4 +1,4 @@
-import { ACTOR_LABEL, PHASE_BY_SLUG, phaseLabel } from "../../../js/client.js";
+import { ACTOR_LABEL, PHASE_BY_SLUG, phaseLabel } from "./client.ts";
 
 // The one place a recorded change becomes words a broker would say. Every value
 // passes through `say` or a closed map first, so an id, slug or object the feed

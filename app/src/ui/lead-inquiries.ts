@@ -1,7 +1,7 @@
-import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
-import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { dom } from "./dom.ts";
 import { callWindowOpen, responseCard, responseSchema } from "./inquiry-response.ts";
+import { BUSINESS_TIME_ZONE } from "./js/business-date.ts";
+import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { icon } from "./primitives/icons.ts";
 
 const path = "/api/engine/marketing/inquiries";

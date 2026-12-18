@@ -86,7 +86,7 @@ const sharedSource =
 const crossScreenSource = new Set([
 	"app/css/deal-items.css",
 	"app/js/calendar-model.js",
-	"app/js/pipeline-model.js",
+	"app/src/ui/js/pipeline-model.ts",
 	"app/js/home-call-tasks.js",
 	"app/js/workspace-business-model.js",
 	"app/src/ui/deal-cutover.ts",
@@ -155,15 +155,15 @@ export function runApp(event, changes) {
 
 // Engine's CARR-free parity and Own Claude tests import the App Worker.
 const engineAppDependencies = new Set([
-	"app/js/boot-mode.js",
-	"app/js/business-date.js",
+	"app/src/ui/js/boot-mode.ts",
+	"app/src/ui/js/business-date.ts",
 	"app/js/calendar-model.js",
-	"app/js/client.js",
+	"app/src/ui/js/client.ts",
 	"app/js/navigation.js",
-	"app/js/pipeline-model.js",
-	"app/js/routes.js",
-	"app/js/touch-layout.js",
-	"app/js/visual-system.js",
+	"app/src/ui/js/pipeline-model.ts",
+	"app/src/ui/js/routes.ts",
+	"app/src/ui/js/touch-layout.ts",
+	"app/src/ui/js/visual-system.ts",
 	"app/src/engine-wire.ts",
 	"app/src/own-claude.ts",
 	"app/src/portal/documents.ts",

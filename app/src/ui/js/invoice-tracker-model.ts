@@ -1,9 +1,9 @@
 import type { InvoiceTracker } from "../../../../shared/invoices.ts";
-import { AWAITING_INVOICE_PREFIX } from "../../../js/boot-mode.js";
 import { isCalendarDay as date, localToday } from "../../../js/calendar-model.js";
 import { isInvoiceBaseVersion, validateInvoiceSnapshot } from "../record-contracts.ts";
+import { AWAITING_INVOICE_PREFIX } from "./boot-mode.ts";
 
-export { invoiceHref } from "../../../js/boot-mode.js";
+export { invoiceHref } from "./boot-mode.ts";
 export { isInvoiceBaseVersion };
 
 const DAY = 86_400_000;

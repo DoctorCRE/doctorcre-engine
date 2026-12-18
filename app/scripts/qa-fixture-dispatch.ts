@@ -1,7 +1,7 @@
-import { businessDay } from "../js/business-date.js";
-import { PHASES } from "../js/client.js";
 import { createFixtureClient, createFixtureDealStore, type FixtureClient } from "../js/fixture-client.js";
 import { PAGE_SIZE, parseViewState } from "../js/workspace-business-model.js";
+import { businessDay } from "../src/ui/js/business-date.ts";
+import { PHASES } from "../src/ui/js/client.ts";
 import { createInvoiceFixture, invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import worker from "../src/worker.ts";

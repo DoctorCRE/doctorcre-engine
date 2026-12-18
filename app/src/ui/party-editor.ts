@@ -2,7 +2,7 @@ import { mountFormDate } from "./form-date.tsx";
 import { bindNoteBullets } from "./note-bullets.ts";
 // Add, edit and link clients and vendors through the engine's party doors.
 
-import { showToast } from "../../js/toast.js";
+import { showToast } from "./js/toast.ts";
 import { type RelationshipChoice, relationshipChange, type VendorRole, vendorRole } from "./vendor-relationship.ts";
 
 type Dataset = "clients" | "vendors";

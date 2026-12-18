@@ -1,4 +1,4 @@
-import { TOUCH_LAYOUT } from './touch-layout.js';
+import { TOUCH_LAYOUT } from './ui-touch-layout.generated.js';
 import { activeDestination } from './navigation.js';
 
 const REFRESH_ICON = '<svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5"/></svg>';

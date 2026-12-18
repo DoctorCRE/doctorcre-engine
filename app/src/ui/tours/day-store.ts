@@ -1,4 +1,4 @@
-import { sessionEpoch } from "../../../js/offline-tour-session.js";
+import { sessionEpoch } from "../js/offline-tour-session.ts";
 import type { TourDetail } from "./planner-client.ts";
 
 export type NoteStatus = "recording" | "local" | "empty" | "failed";
