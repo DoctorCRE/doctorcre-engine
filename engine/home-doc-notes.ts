@@ -129,8 +129,10 @@ export function objective(t: Target) {
 	}
 }
 
-async function attempts(tx: Tx, now: string) {
-	const { rows } = await sql<Attempt>`
+export type HomeNoteAttempt = Attempt;
+
+export function homeNoteAttemptsSql(now: string) {
+	return sql<Attempt>`
 		with latest as (
 			select distinct on (conversation_id) conversation_id, owner_user_id, position, id,
 				context, question, state, answer, created_at, answered_at, claim_until, requeued_at
@@ -154,7 +156,11 @@ async function attempts(tx: Tx, now: string) {
 			from doc_turn where conversation_id = n.conversation_id
 				and position > n.position and owner_user_id = n.owner_user_id
 		) later order by n.created_at desc, n.id desc
-	`.execute(tx);
+	`;
+}
+
+async function attempts(tx: Tx, now: string) {
+	const { rows } = await homeNoteAttemptsSql(now).execute(tx);
 	return rows;
 }
 
@@ -400,6 +406,50 @@ export async function homeNotes(tx: Tx, now: string) {
 		});
 	}
 	return { ...noteTargets(cleared, directions), notices, deferredIntros };
+}
+
+function isClearCandidate(n: Attempt) {
+	if (n.state === "cancelled") return false;
+	if (!n.effect && (n.kind === "refusal" || n.live === "answered"))
+		return false;
+	return !(
+		n.effect &&
+		(n.effect.action.kind === "dismiss" || n.effect.action.kind === "pause")
+	);
+}
+
+export async function clearedHomeNoteObjectives(
+	tx: Tx,
+	rows: Attempt[],
+	now: string,
+) {
+	if (!rows.length) return new Set<string>();
+	const seen = new Set<string>();
+	const latest: Attempt[] = [];
+	for (const n of rows) {
+		const key = objective(n.binding.target);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		if (isClearCandidate(n)) latest.push(n);
+	}
+	if (!latest.length) return new Set<string>();
+	const sources = await readHomeDocSources(
+		tx,
+		latest.map((n) => n.effect?.target ?? n.binding.target),
+		now,
+	);
+	const waiting = await waitingWatches(tx, latest, now);
+	const cleared: Target[] = [];
+	for (const [index, n] of latest.entries()) {
+		const source = sources[index];
+		const current =
+			source?.binding.version === (n.effect ?? n.binding).version
+				? source
+				: null;
+		if (current && clears(n, current, now, waiting))
+			cleared.push(current.binding.target);
+	}
+	return new Set(noteTargets(cleared, []).notes.cleared.map(objective));
 }
 
 export async function bindHomeCommand(tx: Tx, command: Command) {

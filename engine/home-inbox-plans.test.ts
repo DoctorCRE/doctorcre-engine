@@ -142,6 +142,13 @@ test("readHomeInbox scopes step history, batches step/review/delivery reads, and
 		changeLoops <= 2,
 		`expected <= 2 total change scans in stepRows (1 next_step + 1 home_mark), got ${changeLoops}`,
 	);
+	const dealPartyLoops = [...planNodes(stepPlan)]
+		.filter((node) => node["Relation Name"] === "deal_party")
+		.reduce((total, node) => total + node["Actual Loops"], 0);
+	assert.ok(
+		dealPartyLoops <= 2,
+		`expected <= 2 deal_party scans when visible steps have no party_id, got ${dealPartyLoops}`,
+	);
 
 	assert.equal(result.schema_version, "home-inbox.v6");
 	assert.ok("inbox" in result && "reminders" in result && "waiting" in result);

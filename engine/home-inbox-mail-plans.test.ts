@@ -317,4 +317,20 @@ test("Review cards materialize draft cards once and scan change history once per
 		0,
 		`draft display_deal must not scan deal_property when no property evidence exists, got ${dealPropertyLoops}`,
 	);
+	assert.deepEqual(
+		subplanLoops(plan, "party_email").filter((loops) => loops > 2),
+		[],
+		"sender labels must resolve set-based instead of probing party_email per card",
+	);
+	const totalSubplanLoops = [...planNodes(plan)]
+		.filter(
+			(node) =>
+				"Parent Relationship" in node &&
+				node["Parent Relationship"] === "SubPlan",
+		)
+		.reduce((total, node) => total + node["Actual Loops"], 0);
+	assert.ok(
+		totalSubplanLoops <= 20,
+		`expected set-based review card resolution with <= 20 total SubPlan loops, got ${totalSubplanLoops}`,
+	);
 });
