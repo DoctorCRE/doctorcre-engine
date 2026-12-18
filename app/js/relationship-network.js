@@ -9,7 +9,7 @@ import {
 import { participants } from "./ui-relationship-shapes.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { icon, popover } from "./ui-primitives.generated.js";
-import { mountLocalTicker } from './visibility-poll.mjs';
+import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { TOUCH_LAYOUT } from "./touch-layout.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
 import {
@@ -17,7 +17,7 @@ import {
   mountLiveRefresh,
   readWithDeadline,
   updatedLabel,
-} from "./auto-refresh.mjs";
+} from "./ui-auto-refresh.generated.js";
 import {
   NODE_LABELS,
   nodeMeta,

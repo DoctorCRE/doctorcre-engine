@@ -7,7 +7,7 @@ import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-re
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 const { isAppRepository }: { isAppRepository(value: unknown): boolean } = await import(
-  "../js/repository-identity.mjs" satisfies string
+  "./repository-identity.ts" satisfies string
 );
 
 export async function observeActionLink(assetUrl: string) {

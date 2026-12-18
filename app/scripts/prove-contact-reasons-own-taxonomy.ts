@@ -296,9 +296,9 @@ export async function prove({
       if (!response.ok()) failures.push(`asset HTTP ${response.status()}`);
     });
     await page.goto(`${origin}/__contact-taxonomy-proof__`);
-    const assertions = await exerciseContactReasons(page, `${origin}/js/contact-reasons.mjs`);
+    const assertions = await exerciseContactReasons(page, `${origin}/js/ui-contact-reasons.generated.js`);
     assert.deepEqual(failures, []);
-    assert.ok(moduleUrls.has(`${origin}/js/ui-reasons.generated.js`), "deployed renderer was not loaded");
+    assert.ok(moduleUrls.has(`${origin}/js/ui-contact-reasons.generated.js`), "deployed renderer was not loaded");
     return { origin, release, required_revision: required, module_urls: [...moduleUrls], assertions, requests };
   };
   try {

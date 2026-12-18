@@ -6,8 +6,8 @@ export { centralInstant, tomorrowCentral } from "./central-time";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { requireEmailActionReceipt } from "../../js/email-action-receipt.mjs";
 import { DealPicker } from "./deal-picker";
+import { requireEmailActionReceipt } from "./js/email-action-receipt.ts";
 
 type Row = {
   id: string;

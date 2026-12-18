@@ -2,8 +2,7 @@ import { handlePortalHost } from "./portal/shell.ts";
 import { handleShareHost } from "./share-host.js";
 import { routeContract, routeKey, actionLinkRoute, isRetiredPage, isLegacyDirectoryRef } from "../js/routes.js";
 import { appShellMarkup } from '../js/navigation.js';
-import { isEngineDealDetail } from '../js/local-deals-model.js';
-import { addDealDate, dealParty, decideDealDate, leadSaveBody, phaseUndo, readActionLinkTarget, readEngineBoard } from './engine-wire.ts';
+import { addDealDate, dealParty, decideDealDate, isEngineDealDetail, leadSaveBody, phaseUndo, readActionLinkTarget, readEngineBoard } from './engine-wire.ts';
 import {
   claudeCookieHeader, claudePolicy, claudeRoute, hasRequestBody, isSameOriginRedirect,
 } from './own-claude.ts';

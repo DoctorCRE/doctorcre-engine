@@ -15,13 +15,13 @@ import { formatCalendarDate } from './visual-system.js';
  * staging; one may be passed directly for isolated client tests.
  */
 import { uuidv4 } from './uuid.js';
-import { fetchRead, readWithDeadline } from './current-read.mjs';
-import { createMcpRequests, unknownMcpOutcome } from './mcp-requests.mjs';
+import { fetchRead, readWithDeadline } from './ui-current-read.generated.js';
+import { createMcpRequests, unknownMcpOutcome } from './ui-mcp-requests.generated.js';
 import { observeDocClient } from './doc-context.js';
-import { createEngagementWriter } from './prospect-engagement.mjs';
-import { requireEmailActionReceipt } from './email-action-receipt.mjs';
-import { classifyCommandOutcome, pendingCommand, performCommand } from './command-feedback.mjs';
-import { createRetainedCommands } from './retained-commands.mjs';
+import { createEngagementWriter } from './ui-prospect-engagement.generated.js';
+import { requireEmailActionReceipt } from './ui-email-action-receipt.generated.js';
+import { classifyCommandOutcome, pendingCommand, performCommand } from './ui-command-feedback.generated.js';
+import { createRetainedCommands } from './ui-retained-commands.generated.js';
 import { parseChangesPage, parseEnginePreference, parseMarkedUpdates, parseUpdates, parseUpdatesCount } from './notifications-model.js';
 
 // Verified pre-commit refusals from new-deal and its argument/subject checks
@@ -41,7 +41,7 @@ const clientCopyFile = (deal, snapshot) => `${clientCopyPath(deal)}/${encodeURIC
 const installmentsPath = deal => `/api/engine/deals/${encodeURIComponent(deal)}/commission-installments`;
 
 export { dealTypeLabel } from './client.js';
-export { createCurrentRead } from './current-read.mjs';
+export { createCurrentRead } from './ui-current-read.generated.js';
 export { authorLabel, fetchRead };
 
 /**

@@ -1,6 +1,6 @@
 import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
-import { mountLocalTicker } from './visibility-poll.mjs';
-import { fetchRead, mountAutoRefresh } from "./auto-refresh.mjs";
+import { mountLocalTicker } from './ui-visibility-poll.generated.js';
+import { fetchRead, mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 import {
   APP_READ_ID, INTEGRATION_GAPS, PROVIDER_LINKS, REFUSAL_SENTENCE,
   readSnapshot, snapshotFromReads, appCheckText, statusHeadline, writeSnapshot,

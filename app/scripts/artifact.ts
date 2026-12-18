@@ -7,10 +7,10 @@ import { parse as parseJavaScript } from "@babel/parser";
 import { init, parse } from "es-module-lexer";
 import { transform } from "esbuild";
 import tarStream from "tar-stream";
-import { APP_REPOSITORY, isAppRepository } from "../js/repository-identity.mjs";
 import { assetBudget } from "./asset-budget.ts";
 import { ASSET_VERSIONS, versionAssets } from "./asset-versions.ts";
 import { offlineTourShell } from "./offline-tour-shell.ts";
+import { APP_REPOSITORY, isAppRepository } from "./repository-identity.ts";
 import {
   isSharedSource,
   isUiAsset,

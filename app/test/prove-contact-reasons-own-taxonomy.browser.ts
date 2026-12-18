@@ -6,20 +6,6 @@ import { z } from "zod";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
-type FixtureAssetLoader = {
-  loadFixtureAssets(input: { root: string; manifest: Map<string, string> }): ReturnType<typeof proofAssetSnapshot>;
-};
-function isFixtureAssetLoader(value: unknown): value is FixtureAssetLoader {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "loadFixtureAssets" in value &&
-    typeof value.loadFixtureAssets === "function"
-  );
-}
-const loader: unknown = await import(new URL("../scripts/fixture-assets.ts", import.meta.url).href);
-if (!isFixtureAssetLoader(loader)) throw new Error("Missing fixture asset loader");
-const { loadFixtureAssets } = loader;
 const receiptSchema = z.object({
   origin: z.string(),
   release: z.object({ source_commit: z.string() }),
@@ -30,11 +16,6 @@ const receiptSchema = z.object({
 const exec = promisify(execFile);
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const snapshot = await proofAssetSnapshot();
-for (const [key, value] of await loadFixtureAssets({
-  root: process.cwd(),
-  manifest: new Map([["/js/contact-reasons.mjs", "js/contact-reasons.mjs"]]),
-}))
-  snapshot.set(key, value);
 for (const mode of [
   "valid",
   "missing-export",
@@ -56,7 +37,7 @@ for (const mode of [
         source_commit: mode === "missing-revision" ? null : mode === "stale-release" ? "1".repeat(40) : revision,
       }),
     });
-    const key = "/js/contact-reasons.mjs";
+    const key = "/js/ui-contact-reasons.generated.js";
     if (mode === "protected") routes.set(key, { status: 403, body: "protected" });
     if (mode === "sign-in") routes.set(key, { contentType: "text/html", body: "<form>Sign in</form>" });
     if (mode === "timeout") routes.set(key, { hold: "timeout" });
@@ -66,7 +47,7 @@ for (const mode of [
       const asset = snapshot.get(key);
       if (!asset) throw new Error("Missing contact taxonomy fixture asset");
       const source = asset.body.toString();
-      const body = source.replace("Object.hasOwn(sources,row.source)", "sources[row.source]");
+      const body = source.replace(/Object\.hasOwn\(([^,()]+),([^()]+)\.source\)/, "$1[$2.source]");
       assert.notEqual(body, source, "negative fixture removes own-source admission");
       routes.set(key, { ...asset, body });
     }
@@ -88,7 +69,7 @@ for (const mode of [
       assert.equal(receipt.origin, origin);
       assert.equal(receipt.release.source_commit, revision);
       assert.equal(receipt.assertions.length, 7);
-      assert.ok(receipt.module_urls.some((url) => url.endsWith("/js/ui-reasons.generated.js")));
+      assert.ok(receipt.module_urls.some((url) => url.endsWith("/js/ui-contact-reasons.generated.js")));
       assert.ok(receipt.requests <= 40);
     } else {
       await assert.rejects(exec(process.execPath, command, { timeout: 15000 }), (error: unknown) => {

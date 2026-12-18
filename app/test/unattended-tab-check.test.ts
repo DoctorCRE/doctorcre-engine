@@ -18,8 +18,8 @@ function isAutoRefresh(value: unknown): value is AutoRefresh {
     typeof value.mountAutoRefresh === "function"
   );
 }
-const autoRefresh: unknown = await import(import.meta.resolve("../js/auto-refresh.mjs"));
-if (!isAutoRefresh(autoRefresh)) throw new Error("Missing expected exports from ../js/auto-refresh.mjs");
+const autoRefresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
+if (!isAutoRefresh(autoRefresh)) throw new Error("Missing expected exports from ../src/ui/js/auto-refresh.ts");
 const { mountAutoRefresh } = autoRefresh;
 
 type VisibilityPoll = {
@@ -33,8 +33,8 @@ function isVisibilityPoll(value: unknown): value is VisibilityPoll {
     typeof value.mountVisibilityPoll === "function"
   );
 }
-const visibilityPoll: unknown = await import(import.meta.resolve("../js/visibility-poll.mjs"));
-if (!isVisibilityPoll(visibilityPoll)) throw new Error("Missing expected exports from ../js/visibility-poll.mjs");
+const visibilityPoll: unknown = await import(import.meta.resolve("../src/ui/js/visibility-poll.ts"));
+if (!isVisibilityPoll(visibilityPoll)) throw new Error("Missing expected exports from ../src/ui/js/visibility-poll.ts");
 const { mountVisibilityPoll } = visibilityPoll;
 
 function clock() {

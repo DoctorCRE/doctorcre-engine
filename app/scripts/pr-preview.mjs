@@ -1,4 +1,4 @@
-import { APP_REPOSITORY, isAppRepository } from '../js/repository-identity.mjs';
+import { APP_REPOSITORY, isAppRepository } from './repository-identity.ts';
 import { temporaryDirectory } from './temp-directory.ts';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';

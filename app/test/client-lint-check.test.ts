@@ -109,7 +109,7 @@ test("an inline reason allows one audited callback and does not allow the next",
   assert.equal(required(required(reports(result.stdout)[0]).messages[0]).line, 3);
 });
 
-for (const path of ["js/read-budget.mjs", "js/request-budget.mjs"]) {
+for (const path of ["src/ui/js/read-budget.ts", "src/ui/js/request-budget.ts"]) {
   test(`unrelated timers remain forbidden in ${path}`, () => {
     assert.equal(lint("setTimeout(() => {}, 1);", path).status, 1);
   });

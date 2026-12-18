@@ -1,4 +1,4 @@
-import { escapeText as esc } from './change-receipts.mjs';
+import { escapeText as esc } from './ui-change-receipts.generated.js';
 
 function phoneParts(phone) {
   const extension = phone.match(/(?:extension|ext\.?|x|#)\s*(\d+)\s*$/i);

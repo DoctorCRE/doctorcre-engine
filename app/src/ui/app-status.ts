@@ -12,7 +12,7 @@ type StatusModel = {
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
 async function readRelease(refusal: string): Promise<Release> {
-  const { fetchRead } = await sibling("./auto-refresh.mjs");
+  const { fetchRead } = await import("./js/current-read.ts");
   try {
     const response: Response = await fetchRead("/app-release", {
       headers: { accept: "application/json" },
@@ -45,8 +45,8 @@ function releaseFacts(payload: unknown): ReleaseFacts {
 }
 
 async function readSender() {
+  const { fetchRead } = await import("./js/current-read.ts");
   try {
-    const { fetchRead } = await sibling("./auto-refresh.mjs");
     const response: Response = await fetchRead("/api/engine/reply-drafts/sender", {
       cache: "no-store",
       headers: { accept: "application/json" },

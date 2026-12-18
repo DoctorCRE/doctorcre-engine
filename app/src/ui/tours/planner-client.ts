@@ -1,5 +1,5 @@
-import { readWithDeadline } from "../../../js/auto-refresh.mjs";
 import { type SessionFetch, sessionFetch } from "../../../js/private-session.js";
+import { readWithDeadline } from "../js/auto-refresh.ts";
 
 const recordId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

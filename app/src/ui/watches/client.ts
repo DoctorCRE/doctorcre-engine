@@ -11,7 +11,7 @@ const object = (value: unknown): value is Record<string, unknown> => typeof valu
 export function createWatchClient(transport?: Transport) {
   return async (verb: string, args: Subject & object, signal: AbortSignal): Promise<Outcome> => {
     try {
-      const send = transport ?? (await import(new URL("./mcp-requests.mjs", import.meta.url).href)).createMcpRequests();
+      const send = transport ?? (await import("../js/mcp-requests.ts")).createMcpRequests();
       const result: unknown = await send(verb, args, { signal, timeoutMs: 10000 });
       if (!object(result)) return { kind: "unknown" };
       if (result.kind === "authorization") return { kind: "denied" };

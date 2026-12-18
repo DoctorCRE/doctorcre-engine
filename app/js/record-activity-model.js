@@ -1,5 +1,5 @@
 import { emailActivity, isEmailActivity } from './ui-plain-activity.generated.js';
-import { compareInstants } from './change-receipts.mjs';
+import { compareInstants } from './ui-change-receipts.generated.js';
 import { partnerName } from './visual-system.js';
 import { clientNoteText } from './workspace-business-model.js';
 import { knownAuthor } from './client.js';

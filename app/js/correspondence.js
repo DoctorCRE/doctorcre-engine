@@ -1,4 +1,4 @@
-import { newestFirst } from './change-receipts.mjs';
+import { newestFirst } from './ui-change-receipts.generated.js';
 import { sourceTime } from './email-source-line.js';
 import { meetingEvidence, unavailableEvidence } from './correspondence-model.js';
 export const emailSubject = value => {

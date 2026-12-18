@@ -13,8 +13,9 @@ function isEntryDetailsModule(value: unknown): value is EntryDetailsModule {
     typeof value.entryDetailsHtml === "function"
   );
 }
-const entryDetailsModule: unknown = await import(import.meta.resolve("../js/entry-details.mjs"));
-if (!isEntryDetailsModule(entryDetailsModule)) throw new Error("Missing expected exports from ../js/entry-details.mjs");
+const entryDetailsModule: unknown = await import(import.meta.resolve("../src/ui/js/entry-details.ts"));
+if (!isEntryDetailsModule(entryDetailsModule))
+  throw new Error("Missing expected exports from ../src/ui/js/entry-details.ts");
 const { entryDetailsHtml } = entryDetailsModule;
 
 test("notes preview one sentence and expand the escaped, complete original entry", () => {

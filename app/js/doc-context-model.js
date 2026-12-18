@@ -1,5 +1,5 @@
 import { businessDay, isoTimestamp, parseBusinessDate, parseTimestamp } from './business-date.js';
-import { compareInstants } from './change-receipts.mjs';
+import { compareInstants } from './ui-change-receipts.generated.js';
 import { leadName } from './leads-model.js';
 import { partnerName, withoutRecordCodes } from './visual-system.js';
 // App-owned, ephemeral context. Values come from the same authorized responses

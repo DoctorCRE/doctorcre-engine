@@ -1,13 +1,13 @@
 import { dealsSaveToEngine } from './boot-mode.js';
 import { PHASE_BY_SLUG, phaseLabel } from './client.js';
 import { privateSession } from './private-session.js';
-import { createPageBudget } from './read-budget.mjs';
-import { mountLocalTicker } from './visibility-poll.mjs';
-import { createRetainedCommands } from './retained-commands.mjs';
+import { createPageBudget } from './ui-read-budget.generated.js';
+import { mountLocalTicker } from './ui-visibility-poll.generated.js';
+import { createRetainedCommands } from './ui-retained-commands.generated.js';
 import { callChangeText, dayLabel } from './call-change-words.js';
 import { requestCompanion, CALL_MODE_URL, CALL_MODE_HEADER, CALL_MODE_STATES } from './post-call-client.js';
-import { compareInstants } from './change-receipts.mjs';
-import { mountVisibilityPoll } from './visibility-poll.mjs';
+import { compareInstants } from './ui-change-receipts.generated.js';
+import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
 
 export { CALL_MODE_URL, CALL_MODE_HEADER };
 /** get-call-context refuses more than this many deal ids in one request. */

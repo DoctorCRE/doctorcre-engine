@@ -1,7 +1,7 @@
 import { BUSINESS_TIME_ZONE } from './business-date.js';
 import { createClient } from './client.js';
 import { invoiceReturnPath, resolveDealroomBoot } from './boot-mode.js';
-import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from './auto-refresh.mjs';
+import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from './ui-auto-refresh.generated.js';
 import { mountLiveRefresh as subscribeLive } from './ui-live-channel.generated.js';
 import { mountCommissionInstallment } from './ui-commission-installment.generated.js';
 import { openDoc, setDocFocus } from './ui-doc-companion.generated.js';

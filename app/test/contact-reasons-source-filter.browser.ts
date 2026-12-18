@@ -27,6 +27,6 @@ for (const width of [390, 1280])
       const page = await browser.newPage({ viewport: { width, height: 1000 }, colorScheme: theme });
       await routeLeads(page);
       await componentDocument(page, "http://localhost", { owner: "source filter" });
-      const assertions = await exerciseSourceFilter(page, "http://localhost/js/contact-reasons.mjs");
+      const assertions = await exerciseSourceFilter(page, "http://localhost/js/ui-contact-reasons.generated.js");
       assert.equal(assertions.length, 9);
     });

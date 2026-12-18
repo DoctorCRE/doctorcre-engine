@@ -1,9 +1,9 @@
 import { leadTimestamp } from "./leads-model.js";
-import { readWithDeadline } from "./current-read.mjs";
+import { readWithDeadline } from "./ui-current-read.generated.js";
 import { fetchPartnerIdentity, sessionFetch } from './private-session.js';
 import { observeDocClient } from './doc-context.js';
-import { createMcpRequests, unknownMcpOutcome } from "./mcp-requests.mjs";
-import { createEngagementWriter } from './prospect-engagement.mjs';
+import { createMcpRequests, unknownMcpOutcome } from "./ui-mcp-requests.generated.js";
+import { createEngagementWriter } from './ui-prospect-engagement.generated.js';
 import { readLeadWorkspace, requireLeadProjection as projection, validateLeadRow } from "./ui-record-contracts.generated.js";
 
 /** A deliberately small MCP client for Home reads and the versioned Leads workspace.

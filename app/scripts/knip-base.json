@@ -44,6 +44,7 @@
     "js/theme-boot.js",
     "js/toast.d.ts",
     "js/touch-layout.d.ts",
+    "js/uuid.d.ts",
     "js/visual-system.d.ts",
     "js/workspace-business-model.d.ts",
     "js/workspace-business.js",

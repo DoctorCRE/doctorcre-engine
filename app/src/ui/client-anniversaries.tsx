@@ -123,11 +123,16 @@ function parseClientAnniversaries(v: unknown): Snapshot {
 }
 
 async function fetchAnniversaries(path: string, signal?: AbortSignal, fetchImpl?: typeof fetch): Promise<Response> {
-  const { fetchRead } = await sibling("./auto-refresh.mjs");
+  const { fetchRead } = await sibling("./ui-current-read.generated.js");
   const request = fetchImpl ?? (await sibling("./private-session.js")).sessionFetch;
   return fetchRead(
     path,
-    { credentials: "same-origin", cache: "no-store", signal, headers: { accept: "application/json" } },
+    {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+      headers: { accept: "application/json" },
+    },
     { fetchImpl: request },
   );
 }

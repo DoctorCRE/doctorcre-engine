@@ -69,7 +69,7 @@ for (const width of [390, 1280])
           { signal: window.taxonomyObserver.signal },
         );
       });
-      const assertions = await exerciseContactReasons(page, "http://localhost/js/contact-reasons.mjs");
+      const assertions = await exerciseContactReasons(page, "http://localhost/js/ui-contact-reasons.generated.js");
       assert.ok(assertions.includes("retired session ignores late results"));
       const transitions = await page.evaluate(() => window.taxonomyTransitions);
       for (const source of ["constructor", "toString", "__proto__"]) {

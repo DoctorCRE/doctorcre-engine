@@ -25,7 +25,7 @@ export async function exerciseSourceFilter(page: Page, moduleUrl: string) {
   assert.deepEqual([...new Set(fixture.cards.map((row) => row.source))].sort(), ["nppes", "pecos"]);
   await page.evaluate(
     async ({ fixture }) => {
-      const { mountContactReasons } = await import("/js/contact-reasons.mjs" satisfies string);
+      const { mountContactReasons } = await import("/js/ui-contact-reasons.generated.js" satisfies string);
       document.body.innerHTML = '<main id="source-proof"></main>';
       const probe: Omit<SourceProof, "mount" | "resolve"> & Partial<Pick<SourceProof, "mount" | "resolve">> = {
         fixture,
@@ -213,7 +213,7 @@ export async function prove({
       });
     });
     await page.goto(`${origin}/__source-proof__`);
-    const assertions = await observe(page, `${origin}/js/contact-reasons.mjs`);
+    const assertions = await observe(page, `${origin}/js/ui-contact-reasons.generated.js`);
     const after = await readAppRelease(origin, { timeoutMs });
     assert.equal(after.source_commit, before.source_commit, "release changed during observation");
     return {

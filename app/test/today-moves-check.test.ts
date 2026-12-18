@@ -12,8 +12,8 @@ function isChangeReceipts(value: unknown): value is ChangeReceipts {
     typeof value.receiptsAnnouncement === "function"
   );
 }
-const changeReceipts: unknown = await import(import.meta.resolve("../js/change-receipts.mjs"));
-if (!isChangeReceipts(changeReceipts)) throw new Error("Missing expected exports from ../js/change-receipts.mjs");
+const changeReceipts: unknown = await import(import.meta.resolve("../src/ui/js/change-receipts.ts"));
+if (!isChangeReceipts(changeReceipts)) throw new Error("Missing expected exports from ../src/ui/js/change-receipts.ts");
 const { receiptsAnnouncement } = changeReceipts;
 
 type TodayMoves = {
@@ -30,8 +30,8 @@ function isTodayMoves(value: unknown): value is TodayMoves {
     Array.isArray(value.MOVE_FIELDS)
   );
 }
-const todayMoves: unknown = await import(import.meta.resolve("../js/today-moves.mjs"));
-if (!isTodayMoves(todayMoves)) throw new Error("Missing expected exports from ../js/today-moves.mjs");
+const todayMoves: unknown = await import(import.meta.resolve("../src/ui/js/today-moves.ts"));
+if (!isTodayMoves(todayMoves)) throw new Error("Missing expected exports from ../src/ui/js/today-moves.ts");
 const { todayMove, MOVE_FIELDS } = todayMoves;
 
 const now = Date.parse("2026-10-01T15:00:00Z");

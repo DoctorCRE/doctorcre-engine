@@ -80,9 +80,9 @@ function isCommandFeedbackModule(value: unknown): value is CommandFeedbackModule
     typeof value.commandMessage === "function"
   );
 }
-const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 if (!isCommandFeedbackModule(commandFeedbackModule))
-  throw new Error("Missing expected exports from ../js/command-feedback.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { beginCommand, settleCommand, classifyCommandOutcome, commandMessage } = commandFeedbackModule;
 
 const bundle = await uiBundle((path) => readFile(new URL(`../${path}`, import.meta.url), "utf8"), FORM_ENTRY);
@@ -138,9 +138,9 @@ function isRetainedCommandsModule(value: unknown): value is RetainedCommandsModu
     typeof value.createRetainedCommands === "function"
   );
 }
-const retainedCommandsModule: unknown = await import(import.meta.resolve("../js/retained-commands.mjs"));
+const retainedCommandsModule: unknown = await import(import.meta.resolve("../src/ui/js/retained-commands.ts"));
 if (!isRetainedCommandsModule(retainedCommandsModule))
-  throw new Error("Missing expected exports from ../js/retained-commands.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
 const { createRetainedCommands } = retainedCommandsModule;
 
 const fixture: unknown = JSON.parse(

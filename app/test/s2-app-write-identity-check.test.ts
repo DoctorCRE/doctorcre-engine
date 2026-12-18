@@ -99,8 +99,9 @@ function isCommandFeedback(value: unknown): value is CommandFeedback {
     typeof value.commandMessage === "function"
   );
 }
-const commandFeedback: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
-if (!isCommandFeedback(commandFeedback)) throw new Error("Missing expected exports from ../js/command-feedback.mjs");
+const commandFeedback: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
+if (!isCommandFeedback(commandFeedback))
+  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { performCommand, pendingCommand, commandMessage } = commandFeedback;
 
 type RetainedCommandsModule = {
@@ -114,9 +115,9 @@ function isRetainedCommandsModule(value: unknown): value is RetainedCommandsModu
     typeof value.createRetainedCommands === "function"
   );
 }
-const retainedCommandsModule: unknown = await import(import.meta.resolve("../js/retained-commands.mjs"));
+const retainedCommandsModule: unknown = await import(import.meta.resolve("../src/ui/js/retained-commands.ts"));
 if (!isRetainedCommandsModule(retainedCommandsModule))
-  throw new Error("Missing expected exports from ../js/retained-commands.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
 const { createRetainedCommands } = retainedCommandsModule;
 
 const drafts: DraftCase[] = [

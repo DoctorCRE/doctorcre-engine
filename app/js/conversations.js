@@ -1,10 +1,10 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
-import { createPageBudget } from './read-budget.mjs';
+import { createPageBudget } from './ui-read-budget.generated.js';
 import { mountAnswerBlocks, disposeAnswerBlocks } from './ui-answers.generated.js';
 import { selectDocRecord } from './doc-context.js';
-import { mountAutoRefresh, readWithDeadline, updatedLabel } from "./auto-refresh.mjs";
+import { mountAutoRefresh, readWithDeadline, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { createCommandDock } from "./command-dock.js";
-import { performCommand } from "./command-feedback.mjs";
+import { performCommand } from "./ui-command-feedback.generated.js";
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
 import { mountPrefs } from "./shell.js";

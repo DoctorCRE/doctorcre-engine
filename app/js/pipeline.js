@@ -2,7 +2,7 @@ import { dom, revealHorizontalChild, sameChildren } from "./ui-dom.generated.js"
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from './ui-page-placeholders.generated.js';
 import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from './offline-tour-session.js';
-import { createMcpRequests } from './mcp-requests.mjs';
+import { createMcpRequests } from './ui-mcp-requests.generated.js';
 import { dealPath, disclosureChevron, pathQuestion } from './ui-deal-path.generated.js';
 import { workCardNode } from './work-card.js';
 import { bindCardQuickMenu } from './ui-card-menu.generated.js';
@@ -13,7 +13,7 @@ import {
   missingNextStep, dealItemNodes, renderEndedDealList, invoiceCloseNodes, overdueFlagNode, phaseReceiptNodes, stepText,
 } from './deal-items.js';
 import { OWNER_FILTERS } from './owner-filters.js';
-import { engagementWriterFor } from './prospect-engagement.mjs';
+import { engagementWriterFor } from './ui-prospect-engagement.generated.js';
 import { showToast } from './toast.js';
 import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { openDoc } from './ui-doc-companion.generated.js';
@@ -22,12 +22,12 @@ import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
 import { pageDocContext, selectDocRecord, setDocFilters, publishDocRead } from './doc-context.js';
 import { createCommandDock } from './command-dock.js';
-import { readWithDeadline, updatedLabel } from './auto-refresh.mjs';
-import { fetchRead } from './current-read.mjs';
-import { preserveBoardFocus } from './board-focus.mjs';
+import { readWithDeadline, updatedLabel } from './ui-auto-refresh.generated.js';
+import { fetchRead } from './ui-current-read.generated.js';
+import { preserveBoardFocus } from './ui-board-focus.generated.js';
 import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
-import { performCommand as sendCommand, pendingCommand } from './command-feedback.mjs';
+import { performCommand as sendCommand, pendingCommand } from './ui-command-feedback.generated.js';
 import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
 import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from './correspondence.js';
 import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
@@ -38,14 +38,14 @@ import { formatCalendarDate } from './visual-system.js';
 import { BUSINESS_TIME_ZONE, businessDay } from './business-date.js';
 import {
   createBoardSync, batchTouchesBoard, createLiveRefreshGate, HEALTH, SYNC_STATES,
-} from './board-sync.mjs';
+} from './ui-board-sync.generated.js';
 import {
   cellKey, createPhaseObserver, performFieldWrite as writeField, unresolvedFieldWrites, fieldWriteMessage, nextCellBase, prepareAutomaticPhaseUndo,
-} from './field-write-reconciliation.mjs';
+} from './ui-field-write-reconciliation.generated.js';
 import {
   compareInstants, escapeText, fieldLabel, readableValue, ingestChangeEvents, receiptViews, receiptListNodes,
   receiptsSignature, createFeedProgress, observeChangeBatch, performUndo as sendUndo,
-} from './change-receipts.mjs';
+} from './ui-change-receipts.generated.js';
 import {
   CLOSED_SLUG, COLUMNS, OPEN_COLUMNS, closedColumnCaption, columnBySlug, columnByValue,
   boardColumnLabel, boardHeadline, columnLabel, completionPlan, groupByColumn, keyboardTarget,
@@ -64,7 +64,7 @@ import {
 } from './deal-timeline.js';
 import { uuidv4 } from './uuid.js';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
-import { mountVisibilityPoll } from './visibility-poll.mjs';
+import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
 import { mountDealsBoardControls } from './ui-deals-board-controls.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
 import { pageScroller, TOUCH_LAYOUT } from './touch-layout.js';

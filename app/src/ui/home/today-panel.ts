@@ -71,7 +71,7 @@ export async function mountHomeTodayPanel(
       };
     },
   ] = await Promise.all([
-    Promise.all([sibling("./current-read.mjs"), sibling("./private-session.js")]).then(([read, session]) => ({
+    Promise.all([import("../js/current-read.ts"), sibling("./private-session.js")]).then(([read, session]) => ({
       readWithDeadline: read.readWithDeadline,
       sessionFetch: session.sessionFetch,
     })),

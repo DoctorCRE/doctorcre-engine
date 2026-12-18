@@ -20,10 +20,6 @@ export const UI_SOURCE_EXTRAS: ReadonlySet<string> = new Set([
   "js/boot-mode.js",
   "js/business-date.js",
   "js/routes.js",
-  "js/read-budget.mjs",
-  "js/email-action-receipt.mjs",
-  "js/visibility-poll.mjs",
-  "js/read-on-resume.mjs",
   PORTAL_DEAL,
   "src/portal/documents.ts",
   "src/portal/home.ts",
@@ -59,6 +55,24 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-tour-property-panel": "tours/property-panel",
   "ui-tour-day-store": "tours/day-store",
   "ui-tour-day-recorder": "tours/day-recorder",
+  "ui-auto-refresh": "js/auto-refresh",
+  "ui-board-focus": "js/board-focus",
+  "ui-board-sync": "js/board-sync",
+  "ui-change-receipts": "js/change-receipts",
+  "ui-command-feedback": "js/command-feedback",
+  "ui-contact-reasons": "js/contact-reasons",
+  "ui-current-read": "js/current-read",
+  "ui-email-action-receipt": "js/email-action-receipt",
+  "ui-entry-details": "js/entry-details",
+  "ui-field-write-reconciliation": "js/field-write-reconciliation",
+  "ui-mcp-requests": "js/mcp-requests",
+  "ui-prospect-engagement": "js/prospect-engagement",
+  "ui-read-budget": "js/read-budget",
+  "ui-read-on-resume": "js/read-on-resume",
+  "ui-request-budget": "js/request-budget",
+  "ui-retained-commands": "js/retained-commands",
+  "ui-today-moves": "js/today-moves",
+  "ui-visibility-poll": "js/visibility-poll",
   "ui-phone-push": "phone-push",
   "ui-app-status": "app-status",
   "ui-phone-call-recovery": "phone-call-recovery",
@@ -166,6 +180,9 @@ const WORKERS = { "public-shell/sw.js": "service-worker", "tours/day-sw.js": "to
 export const UI_WORKER_ASSETS = Object.keys(WORKERS);
 export const isUiAsset = (path: string) => Object.hasOwn(WORKERS, path) || /^js\/ui-[^/]*\.generated\.js$/.test(path);
 const TOURS = `${UI_SOURCE}/tours/`;
+const SHARED_JS = `${UI_SOURCE}/js/`;
+const isSharedJsEntry = (path: string) => path.startsWith("js/");
+type ExternalizeMode = "none" | "shared-js" | "all-ui-entries";
 
 function onlyOutput(result: Build): Buffer {
   const [file] = result.outputFiles;
@@ -179,19 +196,31 @@ export async function uiBundle(readSource: ReadSource, entry = UI_ENTRY, options
 
 export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buffer>> {
   const standaloneNames = [...STANDALONE_UI_ENTRIES];
-  // Run independent esbuild passes concurrently; the PDF worker bundles pre-minified pdfjs-dist so skipping esbuild minify avoids stalling cold fixture builds.
-  const [result, standaloneResults, portalDeal, ...workers] = await Promise.all([
-    buildUi(readSource, {
-      entryPoints: Object.fromEntries(
-        Object.entries(UI_ENTRIES)
-          .filter(([name]) => !STANDALONE_UI_ENTRIES.has(name))
-          .map(([name, path]) => [name, `${UI_SOURCE}/${path}`]),
-      ),
-      splitting: true,
-      outdir: "js",
-      entryNames: "[name].generated",
-      chunkNames: "ui-shared-[hash].generated",
-    }),
+  const entryList = Object.entries(UI_ENTRIES);
+  const sharedJsEntries = entryList.filter(([, path]) => isSharedJsEntry(path));
+  const splitEntries = entryList.filter(([name, path]) => !STANDALONE_UI_ENTRIES.has(name) && !isSharedJsEntry(path));
+  // Run independent esbuild passes concurrently; shared src/ui/js helpers emit 1-to-1 outside the splitting graph so lightweight pages stay within their asset budgets, and the PDF worker skips full minify on pre-minified pdfjs-dist.
+  const [result, sharedJsResult, standaloneResults, portalDeal, ...workers] = await Promise.all([
+    buildUi(
+      readSource,
+      {
+        entryPoints: Object.fromEntries(splitEntries.map(([name, path]) => [name, `${UI_SOURCE}/${path}`])),
+        splitting: true,
+        outdir: "js",
+        entryNames: "[name].generated",
+        chunkNames: "ui-shared-[hash].generated",
+      },
+      "shared-js",
+    ),
+    buildUi(
+      readSource,
+      {
+        entryPoints: Object.fromEntries(sharedJsEntries.map(([name, path]) => [name, `${UI_SOURCE}/${path}`])),
+        outdir: "js",
+        entryNames: "[name].generated",
+      },
+      "all-ui-entries",
+    ),
     Promise.all(
       standaloneNames.map((name) =>
         uiBundle(
@@ -207,7 +236,7 @@ export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buff
     ),
   ]);
   const assets = new Map(
-    result.outputFiles.map((file): [string, Buffer] => [
+    [...result.outputFiles, ...sharedJsResult.outputFiles].map((file): [string, Buffer] => [
       posix.relative(INSTALL, file.path),
       Buffer.from(file.contents),
     ]),
@@ -228,7 +257,37 @@ export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buff
 const errorField = (error: unknown, field: "code" | "message") =>
   typeof error === "object" && error !== null && field in error ? Reflect.get(error, field) : undefined;
 
-async function buildUi(readSource: ReadSource, options: BuildOptions): Promise<Build> {
+function externalUiPath(
+  kind: string,
+  importer: string,
+  base: string,
+  externalEntries: ReadonlyMap<string, string> | undefined,
+): string | undefined {
+  if (base === "js/live-client.js") return "./live-client.js";
+  // Tour pages and shared UI js modules share the shell's module instances, such as the private session and Doc context.
+  if ((importer.startsWith(TOURS) || importer.startsWith(SHARED_JS)) && /^js\/[^/]+\.m?js$/.test(base)) {
+    return `./${base.slice(3)}`;
+  }
+  if (kind === "entry-point") return undefined;
+  // The shell owns the tab's one socket; a bundled copy would hold an empty second tab map.
+  if (base.replace(/\.ts$/, "") === LIVE_CHANNEL) return `./${LIVE_CHANNEL_ENTRY}.generated.js`;
+  const entryName = externalEntries?.get(base.replace(/\.tsx?$/, ""));
+  return entryName ? `./${entryName}.generated.js` : undefined;
+}
+
+async function buildUi(
+  readSource: ReadSource,
+  options: BuildOptions,
+  externalize: ExternalizeMode = "none",
+): Promise<Build> {
+  const externalEntries =
+    externalize === "none"
+      ? undefined
+      : new Map(
+          Object.entries(UI_ENTRIES)
+            .filter(([, path]) => externalize === "all-ui-entries" || isSharedJsEntry(path))
+            .map(([name, path]) => [`${UI_SOURCE}/${path}`, name]),
+        );
   const read = async (path: string) => {
     try {
       const source = await readSource(path);
@@ -266,15 +325,8 @@ async function buildUi(readSource: ReadSource, options: BuildOptions): Promise<B
           args.kind === "entry-point"
             ? posix.normalize(args.path)
             : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
-        if (base === "js/live-client.js") return { path: "./live-client.js", external: true };
-        // Tour pages share the shell's module instances, such as the private session and Doc context.
-        if (args.importer.startsWith(TOURS) && /^js\/[^/]+\.m?js$/.test(base)) {
-          return { path: `./${base.slice(3)}`, external: true };
-        }
-        // The shell owns the tab's one socket; a bundled copy would hold an empty second tab map.
-        if (args.kind !== "entry-point" && base.replace(/\.ts$/, "") === LIVE_CHANNEL) {
-          return { path: `./${LIVE_CHANNEL_ENTRY}.generated.js`, external: true };
-        }
+        const external = externalUiPath(args.kind, args.importer, base, externalEntries);
+        if (external) return { path: external, external: true };
         if (UI_SOURCE_EXTRAS.has(base)) {
           const contents = await read(base);
           if (contents !== null) return { path: base, namespace: "ui-source", pluginData: contents };

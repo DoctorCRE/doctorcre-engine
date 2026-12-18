@@ -1,4 +1,4 @@
-import { newestFirst } from './change-receipts.mjs';
+import { newestFirst } from './ui-change-receipts.generated.js';
 import { noteText } from './pipeline-model.js';
 import { attentionReason, overdueSince } from './deal-review-model.js';
 import { parseTimestamp } from './business-date.js';

@@ -16,7 +16,7 @@ export async function checkUiCopy(paths) {
       for (const entry of await readdir(path)) if (entry !== 'vendor') await check(join(path, entry));
     } else if (extensions.has(extname(path))) {
       const source = await readFile(path, 'utf8');
-      if (basename(path) === 'today-moves.mjs') {
+      if (basename(path) === 'today-moves.ts') {
         const { MOVE_FIELDS, todayMove } = await import(pathToFileURL(resolve(path)).href);
         const sentinel = 'internal_value_123';
         for (const field of [...MOVE_FIELDS, 'unknown_internal_field']) for (const value of [sentinel, { internal_key:sentinel, id:'abc' }]) {

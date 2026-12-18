@@ -675,6 +675,23 @@ async function app(
         contentType: path.endsWith(".html") ? "text/html" : "text/javascript",
       });
     }
+    const shellPath = "/tours/day-shell.generated.js";
+    const shellAsset = site.get(shellPath);
+    assert.ok(shellAsset);
+    const shell: { cache: string; files: string[] } = JSON.parse(
+      shellAsset.body
+        .toString("utf8")
+        .replace(/^self\.TOUR_DAY_SHELL = /, "")
+        .replace(/;\s*$/, ""),
+    );
+    const legacyShellFiles = [...new Set([...shell.files, ...Object.keys(legacyTourDay)])]
+      .filter((path) => path !== "/tours/day-sw.js")
+      .sort();
+    site.delete(shellPath);
+    routes.set(shellPath, {
+      body: Buffer.from(`self.TOUR_DAY_SHELL = ${JSON.stringify({ ...shell, files: legacyShellFiles })};\n`),
+      contentType: "text/javascript",
+    });
   }
   if (keepLegacyDayWorker) {
     const workerPath = "/tours/day-sw.js";

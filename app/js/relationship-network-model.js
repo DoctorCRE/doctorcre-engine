@@ -13,7 +13,7 @@ export function nodeMeta(node) {
 }
 
 const NETWORK_SCHEMA = "carr-relationship-network.v1";
-export { escapeText as escapeHtml } from './change-receipts.mjs';
+export { escapeText as escapeHtml } from './ui-change-receipts.generated.js';
 export function validNetwork(value) {
   const ids = readNetworkNodeIds(value);
   if (

@@ -1,5 +1,5 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
-import { watchPresence } from './visibility-poll.mjs';
+import { watchPresence } from './ui-visibility-poll.generated.js';
 import { openPhoneCallAudio, PHONE_CALL_AUDIO_TOUR as tour_id } from './ui-tour-day-store.generated.js';
 import { createDayRecorder } from './ui-tour-day-recorder.generated.js';
 import { createPhoneCallClient, sessionId } from './phone-call-client.js';

@@ -2260,7 +2260,7 @@ test("pipeline recovery reports the original activation target from Leads", asyn
       {
         engagementWriterFor,
       }: { engagementWriterFor(client: unknown): (request: Record<string, unknown>) => Promise<unknown> } =
-        await import(String("/js/prospect-engagement.mjs"));
+        await import(String("/js/ui-prospect-engagement.generated.js"));
     const get = state.client.getBoard,
       detail = state.client.getDeal;
     window.engagementWrites = [];

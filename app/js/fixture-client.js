@@ -1,4 +1,4 @@
-import { compareInstants } from './change-receipts.mjs';
+import { compareInstants } from './ui-change-receipts.generated.js';
 import { businessDay } from './business-date.js';
 import { isClosedDeal } from './deal-review-model.js';
 import { addDays, centralMinutes, localToday } from './calendar-model.js';

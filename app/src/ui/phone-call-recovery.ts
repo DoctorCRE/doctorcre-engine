@@ -50,11 +50,11 @@ async function showSavedRecordings(status: HTMLElement, list: HTMLElement) {
     const [{ privateSession }, { openPhoneCallAudio }, { mountReadOnResume }]: [
       { privateSession(): Session | null },
       { openPhoneCallAudio(actor: string): CallAudio },
-      { mountReadOnResume(options: { document: Document; refresh(): Promise<unknown> }): { dispose(): void } },
+      typeof import("./js/read-on-resume.ts"),
     ] = await Promise.all([
       import(new URL("./private-session.js", import.meta.url).href),
       import(new URL("./ui-tour-day-store.generated.js", import.meta.url).href),
-      import(new URL("./read-on-resume.mjs", import.meta.url).href),
+      import("./js/read-on-resume.ts"),
     ]);
     if (signal.aborted) return;
     const session = privateSession();

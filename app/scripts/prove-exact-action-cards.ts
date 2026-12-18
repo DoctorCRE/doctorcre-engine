@@ -104,7 +104,7 @@ export async function proveExact({
           Boolean(document.querySelector('#actionLink [role="status"]')?.textContent !== "Opening draft…"),
       );
       const independent: unknown = await page.evaluate(async (ref) => {
-        const { createMcpRequests } = await import(String("/js/mcp-requests.mjs"));
+        const { createMcpRequests } = await import(String("/js/ui-mcp-requests.generated.js"));
         const { parseExactCard, parseDraft } = await import(String("/js/ui-action.generated.js"));
         const result = await createMcpRequests()("resolve-action-link-v2", { ref }, { timeoutMs: 10000 });
         if (result.kind !== "payload" || result.isError) return null;

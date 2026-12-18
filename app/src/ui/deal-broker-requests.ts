@@ -58,7 +58,7 @@ const roleLabels = {
 
 type Ports = { path: string; deal: string; sources: BrokerRequestSource[]; document: Document };
 const request = async (path: string, init?: RequestInit) => {
-  const { fetchRead }: { fetchRead: typeof fetch } = await import(new URL("./current-read.mjs", import.meta.url).href);
+  const { fetchRead } = await import("./js/current-read.ts");
   return fetchRead(path, init);
 };
 

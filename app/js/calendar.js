@@ -6,7 +6,7 @@ import { resolveDealroomBoot } from "./boot-mode.js";
 import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.js";
 import { mountPrefs } from "./shell.js";
 import { formatCalendarDate, weekdayName } from "./visual-system.js";
-import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
+import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { icon, pane, popover, sheet, tag } from "./ui-primitives.generated.js";
 import { TOUCH_LAYOUT } from "./touch-layout.js";

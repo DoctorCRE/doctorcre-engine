@@ -14,7 +14,7 @@ const {
     fetchImpl: (path: string, init: RequestInit) => Promise<Response>;
     onPauseChange?: (notice: string | null) => void;
   }): { fetch: BudgetFetch };
-} = await import(import.meta.resolve("../js/request-budget.mjs"));
+} = await import(import.meta.resolve("../src/ui/js/request-budget.ts"));
 const {
   createSessionBoundary,
 }: {

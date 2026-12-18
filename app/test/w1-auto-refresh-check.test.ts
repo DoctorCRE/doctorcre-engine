@@ -48,7 +48,7 @@ function isAutoRefresh(value: unknown): value is AutoRefresh {
     typeof value.updatedLabel === "function"
   );
 }
-const autoRefresh: unknown = await import(import.meta.resolve("../js/auto-refresh.mjs"));
+const autoRefresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
 if (!isAutoRefresh(autoRefresh)) throw new Error("Missing auto-refresh functions");
 const { mountAutoRefresh, mountLiveRefresh, updatedLabel } = autoRefresh;
 

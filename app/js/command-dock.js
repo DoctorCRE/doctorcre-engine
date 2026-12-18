@@ -7,7 +7,7 @@
 // already correct is left alone and a focused button keeps its focus.
 //
 import { domElements } from "./navigation.js";
-import { commandDockHtml, commandReceiptView } from './command-feedback.mjs';
+import { commandDockHtml, commandReceiptView } from './ui-command-feedback.generated.js';
 import { showToast } from './toast.js';
 
 function dockAction(view) {

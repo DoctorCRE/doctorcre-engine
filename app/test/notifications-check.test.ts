@@ -165,7 +165,7 @@ function isCommandFeedback(value: unknown): value is CommandFeedback {
     typeof value.classifyCommandOutcome === "function"
   );
 }
-const commandFeedback: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+const commandFeedback: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 if (!isCommandFeedback(commandFeedback)) throw new Error("Missing classifyCommandOutcome");
 const { classifyCommandOutcome } = commandFeedback;
 
