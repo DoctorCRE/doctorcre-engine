@@ -52,7 +52,7 @@ K-portal-entrypoint present (expected present) engine/worker-entry.ts
 K-rate-limit-binding present (expected present) wrangler.jsonc
 K-turnstile-secret present (expected present) wrangler.jsonc
 K-share-origin-var present (expected present) wrangler.jsonc
-K-share-host present (expected present) app/src/share-host.js
+K-share-host present (expected present) app/src/share-host.ts
 K-portal-service present (expected present) app/wrangler.jsonc
 K-board-email-flag present (expected present) engine/leads/board.ts
 K-screen-leads-email present (expected present) docs/screens/leads.md
@@ -66,7 +66,7 @@ N-slug-reserved absent (expected absent) schema/next.sql
 N-inquiry-entrypoint absent (expected absent) engine/worker-entry.ts
 N-inquiry-limit absent (expected absent) wrangler.jsonc
 N-inquiry-widget absent (expected absent) wrangler.jsonc
-N-share-inquire absent (expected absent) app/src/share-host.js
+N-share-inquire absent (expected absent) app/src/share-host.ts
 N-app-binding absent (expected absent) app/wrangler.jsonc
 N-board-inquiry-flag absent (expected absent) engine/leads/board.ts
 N-partner-routes absent (expected absent) engine/worker.ts
@@ -167,7 +167,7 @@ For every failing row, the captured log lines contain no name, email, phone, IP 
 - `npm run check` passes.
 - `marketing_week` output for the fixture contains no `@` and no `+1` in `demand.inquiries`.
 - `verifyTurnstile` portal tests still pass with `action: "portal_magic_link"`.
-- The dedicated `go` host routes `/inquire/aud0001` to `MARKETING_INQUIRY` in `app/src/worker.js` and `app/src/share-host.js` is untouched.
+- The dedicated `go` host routes `/inquire/aud0001` to `MARKETING_INQUIRY` in `app/src/worker.ts` and `app/src/share-host.ts` is untouched.
 - The code probe (`scripts/code-probe/code-probe.mjs`) shows no new idempotent-mutation or transaction-atomicity finding for `engine/marketing/inquiries/`.
 
 ## Before dispatch

@@ -5,3 +5,4 @@ export declare function domElements(doc?: Document | null): {
   el(tag: string, attributes?: Attributes, ...children: DomChild[]): HTMLElement;
   svg(tag: string, attributes?: Attributes, ...children: DomChild[]): SVGElement;
 };
+export declare function appShellMarkup(pathname: string, search?: string): string;

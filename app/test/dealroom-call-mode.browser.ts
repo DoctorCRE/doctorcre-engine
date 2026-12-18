@@ -1353,7 +1353,7 @@ test("the shell wires Call Mode to its own controls and boots only inside its ow
       `no stored preference may start a recording; found localStorage key ${match[1]}`,
     );
   }
-  const worker = await file("src/worker.js");
+  const worker = await file("src/worker.ts");
   assert.match(
     worker,
     /connect-src 'self' http:\/\/127\.0\.0\.1:4682/,

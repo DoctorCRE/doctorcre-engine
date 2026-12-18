@@ -1,4 +1,4 @@
-// src/worker.js pins the CSP to `style-src 'self' https://fonts.googleapis.com`
+// src/worker.ts pins the CSP to `style-src 'self' https://fonts.googleapis.com`
 // — no `'unsafe-inline'` — so the browser silently drops any `style="..."`
 // attribute written into markup. A template string that builds `innerHTML`
 // and embeds a `style=` attribute (as the V5-UX-B04 calendar/ideas review
@@ -14,7 +14,7 @@
 // not a DOM assertion, because this project deliberately has no jsdom
 // dependency (see test/shell.test.mjs) — the same convention the worker CSP
 // tests (test/dealroom-call-mode.browser.ts) already use for scanning
-// src/worker.js's own text.
+// src/worker.ts's own text.
 
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
@@ -39,6 +39,6 @@ test("no js/ module writes a style= attribute into markup (the Worker's CSP has 
   assert.deepEqual(
     offenders,
     [],
-    `these js/ modules write a style= attribute, which src/worker.js's CSP (style-src 'self' https://fonts.googleapis.com, no 'unsafe-inline') silently drops: ${offenders.join(", ")}`,
+    `these js/ modules write a style= attribute, which src/worker.ts's CSP (style-src 'self' https://fonts.googleapis.com, no 'unsafe-inline') silently drops: ${offenders.join(", ")}`,
   );
 });

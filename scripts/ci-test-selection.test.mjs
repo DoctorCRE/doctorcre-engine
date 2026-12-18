@@ -440,7 +440,7 @@ test("pull requests and merge groups run jobs for changed paths", () => {
 for (const event of ["pull_request", "merge_group"]) {
 	test(`App Worker changes run both suites on ${event}`, () => {
 		for (const path of [
-			"app/src/worker.js",
+			"app/src/worker.ts",
 			"app/js/boot-mode.js",
 			"app/js/business-date.js",
 			"app/js/calendar-model.js",
@@ -461,7 +461,7 @@ for (const event of ["pull_request", "merge_group"]) {
 			"app/src/portal/shell.ts",
 			"app/src/portal/tours.ts",
 			"app/src/portal/website.ts",
-			"app/src/share-host.js",
+			"app/src/share-host.ts",
 			"app/src/ui/failure-report.ts",
 		]) {
 			const changes = [edit(path)];

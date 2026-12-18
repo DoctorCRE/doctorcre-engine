@@ -4,7 +4,7 @@ import type { PlaybookStatus } from "../../shared/deal-playbook.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { hasClaudeWriteProof } from "../src/own-claude.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 import { examplePlaybook, exampleWorkflowId, workflowDealId } from "./fixtures/deal-playbook.synthetic.ts";
 

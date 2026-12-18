@@ -8,7 +8,7 @@ import {
 } from "node:http";
 import type { Socket } from "node:net";
 import { actionLinkRoute, routeContract, routeKey } from "../js/routes.js";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { FixtureHtmlRewriter } from "../test/fixtures/worker-html.ts";
 import { createQaDispatcher } from "./qa-fixture-dispatch.ts";
 

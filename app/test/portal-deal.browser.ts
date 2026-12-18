@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 
 const origin = "https://portal.example.test";

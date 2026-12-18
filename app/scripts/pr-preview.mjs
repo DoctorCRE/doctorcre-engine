@@ -36,7 +36,7 @@ export function parseArgs(argv) {
 
 export function previewConfig(base, name, sha) {
   const { compatibility_date, compatibility_flags } = base;
-  return { name, main: 'src/preview-worker.js', compatibility_date, compatibility_flags,
+  return { name, main: 'src/preview-worker.ts', compatibility_date, compatibility_flags,
     workers_dev: true, preview_urls: false,
     assets: { directory: './dist/site', binding: 'ASSETS', run_worker_first: true },
     version_metadata: { binding: 'CF_VERSION_METADATA' }, vars: { GIT_SHA: sha } };
@@ -142,7 +142,7 @@ function deploy(number, dryRun) {
   try {
     downloadPreview(number, sha, site, gh, origin);
     checkedSiteFiles(site);
-    execFileSync('tar', ['-x', '-C', stage], { input: execFileSync('git', ['archive', '--format=tar', head, 'src/preview-worker.js', 'src/worker.js', 'js', 'contracts'], { cwd: root, maxBuffer: 1 << 30 }) });
+    execFileSync('tar', ['-x', '-C', stage], { input: execFileSync('git', ['archive', '--format=tar', head, 'src', 'js', 'contracts'], { cwd: root, maxBuffer: 1 << 30 }) });
     const name = workerName(number);
     writeFileSync(join(stage, 'wrangler.json'),
       JSON.stringify(previewConfig(JSON.parse(readFileSync(join(root, 'wrangler.jsonc'), 'utf8')), name, sha), null, 2));

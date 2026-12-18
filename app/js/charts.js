@@ -417,7 +417,7 @@ function render({ focusFallback = null } = {}) {
           ownerCard(deals),
         ]),
       );
-      // `--share` is set through CSSOM: the Worker's CSP (src/worker.js)
+      // `--share` is set through CSSOM: the Worker's CSP (src/worker.ts)
       // refuses a `style` attribute written into markup, so the bar cell
       // above only emits `data-share`, and this reads it back.
       canvas.querySelectorAll(".chart-bar[data-share]").forEach((node) => {

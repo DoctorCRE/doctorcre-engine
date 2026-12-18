@@ -23,7 +23,7 @@ The builder cap is three concurrent workers after CP2, matching the three disjoi
 | Path or area                                                                                                                                                                                                                                         | Owner |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | `schema/client-portal.sql`, `engine/client-portal/transaction.ts`, `scripts/test-database.ts`, `engine/database-drawings.test.ts`, `docs/database/*`                                                                                                 | CP1   |
-| `engine/worker-entry.ts`, `engine/client-portal/{entrypoint,router,sign-in,turnstile,mail,session}.ts`, `app/src/worker.js`, `wrangler.jsonc`, `app/portal/sign-in.html`, `app/portal/confirm.html`, `app/src/portal/shell.ts`, `app/css/portal.css` | CP2   |
+| `engine/worker-entry.ts`, `engine/client-portal/{entrypoint,router,sign-in,turnstile,mail,session}.ts`, `app/src/worker.ts`, `wrangler.jsonc`, `app/portal/sign-in.html`, `app/portal/confirm.html`, `app/src/portal/shell.ts`, `app/css/portal.css` | CP2   |
 | `engine/client-portal/preview.ts`, `engine/deals/client-portal/access.ts`, `app/js/client-portal-link.js`, `app/css/deal-client-portal.css`                                                                                                          | CP3   |
 | `engine/client-portal/home.ts`, `engine/deals/client-portal/sharing.ts`, `app/src/ui/client-portal/sharing.ts`, `app/portal/deal.html`, `app/src/portal/home.ts`                                                                                     | CP4   |
 | `engine/client-portal/{documents,uploads,file-check}.ts`, `engine/deals/client-portal/requests.ts`, `app/src/ui/client-portal/requests.ts`, `app/src/portal/documents.ts`                                                                            | CP5   |
@@ -37,7 +37,7 @@ The builder cap is three concurrent workers after CP2, matching the three disjoi
 | ---------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `app/src/ui/deal-client-portal.ts` | CP2 (compose sections) → CP3 (buttons)                                                   | One partner tab hosts every section.                        |
 | `app/wrangler.jsonc`               | CP2 (portal binding, origin, host) → CP7 (share host route, legacy pass-through binding) | One App config per environment.                             |
-| `app/src/share-host.js`            | CP2 (stub that returns no match) → CP7                                                   | The share host takes effect only with CP7's redirect table. |
+| `app/src/share-host.ts`            | CP2 (stub that returns no match) → CP7                                                   | The share host takes effect only with CP7's redirect table. |
 
 No lane edits `schema/next.sql`, `engine/worker.ts`, `engine/next-connection.ts`, `engine/attachments.ts`, `engine/deals/tours.ts` or `engine/phone-push/outbox.ts`. Portal code calls their exported functions. If a slice needs an edit there, it stops and asks the coordinator.
 

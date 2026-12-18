@@ -29,7 +29,7 @@ type Shell = { unmount(): void; update(layout: object): void };
 const {
   handleDoctorcreRequest,
 }: { handleDoctorcreRequest(request: Request, env: { ASSETS: { fetch(): Promise<Response> } }): Promise<Response> } =
-  await import(import.meta.resolve("../src/worker.js"));
+  await import(import.meta.resolve("../src/worker.ts"));
 
 const workspaceBundle = await uiBundle(
   (path) => readFile(new URL("../" + path, import.meta.url), "utf8"),

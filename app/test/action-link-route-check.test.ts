@@ -10,7 +10,7 @@ type WorkerModule = {
     },
   ) => Promise<Response>;
 };
-const workerModule: unknown = await import(import.meta.resolve("../src/worker.js"));
+const workerModule: unknown = await import(import.meta.resolve("../src/worker.ts"));
 // The Worker declaration omits the request handler tested here.
 const { handleDoctorcreRequest } = workerModule as WorkerModule;
 

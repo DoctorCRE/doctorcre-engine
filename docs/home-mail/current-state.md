@@ -8,7 +8,7 @@ Each row tests a literal in a pinned source file. P15 scopes the test to the swi
 
 | Probe | Repo   | Path                                          | Literal                                                       | Result  |
 | ----- | ------ | --------------------------------------------- | ------------------------------------------------------------- | ------- |
-| P01   | app    | `src/worker.js`                               | `/api/engine/home/marks`                                      | present |
+| P01   | app    | `src/worker.ts`                               | `/api/engine/home/marks`                                      | present |
 | P02   | app    | `src/ui/home/engine-review.ts`                | `thread.messages.find(({ id }) => id === sourceId)`           | present |
 | P03   | engine | `src/home-email-thread.ts`                    | `?? display.body`                                             | absent  |
 | P04   | app    | `css/home-today.css`                          | `.home-today-context { grid-area: 1 / 2; }`                   | present |

@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 type FixtureAssetLoader = {

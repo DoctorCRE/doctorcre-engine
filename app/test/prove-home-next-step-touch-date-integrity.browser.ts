@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { options } from "../scripts/prove-home-next-step-touch-date-integrity.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 
 const runner = "scripts/prove-home-next-step-touch-date-integrity.ts";
 const cli = (args: string[]) =>

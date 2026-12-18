@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 
 const phases = ["pending", "research", "site_selection", "negotiation", "legal", "due_diligence", "closing"];

@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page, Route } from "playwright";
 import type { OpportunityOutcomes, OpportunityPractice, OpportunityWeek } from "../../shared/opportunities.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { animationsSettled } from "./browser-harness.ts";
 import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { dashboard, id, mailCard, outDir, step, useHomeSectionsArtifact } from "./home-sections-fixture.ts";

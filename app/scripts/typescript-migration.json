@@ -90,7 +90,6 @@
     "js/work-card.js",
     "js/workspace-business-model.js",
     "js/workspace-business.js",
-    "public-shell/bootstrap.js",
     "scripts/build-artifact.mjs",
     "scripts/check-docs.mjs",
     "scripts/check-fixture-servers.mjs",
@@ -108,10 +107,7 @@
     "scripts/rollback-production.mjs",
     "scripts/rollback-staging.mjs",
     "scripts/serve.mjs",
-    "scripts/verify-app-release.mjs",
-    "src/preview-worker.js",
-    "src/share-host.js",
-    "src/worker.js"
+    "scripts/verify-app-release.mjs"
   ],
   "legacyTypeScript": {
     "src/ui/answer-block-model.ts": "a6bda87a3d4c548faa8b6a36dbf6ae7e772928ebacb1972e858a9e691d5ca38f",

@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 import test, { describe } from "node:test";
 import type { Locator, Page, Route } from "playwright";
 import type { HomeDeal } from "../../shared/deals.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { scenario } from "./browser-scenario.ts";
 import {
   dashboard,

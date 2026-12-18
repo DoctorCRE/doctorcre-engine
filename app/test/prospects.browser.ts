@@ -4,7 +4,7 @@ import test from "node:test";
 import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium, pausedClock, settles } from "./browser-harness.ts";
 
 const party = "00000000-0000-4000-8000-000000000001";

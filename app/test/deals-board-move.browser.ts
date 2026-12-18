@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import type { DealChangeReceipt, NextDealBoard } from "../../shared/deals.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium, settles } from "./browser-harness.ts";
 
 type BoardCard = Pick<

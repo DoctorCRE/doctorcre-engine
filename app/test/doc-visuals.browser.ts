@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import test, { type TestContext } from "node:test";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { build } from "esbuild";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium, componentDocument } from "./browser-harness.ts";
 
 function showAnswer(page: Page, visuals?: unknown[]) {

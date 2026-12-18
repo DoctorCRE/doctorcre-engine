@@ -79,10 +79,10 @@ B3-DEAL-TABS-RULE|engine|present|docs/screens/deals.md|Tabs in order: Overview, 
 B4-HEADER-RULE|engine|present|docs/design-principles.md|starts 112px or less from the top
 C1-WORKFLOW-ROUTE|engine|present|app/js/routes.js|\["/deal-workflow","deal-workflow.html"
 C1-KNOWLEDGE-ROUTE|engine|present|app/js/routes.js|\["/knowledge","knowledge.html"
-C2-STATUS-UNGATED|engine|present|app/src/worker.js|UNGATED_PAGES = new Set\(\["/status"\]\)
+C2-STATUS-UNGATED|engine|present|app/src/worker.ts|UNGATED_PAGES = new Set\(\["/status"\]\)
 C2-SETTINGS-ROUTE|engine|present|app/js/routes.js|\["/settings","settings.html"
 C4-TOURS-SWITCHER|engine|present|app/js/routes.js|toursDestination = \{ label: "Tours", href: "/tours" \}
-C4-TOURS-REDIRECT|engine|present|app/src/worker.js|function oldToursPage\(
+C4-TOURS-REDIRECT|engine|present|app/src/worker.ts|function oldToursPage\(
 C4-CALLS-ROUTE|engine|present|app/js/routes.js|\["/calls","calls.html"
 C4-CALLS-ICON|engine|present|app/js/navigation.js|"/calls":
 D1-LEAD-CONVERT|engine|absent|app/js/leads-client.js|Turn into deal

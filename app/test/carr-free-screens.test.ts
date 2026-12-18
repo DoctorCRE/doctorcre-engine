@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { legacyAsset, partnerPages } from "./fixtures/carr-free-pages.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 

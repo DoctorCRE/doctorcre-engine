@@ -9,7 +9,7 @@ type WorkerModule = {
 function isWorkerModule(value: unknown): value is WorkerModule {
   return typeof value === "object" && value !== null && "handleDoctorcreRequest" in value;
 }
-const workerModule: unknown = await import(import.meta.resolve("../src/worker.js"));
+const workerModule: unknown = await import(import.meta.resolve("../src/worker.ts"));
 if (!isWorkerModule(workerModule)) throw new Error("Missing handleDoctorcreRequest");
 const { handleDoctorcreRequest } = workerModule;
 

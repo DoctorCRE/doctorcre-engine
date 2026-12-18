@@ -39,7 +39,9 @@ export function claudeRoute(pathname: string): ClaudeRoute | null {
 
 type ClaudePolicy =
   | { kind: "method-not-allowed"; allow: string }
-  | { kind: "review" | "forbidden" | "consent-page" }
+  | { kind: "review" }
+  | { kind: "forbidden" }
+  | { kind: "consent-page" }
   | { kind: "browser" | "forward" | "disconnect"; route: ClaudeRoute };
 
 export function claudePolicy(route: ClaudeRoute, request: Request, url: URL): ClaudePolicy {

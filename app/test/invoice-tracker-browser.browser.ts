@@ -12,7 +12,7 @@ const renderedText = "innerText";
 // The partner engine double is the only binding these routes need.
 const { default: worker } = moduleExports<{
   default: { fetch(request: Request, env: Record<string, unknown>): Promise<Response> };
-}>(await import("../src/worker.js"), { default: "object" });
+}>(await import("../src/worker.ts"), { default: "object" });
 type Engine = (request: Request) => Promise<Response>;
 type OpenOptions = {
   width?: number;

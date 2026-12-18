@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 
 const deal = "00000000-0000-4000-8000-000000000001";
 const release = "00000000-0000-4000-8000-000000000002";

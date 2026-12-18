@@ -4,7 +4,7 @@ import { createFixtureClient, createFixtureDealStore, type FixtureClient } from 
 import { createInvoiceFixture, invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { PAGE_SIZE, parseViewState } from "../js/workspace-business-model.js";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { homeReminder, homeReminderDashboard } from "../test/fixtures/home-reminder.ts";
 import { directoryFixture } from "../test/fixtures/vendor-directory.synthetic.ts";
 import {

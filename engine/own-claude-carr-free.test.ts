@@ -4,9 +4,11 @@ import { registerHooks } from "node:module";
 import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from "jose";
 import { z } from "zod";
-import appWorker from "../app/src/worker.js";
+import { loadAppWorker } from "./test-app-worker.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
+
+const appWorker = await loadAppWorker();
 
 const issuer = "https://app.example.test";
 const engine = "https://engine.example.test";

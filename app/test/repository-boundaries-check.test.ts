@@ -23,7 +23,7 @@ const { hasCrossRepositoryImport, repositoryFiles } = repositoryBoundaries;
 test("repository ownership distinguishes source paths, runtime packages and development packages", () => {
   for (const path of [
     "js/runtime.js",
-    "src/worker.js",
+    "src/worker.ts",
     "tests/integration.mjs",
     "scripts/probe.mjs",
     ".e2e/trace/error-context.md",

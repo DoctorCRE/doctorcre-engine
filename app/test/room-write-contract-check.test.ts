@@ -8,14 +8,14 @@ type WorkerModule = {
 function isWorkerModule(value: unknown): value is WorkerModule {
   return typeof value === "object" && value !== null && "fetch" in value && typeof value.fetch === "function";
 }
-const workerModule: unknown = await import(import.meta.resolve("../src/worker.js"));
+const workerModule: unknown = await import(import.meta.resolve("../src/worker.ts"));
 if (
   typeof workerModule !== "object" ||
   workerModule === null ||
   !("default" in workerModule) ||
   !isWorkerModule(workerModule.default)
 ) {
-  throw new Error("Missing expected exports from ../src/worker.js");
+  throw new Error("Missing expected exports from ../src/worker.ts");
 }
 const worker = workerModule.default;
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 
 const release = { APP_ENV: "staging", GIT_SHA: "0".repeat(40) };
 

@@ -64,7 +64,7 @@ function isPreviewTools(value: unknown): value is PreviewTools {
   );
 }
 const tools: unknown = await import(new URL("../scripts/pr-preview.mjs", import.meta.url).href);
-const worker: unknown = await import(new URL("../src/preview-worker.js", import.meta.url).href);
+const worker: unknown = await import(new URL("../src/preview-worker.ts", import.meta.url).href);
 if (!isPreviewTools(tools) || !isPreviewWorker(worker)) throw new Error("Missing preview test exports");
 const {
   previewRepository,
@@ -88,7 +88,7 @@ const env = {
 test("a preview Worker binds no production service, route, secret or environment", () => {
   const config = previewConfig(base, workerName(7), sha);
   assert.equal(config.name, "doctorcre-app-pr-7");
-  assert.equal(config.main, "src/preview-worker.js");
+  assert.equal(config.main, "src/preview-worker.ts");
   assert.deepEqual(config.vars, { GIT_SHA: sha });
   for (const key of ["services", "routes", "env", "kv_namespaces", "d1_databases", "r2_buckets", "observability"])
     assert.equal(key in config, false, `${key} must not reach a preview`);
@@ -109,7 +109,7 @@ test("the generated config takes only main values and hardcodes assets", () => {
   };
   const config = previewConfig(hostile, workerName(7), sha);
   assert.deepEqual(config.assets, { directory: "./dist/site", binding: "ASSETS", run_worker_first: true });
-  assert.equal(config.main, "src/preview-worker.js");
+  assert.equal(config.main, "src/preview-worker.ts");
   assert.equal(config.workers_dev, true);
   assert.deepEqual(config.vars, { GIT_SHA: sha });
   for (const key of ["services", "routes", "account_id"]) assert.equal(key in config, false);

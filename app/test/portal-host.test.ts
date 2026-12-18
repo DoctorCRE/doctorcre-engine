@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import type { TurnstileOptions } from "../src/ui/client-portal/sign-in.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 
 const handleDoctorcreRequest = worker.fetch;
 

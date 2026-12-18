@@ -62,7 +62,7 @@ All five decisions were approved by the owner with Q1 updated to a dedicated `go
 ## System boundaries
 
 - **Engine Worker and `next` database.** The [inquiry schema](schema.md), entrypoint (`MarketingInquiry`), partner router (`marketingInquiries`), origin var (`MARKETING_INQUIRY_ORIGIN`), rate-limit binding (`INQUIRY_SUBMIT_LIMIT`) and three secrets.
-- **App Worker.** Dedicated `go` custom domain (`go.doctorcre.com` / `go-staging.doctorcre.com`), one service binding (`MARKETING_INQUIRY`), and one host branch in `app/src/worker.js`. One Leads pane, one card marker, one drawer section and one Scorecard line.
+- **App Worker.** Dedicated `go` custom domain (`go.doctorcre.com` / `go-staging.doctorcre.com`), one service binding (`MARKETING_INQUIRY`), and one host branch in `app/src/worker.ts`. One Leads pane, one card marker, one drawer section and one Scorecard line.
 - **Cloudflare Turnstile.** Reached only from the submit, outside any database transaction, with a 5-second timeout.
 
 All examples in this folder are made up. Partners appear as `partner_a` and `partner_b`, prospects and practices as `Dr. Example Prospect`, `Oak Dental`, `Pine Family Dental` and `Cedar Smiles` in `Harbor City`, hosts end in `example.test`, and phone numbers are in the reserved `555-01xx` range.

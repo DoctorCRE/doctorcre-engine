@@ -57,7 +57,7 @@ function isWorker(value: unknown): value is Worker {
     typeof value.handleDoctorcreRequest === "function"
   );
 }
-const worker: unknown = await import("../src/worker.js");
+const worker: unknown = await import("../src/worker.ts");
 if (!isWorker(worker)) throw new Error("Missing App request handler");
 const { handleDoctorcreRequest } = worker;
 

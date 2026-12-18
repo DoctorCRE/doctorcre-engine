@@ -177,9 +177,9 @@ const engineAppDependencies = new Set([
 	"app/src/portal/shell.ts",
 	"app/src/portal/tours.ts",
 	"app/src/portal/website.ts",
-	"app/src/share-host.js",
+	"app/src/share-host.ts",
 	"app/src/ui/failure-report.ts",
-	"app/src/worker.js",
+	"app/src/worker.ts",
 ]);
 
 export function runEngine(event, changes) {

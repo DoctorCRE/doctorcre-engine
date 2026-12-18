@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Locator, WebSocketRoute } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 
 const shots = "out/test-artifacts/deal-activity";

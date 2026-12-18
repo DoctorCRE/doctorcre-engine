@@ -19,7 +19,7 @@ type Shell = { unmount(): void; update(layout: object): void };
 const {
   handleDoctorcreRequest,
 }: { handleDoctorcreRequest(request: Request, env: { ASSETS: { fetch(): Promise<Response> } }): Promise<Response> } =
-  await import(import.meta.resolve("../src/worker.js"));
+  await import(import.meta.resolve("../src/worker.ts"));
 
 async function fixture(t: TestContext) {
   const server = await fixtureServer();

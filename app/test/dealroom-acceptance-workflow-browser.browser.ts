@@ -13,7 +13,7 @@ const {
     env: Record<string, unknown>,
     context?: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<Response>;
-} = await import(import.meta.resolve("../src/worker.js"));
+} = await import(import.meta.resolve("../src/worker.ts"));
 
 import type { Page, Route } from "playwright";
 import { record, required } from "./test-values.ts";
