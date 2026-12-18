@@ -40,9 +40,13 @@ import {
 	readNextDealPage,
 } from "./next-detail.ts";
 import { readFilingDeals, readHomeDeals } from "./next-read.ts";
+import { readDealWorkflowReferences } from "./plan-read.ts";
 import { lookupRefusal } from "./resolve.ts";
 import { rfpLoi } from "./rfp-loi.ts";
 import { dealRequirements } from "./space-needs.ts";
+
+const notFound = () => new Refusal(404, "not_found");
+const noQuery = (url: string) => checkFields(new URL(url).searchParams, []);
 
 export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 	.route("/", dealDocumentComments)
@@ -56,7 +60,7 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 		);
 	})
 	.get("/deals/step-owners", async (c): Promise<Response> => {
-		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		const refused = noQuery(c.req.url);
 		if (refused) return refuse(c, refused);
 		return answerNextRead(c, "read-proposal", (db) =>
 			db
@@ -76,7 +80,7 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 		const refused = checkFields(params, ["query", "cursor"]);
 		if (refused) return refuse(c, refused);
 		const deal = c.req.param("deal");
-		if (!isUuid(deal)) return refuse(c, new Refusal(404, "not_found"));
+		if (!isUuid(deal)) return refuse(c, notFound());
 		const [text, ...moreQueries] = params.getAll("query");
 		if (text === undefined)
 			return refuse(
@@ -104,34 +108,31 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 					deal,
 					query: query.data,
 					cursor,
-				})) ?? new Refusal(404, "not_found"),
+				})) ?? notFound(),
 		);
 	})
 	.get("/deals/:deal/activity/:activity", async (c): Promise<Response> => {
-		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		const refused = noQuery(c.req.url);
 		if (refused) return refuse(c, refused);
 		const { deal, activity } = c.req.param();
-		if (!isUuid(deal) || !isUuid(activity))
-			return refuse(c, new Refusal(404, "not_found"));
+		if (!isUuid(deal) || !isUuid(activity)) return refuse(c, notFound());
 		return answerNextRead(
 			c,
 			"get-deal-room",
 			async (db, userId) =>
 				(await readDealActivityMatchSource(db, userId, { deal, activity })) ??
-				new Refusal(404, "not_found"),
+				notFound(),
 		);
 	})
 	.get("/deals/:deal/field-history/:field", async (c): Promise<Response> => {
-		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		const refused = noQuery(c.req.url);
 		if (refused) return refuse(c, refused);
 		const { deal, field } = c.req.param();
-		if (!isUuid(deal) || field !== "phase")
-			return refuse(c, new Refusal(404, "not_found"));
+		if (!isUuid(deal) || field !== "phase") return refuse(c, notFound());
 		return answerNextRead(
 			c,
 			"read-changes",
-			async (db) =>
-				(await readDealPhaseHistory(db, deal)) ?? new Refusal(404, "not_found"),
+			async (db) => (await readDealPhaseHistory(db, deal)) ?? notFound(),
 		);
 	})
 	.get(
@@ -140,8 +141,7 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 			const args = documentTextRequest(new URL(c.req.url).searchParams);
 			if (args instanceof Refusal) return refuse(c, args);
 			const { deal, document } = c.req.param();
-			if (!isUuid(deal) || !isUuid(document))
-				return refuse(c, new Refusal(404, "not_found"));
+			if (!isUuid(deal) || !isUuid(document)) return refuse(c, notFound());
 			return answerNextRead(
 				c,
 				"read-deal-document-text",
@@ -150,22 +150,21 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 						deal,
 						document,
 						...(args.extraction && { extraction: args.extraction }),
-					})) ?? new Refusal(404, "not_found"),
+					})) ?? notFound(),
 			);
 		},
 	)
 	.get("/deals/:deal/emails/:email", async (c): Promise<Response> => {
-		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		const refused = noQuery(c.req.url);
 		if (refused) return refuse(c, refused);
 		const { deal, email } = c.req.param();
-		if (!isUuid(deal) || !isUuid(email))
-			return refuse(c, new Refusal(404, "not_found"));
+		if (!isUuid(deal) || !isUuid(email)) return refuse(c, notFound());
 		return answerNextRead(
 			c,
 			"read-deal-email-thread",
 			async (db, userId) =>
 				(await readNextDealEmailThread(db, userId, { deal, email })) ??
-				new Refusal(404, "not_found"),
+				notFound(),
 		);
 	});
 
@@ -213,21 +212,21 @@ deals.get("/deals", async (c): Promise<Response> => {
 });
 
 deals.get("/deals/filing-options", async (c): Promise<Response> => {
-	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	const refused = noQuery(c.req.url);
 	return refused
 		? refuse(c, refused)
 		: answerNextRead(c, "deal-room-board", readFilingDeals);
 });
 
 deals.get("/deals/home-context", async (c): Promise<Response> => {
-	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	const refused = noQuery(c.req.url);
 	return refused
 		? refuse(c, refused)
 		: answerNextRead(c, "deal-room-board", readHomeDeals);
 });
 
 deals.get("/calendar/critical-dates", async (c): Promise<Response> => {
-	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	const refused = noQuery(c.req.url);
 	if (refused) return refuse(c, refused);
 	return c.env.DEALS_READ_SCHEMA === "next"
 		? answerNextRead(c, "calendar-critical-dates", readNextCalendarDates)
@@ -250,6 +249,18 @@ deals.get("/deals/", (c) =>
 	),
 );
 
+deals.get("/deals/:deal/workflow-references", async (c): Promise<Response> => {
+	const refused = noQuery(c.req.url);
+	if (refused) return refuse(c, refused);
+	const deal = c.req.param("deal");
+	if (!isUuid(deal)) return refuse(c, notFound());
+	return answerNextRead(
+		c,
+		"get-deal-room",
+		async (db) => (await readDealWorkflowReferences(db, deal)) ?? notFound(),
+	);
+});
+
 deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 	const deal = c.req.param("deal");
 	const refused = checkFields(dealArguments(c.req.url, deal), ["deal"]);
@@ -259,15 +270,13 @@ deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 			const page = isUuid(deal)
 				? await readNextDealPage(db, deal, userId)
 				: null;
-			return !page || "error" in page ? new Refusal(404, "not_found") : page;
+			return !page || "error" in page ? notFound() : page;
 		});
 	}
 	return answer(c, "get-deal-room", async (db) => {
 		const detail = await readDealDetail(db, deal);
 		if (!("error" in detail)) return detail;
-		return detail.error === "not_found"
-			? new Refusal(404, "not_found")
-			: lookupRefusal(detail);
+		return detail.error === "not_found" ? notFound() : lookupRefusal(detail);
 	});
 });
 
@@ -300,14 +309,12 @@ deals.get("/practice-feasibility", async (c) => {
 	return answerNextRead(
 		c,
 		"read-practice-feasibility",
-		async (db) =>
-			(await readPracticeFeasibility(db, deal)) ??
-			new Refusal(404, "not_found"),
+		async (db) => (await readPracticeFeasibility(db, deal)) ?? notFound(),
 	);
 });
 
 deals.get("/capture-queue", async (c) => {
-	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	const refused = noQuery(c.req.url);
 	return refused
 		? refuse(c, refused)
 		: answer(c, "capture-queue", readCaptureQueue);

@@ -1,4 +1,4 @@
-import type { KnowledgeSource } from "./knowledge.ts";
+import type { KnowledgeRevision, KnowledgeSource } from "./knowledge.ts";
 import type { RadarStage } from "./territory-radar-wire.ts";
 
 export const DEAL_BOARD_VERSION = "local-deals-board.v2";
@@ -546,10 +546,63 @@ export type DealCommissionWrite = DealCommissionValues & {
 	shares?: CommissionShareInput[];
 };
 
+export type DealWorkflowGuidance = Pick<
+	KnowledgeRevision,
+	| "item_id"
+	| "version"
+	| "title"
+	| "amount"
+	| "upper_amount"
+	| "unit"
+	| "denominator"
+	| "denominator_unit"
+	| "ratio"
+	| "effective_on"
+	| "last_checked_on"
+	| "sources"
+> & {
+	kind?: string;
+	notes: NullableText;
+	freshness?: { due_on: string; stale: boolean };
+	todo_key?: NullableText;
+	conditions: {
+		deal_kind?: NullableText;
+		practice_type?: NullableText;
+		practice_stage?: NullableText;
+		market_id?: NullableText;
+		market_city?: NullableText;
+		client_party_id?: NullableText;
+		deal_id?: NullableText;
+		workflow_id?: NullableText;
+		todo_key?: NullableText;
+	}[];
+	override?: {
+		amount: string;
+		upper_amount: NullableText;
+		reason: string;
+		target: "deal" | "client";
+	} | null;
+	lender?: {
+		party_id?: string;
+		program: string;
+		chosen_deals: number;
+		completed_deals: number;
+	} | null;
+};
+
+export type DealWorkflowReferences = {
+	reference_guidance: DealWorkflowGuidance[];
+};
+
 export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
 		before_deal?: DealLeadHistory;
 		radar_matches?: DealRadarMatch[];
+		checklist?: {
+			schema_version: string;
+			reference_guidance?: DealWorkflowGuidance[];
+			has_reference_guidance?: boolean;
+		} | null;
 		client_phone: NullableText;
 		client_email: NullableText;
 		participants: {
