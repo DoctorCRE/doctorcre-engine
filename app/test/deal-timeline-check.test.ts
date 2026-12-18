@@ -31,7 +31,7 @@ const localDealsModelModule: unknown = await import(import.meta.resolve("../src/
 const { prepareDealDetail } = localDealsModelModule as LocalDealsModelModule;
 
 type NotificationsModelModule = { activityRows: (events: unknown[]) => { actor: unknown }[] };
-const notificationsModelModule: unknown = await import(import.meta.resolve("../js/notifications-model.js"));
+const notificationsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/notifications-model.ts"));
 // The legacy notifications-model.js module has no types for these exports.
 const { activityRows } = notificationsModelModule as NotificationsModelModule;
 

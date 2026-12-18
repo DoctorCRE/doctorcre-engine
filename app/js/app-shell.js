@@ -4,12 +4,12 @@ import { createQuickAddButton, createQuickAddCapture, mountQuickAdd, openQuickAd
 import { isTextEntry } from './ui-keyboard-input.generated.js';
 import { mountKeyboardShortcuts, mountSingleKeySetting } from './ui-keyboard-shortcuts.generated.js';
 import { createMcpRequests } from './ui-mcp-requests.generated.js';
-import { privateSession } from './private-session.js';
-import { mountAppLayout } from "./app-layout.js";
-import { mountPrefs, warnPreferenceStorage } from "./shell.js";
+import { privateSession } from './ui-private-session.generated.js';
+import { mountAppLayout } from "./ui-app-layout.generated.js";
+import { mountPrefs, warnPreferenceStorage } from "./ui-shell.generated.js";
 import { dealsSaveToEngine, resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountAutoRefresh } from "./ui-auto-refresh.generated.js";
-import { mountNavigation } from "./navigation.js";
+import { mountNavigation } from "./ui-navigation.generated.js";
 import { mountLiveChannel } from "./ui-live-channel.generated.js";
 import { mountReleaseRefresh } from "./ui-new-version.generated.js";
 import { mountScrollMotion } from "./ui-scroll-motion.generated.js";
@@ -335,7 +335,7 @@ function mountAccount(root, host, pathname, ready) {
     let callMode;
     const loadCallMode = () => {
       if (boundary?.revoked) return Promise.resolve(null);
-      return (callMode ??= import("./global-call-mode.js").then(async ({ mountGlobalCallMode }) => {
+      return (callMode ??= import("./ui-global-call-mode.generated.js").then(async ({ mountGlobalCallMode }) => {
         if (boundary?.revoked) return null;
         const call = await mountGlobalCallMode(root);
         if (boundary?.revoked) { call.dispose(); return null; }

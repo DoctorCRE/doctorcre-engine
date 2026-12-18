@@ -12,7 +12,7 @@ import type { PresentationWorkspace } from "./workspace.ts";
 
 async function defaultDocFetch(path: string, options?: RequestInit) {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   return sessionFetch(path, options);
 }

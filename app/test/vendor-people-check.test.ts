@@ -41,8 +41,9 @@ function isBusinessModel(value: unknown): value is BusinessModel {
     typeof value.validRecordPayload === "function"
   );
 }
-const businessModel: unknown = await import(import.meta.resolve("../js/workspace-business-model.js"));
-if (!isBusinessModel(businessModel)) throw new Error("Missing expected exports from ../js/workspace-business-model.js");
+const businessModel: unknown = await import(import.meta.resolve("../src/ui/js/workspace-business-model.ts"));
+if (!isBusinessModel(businessModel))
+  throw new Error("Missing expected exports from ../src/ui/js/workspace-business-model.ts");
 const { defaultQuery, listRequestUrl, recordRequestUrl, validRecordPayload } = businessModel;
 
 const id = "00000000-0000-4000-8000-000000000001";

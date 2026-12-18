@@ -2,7 +2,7 @@ import { registerHooks } from "node:module";
 
 // Home reads through its session fetch; a test answers that fetch with Engine routes.
 const session = new URL(
-	"../../app/src/ui/home/private-session.js",
+	"../../app/src/ui/home/ui-private-session.generated.js",
 	import.meta.url,
 ).href;
 registerHooks({

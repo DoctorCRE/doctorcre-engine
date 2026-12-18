@@ -54,9 +54,9 @@ function isPrivateSessionModule(value: unknown): value is PrivateSessionModule {
     typeof value.createSessionBoundary === "function"
   );
 }
-const privateSessionModule: unknown = await import(import.meta.resolve("../js/private-session.js"));
+const privateSessionModule: unknown = await import(import.meta.resolve("../src/ui/js/private-session.ts"));
 if (!isPrivateSessionModule(privateSessionModule))
-  throw new Error("Missing expected exports from ../js/private-session.js");
+  throw new Error("Missing expected exports from ../src/ui/js/private-session.ts");
 const { createSessionBoundary } = privateSessionModule;
 
 type LeadsClientModule = {
@@ -70,8 +70,9 @@ function isLeadsClientModule(value: unknown): value is LeadsClientModule {
     typeof value.createLeadBoardClient === "function"
   );
 }
-const leadsClientModule: unknown = await import(import.meta.resolve("../js/leads-client.js"));
-if (!isLeadsClientModule(leadsClientModule)) throw new Error("Missing expected exports from ../js/leads-client.js");
+const leadsClientModule: unknown = await import(import.meta.resolve("../src/ui/js/leads-client.ts"));
+if (!isLeadsClientModule(leadsClientModule))
+  throw new Error("Missing expected exports from ../src/ui/js/leads-client.ts");
 const { createLeadBoardClient } = leadsClientModule;
 
 function jsonResponse(body: unknown, ok = true, status = 200) {
@@ -430,7 +431,7 @@ for (const stalled of ["headers", "body"])
   });
 
 test("detail clock rejects malformed correspondence, history and cursor and recovers through production parser", async () => {
-  const { validateLeadDetail, validateLeadWorkspace } = await import("../js/leads-client.js");
+  const { validateLeadDetail, validateLeadWorkspace } = await import("../src/ui/js/leads-client.ts");
   const row = required(workspace().leads[0]);
   for (const occurred_at of [
     "2026-02-31T12:00:00Z",

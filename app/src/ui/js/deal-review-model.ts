@@ -1,4 +1,4 @@
-import { toDay } from "../../../js/calendar-model.js";
+import { toDay } from "./calendar-model.ts";
 
 export type DealReviewItem = {
   status?: string | null | undefined;

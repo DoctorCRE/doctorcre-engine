@@ -428,7 +428,7 @@ export function canPrepareUpdates(snapshot: WeeklyCallSnapshot | null): { allowe
 
 async function defaultTransport(path: string, init?: RequestInit): Promise<Response> {
   const { sessionFetch }: { sessionFetch: WeeklyCallTransport } = await import(
-    new URL("../private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   return sessionFetch(path, init);
 }

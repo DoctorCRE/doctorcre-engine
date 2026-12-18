@@ -32,7 +32,7 @@ export const DecisionSave = createContext<{
 } | null>(null);
 
 async function dealRequest(path: string, init: RequestInit): Promise<Response> {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   return sessionFetch(`/api/engine/deals/${path}`, {
     ...init,
     signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init.signal ? [init.signal] : [])]),

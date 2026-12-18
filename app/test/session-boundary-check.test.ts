@@ -46,8 +46,8 @@ function isPrivateSession(value: unknown): value is PrivateSession {
     typeof value.takePageSession === "function"
   );
 }
-const privateSession: unknown = await import(import.meta.resolve("../js/private-session.js"));
-if (!isPrivateSession(privateSession)) throw new Error("Missing expected exports from ../js/private-session.js");
+const privateSession: unknown = await import(import.meta.resolve("../src/ui/js/private-session.ts"));
+if (!isPrivateSession(privateSession)) throw new Error("Missing expected exports from ../src/ui/js/private-session.ts");
 const { createSessionBoundary, sessionFetch, SESSION_TRUST_MS, takePageSession } = privateSession;
 const session = (actor: string) => ({ actor: { slug: actor }, csrf_token: `synthetic-${actor}` });
 test("session reads and guarded requests pass a deadline or the supplied cancellation to fetch", async (t) => {

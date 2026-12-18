@@ -86,7 +86,9 @@ for (const deployment of ["fixture", "deployed-origin"]) {
       });
       await page.goto(`${deployment === "fixture" ? origin : "https://app.doctorcre.com"}/`);
       await page.locator("#homeRoot[data-home-ready]").waitFor();
-      await page.evaluate(async () => (await import(String("/js/global-call-mode.js"))).mountGlobalCallMode(document));
+      await page.evaluate(async () =>
+        (await import(String("/js/ui-global-call-mode.generated.js"))).mountGlobalCallMode(document),
+      );
       await page.locator("#selfAvatar").click();
       await page.locator("#callModeRetry").waitFor({ state: "visible" });
       assert.deepEqual(errors, [], "Home emits zero console or page errors");
@@ -146,7 +148,7 @@ for (const width of [390, 1440])
       await page.evaluate(async () => {
         // The recorder test keeps its mounted recorder on the page window.
         (Object(window) as { recorder: Recorder }).recorder = await (
-          await import(String("/js/global-call-mode.js"))
+          await import(String("/js/ui-global-call-mode.generated.js"))
         ).mountGlobalCallMode(document);
       });
       assert.equal(await page.locator("#callModeButton.recording").count(), 0);
@@ -223,7 +225,7 @@ for (const width of [390, 1440])
     await page.evaluate(async () => {
       // The recorder test keeps its mounted recorder on the page window.
       (Object(window) as { recorder: Recorder }).recorder = await (
-        await import(String("/js/global-call-mode.js"))
+        await import(String("/js/ui-global-call-mode.generated.js"))
       ).mountGlobalCallMode(document);
       // The recorder test keeps its mounted recorder on the page window.
       await (Object(window) as { recorder: Recorder }).recorder.checkEligibility();

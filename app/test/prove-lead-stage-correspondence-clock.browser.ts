@@ -22,7 +22,7 @@ await init;
 const builtAssets = await uiAssets((path) => readFile(resolve(root, path)));
 async function fixture(t: TestContext, mode?: string) {
   const assets = new Map<string, Buffer>(),
-    pending = ["/js/ui-leads-model.generated.js", "/js/leads-client.js"];
+    pending = ["/js/ui-leads-model.generated.js", "/js/ui-leads-client.generated.js"];
   while (pending.length) {
     const path = required(pending.shift());
     if (assets.has(path)) continue;

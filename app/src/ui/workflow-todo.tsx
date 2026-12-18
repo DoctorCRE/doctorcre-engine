@@ -467,7 +467,7 @@ function isReferencePayload(value: unknown): value is DealWorkflowReferences {
 
 async function fetchWorkflowReferences(deal: string, signal: AbortSignal): Promise<Guidance[]> {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   const response = await sessionFetch(`/api/engine/deals/${encodeURIComponent(deal)}/workflow-references`, {
     headers: { accept: "application/json" },

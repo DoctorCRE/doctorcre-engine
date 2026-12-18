@@ -85,10 +85,10 @@ const sharedSource =
 	/(?:^|[/-])(?:adapter|core|fixtures?|helpers?|shared)(?:[./-]|$)|-client\./;
 const crossScreenSource = new Set([
 	"app/css/deal-items.css",
-	"app/js/calendar-model.js",
+	"app/src/ui/js/calendar-model.ts",
 	"app/src/ui/js/pipeline-model.ts",
-	"app/js/home-call-tasks.js",
-	"app/js/workspace-business-model.js",
+	"app/src/ui/js/home-call-tasks.ts",
+	"app/src/ui/js/workspace-business-model.ts",
 	"app/src/ui/deal-cutover.ts",
 	"app/src/ui/deal-picker.tsx",
 	"app/src/ui/home/dashboard-read.ts",
@@ -157,9 +157,9 @@ export function runApp(event, changes) {
 const engineAppDependencies = new Set([
 	"app/src/ui/js/boot-mode.ts",
 	"app/src/ui/js/business-date.ts",
-	"app/js/calendar-model.js",
+	"app/src/ui/js/calendar-model.ts",
 	"app/src/ui/js/client.ts",
-	"app/js/navigation.js",
+	"app/src/ui/js/navigation.ts",
 	"app/src/ui/js/pipeline-model.ts",
 	"app/src/ui/js/routes.ts",
 	"app/src/ui/js/touch-layout.ts",

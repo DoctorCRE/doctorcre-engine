@@ -52,7 +52,7 @@ async function showSavedRecordings(status: HTMLElement, list: HTMLElement) {
       { openPhoneCallAudio(actor: string): CallAudio },
       typeof import("./js/read-on-resume.ts"),
     ] = await Promise.all([
-      import(new URL("./private-session.js", import.meta.url).href),
+      import(new URL("./ui-private-session.generated.js", import.meta.url).href),
       import(new URL("./ui-tour-day-store.generated.js", import.meta.url).href),
       import("./js/read-on-resume.ts"),
     ]);

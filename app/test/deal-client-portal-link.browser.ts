@@ -40,7 +40,7 @@ const {
 }: {
   openEngineClientWebsite(deal: string): Promise<string | null>;
   renderClientPortalLink(url: string | null): string;
-} = await import(new URL("../js/client-portal-link.js", import.meta.url).href);
+} = await import(new URL("../src/ui/js/client-portal-link.ts", import.meta.url).href);
 
 const root = new URL("../", import.meta.url);
 const PORTAL = "https://share.doctorcre.com/demo-practice";
@@ -285,7 +285,7 @@ test("PV-2 the preview tab posts the grant in a top-level form, never in a URL",
   Object.defineProperty(globalThis, "window", { configurable: true, value: { open: () => tab } });
   t.after(() => Reflect.deleteProperty(globalThis, "window"));
   const { openPortalPreview }: { openPortalPreview(deal: string, party: string): Promise<string | null> } =
-    await import(new URL("../js/client-portal-link.js", import.meta.url).href);
+    await import(new URL("../src/ui/js/client-portal-link.ts", import.meta.url).href);
   const requests: unknown[][] = [];
   let exchange = "https://client.example.test/preview/exchange";
   t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {

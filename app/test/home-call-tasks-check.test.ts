@@ -33,7 +33,7 @@ const { mountHomeCallTasks, readHomeCallFollowups } = moduleExports<{
     onChanged(): Promise<void>;
     openReport?(session: string): Promise<boolean>;
   }): { update(view: CallTaskView): void; dispose(): void };
-}>(await import(import.meta.resolve("../js/home-call-tasks.js")), {
+}>(await import(import.meta.resolve("../src/ui/js/home-call-tasks.ts")), {
   mountHomeCallTasks: "function",
   readHomeCallFollowups: "function",
 });

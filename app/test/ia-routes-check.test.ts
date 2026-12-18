@@ -43,8 +43,8 @@ function isNavigationModule(value: unknown): value is NavigationModule {
     )
   );
 }
-const navigationModule: unknown = await import(import.meta.resolve("../js/navigation.js"));
-if (!isNavigationModule(navigationModule)) throw new Error("Missing expected exports from ../js/navigation.js");
+const navigationModule: unknown = await import(import.meta.resolve("../src/ui/js/navigation.ts"));
+if (!isNavigationModule(navigationModule)) throw new Error("Missing expected exports from ../src/ui/js/navigation.ts");
 const { appShellMarkup, navigationItems } = navigationModule;
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });

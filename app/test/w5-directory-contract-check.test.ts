@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { clientTileGroupOf } from "../../shared/directory.ts";
-import { validRecordPayload } from "../js/workspace-business-model.js";
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
 import { BUSINESS_TIME_ZONE } from "../src/ui/js/business-date.ts";
 import { TOUCH_LAYOUT } from "../src/ui/js/touch-layout.ts";
 import { withoutRecordCodes } from "../src/ui/js/visual-system.ts";
+import { validRecordPayload } from "../src/ui/js/workspace-business-model.ts";
 import { isEmailActivity, recentDay } from "../src/ui/plain-activity.ts";
 import { icon } from "../src/ui/primitives/icons.ts";
 import { linkedRecordNodes } from "../src/ui/record-links.ts";
@@ -219,7 +219,7 @@ const activityModule: unknown = await import(import.meta.resolve("../src/ui/js/r
 const visual: unknown = await import(import.meta.resolve("../src/ui/js/visual-system.ts"));
 const refresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
 const correspondence: unknown = await import(import.meta.resolve("../src/ui/js/correspondence.ts"));
-const session: unknown = await import(import.meta.resolve("../js/private-session.js"));
+const session: unknown = await import(import.meta.resolve("../src/ui/js/private-session.ts"));
 if (
   !isActivityModule(activityModule) ||
   !isVisualModule(visual) ||
@@ -273,7 +273,7 @@ const modelFunctions: readonly (keyof DirectoryModel)[] = [
 function isDirectoryModel(value: unknown): value is DirectoryModel {
   return isRecord(value) && modelFunctions.every((name) => typeof value[name] === "function");
 }
-const directoryModel: unknown = await import(import.meta.resolve("../js/workspace-business-model.js"));
+const directoryModel: unknown = await import(import.meta.resolve("../src/ui/js/workspace-business-model.ts"));
 if (!isDirectoryModel(directoryModel)) throw new Error("Missing directory model functions");
 const model = directoryModel;
 const {

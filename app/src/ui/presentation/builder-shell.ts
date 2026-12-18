@@ -28,7 +28,7 @@ export const PRESENTATION_PDF_WORKER_URL = "/js/ui-presentation-pdf-worker.gener
 
 async function defaultFetch(path: string, options?: RequestInit): Promise<Response> {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   return sessionFetch(path, options);
 }

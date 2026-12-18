@@ -71,11 +71,13 @@ export async function mountHomeTodayPanel(
       };
     },
   ] = await Promise.all([
-    Promise.all([import("../js/current-read.ts"), sibling("./private-session.js")]).then(([read, session]) => ({
-      readWithDeadline: read.readWithDeadline,
-      sessionFetch: session.sessionFetch,
-    })),
-    sibling("./calendar-model.js"),
+    Promise.all([import("../js/current-read.ts"), sibling("./ui-private-session.generated.js")]).then(
+      ([read, session]) => ({
+        readWithDeadline: read.readWithDeadline,
+        sessionFetch: session.sessionFetch,
+      }),
+    ),
+    sibling("./ui-calendar-model.generated.js"),
     sibling("./ui-business-date.generated.js"),
     sibling("./home-meeting-reviews.js"),
   ]);

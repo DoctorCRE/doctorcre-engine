@@ -7,8 +7,8 @@ type CalendarModel = {
 function isCalendarModel(value: unknown): value is CalendarModel {
   return typeof value === "object" && value !== null && "shortDay" in value && typeof value.shortDay === "function";
 }
-const calendarModel: unknown = await import(import.meta.resolve("../js/calendar-model.js"));
-if (!isCalendarModel(calendarModel)) throw new Error("Missing expected exports from ../js/calendar-model.js");
+const calendarModel: unknown = await import(import.meta.resolve("../src/ui/js/calendar-model.ts"));
+if (!isCalendarModel(calendarModel)) throw new Error("Missing expected exports from ../src/ui/js/calendar-model.ts");
 const { shortDay } = calendarModel;
 
 type PipelineModel = {

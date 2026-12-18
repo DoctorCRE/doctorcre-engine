@@ -52,9 +52,9 @@ function isGlobalCallModeModule(value: unknown): value is GlobalCallModeModule {
     typeof value.mountGlobalCallMode === "function"
   );
 }
-const globalCallModeModule: unknown = await import(import.meta.resolve("../js/global-call-mode.js"));
+const globalCallModeModule: unknown = await import(import.meta.resolve("../src/ui/js/global-call-mode.ts"));
 if (!isGlobalCallModeModule(globalCallModeModule))
-  throw new Error("Missing expected exports from ../js/global-call-mode.js");
+  throw new Error("Missing expected exports from ../src/ui/js/global-call-mode.ts");
 const { mountGlobalCallMode } = globalCallModeModule;
 
 test("the save switch hides the weekly call and keeps the standalone start", async (t) => {

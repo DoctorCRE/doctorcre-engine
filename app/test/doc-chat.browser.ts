@@ -476,7 +476,7 @@ for (const storageBlocked of [false, true]) {
       await composer.fill("Draft before sign-out");
     }
     await page.evaluate(async () => {
-      const { privateSession } = await import(String("/js/private-session.js"));
+      const { privateSession } = await import(String("/js/ui-private-session.generated.js"));
       privateSession().revoke("signed-out");
     });
     await expect(page).toHaveURL(`${origin}/public-shell/session-ended.html`);
@@ -1222,7 +1222,7 @@ test("Ask Doc retries an exhausted read when the budget refills", async (t) => {
 
   const reads = await page.evaluateHandle(
     async ({ detailPath, conversation, answered }) => {
-      const { privateSession } = await import(String("/js/private-session.js"));
+      const { privateSession } = await import(String("/js/ui-private-session.generated.js"));
       const session = privateSession();
       const paths: string[] = [];
       window.fetch = async (input) => {

@@ -26,7 +26,7 @@ type CommandDockModule = {
     render: () => void;
   };
 };
-const commandDockModule: unknown = await import(import.meta.resolve("../js/command-dock.js"));
+const commandDockModule: unknown = await import(import.meta.resolve("../src/ui/js/command-dock.ts"));
 // The legacy command-dock.js module has no types for these exports.
 const { DOCK_ENTRY_CAP, createCommandDock } = commandDockModule as CommandDockModule;
 

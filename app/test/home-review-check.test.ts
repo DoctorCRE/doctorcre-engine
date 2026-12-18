@@ -10,7 +10,7 @@ const { createLeadBoardClient } = moduleExports<{
   createLeadBoardClient(options: { fetchImpl(path: string, init: RequestInit): Promise<Response> }): {
     getLeadBoard(options?: { signal: AbortSignal }): Promise<unknown>;
   };
-}>(await import(import.meta.resolve("../js/leads-client.js")), { createLeadBoardClient: "function" });
+}>(await import(import.meta.resolve("../src/ui/js/leads-client.ts")), { createLeadBoardClient: "function" });
 
 const now = Date.parse("2026-10-01T15:00:00Z");
 const lead = (score: string | null) => ({

@@ -200,7 +200,7 @@ test("S1 browser: account switch with an old editor prevents its write and retir
   await seedPrivate(app.page);
   app.switchActor();
   await app.page.evaluate(() => {
-    void import(String("/js/private-session.js"))
+    void import(String("/js/ui-private-session.generated.js"))
       .then(async ({ privateSession, sessionFetch }: PrivateSessionModule) => {
         const session = await privateSession().verify({ fresh: true });
         await sessionFetch("/api/engine/doc/conversations/11111111-1111-4111-8111-111111111111", {
@@ -256,7 +256,7 @@ test("S1 browser: revocation clears a private tab title before asynchronous stor
   const app = await open(t);
   await seedPrivate(app.page);
   const title = await app.page.evaluate(async () => {
-    const { privateSession }: PrivateSessionModule = await import(String("/js/private-session.js"));
+    const { privateSession }: PrivateSessionModule = await import(String("/js/ui-private-session.generated.js"));
     document.title = "Joe private conversation title";
     privateSession().revoke();
     return document.title;

@@ -1,4 +1,4 @@
-import { type SessionFetch, sessionFetch } from "../../../js/private-session.js";
+import { type SessionFetch, sessionFetch } from "./private-session.ts";
 
 export type DeadlineClock = Pick<WindowOrWorkerGlobalScope, "setTimeout" | "clearTimeout">;
 

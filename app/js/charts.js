@@ -1,4 +1,4 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
+import { domElements, domChildren as childNodes } from "./ui-navigation.generated.js";
 import { createCurrentRead } from "./ui-current-read.generated.js";
 import { mountAutoRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { formatDueStamp, formatClock } from "./ui-visual-system.generated.js";

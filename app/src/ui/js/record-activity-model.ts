@@ -1,8 +1,8 @@
-import { clientNoteText } from "../../../js/workspace-business-model.js";
 import { emailActivity, isEmailActivity } from "../plain-activity.ts";
 import { compareInstants } from "./change-receipts.ts";
 import { knownAuthor } from "./client.ts";
 import { partnerName } from "./visual-system.ts";
+import { clientNoteText } from "./workspace-business-model.ts";
 
 export const ACTIVITY_LIMIT = 10;
 const QUERY_MAX = 200;

@@ -24,7 +24,7 @@ type PrivateSession = {
 function isPrivateSession(value: unknown): value is PrivateSession {
   return typeof value === "object" && value !== null && "createSessionBoundary" in value;
 }
-const privateSession: unknown = await import(import.meta.resolve("../../../js/private-session.js"));
+const privateSession: unknown = await import(import.meta.resolve("../js/private-session.ts"));
 if (!isPrivateSession(privateSession)) throw new Error("Missing createSessionBoundary");
 const { createSessionBoundary } = privateSession;
 

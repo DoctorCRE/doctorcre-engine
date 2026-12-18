@@ -1,6 +1,6 @@
 import { dealsSaveToEngine } from './ui-boot-mode.generated.js';
 import { PHASE_BY_SLUG, phaseLabel } from './ui-client.generated.js';
-import { privateSession } from './private-session.js';
+import { privateSession } from './ui-private-session.generated.js';
 import { createPageBudget } from './ui-read-budget.generated.js';
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { createRetainedCommands } from './ui-retained-commands.generated.js';

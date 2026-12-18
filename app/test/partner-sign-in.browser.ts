@@ -2776,7 +2776,7 @@ test("a delayed session change notification leaves the new engine workspace open
   await context.request.get(server.origin + "/auth/callback/google?fixture=first", { maxRedirects: 0 });
   await stale.goto(target);
   const originalPartner = await stale.evaluate(async () => {
-    const sessionModule: string = "/js/private-session.js";
+    const sessionModule: string = "/js/ui-private-session.generated.js";
     const { privateSession } = await import(sessionModule);
     return (await privateSession().verify()).actor.slug;
   });
@@ -2804,7 +2804,7 @@ test("engine session changes fence old tabs and offline navigation shows the pub
   await stale.locator('#selfAvatar[aria-label*="account and settings"]').waitFor();
   await context.request.get(server.origin + "/auth/callback/google?fixture=second", { maxRedirects: 0 });
   await stale.evaluate(() => {
-    const sessionModule: string = "/js/private-session.js";
+    const sessionModule: string = "/js/ui-private-session.generated.js";
     void import(sessionModule)
       .then(({ privateSession }) =>
         privateSession().fetch("/api/engine/leads", {

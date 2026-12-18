@@ -37,7 +37,7 @@ export async function labelAssertions(page: Page, moduleURL: string) {
   await page.evaluate(
     async ({ moduleURL, payload }) => {
       const { mountIdealClientProfile }: typeof import("../src/ui/ideal-client-profile.tsx") = await import(moduleURL);
-      const { createLeadBoardClient } = await import(new URL("./leads-client.js", moduleURL).href);
+      const { createLeadBoardClient } = await import(new URL("./ui-leads-client.generated.js", moduleURL).href);
       const host = document.createElement("main");
       document.body.append(host);
       const initial: Partial<typeof window.labelsProof> = { payload, pending: [] };

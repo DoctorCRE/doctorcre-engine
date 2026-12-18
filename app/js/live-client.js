@@ -1,5 +1,5 @@
 import { validEmailDraftReceipt, validEmailDraftSaveReceipt } from './ui-email-draft.generated.js';
-import { sessionFetch } from './private-session.js';
+import { sessionFetch } from './ui-private-session.generated.js';
 import { authorLabel, PHASE_BY_SLUG, TYPE_TO_UI } from './ui-client.generated.js';
 import { requireReviewReceipt } from './ui-deal-review-model.generated.js';
 import { dealNoteArgs, dealUpdateKey, isEngineDealDetail, nextStepKey, partnerDealStep, prepareDealDetail, prepareNextStep } from './ui-local-deals-model.generated.js';
@@ -22,7 +22,7 @@ import { createEngagementWriter } from './ui-prospect-engagement.generated.js';
 import { requireEmailActionReceipt } from './ui-email-action-receipt.generated.js';
 import { classifyCommandOutcome, pendingCommand, performCommand } from './ui-command-feedback.generated.js';
 import { createRetainedCommands } from './ui-retained-commands.generated.js';
-import { parseChangesPage, parseEnginePreference, parseMarkedUpdates, parseUpdates, parseUpdatesCount } from './notifications-model.js';
+import { parseChangesPage, parseEnginePreference, parseMarkedUpdates, parseUpdates, parseUpdatesCount } from './ui-notifications-model.generated.js';
 
 // Verified pre-commit refusals from new-deal and its argument/subject checks
 // in CARR producer 0cc6fe2538a81521bf8c25b0df58aa4063ed614b. Internal and

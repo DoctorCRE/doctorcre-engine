@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validRecordPayload } from "../js/workspace-business-model.js";
+import { validRecordPayload } from "../src/ui/js/workspace-business-model.ts";
 import { linkRecordNames } from "../src/ui/record-links.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 

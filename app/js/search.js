@@ -1,8 +1,8 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
+import { domElements, domChildren as childNodes } from "./ui-navigation.generated.js";
 import { recordDestinationIcons } from "./ui-routes.generated.js";
 import { icon } from "./ui-primitives.generated.js";
 import { withoutRecordCodes } from "./ui-visual-system.generated.js";
-import { privateSession, sessionFetch } from './private-session.js';
+import { privateSession, sessionFetch } from './ui-private-session.generated.js';
 import { selectDocRecord, setDocFilters } from './ui-doc-context.generated.js';
 import { docRecordHref, searchDocRole } from './ui-doc-context-model.generated.js';
 import { TOUCH_LAYOUT } from './ui-touch-layout.generated.js';

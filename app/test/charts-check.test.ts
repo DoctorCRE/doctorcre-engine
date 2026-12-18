@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
 type ShellModule = { PREFERENCES_KEY: string };
-const shellModule: unknown = await import(import.meta.resolve("../js/shell.js"));
+const shellModule: unknown = await import(import.meta.resolve("../src/ui/js/shell.ts"));
 // The legacy shell.js module has no types for these exports.
 const { PREFERENCES_KEY } = shellModule as ShellModule;
 

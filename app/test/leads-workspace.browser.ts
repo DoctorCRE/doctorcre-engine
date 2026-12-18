@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import type { Locator } from "playwright";
-import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
+import { validateLeadDetail, validateLeadWorkspace } from "../src/ui/js/leads-client.ts";
 import { chromium, settles } from "./browser-harness.ts";
 import { routeLeads } from "./leads-browser-fixture.ts";
 import { required } from "./test-values.ts";
@@ -122,7 +122,7 @@ const {
     timeoutMs?: number;
     fetchImpl(path: string, init: { body: string }): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
   }): Client;
-} = await import(new URL("../js/leads-client.js", import.meta.url).href);
+} = await import(new URL("../src/ui/js/leads-client.ts", import.meta.url).href);
 
 const tick = () => new Promise((r) => setTimeout(r, 10));
 async function setup(

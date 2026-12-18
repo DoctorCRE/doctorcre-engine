@@ -55,7 +55,7 @@ async function sessionPage(
     return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(value) }] } } });
   });
   if (baseline)
-    await page.route("http://localhost/js/leads-client.js", (route) =>
+    await page.route("http://localhost/js/ui-leads-client.generated.js", (route) =>
       route.fulfill({ contentType: "text/javascript", body: baseline }),
     );
   return { page, reads };

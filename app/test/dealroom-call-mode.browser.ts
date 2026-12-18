@@ -1312,7 +1312,7 @@ test("the context index is shaped to the companion's exact contract and never in
 test("the shipped Deal Room carries Call Mode: button, consent, both call kinds, Stop and the review panel", async () => {
   const html = await file("index.html");
   const shell = JSDOM.fragment(
-    await import(new URL("../js/navigation.js", import.meta.url).href).then(
+    await import(new URL("../src/ui/js/navigation.ts", import.meta.url).href).then(
       (nav: { appShellMarkup(path: string): string }) => nav.appShellMarkup("/"),
     ),
   );

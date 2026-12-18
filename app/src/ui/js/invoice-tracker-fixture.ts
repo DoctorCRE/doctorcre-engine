@@ -1,4 +1,4 @@
-import { addDays, isCalendarDay, localToday } from "../../../js/calendar-model.js";
+import { addDays, isCalendarDay, localToday } from "./calendar-model.ts";
 
 export type InvoiceEntry = {
   deal_id: string | null | undefined;

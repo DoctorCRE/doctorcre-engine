@@ -50,9 +50,9 @@ const {
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 const { appShellMarkup }: { appShellMarkup(path: string): string } = await import(
-  new URL("../js/navigation.js", import.meta.url).href
+  new URL("../src/ui/js/navigation.ts", import.meta.url).href
 );
-const { mountGlobalCallMode }: Shell = await import(new URL("../js/global-call-mode.js", import.meta.url).href);
+const { mountGlobalCallMode }: Shell = await import(new URL("../src/ui/js/global-call-mode.ts", import.meta.url).href);
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -565,7 +565,7 @@ test("held recording review keeps the next call available on desktop and phone i
         await page.goto(`${server.origin}/deals`);
         await page.getByRole("region", { name: "App controls" }).waitFor();
         await page.evaluate(async () => {
-          const { mountGlobalCallMode }: Shell = await import(String("/js/global-call-mode.js"));
+          const { mountGlobalCallMode }: Shell = await import(String("/js/ui-global-call-mode.generated.js"));
           const call = await mountGlobalCallMode(document);
           await call.open();
         });

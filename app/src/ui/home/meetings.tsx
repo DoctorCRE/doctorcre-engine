@@ -29,7 +29,7 @@ function event(value: unknown): Event & { key: string | null } {
 }
 
 export async function readMeetings(signal: AbortSignal) {
-  const { sessionFetch } = await sibling("./private-session.js");
+  const { sessionFetch } = await sibling("./ui-private-session.generated.js");
   const response: Response = await sessionFetch("/api/engine/home/today", {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });

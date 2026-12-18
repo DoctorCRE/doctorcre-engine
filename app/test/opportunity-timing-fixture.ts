@@ -1,4 +1,4 @@
-import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
+import { validateLeadDetail, validateLeadWorkspace } from "../src/ui/js/leads-client.ts";
 import { parseOpportunityTiming } from "../src/ui/lead-opportunity-timing.ts";
 import { detail, emptyQuietFollowUps, lead } from "./leads-workspace-fixture.ts";
 export const unknownTiming = {

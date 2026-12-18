@@ -54,7 +54,7 @@ export async function bootInbox(host: HTMLElement) {
     if (boot.mode === "fixture") actor = boot.options?.selfActor === "dell" ? "dell" : "joe";
     if (boot.mode === "live") {
       const [{ privateSession }, { createMcpRequests }] = await Promise.all([
-        sibling("./private-session.js"),
+        sibling("./ui-private-session.generated.js"),
         import("../js/mcp-requests.ts"),
       ]);
       const session = privateSession();

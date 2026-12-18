@@ -106,7 +106,7 @@ const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/
 const { classifyCommandOutcome, settleCommand } = commandFeedbackModule as CommandFeedbackModule;
 
 type NotificationsModelModule = { APP_ROUTE_PATHS: readonly string[] };
-const notificationsModelModule: unknown = await import(import.meta.resolve("../js/notifications-model.js"));
+const notificationsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/notifications-model.ts"));
 // The legacy notifications-model.js module has no types for these exports.
 const { APP_ROUTE_PATHS } = notificationsModelModule as NotificationsModelModule;
 

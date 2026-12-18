@@ -55,7 +55,7 @@ function cards(group: unknown): DashboardCard[] {
 }
 
 export async function request(path: string, init: RequestInit): Promise<Response> {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   return sessionFetch(path, {
     ...init,
     signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init.signal ? [init.signal] : [])]),

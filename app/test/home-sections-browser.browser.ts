@@ -487,7 +487,7 @@ describe("test/home-sections-browser.browser.ts", () => {
     signedIn = true;
     await otherTab.goto(home);
     await otherTab.evaluate(async () => {
-      const { privateSession } = await import(String("/js/private-session.js"));
+      const { privateSession } = await import(String("/js/ui-private-session.generated.js"));
       await privateSession().verify();
     });
     for (const text of [edit, filingReason, dropReason]) {

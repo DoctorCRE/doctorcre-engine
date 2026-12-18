@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
+import { validateLeadDetail, validateLeadWorkspace } from "../src/ui/js/leads-client.ts";
 import { chromium } from "./browser-harness.ts";
 import { routeLeads } from "./leads-browser-fixture.ts";
 import { required } from "./test-values.ts";

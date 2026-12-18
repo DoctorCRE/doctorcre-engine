@@ -36,8 +36,8 @@ function isCalendarModel(value: unknown): value is CalendarModel {
     typeof value.toDay === "function"
   );
 }
-const calendarModel: unknown = await import(import.meta.resolve("../js/calendar-model.js"));
-if (!isCalendarModel(calendarModel)) throw new Error("Missing expected exports from ../js/calendar-model.js");
+const calendarModel: unknown = await import(import.meta.resolve("../src/ui/js/calendar-model.ts"));
+if (!isCalendarModel(calendarModel)) throw new Error("Missing expected exports from ../src/ui/js/calendar-model.ts");
 const { localToday, toDay } = calendarModel;
 
 const boundaries: [string, string, string][] = [

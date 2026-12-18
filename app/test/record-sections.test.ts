@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordSections } from "../js/workspace-business-model.js";
+import { recordSections } from "../src/ui/js/workspace-business-model.ts";
 
 const contactStatus = (dataset: "vendors" | "clients", state: string) =>
   recordSections(dataset, { contact_state: state })

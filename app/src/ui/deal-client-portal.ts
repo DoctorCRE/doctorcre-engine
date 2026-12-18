@@ -249,7 +249,7 @@ export function portalAccessBody(document: Document, state: Pick<SharingState, "
 
 async function openPreview(deal: string, party: string): Promise<string | null> {
   const { openPortalPreview }: { openPortalPreview(deal: string, party: string): Promise<string | null> } =
-    await import(new URL("./client-portal-link.js", import.meta.url).href);
+    await import(new URL("./ui-client-portal-link.generated.js", import.meta.url).href);
   return openPortalPreview(deal, party);
 }
 

@@ -1,4 +1,4 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
+import { domElements, domChildren as childNodes } from "./ui-navigation.generated.js";
 import { mountMarketMap } from "./ui-market-map-shell.generated.js";
 import { BIVARIATE_GRID, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
 import { leadMarket } from "./ui-leads-model.generated.js";

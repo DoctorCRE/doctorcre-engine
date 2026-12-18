@@ -11,7 +11,7 @@ import {
 
 async function readDropReasons(category: DropCategory): Promise<readonly string[]> {
   try {
-    const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+    const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
     const response: Response = await sessionFetch(
       `/api/engine/home/drop-reasons?category=${encodeURIComponent(category)}`,
       { signal: AbortSignal.timeout(10_000) },

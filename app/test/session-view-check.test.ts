@@ -64,7 +64,7 @@ const bundle = await build({
     {
       name: "transport",
       setup(b) {
-        b.onLoad({ filter: /private-session\.js$/ }, () => ({
+        b.onLoad({ filter: /ui-private-session\.generated\.js$/ }, () => ({
           contents: "export const sessionFetch = (...args) => fetch(...args);",
         }));
       },

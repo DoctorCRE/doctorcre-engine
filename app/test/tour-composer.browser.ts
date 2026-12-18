@@ -1953,7 +1953,7 @@ test("phone and iPad composers fit the viewport and reduced motion leaves every 
     const { build } = await import("esbuild");
     const { outputFiles } = await build({
       stdin: {
-        contents: 'import { mountNavigation } from "./js/navigation.js"; mountNavigation(document, "/tours");',
+        contents: 'import { mountNavigation } from "./src/ui/js/navigation.ts"; mountNavigation(document, "/tours");',
         resolveDir: new URL("../", import.meta.url).pathname,
       },
       bundle: true,

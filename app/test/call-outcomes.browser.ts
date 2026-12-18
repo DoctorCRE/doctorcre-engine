@@ -1576,7 +1576,7 @@ for (const width of [1280, 390])
             }: {
               mountHomeCallTasks(options: object): SourceTasks;
               readHomeCallFollowups(client: object): Promise<unknown>;
-            } = await import(String("/js/home-call-tasks.js"));
+            } = await import(String("/js/ui-home-call-tasks.generated.js"));
             const area = document.createElement("main");
             area.style.cssText = "max-width:960px;margin:24px auto;padding:16px";
             const heading = document.createElement("h1");

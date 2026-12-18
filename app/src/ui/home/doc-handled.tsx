@@ -47,7 +47,7 @@ function undoError(state: UndoAttempt["state"] | undefined, kind: HandledEffect[
 }
 
 async function request(url: string, init: RequestInit): Promise<Response> {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   const deadline = AbortSignal.timeout(10_000);
   return sessionFetch(url, {
     ...init,

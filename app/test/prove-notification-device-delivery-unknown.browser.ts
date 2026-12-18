@@ -14,11 +14,12 @@ import {
   observeDelivery,
   observeOnPage,
 } from "../scripts/prove-notification-device-delivery-unknown.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { chromium } from "./browser-harness.ts";
 import { moduleExports, required } from "./test-values.ts";
 
 const model = moduleExports<NotificationModel>(
-  await import(new URL("../js/notifications-model.js", import.meta.url).href),
+  await import(new URL("../src/ui/js/notifications-model.ts", import.meta.url).href),
   {
     validFeedPayload: "function",
     notificationCards: "function",
@@ -33,12 +34,16 @@ const { createFixtureClient } = moduleExports<{
 }>(await import(new URL("../js/fixture-client.js", import.meta.url).href), { createFixtureClient: "function" });
 
 const root = resolve(new URL("..", import.meta.url).pathname);
-const modelSource = await readFile(resolve(root, "js/notifications-model.js"), "utf8");
-const falseAbsenceSource = modelSource.replace(
+const modelSource = await readFile(resolve(root, "src/ui/js/notifications-model.ts"), "utf8");
+const falseAbsenceTs = modelSource.replace(
   "const absent = Array.isArray(delivery) && rows.every(validRow);",
   "const absent = true;",
 );
-assert.notEqual(falseAbsenceSource, modelSource, "Fixture must inject an unvalidated device-absence claim");
+assert.notEqual(falseAbsenceTs, modelSource, "Fixture must inject an unvalidated device-absence claim");
+const falseAbsenceAssets = await uiAssets((path) =>
+  path === "src/ui/js/notifications-model.ts" ? Promise.resolve(falseAbsenceTs) : readFile(resolve(root, path)),
+);
+const falseAbsenceSource = required(falseAbsenceAssets.get("js/ui-notifications-model.generated.js")).toString("utf8");
 
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
@@ -49,7 +54,7 @@ async function fixture(t: TestContext, mode?: string) {
   if (mode === "missing-asset" || mode === "protected")
     for (const path of routes.keys())
       routes.set(path, mode === "protected" ? { status: 302, headers: { location: "/sign-in" } } : { status: 404 });
-  const key = "/js/notifications-model.js";
+  const key = "/js/ui-notifications-model.generated.js";
   if (mode === "false-absence" || mode === "network" || mode === "cap")
     routes.set(key, {
       contentType: "text/javascript",
@@ -109,7 +114,7 @@ async function cli(origin: string, timeout = "30000", extra: readonly string[] =
 }
 
 test("page observation passes hostile asset URLs as data instead of executable source", async () => {
-  const assetUrl = "https://example.invalid/js/notifications-model.js#</script>";
+  const assetUrl = "https://example.invalid/js/ui-notifications-model.generated.js#</script>";
   const expected = { assertions: ["structured-argument"] };
   const result = await observeOnPage(
     {
@@ -131,7 +136,7 @@ test("page observation imports a module with a hostile URL fragment", async (t) 
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(f.origin + "/fixture.html");
-  const result = await observeOnPage(page, f.origin + "/js/notifications-model.js#</script>");
+  const result = await observeOnPage(page, f.origin + "/js/ui-notifications-model.generated.js#</script>");
   assert.ok(result.assertions.includes("null-unavailable"));
   assert.ok(result.assertions.includes("empty-confirmed-absence"));
 });

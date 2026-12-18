@@ -22,7 +22,7 @@ const {
     fetch: BudgetFetch;
     verify(options: { fresh: boolean }): Promise<unknown>;
   };
-} = await import(import.meta.resolve("../js/private-session.js"));
+} = await import(import.meta.resolve("../src/ui/js/private-session.ts"));
 
 test("a burst shares the 600-request limit, including session checks", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] });

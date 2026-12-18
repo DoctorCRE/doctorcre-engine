@@ -4854,7 +4854,7 @@ export function mountInbox(
 // Boot has already loaded and verified the session, so this resolves before the first render needs it.
 async function homeSnapshotStore(): Promise<TextDraft | undefined> {
   try {
-    const { privateSession } = await import(new URL("./private-session.js", import.meta.url).href);
+    const { privateSession } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
     return privateSession()?.textDraft("home-snapshot");
   } catch (error) {
     reportAppFailure("Could not open the saved Home.", error);

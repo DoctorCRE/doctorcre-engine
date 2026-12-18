@@ -1,16 +1,16 @@
-import { createCommandDock } from "./command-dock.js";
+import { createCommandDock } from "./ui-command-dock.generated.js";
 import { performCommand } from "./ui-command-feedback.generated.js";
 import { mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 import { createLiveClient } from "./live-client.js";
-import { privateSession, sessionFetch } from "./private-session.js";
+import { privateSession, sessionFetch } from "./ui-private-session.generated.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
-import { mountPrefs } from "./shell.js";
+import { mountPrefs } from "./ui-shell.generated.js";
 import {
   PREFERENCE_OPERATION_KEY,
   classifyPreferenceFailure, classifyPreferenceReadFailure, enginePreferenceArgs, updateFailure,
   preferenceState, preferenceSummary, preferenceView, setPreferenceArgs,
   preferenceSaveView, preferenceTimeLabel,
-} from "./notifications-model.js";
+} from "./ui-notifications-model.generated.js";
 import { uuidv4 } from "./ui-uuid.generated.js";
 
 /** Settings: notification preferences, the opening page and the account sections. */

@@ -100,7 +100,11 @@ test("the static artifact rebuild is byte-for-byte reproducible", async (t) => {
     assert.ok(a.manifest.files.some((file) => file.path === module));
   assert.equal(sourcePage(home), await readFile(join(ROOT, "workspace.html"), "utf8"));
   const leads = await readFile(join(first, "site", "leads.html"), "utf8");
-  for (const deep of ["js/ui-auto-refresh.generated.js", "js/leads-client.js", "js/app-layout.js"])
+  for (const deep of [
+    "js/ui-auto-refresh.generated.js",
+    "js/ui-leads-client.generated.js",
+    "js/ui-app-layout.generated.js",
+  ])
     assert.match(
       leads,
       new RegExp(`<link rel="modulepreload" href="/${deep}\\?v=[0-9a-f]{16}">`),
@@ -172,7 +176,7 @@ async function committedFixture(t: TestContext) {
     "scripts/ui-bundle.ts",
     "src/ui/index.tsx",
     "src/ui/node-host.tsx",
-    "js/navigation.js",
+    "src/ui/js/navigation.ts",
     "js/app-shell.js",
     "src/ui/js/routes.ts",
     "package.json",
@@ -188,7 +192,7 @@ async function committedFixture(t: TestContext) {
     "scripts/ui-bundle.ts",
     "src/ui/index.tsx",
     "src/ui/node-host.tsx",
-    "js/navigation.js",
+    "src/ui/js/navigation.ts",
     "js/app-shell.js",
     "src/ui/js/routes.ts",
     "package.json",

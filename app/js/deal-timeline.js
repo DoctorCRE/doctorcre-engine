@@ -1,6 +1,6 @@
 import { createMcpRequests } from './ui-mcp-requests.generated.js';
 import { createCurrentRead } from './ui-current-read.generated.js';
-import { sessionFetch } from './private-session.js';
+import { sessionFetch } from './ui-private-session.generated.js';
 
 import { businessDay } from './ui-business-date.generated.js';
 import { COLUMNS, columnBySlug, columnByValue, noteText, PHASE_DATE_KIND } from './ui-pipeline-model.generated.js';
