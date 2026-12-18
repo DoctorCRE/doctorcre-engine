@@ -1,15 +1,35 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
-import test from "node:test";
-import { createInvoiceFixture, invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
+import test, { type TestContext } from "node:test";
+import type { WebSocketRoute } from "playwright";
+import { createInvoiceFixture, type InvoiceSnapshot, invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.ts";
+import { moduleExports, required } from "./test-values.ts";
+
+const renderedText = "innerText";
+
+// The partner engine double is the only binding these routes need.
+const { default: worker } = moduleExports<{
+  default: { fetch(request: Request, env: Record<string, unknown>): Promise<Response> };
+}>(await import("../src/worker.js"), { default: "object" });
+type Engine = (request: Request) => Promise<Response>;
+type OpenOptions = {
+  width?: number;
+  theme?: "light" | "dark";
+  reducedMotion?: "reduce" | "no-preference";
+  query?: string;
+  receipt?: string;
+  engine?: Engine;
+  data?: InvoiceSnapshot;
+  liveNotices?: boolean;
+  home?: boolean;
+};
 
 const root = new URL("../", import.meta.url),
   today = "2026-10-02";
 async function open(
-  t,
+  t: TestContext,
   {
     width = 1440,
     theme = "dark",
@@ -19,23 +39,23 @@ async function open(
     engine,
     data = invoiceTrackerFixture(today),
     liveNotices = false,
-  } = {},
+  }: OpenOptions = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 960 }, timezoneId: "UTC", reducedMotion });
   await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
-  await page.clock.install({ time: new Date(today + "T17:00:00Z") });
-  const errors = [];
+  await page.clock.install({ time: new Date(`${today}T17:00:00Z`) });
+  const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   let failed = false,
     denied = false,
     reads = 0,
     writes = 0,
     csrf = "synthetic-session";
-  const attempts = [],
-    signInDestinations = [];
-  const connection = Promise.withResolvers();
+  const attempts: Record<string, unknown>[] = [],
+    signInDestinations: (string | null)[] = [];
+  const connection = Promise.withResolvers<WebSocketRoute>();
   let seq = 0;
   if (liveNotices) {
     await page.routeWebSocket("**/api/engine/live*", (socket) => {
@@ -67,7 +87,7 @@ async function open(
       });
     if (url.pathname === "/mcp") {
       const req = route.request().postDataJSON().params;
-      let response = {};
+      let response: unknown = {};
       if (engine && ["read-invoice-tracker", "record-commission-receipt"].includes(req.name)) {
         const answer = await worker.fetch(
           new Request(url, {
@@ -103,10 +123,10 @@ async function open(
               result: { isError: true, content: [{ text: JSON.stringify({ error: "version_conflict" }) }] },
             }),
           });
-        const row = data.entries.find((row) => row.commission_id === req.arguments.commission_id);
+        const row = required(data.entries.find((row) => row.commission_id === req.arguments.commission_id));
         row.status = "received";
         row.received_on = req.arguments.received_on;
-        row.base_version++;
+        row.base_version = Number(row.base_version) + 1;
         if (receipt === "uncertain") return route.fulfill({ status: 502, body: "" });
         response = { ok: true, id: row.commission_id, base_version: row.base_version, received_on: row.received_on };
       } else if (req.name === "get-deal-room")
@@ -150,7 +170,7 @@ async function open(
     errors,
     attempts,
     signInDestinations,
-    setReceipt(value) {
+    setReceipt(value: string) {
       receipt = value;
     },
     get reads() {
@@ -159,16 +179,16 @@ async function open(
     get writes() {
       return writes;
     },
-    setFailed(value) {
+    setFailed(value: boolean) {
       failed = value;
     },
-    setDenied(value) {
+    setDenied(value: boolean) {
       denied = value;
     },
-    update(fn) {
+    update(fn: (data: InvoiceSnapshot) => void) {
       fn(data);
     },
-    async notice(topic, id) {
+    async notice(topic: string, id: unknown) {
       const socket = await connection.promise;
       socket.send(JSON.stringify({ type: "notice", topic, id, seq: ++seq, version: seq }));
     },
@@ -177,7 +197,7 @@ async function open(
 test("an invoice name with markup is literal in the list and drawer", async (t) => {
   const data = invoiceTrackerFixture(today);
   const name = "<script data-fixture>synthetic</script><b>Example invoice</b>";
-  data.entries[0].name = name;
+  required(data.entries[0]).name = name;
   const { page } = await open(t, { data });
   const title = page.locator("#invoiceRows").getByText(name, { exact: true });
   await title.waitFor();
@@ -204,13 +224,13 @@ test("phone invoice keeps its title and actions in view while details scroll", a
     sample.style.color = "var(--fg-1)";
     node.append(sample);
     const style = getComputedStyle(node);
+    const title = document.getElementById("invoiceDetailTitle");
+    if (!title) throw Error("Expected the invoice title");
     const result = {
       weight: style.fontWeight,
       color: style.color,
       foreground: getComputedStyle(sample).color,
-      aboveAmount:
-        node.getBoundingClientRect().bottom <=
-        document.getElementById("invoiceDetailTitle").getBoundingClientRect().top,
+      aboveAmount: node.getBoundingClientRect().bottom <= title.getBoundingClientRect().top,
     };
     sample.remove();
     return result;
@@ -218,7 +238,7 @@ test("phone invoice keeps its title and actions in view while details scroll", a
   assert.equal(eyebrow.weight, "600");
   assert.equal(eyebrow.color, eyebrow.foreground);
   assert.equal(eyebrow.aboveAmount, true);
-  assert.match(await page.locator("#invoiceDueNote").innerText(), /^\d+ days? overdue$/);
+  assert.match(await page.locator("#invoiceDueNote")[renderedText](), /^\d+ days? overdue$/);
   assert.equal(await page.locator("#invoiceAgeLabel").isVisible(), false);
   assert.equal(await page.locator("#invoiceAge").isVisible(), false);
   assert.deepEqual(
@@ -226,10 +246,10 @@ test("phone invoice keeps its title and actions in view while details scroll", a
     ["done", "done", "pending"],
   );
   const reminder = await page.getByRole("link", { name: "Draft reminder" }).getAttribute("href", { timeout: 5000 });
-  const draft = new URL(reminder, page.url());
+  const draft = new URL(required(reminder), page.url());
   assert.equal(draft.pathname, "/doc-chats");
   assert.match(
-    new URLSearchParams(draft.hash.slice(1)).get("question"),
+    required(new URLSearchParams(draft.hash.slice(1)).get("question")),
     /Draft a payment reminder for the invoice for \$9,400.00/,
   );
   const close = heading.getByRole("button", { name: "Close invoice", exact: true });
@@ -246,15 +266,15 @@ test("phone invoice keeps its title and actions in view while details scroll", a
 });
 test("due notes follow each selected invoice and paid invoices keep their payment age", async (t) => {
   const data = invoiceTrackerFixture(today);
-  data.entries[0].due_on = "2026-10-03";
-  data.entries[1].due_on = today;
-  data.entries[2].due_on = null;
-  Object.assign(data.entries[3], {
+  required(data.entries[0]).due_on = "2026-10-03";
+  required(data.entries[1]).due_on = today;
+  required(data.entries[2]).due_on = null;
+  Object.assign(required(data.entries[3]), {
     due_on: "2026-10-01",
     invoiced_on: "2026-09-25",
     commission_invoiced_on: "2026-09-25",
   });
-  Object.assign(data.entries[4], {
+  Object.assign(required(data.entries[4]), {
     closed_on: "2026-05-25",
     invoiced_on: "2026-06-01",
     commission_invoiced_on: "2026-06-01",
@@ -276,18 +296,18 @@ test("due notes follow each selected invoice and paid invoices keep their paymen
     ["Demo Cedar Expansion", "1 day overdue", true],
     ["Demo Harbor Renewal", "due in 1 day", false],
     ["Demo Oak Purchase", "due today", false],
-  ]) {
+  ] as const) {
     await page.locator("[data-invoice]").filter({ hasText: name }).click();
     assert.equal(await note.isVisible(), true);
-    assert.equal(await note.innerText(), text);
+    assert.equal(await note[renderedText](), text);
     assert.equal(await note.evaluate((node) => node.classList.contains("invoice-overdue")), overdue);
   }
   for (const name of ["Demo Bay Relocation", "Demo Meadow Renewal", "Demo River Renewal"]) {
     await page.locator("[data-invoice]").filter({ hasText: name }).click();
     assert.equal(await note.isVisible(), false);
   }
-  assert.equal(await page.locator("#invoiceAgeLabel").innerText(), "Days to payment");
-  assert.equal(await page.locator("#invoiceAge").innerText(), "16");
+  assert.equal(await page.locator("#invoiceAgeLabel")[renderedText](), "Days to payment");
+  assert.equal(await page.locator("#invoiceAge")[renderedText](), "16");
 });
 for (const width of [1440, 390, 320])
   test(`invoice layout and wide detail at ${width}px`, async (t) => {
@@ -307,7 +327,7 @@ for (const width of [1440, 390, 320])
       await page.getByRole("link", { name: "Open deal", exact: true }).getAttribute("href"),
       "/deals?deal=demo-invoice-deal-4",
     );
-    const box = await page.locator("#invoiceDetail").boundingBox();
+    const box = required(await page.locator("#invoiceDetail").boundingBox());
     assert.ok(box.width <= width);
     if (width === 1440) assert.ok(box.width === 400);
     await page.locator("#openInvoicePayment").click();
@@ -324,7 +344,7 @@ for (const width of [1440, 390, 320])
     await page.locator('[data-status="awaiting"]').click();
     assert.equal(await page.locator("[data-invoice]").count(), 1);
     await page.locator("[data-invoice]").click();
-    assert.match(await page.locator("#invoiceDetailFacts").innerText(), /Awaiting invoice/);
+    assert.match(await page.locator("#invoiceDetailFacts")[renderedText](), /Awaiting invoice/);
     assert.equal(await page.locator("#invoicePayment").isVisible(), false);
     await page.locator("#closeInvoiceDetail").click();
     await page.locator('[data-status="unpaid"]').click();
@@ -332,7 +352,11 @@ for (const width of [1440, 390, 320])
     await page.locator("#openInvoicePayment").click();
     await page.locator("#invoicePaidDate").fill("2026-10-01");
     await page.locator("#markInvoicePaid").click();
-    await page.waitForFunction(() => /Paid/.test(document.querySelector("#invoiceDetailFacts").textContent));
+    await page.waitForFunction(() => {
+      const facts = document.querySelector("#invoiceDetailFacts");
+      if (!facts) throw Error("Expected #invoiceDetailFacts");
+      return /Paid/.test(String(facts.textContent));
+    });
     assert.equal(await page.locator("#invoicePayment").isVisible(), false);
     assert.deepEqual(errors, []);
   });
@@ -346,10 +370,14 @@ test("filters, aging and live notices preserve drafts and recover failed data", 
   await page.locator("#openInvoicePayment").click();
   await page.locator("#invoicePaidDate").fill("2026-09-30");
   h.update((data) => {
-    data.entries.find((row) => row.commission_id === id).gross_amount = "10000";
+    required(data.entries.find((row) => row.commission_id === id)).gross_amount = "10000";
   });
   await h.notice("commission", id);
-  await page.waitForFunction(() => /10,000/.test(document.querySelector("#invoiceDetailTitle").textContent));
+  await page.waitForFunction(() => {
+    const title = document.querySelector("#invoiceDetailTitle");
+    if (!title) throw Error("Expected #invoiceDetailTitle");
+    return /10,000/.test(String(title.textContent));
+  });
   assert.equal(await page.locator("#invoicePaidDate").inputValue(), "2026-09-30");
   assert.equal(await page.locator("#invoicePayment").isVisible(), true);
   const reads = h.reads;
@@ -359,17 +387,25 @@ test("filters, aging and live notices preserve drafts and recover failed data", 
   await page.locator("#clearInvoiceFilters").click();
   await page.locator('#invoiceAging [data-age="2"]').click();
   assert.equal(await page.locator("[data-invoice]").count(), 1);
-  assert.match(await page.locator("[data-invoice]").innerText(), /Bay/);
+  assert.match(await page.locator("[data-invoice]")[renderedText](), /Bay/);
   await page.getByRole("button", { name: "Remove filter: 61–90 days" }).click();
   assert.equal(await page.locator("[data-invoice]").count(), 6);
   h.setFailed(true);
   await page.locator("#appSyncRefresh").click();
-  await page.waitForFunction(() => !document.querySelector("#invoiceNotice").hidden);
+  await page.waitForFunction(() => {
+    const notice = document.querySelector<HTMLElement>("#invoiceNotice");
+    if (!notice) throw Error("Expected #invoiceNotice");
+    return !notice.hidden;
+  });
   assert.equal(await page.locator("[data-invoice]").count(), 6);
-  assert.match(await page.locator("#appSyncRefresh").innerText(), /Updated/);
+  assert.match(await page.locator("#appSyncRefresh")[renderedText](), /Updated/);
   h.setFailed(false);
   await h.notice("commission", id);
-  await page.waitForFunction(() => document.querySelector("#invoiceNotice").hidden);
+  await page.waitForFunction(() => {
+    const notice = document.querySelector<HTMLElement>("#invoiceNotice");
+    if (!notice) throw Error("Expected #invoiceNotice");
+    return notice.hidden;
+  });
   assert.deepEqual(h.errors, []);
 });
 test("uncertain receipt reconciles without another write; conflict keeps the draft", async (t) => {
@@ -377,16 +413,22 @@ test("uncertain receipt reconciles without another write; conflict keeps the dra
   await h.page.locator("[data-invoice]").first().click();
   await h.page.locator("#openInvoicePayment").click();
   await h.page.locator("#markInvoicePaid").click();
-  await h.page.waitForFunction(() => /Paid/.test(document.querySelector("#invoiceDetailFacts").textContent));
+  await h.page.waitForFunction(() => {
+    const facts = document.querySelector("#invoiceDetailFacts");
+    if (!facts) throw Error("Expected #invoiceDetailFacts");
+    return /Paid/.test(String(facts.textContent));
+  });
   assert.equal(h.writes, 1);
   const c = await open(t, { receipt: "conflict" });
   await c.page.locator("[data-invoice]").first().click();
   await c.page.locator("#openInvoicePayment").click();
   await c.page.locator("#invoicePaidDate").fill("2026-09-30");
   await c.page.locator("#markInvoicePaid").click();
-  await c.page.waitForFunction(() =>
-    /Invoice changed/.test(document.querySelector("#invoicePaymentNotice").textContent),
-  );
+  await c.page.waitForFunction(() => {
+    const notice = document.querySelector("#invoicePaymentNotice");
+    if (!notice) throw Error("Expected #invoicePaymentNotice");
+    return /Invoice changed/.test(String(notice.textContent));
+  });
   assert.equal(await c.page.locator("#invoicePaidDate").inputValue(), "2026-09-30");
   assert.equal(c.writes, 1);
   assert.equal(await c.page.locator("#markInvoicePaid").isDisabled(), false);
@@ -405,9 +447,10 @@ test("Mark paid clears the pending attempt when the engine refuses its fields", 
   await page.locator("#markInvoicePaid").click();
   await page.waitForFunction(() => {
     const notice = document.getElementById("invoicePaymentNotice");
+    if (!notice) throw Error("Expected #invoicePaymentNotice");
     return !notice.hidden && notice.textContent !== "Confirming payment…";
   });
-  assert.equal(await page.locator("#invoicePaymentNotice").innerText(), "Check the payment details and try again.");
+  assert.equal(await page.locator("#invoicePaymentNotice")[renderedText](), "Check the payment details and try again.");
   assert.equal(await page.locator("#invoicePaidDate").isEnabled(), true);
   assert.equal(await page.locator("#invoicePaidDate").inputValue(), "2026-09-30");
 });
@@ -428,24 +471,32 @@ test("pending receipt confirmations remain attached to each invoice across popup
   await page.locator("#closeInvoiceDetail").click();
   await invoices.nth(0).click();
   await page.locator("#openInvoicePayment").click();
-  assert.equal(await page.locator("#markInvoicePaid").innerText(), "Retry payment");
+  assert.equal(await page.locator("#markInvoicePaid")[renderedText](), "Retry payment");
   h.update((data) => {
-    data.entries.find((row) => row.commission_id === first).gross_amount = "9401";
+    required(data.entries.find((row) => row.commission_id === first)).gross_amount = "9401";
   });
   await h.notice("commission", first);
-  await page.waitForFunction(() => /9,401/.test(document.querySelector("#invoiceDetailTitle").textContent));
+  await page.waitForFunction(() => {
+    const title = document.querySelector("#invoiceDetailTitle");
+    if (!title) throw Error("Expected #invoiceDetailTitle");
+    return /9,401/.test(String(title.textContent));
+  });
   assert.equal(h.writes, 2);
   h.update((data) => {
-    const row = data.entries.find((row) => row.commission_id === first);
+    const row = required(data.entries.find((row) => row.commission_id === first));
     row.status = "received";
     row.received_on = today;
   });
   await h.notice("commission_payment", first);
-  await page.waitForFunction(() => document.querySelector("#invoicePayment").hidden);
+  await page.waitForFunction(() => {
+    const payment = document.querySelector<HTMLElement>("#invoicePayment");
+    if (!payment) throw Error("Expected #invoicePayment");
+    return payment.hidden;
+  });
   await page.locator("#closeInvoiceDetail").click();
   await page.locator("[data-invoice]").filter({ hasText: "Demo Bay" }).click();
   await page.locator("#openInvoicePayment").click();
-  assert.equal(await page.locator("#markInvoicePaid").innerText(), "Retry payment");
+  assert.equal(await page.locator("#markInvoicePaid")[renderedText](), "Retry payment");
   assert.equal(h.writes, 2);
 });
 test("deep link, reduced motion and authentication loss keep the screen contract", async (t) => {
@@ -455,7 +506,7 @@ test("deep link, reduced motion and authentication loss keep the screen contract
     query: "&invoice=00000000-0000-4000-8000-000000000002",
   });
   await h.page.waitForFunction(() => document.querySelector("#invoiceDetail"));
-  assert.equal(await h.page.locator("#invoiceDetail .v2-pane-eyebrow").innerText(), "Demo Oak Purchase");
+  assert.equal(await h.page.locator("#invoiceDetail .v2-pane-eyebrow")[renderedText](), "Demo Oak Purchase");
   const motion = await h.page.locator("#invoiceDetail:modal").evaluate((node) => getComputedStyle(node).animationName);
   assert.equal(motion, "none");
   await h.page.screenshot({ path: new URL("out/test-artifacts/w15/reduced-motion-390.png", root).pathname });
@@ -470,22 +521,22 @@ const awaitingDeal = "00000000-0000-4000-8000-000000000006";
 for (const [key, title] of [
   ["00000000-0000-4000-8000-000000000002", "Demo Oak Purchase"],
   [`awaiting:${awaitingDeal}`, "Demo Meadow Renewal"],
-])
+] as const)
   test(`signing in after expiry reopens ${title} from a fresh authorized read`, async (t) => {
     const target = `/invoices?invoice=${encodeURIComponent(key)}`;
     const data = invoiceTrackerFixture(today);
-    data.entries.find((row) => row.name === "Demo Meadow Renewal").deal_id = awaitingDeal;
+    required(data.entries.find((row) => row.name === "Demo Meadow Renewal")).deal_id = awaitingDeal;
     const h = await open(t, { data, query: `&invoice=${encodeURIComponent(key)}`, liveNotices: true });
     const drawer = h.page.locator("#invoiceDetail .v2-pane-eyebrow");
     await drawer.getByText(title, { exact: true }).waitFor();
 
     h.setDenied(true);
-    await h.notice("deal", data.entries.find((row) => row.name === title).deal_id);
+    await h.notice("deal", required(data.entries.find((row) => row.name === title)).deal_id);
     await h.page.waitForURL((url) => url.pathname === "/public-shell/session-ended.html");
     assert.equal(await h.page.getByText(title, { exact: true }).count(), 0);
     const reads = h.reads;
     h.update((data) => {
-      data.entries.find((row) => row.name === title).name = `${title} Updated`;
+      required(data.entries.find((row) => row.name === title)).name = `${title} Updated`;
     });
 
     await h.page.getByRole("link", { name: "Sign in again" }).click();
@@ -504,7 +555,11 @@ test("a computer opens the first invoice beside the table on arrival, once, with
   assert.equal(await wide.page.evaluate(() => Boolean(document.activeElement?.closest("#invoiceDetail"))), false);
   await wide.page.locator("#closeInvoiceDetail").click();
   await wide.page.locator("#appSyncRefresh").click();
-  await wide.page.waitForFunction(() => document.querySelector("#appSyncRefresh").textContent.includes("Updated"));
+  await wide.page.waitForFunction(() => {
+    const refresh = document.querySelector("#appSyncRefresh");
+    if (!refresh) throw Error("Expected #appSyncRefresh");
+    return refresh.textContent?.includes("Updated");
+  });
   assert.equal(await wide.page.locator("#invoiceDetail").count(), 0);
   const narrow = await open(t, { width: 1024 });
   await narrow.page.locator("[data-invoice]").first().waitFor();
@@ -556,7 +611,7 @@ test("status controls reconcile unpaid aging before showing Paid or Awaiting inv
     await page.locator('#invoiceAging [data-age="3"]').click();
     await page.locator(`[data-status="${status}"]`).click();
     assert.equal(await page.locator("[data-invoice]").count(), 1);
-    assert.equal(await page.locator("#invoiceFiltered").innerText(), "");
+    assert.equal(await page.locator("#invoiceFiltered")[renderedText](), "");
   }
 });
 test("owner scope survives an empty snapshot result", async (t) => {
@@ -566,12 +621,16 @@ test("owner scope survives an empty snapshot result", async (t) => {
     data.entries = data.entries.filter((row) => row.owner !== "dell");
   });
   await h.page.locator("#appSyncRefresh").click();
-  await h.page.waitForFunction(() => document.querySelector("#invoiceRows").textContent.includes("No invoices match"));
+  await h.page.waitForFunction(() => {
+    const rows = document.querySelector("#invoiceRows");
+    if (!rows) throw Error("Expected #invoiceRows");
+    return rows.textContent?.includes("No invoices match");
+  });
   assert.equal(await h.page.locator('#invoiceOwner [data-owner="dell"]').getAttribute("aria-pressed"), "true");
   assert.equal(await h.page.locator("[data-invoice]").count(), 0);
 });
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"]) {
+  for (const theme of ["light", "dark"] as const) {
     test(`invoice amounts and drawer at ${width}px in ${theme}`, async (t) => {
       const h = await open(t, { width, theme, reducedMotion: "reduce" });
       const { page } = h;
@@ -580,8 +639,8 @@ for (const width of [390, 1440])
       const age = page.locator('#invoiceAging [data-age="0"]');
       const rows = page.locator("[data-invoice]");
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-      assert.match(await owed.innerText(), /^Owed/);
-      assert.equal(await page.locator("#invoiceOwed").innerText(), "$47,600.00");
+      assert.match(await owed[renderedText](), /^Owed/);
+      assert.equal(await page.locator("#invoiceOwed")[renderedText](), "$47,600.00");
       const ledger = page.getByRole("region", { name: "Invoice ledger" });
       assert.equal(
         await ledger.getByText("Overdue first. Most days first in each group.", { exact: true }).isVisible(),
@@ -590,20 +649,20 @@ for (const width of [390, 1440])
       assert.equal(await ledger.getAttribute("aria-describedby"), "invoiceOrder");
       await page.locator('[data-status="paid"]').click();
       assert.equal(await rows.count(), 1);
-      assert.match(await rows.innerText(), /\$6,500.00/);
+      assert.match(await rows[renderedText](), /\$6,500.00/);
 
       await page.locator('[data-status="awaiting"]').click();
-      const awaiting = await rows.innerText();
+      const awaiting = await rows[renderedText]();
       assert.equal(awaiting.match(/Awaiting invoice/g)?.length, 1);
       for (const cell of [".row-date", ".row-age", ".row-money"])
         assert.equal(await rows.locator(cell).textContent(), "—");
       assert.doesNotMatch(awaiting, /days outstanding/);
-      assert.match(await rows.innerText(), /Joe/);
-      assert.equal(await page.locator('#invoiceOwner [data-owner="dell"]').innerText(), "Dell");
+      assert.match(await rows[renderedText](), /Joe/);
+      assert.equal(await page.locator('#invoiceOwner [data-owner="dell"]')[renderedText](), "Dell");
 
       h.update((data) => {
-        const known = { ...data.entries[0], gross_amount: "42.20" };
-        const awaiting = data.entries[5];
+        const known = { ...required(data.entries[0]), gross_amount: "42.20" };
+        const awaiting = required(data.entries[5]);
         data.entries = [
           known,
           awaiting,
@@ -619,8 +678,8 @@ for (const width of [390, 1440])
       await page.locator("#clearInvoiceFilters").click();
       await page.locator("#appSyncRefresh").click();
       await page.waitForFunction(() => document.querySelectorAll("[data-invoice]").length === 3);
-      assert.equal(await page.locator("#invoiceOwed").innerText(), "$42.20");
-      assert.match(await owed.innerText(), /1 without a recorded amount/);
+      assert.equal(await page.locator("#invoiceOwed")[renderedText](), "$42.20");
+      assert.match(await owed[renderedText](), /1 without a recorded amount/);
       assert.equal(await age.getByText("$42.20", { exact: true }).isVisible(), true);
       assert.equal(
         await page
@@ -633,14 +692,14 @@ for (const width of [390, 1440])
       );
 
       await page.locator('#invoiceOwner [data-owner="dell"]').click();
-      assert.equal(await page.locator("#invoiceOwed").innerText(), "—");
-      assert.doesNotMatch(await owed.innerText(), /\$/);
+      assert.equal(await page.locator("#invoiceOwed")[renderedText](), "—");
+      assert.doesNotMatch(await owed[renderedText](), /\$/);
       assert.equal(await age.getAttribute("aria-label"), "0–30 days, —, 1 invoice · 1 without a recorded amount");
-      assert.match(await age.innerText(), /—/);
-      assert.match(await rows.innerText(), /Dell/);
-      assert.doesNotMatch(await rows.innerText(), /Amount not recorded/);
-      const pageTitle = await page.getByRole("heading", { level: 1, name: "Invoices" }).boundingBox();
-      const tabs = await page.locator("#invoiceTabs").boundingBox();
+      assert.match(await age[renderedText](), /—/);
+      assert.match(await rows[renderedText](), /Dell/);
+      assert.doesNotMatch(await rows[renderedText](), /Amount not recorded/);
+      const pageTitle = required(await page.getByRole("heading", { level: 1, name: "Invoices" }).boundingBox());
+      const tabs = required(await page.locator("#invoiceTabs").boundingBox());
       assert.ok(
         pageTitle.y + pageTitle.height <= tabs.y || pageTitle.x + pageTitle.width <= tabs.x,
         "Invoices title reads before its tabs",
@@ -651,8 +710,8 @@ for (const width of [390, 1440])
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: new URL(`amounts-${width}-${theme}.png`, evidence).pathname });
       await rows.click();
-      assert.equal(await page.locator("#invoiceDetailTitle").innerText(), "—");
-      assert.equal(await page.locator("#invoiceDue").innerText(), "—");
+      assert.equal(await page.locator("#invoiceDetailTitle")[renderedText](), "—");
+      assert.equal(await page.locator("#invoiceDue")[renderedText](), "—");
       const drawer = page.locator("#invoiceDetail");
       const close = drawer.getByRole("button", { name: "Close invoice" });
       const openDeal = drawer.getByRole("link", { name: "Open deal", exact: true });
@@ -660,7 +719,7 @@ for (const width of [390, 1440])
       await page.screenshot({ path: new URL(`missing-amount-${width}-${theme}.png`, evidence).pathname });
       await page.setViewportSize({ width, height: 360 });
       await close.focus();
-      const panel = await drawer.boundingBox();
+      const panel = required(await drawer.boundingBox());
       const heading = drawer.locator(".v2-pane-band");
       const header = await heading.boundingBox();
       const scroll = await drawer.locator(".v2-pane-body").evaluate((node) => {
@@ -671,7 +730,7 @@ for (const width of [390, 1440])
       await page.screenshot({ path: new URL(`scrolled-${width}-${theme}.png`, evidence).pathname });
 
       assert.deepEqual(await heading.boundingBox(), header);
-      const box = await close.boundingBox();
+      const box = required(await close.boundingBox());
       assert.ok(box.x + box.width <= panel.x + panel.width, "close fits inside the pane");
       assert.equal(await openDeal.getAttribute("href"), "/deals?deal=demo-no-amount");
       assert.deepEqual(h.errors, []);
@@ -680,12 +739,12 @@ for (const width of [390, 1440])
 test("an unpaid amount recorded as zero still displays as money", async (t) => {
   const h = await open(t);
   h.update((data) => {
-    data.entries = [{ ...data.entries[1], gross_amount: "0" }];
+    data.entries = [{ ...required(data.entries[1]), gross_amount: "0" }];
   });
   await h.page.locator("#appSyncRefresh").click();
   await h.page.waitForFunction(() => document.querySelectorAll("[data-invoice]").length === 1);
-  assert.equal(await h.page.locator("#invoiceOwed").innerText(), "$0.00");
-  assert.equal(await h.page.locator(".row-money").innerText(), "$0.00");
+  assert.equal(await h.page.locator("#invoiceOwed")[renderedText](), "$0.00");
+  assert.equal(await h.page.locator(".row-money")[renderedText](), "$0.00");
   const bucket = h.page.getByRole("button", { name: "31–60 days, $0.00, 1 invoice", exact: true });
   assert.equal(await bucket.getByText("$0.00", { exact: true }).isVisible(), true);
 });
@@ -697,16 +756,24 @@ test("payment uncertainty offers explicit immutable replay across close, live re
   await page.locator("#openInvoicePayment").click();
   await page.locator("#invoicePaidDate").fill("2026-09-30");
   await page.locator("#markInvoicePaid").click();
-  await page.waitForFunction(() => document.querySelector("#markInvoicePaid").textContent === "Retry payment");
+  await page.waitForFunction(() => {
+    const button = document.querySelector("#markInvoicePaid");
+    if (!button) throw Error("Expected #markInvoicePaid");
+    return button.textContent === "Retry payment";
+  });
   await page.locator("#closeInvoiceDetail").click();
   await page.locator(`[data-invoice="${key}"]`).click();
   await page.locator("#openInvoicePayment").click();
   assert.equal(await page.locator("#invoicePaidDate").inputValue(), "2026-09-30");
   h.update((data) => {
-    data.entries.find((row) => row.commission_id === key).gross_amount = "9401";
+    required(data.entries.find((row) => row.commission_id === key)).gross_amount = "9401";
   });
   await h.notice("commission", key);
-  await page.waitForFunction(() => /9,401/.test(document.querySelector("#invoiceDetailTitle").textContent));
+  await page.waitForFunction(() => {
+    const title = document.querySelector("#invoiceDetailTitle");
+    if (!title) throw Error("Expected #invoiceDetailTitle");
+    return /9,401/.test(String(title.textContent));
+  });
   assert.equal(h.writes, 1);
   assert.equal(await page.locator("#markInvoicePaid").isEnabled(), true);
   await page.reload();
@@ -716,18 +783,22 @@ test("payment uncertainty offers explicit immutable replay across close, live re
   assert.equal(await page.locator("#invoicePaidDate").isDisabled(), true);
   h.setReceipt("ok");
   await page.locator("#markInvoicePaid").click();
-  await page.waitForFunction(() => document.querySelector("#invoicePayment").hidden);
+  await page.waitForFunction(() => {
+    const payment = document.querySelector<HTMLElement>("#invoicePayment");
+    if (!payment) throw Error("Expected #invoicePayment");
+    return payment.hidden;
+  });
   assert.equal(h.writes, 2);
   assert.deepEqual(h.attempts[1], h.attempts[0]);
   assert.deepEqual(h.errors, []);
 });
 test("copied invoice without a change stamp stays visible and can be marked paid", async (t) => {
   const data = invoiceTrackerFixture(today);
-  const copied = data.entries.find((row) => row.name === "Demo Harbor Renewal");
+  const copied = required(data.entries.find((row) => row.name === "Demo Harbor Renewal"));
   copied.base_version = null;
   const fixture = createInvoiceFixture({ entries: data.entries, today: () => today });
   const before = await fixture.getInvoiceTracker();
-  const attempts = [];
+  const attempts: Record<string, unknown>[] = [];
   const { page } = await open(t, {
     engine: async (request) => {
       if (request.method === "GET") {
@@ -744,7 +815,7 @@ test("copied invoice without a change stamp stays visible and can be marked paid
   });
 
   const rows = page.locator("[data-invoice]");
-  assert.equal(await rows.count(), data.entries.length, await page.locator("#invoiceNotice").textContent());
+  assert.equal(await rows.count(), data.entries.length, required(await page.locator("#invoiceNotice").textContent()));
   const row = page.getByRole("button", { name: /Demo Harbor Renewal/ });
   await row.click();
   await page.locator("#openInvoicePayment").click();
@@ -752,8 +823,8 @@ test("copied invoice without a change stamp stays visible and can be marked paid
   await page.locator("#markInvoicePaid").click();
   await page.getByRole("button", { name: "Retry payment" }).waitFor();
   assert.equal(attempts.length, 1);
-  assert.equal(attempts[0].base_version, null);
-  assert.equal(attempts[0].commission_id, copied.commission_id);
+  assert.equal(required(attempts[0]).base_version, null);
+  assert.equal(required(attempts[0]).commission_id, copied.commission_id);
   await page.reload();
   await row.click();
   await page.locator("#openInvoicePayment").click();
@@ -767,11 +838,11 @@ test("copied invoice without a change stamp stays visible and can be marked paid
 
 test("engine receipt confirms one payment even while tracker reads are stale", async (t) => {
   const data = invoiceTrackerFixture(today);
-  data.entries.find((row) => row.name === "Demo Cedar Expansion").gross_amount = null;
+  required(data.entries.find((row) => row.name === "Demo Cedar Expansion")).gross_amount = null;
   const fixture = createInvoiceFixture({ entries: data.entries, today: () => today });
   const before = await fixture.getInvoiceTracker();
-  const attempts = [];
-  const engine = async (request) => {
+  const attempts: Record<string, unknown>[] = [];
+  const engine = async (request: Request) => {
     if (request.method === "GET") return Response.json(before);
     assert.equal(new URL(request.url).pathname, "/api/engine/invoices/mark-paid");
     assert.equal(request.headers.get("x-carr-csrf"), "synthetic-session");
@@ -783,27 +854,35 @@ test("engine receipt confirms one payment even while tracker reads are stale", a
   const { page, errors } = await open(t, { engine });
   assert.equal(await page.locator("[data-invoice]").count(), before.entries.length);
   for (const row of before.entries) {
-    const invoice = page.locator("[data-invoice]").filter({ has: page.getByText(row.name, { exact: true }) });
+    const invoice = page.locator("[data-invoice]").filter({ has: page.getByText(String(row.name), { exact: true }) });
     await invoice.click();
-    assert.equal(await page.locator("#invoiceDetail .v2-pane-eyebrow").innerText(), row.name);
+    assert.equal(await page.locator("#invoiceDetail .v2-pane-eyebrow")[renderedText](), row.name);
     assert.equal(await page.getByRole("button", { name: "Mark paid" }).isVisible(), row.status === "invoiced");
     await page.getByRole("button", { name: "Close invoice" }).click();
   }
   const invoice = page.locator("[data-invoice]").filter({ hasText: "Demo Cedar Expansion" });
   await invoice.click();
   await page.locator("#openInvoicePayment").click();
-  await page.clock.setSystemTime(new Date(today + "T04:30:00Z"));
-  await page.evaluate(() => document.getElementById("appSyncRefresh").click());
+  await page.clock.setSystemTime(new Date(`${today}T04:30:00Z`));
+  await page.evaluate(() => {
+    const refresh = document.querySelector<HTMLElement>("#appSyncRefresh");
+    if (!refresh) throw Error("Expected #appSyncRefresh");
+    return refresh.click();
+  });
   const date = page.locator("#invoicePaidDate");
-  await page.waitForFunction(() => document.getElementById("invoicePaidDate").max === "2026-10-01");
-  const invoiced = before.entries.find((row) => row.name === "Demo Cedar Expansion").commission_invoiced_on;
+  await page.waitForFunction(() => {
+    const date = document.querySelector<HTMLInputElement>("#invoicePaidDate");
+    if (!date) throw Error("Expected #invoicePaidDate");
+    return date.max === "2026-10-01";
+  });
+  const invoiced = required(before.entries.find((row) => row.name === "Demo Cedar Expansion")).commission_invoiced_on;
   assert.equal(await date.getAttribute("min"), invoiced);
   for (const invalid of ["2026-01-01", today]) {
     await date.fill(invalid);
     await page.locator("#markInvoicePaid").click();
-    assert.equal(await date.evaluate((input) => input.validity.valid), false);
+    assert.equal(await date.evaluate((input: HTMLInputElement) => input.validity.valid), false);
   }
-  assert.deepEqual(attempts, []);
+  assert.deepEqual<typeof attempts>(attempts, []);
   await date.fill("2026-09-30");
   await page.locator("#markInvoicePaid").click();
   await page.getByRole("button", { name: "Retry payment" }).click();
@@ -813,14 +892,15 @@ test("engine receipt confirms one payment even while tracker reads are stale", a
     "Invoice sent",
     "Payment received",
   ]);
-  assert.equal(await page.locator('#invoiceTimeline time[datetime="2026-09-30"]').innerText(), "Sep 30, 2026");
+  assert.equal(await page.locator('#invoiceTimeline time[datetime="2026-09-30"]')[renderedText](), "Sep 30, 2026");
   assert.equal(await page.locator("#invoicePayment").isVisible(), false);
   assert.equal(await page.locator("[data-invoice]").count(), before.entries.length);
   assert.deepEqual(attempts, [attempts[0], attempts[0]]);
-  const saved = (await fixture.getInvoiceTracker()).entries.find(
-    (row) => row.commission_id === attempts[0].commission_id,
+  const sent = required(attempts[0]);
+  const saved = required(
+    (await fixture.getInvoiceTracker()).entries.find((row) => row.commission_id === sent.commission_id),
   );
-  assert.equal(saved.base_version, attempts[0].base_version + 1);
+  assert.equal(saved.base_version, Number(sent.base_version) + 1);
   assert.equal(saved.received_on, "2026-09-30");
   assert.deepEqual(errors, []);
   const evidence = new URL("out/test-artifacts/w15/", root);
@@ -837,14 +917,14 @@ for (const earlyPaid of [false, true])
       : "a delayed payment check for another invoice cannot overwrite a confirmed row",
     async (t) => {
       const data = invoiceTrackerFixture(today);
-      const first = data.entries.find((row) => row.name === "Demo Cedar Expansion");
-      const second = data.entries.find((row) => row.name === "Demo Bay Relocation");
-      const firstWrite = Promise.withResolvers();
-      const secondRead = Promise.withResolvers();
-      const confirmFirst = Promise.withResolvers();
-      const finishSecondRead = Promise.withResolvers();
-      const secondWrite = Promise.withResolvers();
-      const finishSecondWrite = Promise.withResolvers();
+      const first = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
+      const second = required(data.entries.find((row) => row.name === "Demo Bay Relocation"));
+      const firstWrite = Promise.withResolvers<void>();
+      const secondRead = Promise.withResolvers<void>();
+      const confirmFirst = Promise.withResolvers<void>();
+      const finishSecondRead = Promise.withResolvers<void>();
+      const secondWrite = Promise.withResolvers<void>();
+      const finishSecondWrite = Promise.withResolvers<Response>();
       let delayRead = false;
       const { page } = await open(t, {
         engine: async (request) => {
@@ -853,7 +933,8 @@ for (const earlyPaid of [false, true])
             if (delayRead) {
               delayRead = false;
               if (!earlyPaid)
-                snapshot.entries.find((row) => row.commission_id === first.commission_id).gross_amount = "9400";
+                required(snapshot.entries.find((row) => row.commission_id === first.commission_id)).gross_amount =
+                  "9400";
               secondRead.resolve();
               await finishSecondRead.promise;
             }
@@ -876,7 +957,7 @@ for (const earlyPaid of [false, true])
           return finishSecondWrite.promise;
         },
       });
-      const invoice = (id) => page.locator(`[data-invoice="${id}"]`);
+      const invoice = (id: string | null) => page.locator(`[data-invoice="${id}"]`);
       const markPaid = page.getByRole("button", { name: "Mark paid" });
       const close = page.getByRole("button", { name: "Close invoice" });
       await invoice(first.commission_id).click();
@@ -896,7 +977,11 @@ for (const earlyPaid of [false, true])
       if (earlyPaid) {
         Object.assign(first, { status: "received", base_version: 2, received_on: today, gross_amount: "9401" });
         second.gross_amount = "7200";
-        await page.evaluate(() => document.getElementById("appSyncRefresh").click());
+        await page.evaluate(() => {
+          const refresh = document.querySelector<HTMLElement>("#appSyncRefresh");
+          if (!refresh) throw Error("Expected #appSyncRefresh");
+          return refresh.click();
+        });
         await invoice(second.commission_id).getByText("$7,200.00", { exact: true }).waitFor();
         const receipt = page.waitForResponse(
           (response) =>
@@ -917,11 +1002,15 @@ for (const earlyPaid of [false, true])
         );
         await close.click();
         await invoice(first.commission_id).click();
-        assert.equal(await page.locator("#invoiceDetailStatus").innerText(), "Paid");
+        assert.equal(await page.locator("#invoiceDetailStatus")[renderedText](), "Paid");
         assert.equal(await markPaid.isVisible(), false);
         assert.equal(await invoice(first.commission_id).getByText("$9,401.00", { exact: true }).count(), 1);
         first.gross_amount = "9402";
-        await page.evaluate(() => document.getElementById("appSyncRefresh").click());
+        await page.evaluate(() => {
+          const refresh = document.querySelector<HTMLElement>("#appSyncRefresh");
+          if (!refresh) throw Error("Expected #appSyncRefresh");
+          return refresh.click();
+        });
         await invoice(first.commission_id).getByText("$9,402.00", { exact: true }).waitFor();
       } finally {
         finishSecondWrite.resolve(new Response(null, { status: 502 }));
@@ -936,10 +1025,10 @@ for (const paid of [true, false])
       : "a newer unpaid amount requires another confirmation",
     async (t) => {
       const data = invoiceTrackerFixture(today);
-      const invoice = data.entries.find((row) => row.name === "Demo Cedar Expansion");
-      const preflightStarted = Promise.withResolvers();
-      const releasePreflight = Promise.withResolvers();
-      const releaseWrite = Promise.withResolvers();
+      const invoice = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
+      const preflightStarted = Promise.withResolvers<void>();
+      const releasePreflight = Promise.withResolvers<void>();
+      const releaseWrite = Promise.withResolvers<Response>();
       let holdPreflight = false;
       const { page, errors } = await open(t, {
         engine: async (request) => {
@@ -954,7 +1043,7 @@ for (const paid of [true, false])
         },
       });
       await page.locator(`[data-invoice="${invoice.commission_id}"]`).click();
-      const writes = [];
+      const writes: Record<string, unknown>[] = [];
       page.on("request", (request) => {
         if (new URL(request.url()).pathname !== "/mcp") return;
         const { name, arguments: args } = request.postDataJSON().params;
@@ -968,7 +1057,11 @@ for (const paid of [true, false])
         await preflightStarted.promise;
         Object.assign(invoice, { base_version: 2, gross_amount: "9401" });
         if (paid) Object.assign(invoice, { status: "received", received_on: today });
-        await page.evaluate(() => document.getElementById("appSyncRefresh").click());
+        await page.evaluate(() => {
+          const refresh = document.querySelector<HTMLElement>("#appSyncRefresh");
+          if (!refresh) throw Error("Expected #appSyncRefresh");
+          return refresh.click();
+        });
         await page
           .locator("#invoiceDetail")
           .getByRole("heading", { level: 2, name: "$9,401.00", exact: true })
@@ -976,12 +1069,15 @@ for (const paid of [true, false])
 
         releasePreflight.resolve();
         if (paid) {
-          await page.waitForFunction(
-            () =>
-              !document.getElementById("markInvoicePaid").disabled ||
-              document.getElementById("invoicePaymentNotice").textContent === "Confirming payment…",
-          );
-          assert.equal(await page.locator("#invoiceDetailStatus").innerText(), "Paid");
+          await page.waitForFunction(() => {
+            const button = document.querySelector<HTMLButtonElement>("#markInvoicePaid");
+            if (!button) throw Error("Expected #markInvoicePaid");
+            if (!button.disabled) return true;
+            const notice = document.querySelector("#invoicePaymentNotice");
+            if (!notice) throw Error("Expected #invoicePaymentNotice");
+            return notice.textContent === "Confirming payment…";
+          });
+          assert.equal(await page.locator("#invoiceDetailStatus")[renderedText](), "Paid");
           assert.equal(await markPaid.isVisible(), false);
           assert.deepEqual(writes, []);
         } else {
@@ -989,7 +1085,7 @@ for (const paid of [true, false])
             .locator("#invoicePaymentNotice")
             .getByText(/Invoice changed/)
             .waitFor();
-          assert.deepEqual(writes, []);
+          assert.deepEqual<typeof writes>(writes, []);
           const sent = page.waitForRequest(
             (request) =>
               new URL(request.url()).pathname === "/mcp" &&
@@ -1019,13 +1115,13 @@ for (const paid of [true, false])
 
 test("only a read started after an uncertain save can clear Retry", async (t) => {
   const data = invoiceTrackerFixture(today);
-  const invoice = data.entries.find((row) => row.name === "Demo Cedar Expansion");
-  const other = data.entries.find((row) => row.name === "Demo Bay Relocation");
-  const readStarted = Promise.withResolvers();
-  const releaseRead = Promise.withResolvers();
-  const freshRead = Promise.withResolvers();
+  const invoice = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
+  const other = required(data.entries.find((row) => row.name === "Demo Bay Relocation"));
+  const readStarted = Promise.withResolvers<void>();
+  const releaseRead = Promise.withResolvers<void>();
+  const freshRead = Promise.withResolvers<InvoiceSnapshot>();
   let holdRead = false;
-  let saved;
+  let saved: { id: unknown; base_version: number; received_on: unknown } | undefined;
   const { page } = await open(t, {
     engine: async (request) => {
       if (request.method === "POST") {
@@ -1038,15 +1134,13 @@ test("only a read started after an uncertain save can clear Retry", async (t) =>
         holdRead = false;
         readStarted.resolve();
         await releaseRead.promise;
-        Object.assign(
-          answer.entries.find((row) => row.commission_id === saved.id),
-          {
-            status: "received",
-            base_version: saved.base_version,
-            received_on: saved.received_on,
-          },
-        );
-        answer.entries.find((row) => row.commission_id === other.commission_id).gross_amount = "7200";
+        const write = required(saved);
+        Object.assign(required(answer.entries.find((row) => row.commission_id === write.id)), {
+          status: "received",
+          base_version: write.base_version,
+          received_on: write.received_on,
+        });
+        required(answer.entries.find((row) => row.commission_id === other.commission_id)).gross_amount = "7200";
       } else if (saved) {
         answer = await freshRead.promise;
       }
@@ -1054,7 +1148,12 @@ test("only a read started after an uncertain save can clear Retry", async (t) =>
     },
   });
   await page.locator(`[data-invoice="${invoice.commission_id}"]`).click();
-  const refresh = () => page.evaluate(() => document.getElementById("appSyncRefresh").click());
+  const refresh = () =>
+    page.evaluate(() => {
+      const refresh = document.querySelector<HTMLElement>("#appSyncRefresh");
+      if (!refresh) throw Error("Expected #appSyncRefresh");
+      return refresh.click();
+    });
   holdRead = true;
   await refresh();
   await readStarted.promise;
@@ -1068,11 +1167,12 @@ test("only a read started after an uncertain save can clear Retry", async (t) =>
   await receipt;
   releaseRead.resolve();
   await page.locator(`[data-invoice="${other.commission_id}"]`).getByText("$7,200.00", { exact: true }).waitFor();
-  assert.equal(await page.locator("#invoiceDetailStatus").innerText(), "Overdue");
+  assert.equal(await page.locator("#invoiceDetailStatus")[renderedText](), "Overdue");
   const retry = page.getByRole("button", { name: "Retry payment" });
   await retry.waitFor();
   assert.equal(await retry.isEnabled(), true);
-  Object.assign(invoice, { status: "received", base_version: saved.base_version, received_on: saved.received_on });
+  const write = required(saved);
+  Object.assign(invoice, { status: "received", base_version: write.base_version, received_on: write.received_on });
   freshRead.resolve(data);
   await refresh();
   await page.locator("#invoiceDetailStatus").getByText("Paid", { exact: true }).waitFor();
@@ -1091,7 +1191,11 @@ test("hung payment becomes recoverable after the write deadline without an autom
   await h.page.locator("#markInvoicePaid").click();
   await sent;
   await h.page.clock.runFor(11000);
-  await h.page.waitForFunction(() => document.querySelector("#markInvoicePaid").textContent === "Retry payment");
+  await h.page.waitForFunction(() => {
+    const button = document.querySelector("#markInvoicePaid");
+    if (!button) throw Error("Expected #markInvoicePaid");
+    return button.textContent === "Retry payment";
+  });
   assert.equal(h.writes, 1);
   assert.equal(await h.page.locator("#markInvoicePaid").isEnabled(), true);
 });
@@ -1107,7 +1211,8 @@ test("phone focus survives automatic invoice removal and filtered-out row repain
   assert.equal(await page.evaluate(() => document.activeElement === document.querySelector("#appSyncRefresh")), true);
   await page.locator("[data-invoice]").first().focus();
   await page.evaluate(() => {
-    const input = document.querySelector("#invoiceSearch");
+    const input = document.querySelector<HTMLInputElement>("#invoiceSearch");
+    if (!input) throw Error("Expected #invoiceSearch");
     input.value = "no match";
     input.dispatchEvent(new Event("input"));
   });
@@ -1121,22 +1226,24 @@ test("large and aggregate currency values fit 320px with unavailable web fonts",
       for (const row of data.entries) if (row.commission_id) row.gross_amount = amount;
     });
     await page.locator("#appSyncRefresh").click();
-    await page.waitForFunction(
-      (value) =>
-        document
-          .querySelector(".row-money")
-          .textContent.includes(Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 })),
-      amount,
-    );
+    await page.waitForFunction((value) => {
+      const money = document.querySelector(".row-money");
+      if (!money) throw Error("Expected .row-money");
+      return money.textContent?.includes(Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+    }, amount);
     const check = () =>
       page.evaluate(() => ({
         width: innerWidth,
         scroll: document.documentElement.scrollWidth,
         agingAmountsFit: [...document.querySelectorAll("#invoiceAging button")].every((bucket) => {
           const text = document.createRange();
-          text.selectNodeContents(bucket.querySelector(".invoice-age-label"));
+          const range = bucket.querySelector(".invoice-age-label");
+          if (!range) throw Error("Expected an aging label");
+          text.selectNodeContents(range);
           const label = text.getBoundingClientRect();
-          text.selectNodeContents(bucket.querySelector("strong"));
+          const total = bucket.querySelector("strong");
+          if (!total) throw Error("Expected an aging amount");
+          text.selectNodeContents(total);
           const amount = text.getBoundingClientRect();
           return (
             (label.right <= amount.left + 1 || label.bottom <= amount.top + 1) &&
@@ -1160,11 +1267,11 @@ test("large and aggregate currency values fit 320px with unavailable web fonts",
 
 test("the phone ledger and reading pane show the partner's deal take", async (t) => {
   const data = invoiceTrackerFixture(today);
-  data.your_take_by_deal = { [data.entries[3].deal_id]: "4125.00" };
+  data.your_take_by_deal = { [String(required(data.entries[3]).deal_id)]: "4125.00" };
   const { page } = await open(t, { data, width: 390 });
   const row = page.locator("[data-invoice]").first();
   const label = "Your take $4,125.00 (deal)";
-  assert.ok((await row.getAttribute("aria-label")).includes(label));
+  assert.ok(required(await row.getAttribute("aria-label")).includes(label));
   assert.ok(await row.locator(".invoice-sub").evaluate((line) => line.scrollWidth <= line.clientWidth));
   await row.click();
   await page.locator("#invoiceDetail").getByText(label, { exact: true }).waitFor();
@@ -1172,10 +1279,10 @@ test("the phone ledger and reading pane show the partner's deal take", async (t)
 
 test("a closed deal can record its first installment while splits are pending", async (t) => {
   const data = invoiceTrackerFixture(today);
-  const row = data.entries.find((entry) => !entry.commission_id);
+  const row = required(data.entries.find((entry) => !entry.commission_id));
   const id = "00000000-0000-4000-8000-000000002141";
   data.invoice_status_by_deal = {
-    [row.deal_id]: {
+    [String(row.deal_id)]: {
       invoiced_on: null,
       schedule: "unknown",
       received: "none",
@@ -1184,7 +1291,7 @@ test("a closed deal can record its first installment while splits are pending", 
     },
   };
   const { page } = await open(t, { data, width: 1280, theme: "light" });
-  const attempts = [];
+  const attempts: Record<string, unknown>[] = [];
   await page.route(`**/api/engine/deals/${row.deal_id}/commission-installments`, async (route) => {
     attempts.push(route.request().postDataJSON());
     if (attempts.length === 1) return route.fulfill({ status: 422, json: { error: "due_date_before_invoice" } });
@@ -1203,9 +1310,9 @@ test("a closed deal can record its first installment while splits are pending", 
   await invoice.fill("2026-10-01");
   assert.equal(await due.getAttribute("min"), "2026-10-01");
   await due.fill("2026-09-30");
-  assert.equal(await due.evaluate((input) => input.validity.rangeUnderflow), true);
+  assert.equal(await due.evaluate((input: HTMLInputElement) => input.validity.rangeUnderflow), true);
   await invoice.clear();
-  assert.equal(await due.evaluate((input) => input.min), "");
+  assert.equal(await due.evaluate((input: HTMLInputElement) => input.min), "");
   await invoice.fill("2026-09-30");
   const save = drawer.getByRole("button", { name: "Save installment" });
   await save.click();
@@ -1224,12 +1331,16 @@ test("a closed deal can record its first installment while splits are pending", 
   await page.locator("#invoiceRows").getByText("Split pending", { exact: true }).waitFor();
   assert.equal(attempts.length, 3);
   assert.deepEqual(attempts[1], attempts[2]);
-  const { idempotency_key, ...request } = attempts[1];
-  assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
+  const { idempotency_key, ...request } = required(attempts[1]);
+  assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
   assert.deepEqual(request, { amount: "1250.50", invoiced_on: "2026-09-30", due_on: "2026-10-15", base_version: null });
   assert.equal(await page.locator("html").evaluate((node) => node.scrollWidth - node.clientWidth), 0);
   assert.equal(
-    await page.evaluate(() => document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight),
+    await page.evaluate(() => {
+      const scroller = document.scrollingElement;
+      if (!scroller) throw Error("Expected a scrolling element");
+      return scroller.scrollHeight - scroller.clientHeight;
+    }),
     0,
   );
 });
