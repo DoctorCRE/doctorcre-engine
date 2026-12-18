@@ -1,13 +1,19 @@
 // Home shares one non-blocking Engine boot read across its initial tiles, keyed by the path each read asks for.
 export const HOME_BOOT_PATH = "/api/engine/home/boot";
+export const HOME_BOOT_ATTR = "data-home-boot";
 // Past the page's first moments a read must be current, so unclaimed answers are dropped.
 export const HOME_BOOT_MS = 30_000;
 const HOME_BOOT_FETCH_MS = 8_000;
 
 export type HomeBootRead = (path: string, signal?: AbortSignal) => Response | null | Promise<Response | null>;
 type HomeBootFetch = (path: string, init?: RequestInit) => Promise<Response>;
+type HomeBootDocument = { documentElement?: { hasAttribute(name: string): boolean } | null };
 
-export function canBootHome(location: Pick<Location, "pathname" | "search">): boolean {
+export function canBootHome(
+  location: Pick<Location, "pathname" | "search">,
+  doc: HomeBootDocument | null | undefined,
+): boolean {
+  if (doc?.documentElement?.hasAttribute(HOME_BOOT_ATTR) !== true) return false;
   if (location.pathname !== "/") return false;
   const params = new URLSearchParams(location.search);
   return !params.has("cover") && !params.has("mode") && params.get("view") !== "charts";
@@ -60,10 +66,11 @@ async function fetchBootReads(fetchImpl: HomeBootFetch, timeoutMs: number): Prom
 /** Starts one non-blocking Home boot fetch and hands each keyed answer out at most once within HOME_BOOT_MS. */
 export function startHomeBoot(
   location: Pick<Location, "pathname" | "search">,
+  doc: HomeBootDocument | null | undefined,
   fetchImpl: HomeBootFetch,
   { now = () => performance.now(), timeoutMs = HOME_BOOT_FETCH_MS } = {},
 ): HomeBootRead | null {
-  if (!canBootHome(location)) return null;
+  if (!canBootHome(location, doc)) return null;
   const startedAt = now();
   let settled: Map<string, unknown> | null = null;
   const pending = fetchBootReads(fetchImpl, timeoutMs).then((reads) => {

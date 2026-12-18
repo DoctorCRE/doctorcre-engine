@@ -22,7 +22,7 @@ const reads = {
   "/api/engine/home/today": { ok: true, today: "2026-12-18" },
 };
 
-function home(engine: (request: Request) => Promise<Response>) {
+function home(engine: (request: Request) => Promise<Response>, appEnv?: string) {
   const seen: string[] = [];
   const partnerApp: Binding = {
     fetch: (request) => {
@@ -32,7 +32,7 @@ function home(engine: (request: Request) => Promise<Response>) {
     },
   };
   const env = {
-    APP_ENV: "staging",
+    ...(appEnv === undefined ? {} : { APP_ENV: appEnv }),
     GIT_SHA: "1".repeat(40),
     PARTNER_APP: partnerApp,
     ASSETS: { fetch: async () => new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } }) },
@@ -45,20 +45,32 @@ function home(engine: (request: Request) => Promise<Response>) {
   return { open, seen };
 }
 
-test("GET / completes without awaiting or calling /api/engine/home/boot", async () => {
-  const { open, seen } = home(async (request) => {
-    const { pathname } = new URL(request.url);
-    if (pathname === "/api/engine/home/boot") {
-      return new Promise(() => {});
-    }
-    return Response.json(session);
-  });
-  const response = await open("/");
-  assert.equal(response.status, 200);
-  const html = await response.text();
-  assert.match(html, /id="doctorcre-session"/);
-  assert.doesNotMatch(html, /doctorcre-home-boot/);
-  assert.deepEqual(seen, ["/auth/session"]);
+test("GET / stamps data-home-boot in staging and production without awaiting or calling /api/engine/home/boot", async () => {
+  for (const appEnv of ["staging", "production"]) {
+    const { open, seen } = home(async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/engine/home/boot") {
+        return new Promise(() => {});
+      }
+      return Response.json(session);
+    }, appEnv);
+    const response = await open("/");
+    assert.equal(response.status, 200, appEnv);
+    const html = await response.text();
+    assert.match(html, /id="doctorcre-session"/, appEnv);
+    assert.match(html, /<html\b[^>]* data-home-boot=""/, appEnv);
+    assert.doesNotMatch(html, /doctorcre-home-boot/, appEnv);
+    assert.deepEqual(seen, ["/auth/session"], appEnv);
+  }
+});
+
+test("GET / omits data-home-boot in fixture, preview, and unnamed environments", async () => {
+  for (const appEnv of ["fixture", "preview", undefined]) {
+    const { open } = home(async () => Response.json(session), appEnv);
+    const response = await open("/");
+    assert.equal(response.status, 200, String(appEnv));
+    assert.doesNotMatch(await response.text(), /data-home-boot/, String(appEnv));
+  }
 });
 
 test("GET /api/engine/home/boot forwards to the Engine with session cookie and no-store", async () => {
@@ -67,7 +79,7 @@ test("GET /api/engine/home/boot forwards to the Engine with session cookie and n
     assert.equal(pathname, "/api/engine/home/boot");
     assert.equal(request.headers.get("cookie"), "__Host-doctorcre_session=synthetic");
     return Response.json(reads);
-  });
+  }, "staging");
   const response = await open("/api/engine/home/boot");
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
@@ -75,12 +87,14 @@ test("GET /api/engine/home/boot forwards to the Engine with session cookie and n
   assert.deepEqual(seen, ["/api/engine/home/boot"]);
 });
 
-test("cover, fixture and chart views, and other pages never call Home boot during HTML render", async () => {
-  const { open, seen } = home(async () => Response.json(session));
-  for (const path of ["/?cover=other", "/?mode=fixture", "/?view=charts", "/deals"]) {
+test("cover, fixture and chart views, and other pages omit data-home-boot and never call Home boot during HTML render", async () => {
+  const { open, seen } = home(async () => Response.json(session), "production");
+  for (const path of ["/?cover=other", "/?mode=fixture", "/?mode=live", "/?view=charts", "/deals"]) {
     const response = await open(path);
     assert.equal(response.status, 200, path);
-    assert.doesNotMatch(await response.text(), /doctorcre-home-boot/, path);
+    const html = await response.text();
+    assert.doesNotMatch(html, /data-home-boot/, path);
+    assert.doesNotMatch(html, /doctorcre-home-boot/, path);
   }
   assert.ok(!seen.some((path) => path.startsWith("/api/engine/home/boot")));
 });

@@ -401,11 +401,18 @@ function pageSwitches(env, path, pathname) {
   ]);
 }
 
+function homeBootEnabled(env, path, pathname, searchParams) {
+  return path === '/workspace.html' && pathname === '/'
+    && !searchParams.has('cover') && !searchParams.has('mode')
+    && (env?.APP_ENV === 'production' || env?.APP_ENV === 'staging');
+}
+
 async function assetResponse(request, env, path, switches, session = '') {
   if (!env?.ASSETS?.fetch) return json({ error: "app_assets_unavailable" }, 503);
   const url = new URL(request.url);
   const { pathname, search } = url;
   const view = pathname === '/deals' ? url.searchParams.get('view') : null;
+  const homeBoot = homeBootEnabled(env, path, pathname, url.searchParams);
   const versioned = currentVersion(env, url, path);
   url.pathname = path;
   url.search = "";
@@ -444,6 +451,7 @@ ${await response.text()}`;
   const rewriter = new HTMLRewriter().on('html', {
     element(node) {
       if (workPage) node.setAttribute('data-first-paint', '');
+      if (homeBoot) node.setAttribute('data-home-boot', '');
       node.setAttribute('data-home-today-from-engine', '');
       node.setAttribute('data-updates-from-engine', '');
       node.setAttribute('data-partner-sign-in', 'engine');

@@ -58,7 +58,7 @@ export async function bootInbox(host: HTMLElement) {
         sibling("./mcp-requests.mjs"),
       ]);
       const session = privateSession();
-      const bootRead = startHomeBoot(location, (path, init) => session.fetch(path, init));
+      const bootRead = startHomeBoot(location, document, (path, init) => session.fetch(path, init));
       if (bootRead) session.preload(bootRead);
       fetchEngine = session.fetch;
       const verified = await session.verify();

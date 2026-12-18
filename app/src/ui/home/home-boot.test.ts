@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canBootHome, HOME_BOOT_MS, HOME_BOOT_PATH, type HomeBootRead, startHomeBoot } from "./home-boot.ts";
+import {
+  canBootHome,
+  HOME_BOOT_ATTR,
+  HOME_BOOT_MS,
+  HOME_BOOT_PATH,
+  type HomeBootRead,
+  startHomeBoot,
+} from "./home-boot.ts";
 
 type Boundary = {
   fetch(path: string, init?: RequestInit): Promise<Response>;
@@ -23,16 +30,21 @@ const { createSessionBoundary } = privateSession;
 
 const dashboard = "/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const today = "/api/engine/home/today";
+const bootDoc = (enabled = true) => ({
+  documentElement: { hasAttribute: (name: string) => enabled && name === HOME_BOOT_ATTR },
+});
 
-test("canBootHome allows initial Home and skips cover, mode, charts and other routes", () => {
-  assert.equal(canBootHome({ pathname: "/", search: "" }), true);
-  assert.equal(canBootHome({ pathname: "/", search: "?card=example" }), true);
-  assert.equal(canBootHome({ pathname: "/", search: "?cover=other" }), false);
-  assert.equal(canBootHome({ pathname: "/", search: "?mode=live" }), false);
-  assert.equal(canBootHome({ pathname: "/", search: "?mode=fixture" }), false);
-  assert.equal(canBootHome({ pathname: "/", search: "?view=charts" }), false);
-  assert.equal(canBootHome({ pathname: "/deals", search: "" }), false);
-  assert.equal(canBootHome({ pathname: "/inbox", search: "" }), false);
+test("canBootHome requires data-home-boot on initial Home and skips cover, mode, charts and other routes", () => {
+  assert.equal(canBootHome({ pathname: "/", search: "" }, bootDoc(true)), true);
+  assert.equal(canBootHome({ pathname: "/", search: "?card=example" }, bootDoc(true)), true);
+  assert.equal(canBootHome({ pathname: "/", search: "" }, bootDoc(false)), false);
+  assert.equal(canBootHome({ pathname: "/", search: "" }, null), false);
+  assert.equal(canBootHome({ pathname: "/", search: "?cover=other" }, bootDoc(true)), false);
+  assert.equal(canBootHome({ pathname: "/", search: "?mode=live" }, bootDoc(true)), false);
+  assert.equal(canBootHome({ pathname: "/", search: "?mode=fixture" }, bootDoc(true)), false);
+  assert.equal(canBootHome({ pathname: "/", search: "?view=charts" }, bootDoc(true)), false);
+  assert.equal(canBootHome({ pathname: "/deals", search: "" }, bootDoc(true)), false);
+  assert.equal(canBootHome({ pathname: "/inbox", search: "" }, bootDoc(true)), false);
 });
 
 test("startHomeBoot shares one in-flight fetch across concurrent reads and hands each key out once", async () => {
@@ -43,6 +55,7 @@ test("startHomeBoot shares one in-flight fetch across concurrent reads and hands
   });
   const take = startHomeBoot(
     { pathname: "/", search: "" },
+    bootDoc(true),
     async (path) => {
       assert.equal(path, HOME_BOOT_PATH);
       bootCalls++;
@@ -78,9 +91,14 @@ test("startHomeBoot shares one in-flight fetch across concurrent reads and hands
 
 test("unclaimed answers expire after 30s, and failed, malformed or timed-out boot fetches return null", async () => {
   let now = 1_000;
-  const expiring = startHomeBoot({ pathname: "/", search: "" }, async () => Response.json({ [today]: { ok: true } }), {
-    now: () => now,
-  });
+  const expiring = startHomeBoot(
+    { pathname: "/", search: "" },
+    bootDoc(true),
+    async () => Response.json({ [today]: { ok: true } }),
+    {
+      now: () => now,
+    },
+  );
   assert.ok(expiring);
   now = 1_000 + HOME_BOOT_MS;
   assert.equal(await expiring(today), null);
@@ -102,13 +120,19 @@ test("unclaimed answers expire after 30s, and failed, malformed or timed-out boo
   ];
   await Promise.all(
     failures.map(async (fail) => {
-      const take = startHomeBoot({ pathname: "/", search: "" }, fail, { timeoutMs: 10 });
+      const take = startHomeBoot({ pathname: "/", search: "" }, bootDoc(true), fail, { timeoutMs: 10 });
       assert.ok(take);
       assert.equal(await take(today), null);
     }),
   );
   assert.equal(
-    startHomeBoot({ pathname: "/", search: "?cover=other" }, async () => assert.fail("should not fetch")),
+    startHomeBoot({ pathname: "/", search: "" }, bootDoc(false), async () => assert.fail("should not fetch")),
+    null,
+  );
+  assert.equal(
+    startHomeBoot({ pathname: "/", search: "?cover=other" }, bootDoc(true), async () =>
+      assert.fail("should not fetch"),
+    ),
     null,
   );
 });
@@ -118,7 +142,7 @@ test("aborting one waiting caller does not cancel the shared boot fetch for othe
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const take = startHomeBoot({ pathname: "/", search: "" }, async () => {
+  const take = startHomeBoot({ pathname: "/", search: "" }, bootDoc(true), async () => {
     await held;
     return Response.json({ [dashboard]: { ok: true }, [today]: { ok: true } });
   });
@@ -152,7 +176,7 @@ test("the session boundary shares one async boot fetch, falls back on refresh or
     invalidate() {},
     pageSession: Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-token" }),
   });
-  const take = startHomeBoot({ pathname: "/", search: "" }, (path, init) => boundary.fetch(path, init));
+  const take = startHomeBoot({ pathname: "/", search: "" }, bootDoc(true), (path, init) => boundary.fetch(path, init));
   assert.ok(take);
   boundary.preload(take);
 
