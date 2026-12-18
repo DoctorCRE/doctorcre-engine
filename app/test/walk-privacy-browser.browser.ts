@@ -1,34 +1,59 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { startWorkerFixture } from '../scripts/fixture-http.mjs';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
-import { temporaryDirectory } from '../scripts/temp-directory.mjs';
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import test from "node:test";
+import { promisify } from "node:util";
+import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { required } from "./test-values.ts";
+
+type Registry = { ok: boolean; names_only: boolean; count: number; verbs: { name: string; write: boolean }[] };
+type ReportTest = { annotations: unknown; results: { status: string }[] };
+type Report = {
+  stats: { expected: number; skipped: number; unexpected: number };
+  suites: { specs: { tests: ReportTest[] }[] }[];
+};
 
 const require = createRequire(import.meta.url);
 
-test('no-fixture POST admission refuses every registry write and unknown read-like verb', async t => {
-  const registry = JSON.parse(readFileSync('test/fixtures/walk-verb-registry.json', 'utf8')).response;
+test("no-fixture POST admission refuses every registry write and unknown read-like verb", async (t) => {
+  const registry: Registry = JSON.parse(readFileSync("test/fixtures/walk-verb-registry.json", "utf8")).response;
   assert.equal(registry.ok, true);
   assert.equal(registry.names_only, true);
   assert.equal(registry.count, registry.verbs.length);
-  const refused = registry.verbs.filter(verb => verb.write === true).map(verb => verb.name);
-  assert.ok(refused.includes('read-client-portal'));
-  refused.unshift('read-client-portal');
-  refused.push('read-invented', 'get-invented', 'list-invented', 'preview-invented', 'search-invented', 'human-actors', 'search-parties');
-  const receipts = [];
-  const server = await startWorkerFixture({ routes:new Map([['/',{body:'synthetic sink',contentType:'text/html'}]]), env:{PARTNER_APP:{fetch:async request => {
-    receipts.push([request.method, new URL(request.url).pathname]);
-    return Response.json({ items: [] });
-  }}} });
+  const refused = registry.verbs.filter((verb) => verb.write === true).map((verb) => verb.name);
+  assert.ok(refused.includes("read-client-portal"));
+  refused.unshift("read-client-portal");
+  refused.push(
+    "read-invented",
+    "get-invented",
+    "list-invented",
+    "preview-invented",
+    "search-invented",
+    "human-actors",
+    "search-parties",
+  );
+  const receipts: [string, string][] = [];
+  const server = await startWorkerFixture({
+    routes: new Map([["/", { body: "synthetic sink", contentType: "text/html" }]]),
+    env: {
+      PARTNER_APP: {
+        fetch: async (request) => {
+          receipts.push([request.method, new URL(request.url).pathname]);
+          return Response.json({ items: [] });
+        },
+      },
+    },
+  });
   t.after(() => server.close());
-  const directory = temporaryDirectory('doctorcre-walk-read-guard-', t);
-  writeFileSync(resolve(directory, 'reads.spec.ts'), `
-import { expect } from ${JSON.stringify(require.resolve('@playwright/test'))};
-import { test, readOnlyVerbs } from ${JSON.stringify(resolve('tests/walks/privacy.ts'))};
+  const directory = temporaryDirectory("doctorcre-walk-read-guard-", t);
+  writeFileSync(
+    resolve(directory, "reads.spec.ts"),
+    `
+import { expect } from ${JSON.stringify(require.resolve("@playwright/test"))};
+import { test, readOnlyVerbs } from ${JSON.stringify(resolve("tests/walks/privacy.ts"))};
 test('no unverified mutation leaves the browser', async ({page}) => {
   await page.goto('/');
   for (const name of ${JSON.stringify(refused)}) {
@@ -47,28 +72,44 @@ test('allowlist contains only recorded registry reads', async ({page}) => {
   for (const name of readOnlyVerbs) expect(verbs.find(verb => verb.name === name)?.write, name).toBe(false);
   await page.goto('/');
   expect(await page.evaluate(() => fetch('/mcp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'tools/call',params:{name:'read-home-inbox-v5',arguments:{}}})}).then(r=>r.status))).toBe(200);
-});`);
-  const config = resolve(directory, 'playwright.config.ts');
-  writeFileSync(config, `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`);
-  const { stdout } = await promisify(execFile)(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', config, '--reporter=json'], { timeout: 30_000 }).catch(error => {
-    assert.deepEqual(receipts, [], 'Refused requests must never reach the server');
+});`,
+  );
+  const config = resolve(directory, "playwright.config.ts");
+  writeFileSync(
+    config,
+    `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`,
+  );
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [require.resolve("@playwright/test/cli"), "test", "--config", config, "--reporter=json"],
+    { timeout: 30_000 },
+  ).catch((error) => {
+    assert.deepEqual(receipts, [], "Refused requests must never reach the server");
     throw error;
   });
-  assert.equal(JSON.parse(stdout).stats.expected, 2);
-  assert.deepEqual(receipts, [['GET', '/api/engine/home/inbox']]);
+  const report: Report = JSON.parse(stdout);
+  assert.equal(report.stats.expected, 2);
+  assert.deepEqual(receipts, [["GET", "/api/engine/home/inbox"]]);
 });
 
-test('walk privacy covers consecutive spec files and secondary pages', async t => {
+test("walk privacy covers consecutive spec files and secondary pages", async (t) => {
   let writes = 0;
-  const server = await startWorkerFixture({ routes:new Map([['/status',{status:429,body:'synthetic',contentType:'text/html'}]]), env:{CARR:{fetch:async request => {
-    if (request.method === 'POST') writes++;
-    return new Response('synthetic');
-  }}} });
+  const server = await startWorkerFixture({
+    routes: new Map([["/status", { status: 429, body: "synthetic", contentType: "text/html" }]]),
+    env: {
+      CARR: {
+        fetch: async (request) => {
+          if (request.method === "POST") writes++;
+          return new Response("synthetic");
+        },
+      },
+    },
+  });
   t.after(() => server.close());
-  const directory = temporaryDirectory('doctorcre-walk-privacy-', t);
+  const directory = temporaryDirectory("doctorcre-walk-privacy-", t);
   const spec = `
-import { expect } from ${JSON.stringify(require.resolve('@playwright/test'))};
-import { test } from ${JSON.stringify(resolve('tests/walks/privacy.ts'))};
+import { expect } from ${JSON.stringify(require.resolve("@playwright/test"))};
+import { test } from ${JSON.stringify(resolve("tests/walks/privacy.ts"))};
 test('guards and diagnostics', async ({ page, context }, info) => {
   await page.goto('/status');
   const secondary = await context.newPage();
@@ -81,15 +122,29 @@ test('guards and diagnostics', async ({ page, context }, info) => {
     expect(await target.evaluate(() => fetch('/write', { method: 'POST' }).then(() => false, () => true))).toBe(true);
   }
 });`;
-  for (const name of ['first', 'second']) writeFileSync(resolve(directory, `${name}.spec.ts`), spec);
-  writeFileSync(resolve(directory, 'third.spec.ts'), `
-import { test } from ${JSON.stringify(resolve('tests/walks/privacy.ts'))};
-test('redacts private failures', async () => { throw new Error('SYNTHETIC_PRIVATE_BODY'); });`);
-  const config = resolve(directory, 'playwright.config.ts');
-  writeFileSync(config, `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`);
-  const result = await promisify(execFile)(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', config, '--reporter=json'], {
-    timeout: 30_000, env: { ...process.env, PLAYWRIGHT_NO_COPY_PROMPT: '1' },
-  }).then(() => assert.fail('The synthetic privacy failure must remain failed'), error => error);
+  for (const name of ["first", "second"]) writeFileSync(resolve(directory, `${name}.spec.ts`), spec);
+  writeFileSync(
+    resolve(directory, "third.spec.ts"),
+    `
+import { test } from ${JSON.stringify(resolve("tests/walks/privacy.ts"))};
+test('redacts private failures', async () => { throw new Error('SYNTHETIC_PRIVATE_BODY'); });`,
+  );
+  const config = resolve(directory, "playwright.config.ts");
+  writeFileSync(
+    config,
+    `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`,
+  );
+  const result = await promisify(execFile)(
+    process.execPath,
+    [require.resolve("@playwright/test/cli"), "test", "--config", config, "--reporter=json"],
+    {
+      timeout: 30_000,
+      env: { ...process.env, PLAYWRIGHT_NO_COPY_PROMPT: "1" },
+    },
+  ).then(
+    () => assert.fail("The synthetic privacy failure must remain failed"),
+    (error) => error,
+  );
   const report = JSON.parse(result.stdout);
   assert.equal(report.stats.expected, 2);
   assert.equal(report.stats.unexpected, 1);
@@ -97,20 +152,28 @@ test('redacts private failures', async () => { throw new Error('SYNTHETIC_PRIVAT
   assert.equal(writes, 0);
 });
 
-test('walk mutation admission requires canonical TEST deal and exact record IDs', async t => {
+test("walk mutation admission requires canonical TEST deal and exact record IDs", async (t) => {
   let writes = 0;
-  const server = await startWorkerFixture({ env:{PARTNER_APP:{fetch:async request => {
-    if (request.method !== 'GET') writes++;
-    return Response.json({ items: [] });
-  }}} });
+  const server = await startWorkerFixture({
+    env: {
+      PARTNER_APP: {
+        fetch: async (request) => {
+          if (request.method !== "GET") writes++;
+          return Response.json({ items: [] });
+        },
+      },
+    },
+  });
   t.after(() => server.close());
-  const directory = temporaryDirectory('doctorcre-walk-admission-', t);
-  writeFileSync(resolve(directory, 'admission.spec.ts'), `
-import { expect } from ${JSON.stringify(require.resolve('@playwright/test'))};
-import { test } from ${JSON.stringify(resolve('tests/walks/privacy.ts'))};
-import { card } from ${JSON.stringify(resolve('tests/walks/ui.ts'))};
-import { fixtureInboxRpc } from ${JSON.stringify(resolve('src/ui/home/fixture.tsx'))};
-import { parseSnapshot } from ${JSON.stringify(resolve('src/ui/home/inbox.tsx'))};
+  const directory = temporaryDirectory("doctorcre-walk-admission-", t);
+  writeFileSync(
+    resolve(directory, "admission.spec.ts"),
+    `
+import { expect } from ${JSON.stringify(require.resolve("@playwright/test"))};
+import { test } from ${JSON.stringify(resolve("tests/walks/privacy.ts"))};
+import { card } from ${JSON.stringify(resolve("tests/walks/ui.ts"))};
+import { fixtureInboxRpc } from ${JSON.stringify(resolve("src/ui/home/fixture.tsx"))};
+import { parseSnapshot } from ${JSON.stringify(resolve("src/ui/home/inbox.tsx"))};
 async function fixture(context, ordinary = false, missing = false, number = 12) {
   const raw = await fixtureInboxRpc()('read-home-inbox-v5', {});
   const item = raw.items[0];
@@ -169,65 +232,133 @@ test('batch undo stays bound to its admitted batch', async ({page,context}) => {
   expect(await send(page,'settle-home-inbox',{undo_of:key,items:[...items,{item_id:'ordinary'}],reversible:true})).toBe(0);
   expect(await send(page,'settle-home-inbox',{undo_of:key,reversible:true})).toBe(200);
 });
-`);
-  const config = resolve(directory, 'playwright.config.ts');
-  writeFileSync(config, `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`);
-  const { stdout } = await promisify(execFile)(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', config, '--reporter=json'], { timeout: 30_000 });
-  const report = JSON.parse(stdout);
+`,
+  );
+  const config = resolve(directory, "playwright.config.ts");
+  writeFileSync(
+    config,
+    `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`,
+  );
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [require.resolve("@playwright/test/cli"), "test", "--config", config, "--reporter=json"],
+    { timeout: 30_000 },
+  );
+  const report: Report = JSON.parse(stdout);
   assert.equal(report.stats.expected, 3);
   assert.equal(report.stats.skipped, 2);
   assert.equal(writes, 0);
-  assert.equal(server.requests.filter(({ method, path }) => method === 'POST' && path === '/mcp').length, 5);
-  const skips = report.suites.flatMap(suite => suite.specs).filter(spec => spec.tests[0].results[0].status === 'skipped');
-  for (const spec of skips) assert.match(JSON.stringify(spec.tests[0].annotations), /needs designated test record/);
+  assert.equal(server.requests.filter(({ method, path }) => method === "POST" && path === "/mcp").length, 5);
+  const skips = report.suites
+    .flatMap((suite) => suite.specs)
+    .filter((spec) => required(required(spec.tests[0]).results[0]).status === "skipped");
+  for (const spec of skips)
+    assert.match(JSON.stringify(required(spec.tests[0]).annotations), /needs designated test record/);
 });
 
-test('every mutating walk skips without a TEST fixture and sends zero writes', async t => {
-  const methods = [];
-  const empty = { ok: true, schema_version: 'home-inbox.v5', truncated: false, limit: 1000, working_collapsed: true, auto_settle_enabled: true, items: [] };
-  const server = await startWorkerFixture({routes:new Map([['/',{contentType:'text/html',body:'<h1>Home</h1><div id="homeRoot"></div><script>fetch("/mcp", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({method:"tools/call",params:{name:"read-home-inbox-v5",arguments:{}}})}).then(r=>r.json()).then(()=>{document.getElementById("homeRoot").dataset.homeReady="true"})</script>'}]]),env:{PARTNER_APP:{fetch:async request => {
-    methods.push({method:request.method,path:new URL(request.url).pathname});
-    return Response.json(empty);
-  }}} });
+test("every mutating walk skips without a TEST fixture and sends zero writes", async (t) => {
+  const methods: { method: string; path: string }[] = [];
+  const empty = {
+    ok: true,
+    schema_version: "home-inbox.v5",
+    truncated: false,
+    limit: 1000,
+    working_collapsed: true,
+    auto_settle_enabled: true,
+    items: [],
+  };
+  const server = await startWorkerFixture({
+    routes: new Map([
+      [
+        "/",
+        {
+          contentType: "text/html",
+          body: '<h1>Home</h1><div id="homeRoot"></div><script>fetch("/mcp", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({method:"tools/call",params:{name:"read-home-inbox-v5",arguments:{}}})}).then(r=>r.json()).then(()=>{document.getElementById("homeRoot").dataset.homeReady="true"})</script>',
+        },
+      ],
+    ]),
+    env: {
+      PARTNER_APP: {
+        fetch: async (request) => {
+          methods.push({ method: request.method, path: new URL(request.url).pathname });
+          return Response.json(empty);
+        },
+      },
+    },
+  });
   t.after(() => server.close());
-  const directory = temporaryDirectory('doctorcre-walk-absent-', t);
-  const specs = readdirSync('tests/walks').filter(name => /^(01|03|07|12|13|14|33)-/.test(name));
-  for (const name of specs) writeFileSync(resolve(directory, name), `
-import { expect } from ${JSON.stringify(require.resolve('@playwright/test'))};
-import { test, inboxItems } from ${JSON.stringify(resolve('tests/walks/privacy.ts'))};
-import { parseSnapshot } from ${JSON.stringify(resolve('src/ui/home/inbox.tsx'))};
-import ${JSON.stringify(resolve('tests/walks', name))};
+  const directory = temporaryDirectory("doctorcre-walk-absent-", t);
+  const specs = readdirSync("tests/walks").filter((name) => /^(01|03|07|12|13|14|33)-/.test(name));
+  for (const name of specs)
+    writeFileSync(
+      resolve(directory, name),
+      `
+import { expect } from ${JSON.stringify(require.resolve("@playwright/test"))};
+import { test, inboxItems } from ${JSON.stringify(resolve("tests/walks/privacy.ts"))};
+import { parseSnapshot } from ${JSON.stringify(resolve("src/ui/home/inbox.tsx"))};
+import ${JSON.stringify(resolve("tests/walks", name))};
 test.beforeEach(() => { expect(parseSnapshot(${JSON.stringify(empty)}).items).toEqual([]); });
-test.afterEach(async ({context}) => { expect(await inboxItems(context)).toEqual([]); });`);
-  const config = resolve(directory, 'playwright.config.ts');
-  writeFileSync(config, `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`);
-  const { stdout } = await promisify(execFile)(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', config, '--reporter=json'], { timeout: 30_000 });
-  const report = JSON.parse(stdout);
+test.afterEach(async ({context}) => { expect(await inboxItems(context)).toEqual([]); });`,
+    );
+  const config = resolve(directory, "playwright.config.ts");
+  writeFileSync(
+    config,
+    `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`,
+  );
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [require.resolve("@playwright/test/cli"), "test", "--config", config, "--reporter=json"],
+    { timeout: 30_000 },
+  );
+  const report: Report = JSON.parse(stdout);
   assert.equal(report.stats.skipped, 7);
   assert.equal(report.stats.unexpected, 0);
-  for (const suite of report.suites) for (const spec of suite.specs) assert.match(JSON.stringify(spec.tests[0].annotations), /needs designated test record: Home card named TEST WALK/);
+  for (const suite of report.suites)
+    for (const spec of suite.specs)
+      assert.match(
+        JSON.stringify(required(spec.tests[0]).annotations),
+        /needs designated test record: Home card named TEST WALK/,
+      );
   assert.ok(methods.length >= 7);
-  assert.equal(methods.filter(request => request.path === '/api/engine/home/inbox').length, 7);
-  assert.ok(methods.every(request => request.method === 'GET'));
+  assert.equal(methods.filter((request) => request.path === "/api/engine/home/inbox").length, 7);
+  assert.ok(methods.every((request) => request.method === "GET"));
 });
 
-test('deal and tour discovery waits for asynchronously rendered records', async t => {
-  const document = {contentType:'text/html',body:`<select id="dealView" aria-label="Deal view"><option value="board">Board</option><option value="list">List</option></select><span id="boardStatusLabel">Ready</span><span id="boardAsOf">Updated</span><a class="deal-link" data-open-deal="synthetic" onclick="document.querySelector('#recordPanel').hidden=false;setTimeout(()=>document.querySelector('#recordPanel').innerHTML='<section class=deal-opening-snapshot>Deal snapshot</section><details class=deal-checklist></details>',200)">TEST deal</a><div id="recordPanel" hidden></div><button role="tab" onclick="setTimeout(()=>document.querySelector('#workspace-tours').innerHTML='<ul class=deal-tour-list><li data-open-tour>TEST tour</li></ul>',200)">Client portal</button><div id="workspace-tours">Loading tours…</div>`};
-  const server = await startWorkerFixture({routes:new Map([['/',document],['/deals',document]])});
+test("deal and tour discovery waits for asynchronously rendered records", async (t) => {
+  const document = {
+    contentType: "text/html",
+    body: `<select id="dealView" aria-label="Deal view"><option value="board">Board</option><option value="list">List</option></select><span id="boardStatusLabel">Ready</span><span id="boardAsOf">Updated</span><a class="deal-link" data-open-deal="synthetic" onclick="document.querySelector('#recordPanel').hidden=false;setTimeout(()=>document.querySelector('#recordPanel').innerHTML='<section class=deal-opening-snapshot>Deal snapshot</section><details class=deal-checklist></details>',200)">TEST deal</a><div id="recordPanel" hidden></div><button role="tab" onclick="setTimeout(()=>document.querySelector('#workspace-tours').innerHTML='<ul class=deal-tour-list><li data-open-tour>TEST tour</li></ul>',200)">Client portal</button><div id="workspace-tours">Loading tours…</div>`,
+  };
+  const server = await startWorkerFixture({
+    routes: new Map([
+      ["/", document],
+      ["/deals", document],
+    ]),
+  });
   t.after(() => server.close());
-  const directory = temporaryDirectory('doctorcre-walk-discovery-', t);
-  writeFileSync(resolve(directory, 'discovery.spec.ts'), `
-import { expect } from ${JSON.stringify(require.resolve('@playwright/test'))};
-import { test } from ${JSON.stringify(resolve('tests/walks/privacy.ts'))};
-import { deal, tab } from ${JSON.stringify(resolve('tests/walks/ui.ts'))};
+  const directory = temporaryDirectory("doctorcre-walk-discovery-", t);
+  writeFileSync(
+    resolve(directory, "discovery.spec.ts"),
+    `
+import { expect } from ${JSON.stringify(require.resolve("@playwright/test"))};
+import { test } from ${JSON.stringify(resolve("tests/walks/privacy.ts"))};
+import { deal, tab } from ${JSON.stringify(resolve("tests/walks/ui.ts"))};
 test('delayed deal and tour records exist before prerequisite counts', async ({page}) => {
   await deal(page);
   expect(await page.locator('.deal-checklist').count()).toBe(1);
   await tab(page,/^Client portal$/);
   expect(await page.locator('[data-open-tour]').count()).toBe(1);
-});`);
-  const config = resolve(directory, 'playwright.config.ts');
-  writeFileSync(config, `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`);
-  const { stdout } = await promisify(execFile)(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', config, '--reporter=json'], { timeout: 15_000 });
+});`,
+  );
+  const config = resolve(directory, "playwright.config.ts");
+  writeFileSync(
+    config,
+    `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`,
+  );
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [require.resolve("@playwright/test/cli"), "test", "--config", config, "--reporter=json"],
+    { timeout: 15_000 },
+  );
   assert.equal(JSON.parse(stdout).stats.expected, 1);
 });
