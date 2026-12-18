@@ -124,7 +124,7 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
     async verify(options) { return (await verify(options)).session; },
     get revoked() { return revoked; },
     get engineSignIn() { return !revoked && trusted?.signIn === 'engine'; },
-    // A page can carry reads its Worker made with the same session; each answers one GET of its path.
+    // A page can share one initial boot read across its first GETs; each key answers once.
     preload(take) { preloaded = take; },
     async fetch(path, init = {}, { boundRead = false, waitForBudget = false, recheckForbidden = false } = {}) {
       // Writes read the session to scope themselves; that read is a fresh, bound check.
@@ -149,7 +149,8 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
           if (headers.has('x-carr-csrf') && headers.get('x-carr-csrf') !== session.csrf_token) { revoke('session-changed'); throw failure(); }
           headers.set('x-carr-csrf', session.csrf_token);
         }
-        const read = (init.method ?? 'GET').toUpperCase() === 'GET' ? preloaded?.(path) : null;
+        const read = (init.method ?? 'GET').toUpperCase() === 'GET' ? await preloaded?.(path, controller.signal) : null;
+        current(ticket, startedEpoch);
         const response = read ?? await fetchImpl(path, { ...init, headers, cache: 'no-store', redirect: 'error', signal: controller.signal }, { waitForBudget });
         if (response.status === 403 && recheckForbidden) {
           // A refused write can leave the current session valid; preserve its error body once verified.

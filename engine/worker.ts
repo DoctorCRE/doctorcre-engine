@@ -305,7 +305,6 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", dealField)
 	.route("/", dealClosing)
 	.route("/", dealUpdate)
-	.route("/", homeBoot)
 	.route("/", homeDropReasons)
 	.route("/", homeInbox)
 	.route("/", homeToday)
@@ -376,6 +375,7 @@ partnerApi.route("/api/engine", openClientWebsite);
 partnerApi.route("/api/engine", criticalDates);
 partnerApi.route("/api/engine", nextSteps);
 partnerApi.route("/api/engine", heldStepReviews);
+partnerApi.route("/api/engine", homeBoot);
 partnerApi.route("/api/engine", homeMarks);
 partnerApi.route("/api/engine", homeVendorFocus);
 partnerApi.route("/api/engine", mondayReviewReads);

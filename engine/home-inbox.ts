@@ -1733,7 +1733,7 @@ homeInbox.get("/home/mail-priorities", (c) => {
 	);
 });
 
-export async function actingOwner(tx: Transaction<DB>) {
+async function actingOwner(tx: Transaction<DB>) {
 	const { owner } = await tx
 		.selectNoFrom(ACTING_USER.as("owner"))
 		.executeTakeFirstOrThrow();

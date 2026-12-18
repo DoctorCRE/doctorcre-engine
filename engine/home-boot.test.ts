@@ -2,16 +2,27 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { docRoutes } from "./doc.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import { doorTest } from "./test-door.ts";
-import { partnerApi } from "./worker.ts";
+import worker, { partnerApi } from "./worker.ts";
 
 const boot = "/api/engine/home/boot";
 const dashboard =
 	"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const handled = "/api/engine/doc/handled?view=updates";
+const watches = "/api/engine/doc/watches?view=decisions";
 const dailyBatch = "/api/engine/lead-management/outreach/daily-batch";
+const dealDecisions = "/api/engine/doc/deal-decisions";
+const pauseOffers = "/api/engine/doc/work/pause-offers";
+
+function previousDay(day: string) {
+	const date = new Date(`${day}T00:00:00Z`);
+	date.setUTCDate(date.getUTCDate() - 1);
+	return date.toISOString().slice(0, 10);
+}
 
 async function fixture(t: TestContext) {
 	const { db, setup, cleanup, readerUrl, writerUrl } = doorTest();
@@ -19,17 +30,25 @@ async function fixture(t: TestContext) {
 	t.after(cleanup);
 	const partner = randomUUID();
 	const email = randomUUID();
+	const watchId = randomUUID();
 	await db.query(`
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
 		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true);
 		insert into activity (id, kind, happened_at) values ('${email}', 'email', now());
 		insert into activity_about (activity_id, party_id) values ('${email}', '${partner}');
-		insert into email (activity_id, message_id, sender, subject, body)
-			values ('${email}', 'boot@example.test', 'sender@example.test', 'Example plan', 'Please review.');
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+			values ('${email}', 'boot@example.test', 'boot-thread', 'sender@example.test', 'Example plan', 'Please review.');
 		insert into email_mailbox (activity_id, user_id) values ('${email}', '${partner}');
 		insert into reply_draft (email_activity_id, owner_user_id, proposed_by_job, evidence, subject, body)
 			values ('${email}', '${partner}', 'old_system', 'Please review.', 'Re: Example plan', 'I will review.');
+		insert into next.doc_watch (id, owner_user_id, target, settings)
+			values ('${watchId}', '${partner}', 'thread:${email}', '${JSON.stringify({
+				action: "create",
+				key: `thread:${email}`,
+				detail: "the revised plan",
+				due: "2026-12-10T15:00:00.000Z",
+			})}');
 	`);
 	const app = (readOnly: boolean, slug: string) =>
 		new Hono<NextSaveEnv & PartnerSessionEnv>()
@@ -48,7 +67,8 @@ async function fixture(t: TestContext) {
 				});
 				await next();
 			})
-			.route("/", partnerApi);
+			.route("/", partnerApi)
+			.route("/api/engine/doc", docRoutes());
 	const answer = (path: string, readOnly = false, slug = "joe") =>
 		app(readOnly, slug).request(
 			path,
@@ -66,27 +86,92 @@ async function fixture(t: TestContext) {
 		assert.equal(response.status, 200, `${path}: ${body}`);
 		return { response, body: JSON.parse(body) as Record<string, unknown> };
 	};
-	return { db, read, answer };
+	return { db, partner, watchId, read, answer, readerUrl, writerUrl };
 }
 
-test("a read-only session's boot matches its own Home reads and leaves private Doc notes out", async (t) => {
-	const { read } = await fixture(t);
+test("a read-only session's boot matches its own Home reads, leaves private Doc notes out, and writes no watch updates", async (t) => {
+	const { db, watchId, read } = await fixture(t);
+	const beforeWatch = await db.query<{
+		version: number;
+		checked_at: string | null;
+	}>(
+		`select version, checked_at::text from next.doc_watch where id = '${watchId}'`,
+	);
+	assert.equal(beforeWatch.rows[0]?.checked_at, null);
+
 	const viewer = (await read(boot, true)).body;
 	assert.deepEqual(viewer[dashboard], (await read(dashboard, true)).body);
 	assert.deepEqual(viewer[handled], (await read(handled, true)).body);
+	assert.ok(
+		watches in viewer,
+		"doc/watches?view=decisions should be included in boot",
+	);
+	const viewerWatches = viewer[watches] as {
+		items: Array<{ id: string; checked: string | null }>;
+		choices: unknown[];
+	};
+	assert.equal(viewerWatches.items.length, 1);
+	assert.equal(viewerWatches.items[0]?.id, watchId);
+	assert.deepEqual(viewerWatches.choices, []);
+	const afterReadOnly = await db.query<{
+		version: number;
+		checked_at: string | null;
+	}>(
+		`select version, checked_at::text from next.doc_watch where id = '${watchId}'`,
+	);
+	assert.deepEqual(afterReadOnly.rows[0], beforeWatch.rows[0]);
+
+	// Today's handled feed is empty, so boot also prefetches yesterday's handled feed.
+	const todayDay = (viewer[handled] as { day: string }).day;
+	const yesterdayPath = `${handled}&day=${previousDay(todayDay)}`;
+	assert.ok(
+		yesterdayPath in viewer,
+		`expected ${yesterdayPath} in boot when today is empty`,
+	);
+	assert.deepEqual(
+		viewer[yesterdayPath],
+		(await read(yesterdayPath, true)).body,
+	);
+
 	assert.equal("doc_notes" in (viewer[dashboard] as object), false);
 	assert.equal("home_notes" in (viewer[handled] as object), false);
+
 	const partner = (await read(boot)).body;
 	assert.deepEqual(partner[dashboard], (await read(dashboard)).body);
 	assert.deepEqual(partner[handled], (await read(handled)).body);
+	const routeWatches = (await read(watches)).body;
+	// First check returns ISO Z while a subsequent read reads Postgres +00:00; both represent the same instant.
+	assert.deepEqual((await read(boot)).body[watches], routeWatches);
+	assert.equal(
+		Date.parse(
+			(partner[watches] as { items: Array<{ checked: string }> }).items[0]
+				?.checked ?? "",
+		),
+		Date.parse(
+			(routeWatches as { items: Array<{ checked: string }> }).items[0]
+				?.checked ?? "",
+		),
+	);
 	assert.equal("doc_notes" in (partner[dashboard] as object), true);
 	assert.equal("home_notes" in (partner[handled] as object), true);
+	const afterPartner = await db.query<{
+		version: number;
+		checked_at: string | null;
+	}>(
+		`select version, checked_at::text from next.doc_watch where id = '${watchId}'`,
+	);
+	assert.notEqual(afterPartner.rows[0]?.checked_at, null);
 });
 
-test("a failed boot read is left out and the rest still answer", async (t) => {
+test("a failed boot read in either a partner or owner group is left out and the rest still answer", async (t) => {
 	const { db, read } = await fixture(t);
+	// Prime the watch's initial check so subsequent reads return the stored timestamp identically.
+	await read(watches);
 	const healthy = (await read(boot)).body;
 	assert.ok(dailyBatch in healthy);
+	assert.ok(pauseOffers in healthy);
+	assert.ok(watches in healthy);
+
 	await db.query("revoke select on lead_outreach_control from engine_reader");
 	try {
 		const { response, body } = await read(boot);
@@ -101,6 +186,96 @@ test("a failed boot read is left out and the rest still answer", async (t) => {
 	} finally {
 		await db.query("grant select on lead_outreach_control to engine_reader");
 	}
+
+	await db.query(
+		"alter table next.doc_preference_signal rename to doc_preference_signal_off",
+	);
+	try {
+		const { body } = await read(boot);
+		assert.deepEqual(
+			Object.keys(body).sort(),
+			Object.keys(healthy)
+				.filter((path) => path !== pauseOffers)
+				.sort(),
+		);
+		assert.deepEqual(body[dashboard], healthy[dashboard]);
+		assert.deepEqual(body[watches], healthy[watches]);
+	} finally {
+		await db.query(
+			"alter table next.doc_preference_signal_off rename to doc_preference_signal",
+		);
+	}
+
+	await db.query("alter table next.doc_watch rename to doc_watch_off");
+	try {
+		const { body } = await read(boot);
+		// Both doc/watches and doc/deal-decisions query doc_watch; doc/handled in the same owner lane still answers.
+		assert.deepEqual(
+			Object.keys(body).sort(),
+			Object.keys(healthy)
+				.filter((path) => path !== watches && path !== dealDecisions)
+				.sort(),
+		);
+		assert.deepEqual(body[dashboard], healthy[dashboard]);
+		assert.deepEqual(body[handled], healthy[handled]);
+	} finally {
+		await db.query("alter table next.doc_watch_off rename to doc_watch");
+	}
+});
+
+test("when today's handled feed has items, boot omits yesterday's handled read", async (t) => {
+	const { db, partner, read } = await fixture(t);
+	const deal = randomUUID();
+	const filedEmail = randomUUID();
+	await db.query(`
+		set local engine.job = 'mail_capture';
+		set local engine.for_user_id = '${partner}';
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Practice', '${partner}');
+		insert into activity (id, kind, happened_at) values ('${filedEmail}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${filedEmail}', 'filed@example.test', 'sender@example.test', 'Filed note', 'Body.');
+		insert into email_mailbox (activity_id, user_id) values ('${filedEmail}', '${partner}');
+		insert into activity_about (activity_id, deal_id) values ('${filedEmail}', '${deal}');
+		insert into doc_handled_mail (owner_user_id, activity_id, change_id, reason)
+			select '${partner}', '${filedEmail}', c.id, 'conversation'
+			from change c where c.table_name = 'activity_about' and c.action = 'insert'
+				and c.new_value->>'activity_id' = '${filedEmail}' and c.new_value->>'deal_id' = '${deal}'
+			order by c.id desc limit 1;
+	`);
+	const body = (await read(boot)).body;
+	const today = body[handled] as { day: string; items: unknown[] };
+	assert.equal(today.items.length, 1);
+	assert.equal(`${handled}&day=${previousDay(today.day)}` in body, false);
+});
+
+test("homeBoot is mounted on partnerApi and absent from the unstamped compare router", async (t) => {
+	const { readerUrl, writerUrl } = await fixture(t);
+	const team = "https://example.cloudflareaccess.com";
+	const aud = "made-up-boot-aud";
+	const keys = await generateKeyPair("RS256", { extractable: true });
+	t.mock.method(globalThis, "fetch", async (url: string) => {
+		assert.equal(url, `${team}/cdn-cgi/access/certs`);
+		const key = await exportJWK(keys.publicKey);
+		return Response.json({ keys: [{ ...key, kid: "boot-kid" }] });
+	});
+	const jwt = await new SignJWT({})
+		.setProtectedHeader({ alg: "RS256", kid: "boot-kid" })
+		.setIssuer(team)
+		.setAudience(aud)
+		.setExpirationTime("5 minutes")
+		.sign(keys.privateKey);
+	const response = await worker.request(
+		"https://engine.example.test/compare/joe/engine/home/boot",
+		{ headers: { "Cf-Access-Jwt-Assertion": jwt } },
+		{
+			DATABASE: { connectionString: readerUrl },
+			DATABASE_WRITER: { connectionString: writerUrl },
+			ACCESS_TEAM_DOMAIN: team,
+			ACCESS_AUD: aud,
+			HOME_INBOX_READ_SCHEMA: "next",
+		},
+	);
+	assert.equal(response.status, 404);
 });
 
 test("a partner without an account is refused, not shown an outage", async (t) => {

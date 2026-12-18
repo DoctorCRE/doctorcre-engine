@@ -29,7 +29,6 @@ function app() {
       async fetch(request: Request) {
         const { pathname } = new URL(request.url);
         engine.push(pathname);
-        if (pathname === "/api/engine/home/boot") return Response.json({});
         assert.equal(pathname, "/auth/session");
         return Response.json({ actor: { slug: "joe", display: "Example Partner" } });
       },
@@ -59,8 +58,7 @@ for (const [path, asset] of partnerPages) {
     const html = await response.text();
     assert.match(html, /data-partner-sign-in="engine"/);
     assert.doesNotMatch(html, legacyAsset);
-    // Home asks for its first reads beside the gate.
-    assert.deepEqual(engine.sort(), path === "/" ? ["/api/engine/home/boot", "/auth/session"] : ["/auth/session"]);
+    assert.deepEqual(engine, ["/auth/session"]);
     assert.deepEqual(assets, [asset]);
     assert.equal(outbound.mock.callCount(), 0);
     assert.deepEqual(carr, []);

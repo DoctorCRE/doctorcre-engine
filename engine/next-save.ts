@@ -107,6 +107,7 @@ export async function stampNextSave(tx: Transaction<DB>, stamp: Stamp) {
 		throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
 	if (job !== undefined && !resolved?.job_slug)
 		throw new SaveRefusal(new Refusal(403, "unknown_job"));
+	return resolved?.user_id ?? null;
 }
 
 export async function userId(

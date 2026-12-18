@@ -3,7 +3,7 @@ import { createDraftEdits, type ReviewDraftStore } from "./draft-edits.ts";
 import type { StepOwnerRead } from "./engine-review.ts";
 import { fixtureInboxRpc } from "./fixture.tsx";
 import { inboxRefusal, markHomeReady, mountInbox } from "./home.tsx";
-import { takeHomeBoot } from "./home-boot.ts";
+import { startHomeBoot } from "./home-boot.ts";
 import { createInboxClient } from "./inbox.tsx";
 
 type Rpc = (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>;
@@ -58,7 +58,8 @@ export async function bootInbox(host: HTMLElement) {
         sibling("./mcp-requests.mjs"),
       ]);
       const session = privateSession();
-      session.preload(takeHomeBoot(document));
+      const bootRead = startHomeBoot(location, (path, init) => session.fetch(path, init));
+      if (bootRead) session.preload(bootRead);
       fetchEngine = session.fetch;
       const verified = await session.verify();
       readOnly = verified.read_only === true;
