@@ -487,7 +487,12 @@ export async function watchChoices(tx: Tx, now: string, decisions = false) {
 	);
 }
 
-async function lockRows(tx: Tx, sweep: boolean, decisions = false) {
+async function lockRows(
+	tx: Tx,
+	sweep: boolean,
+	decisions = false,
+	readOnly = false,
+) {
 	const latest = decisions
 		? sql`or id in (
 		select distinct on (target) id from doc_watch
@@ -506,7 +511,7 @@ async function lockRows(tx: Tx, sweep: boolean, decisions = false) {
  to_jsonb(checked_at)#>>'{}' checked,to_jsonb(snoozed_until)#>>'{}' snoozed
  from doc_watch where doc_watch.is_account_partner and owner_user_id=${ACTING_USER} and
  ${sweep ? sql`not paused and not ended` : sql`(not ended or note is not null ${latest})`}
- order by ended,id for update`.execute(tx);
+ order by ended,id ${readOnly ? sql`` : sql`for update`}`.execute(tx);
 	return rows;
 }
 
@@ -586,6 +591,7 @@ async function refresh(
 	r: Row,
 	e: Evidence | undefined,
 	now: string,
+	readOnly = false,
 ): Promise<Item> {
 	const { result, revision } = watchFinding(r, e);
 	const changed = revision !== r.revision;
@@ -598,10 +604,12 @@ async function refresh(
 			!r.ended &&
 			(!r.checked || Date.parse(now) - Date.parse(r.checked) >= 60000))
 	) {
-		await sql`update doc_watch set checked_at=${now},revision=${revision},history=${JSON.stringify(history)}::jsonb,
+		if (!readOnly) {
+			await sql`update doc_watch set checked_at=${now},revision=${revision},history=${JSON.stringify(history)}::jsonb,
  version=version+${changed ? 1 : 0} where id=${r.id} and owner_user_id=${ACTING_USER}`.execute(
-			tx,
-		);
+				tx,
+			);
+		}
 		r.checked = now;
 	}
 	return {
@@ -624,8 +632,9 @@ export async function readWatches(
 	now: string,
 	sweep = false,
 	decisions = false,
+	readOnly = false,
 ) {
-	const rows = (await lockRows(tx, sweep, decisions)).filter(
+	const rows = (await lockRows(tx, sweep, decisions, readOnly)).filter(
 		(r) => sweep || decisions || !/^(stalled|deadline):/.test(r.settings.key),
 	);
 	const decision = (r: Row) =>
@@ -644,6 +653,7 @@ export async function readWatches(
 			r,
 			decision(r) && (r.paused || r.ended) ? undefined : source,
 			now,
+			readOnly,
 		);
 		if (decision(r) && !source) {
 			items.push({

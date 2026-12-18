@@ -19,12 +19,10 @@ const HOST = "doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
 const page = "<!doctype html><html><head><title>Home</title></head><body><main></main></body></html>";
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-token" };
 const reads = {
-  "/api/engine/home/today": { title: "</script><script>alert(1)</script><!-- & \u2028\u2029 >" },
+  "/api/engine/home/today": { ok: true, today: "2026-12-18" },
 };
-const bootScript = (html: string) =>
-  /<script type="application\/json" id="doctorcre-home-boot">([^<]*)<\/script><\/body>/.exec(html)?.[1];
 
-function home(engine: (request: Request) => Promise<Response>) {
+function home(engine: (request: Request) => Promise<Response>, appEnv?: string) {
   const seen: string[] = [];
   const partnerApp: Binding = {
     fetch: (request) => {
@@ -34,7 +32,7 @@ function home(engine: (request: Request) => Promise<Response>) {
     },
   };
   const env = {
-    APP_ENV: "staging",
+    ...(appEnv === undefined ? {} : { APP_ENV: appEnv }),
     GIT_SHA: "1".repeat(40),
     PARTNER_APP: partnerApp,
     ASSETS: { fetch: async () => new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } }) },
@@ -47,83 +45,56 @@ function home(engine: (request: Request) => Promise<Response>) {
   return { open, seen };
 }
 
-test("Home's first reads start beside the gate and close the page as an inert JSON block", async () => {
-  let bootAsked: () => void = () => {};
-  const asked = new Promise<void>((resolve) => {
-    bootAsked = resolve;
-  });
+test("GET / stamps data-home-boot in staging and production without awaiting or calling /api/engine/home/boot", async () => {
+  for (const appEnv of ["staging", "production"]) {
+    const { open, seen } = home(async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/engine/home/boot") {
+        return new Promise(() => {});
+      }
+      return Response.json(session);
+    }, appEnv);
+    const response = await open("/");
+    assert.equal(response.status, 200, appEnv);
+    const html = await response.text();
+    assert.match(html, /id="doctorcre-session"/, appEnv);
+    assert.match(html, /<html\b[^>]* data-home-boot=""/, appEnv);
+    assert.doesNotMatch(html, /doctorcre-home-boot/, appEnv);
+    assert.deepEqual(seen, ["/auth/session"], appEnv);
+  }
+});
+
+test("GET / omits data-home-boot in fixture, preview, and unnamed environments", async () => {
+  for (const appEnv of ["fixture", "preview", undefined]) {
+    const { open } = home(async () => Response.json(session), appEnv);
+    const response = await open("/");
+    assert.equal(response.status, 200, String(appEnv));
+    assert.doesNotMatch(await response.text(), /data-home-boot/, String(appEnv));
+  }
+});
+
+test("GET /api/engine/home/boot forwards to the Engine with session cookie and no-store", async () => {
   const { open, seen } = home(async (request) => {
     const { pathname } = new URL(request.url);
-    if (pathname === "/api/engine/home/boot") {
-      assert.equal(request.headers.get("cookie"), "__Host-doctorcre_session=synthetic");
-      bootAsked();
-      return Response.json(reads);
-    }
-    // The gate answers only once the boot read is under way.
-    await asked;
-    return Response.json(session);
-  });
-  const response = await open("/");
+    assert.equal(pathname, "/api/engine/home/boot");
+    assert.equal(request.headers.get("cookie"), "__Host-doctorcre_session=synthetic");
+    return Response.json(reads);
+  }, "staging");
+  const response = await open("/api/engine/home/boot");
   assert.equal(response.status, 200);
-  const html = await response.text();
-  const text = bootScript(html);
-  assert.ok(text);
-  assert.doesNotMatch(text, /[<>&\u2028\u2029]/);
-  assert.deepEqual(JSON.parse(text), reads);
-  assert.match(html, /id="doctorcre-session"/);
-  assert.deepEqual(seen.sort(), ["/api/engine/home/boot", "/auth/session"]);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), reads);
+  assert.deepEqual(seen, ["/api/engine/home/boot"]);
 });
 
-test("cover, fixture and chart views, and other pages, never ask for Home boot reads", async () => {
-  const { open, seen } = home(async () => Response.json(session));
-  for (const path of ["/?cover=other", "/?mode=fixture", "/?view=charts", "/deals"]) {
+test("cover, fixture and chart views, and other pages omit data-home-boot and never call Home boot during HTML render", async () => {
+  const { open, seen } = home(async () => Response.json(session), "production");
+  for (const path of ["/?cover=other", "/?mode=fixture", "/?mode=live", "/?view=charts", "/deals"]) {
     const response = await open(path);
     assert.equal(response.status, 200, path);
-    assert.equal(bootScript(await response.text()), undefined, path);
+    const html = await response.text();
+    assert.doesNotMatch(html, /data-home-boot/, path);
+    assert.doesNotMatch(html, /doctorcre-home-boot/, path);
   }
   assert.ok(!seen.some((path) => path.startsWith("/api/engine/home/boot")));
-});
-
-test("a refused gate drops the boot read unread, and a failed boot read leaves Home to read for itself", async (t) => {
-  const warn = t.mock.method(console, "warn", () => {});
-  let cancelled = false;
-  const refused = home(async (request) =>
-    new URL(request.url).pathname === "/api/engine/home/boot"
-      ? new Response(
-          new ReadableStream({
-            cancel() {
-              cancelled = true;
-            },
-          }),
-          { headers: { "content-type": "application/json" } },
-        )
-      : Response.json({ error: "not_authenticated" }, { status: 401 }),
-  );
-  const login = await refused.open("/");
-  assert.equal(login.status, 302);
-  assert.doesNotMatch(await login.text(), /doctorcre-home-boot/);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(cancelled, true);
-
-  const failures: (() => Response)[] = [
-    () => Response.json({ error: "database_unavailable" }, { status: 503 }),
-    () => new Response("not json"),
-    () => {
-      throw new Error("Example network failure");
-    },
-  ];
-  for (const fail of failures) {
-    const { open } = home(async (request) =>
-      new URL(request.url).pathname === "/api/engine/home/boot" ? fail() : Response.json(session),
-    );
-    const response = await open("/");
-    assert.equal(response.status, 200);
-    const html = await response.text();
-    assert.equal(bootScript(html), undefined);
-    assert.match(html, /id="doctorcre-session"/);
-  }
-  assert.deepEqual(
-    warn.mock.calls.map((call) => call.arguments),
-    [["Could not read Home boot reads."]],
-  );
 });

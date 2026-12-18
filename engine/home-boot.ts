@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "./answer.ts";
 import { actionableDocAttention } from "./attention-sweeps.ts";
 import { readCalendarMeetings } from "./calendar/range.ts";
@@ -7,22 +7,24 @@ import { readNextCalendarDates } from "./deals/calendar.ts";
 import { readHomeDeals } from "./deals/next-read.ts";
 import { handled } from "./doc-handled.ts";
 import { docWorkPauseOffers } from "./doc-preference-learning.ts";
+import { readWatches } from "./doc-watches.ts";
 import { listWork } from "./doc-work.ts";
 import { listReadyDocWork } from "./doc-work-decisions.ts";
 import { readRankedDesk, readRankedOwnerReads } from "./doc-work-routes.ts";
+import { failureKind } from "./failure.ts";
 import { readHeldSteps } from "./held-steps.ts";
 import {
-	actingOwner,
 	readHomeInbox,
 	readSnapshotBundle,
+	type SnapshotBundle,
 } from "./home-inbox.ts";
 import { readHomeDealDecisions } from "./home-inbox-review.ts";
-import { isolate, readHomeToday } from "./home-today.ts";
+import { readHomeToday } from "./home-today.ts";
 import { readDailyOutreach } from "./lead-management/daily-outreach.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
-import { stampNextSave } from "./next-save.ts";
+import { type Stamp, stampNextSave } from "./next-save.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { SaveRefusal } from "./save.ts";
@@ -36,109 +38,116 @@ type OwnerHead = {
 };
 
 const api = "/api/engine/";
+// Keep concurrent Neon/Hyperdrive connections bounded below Workers' 6-connection cap.
+const MAX_BOOT_CONCURRENCY = 5;
+const laneAborted = Symbol("laneAborted");
+
+function previousDay(day: string) {
+	const date = new Date(`${day}T00:00:00Z`);
+	date.setUTCDate(date.getUTCDate() - 1);
+	return date.toISOString().slice(0, 10);
+}
+
+// Reusing one savepoint name avoids a separate RELEASE SAVEPOINT RTT per section;
+// the final read in a lane needs no savepoint and rolls back via laneAborted on error.
+async function attemptSection<T>(
+	tx: Tx,
+	section: string,
+	read: () => Promise<T>,
+	keepOpen: boolean,
+): Promise<T | undefined> {
+	if (keepOpen) await sql`savepoint boot_section`.execute(tx);
+	try {
+		return await read();
+	} catch (error) {
+		if (error instanceof SaveRefusal) throw error;
+		console.warn("Home section unavailable", {
+			section,
+			failure: failureKind(error),
+		});
+		if (keepOpen) {
+			await sql`rollback to savepoint boot_section`.execute(tx);
+			return undefined;
+		}
+		throw laneAborted;
+	}
+}
 
 // A failed read is left out, so the App asks its own route for it.
-function boot(tx: Tx) {
+function laneBoot(tx: Tx, reads: Reads) {
+	return {
+		attempt: <T>(section: string, read: () => Promise<T>, keepOpen = true) =>
+			attemptSection(tx, section, read, keepOpen),
+		put: async <T>(path: string, read: () => Promise<T>, keepOpen = true) => {
+			const result = await attemptSection(tx, path, read, keepOpen);
+			if (result != null && !(result instanceof Refusal))
+				reads[api + path] = result;
+			return result;
+		},
+	};
+}
+
+async function runOwnerLane(
+	writer: string,
+	stamp: Stamp,
+	mode: "job" | "save",
+	run: (tx: Tx, owner: string, reads: Reads) => Promise<void>,
+): Promise<Reads> {
 	const reads: Reads = {};
-	const put = async <T>(path: string, read: () => Promise<T>) => {
-		const result = await isolate(tx, read, undefined, path);
-		if (result != null && !(result instanceof Refusal))
-			reads[api + path] = result;
-		return result;
-	};
-	return { reads, put };
-}
-
-async function readOwner(
-	tx: Tx,
-	at: string,
-	readOnly: boolean,
-	head: (value: OwnerHead | undefined) => void,
-) {
-	const { reads, put } = boot(tx);
-	const owner = await actingOwner(tx);
-	const doc = readOnly
-		? undefined
-		: await isolate(tx, () => actionableDocAttention(tx, owner, at), undefined);
-	const ranked = await isolate(
-		tx,
-		() => readRankedOwnerReads(tx, at, true),
-		undefined,
-	);
-	head(ranked && (readOnly || doc) ? { doc, ranked } : undefined);
-	await put("doc/work/ready", () =>
-		listReadyDocWork(tx, { includeWeekly: true }),
-	);
-	await put("doc/work", () => listWork(tx, true));
-	await put("doc/work/pause-offers", () => docWorkPauseOffers(tx));
-	await put("doc/deal-decisions", () => readHomeDealDecisions(tx, owner, at));
-	await put("doc/handled?view=updates", () =>
-		handled(tx, undefined, true, !readOnly),
-	);
-	return reads;
-}
-
-async function readPartner(
-	db: Tx,
-	id: string,
-	partner: string,
-	at: string,
-	head: Promise<OwnerHead | undefined>,
-	deals: boolean,
-) {
-	const { reads, put } = boot(db);
-	const owner = async () => {
-		const ready = await head;
-		if (!ready) throw new Error("Owner reads unavailable");
-		return ready;
-	};
-	const snapshot = await isolate(
-		db,
-		() => readSnapshotBundle(db, id, at),
-		undefined,
-	);
-	await put("home/inbox?view=dashboard&contract=home-inbox.v6", async () => {
-		const { doc, ranked } = await owner();
-		return readHomeInbox(db, id, "home-inbox.v6", at, {
-			bundle: snapshot,
-			...(doc
-				? {
-						doc: Promise.resolve(doc),
-						loadApprovedWork: async () => ranked.approvedWork,
-					}
-				: { approvedWork: ranked.approvedWork }),
+	try {
+		await nextTransaction(writer, mode, async (tx) => {
+			const owner = await stampNextSave(tx, stamp);
+			if (!owner)
+				throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
+			await run(tx, owner, reads);
 		});
-	});
-	await put("doc/work/ranked", async () => {
-		const { ranked } = await owner();
-		return readRankedDesk(
-			db,
-			id,
-			partner,
-			at,
-			Promise.resolve(ranked),
-			true,
-			snapshot,
-		);
-	});
-	const today = await put("home/today", () => readHomeToday(db, id, "all", at));
-	if (today && !(today instanceof Refusal)) {
-		const day = today.meetings.agenda_date;
-		await put(
-			`calendar/meetings?${new URLSearchParams({ from: day, to: day })}`,
-			() => readCalendarMeetings(db, id, { from: day, to: day }, at),
-		);
+	} catch (error) {
+		if (error !== laneAborted) throw error;
 	}
-	await put("home/held-steps", () => readHeldSteps(db));
-	if (deals)
-		await put("calendar/critical-dates", () =>
-			readNextCalendarDates(db, id, at),
-		);
-	await put("deals/home-context", () => readHomeDeals(db));
-	await put("lead-management/outreach/daily-batch", () =>
-		readDailyOutreach(db, id),
-	);
 	return reads;
+}
+
+async function runPartnerLane(
+	reader: string,
+	partner: string,
+	run: (db: Tx, id: string, reads: Reads) => Promise<void>,
+): Promise<Reads> {
+	const reads: Reads = {};
+	try {
+		await nextPartnerRead(reader, partner, async (db, id) => {
+			if (!id) throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
+			await run(db, id, reads);
+		});
+	} catch (error) {
+		if (error !== laneAborted) throw error;
+	}
+	return reads;
+}
+
+async function runBounded(
+	limit: number,
+	lanes: Array<() => Promise<Reads>>,
+): Promise<Reads> {
+	const merged: Reads = {};
+	const queue = [...lanes];
+	let failure: unknown;
+	const drain = async (): Promise<void> => {
+		if (failure !== undefined) return;
+		const lane = queue.shift();
+		if (!lane) return;
+		try {
+			Object.assign(merged, await lane());
+		} catch (error) {
+			failure ??= error;
+			return;
+		}
+		return drain();
+	};
+	await Promise.all(
+		Array.from({ length: Math.min(limit, lanes.length) }, () => drain()),
+	);
+	if (failure !== undefined) throw failure;
+	return merged;
 }
 
 export const homeBoot = new Hono<
@@ -155,30 +164,158 @@ export const homeBoot = new Hono<
 	if (!writer || !reader)
 		return refuse(c, new Refusal(503, "database_unavailable"));
 	const partner = c.get("partner").slug;
+	const stamp = c.get("stamp");
 	const readOnly = c.get("partnerSession")?.readOnly === true;
+	const deals = c.env.DEALS_READ_SCHEMA === "next";
 	const at = new Date().toISOString();
-	const head = Promise.withResolvers<OwnerHead | undefined>();
-	try {
-		// Home's first reads share one owner-session transaction and one partner transaction.
-		const [ownerReads, partnerReads] = await Promise.all([
-			nextTransaction(writer, "job", async (tx) => {
-				await stampNextSave(tx, c.get("stamp"));
-				return readOwner(tx, at, readOnly, head.resolve);
-			}).finally(() => head.resolve(undefined)),
-			nextPartnerRead(reader, partner, (db, id) => {
-				if (!id)
-					throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
-				return readPartner(
-					db,
-					id,
-					partner,
-					at,
-					head.promise,
-					c.env.DEALS_READ_SCHEMA === "next",
+
+	const ownerHead = Promise.withResolvers<OwnerHead | undefined>();
+	const snapshotReady = Promise.withResolvers<SnapshotBundle | undefined>();
+	const needOwner = async () => {
+		const ready = await ownerHead.promise;
+		if (!ready) throw new Error("Owner reads unavailable");
+		return ready;
+	};
+
+	const lanes: Array<() => Promise<Reads>> = [
+		() =>
+			runOwnerLane(writer, stamp, "job", async (tx, owner, reads) => {
+				const { attempt, put } = laneBoot(tx, reads);
+				const doc = readOnly
+					? undefined
+					: await attempt("doc_attention", () =>
+							actionableDocAttention(tx, owner, at),
+						);
+				const ranked = await attempt("doc_ranked_owner", () =>
+					readRankedOwnerReads(tx, at, true),
+				);
+				ownerHead.resolve(
+					ranked && (readOnly || doc) ? { doc, ranked } : undefined,
+				);
+				await put("doc/work/ready", () =>
+					listReadyDocWork(tx, { includeWeekly: true }),
+				);
+				await put("doc/work", () => listWork(tx, true));
+				await put("doc/work/pause-offers", () => docWorkPauseOffers(tx), false);
+			}).finally(() => ownerHead.resolve(undefined)),
+		() =>
+			runPartnerLane(reader, partner, async (db, id, reads) => {
+				const { attempt, put } = laneBoot(db, reads);
+				const snapshot = await attempt("home_snapshot", () =>
+					readSnapshotBundle(db, id, at),
+				);
+				snapshotReady.resolve(snapshot);
+				await put("deals/home-context", () => readHomeDeals(db));
+				await put(
+					"home/inbox?view=dashboard&contract=home-inbox.v6",
+					async () => {
+						const { doc, ranked } = await needOwner();
+						return readHomeInbox(db, id, "home-inbox.v6", at, {
+							bundle: snapshot,
+							...(doc
+								? {
+										doc: Promise.resolve(doc),
+										loadApprovedWork: async () => ranked.approvedWork,
+									}
+								: { approvedWork: ranked.approvedWork }),
+						});
+					},
+					false,
+				);
+			}).finally(() => snapshotReady.resolve(undefined)),
+		() =>
+			runPartnerLane(reader, partner, async (db, id, reads) => {
+				const { put } = laneBoot(db, reads);
+				if (deals)
+					await put("calendar/critical-dates", () =>
+						readNextCalendarDates(db, id, at),
+					);
+				await put(
+					"doc/work/ranked",
+					async () => {
+						const [snapshot, { ranked }] = await Promise.all([
+							snapshotReady.promise,
+							needOwner(),
+						]);
+						return readRankedDesk(
+							db,
+							id,
+							partner,
+							at,
+							Promise.resolve(ranked),
+							true,
+							snapshot,
+						);
+					},
+					false,
 				);
 			}),
-		]);
-		return c.json({ ...partnerReads, ...ownerReads });
+		() =>
+			runPartnerLane(reader, partner, async (db, id, reads) => {
+				const { put } = laneBoot(db, reads);
+				const today = await put("home/today", () =>
+					readHomeToday(db, id, "all", at),
+				);
+				if (today && !(today instanceof Refusal)) {
+					const day = today.meetings.agenda_date;
+					await put(
+						`calendar/meetings?${new URLSearchParams({ from: day, to: day })}`,
+						() => readCalendarMeetings(db, id, { from: day, to: day }, at),
+					);
+				}
+				await put("home/held-steps", () => readHeldSteps(db));
+				await put(
+					"lead-management/outreach/daily-batch",
+					() => readDailyOutreach(db, id),
+					false,
+				);
+			}),
+		() =>
+			runOwnerLane(writer, stamp, "job", async (tx, owner, reads) => {
+				const { put } = laneBoot(tx, reads);
+				await put("doc/deal-decisions", () =>
+					readHomeDealDecisions(tx, owner, at),
+				);
+				const today = await put(
+					"doc/handled?view=updates",
+					() => handled(tx, undefined, true, !readOnly),
+					false,
+				);
+				if (
+					today &&
+					!(today instanceof Refusal) &&
+					today.items.length === 0 &&
+					!today.home_notes?.length
+				) {
+					const previous = previousDay(today.day);
+					await put(
+						`doc/handled?view=updates&day=${previous}`,
+						() => handled(tx, previous, true, !readOnly),
+						false,
+					);
+				}
+			}),
+		() =>
+			runOwnerLane(
+				writer,
+				stamp,
+				readOnly ? "job" : "save",
+				async (tx, _owner, reads) => {
+					const { put } = laneBoot(tx, reads);
+					await put(
+						"doc/watches?view=decisions",
+						async () => ({
+							items: await readWatches(tx, at, false, true, readOnly),
+							choices: [],
+						}),
+						false,
+					);
+				},
+			),
+	];
+
+	try {
+		return c.json(await runBounded(MAX_BOOT_CONCURRENCY, lanes));
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 		throw error;
