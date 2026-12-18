@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import type { WebSocketRoute } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium } from "./browser-harness.ts";
 
 const openDeal = {
   id: "00000000-0000-4000-8000-00000000f101",
