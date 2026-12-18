@@ -31,10 +31,10 @@ async function fixture(t: TestContext) {
 		insert into reply_draft (email_activity_id, owner_user_id, proposed_by_job, evidence, subject, body)
 			values ('${email}', '${partner}', 'old_system', 'Please review.', 'Re: Example plan', 'I will review.');
 	`);
-	const app = (readOnly: boolean) =>
+	const app = (readOnly: boolean, slug: string) =>
 		new Hono<NextSaveEnv & PartnerSessionEnv>()
 			.use("*", async (c, next) => {
-				const actor = { slug: "joe", display: "Example Partner" };
+				const actor = { slug, display: "Example Partner" };
 				c.set("partner", actor);
 				c.set("partnerSession", {
 					actor,
@@ -49,8 +49,8 @@ async function fixture(t: TestContext) {
 				await next();
 			})
 			.route("/", partnerApi);
-	const read = async (path: string, readOnly = false) => {
-		const response = await app(readOnly).request(
+	const answer = (path: string, readOnly = false, slug = "joe") =>
+		app(readOnly, slug).request(
 			path,
 			{},
 			{
@@ -60,11 +60,13 @@ async function fixture(t: TestContext) {
 				DEALS_READ_SCHEMA: "next",
 			},
 		);
+	const read = async (path: string, readOnly = false) => {
+		const response = await answer(path, readOnly);
 		const body = await response.text();
 		assert.equal(response.status, 200, `${path}: ${body}`);
 		return { response, body: JSON.parse(body) as Record<string, unknown> };
 	};
-	return { db, read };
+	return { db, read, answer };
 }
 
 test("a read-only session's boot matches its own Home reads and leaves private Doc notes out", async (t) => {
@@ -98,5 +100,16 @@ test("a failed boot read is left out and the rest still answer", async (t) => {
 		assert.deepEqual(body[dashboard], healthy[dashboard]);
 	} finally {
 		await db.query("grant select on lead_outreach_control to engine_reader");
+	}
+});
+
+test("a partner without an account is refused, not shown an outage", async (t) => {
+	const { answer } = await fixture(t);
+	for (const path of [boot, "/api/engine/home/held-steps"]) {
+		const response = await answer(path, false, "unknown");
+		assert.equal(response.status, 422, path);
+		assert.partialDeepStrictEqual(await response.json(), {
+			error: "actor_not_provisioned",
+		});
 	}
 });
