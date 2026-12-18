@@ -259,7 +259,7 @@ test("viewer lifecycle and request identity transitions", async (t) => {
             line: 1,
             offset: 1,
           });
-          await page.route("**/fixture-axe.js", (route) =>
+          await page.route("**/fixture-axe.js{,?v=*}", (route) =>
             route.fulfill({ contentType: "application/javascript", path: root + "node_modules/axe-core/axe.min.js" }),
           );
           await page.addScriptTag({ url: server.url + "/fixture-axe.js" });
@@ -408,7 +408,7 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
     if (options?.width && options?.height) {
       await page.setViewportSize({ width: options.width, height: options.height });
     }
-    await page.route("**/clause-viewer.js", (route) =>
+    await page.route("**/clause-viewer.js{,?v=*}", (route) =>
       route.fulfill({ contentType: "application/javascript", body: viewerBundle }),
     );
     await componentDocument(page, server.url, {
@@ -789,7 +789,7 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
       await t.test(`clause comments fit and axe ${width} ${theme}`, async () => {
         const page = await openClauseViewer({ width, height: 900, theme });
         try {
-          await page.route("**/fixture-axe.js", (route) =>
+          await page.route("**/fixture-axe.js{,?v=*}", (route) =>
             route.fulfill({ contentType: "application/javascript", path: `${root}node_modules/axe-core/axe.min.js` }),
           );
           await page.addScriptTag({ url: `${server.url}/fixture-axe.js` });

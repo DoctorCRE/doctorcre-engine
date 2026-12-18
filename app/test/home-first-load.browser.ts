@@ -47,12 +47,12 @@ test("Home's first screen downloads no deal item editor or lease watch code", as
 
 test("Home loads call mode once its inbox is ready", async (t) => {
   const { page, responses } = await openHome(t, (page) =>
-    page.route("**/js/ui-inbox.generated.js", (route) => route.abort()),
+    page.route("**/js/ui-inbox.generated.js{,?v=*}", (route) => route.abort()),
   );
   await page.locator("#appLayout").waitFor({ state: "attached" });
   await page.waitForLoadState("networkidle");
   assert.equal(responses.has("/js/global-call-mode.js"), false);
-  const callMode = page.waitForResponse("**/js/global-call-mode.js");
+  const callMode = page.waitForResponse("**/js/global-call-mode.js{,?v=*}");
   await page.locator("#homeRoot").evaluate((home) => home.dispatchEvent(new Event("doctorcre:home-ready")));
   await callMode;
 });
@@ -62,7 +62,7 @@ test("Check call recorder status works on Home before the inbox finishes loading
   const { page } = await openHome(
     t,
     async (page) => {
-      await page.route("**/js/ui-inbox.generated.js", (route) => route.abort());
+      await page.route("**/js/ui-inbox.generated.js{,?v=*}", (route) => route.abort());
       await page.route("http://127.0.0.1:4682/**", (route) => {
         probes++;
         return route.fulfill({ json: { state: "idle" } });

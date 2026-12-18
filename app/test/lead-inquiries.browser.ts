@@ -156,7 +156,7 @@ for (const [width, theme] of [
         inquiries: [...[newLead, knownContact].map((row) => ({ ...row, seen: seen.has(row.id) })), earlierContact],
       }),
     });
-    await page.route("**/__axe.js", (route) => route.fulfill({ path: axePath, contentType: "text/javascript" }));
+    await page.route("**/__axe.js{,?v=*}", (route) => route.fulfill({ path: axePath, contentType: "text/javascript" }));
     await page.route(`**${path}**`, async (route) => {
       const request = route.request();
       if (request.method() === "GET")

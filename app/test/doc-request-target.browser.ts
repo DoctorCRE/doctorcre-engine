@@ -48,7 +48,7 @@ async function open(
     }),
   );
   await page.route("**/auth/session", (r) => r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }));
-  await page.route("**/js/fixture-client.js", async (r) => {
+  await page.route("**/js/fixture-client.js{,?v=*}", async (r) => {
     let source = await readFile(new URL("../js/fixture-client.js", import.meta.url), "utf8");
     source = source.replace("export async function createFixtureClient", "async function originalFixture");
     source += `\nexport async function createFixtureClient(opts) {

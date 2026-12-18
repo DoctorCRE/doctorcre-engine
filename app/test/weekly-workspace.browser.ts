@@ -376,14 +376,14 @@ async function mountFixture(
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport });
-  await page.route("**/css/*.css", async (route) => {
+  await page.route("**/css/*.css{,?v=*}", async (route) => {
     const path = new URL(route.request().url()).pathname.slice(1);
     const body = cssFiles.get(path);
     if (!body) return route.abort();
     await route.fulfill({ body, contentType: "text/css" });
   });
 
-  await page.route("**/js/weekly-workspace.bundle.js", async (route) => {
+  await page.route("**/js/weekly-workspace.bundle.js{,?v=*}", async (route) => {
     await route.fulfill({ body: workspaceBundle, contentType: "text/javascript" });
   });
 

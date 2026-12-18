@@ -412,7 +412,7 @@ const axeScript = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 /** Axe's heading-order rule over the page, loaded from the page's own origin so its policy allows it. */
 async function headingOrderViolations(page: Page) {
-  await page.route("**/__axe.js", (route) => route.fulfill({ path: axeScript, contentType: "text/javascript" }));
+  await page.route("**/__axe.js{,?v=*}", (route) => route.fulfill({ path: axeScript, contentType: "text/javascript" }));
   await page.addScriptTag({ url: `${new URL(page.url()).origin}/__axe.js` });
   return page.evaluate(async () => {
     const axe: unknown = Reflect.get(window, "axe");

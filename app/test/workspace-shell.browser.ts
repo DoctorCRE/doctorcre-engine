@@ -176,7 +176,7 @@ test("selecting a tab preserves the untouched group scroll and fires no input bl
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  await page.route("**/test/workspace-shell.js", (route) =>
+  await page.route("**/test/workspace-shell.js{,?v=*}", (route) =>
     route.fulfill({ contentType: "text/javascript", body: workspaceBundle }),
   );
   await componentDocument(page, server.origin, {
@@ -265,7 +265,7 @@ for (const width of [390, 1280])
         body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/system.css"><title>Workspace fixture</title><main id="original"><section id="deals"><label>Draft<input id="draft"></label><button id="act">Act</button></section><section id="leads">Leads content</section><section id="today">Today content</section></main><div id="workspace"></div>',
       });
     });
-    await page.route("**/test/workspace-shell.js", (route) =>
+    await page.route("**/test/workspace-shell.js{,?v=*}", (route) =>
       route.fulfill({ contentType: "text/javascript", body: workspaceBundle }),
     );
     const response = await page.goto(`${server.origin}/invoices`);

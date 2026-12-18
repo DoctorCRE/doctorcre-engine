@@ -14,7 +14,7 @@ for (const width of [1440, 390])
       await routeLeads(page, {
         getBoard: () => ({ ...workspace(), leads: Array.from({ length: 6 }, (_, i) => lead(i + 1)) }),
       });
-      await page.route("**/maplibre-gl.mjs", (route) =>
+      await page.route("**/maplibre-gl.mjs{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
           body: `

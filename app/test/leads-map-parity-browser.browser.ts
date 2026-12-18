@@ -68,7 +68,7 @@ test("phone territory markers appear only after the Census map is painted", asyn
   await routeLeads(page);
   const source = await readFile(new URL("../js/leads-territory-map.js", import.meta.url), "utf8");
   // Observe the real renderer through its public read methods without changing its scheduling.
-  await page.route("**/js/leads-territory-map.js", (route) =>
+  await page.route("**/js/leads-territory-map.js{,?v=*}", (route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: source.replace(
@@ -206,7 +206,7 @@ for (const width of [1440, 390])
   });
 
 const exposeRenderer = (page: Page) =>
-  page.route("**/maplibre-gl.mjs", (route: Route) =>
+  page.route("**/maplibre-gl.mjs{,?v=*}", (route: Route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: `

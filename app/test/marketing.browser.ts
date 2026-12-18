@@ -1748,7 +1748,7 @@ test("a phone checks the partner from the address inside Filter", async (t) => {
   assert.ok((await selected.boundingBox())?.height === 44, "the partner item has a full tap target");
   assert.ok(await noOverflow(page));
   const axe = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
-  await page.route("**/__axe.js", (route) => route.fulfill({ path: axe, contentType: "text/javascript" }));
+  await page.route("**/__axe.js{,?v=*}", (route) => route.fulfill({ path: axe, contentType: "text/javascript" }));
   await page.addScriptTag({ url: `${new URL(page.url()).origin}/__axe.js` });
   const violations = await page.evaluate<string[]>(
     'axe.run(".marketing-filter-menu").then((result) => result.violations.map(({ id }) => id))',
@@ -4915,7 +4915,9 @@ test("Queue passes axe with zero violations and no overflow across 1440, 1280×6
         );
         await calendar(page).waitFor();
         assert.ok(await noOverflow(page), "no horizontal overflow");
-        await page.route("**/__axe.js", (route) => route.fulfill({ path: axePath, contentType: "text/javascript" }));
+        await page.route("**/__axe.js{,?v=*}", (route) =>
+          route.fulfill({ path: axePath, contentType: "text/javascript" }),
+        );
         await page.addScriptTag({ url: `${new URL(page.url()).origin}/__axe.js` });
         const violations = await page.evaluate<string[]>(
           "axe.run().then((result) => result.violations.map(({ id }) => id))",

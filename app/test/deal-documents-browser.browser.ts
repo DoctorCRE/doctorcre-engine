@@ -90,7 +90,7 @@ test("Documents shows a canonical email PDF and follows the panel statechart", a
             theme,
           );
           await page.route("**/data/board-seed.json", (route) => route.fulfill({ json: seed }));
-          await page.route("**/data/fixtures/deal-documents.mjs", (route) =>
+          await page.route("**/data/fixtures/deal-documents.mjs{,?v=*}", (route) =>
             route.fulfill({ body: fixture, contentType: "text/javascript" }),
           );
           let mode = "ready",

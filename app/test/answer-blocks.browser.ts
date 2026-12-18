@@ -44,7 +44,7 @@ test("archived answer tables sort, filter, chart, preserve refresh and dispose a
         await page.route("**/auth/session", (r) =>
           r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
         );
-        await page.route("**/js/fixture-client.js", async (r) => {
+        await page.route("**/js/fixture-client.js{,?v=*}", async (r) => {
           let src = await readFile(new URL("../js/fixture-client.js", import.meta.url), "utf8");
           src = src.replace("export async function createFixtureClient", "async function originalFixture");
           src += `\nexport async function createFixtureClient(opts){const c=await originalFixture(opts),read=c.readDocConversation;window.answerReads=0;c.readDocConversation=async args=>{window.answerReads++;const p=await read(args);if(p.turns[1]){let blocks=p.turns[1].answer_blocks;if(window.answerMode==='invalid')blocks=[{type:'html',id:'bad'}];if(window.answerMode==='none')blocks=[];if(blocks?.[0]?.type==='table.v1'){blocks=structuredClone(blocks);if(window.answerMode==='changed')blocks[0].rows[0].rent.value=99;blocks[0].rows.push({deal:{value:'<img src=x onerror=alert(1)>'},rent:{value:-2,source:{record_id:'11111111-1111-4111-8111-111111111111'}}});blocks.push({type:'chart.v1',id:'chart',table_id:'comps',kind:window.answerMode==='line'?'line':'bar',x:'deal',y:'rent'});}p.turns[1].answer_blocks=blocks;}return p;};return c;}`;

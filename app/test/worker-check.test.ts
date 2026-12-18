@@ -1074,9 +1074,11 @@ test("a gated page carries the session its gate verified as an inert JSON block"
     assert.equal(response.status, 200, path);
     assert.equal(response.headers.get("cache-control"), "no-store", path);
     const policy = required(response.headers.get("content-security-policy"));
-    assert.match(policy, /script-src 'self'(;|$)/, path);
+    assert.match(policy, /script-src 'self'(?: 'nonce-[A-Za-z0-9+/=]+')?(;|$)/, path);
     assert.doesNotMatch(policy, /'unsafe-inline'/, path);
-    const text = required(embeddedSession(await response.text()));
+    const html = await response.text();
+    assert.doesNotMatch(html, /id="doctorcre-session"[^>]*nonce|nonce=[^>]*id="doctorcre-session"/, path);
+    const text = required(embeddedSession(html));
     assert.doesNotMatch(text, /[<>&\u2028\u2029]/, path);
     assert.deepEqual(JSON.parse(text), verified, path);
   }

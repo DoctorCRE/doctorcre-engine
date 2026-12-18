@@ -26,7 +26,7 @@ async function open(t: TestContext, { smallChats = false, clientHooks = "" } = {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/auth/session", (r) => r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }));
   if (smallChats || clientHooks)
-    await page.route("**/js/fixture-client.js", async (r) => {
+    await page.route("**/js/fixture-client.js{,?v=*}", async (r) => {
       let src = await readFile(new URL("../js/fixture-client.js", import.meta.url), "utf8");
       src = src.replace("export async function createFixtureClient", "async function originalFixture");
       src += `\nexport async function createFixtureClient(opts){const c=await originalFixture(opts);${smallChats ? "for(const name of ['listDocConversations','readDocConversation']){const f=c[name];c[name]=args=>f({...args,limit:1});}" : ""}${clientHooks}return c;}`;

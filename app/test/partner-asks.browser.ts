@@ -553,7 +553,7 @@ test("vendor shared note survives async panel redraws while typing and confirmin
   );
   const editorGate = Promise.withResolvers<void>();
   const roleGate = Promise.withResolvers<void>();
-  await page.route("**/ui-party-editor.generated.js", async (route) => {
+  await page.route("**/ui-party-editor.generated.js{,?v=*}", async (route) => {
     await editorGate.promise;
     await route.continue();
   });

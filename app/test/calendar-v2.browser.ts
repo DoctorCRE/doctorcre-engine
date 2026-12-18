@@ -116,7 +116,7 @@ async function closeCalendar(page: Page) {
 }
 
 async function expectCalendarAccessible(page: Page, scope: string) {
-  await page.route("**/__axe.js", (route) => route.fulfill({ path: axeScript, contentType: "text/javascript" }));
+  await page.route("**/__axe.js{,?v=*}", (route) => route.fulfill({ path: axeScript, contentType: "text/javascript" }));
   await page.addScriptTag({ url: `${app}/__axe.js` });
   const violations = await page.evaluate(async (scope) => {
     const axe: unknown = Reflect.get(window, "axe");

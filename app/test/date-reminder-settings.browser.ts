@@ -174,10 +174,10 @@ async function mountHostPage(
 </html>`,
     }),
   );
-  await page.route("**/ui-date-reminder-settings.test.js", (route) =>
+  await page.route("**/ui-date-reminder-settings.test.js{,?v=*}", (route) =>
     route.fulfill({ contentType: "application/javascript", body: bundle }),
   );
-  await page.route("**/ui-date-reminder-settings-boot.js", (route) =>
+  await page.route("**/ui-date-reminder-settings-boot.js{,?v=*}", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: `import { mountDateReminderSettings } from "/ui-date-reminder-settings.test.js";

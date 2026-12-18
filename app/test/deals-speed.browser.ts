@@ -238,7 +238,7 @@ test("a return visit paints the saved board before the live read, which then rep
 
   // A phone often finishes the board read's session check before the larger Deals script arrives.
   let readWhileHeld = false;
-  await deals.page.route("**/js/pipeline.js", async (route) => {
+  await deals.page.route("**/js/pipeline.js{,?v=*}", async (route) => {
     await expect
       .poll(() => deals.counts.board)
       .toBe(2)
@@ -302,7 +302,7 @@ test("Deals scripts that arrive after the board preload ended the session start 
       return keys.call(this);
     };
   });
-  for (const script of ["**/js/app-shell.js", "**/js/pipeline.js"])
+  for (const script of ["**/js/app-shell.js{,?v=*}", "**/js/pipeline.js{,?v=*}"])
     await deals.page.route(
       script,
       async (route) => {
@@ -311,7 +311,7 @@ test("Deals scripts that arrive after the board preload ended the session start 
         const body = await response.text();
         await route.fulfill({
           response,
-          body: script.endsWith("pipeline.js") ? `${body}\nvoid globalThis.recordDealsScriptRan();` : body,
+          body: script.includes("pipeline.js") ? `${body}\nvoid globalThis.recordDealsScriptRan();` : body,
         });
       },
       { times: 1 },
