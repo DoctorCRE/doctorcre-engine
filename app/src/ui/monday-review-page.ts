@@ -11,7 +11,7 @@ type PartnerSession = {
 // Only a partner's session opens the weekly call; anyone else keeps plain Monday review.
 async function weeklyCall(weekOf: string) {
   const { privateSession }: { privateSession(): PartnerSession | null } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   const session = privateSession();
   const verified = await session?.verify();

@@ -43,7 +43,7 @@ const destinationArgs = {
 export const filingDeclineReason = "Not a deal / Personal";
 
 async function filingRead(path: string, signal: AbortSignal): Promise<unknown> {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   const response: Response = await sessionFetch(path, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });

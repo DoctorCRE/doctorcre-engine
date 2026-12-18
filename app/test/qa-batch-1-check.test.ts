@@ -18,8 +18,8 @@ function isNavigationModule(value: unknown): value is NavigationModule {
     typeof value.appShellMarkup === "function"
   );
 }
-const navigation: unknown = await import(import.meta.resolve("../js/navigation.js"));
-if (!isNavigationModule(navigation)) throw new Error("Missing expected exports from ../js/navigation.js");
+const navigation: unknown = await import(import.meta.resolve("../src/ui/js/navigation.ts"));
+if (!isNavigationModule(navigation)) throw new Error("Missing expected exports from ../src/ui/js/navigation.ts");
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const at = (html: string, needle: string) => {

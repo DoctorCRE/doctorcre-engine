@@ -1,4 +1,4 @@
-import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
+import { domElements, domChildren as childNodes, paintChangedChildren } from "./ui-navigation.generated.js";
 import { mountDealRoomForm } from './ui-deal-room-forms.generated.js';
 import { mountDealDate } from './ui-deal-overview-side.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
@@ -7,7 +7,7 @@ import { mountDealRoomBoard } from './ui-board.generated.js';
 import { mountDealRoomAgenda } from './ui-agenda.generated.js';
 import { dealStepVersion, nationalMarketLabel, partnerDealStep } from './ui-local-deals-model.generated.js';
 import { businessDay } from './ui-business-date.generated.js';
-import { daysBetween, toDay } from './calendar-model.js';
+import { daysBetween, toDay } from './ui-calendar-model.generated.js';
 import { formatCalendarDate } from './ui-visual-system.generated.js';
 import { dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './deal-items.js';
 import { dealTypeLabel, fetchRead } from './live-client.js';
@@ -20,7 +20,7 @@ import { createClient, PHASES, ACTOR_LABEL, phaseLabel } from './ui-client.gener
 import { dealsSaveToEngine, deploymentIdentity, resolveDealroomBoot } from './ui-boot-mode.generated.js';
 import { uuidv4 } from './ui-uuid.generated.js';
 import { TOUCH_LAYOUT } from './ui-touch-layout.generated.js';
-import { createPostCallClient } from './post-call-review-client.js';
+import { createPostCallClient } from './ui-post-call-review-client.generated.js';
 import { createCallMode, CALL_MODE_URL, CALL_MODE_HEADER } from './call-mode.js';
 import {
   REVERTIBLE_FIELDS, parkingReasonLabel, ingestChangeEvents, receiptViews,

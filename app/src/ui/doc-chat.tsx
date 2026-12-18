@@ -880,7 +880,7 @@ function sessionModule(): Promise<{
   privateTextDraft(window: Window, actor: string, field: DraftField, id: string | null): TextDraft;
   sessionFetch(path: string, init: RequestInit, options?: { recheckForbidden?: boolean }): Promise<Response>;
 }> {
-  return import(new URL("./private-session.js", import.meta.url).href);
+  return import(new URL("./ui-private-session.generated.js", import.meta.url).href);
 }
 
 const api = "/api/engine/doc";

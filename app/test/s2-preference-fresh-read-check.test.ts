@@ -9,7 +9,7 @@ function required<T>(value: T | null | undefined): T {
   return value;
 }
 
-const model: unknown = await import(import.meta.resolve("../js/notifications-model.js"));
+const model: unknown = await import(import.meta.resolve("../src/ui/js/notifications-model.ts"));
 if (typeof model !== "object" || model === null) throw new Error("Expected notification model exports");
 
 type PreferenceApi = {
@@ -45,8 +45,8 @@ function isNavigation(value: unknown): value is Navigation {
     typeof value === "object" && value !== null && "domElements" in value && typeof value.domElements === "function"
   );
 }
-const navigation: unknown = await import(import.meta.resolve("../js/navigation.js"));
-if (!isNavigation(navigation)) throw new Error("Missing expected exports from ../js/navigation.js");
+const navigation: unknown = await import(import.meta.resolve("../src/ui/js/navigation.ts"));
+if (!isNavigation(navigation)) throw new Error("Missing expected exports from ../src/ui/js/navigation.ts");
 const { domElements } = navigation;
 
 type Shell = {
@@ -60,8 +60,8 @@ function isShell(value: unknown): value is Shell {
     typeof value.renderNotificationBadge === "function"
   );
 }
-const shell: unknown = await import(import.meta.resolve("../js/shell.js"));
-if (!isShell(shell)) throw new Error("Missing expected exports from ../js/shell.js");
+const shell: unknown = await import(import.meta.resolve("../src/ui/js/shell.ts"));
+if (!isShell(shell)) throw new Error("Missing expected exports from ../src/ui/js/shell.ts");
 const { renderNotificationBadge } = shell;
 
 type Uuid = {

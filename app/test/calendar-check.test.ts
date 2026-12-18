@@ -38,7 +38,7 @@ type CalendarModelModule = {
   upcomingAfter: <T>(days: Map<string, T[]>, day: string, limit?: number) => { day: string; entry: T }[];
   weekStrip: (day: string) => DayLayout;
 };
-const calendarModelModule: unknown = await import(import.meta.resolve("../js/calendar-model.js"));
+const calendarModelModule: unknown = await import(import.meta.resolve("../src/ui/js/calendar-model.ts"));
 // The legacy calendar-model.js module has no types for these exports.
 const calendarModelExports = calendarModelModule as CalendarModelModule;
 const {
@@ -728,7 +728,7 @@ test("the Calendar is a routed, shipped read-only surface", async () => {
   assert.equal(routes.routes["/calendar"], "calendar.html");
 
   const js = await read("js/calendar.js");
-  const model = await read("js/calendar-model.js");
+  const model = await read("src/ui/js/calendar-model.ts");
   // Reads only: no write verb, no idempotency key, no fixture on the live path.
   for (const source of [js, model]) {
     assert.doesNotMatch(source, /addCriticalDate|patchDealField|idempotency_key|setNextStep/);

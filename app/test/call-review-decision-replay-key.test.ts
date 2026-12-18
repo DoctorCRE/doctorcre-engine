@@ -388,7 +388,7 @@ test("native review and Outlook creation use the companion grant from the signed
   const createPostCallClient: (options: { fetchImpl: Fetch; engineFetch: Fetch }) => {
     getNativeStatus(session: string): Promise<unknown>;
     approveAndCreateDraft(source: string, session: string, effect: string, hash: string): Promise<{ status: string }>;
-  } = (await import("../js/" + "post-call-review-client.js")).createPostCallClient;
+  } = (await import("../src/ui/js/" + "post-call-review-client.ts")).createPostCallClient;
   const client = createPostCallClient({
     fetchImpl: async (url, init) => {
       const path = new URL(url).pathname;

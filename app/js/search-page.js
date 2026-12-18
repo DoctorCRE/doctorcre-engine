@@ -1,6 +1,6 @@
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
-import { mountPrefs } from "./shell.js";
+import { mountPrefs } from "./ui-shell.generated.js";
 import { mountSearch } from "./search.js";
 
 async function boot() {

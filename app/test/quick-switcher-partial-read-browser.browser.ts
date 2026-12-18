@@ -564,7 +564,7 @@ for (const close of ["Escape", "outside", "invalidate", "denied"])
           route.fulfill({ status: 401, json: { error: "authentication_required" } }),
         );
         await page.evaluate(() => {
-          void import(String("/js/private-session.js"))
+          void import(String("/js/ui-private-session.generated.js"))
             .then(({ sessionFetch }: { sessionFetch(path: string): Promise<Response> }) =>
               sessionFetch("/api/v1/business/relationships?contract=relationship-network.v1"),
             )

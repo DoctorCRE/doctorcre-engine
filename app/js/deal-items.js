@@ -1,9 +1,9 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
+import { domElements, domChildren as childNodes } from "./ui-navigation.generated.js";
 import { workCard } from './ui-work-card.generated.js';
 import { overdueLabel } from './ui-deal-review-model.generated.js';
 import { dealName, noteText } from './ui-pipeline-model.generated.js';
 import { calendarDay } from './deal-timeline.js';
-import { daysBetween } from './calendar-model.js';
+import { daysBetween } from './ui-calendar-model.generated.js';
 import { fieldLabel } from './ui-change-receipts.generated.js';
 import { ACTOR_LABEL } from './ui-client.generated.js';
 import { automaticMove, invoiceClose, isPhaseMoveReceipt } from './ui-local-deals-model.generated.js';

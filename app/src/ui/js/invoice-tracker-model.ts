@@ -1,7 +1,7 @@
 import type { InvoiceTracker } from "../../../../shared/invoices.ts";
-import { isCalendarDay as date, localToday } from "../../../js/calendar-model.js";
 import { isInvoiceBaseVersion, validateInvoiceSnapshot } from "../record-contracts.ts";
 import { AWAITING_INVOICE_PREFIX } from "./boot-mode.ts";
+import { isCalendarDay as date, localToday } from "./calendar-model.ts";
 
 export { invoiceHref } from "./boot-mode.ts";
 export { isInvoiceBaseVersion };

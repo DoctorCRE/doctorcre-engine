@@ -1,7 +1,7 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
+import { domElements, domChildren as childNodes } from "./ui-navigation.generated.js";
 import { renderDealItemDetail } from './deal-items.js';
 import { isClosedDeal } from './ui-deal-review-model.generated.js';
-import { privateSession } from './private-session.js';
+import { privateSession } from './ui-private-session.generated.js';
 
 export function mountDealItemSheet({ document, read, send, refresh, pending = () => null, today = () => '',
   textDraft = (deal, item) => privateSession()?.textDraft('deal-item', deal, item) }) {

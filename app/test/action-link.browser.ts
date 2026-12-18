@@ -88,7 +88,7 @@ test("a saved reply link reads the current draft at phone and desktop widths and
         ),
         page.evaluate(() => {
           // Session retirement replaces the document while verification is settling.
-          const sessionModule = String("/js/private-session.js");
+          const sessionModule = String("/js/ui-private-session.generated.js");
           const loaded: Promise<{ privateSession(): { verify(options: { fresh: boolean }): Promise<unknown> } }> =
             import(sessionModule);
           void loaded.then(({ privateSession }) => privateSession().verify({ fresh: true })).catch(() => {});

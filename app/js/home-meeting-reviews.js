@@ -1,6 +1,6 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
-import { homeWorkCard } from "./home-call-tasks.js";
-import { sessionFetch } from './private-session.js';
+import { domElements, domChildren as childNodes } from "./ui-navigation.generated.js";
+import { homeWorkCard } from "./ui-home-call-tasks.generated.js";
+import { sessionFetch } from './ui-private-session.generated.js';
 import { BUSINESS_TIME_ZONE } from './ui-business-date.generated.js';
 
 const text = value => typeof value === 'string' && value.trim().length > 0;

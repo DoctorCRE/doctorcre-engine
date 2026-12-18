@@ -105,9 +105,11 @@ function isPostCallReviewClientModule(value: unknown): value is PostCallReviewCl
     typeof value.createPostCallClient === "function"
   );
 }
-const postCallReviewClientModule: unknown = await import(import.meta.resolve("../js/post-call-review-client.js"));
+const postCallReviewClientModule: unknown = await import(
+  import.meta.resolve("../src/ui/js/post-call-review-client.ts")
+);
 if (!isPostCallReviewClientModule(postCallReviewClientModule))
-  throw new Error("Missing expected exports from ../js/post-call-review-client.js");
+  throw new Error("Missing expected exports from ../src/ui/js/post-call-review-client.ts");
 const { createPostCallClient } = postCallReviewClientModule;
 
 for (const phase of ["fetch", "json"])

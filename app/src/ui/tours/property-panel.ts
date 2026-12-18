@@ -1,4 +1,4 @@
-import { type DomChild, domChildren, domElements } from "../../../js/navigation.js";
+import { type DomChild, domChildren, domElements } from "../js/navigation.ts";
 
 type Elements = ReturnType<typeof domElements>;
 type Make = Elements["el"];

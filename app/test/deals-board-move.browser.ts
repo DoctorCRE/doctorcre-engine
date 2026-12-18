@@ -147,7 +147,7 @@ async function openBoard(
     },
     async signInAs(partner: "joe" | "dell") {
       await page.evaluate(async () => {
-        const sessionPath = "/js/private-session.js";
+        const sessionPath = "/js/ui-private-session.generated.js";
         const { privateSession } = await import(sessionPath);
         privateSession().revoke("signed-out");
       });

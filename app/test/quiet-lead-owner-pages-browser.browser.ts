@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { validateLeadDetail, validateLeadWorkspace, validateQuietFollowUps } from "../js/leads-client.js";
+import { validateLeadDetail, validateLeadWorkspace, validateQuietFollowUps } from "../src/ui/js/leads-client.ts";
 import { chromium } from "./browser-harness.ts";
 import { routeLeads } from "./leads-browser-fixture.ts";
 import { required } from "./test-values.ts";

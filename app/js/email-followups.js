@@ -1,15 +1,15 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
+import { domElements, domChildren as childNodes } from "./ui-navigation.generated.js";
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { createPageBudget } from './ui-read-budget.generated.js';
 import { homeListLimit } from './ui-limit.generated.js';
 import { emailSubject, emailPlaceholderText } from './ui-correspondence.generated.js';
-import { homeWorkCard } from "./home-call-tasks.js";
+import { homeWorkCard } from "./ui-home-call-tasks.generated.js";
 import { validEmailDraftAddresses } from './ui-email-draft.generated.js';
 import { PHASE_BY_SLUG } from './ui-client.generated.js';
 import { uuidv4 } from './ui-uuid.generated.js';
 import { readWithDeadline } from './ui-current-read.generated.js';
 import { sourceTime, waitingDays } from './ui-email-source-line.generated.js';
-import { privateSession } from './private-session.js';
+import { privateSession } from './ui-private-session.generated.js';
 
 const emailSource = source => `${String(source.sender || '').split('<', 1)[0].replace(/^[\"'\s]+|[\"'\s]+$/g, '') || 'Sender unavailable'} · ${sourceTime(source.occurred_at)} · ${waitingDays(source.occurred_at)}`;
 const day = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'No date';

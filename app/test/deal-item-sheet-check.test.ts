@@ -22,7 +22,7 @@ type PrivateSessionModule = {
     ...scope: string[]
   ) => { get: () => string; set: (value: string) => void; clear: () => void };
 };
-const privateSessionModule: unknown = await import(import.meta.resolve("../js/private-session.js"));
+const privateSessionModule: unknown = await import(import.meta.resolve("../src/ui/js/private-session.ts"));
 // The legacy private-session.js module has no types for these exports.
 const { privateTextDraft } = privateSessionModule as PrivateSessionModule;
 

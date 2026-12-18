@@ -15,8 +15,9 @@ function isLeadsClientModule(value: unknown): value is LeadsClientModule {
     typeof value.createLeadBoardClient === "function"
   );
 }
-const leadsClientModule: unknown = await import(import.meta.resolve("../js/leads-client.js"));
-if (!isLeadsClientModule(leadsClientModule)) throw new Error("Missing expected exports from ../js/leads-client.js");
+const leadsClientModule: unknown = await import(import.meta.resolve("../src/ui/js/leads-client.ts"));
+if (!isLeadsClientModule(leadsClientModule))
+  throw new Error("Missing expected exports from ../src/ui/js/leads-client.ts");
 const { createLeadBoardClient } = leadsClientModule;
 
 test("historical fit uses the authenticated Leads transport with exact optional filters", async () => {

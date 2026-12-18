@@ -12,7 +12,7 @@ import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
 const uiSource = new URL("../src/ui/", import.meta.url).href;
 const hook = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === `${uiSource}home/private-session.js`)
+    if (specifier === `${uiSource}home/ui-private-session.generated.js`)
       return next("data:text/javascript,export const sessionFetch = (...args) => fetch(...args)", context);
     return next(specifier, context);
   },

@@ -213,7 +213,7 @@ const leadSopsSchema: z.ZodType<LeadSops> = z.strictObject({
 const api = "/api/engine/lead-management";
 type SessionRequest = (path: string, init: RequestInit) => Promise<Response>;
 const sessionRequest: SessionRequest = async (path, init) => {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   return sessionFetch(path, init);
 };
 

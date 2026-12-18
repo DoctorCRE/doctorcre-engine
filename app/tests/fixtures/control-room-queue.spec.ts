@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import * as routes from "../../src/ui/js/routes.ts";
 
 test("the partner menu and switcher omit retired destinations", async () => {
-  const navigation: unknown = await import(new URL("../../js/navigation.js", import.meta.url).href);
+  const navigation: unknown = await import(new URL("../../src/ui/js/navigation.ts", import.meta.url).href);
   assert.ok(
     typeof navigation === "object" &&
       navigation !== null &&

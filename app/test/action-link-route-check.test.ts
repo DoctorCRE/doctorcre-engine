@@ -31,7 +31,7 @@ test("signed-out action links retain their exact sign-in destination", async () 
 });
 
 test("linked drafts keep Leads selected in the shared navigation", async () => {
-  const navigation: unknown = await import(import.meta.resolve("../js/navigation.js"));
+  const navigation: unknown = await import(import.meta.resolve("../src/ui/js/navigation.ts"));
   // The legacy navigation module has no declaration for its route resolver.
   const { activeDestination } = navigation as { activeDestination: (path: string) => string };
   assert.equal(activeDestination(path), "/leads");

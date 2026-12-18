@@ -742,7 +742,7 @@ test("Search keeps typing entered while the page loads", async (t) => {
   const { promise: layoutReady, resolve: releaseLayout } = Promise.withResolvers<void>();
   t.after(() => releaseLayout());
   const { promise: layoutRequest, resolve: layoutRequested } = Promise.withResolvers<void>();
-  await page.route("**/js/app-layout.js{,?v=*}", async (route) => {
+  await page.route("**/js/ui-app-layout.generated.js{,?v=*}", async (route) => {
     layoutRequested();
     await layoutReady;
     await route.continue();
@@ -811,7 +811,7 @@ for (const nativeMove of [true, false]) {
       releaseLayout();
       releaseSearch();
     });
-    await page.route("**/js/app-layout.js{,?v=*}", async (route) => {
+    await page.route("**/js/ui-app-layout.generated.js{,?v=*}", async (route) => {
       layoutRequested();
       await layoutGate;
       await route.continue();
@@ -887,7 +887,7 @@ test("Fallback waits for composition to end after focus leaves", async (t) => {
   const { promise: gate, resolve: releaseLayout } = Promise.withResolvers<void>();
   const { promise: requested, resolve: layoutRequested } = Promise.withResolvers<void>();
   t.after(() => releaseLayout());
-  await page.route("**/js/app-layout.js{,?v=*}", async (route) => {
+  await page.route("**/js/ui-app-layout.generated.js{,?v=*}", async (route) => {
     layoutRequested();
     await gate;
     await route.continue();

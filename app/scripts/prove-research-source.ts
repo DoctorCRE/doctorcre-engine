@@ -111,7 +111,7 @@ export async function prove({
     });
     const detail: unknown = await page
       .evaluate(async () => {
-        const { createLeadBoardClient } = await import(String("/js/leads-client.js"));
+        const { createLeadBoardClient } = await import(String("/js/ui-leads-client.generated.js"));
         const client = createLeadBoardClient();
         if (!(await client.getActor())) return null;
         const board = await client.getWorkspace();

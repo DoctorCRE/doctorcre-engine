@@ -29,7 +29,7 @@ export function refusalOf(error: unknown) {
 
 async function channelSave(deal: string, snapshot: string, channel: "email-draft" | "portal-release") {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   const response = await sessionFetch(
     `/api/engine/deals/${encodeURIComponent(deal)}/playbook-snapshots/${encodeURIComponent(snapshot)}/${channel}`,

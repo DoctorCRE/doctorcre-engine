@@ -18,7 +18,7 @@ const RADAR_TIMEOUT_MS = 10_000;
 const RADAR_API = "/api/engine/territory-radar";
 
 async function sessionRequest(path: string, init: RequestInit): Promise<Response> {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   return sessionFetch(path, init);
 }
 

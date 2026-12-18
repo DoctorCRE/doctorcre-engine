@@ -230,7 +230,7 @@ function isNotificationModel(value: unknown): value is NotificationModel {
     value.SEVERITY_LABELS !== null
   );
 }
-const notificationModel: unknown = await import(import.meta.resolve("../js/notifications-model.js"));
+const notificationModel: unknown = await import(import.meta.resolve("../src/ui/js/notifications-model.ts"));
 if (!isNotificationModel(notificationModel)) throw new Error("Missing notification model exports");
 const {
   APP_ROUTE_PATHS,

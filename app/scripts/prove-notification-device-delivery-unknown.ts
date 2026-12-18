@@ -20,7 +20,7 @@ export function observeDelivery(model: NotificationModel): Observation;
 export function observeDelivery(model: string): Promise<Observation>;
 export function observeDelivery(model: NotificationModel | string): Observation | Promise<Observation> {
   if (typeof model === "string")
-    return import("/js/notifications-model.js" satisfies string).then((loaded: NotificationModel) =>
+    return import("/js/ui-notifications-model.generated.js" satisfies string).then((loaded: NotificationModel) =>
       observeDelivery(loaded),
     );
   const { deliveryPhrases, notificationCards, validFeedPayload, acknowledgeArgs } = model;
@@ -215,7 +215,7 @@ export async function prove({ origin, timeoutMs }: { origin: string; timeoutMs: 
     await page.goto(`${origin}/__notification-delivery-proof`, { timeout: remaining() });
     let observation: Observation;
     try {
-      observation = await observeOnPage(page, `${origin}/js/notifications-model.js`);
+      observation = await observeOnPage(page, `${origin}/js/ui-notifications-model.generated.js`);
     } catch (error) {
       throw routeError || error;
     }

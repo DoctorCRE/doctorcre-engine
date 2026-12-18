@@ -1,5 +1,5 @@
-import { domChildren as childNodes, domElements } from "../../../js/navigation.js";
 import { readWithDeadline } from "./current-read.ts";
+import { domChildren as childNodes, domElements } from "./navigation.ts";
 
 const PAGE_SIZE = 20;
 

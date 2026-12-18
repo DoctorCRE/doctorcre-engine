@@ -90,7 +90,7 @@ test("Shell Retry handles click and keyboard activation while global-call-mode i
       releaseModule = resolve;
     });
     t.after(() => releaseModule());
-    await page.route("**/js/global-call-mode.js{,?v=*}", async (route) => {
+    await page.route("**/js/ui-global-call-mode.generated.js{,?v=*}", async (route) => {
       await moduleGate;
       await route.continue();
     });

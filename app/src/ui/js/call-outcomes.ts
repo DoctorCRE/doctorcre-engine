@@ -1,6 +1,6 @@
-import { domElements } from "../../../js/navigation.js";
 import { type CallChange, callChangeText, dayLabel } from "./call-change-words.ts";
 import { sourceTime } from "./email-source-line.ts";
+import { domElements } from "./navigation.ts";
 
 export { callChangeText, dayLabel };
 

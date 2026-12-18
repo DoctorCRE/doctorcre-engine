@@ -33,7 +33,7 @@ async function observe(page: Page, origin: string) {
   }
   const snapshot = await page
     .evaluate(async () => {
-      const path = "/js/leads-client.js";
+      const path = "/js/ui-leads-client.generated.js";
       const { createLeadBoardClient } = await import(path);
       return createLeadBoardClient().getWorkspace();
     })

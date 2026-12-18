@@ -1,5 +1,5 @@
-import { type SessionFetch, sessionFetch } from "../../../js/private-session.js";
 import { type DeadlineClock, readWithDeadline } from "./current-read.ts";
+import { type SessionFetch, sessionFetch } from "./private-session.ts";
 
 export type McpOutcome =
   | { kind: "payload"; payload: unknown; isError: boolean }

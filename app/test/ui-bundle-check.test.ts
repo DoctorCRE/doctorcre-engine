@@ -139,7 +139,7 @@ test("Home critical imports keep other panels behind the lazy boundary", async (
   await visit("js/ui-inbox.generated.js");
   for (const path of [
     "js/ui-home-dashboard-model.generated.js",
-    "js/home-call-tasks.js",
+    "js/ui-home-call-tasks.generated.js",
     "js/ui-presentation-builder.generated.js",
     "js/ui-presentation-pdf-worker.generated.js",
   ]) {
@@ -177,7 +177,7 @@ test("shared UI js helpers emit 1-to-1 without pulling split chunks into lightwe
     !inboxBootGraph.has("js/ui-command-feedback.generated.js"),
     "ui-inbox.generated.js keeps command-feedback behind its lazy save boundary",
   );
-  await staticDependencies("js/private-session.js", inboxBootGraph);
+  await staticDependencies("js/ui-private-session.generated.js", inboxBootGraph);
   await staticDependencies("js/ui-mcp-requests.generated.js", inboxBootGraph);
   assert.ok(inboxBootGraph.size < 64, `inbox live boot graph (${inboxBootGraph.size}) stays under 64 assets`);
 

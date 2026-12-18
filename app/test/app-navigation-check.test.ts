@@ -10,7 +10,7 @@ type NavigationModule = {
   activeDestination: (route: string) => string;
   mountNavigation: (document: Document) => void;
 };
-const navigationModule: unknown = await import(import.meta.resolve("../js/navigation.js"));
+const navigationModule: unknown = await import(import.meta.resolve("../src/ui/js/navigation.ts"));
 // The legacy navigation.js module has no types for these exports.
 const { navigationItems, appShellMarkup, activeDestination, mountNavigation } = navigationModule as NavigationModule;
 

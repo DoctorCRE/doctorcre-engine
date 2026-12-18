@@ -18,10 +18,10 @@ import { showToast } from './ui-toast.generated.js';
 import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { openDoc } from './ui-doc-companion.generated.js';
 import { dealVendorNodes } from './ui-deal-vendors.generated.js';
-import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
-import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
+import { openEngineClientWebsite, clientPortalLink } from './ui-client-portal-link.generated.js';
+import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './ui-private-session.generated.js';
 import { pageDocContext, selectDocRecord, setDocFilters, publishDocRead } from './ui-doc-context.generated.js';
-import { createCommandDock } from './command-dock.js';
+import { createCommandDock } from './ui-command-dock.generated.js';
 import { readWithDeadline, updatedLabel } from './ui-auto-refresh.generated.js';
 import { fetchRead } from './ui-current-read.generated.js';
 import { preserveBoardFocus } from './ui-board-focus.generated.js';
@@ -33,7 +33,7 @@ import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from 
 import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './ui-boot-mode.generated.js';
 import { dealsPageOrigin, returnToDealsPage } from './ui-routes.generated.js';
 import { ACTOR_LABEL, authorLabel } from './ui-client.generated.js';
-import { mountNotificationBadge, mountPrefs } from './shell.js';
+import { mountNotificationBadge, mountPrefs } from './ui-shell.generated.js';
 import { formatCalendarDate } from './ui-visual-system.generated.js';
 import { BUSINESS_TIME_ZONE, businessDay } from './ui-business-date.generated.js';
 import {

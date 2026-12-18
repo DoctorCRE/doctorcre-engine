@@ -3,7 +3,7 @@ import { dom as createDom, revealHorizontalChild, sameChildren } from "./ui-dom.
 import { mountPartyStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspace-app.js";
 import { quickAddParty } from "./ui-quick-add.generated.js";
-import { privateSession, sessionFetch } from "./private-session.js";
+import { privateSession, sessionFetch } from "./ui-private-session.generated.js";
 import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
 import { BUSINESS_TIME_ZONE } from './ui-business-date.generated.js';
@@ -43,10 +43,10 @@ import {
   parseViewState, partyKindText, recordRequestUrl, recordSections, recordedCode, recordedValue, refusalCopy,
   accountCountsUrl, accountsFrom, chosenRelationships, groupRows, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, defaultSort, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsTiles, showsVendorTiles, sourceIsFresh,
   tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorsInSeveralCategories, vendorTileMix, vendorTiles, viewHref,
-} from "./workspace-business-model.js";
+} from "./ui-workspace-business-model.generated.js";
 import { icon } from "./ui-primitives.generated.js";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./ui-boot-mode.generated.js";
-import { mountNotificationBadge } from "./shell.js";
+import { mountNotificationBadge } from "./ui-shell.generated.js";
 import { TOUCH_LAYOUT, pageScroller } from "./ui-touch-layout.generated.js";
 import { isEmailActivity, recentDay, vendorEmailThread } from './ui-plain-activity.generated.js';
 import { activityCopy, activityRequest, activityState, vendorActivity } from "./ui-record-activity-model.generated.js";

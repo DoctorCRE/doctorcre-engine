@@ -124,7 +124,7 @@ function parseClientAnniversaries(v: unknown): Snapshot {
 
 async function fetchAnniversaries(path: string, signal?: AbortSignal, fetchImpl?: typeof fetch): Promise<Response> {
   const { fetchRead } = await sibling("./ui-current-read.generated.js");
-  const request = fetchImpl ?? (await sibling("./private-session.js")).sessionFetch;
+  const request = fetchImpl ?? (await sibling("./ui-private-session.generated.js")).sessionFetch;
   return fetchRead(
     path,
     {

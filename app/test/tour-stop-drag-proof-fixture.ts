@@ -36,7 +36,11 @@ export async function tourDragRoutes(mode: FixtureMode = "pass") {
     "src/ui/js/mcp-requests.ts",
   );
   add("/js/ui-mcp-requests.generated.js", "text/javascript", mcpBundle.toString("utf8"));
-  add("/js/private-session.js", "text/javascript", "export const sessionFetch = (...args) => fetch(...args);");
+  add(
+    "/js/ui-private-session.generated.js",
+    "text/javascript",
+    "export const sessionFetch = (...args) => fetch(...args);",
+  );
   for (const [name, body] of [
     ["library", recorded.library],
     ["detail", recorded.detail],

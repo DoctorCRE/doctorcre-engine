@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { validateLeadWorkspace } from "../js/leads-client.js";
+import { validateLeadWorkspace } from "../src/ui/js/leads-client.ts";
 import { leadTitle, marketCounts, visibleLeads } from "../src/ui/js/leads-model.ts";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";

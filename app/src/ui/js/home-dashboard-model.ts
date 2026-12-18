@@ -1,8 +1,8 @@
-import { type CriticalDateEntry, criticalDateEntries, toDay } from "../../../js/calendar-model.js";
-import { readHomeCallFollowups } from "../../../js/home-call-tasks.js";
 import { readWithDeadline } from "./auto-refresh.ts";
 import { isoTimestamp, parseTimestamp } from "./business-date.ts";
+import { type CriticalDateEntry, criticalDateEntries, toDay } from "./calendar-model.ts";
 import { type DealReviewRow, localDeals, scopedDeals, validDealBoard } from "./deal-review-model.ts";
+import { readHomeCallFollowups } from "./home-call-tasks.ts";
 import { validInvoiceTracker } from "./invoice-tracker-model.ts";
 import { type LeadRecord, visibleLeads } from "./leads-model.ts";
 import { validNetwork } from "./relationship-network-model.ts";

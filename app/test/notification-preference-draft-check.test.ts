@@ -39,9 +39,9 @@ function isNotificationsModelModule(value: unknown): value is NotificationsModel
     typeof value.setPreferenceArgs === "function"
   );
 }
-const notificationsModel: unknown = await import(import.meta.resolve("../js/notifications-model.js"));
+const notificationsModel: unknown = await import(import.meta.resolve("../src/ui/js/notifications-model.ts"));
 if (!isNotificationsModelModule(notificationsModel))
-  throw new Error("Missing expected exports from ../js/notifications-model.js");
+  throw new Error("Missing expected exports from ../src/ui/js/notifications-model.ts");
 const { preferenceView, preferenceSaveView, setPreferenceArgs } = notificationsModel;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");

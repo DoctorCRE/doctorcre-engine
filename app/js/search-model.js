@@ -22,8 +22,8 @@
 //  4. A no-match is a 200 with six empty arrays. A missing source is a thrown
 //     error carrying a status. They are two different facts, not two paints of
 //     one, and they are never allowed to collapse into each other.
-import { PREFERENCES_KEY } from "./shell.js";
-import { isCalendarDay } from './calendar-model.js';
+import { PREFERENCES_KEY } from "./ui-shell.generated.js";
+import { isCalendarDay } from './ui-calendar-model.generated.js';
 import { partnerName } from "./ui-visual-system.generated.js";
 import { readSearchRecords } from "./ui-relationship-shapes.generated.js";
 

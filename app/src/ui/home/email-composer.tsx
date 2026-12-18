@@ -939,7 +939,7 @@ export function SavedEmail({
         throw Error("Draft unavailable");
       const draftStorage: (field: "doc-email-action", name: string) => TextDraft =
         storage ??
-        (await import(new URL("./private-session.js", import.meta.url).href).then(
+        (await import(new URL("./ui-private-session.generated.js", import.meta.url).href).then(
           ({ privateTextDraft }) =>
             (field: "doc-email-action", name: string) =>
               privateTextDraft(window, actor, field, name),

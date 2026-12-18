@@ -19,7 +19,7 @@ export const text = (value: unknown) => (typeof value === "string" ? value : "")
 /** Partner calls for the deal's Client portal tab, through the App session. */
 export async function portalRequest(deal: string, path: string, body?: Record<string, unknown>): Promise<unknown> {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   const response = await sessionFetch(`/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${path}`, {
     method: body ? "POST" : "GET",

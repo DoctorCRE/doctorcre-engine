@@ -53,8 +53,8 @@ function isLeadsClientModule(value: unknown): value is LeadsClientModule {
     typeof value.createLeadBoardClient === "function"
   );
 }
-const leadsClient: unknown = await import(import.meta.resolve("../js/leads-client.js"));
-if (!isLeadsClientModule(leadsClient)) throw new Error("Missing expected exports from ../js/leads-client.js");
+const leadsClient: unknown = await import(import.meta.resolve("../src/ui/js/leads-client.ts"));
+if (!isLeadsClientModule(leadsClient)) throw new Error("Missing expected exports from ../src/ui/js/leads-client.ts");
 const { createLeadBoardClient } = leadsClient;
 type FixtureClientModule = {
   createFixtureClient(options: { docContext: boolean; seedUrl: string }): Promise<Client>;

@@ -1,4 +1,3 @@
-import { appShellMarkup } from "../js/navigation.js";
 import {
   addDealDate,
   dealParty,
@@ -19,6 +18,7 @@ import {
 } from "./own-claude.ts";
 import { handlePortalHost } from "./portal/shell.ts";
 import { handleShareHost } from "./share-host.ts";
+import { appShellMarkup } from "./ui/js/navigation.ts";
 import { actionLinkRoute, isLegacyDirectoryRef, isRetiredPage, routeContract, routeKey } from "./ui/js/routes.ts";
 
 type Binding = { fetch: (request: Request) => Promise<Response> | Response };

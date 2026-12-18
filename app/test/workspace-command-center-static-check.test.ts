@@ -25,7 +25,7 @@ function isNavigation(value: unknown): value is Navigation {
     )
   );
 }
-const navigation: unknown = await import(import.meta.resolve("../js/navigation.js"));
+const navigation: unknown = await import(import.meta.resolve("../src/ui/js/navigation.ts"));
 if (!isNavigation(navigation)) throw new Error("Missing workspace navigation");
 const { appShellMarkup, navigationItems } = navigation;
 

@@ -18,14 +18,14 @@ import { leadAttention, mountLeadGuidance } from './ui-lead.generated.js';
 import { createPageBudget } from './ui-read-budget.generated.js';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { businessDay, BUSINESS_TIME_ZONE } from './ui-business-date.generated.js';
-import { shortDay, toDay } from './calendar-model.js';
+import { shortDay, toDay } from './ui-calendar-model.generated.js';
 import { mountPartyStep, repeatMark } from "./ui-step-repeat.generated.js";
 import { stepOriginLabel } from './ui-email-source-line.generated.js';
 import { engagementWriterFor, engagementStorage } from './ui-prospect-engagement.generated.js';
-import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from "./private-session.js";
+import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from "./ui-private-session.generated.js";
 import {onDialogClosed} from './ui-dialog-lifecycle.generated.js';
 import { observeDocRead, pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from './ui-doc-context.generated.js';
-import { createLeadBoardClient, hasLeadVersion, validateLeadWorkspace as validateWorkspace, validateLeadDetail as validateDetail } from "./leads-client.js";
+import { createLeadBoardClient, hasLeadVersion, validateLeadWorkspace as validateWorkspace, validateLeadDetail as validateDetail } from "./ui-leads-client.generated.js";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { BOARD_STAGES, FILTER_STAGES, LANE_STAGES, stageLabel, normalizedStage, eligibleLead, leadTitle, leadMarket, marketKey, specialtyKey,

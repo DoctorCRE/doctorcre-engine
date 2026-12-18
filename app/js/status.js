@@ -1,4 +1,4 @@
-import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
+import { domElements, domChildren as childNodes, paintChangedChildren } from "./ui-navigation.generated.js";
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { fetchRead, mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 import {
@@ -8,7 +8,7 @@ import {
 import { assuranceHealthRequest, assuranceHealthState, loadAssuranceHealth } from "./ui-assurance-health-model.generated.js";
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
-import { mountPrefs } from "./shell.js";
+import { mountPrefs } from "./ui-shell.generated.js";
 
 const { el } = domElements();
 const $ = (id) => document.getElementById(id);

@@ -33,7 +33,7 @@ const { createCallMode }: CallModule = await import(new URL("../js/call-mode.js"
 const { CALL_MODE_URL, CALL_MODE_HEADER }: { CALL_MODE_URL: string; CALL_MODE_HEADER: Record<string, string> } =
   await import(new URL("../src/ui/js/post-call-client.ts", import.meta.url).href);
 const { createPostCallClient }: ReviewModule = await import(
-  new URL("../js/post-call-review-client.js", import.meta.url).href
+  new URL("../src/ui/js/post-call-review-client.ts", import.meta.url).href
 );
 
 async function review(t: TestContext, fetchImpl: FetchCall) {
@@ -219,7 +219,9 @@ for (const width of [390, 1440])
       await page.goto(`${server.origin}/question-review`);
       await page.evaluate(async (questions) => {
         const { createCallMode }: CallModule = await import(String("/js/call-mode.js"));
-        const { createPostCallClient }: ReviewModule = await import(String("/js/post-call-review-client.js"));
+        const { createPostCallClient }: ReviewModule = await import(
+          String("/js/ui-post-call-review-client.generated.js")
+        );
         const ui = createCallMode({
           root: document,
           client: () => ({}),

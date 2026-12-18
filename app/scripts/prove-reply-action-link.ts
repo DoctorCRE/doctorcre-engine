@@ -192,7 +192,7 @@ export async function prove({ origin, commit, ref, proposalId, foreignRef, timeo
     );
     stage = "independent read";
     const independent: unknown = await page.evaluate(async (id: string) => {
-      const { sessionFetch } = await import(String("/js/private-session.js"));
+      const { sessionFetch } = await import(String("/js/ui-private-session.generated.js"));
       const response = await sessionFetch(`/api/engine/reply-drafts/${encodeURIComponent(id)}`, {});
       return response.ok ? response.json() : null;
     }, proposalId);

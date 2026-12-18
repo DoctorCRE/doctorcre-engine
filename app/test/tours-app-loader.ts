@@ -34,8 +34,8 @@ export async function buildToursAppScript(source?: string): Promise<string> {
               resolveDir: fileURLToPath(new URL("../", import.meta.url)),
             });
           });
-          builder.onLoad({ filter: /[/\\]js[/\\](private-session|app-shell)\.js$/ }, (args) => ({
-            contents: args.path.endsWith("private-session.js")
+          builder.onLoad({ filter: /[/\\](?:js[/\\]app-shell\.js|ui[/\\]js[/\\]private-session\.ts)$/ }, (args) => ({
+            contents: args.path.endsWith("private-session.ts")
               ? `export const sessionFetch = (...args) => fetch(...args);
                  export const fetchPartnerIdentity = (init) => sessionFetch('/api/system-work/session', init);`
               : "",

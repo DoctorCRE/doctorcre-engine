@@ -5,7 +5,7 @@ type TextDraft = {
 
 // Use the same session boundary as the page that mounted this editor.
 const { privateSession }: { privateSession: () => { textDraft(...scope: string[]): TextDraft } | null } = await import(
-  new URL("./private-session.js", import.meta.url).href
+  new URL("./ui-private-session.generated.js", import.meta.url).href
 );
 
 export function privateEditorDraft(...scope: string[]) {

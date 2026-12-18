@@ -40,7 +40,7 @@ type StepReceipt = { ok: true; next_step_id: string; replayed: boolean } & (
 
 async function request(path: string, init: RequestInit = {}) {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   const response = await sessionFetch(path, { ...init, signal: AbortSignal.timeout(10_000) });
   const body: unknown = await response.json().catch((error: unknown) => {

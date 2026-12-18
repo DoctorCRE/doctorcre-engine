@@ -64,7 +64,7 @@ export async function pollRewrite<T>(
   const path = email ? "/api/engine/doc/email-rewrites" : "/api/engine/doc/draft-rewrites";
   const timeout = AbortSignal.timeout(60_000);
   const active = AbortSignal.any([signal, timeout]);
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   async function send(url: string, init?: RequestInit) {
     active.throwIfAborted();
     const response: Response = await sessionFetch(url, { ...init, signal: active }).catch(() => {

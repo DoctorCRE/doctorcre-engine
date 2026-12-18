@@ -18,7 +18,7 @@ function isDirectoryModel(value: unknown): value is DirectoryModel {
     typeof value.parseViewState === "function"
   );
 }
-const directoryModel: unknown = await import("../../js/workspace-business-model.js");
+const directoryModel: unknown = await import("../../src/ui/js/workspace-business-model.ts");
 if (!isDirectoryModel(directoryModel)) throw new Error("Missing directory model exports");
 const { LIST_ROW_KEYS, PAGE_SIZE, parseViewState, RECORD_KEYS } = directoryModel;
 

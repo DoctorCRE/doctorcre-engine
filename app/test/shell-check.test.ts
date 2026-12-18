@@ -42,8 +42,8 @@ function isShellModule(value: unknown): value is ShellModule {
     typeof value.mountNotificationBadge === "function"
   );
 }
-const shellModule: unknown = await import(import.meta.resolve("../js/shell.js"));
-if (!isShellModule(shellModule)) throw new Error("Missing expected exports from ../js/shell.js");
+const shellModule: unknown = await import(import.meta.resolve("../src/ui/js/shell.ts"));
+if (!isShellModule(shellModule)) throw new Error("Missing expected exports from ../src/ui/js/shell.ts");
 const { migratePreferences, mountNotificationBadge } = shellModule;
 
 type LiveClientModule = {

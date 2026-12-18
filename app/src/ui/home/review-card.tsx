@@ -64,7 +64,7 @@ import { type Operation, reviewError } from "./review.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 
 async function scheduleRequest(path: string, init?: RequestInit): Promise<Response> {
-  const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
+  const { sessionFetch } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
   return sessionFetch(
     path,
     {

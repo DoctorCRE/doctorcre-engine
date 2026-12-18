@@ -34,7 +34,7 @@ const barPlace = ({ from, to, lane }: RibbonBar): RibbonPlace => ({ "--from": fr
 async function readTours(today: string) {
   const [{ createClient }, { readMeetings }] = await Promise.all([
     sibling("./ui-client.generated.js"),
-    sibling("./calendar-model.js"),
+    sibling("./ui-calendar-model.generated.js"),
   ]);
   const read: CalendarRead = await readMeetings(await createClient("live", { docContext: false }), {
     from: today,

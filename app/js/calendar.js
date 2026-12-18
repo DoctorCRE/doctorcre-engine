@@ -4,7 +4,7 @@ import { selectDocRecord, pageDocContext } from './ui-doc-context.generated.js';
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { BUSINESS_TIME_ZONE, businessDay } from "./ui-business-date.generated.js";
-import { mountPrefs } from "./shell.js";
+import { mountPrefs } from "./ui-shell.generated.js";
 import { formatCalendarDate, weekdayName } from "./ui-visual-system.generated.js";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
@@ -13,7 +13,7 @@ import { TOUCH_LAYOUT } from "./ui-touch-layout.generated.js";
 import {
   addDays, calendarHref, calendarLayout, calendarPhase, entriesByDay, entryWhen, isPast, localToday, ownerNames,
   parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, shownEntries, stepAnchor, UNDATED, upcomingAfter, visibleRange,
-} from "./calendar-model.js";
+} from "./ui-calendar-model.generated.js";
 
 const calendarUi = () => import("./ui-calendar-side-panel.generated.js");
 

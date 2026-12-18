@@ -272,7 +272,7 @@ export function clientViewState(
 
 async function readPresentationPublication(deal: string): Promise<PresentationPublicationState | null> {
   const { sessionFetch }: { sessionFetch: typeof fetch } = await import(
-    new URL("./private-session.js", import.meta.url).href
+    new URL("./ui-private-session.generated.js", import.meta.url).href
   );
   const response = await sessionFetch(`/api/engine/deals/${encodeURIComponent(deal)}/presentation/publication`, {
     method: "GET",

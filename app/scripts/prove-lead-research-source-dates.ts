@@ -130,7 +130,9 @@ export async function prove({
     });
     await page.goto("http://localhost/leads");
     await page.evaluate(async (recording) => {
-      const { validateLeadWorkspace, validateLeadDetail } = await import("/js/leads-client.js" satisfies string);
+      const { validateLeadWorkspace, validateLeadDetail } = await import(
+        "/js/ui-leads-client.generated.js" satisfies string
+      );
       validateLeadWorkspace(recording);
       validateLeadDetail(recording.detail, recording.detail.id);
     }, recording);

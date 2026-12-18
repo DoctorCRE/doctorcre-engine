@@ -1,7 +1,7 @@
 import { compareInstants } from './ui-change-receipts.generated.js';
 import { businessDay } from './ui-business-date.generated.js';
 import { isClosedDeal } from './ui-deal-review-model.generated.js';
-import { addDays, centralMinutes, localToday } from './calendar-model.js';
+import { addDays, centralMinutes, localToday } from './ui-calendar-model.generated.js';
 import { relationshipNetworkFixture } from './ui-relationship-network-fixture.generated.js';
 import { createInvoiceFixture } from './ui-invoice-tracker-fixture.generated.js';
 /**

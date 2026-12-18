@@ -8,7 +8,7 @@ import { openDoc, setDocFocus } from './ui-doc-companion.generated.js';
 import { button, icon, pane, popover, sheet, tag } from './ui-primitives.generated.js';
 import { TOUCH_LAYOUT } from './ui-touch-layout.generated.js';
 import { readInvoicePayment, renderBillingReview } from './ui-record-contracts.generated.js';
-import { localToday, isCalendarDay } from './calendar-model.js';
+import { localToday, isCalendarDay } from './ui-calendar-model.generated.js';
 import { partnerName } from './ui-visual-system.generated.js';
 import { uuidv4 } from './ui-uuid.generated.js';
 import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, daysPastDue } from './ui-invoice-tracker-model.generated.js';

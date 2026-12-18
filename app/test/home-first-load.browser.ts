@@ -51,8 +51,8 @@ test("Home loads call mode once its inbox is ready", async (t) => {
   );
   await page.locator("#appLayout").waitFor({ state: "attached" });
   await page.waitForLoadState("networkidle");
-  assert.equal(responses.has("/js/global-call-mode.js"), false);
-  const callMode = page.waitForResponse("**/js/global-call-mode.js{,?v=*}");
+  assert.equal(responses.has("/js/ui-global-call-mode.generated.js"), false);
+  const callMode = page.waitForResponse("**/js/ui-global-call-mode.generated.js{,?v=*}");
   await page.locator("#homeRoot").evaluate((home) => home.dispatchEvent(new Event("doctorcre:home-ready")));
   await callMode;
 });
@@ -263,7 +263,7 @@ test("a refresh paints the partner's last Home before its read lands, and sign-o
   await expect.poll(() => sessionSnapshot(page)).toBe(true);
 
   await page.evaluate(async () => {
-    const { privateSession } = await import(`${location.origin}/js/private-session.js`);
+    const { privateSession } = await import(`${location.origin}/js/ui-private-session.generated.js`);
     privateSession().revoke("signed-out");
   });
   await page.waitForURL("**/session-ended.html**");

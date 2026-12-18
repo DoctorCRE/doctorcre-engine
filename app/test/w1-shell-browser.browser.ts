@@ -40,7 +40,7 @@ type Placement = { position: string | undefined; level: boolean; overlaps: boole
 declare const window: Window & typeof globalThis & { walkthroughScrollBehaviors: (ScrollBehavior | undefined)[] };
 
 const { navigationItems }: { navigationItems: { label: string; secondary?: boolean }[] } = await import(
-  import.meta.resolve("../js/navigation.js")
+  import.meta.resolve("../src/ui/js/navigation.ts")
 );
 // v2 controls are 28px with a mouse and 44px on a touch screen; the harness gives phone-wide viewports a touch screen.
 const controlFloor = (width: number) => (width > 760 ? 28 : 44);
@@ -198,7 +198,7 @@ async function connectRecorder(page: Page) {
   assert.equal(await page.locator("#callModeButton").evaluate((node: HTMLElement) => node.hidden), true);
   assert.equal(await page.locator("#callModeAvailability").textContent(), "Not connected");
   await page.evaluate(async () => {
-    const { mountGlobalCallMode }: CallModeModule = await import(String("/js/global-call-mode.js"));
+    const { mountGlobalCallMode }: CallModeModule = await import(String("/js/ui-global-call-mode.generated.js"));
     return (await mountGlobalCallMode(document)).checkEligibility();
   });
   await page.waitForFunction(() => {
@@ -1171,7 +1171,7 @@ test("storage denial keeps the first-use walkthrough usable without reopening du
   // The identity refresh reuses the trusted sign-in check, so await that check rather than a request.
   await page.evaluate(async () => {
     window.dispatchEvent(new Event("online"));
-    const { privateSession }: PrivateSessionModule = await import(String("/js/private-session.js"));
+    const { privateSession }: PrivateSessionModule = await import(String("/js/ui-private-session.generated.js"));
     await privateSession().verify();
     await new Promise(requestAnimationFrame);
   });
@@ -1192,7 +1192,7 @@ test("session revocation during the lazy walkthrough load does not expose or rem
   await page.goto("http://localhost/?mode=live");
   await requested.promise;
   await page.evaluate(async () => {
-    const { privateSession }: PrivateSessionModule = await import(String("/js/private-session.js"));
+    const { privateSession }: PrivateSessionModule = await import(String("/js/ui-private-session.generated.js"));
     return privateSession().revoke();
   });
   held.resolve();

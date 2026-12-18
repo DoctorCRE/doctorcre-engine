@@ -142,7 +142,7 @@ test("reloading Home, Deals, Inbox, Clients and a deal fetches no cached script,
     assert.ok(used.length > 10, `${path} uses ${used.length} scripts, styles and fonts`);
     assert.deepEqual(assetsSince(reload), [], `${path} reload reaches the server for no asset`);
     const settled = server.requests.length;
-    await page.evaluate(() => import(String("/js/private-session.js")));
+    await page.evaluate(() => import(String("/js/ui-private-session.generated.js")));
     assert.deepEqual(assetsSince(settled), [], `${path} a bare module URL reuses the page's instance`);
     assert.deepEqual(
       used.filter(({ transferred }) => transferred !== 0),
