@@ -98,4 +98,4 @@ Run on the integrated head. Each assertion compares a response shape with its ex
 - The LinkedIn collector's tests replay recorded sign-in, verification and CAPTCHA pages and assert that each run ends with `needs_sign_in`, makes no further page load, and sends no keystroke or click to the page. The collector source has no password, cookie export or second Chrome profile setting.
 - A post with both a `linkedin_chrome` reading before hour 168 and an `entered_by_hand` reading uses the hand entry in `post_day_7`.
 - The app sends only `/api/engine/marketing/*` and `/api/engine/knowledge/*` calls from the Marketing screen.
-- `app/js/routes.js` contains `/marketing` and its `routeContract.version` is bumped.
+- `app/src/ui/js/routes.ts` contains `/marketing` and its `routeContract.version` is bumped.

@@ -18,7 +18,7 @@ At most three builders run at once. Each lane owns its files exclusively. Shared
 | `engine/post-intake.ts`     | #2091, then #2092          | #2092 adds only the `links[]` hook.                                                                  |
 | `engine/worker.ts`          | #2093, #2092, #2095, #2096 | One `route` line per new router; no other edits.                                                     |
 | `engine/worker-entry.ts`    | #2093, #2096               | One fan-out line per job.                                                                            |
-| `app/js/routes.js`          | #2097                      | Bump `routeContract.version`.                                                                        |
+| `app/src/ui/js/routes.ts`   | #2097                      | Bump `routeContract.version`.                                                                        |
 | `docs/new-database.md`      | #2091                      | Marketing section only.                                                                              |
 
 ## Start and integration order
