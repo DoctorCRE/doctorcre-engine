@@ -1,6 +1,6 @@
 // QA batch 2 — the selected Tour showed an ISO timestamp, "{}" as its notes,
 // raw client-projection keys, and a bright native scrollbar in the phone
-// navigation. The words live in tours/tour-format.js so they can be tested.
+// navigation. The words live in src/ui/tours/tour-format.ts so they can be tested.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -34,12 +34,12 @@ function isTourFormat(value: unknown): value is TourFormat {
     typeof value.itinerarySheetText === "function"
   );
 }
-const tourFormat: unknown = await import(import.meta.resolve("../tours/tour-format.js"));
-if (!isTourFormat(tourFormat)) throw new Error("Missing expected exports from ../tours/tour-format.js");
+const tourFormat: unknown = await import(import.meta.resolve("../src/ui/tours/tour-format.ts"));
+if (!isTourFormat(tourFormat)) throw new Error("Missing expected exports from ../src/ui/tours/tour-format.ts");
 const { cheatSheetText, formatTourDate, tourMetaLine, tourDisplayName, itinerarySheetText } = tourFormat;
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
-const appJs = await read("tours/app.js");
+const appSource = await read("src/ui/tours/app.ts");
 const css = await read("tours/app.css");
 
 test("an ISO timestamp becomes a human date and time", () => {
@@ -148,12 +148,12 @@ test("the internal itinerary keeps held and excluded stops separate from active 
   assert.equal(itinerarySheetText(tour), "");
 });
 
-test("tours/app.js paints through the formatter", () => {
-  assert.match(appJs, /from "\.\/tour-format\.js"/);
-  assert.match(appJs, /tourMetaLine\(tour\)/);
-  assert.match(appJs, /cheatSheetText\(tour\.cheat_sheet\?\.content\)/);
-  assert.doesNotMatch(appJs, /tour\.updated_at\]\.filter/);
-  assert.doesNotMatch(appJs, /JSON\.stringify\(tour\.cheat_sheet\?\.content \|\| \{\}/);
+test("the Tour editor paints through the formatter", () => {
+  assert.match(appSource, /from "\.\/tour-format\.ts"/);
+  assert.match(appSource, /tourMetaLine\(tour\)/);
+  assert.match(appSource, /cheatSheetText\(tour\.cheat_sheet\?\.content\)/);
+  assert.doesNotMatch(appSource, /tour\.updated_at\]\.filter/);
+  assert.doesNotMatch(appSource, /JSON\.stringify\(tour\.cheat_sheet\?\.content \|\| \{\}/);
 });
 
 test("the Tours page scrollbars follow the theme, including the phone navigation", async () => {

@@ -13,6 +13,7 @@
   },
   "files": [
     "src/engine-wire.ts",
-    "src/ui/worker/service-worker.ts"
+    "src/ui/worker/service-worker.ts",
+    "src/ui/worker/tour-day-sw.ts"
   ]
 }

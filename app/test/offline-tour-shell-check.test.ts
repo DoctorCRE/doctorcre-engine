@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 
 type FetchEvent = { request: Request; respondWith(value: Response | Promise<Response>): void };
 
@@ -26,7 +27,8 @@ function required<T>(value: T | null | undefined): T {
 }
 
 test("installed shell answers from its cache despite hung or unsuccessful network reads", async () => {
-  const source = await readFile(new URL("../tours/day-sw.js", import.meta.url), "utf8");
+  const assets = await uiAssets((path) => readFile(new URL(`../${path}`, import.meta.url), "utf8"));
+  const source = String(assets.get("tours/day-sw.js"));
   for (const network of [() => new Promise(() => {}), async () => new Response("Unavailable", { status: 503 })]) {
     const handlers: Record<string, (event: FetchEvent) => void> = {};
     const sandbox = {

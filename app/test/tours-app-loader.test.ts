@@ -4,11 +4,11 @@ import test from "node:test";
 import vm from "node:vm";
 import { buildToursAppScript } from "./tours-app-loader.ts";
 
-const source = await readFile(new URL("../tours/app.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../src/ui/tours/app.ts", import.meta.url), "utf8");
 
 test("Tour fixtures resolve a newly added import without another fixture binding", async () => {
   const script = await buildToursAppScript(
-    'import { tourDisplayName as addedName } from "./tour-format.js"; globalThis.result = addedName("New dependency");',
+    'import { tourDisplayName as addedName } from "./tour-format.ts"; globalThis.result = addedName("New dependency");',
   );
   const context = vm.createContext({ URL });
   vm.runInContext(script, context);
@@ -18,7 +18,7 @@ test("Tour fixtures resolve a newly added import without another fixture binding
 test("Tour fixture construction refuses an unresolved new app import", async () => {
   await assert.rejects(
     buildToursAppScript(
-      `${source}\nimport { missing } from "./missing-fixture-dependency.js"; globalThis.result = missing;`,
+      `${source}\nimport { missing } from "./missing-fixture-dependency.ts"; globalThis.result = missing;`,
     ),
     /Could not resolve/,
   );
@@ -26,7 +26,7 @@ test("Tour fixture construction refuses an unresolved new app import", async () 
 
 test("Tour fixture construction refuses an unavailable named export", async () => {
   await assert.rejects(
-    buildToursAppScript(`${source}\nimport { missing } from "./tour-format.js"; globalThis.result = missing;`),
+    buildToursAppScript(`${source}\nimport { missing } from "./tour-format.ts"; globalThis.result = missing;`),
     /No matching export/,
   );
 });

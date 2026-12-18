@@ -4,14 +4,15 @@ import { parse } from "@babel/parser";
 import { build } from "esbuild";
 import { UI_ENTRIES } from "../scripts/ui-bundle.ts";
 
-const appUrl = new URL("../tours/app.js", import.meta.url);
+const appUrl = new URL("../src/ui/tours/app.ts", import.meta.url);
 
 export async function buildToursAppScript(source?: string): Promise<string> {
   const result = await build({
     stdin: {
       contents: source ?? (await readFile(appUrl, "utf8")),
       resolveDir: fileURLToPath(new URL(".", appUrl)),
-      sourcefile: "tours/app.js",
+      sourcefile: "src/ui/tours/app.ts",
+      loader: "ts",
     },
     bundle: true,
     write: false,
@@ -49,12 +50,21 @@ export async function buildToursAppScript(source?: string): Promise<string> {
   return output.text;
 }
 
+// Imports and module-level helpers that sliced app handlers read from the enclosing scope.
 export async function toursAppImports(): Promise<string> {
   const source = await readFile(appUrl, "utf8");
-  const imports = parse(source, { sourceType: "module" }).program.body.filter(
-    (node) => node.type === "ImportDeclaration",
+  const nodes = parse(source, { sourceType: "module", plugins: ["typescript"] }).program.body.flatMap((node) =>
+    (node.type === "ImportDeclaration" && node.importKind !== "type") || node.type === "VariableDeclaration"
+      ? [node]
+      : [],
   );
-  const declarations = imports.map((node) => source.slice(node.start ?? 0, node.end ?? 0)).join("\n");
-  const names = imports.flatMap((node) => node.specifiers.map((specifier) => specifier.local.name));
+  const declarations = nodes.map((node) => source.slice(node.start ?? 0, node.end ?? 0)).join("\n");
+  const names = nodes.flatMap((node) =>
+    node.type === "ImportDeclaration"
+      ? node.specifiers.flatMap((specifier) =>
+          "importKind" in specifier && specifier.importKind === "type" ? [] : [specifier.local.name],
+        )
+      : node.declarations.flatMap((declarator) => (declarator.id.type === "Identifier" ? [declarator.id.name] : [])),
+  );
   return buildToursAppScript(`${declarations}\nObject.assign(globalThis, { ${names.join(",")} });`);
 }

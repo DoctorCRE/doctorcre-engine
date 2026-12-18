@@ -52,6 +52,13 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-tour-navigation": "tour-navigation",
   "ui-tour-stop-drag": "tour-stop-drag",
   "ui-broker-cheat-sheet": "broker-cheat-sheet",
+  "ui-tour-app": "tours/app",
+  "ui-tour-day": "tours/day",
+  "ui-tour-planner": "tours/planner",
+  "ui-tour-planner-client": "tours/planner-client",
+  "ui-tour-property-panel": "tours/property-panel",
+  "ui-tour-day-store": "tours/day-store",
+  "ui-tour-day-recorder": "tours/day-recorder",
   "ui-phone-push": "phone-push",
   "ui-app-status": "app-status",
   "ui-phone-call-recovery": "phone-call-recovery",
@@ -155,7 +162,10 @@ export const UI_ENTRIES: Record<string, string> = {
 };
 const LIVE_CHANNEL_ENTRY = "ui-live-channel";
 const LIVE_CHANNEL = `${UI_SOURCE}/${UI_ENTRIES[LIVE_CHANNEL_ENTRY]}`;
-export const isUiAsset = (path: string) => path === "public-shell/sw.js" || /^js\/ui-[^/]*\.generated\.js$/.test(path);
+const WORKERS = { "public-shell/sw.js": "service-worker", "tours/day-sw.js": "tour-day-sw" } as const;
+export const UI_WORKER_ASSETS = Object.keys(WORKERS);
+export const isUiAsset = (path: string) => Object.hasOwn(WORKERS, path) || /^js\/ui-[^/]*\.generated\.js$/.test(path);
+const TOURS = `${UI_SOURCE}/tours/`;
 
 function onlyOutput(result: Build): Buffer {
   const [file] = result.outputFiles;
@@ -170,7 +180,7 @@ export async function uiBundle(readSource: ReadSource, entry = UI_ENTRY, options
 export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buffer>> {
   const standaloneNames = [...STANDALONE_UI_ENTRIES];
   // Run independent esbuild passes concurrently; the PDF worker bundles pre-minified pdfjs-dist so skipping esbuild minify avoids stalling cold fixture builds.
-  const [result, standaloneResults, portalDeal, worker] = await Promise.all([
+  const [result, standaloneResults, portalDeal, ...workers] = await Promise.all([
     buildUi(readSource, {
       entryPoints: Object.fromEntries(
         Object.entries(UI_ENTRIES)
@@ -192,7 +202,9 @@ export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buff
       ),
     ),
     uiBundle(readSource, PORTAL_DEAL),
-    buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: "iife" }),
+    ...Object.values(WORKERS).map((name) =>
+      buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/${name}.ts`], format: "iife" }),
+    ),
   ]);
   const assets = new Map(
     result.outputFiles.map((file): [string, Buffer] => [
@@ -206,7 +218,10 @@ export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buff
     if (bundle) assets.set(`js/${name}.generated.js`, bundle);
   });
   assets.set(PORTAL_DEAL_ASSET, portalDeal);
-  assets.set("public-shell/sw.js", onlyOutput(worker));
+  UI_WORKER_ASSETS.forEach((path, index) => {
+    const worker = workers[index];
+    if (worker) assets.set(path, onlyOutput(worker));
+  });
   return assets;
 }
 
@@ -252,6 +267,10 @@ async function buildUi(readSource: ReadSource, options: BuildOptions): Promise<B
             ? posix.normalize(args.path)
             : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
         if (base === "js/live-client.js") return { path: "./live-client.js", external: true };
+        // Tour pages share the shell's module instances, such as the private session and Doc context.
+        if (args.importer.startsWith(TOURS) && /^js\/[^/]+\.m?js$/.test(base)) {
+          return { path: `./${base.slice(3)}`, external: true };
+        }
         // The shell owns the tab's one socket; a bundled copy would hold an empty second tab map.
         if (args.kind !== "entry-point" && base.replace(/\.ts$/, "") === LIVE_CHANNEL) {
           return { path: `./${LIVE_CHANNEL_ENTRY}.generated.js`, external: true };

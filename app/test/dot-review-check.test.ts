@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import { createPageBudget } from "../js/read-budget.mjs";
@@ -177,7 +178,11 @@ const currentReadModule: unknown = await import(import.meta.resolve("../js/curre
 if (!isCurrentReadModule(currentReadModule)) throw new Error("Missing expected exports from ../js/current-read.mjs");
 const { createCurrentRead } = currentReadModule;
 
-const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const source = (path: string) => {
+  const text = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  return path.endsWith(".ts") ? stripTypeScriptTypes(text) : text;
+};
+const TOUR_APP = "src/ui/tours/app.ts";
 const tourImports = await toursAppImports();
 const noop = () => {};
 function deferred<T = unknown>() {
@@ -243,7 +248,7 @@ function handlers(
     context.engineSaves = false;
     context.engineSignIn = () => false;
   }
-  if (path === "tours/app.js") {
+  if (path === TOUR_APP) {
     vm.runInContext(tourImports, context);
     Object.assign(context, { readOnly: false }, globals);
   }
@@ -587,7 +592,7 @@ function tourHarness() {
   const replies = new Map<string | null, Promise<unknown>>();
   const state = { tour: { id: "A" }, feedbackSeq: 0, hydrationSeq: 0, cheatDirty: false };
   const h = handlers(
-    "tours/app.js",
+    TOUR_APP,
     "  async function readTourDetail(",
     "  function moveStop(",
     {
@@ -650,7 +655,7 @@ test("Dot 3: sheet save allows typing while sending and locks only an unknown ou
   let keys = 0;
   // Keep the real recovery renderer, revision parser and receipt validator in
   // the same context as saveSheet so its retained state is observed directly.
-  const h = handlers("tours/app.js", "  function canRegenerateSheet(", "  const routeEndpoints", {
+  const h = handlers(TOUR_APP, "  function canRegenerateSheet(", "  const routeEndpoints", {
     state,
     $,
     sheetPending: null,
@@ -675,7 +680,7 @@ test("Dot 3: sheet save allows typing while sending and locks only an unknown ou
         : { cheat_sheet_revision_id: "00000000-0000-4000-8000-000000000001" };
     },
   });
-  const tourSource = source("tours/app.js");
+  const tourSource = source(TOUR_APP);
   vm.runInContext(
     tourSource.slice(tourSource.indexOf("  let sheetAutosaveTimer"), tourSource.indexOf("  const otherWritesKey")),
     h,
@@ -683,7 +688,7 @@ test("Dot 3: sheet save allows typing while sending and locks only an unknown ou
   vm.runInContext(
     `${tourSource.slice(
       tourSource.indexOf("  async function saveSheet("),
-      tourSource.indexOf("  async function action(work)"),
+      tourSource.indexOf("  async function action("),
     )}\nglobalThis.saveSheet=saveSheet;`,
     h,
   );

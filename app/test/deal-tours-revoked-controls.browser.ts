@@ -163,7 +163,7 @@ test("tour editor retirement transitions in the parent workspace", async (t) => 
           await page.evaluate(
             async ({ source, deal }) => {
               const { mountDealTours } = await import("data:text/javascript;base64," + source);
-              const plannerModule = "/tours/planner-client.js";
+              const plannerModule = "/js/ui-tour-planner-client.generated.js";
               const {
                 createPlannerClient,
               }: {

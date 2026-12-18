@@ -3607,7 +3607,7 @@ async function loadLegacyProperty(dialog, property) {
   try {
     const params = new URLSearchParams({ property_id: property, as_of: new Date().toISOString() });
     const [{ propertyPanelView }, { data }] = await Promise.all([
-      import('../tours/property-panel.js'),
+      import('./ui-tour-property-panel.generated.js'),
       readOverviewJson(`/api/tours/property-evidence/v1?${params}`, controller.signal),
     ]);
     if (data?.schema !== 'tour-property-evidence.v1' || data.property_id !== property) throw Error('Property unavailable');
@@ -4644,7 +4644,7 @@ function paintPanel(detail) {
           return;
         }
         const [{ mountDealTours }, { createPlannerClient }] = await Promise.all([
-          import('./ui-deal-tours.generated.js'), import('../tours/planner-client.js'),
+          import('./ui-deal-tours.generated.js'), import('./ui-tour-planner-client.generated.js'),
         ]);
         if (toursDisposed) return;
         root.replaceChildren();
@@ -5788,7 +5788,7 @@ async function readSavedTourDrafts(scope) {
   }
   let store;
   try {
-    const { createDayStore } = await import('../tours/day-store.js');
+    const { createDayStore } = await import('./ui-tour-day-store.generated.js');
     store = createDayStore(window.indexedDB);
     const recordings = (await store.list(scope)).filter(note => note.audio instanceof Blob && note.audio.size);
     recordings.forEach(({ audio, property_name }, index) => {

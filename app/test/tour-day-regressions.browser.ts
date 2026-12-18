@@ -44,9 +44,9 @@ const {
     prepareOffline: () => Promise<void>;
     mapFactory: () => object;
   }): { ready: Promise<void>; refresh(): Promise<void>; dispose(): void };
-} = await import(import.meta.resolve("../tours/day.js"));
+} = await import(import.meta.resolve("../src/ui/tours/day.ts"));
 const { createDayClient }: { createDayClient(options: { fetchImpl: () => Promise<Response> }): Api } = await import(
-  import.meta.resolve("../tours/day-client.js")
+  import.meta.resolve("../src/ui/tours/day-client.ts")
 );
 const {
   offlineTourSession,
@@ -58,7 +58,7 @@ const {
   };
 } = await import(import.meta.resolve("../js/offline-tour-session.js"));
 const drafts: { noteState(note: Note): string; createNoteSync?: unknown; matchesNote?: unknown } = await import(
-  import.meta.resolve("../tours/day-store.js")
+  import.meta.resolve("../src/ui/tours/day-store.ts")
 );
 
 const html = await readFile(new URL("../tours/day.html", import.meta.url), "utf8");
@@ -360,7 +360,7 @@ test("R11: shell install failure is visible until both cache paths recover", asy
 test("R12: local capture has no dormant producer sync implementation or caller", async () => {
   assert.equal(drafts.createNoteSync, undefined);
   assert.equal(drafts.matchesNote, undefined);
-  const source = await readFile(new URL("../tours/day.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../src/ui/tours/day.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /createNoteSync|\.sync\(/);
 });
 

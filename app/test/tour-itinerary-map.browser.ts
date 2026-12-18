@@ -43,7 +43,7 @@ const {
     navigation?: typeof navigationFromEvidence,
   ): { route_version: number; stops: { position: unknown; property_id: string }[] };
   normalizedProviderBounds(bounds: number[][]): number[];
-} = await import(import.meta.resolve("../tours/itinerary-map.js"));
+} = await import(import.meta.resolve("../src/ui/tours/itinerary-map.ts"));
 
 function provider() {
   const maps: FixtureMap[] = [],
@@ -284,7 +284,7 @@ test("same-identity refresh replaces facts and receipt bindings while retaining 
   }
 });
 
-test("route module stays byte-bound to CARR PR 1443", async () => {
+test("route module stays byte-bound to its reviewed port of CARR PR 1443", async () => {
   const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url));
   const contract = JSON.parse((await read("contracts/tour-map.v1.json")).toString());
   assert.equal(contract.version, "1.2.0");
@@ -293,7 +293,7 @@ test("route module stays byte-bound to CARR PR 1443", async () => {
     createHash("sha256")
       .update(await read(contract.consumer_module))
       .digest("hex"),
-    contract.producer.sha256,
+    contract.consumer_sha256,
   );
 });
 

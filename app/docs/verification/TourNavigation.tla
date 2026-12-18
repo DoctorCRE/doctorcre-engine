@@ -72,7 +72,7 @@ SelectAnotherStop ==
 
 \* tap Navigate
 TapNavigate ==
-    /\ evidence = "Eligible" \* tours/itinerary-map.js:219,240; src/ui/tour-navigation.ts:37
+    /\ evidence = "Eligible" \* src/ui/tours/itinerary-map.ts:43,268; src/ui/tour-navigation.ts:37
     /\ \/ (selection = "ChosenStop" /\ selection' = "Outbound")
     /\ UNCHANGED <<evidence>>
 

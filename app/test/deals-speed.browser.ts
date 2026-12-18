@@ -24,7 +24,7 @@ const dealPaneScripts = [
   "/js/ui-step-repeat.generated.js",
   "/js/leads-workspace-app.js",
   "/js/deal-item-sheet.js",
-  "/tours/day-store.js",
+  "/js/ui-tour-day-store.generated.js",
 ];
 
 type Gate = PromiseWithResolvers<void>;
