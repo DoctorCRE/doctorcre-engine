@@ -1,12 +1,78 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import type { Page } from "playwright";
 import { chromium, pausedClock, returnToTab, waitForAsync } from "./browser-harness.ts";
+import { required } from "./test-values.ts";
+
+const renderedText = "innerText";
+
+type Deal = { id: string; phase_change?: Record<string, unknown> | null; [field: string]: unknown };
+type Board = { deals: Deal[]; [field: string]: unknown };
+type DealDetail = { deal: Deal; [field: string]: unknown };
+type ChangeEvent = { new_value?: { state?: unknown }; [field: string]: unknown };
+type PipelineModule = {
+  state: {
+    deals: ReadonlyMap<string, Deal>;
+    feed: { caught_up: boolean; pages: number };
+    boardSync: {
+      refreshBoard(options: { reason: string }): Promise<unknown>;
+      status(): { cursor?: unknown; state?: unknown };
+      stats(): { board_failed: number };
+    };
+    client: {
+      getBoard(...args: unknown[]): Promise<Board>;
+      getDeal(id: string, ...rest: unknown[]): Promise<DealDetail>;
+      getChanges(cursor: string | null): Promise<{ events: ChangeEvent[] }>;
+      patchDealField(request: Record<string, unknown>): Promise<Record<string, unknown>>;
+      setProspectEngagementStatus(request: Record<string, unknown>): Promise<unknown>;
+      updateDeal(request: Record<string, unknown>): Promise<unknown>;
+      createDeal(request: Record<string, unknown>): Promise<unknown>;
+      setNextStep(request: Record<string, unknown>): Promise<unknown>;
+    };
+  };
+};
+type LiveClientModule = {
+  createLiveClient(options: {
+    docContext: boolean;
+    fetchImpl: (url: unknown, init: RequestInit) => Promise<Response>;
+  }): { setProspectEngagementStatus(request: Record<string, unknown>): Promise<unknown> };
+};
+type OpenOptions = {
+  width?: number;
+  height?: number;
+  reducedMotion?: "reduce" | "no-preference";
+  many?: boolean;
+  review?: boolean;
+  deal?: string | null;
+  prospect?: boolean;
+  legalDestination?: boolean;
+  savesOn?: boolean;
+  timezoneId?: string;
+  prepareLive?: (page: Page, seed: { deals: unknown[] }) => Promise<void>;
+};
+declare const window: Window & {
+  prospectWrite: Record<string, unknown>;
+  staleProspectForm: string;
+  prospectRefusal: unknown;
+  pressedCard: Element;
+  draggedCard: Element;
+  dragStarted: boolean;
+  restoreRead: () => unknown;
+  phaseWrites: Record<string, unknown>[];
+  createRequests: Record<string, unknown>[];
+  moveToast: Element | null;
+  demoNextStep: unknown;
+  demoItems: unknown[];
+  demoParked: boolean;
+  engagementWrites: Record<string, unknown>[];
+  engagementReads: unknown[];
+};
 
 const root = new URL("../", import.meta.url);
 const phases = ["On Deck", "Research", "Site selection", "Negotiation", "Legal", "Diligence", "Closing", "Closed"];
 async function open(
-  t,
+  t: TestContext,
   {
     width = 1440,
     height = 960,
@@ -19,16 +85,20 @@ async function open(
     savesOn = false,
     timezoneId,
     prepareLive,
-  } = {},
+  }: OpenOptions = {},
 ) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height }, reducedMotion, timezoneId });
+  const page = await browser.newPage({
+    viewport: { width, height },
+    reducedMotion,
+    ...(timezoneId === undefined ? {} : { timezoneId }),
+  });
   await page.addInitScript(() => localStorage.setItem("doctorcre:today:/deals", "closed"));
-  const errors = [];
+  const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const seed = JSON.parse(await readFile(new URL("data/board-seed.json", root), "utf8"));
-  seed.deals.forEach((d, i) =>
+  seed.deals.forEach((d: Record<string, unknown>, i: number) => {
     Object.assign(d, {
       phase: phases[i % 8],
       next_step: "Confirm the next appointment",
@@ -36,10 +106,10 @@ async function open(
       last_review_at: "2026-10-01T16:00:00Z",
       next_date: null,
       attention: null,
-    }),
-  );
+    });
+  });
   Object.assign(
-    seed.deals.find((d) => d.id === "d14"),
+    seed.deals.find((d: { id: string }) => d.id === "d14"),
     {
       phase: "Negotiation",
       next_date: "2026-10-02",
@@ -48,17 +118,17 @@ async function open(
   );
   if (legalDestination)
     seed.deals.push({
-      ...seed.deals.find((d) => d.id === "d14"),
+      ...seed.deals.find((d: { id: string }) => d.id === "d14"),
       id: "demo-legal",
       name: "Demo Legal Practice",
       phase: "Legal",
     });
   Object.assign(
-    seed.deals.find((d) => d.id === "d20"),
+    seed.deals.find((d: { id: string }) => d.id === "d20"),
     { phase: "Closed", outcome: "won" },
   );
   Object.assign(
-    seed.deals.find((d) => d.id === "d23"),
+    seed.deals.find((d: { id: string }) => d.id === "d23"),
     {
       invoiced_on: "2026-10-01",
       phase: "Closed",
@@ -99,7 +169,7 @@ async function open(
   ];
   if (prospect)
     Object.assign(
-      seed.deals.find((d) => d.id === "d14"),
+      seed.deals.find((d: { id: string }) => d.id === "d14"),
       {
         client_status: "prospect",
         client_id: "synthetic-closure-client",
@@ -115,22 +185,22 @@ async function open(
       kind: "note",
       actor: "joe",
       at: "2026-10-01",
-      text: "LOI submitted. " + "Full original demo entry. ".repeat(30),
+      text: `LOI submitted. ${"Full original demo entry. ".repeat(30)}`,
     },
   ];
   if (many)
     for (let i = 20; i < 72; i++)
       seed.deals.push({
         ...seed.deals[9],
-        id: "demo-" + i,
-        name: "Demo Assignment " + i,
+        id: `demo-${i}`,
+        name: `Demo Assignment ${i}`,
         phase: "Research",
         outcome: null,
       });
   if (review)
     for (let i = 0; i < 28; i++)
       seed.deals.push({
-        ...seed.deals.find((d) => d.id === "d14"),
+        ...seed.deals.find((d: { id: string }) => d.id === "d14"),
         id: `demo-review-${i}`,
         name: `Demo Practice ${i + 1}`,
         client_name: `Demo Client ${i + 1}`,
@@ -195,37 +265,43 @@ async function open(
     await prepareLive(page, seed);
   }
   await page.goto(url.href);
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.size > 0);
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return state.deals.size > 0;
+  });
   return { page, errors, seed };
 }
-const showView = (page, view) => page.locator(`#dealView [data-view="${view}"]`).click();
-async function showArchive(page, name) {
+const showView = (page: Page, view: string) => page.locator(`#dealView [data-view="${view}"]`).click();
+async function showArchive(page: Page, name: string) {
   await page.getByRole("button", { name: "Display options" }).click();
   await page.getByRole("button", { name, exact: true }).click();
 }
-async function showParked(page) {
+async function showParked(page: Page) {
   await page.getByRole("button", { name: "Display options" }).click();
   await page.getByRole("checkbox", { name: /^Parked/ }).click();
   await page.keyboard.press("Escape");
 }
-const refresh = (page) =>
-  page.evaluate(async () => (await import("/js/pipeline.js")).state.boardSync.refreshBoard({ reason: "test" }));
+const refresh = (page: Page) =>
+  page.evaluate(async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return state.boardSync.refreshBoard({ reason: "test" });
+  });
 // Stops wall time leaking into an exact toast deadline: only runFor advances the page clock after this.
 // The second of headroom keeps a slow runner from pausing at a time that has already passed.
-const freezeClock = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+const freezeClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
 
 test("a linked Deals detail 503 or timeout preserves board and change-feed refresh on return", async (t) => {
   for (const failure of ["503", "timeout"])
     await t.test(failure, async (t) => {
-      const held = Promise.withResolvers();
+      const held = Promise.withResolvers<void>();
       const cursor = "demo-deals-cursor";
       const deal = "d14";
-      let detailRead;
+      let detailRead: Promise<unknown> | undefined;
       const { page } = await open(t, {
         deal,
         reducedMotion: "reduce",
         async prepareLive(page, seed) {
-          t.after(held.resolve);
+          t.after(() => held.resolve());
           await page.route("**/pipeline/changes*", (route) => route.fulfill({ json: { events: [], cursor } }));
           await page.route("**/mcp", async (route) => {
             const { name } = route.request().postDataJSON().params;
@@ -246,7 +322,10 @@ test("a linked Deals detail 503 or timeout preserves board and change-feed refre
       await detailRead;
       await waitForAsync(
         page,
-        async (expected) => (await import("/js/pipeline.js")).state.boardSync.status().cursor === expected,
+        async (expected) => {
+          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+          return state.boardSync.status().cursor === expected;
+        },
         cursor,
       );
       const elapsed = failure === "timeout" ? 10_000 : 0;
@@ -277,7 +356,7 @@ test("a linked Deals detail 503 or timeout preserves board and change-feed refre
 for (const [label, selector] of [
   ["sourced Terms", "#panelTerms"],
   ["Mark inactive", "#detailInactiveForm"],
-]) {
+] as const) {
   test(`the save switch hides ${label} on a deal`, async (t) => {
     const { page } = await open(t, { deal: "d14", prospect: true, savesOn: true });
     await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
@@ -296,7 +375,7 @@ test("only active prospects remain on the board at desktop and phone widths", as
     await t.test(String(width), async (t) => {
       const { page, errors } = await open(t, { width });
       await page.evaluate(async () => {
-        const { state } = await import("/js/pipeline.js");
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
         const get = state.client.getBoard;
         state.client.getBoard = async (...args) => {
           const result = await get(...args);
@@ -374,7 +453,7 @@ test("only active prospects remain on the board at desktop and phone widths", as
 test("marking a prospect inactive sends its version and returns it to Leads", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const get = state.client.getBoard;
     let inactive = false;
     state.client.getBoard = async () => {
@@ -406,14 +485,17 @@ test("marking a prospect inactive sends its version and returns it to Leads", as
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator('#detailInactiveForm input[name="reason"]').fill("Synthetic deferred project");
   await page.locator("#detailInactiveForm button").click();
-  await waitForAsync(page, async () => !(await import("/js/pipeline.js")).state.deals.has("d14"));
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return !state.deals.has("d14");
+  });
   const args = await page.evaluate(() => window.prospectWrite);
   assert.equal(args.client_id, "synthetic-client");
   assert.equal(args.base_version, 7);
   assert.equal(args.status, "inactive");
   assert.equal(args.reason, "Synthetic deferred project");
   assert.ok(args.idempotency_key);
-  assert.equal(await page.locator("#recordPanel").evaluate((e) => !e.hidden), false);
+  assert.equal(await page.locator("#recordPanel").evaluate((e: HTMLElement) => !e.hidden), false);
 });
 
 test("a closed prospect removes Mark inactive and refuses submission from stale DOM", async (t) => {
@@ -421,14 +503,17 @@ test("a closed prospect removes Mark inactive and refuses submission from stale 
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator("#detailInactiveForm input").fill("Synthetic deferred project");
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
-    window.staleProspectForm = document.querySelector("#detailInactiveForm").outerHTML;
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const form = document.querySelector("#detailInactiveForm");
+    if (!form) throw Error("Expected #detailInactiveForm");
+    window.staleProspectForm = form.outerHTML;
     const send = state.client.setProspectEngagementStatus.bind(state.client);
     state.client.setProspectEngagementStatus = async (args) => {
       try {
         return await send(args);
       } catch (error) {
-        window.prospectRefusal = error.payload;
+        window.prospectRefusal =
+          typeof error === "object" && error !== null && "payload" in error ? error.payload : undefined;
         throw error;
       }
     };
@@ -451,18 +536,24 @@ test("a closed prospect removes Mark inactive and refuses submission from stale 
   };
   await page.evaluate(() => {
     document.querySelector("#detailInactiveForm")?.remove();
-    document.querySelector("#panelBody").insertAdjacentHTML("beforeend", window.staleProspectForm);
-    document.querySelector("#detailInactiveForm input").value = "Synthetic deferred project";
-    document
-      .querySelector("#detailInactiveForm")
-      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    const body = document.querySelector("#panelBody");
+    if (!body) throw Error("Expected #panelBody");
+    body.insertAdjacentHTML("beforeend", window.staleProspectForm);
+    const input = document.querySelector<HTMLInputElement>("#detailInactiveForm input");
+    if (!input) throw Error("Expected #detailInactiveForm input");
+    input.value = "Synthetic deferred project";
+    const form = document.querySelector("#detailInactiveForm");
+    if (!form) throw Error("Expected #detailInactiveForm");
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   await page.locator("#toast").waitFor();
   const result = await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const { deal } = await state.client.getDeal("d14");
+    const refusal = window.prospectRefusal;
     return {
-      refusal: window.prospectRefusal?.error || null,
+      refusal:
+        (typeof refusal === "object" && refusal !== null && "error" in refusal ? refusal.error : undefined) || null,
       version: deal.client_version,
       status: deal.prospect_engagement_status,
     };
@@ -512,26 +603,28 @@ test("W4 desktop/phone render, owner filters, equal cards, wide detail and reduc
         true,
       );
       await page.screenshot({
-        path: new URL(`out/test-artifacts/w4/${width === 1440 ? "desktop" : "phone-" + width}.png`, root).pathname,
+        path: new URL(`out/test-artifacts/w4/${width === 1440 ? "desktop" : `phone-${width}`}.png`, root).pathname,
         fullPage: true,
       });
       assert.equal(await page.locator('.kanban-column [data-id="d14"] .owner').getAttribute("title"), "Owner: Joe");
       await page.locator('[data-filter="dell"]').click();
       assert.equal(await page.locator('.kanban-column [data-id="d14"]').count(), 0);
       assert.equal(
-        await page.locator(".kanban-column .owner").evaluateAll((es) => es.every((e) => e.title === "Owner: Dell")),
+        await page
+          .locator(".kanban-column .owner")
+          .evaluateAll((es: HTMLElement[]) => es.every((e) => e.title === "Owner: Dell")),
         true,
       );
       await page.locator('[data-filter="all"]').click();
       await page.locator('.kanban-column [data-id="d14"] .card-open').click();
       await page.waitForSelector(".deal-path");
-      const box = await page.locator("#recordPanel").boundingBox();
+      const box = required(await page.locator("#recordPanel").boundingBox());
       assert.ok(box.width >= Math.min(1100, width - 30));
-      assert.ok((await page.locator(".deal-note p").first().textContent()).length <= 150);
+      assert.ok(required(await page.locator(".deal-note p").first().textContent()).length <= 150);
       await page.locator(".updates-history > summary").click();
       await page.locator('.deal-note[data-id="demo-note"] summary').click();
       assert.match(
-        await page.locator('.deal-note[data-id="demo-note"] .note-original').textContent(),
+        required(await page.locator('.deal-note[data-id="demo-note"] .note-original').textContent()),
         /Full original demo entry/,
       );
       await page.locator("#recordPanel").evaluate((e) => {
@@ -548,7 +641,7 @@ test("touch layout scrolls into view at once, so a tap lands where it was aimed"
   for (const [width, behavior] of [
     [390, "auto"],
     [1440, "smooth"],
-  ]) {
+  ] as const) {
     const { page, errors } = await open(t, { width });
     assert.equal(
       await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior),
@@ -565,7 +658,7 @@ test("board refresh keeps a pressed card until its drag or tap completes", async
   const { page, errors } = await open(t);
   const freshAction = () =>
     page.evaluate(async () => {
-      const { state } = await import("/js/pipeline.js");
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
       const get = state.client.getBoard;
       state.client.getBoard = async (...args) => {
         const result = await get(...args);
@@ -581,25 +674,35 @@ test("board refresh keeps a pressed card until its drag or tap completes", async
     await card.evaluate((node) => {
       window.pressedCard = node;
     });
-    const box = await card.boundingBox();
+    const box = required(await card.boundingBox());
     await page.mouse.move(box.x + 10, box.y + 10);
     await page.mouse.down();
     await refresh(page);
     assert.equal(await page.evaluate(() => window.pressedCard.isConnected), true, `${gesture}: the pressed card stays`);
     if (gesture === "drag") {
-      const target = await page.locator('[data-column="legal"] > h3').boundingBox();
+      const target = required(await page.locator('[data-column="legal"] > h3').boundingBox());
       await page.mouse.move(target.x + 10, target.y + 10, { steps: 5 });
       await page.mouse.up();
-      await page.waitForFunction(() => document.querySelector("#completionDialog").open);
+      await page.waitForFunction(() => {
+        const dialog = document.querySelector<HTMLDialogElement>("#completionDialog");
+        if (!dialog) throw Error("Expected #completionDialog");
+        return dialog.open;
+      });
       await page.locator("#completionCancel").click();
     } else {
       await page.mouse.up();
-      await page.waitForFunction(() => !document.querySelector("#recordPanel").hidden);
+      await page.waitForFunction(() => {
+        const panel = document.querySelector<HTMLElement>("#recordPanel");
+        if (!panel) throw Error("Expected #recordPanel");
+        return !panel.hidden;
+      });
       await page.getByRole("button", { name: "Back to deals", exact: true }).click();
     }
-    await waitForAsync(page, () =>
-      /Fresh deal name during press/.test(document.querySelector('.kanban-column [data-id="d14"]').textContent),
-    );
+    await waitForAsync(page, () => {
+      const card = document.querySelector('.kanban-column [data-id="d14"]');
+      if (!card) throw Error("Expected the d14 card");
+      return /Fresh deal name during press/.test(String(card.textContent));
+    });
   }
   assert.deepEqual(errors, []);
 });
@@ -611,13 +714,13 @@ test("board refresh preserves a native drag until its drop is reviewed", async (
     window.draggedCard = node;
     node.addEventListener("dragstart", () => (window.dragStarted = true), { once: true });
   });
-  const box = await card.boundingBox();
+  const box = required(await card.boundingBox());
   await page.mouse.move(box.x + 10, box.y + 10);
   await page.mouse.down();
   await page.mouse.move(box.x + 30, box.y + 30, { steps: 5 });
   await page.waitForFunction(() => window.dragStarted);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const get = state.client.getBoard;
     state.client.getBoard = async (...args) => {
       const result = await get(...args);
@@ -630,19 +733,33 @@ test("board refresh preserves a native drag until its drop is reviewed", async (
   await refresh(page);
   assert.equal(await page.evaluate(() => window.draggedCard.isConnected), true);
   assert.equal(
-    await page.evaluate(async () => (await import("/js/pipeline.js")).state.deals.get("d14").name),
+    await page.evaluate(async () => {
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const deal = state.deals.get("d14");
+      if (!deal) throw Error("Expected deal d14");
+      return deal.name;
+    }),
     "Fresh deal name during drag",
   );
-  assert.doesNotMatch(await card.textContent(), /Fresh deal name during drag/);
-  const target = await page.locator('[data-column="legal"] > h3').boundingBox();
+  assert.doesNotMatch(required(await card.textContent()), /Fresh deal name during drag/);
+  const target = required(await page.locator('[data-column="legal"] > h3').boundingBox());
   await page.mouse.move(target.x + 10, target.y + 10, { steps: 5 });
   await page.mouse.up();
-  await page.waitForFunction(() => document.querySelector("#completionDialog").open);
+  await page.waitForFunction(() => {
+    const dialog = document.querySelector<HTMLDialogElement>("#completionDialog");
+    if (!dialog) throw Error("Expected #completionDialog");
+    return dialog.open;
+  });
   assert.equal(
-    await page.evaluate(async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase),
+    await page.evaluate(async () => {
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const deal = state.deals.get("d14");
+      if (!deal) throw Error("Expected deal d14");
+      return deal.phase;
+    }),
     "Negotiation",
   );
-  assert.match(await card.textContent(), /Fresh deal name during drag/);
+  assert.match(required(await card.textContent()), /Fresh deal name during drag/);
   assert.deepEqual(errors, []);
 });
 
@@ -651,9 +768,18 @@ test("W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   await page
     .locator('.kanban-column [data-id="d14"]')
     .dragTo(page.locator('[data-column="legal"]'), { sourcePosition: { x: 8, y: 8 } });
-  await page.waitForFunction(() => document.querySelector("#completionDialog").open);
+  await page.waitForFunction(() => {
+    const dialog = document.querySelector<HTMLDialogElement>("#completionDialog");
+    if (!dialog) throw Error("Expected #completionDialog");
+    return dialog.open;
+  });
   await page.locator("#completionConfirm").click();
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Legal");
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.phase === "Legal";
+  });
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.waitForSelector(".deal-path");
   // Overview's path starts at the phase before the current one.
@@ -661,38 +787,48 @@ test("W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   await page.locator(".deal-path-ask").waitFor();
   assert.equal(await page.locator('.deal-path [aria-current="step"]').getAttribute("data-phase"), "legal");
   await page.locator('.deal-path-ask button[type="submit"]').click();
-  await waitForAsync(
-    page,
-    async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Negotiation",
-  );
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.phase === "Negotiation";
+  });
   await page.locator("button[data-open-park]").click();
   await page.locator("#detailParkForm input").fill("Demo unverified import");
   await page.locator("#detailParkForm button[type=submit]").click();
-  await waitForAsync(
-    page,
-    async () => (await import("/js/pipeline.js")).state.deals.get("d14").operating_state === "parked",
-  );
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.operating_state === "parked";
+  });
   assert.equal(await page.locator('.kanban-column [data-id="d14"]').count(), 0);
   await showParked(page);
   await page.locator('[data-column="parked"] [data-id="d14"] .card-open').click();
   await page.locator("#recordPanel [data-revive]").click();
-  await waitForAsync(
-    page,
-    async () => (await import("/js/pipeline.js")).state.deals.get("d14").operating_state === "active",
-  );
-  const revived = await page.evaluate(async () =>
-    (await (await import("/js/pipeline.js")).state.client.getChanges(null)).events
-      .filter((e) => e.field === "operating_state")
-      .at(-1),
-  );
-  assert.equal(revived.actor, "joe");
-  assert.equal(revived.new_value.state, "active");
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.operating_state === "active";
+  });
+  const revived = await page.evaluate(async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return (await state.client.getChanges(null)).events.filter((e) => e.field === "operating_state").at(-1);
+  });
+  assert.equal(required(revived).actor, "joe");
+  assert.equal(required(required(revived).new_value).state, "active");
   await page.locator('[data-id="d14"]').focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
   await page.locator("#completionConfirm").click();
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Legal");
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.phase === "Legal";
+  });
   assert.deepEqual(errors, []);
 });
 
@@ -712,7 +848,7 @@ for (const width of [1440, 390])
     await page.locator("#completionDialog").waitFor({ state: "hidden" });
     assert.equal(await destination.getAttribute("data-collapsed"), "true");
     assert.equal(await destination.locator(".kanban-card").count(), 0);
-    assert.match((await destination.textContent()).trim(), new RegExp(`^Legal\\s*${before + 1}$`));
+    assert.match(required(await destination.textContent()).trim(), new RegExp(`^Legal\\s*${before + 1}$`));
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-collapse-stage")), "legal");
     const announced = await page.evaluate(
       (text) =>
@@ -752,7 +888,7 @@ test("W4 list attention order, whole-row detail, timed scroll and draft preserva
   await page.clock.fastForward(61_000);
   assert.equal(await page.evaluate(() => scrollY), before);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const get = state.client.getBoard;
     let fail = true;
     state.client.getBoard = async (...a) => {
@@ -765,14 +901,17 @@ test("W4 list attention order, whole-row detail, timed scroll and draft preserva
   });
   await refresh(page);
   await page.clock.fastForward(61_000);
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.boardSync.status().state === "ready");
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return state.boardSync.status().state === "ready";
+  });
   assert.deepEqual(errors, []);
 });
 
 test("W4 lost park response retries the original field exactly once; next-step edits are separate actions", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const original = state.client.patchDealField;
     let lose = true;
     state.client.patchDealField = async (request) => {
@@ -790,30 +929,36 @@ test("W4 lost park response retries the original field exactly once; next-step e
   await page.locator("#detailParkForm button[type=submit]").click();
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   await page.locator("[data-retry-write]").click();
-  await waitForAsync(
-    page,
-    async () => (await import("/js/pipeline.js")).state.deals.get("d14").operating_state === "parked",
-  );
-  const changes = await page.evaluate(
-    async () => (await (await import("/js/pipeline.js")).state.client.getChanges(null)).events,
-  );
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.operating_state === "parked";
+  });
+  const changes = await page.evaluate(async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return (await state.client.getChanges(null)).events;
+  });
   assert.equal(changes.filter((e) => e.field === "operating_state" && e.subject_id === "d14").length, 1);
   assert.equal(changes.filter((e) => e.field === "phase" && e.subject_id === "d14").length, 1);
   await showParked(page);
   await page.locator('[data-column="parked"] [data-id="d14"] .card-open').click();
   await page.locator("#recordPanel [data-revive]").click();
-  await waitForAsync(
-    page,
-    async () => (await import("/js/pipeline.js")).state.deals.get("d14").operating_state === "active",
-  );
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.operating_state === "active";
+  });
   await page.locator('[data-id="d14"] .card-open').click();
   for (const text of ["Demo first next step", "Demo second next step"]) {
     await page.locator("#dealUpdate").fill(text);
     await page.locator("#detailUpdateForm button[type=submit]").click();
-    await page.waitForFunction(
-      (expected) => document.querySelector(".deal-updates").textContent.includes(expected),
-      text,
-    );
+    await page.waitForFunction((expected) => {
+      const updates = document.querySelector(".deal-updates");
+      if (!updates) throw Error("Expected .deal-updates");
+      return updates.textContent?.includes(expected);
+    }, text);
   }
   assert.deepEqual(errors, []);
 });
@@ -825,7 +970,7 @@ test("W4 detail polls phase evidence, dates, people and parking while preserving
   await page.locator('.deal-note[data-id="demo-note"] summary').click();
   await page.locator("#dealUpdate").fill("Demo unsaved draft");
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const original = state.client.getDeal;
     state.client.getDeal = async (id) => {
       const detail = await original(id);
@@ -863,24 +1008,28 @@ test("W4 detail polls phase evidence, dates, people and parking while preserving
     document.querySelector('[data-detail-read="parking"]')?.textContent.includes("Demo reviewed import"),
   );
   assert.equal(await page.locator('.deal-path [aria-current="step"]').getAttribute("data-phase"), "legal");
-  assert.match(await page.locator(".phase-rail [aria-current]").textContent(), /Legal/);
+  assert.match(required(await page.locator(".phase-rail [aria-current]").textContent()), /Legal/);
 
   assert.equal(await page.locator('[data-detail-read="dates"]').count(), 1);
 
-  assert.match(await page.locator(".deal-updates").textContent(), /Demo scheduled tour/);
+  assert.match(required(await page.locator(".deal-updates").textContent()), /Demo scheduled tour/);
   assert.equal(await page.locator("#dealUpdate").inputValue(), "Demo unsaved draft");
-  assert.equal(await page.locator('.deal-note[data-id="demo-note"] details').evaluate((e) => e.open), true);
+  assert.equal(
+    await page.locator('.deal-note[data-id="demo-note"] details').evaluate((e: HTMLDetailsElement) => e.open),
+    true,
+  );
   assert.deepEqual(errors, []);
 });
 
 test("W4 a long automatic reason keeps its date visible without persistent card controls", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const original = state.client.getBoard;
     state.client.getBoard = async (...args) => {
       const board = await original(...args);
       const deal = board.deals.find((d) => d.id === "d14");
+      if (!deal?.phase_change) throw Error("Expected deal d14 with a phase change");
       deal.phase_change.reason = "Demo submitted letter of intent with updated negotiated terms";
       deal.card_attention = { label: "Date in 3d", reason: "Critical date due 2026-10-08." };
       return board;
@@ -893,10 +1042,11 @@ test("W4 a long automatic reason keeps its date visible without persistent card 
   // V2 hover steps the inset hairline, not a lift (no hover transforms).
   const restingEdge = await card.evaluate((e) => getComputedStyle(e).boxShadow);
   await card.hover();
-  await page.waitForFunction(
-    (resting) => getComputedStyle(document.querySelector('[data-id="d14"]')).boxShadow !== resting,
-    restingEdge,
-  );
+  await page.waitForFunction((resting) => {
+    const card = document.querySelector('[data-id="d14"]');
+    if (!card) throw Error("Expected the d14 card");
+    return getComputedStyle(card).boxShadow !== resting;
+  }, restingEdge);
   // Attention reads in words, never a bare colour dot (S8).
   assert.equal(await card.getByText("Date in 3d", { exact: true }).count(), 1);
   await card.locator(".card-open").click();
@@ -913,10 +1063,11 @@ test("Reload restores the unsaved Deal update for that deal until it is saved", 
   await note.waitFor();
   assert.equal(await note.inputValue(), text);
   await form.getByRole("button", { name: "Add update", exact: true }).click();
-  await page.waitForFunction(
-    (expected) => document.querySelector(".deal-updates").textContent.includes(expected),
-    text,
-  );
+  await page.waitForFunction((expected) => {
+    const updates = document.querySelector(".deal-updates");
+    if (!updates) throw Error("Expected .deal-updates");
+    return updates.textContent?.includes(expected);
+  }, text);
   await page.reload();
   await note.waitFor();
   assert.equal(await note.inputValue(), "");
@@ -928,7 +1079,7 @@ test("detail reads recover without losing an update draft", async (t) => {
   await page.locator('[data-id="d14"] .card-open').click();
   await page.locator("#dealUpdate").fill("Unsaved demo update");
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const read = state.client.getDeal;
     window.restoreRead = () => (state.client.getDeal = read);
     state.client.getDeal = async () => {
@@ -938,10 +1089,14 @@ test("detail reads recover without losing an update draft", async (t) => {
   await page.clock.fastForward(61_000);
   await page.getByText("Updates temporarily unavailable", { exact: true }).waitFor();
   assert.equal(await page.locator("#dealUpdate").inputValue(), "Unsaved demo update");
-  await page.evaluate(() => restoreRead());
+  await page.evaluate(() => window.restoreRead());
   await page.clock.fastForward(61_000);
   await page.locator("#detailUpdateForm button[type=submit]").click();
-  await page.waitForFunction(() => document.querySelector(".deal-updates").textContent.includes("Unsaved demo update"));
+  await page.waitForFunction(() => {
+    const updates = document.querySelector(".deal-updates");
+    if (!updates) throw Error("Expected .deal-updates");
+    return updates.textContent?.includes("Unsaved demo update");
+  });
   assert.equal(await page.locator("#dealUpdate").inputValue(), "");
   assert.deepEqual(errors, []);
 });
@@ -950,16 +1105,19 @@ test("S8 the move toast stays inside the viewport and clears phone navigation wi
   for (const width of [1440, 1000, 390])
     await t.test(String(width), async (t) => {
       const { page } = await open(t, { width });
-      const overlap = (a, b) =>
+      type Box = { left: number; right: number; top: number; bottom: number } | null;
+      const overlap = (a: Box, b: Box) =>
         !!a && !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       const rects = () =>
         page.evaluate(() => {
-          document.querySelectorAll(".toast").forEach((node) => node.remove());
+          document.querySelectorAll(".toast").forEach((node) => {
+            node.remove();
+          });
           const toast = document.createElement("div");
           toast.className = "toast show";
           toast.textContent = "Moved Demo deal to Negotiation";
           document.body.append(toast);
-          const box = (node) => {
+          const box = (node: Element | null) => {
             if (!node) return null;
             const r = node.getBoundingClientRect();
             return r.width &&
@@ -987,14 +1145,19 @@ test("S8 the move toast stays inside the viewport and clears phone navigation wi
 });
 
 for (const theme of ["dark", "light"]) {
-  const moveDeal = async (page) => {
+  const moveDeal = async (page: Page) => {
     const card = page.locator('.kanban-column [data-id="d14"]');
     await card.focus();
     await page.keyboard.press("Enter");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Enter");
     await page.locator("#completionConfirm").click();
-    await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Legal");
+    await waitForAsync(page, async () => {
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const deal = state.deals.get("d14");
+      if (!deal) throw Error("Expected deal d14");
+      return deal.phase === "Legal";
+    });
   };
 
   for (const width of [390, 1440])
@@ -1008,8 +1171,12 @@ for (const theme of ["dark", "light"]) {
         await page.clock.runFor(advance);
         assert.equal(await page.locator(".toast").isVisible(), true);
         const boxes = await page.evaluate(() => {
-          const toast = document.querySelector(".toast").getBoundingClientRect();
-          const dock = document.querySelector(".receipt-dock").getBoundingClientRect();
+          const toastNode = document.querySelector(".toast");
+          if (!toastNode) throw Error("Expected .toast");
+          const toast = toastNode.getBoundingClientRect();
+          const dockNode = document.querySelector(".receipt-dock");
+          if (!dockNode) throw Error("Expected .receipt-dock");
+          const dock = dockNode.getBoundingClientRect();
           return {
             dockArea: dock.width * dock.height,
             overlap:
@@ -1056,19 +1223,25 @@ for (const theme of ["dark", "light"]) {
       await undo.click();
       // Let the Undo write settle in real time before the clock jumps past its
       // 30-second outcome deadline to the next one-minute feed poll.
-      await waitForAsync(
-        page,
-        async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Negotiation",
-      );
+      await waitForAsync(page, async () => {
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const deal = state.deals.get("d14");
+        if (!deal) throw Error("Expected deal d14");
+        return deal.phase === "Negotiation";
+      });
       // The fixture feed pages two events per one-minute poll; catch it up.
-      const feedPages = async () => page.evaluate(async () => (await import("/js/pipeline.js")).state.feed);
+      const feedPages = async () =>
+        page.evaluate(async () => {
+          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+          return state.feed;
+        });
       for (let feed = await feedPages(); !feed.caught_up; feed = await feedPages()) {
         await page.clock.runFor(60_001);
         await waitForAsync(
           page,
           async (pages) => {
-            const { state } = await import("/js/pipeline.js");
-            return state.feed.caught_up || state.feed.pages > pages;
+            const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+            return state.feed.caught_up || state.feed.pages > Number(pages);
           },
           feed.pages,
         );
@@ -1078,17 +1251,18 @@ for (const theme of ["dark", "light"]) {
         1,
         "Today and toast target the same event",
       );
-      const reverted = await page.evaluate(async () =>
-        (await (await import("/js/pipeline.js")).state.client.getChanges(null)).events.filter(
-          (event) => event.verb === "revert-deal-field",
-        ),
-      );
+      const reverted = await page.evaluate(async () => {
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        return (await state.client.getChanges(null)).events.filter((event) => event.verb === "revert-deal-field");
+      });
       assert.equal(reverted.length, 1);
       await refresh(page);
-      await waitForAsync(
-        page,
-        async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Negotiation",
-      );
+      await waitForAsync(page, async () => {
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const deal = state.deals.get("d14");
+        if (!deal) throw Error("Expected deal d14");
+        return deal.phase === "Negotiation";
+      });
       assert.deepEqual(errors, []);
     });
 
@@ -1097,7 +1271,7 @@ for (const theme of ["dark", "light"]) {
       const { page, errors } = await open(t, { width, height: 844, reducedMotion: "reduce" });
       await page.evaluate(async (theme) => {
         document.documentElement.dataset.theme = theme;
-        const { state } = await import("/js/pipeline.js");
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
         const getBoard = state.client.getBoard.bind(state.client);
         state.client.getBoard = async (...args) => ({ ...(await getBoard(...args)), next_deal_saves: true });
         // The fixture keeps the board; the answer is the engine's: a change id and no revertible event.
@@ -1119,14 +1293,16 @@ for (const theme of ["dark", "light"]) {
         path: new URL(`out/test-artifacts/save-confirmation/deals-${width}-${theme}.png`, root).pathname,
       });
       await undo.click();
-      await waitForAsync(
-        page,
-        async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Negotiation",
-      );
+      await waitForAsync(page, async () => {
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const deal = state.deals.get("d14");
+        if (!deal) throw Error("Expected deal d14");
+        return deal.phase === "Negotiation";
+      });
       const writes = await page.evaluate(() => window.phaseWrites);
       assert.equal(writes.length, 2);
       assert.deepEqual(
-        [writes[1].field, writes[1].phase_from, writes[1].seen_change_id],
+        [required(writes[1]).field, required(writes[1]).phase_from, required(writes[1]).seen_change_id],
         ["phase", "legal", 41],
         "moves back from the version the move made",
       );
@@ -1156,10 +1332,12 @@ for (const theme of ["dark", "light"]) {
     );
     await page.locator("#receiptsClose").click();
     await page.locator(".toast [data-undo]").click();
-    await waitForAsync(
-      page,
-      async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Negotiation",
-    );
+    await waitForAsync(page, async () => {
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const deal = state.deals.get("d14");
+      if (!deal) throw Error("Expected deal d14");
+      return deal.phase === "Negotiation";
+    });
     await page.clock.runFor(1401);
     await page.locator("#receiptsOpen").click();
     await dialog.waitFor({ state: "visible" });
@@ -1186,21 +1364,21 @@ for (const theme of ["dark", "light"]) {
 
 test("deal review hides the Closed lane until asked and searches invoiced history", async (t) => {
   const { page, errors } = await open(t, { width: 1280 });
-  assert.match(await page.locator("#boardLive").textContent(), /^\d+ open$/);
+  assert.match(required(await page.locator("#boardLive").textContent()), /^\d+ open$/);
   assert.equal(await page.locator('[data-column="closed"]').count(), 0);
   assert.equal(await page.locator('#kanban [data-id="d20"]').count(), 0);
   await showArchive(page, "Closed deals");
-  assert.match(await page.locator("#closedDealsList").textContent(), /Demo/);
+  assert.match(required(await page.locator("#closedDealsList").textContent()), /Demo/);
   const closed = page.locator('#closedDealsList [data-id="d20"]');
   assert.equal(await closed.count(), 1);
-  assert.match(await closed.textContent(), /Client|Demo/);
+  assert.match(required(await closed.textContent()), /Client|Demo/);
   await page.getByLabel("Search closed deals").fill("Demo Archive Client");
   assert.equal(await page.locator('#closedDealsList [data-id="d23"]').count(), 1);
-  assert.match(await page.locator("#closedDealsList").textContent(), /Renewal/);
+  assert.match(required(await page.locator("#closedDealsList").textContent()), /Renewal/);
   await page.getByLabel("Search closed deals").fill("2026-10-02");
   assert.equal(await page.locator('#closedDealsList [data-id="d23"]').count(), 1);
   await page.getByLabel("Search closed deals").fill("no matching demo deal");
-  assert.match(await page.locator("#closedDealsList").textContent(), /No closed deals/);
+  assert.match(required(await page.locator("#closedDealsList").textContent()), /No closed deals/);
   await page.getByLabel("Search closed deals").fill("");
   await showView(page, "board");
   assert.equal(await page.locator(".kanban-column").count(), 7);
@@ -1211,7 +1389,7 @@ test("add deal validates input, retains an uncertain request and immediately sho
   const { page, errors } = await open(t, { width: 1280 });
   assert.equal(await page.getByRole("button", { name: "Add deal", exact: true }).count(), 1);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const create = state.client.createDeal.bind(state.client);
     window.createRequests = [];
     state.client.createDeal = async (args) => {
@@ -1233,23 +1411,31 @@ test("add deal validates input, retains an uncertain request and immediately sho
   await page.getByLabel("Stage", { exact: true }).selectOption("Research");
   await page.getByLabel("Notes", { exact: true }).fill("Demo initial review note");
   await page.getByRole("button", { name: "Create deal", exact: true }).click();
-  await waitForAsync(page, () => document.querySelector("#addDealError").textContent.includes("not confirmed"));
+  await waitForAsync(page, () => {
+    const error = document.querySelector("#addDealError");
+    if (!error) throw Error("Expected #addDealError");
+    return error.textContent?.includes("not confirmed");
+  });
   assert.equal(await page.getByLabel("Deal name", { exact: true }).isDisabled(), true);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "Add deal", exact: true }).click();
   await page.getByRole("button", { name: "Check creation outcome", exact: true }).click();
-  await waitForAsync(page, () => !document.querySelector("#addDealDialog").open);
+  await waitForAsync(page, () => {
+    const dialog = document.querySelector<HTMLDialogElement>("#addDealDialog");
+    if (!dialog) throw Error("Expected #addDealDialog");
+    return !dialog.open;
+  });
   const requests = await page.evaluate(() => window.createRequests);
   assert.deepEqual(requests[0], requests[1]);
-  assert.equal(requests[0].owner, "dell");
-  assert.equal(requests[0].notes, "Demo initial review note");
+  assert.equal(required(requests[0]).owner, "dell");
+  assert.equal(required(requests[0]).notes, "Demo initial review note");
   const cards = page.locator(".kanban-column .kanban-card").filter({ hasText: "Demo Partner Review" });
   assert.equal(await cards.count(), 1);
   assert.equal(await cards.locator(".owner").getAttribute("title"), "Owner: Dell");
   assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get("owner")), "dell");
   await cards.getByRole("button", { name: "Demo Partner Review" }).click();
   await page.waitForSelector(".deal-path");
-  assert.match(await page.locator("#panelBody").textContent(), /Demo initial review note/);
+  assert.match(required(await page.locator("#panelBody").textContent()), /Demo initial review note/);
   assert.deepEqual(errors, []);
 });
 
@@ -1269,7 +1455,7 @@ test("deal review works in both themes at 390 and 1280 pixels", async (t) => {
           widths.every((w) => w >= 130),
           JSON.stringify(widths),
         );
-        const shot = (name) =>
+        const shot = (name: string) =>
           page.screenshot({
             path: new URL(`out/test-artifacts/dealroom-review/${width}-${theme}-${name}.png`, root).pathname,
             animations: "disabled",
@@ -1333,23 +1519,26 @@ test("closing a deal from its details removes the card and retains its close dat
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   assert.equal(await page.locator('#kanban [data-id="d14"]').count(), 0);
   await showArchive(page, "Closed deals");
-  assert.match(await page.locator('#closedDealsList [data-id="d14"]').textContent(), /Oct 4, 2026/);
+  assert.match(required(await page.locator('#closedDealsList [data-id="d14"]').textContent()), /Oct 4, 2026/);
   assert.deepEqual(errors, []);
 });
 
 test("failed board reads remain unavailable after local view repaints", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     state.client.getBoard = async () => {
       throw Object.assign(new Error("Synthetic read refused"), { status: 503 });
     };
     await state.boardSync.refreshBoard({ reason: "failed-read-regression" });
   });
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.boardSync.stats().board_failed > 0);
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return state.boardSync.stats().board_failed > 0;
+  });
   await showView(page, "list");
-  assert.match(await page.locator("#boardLive").textContent(), /could not be read|unavailable/i);
-  assert.match(await page.locator("#boardAsOf").textContent(), /unavailable/i);
+  assert.match(required(await page.locator("#boardLive").textContent()), /could not be read|unavailable/i);
+  assert.match(required(await page.locator("#boardAsOf").textContent()), /unavailable/i);
   assert.deepEqual(errors, []);
 });
 
@@ -1358,23 +1547,31 @@ test("a move offers Undo only in its temporary toast, never on cards after reloa
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator('.deal-path button[data-path-phase="legal"]').click();
   await page.locator('.deal-path-ask button[type="submit"]').click();
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Legal");
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.phase === "Legal";
+  });
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   assert.equal(await page.locator(".toast [data-undo]").count(), 1);
   const saved = await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     return {
       deal: (await state.client.getBoard()).deals.find((d) => d.id === "d14"),
       events: (await state.client.getChanges(null)).events,
     };
   });
   Object.assign(
-    seed.deals.find((d) => d.id === "d14"),
+    seed.deals.find((d: { id: string }) => d.id === "d14"),
     saved.deal,
   );
   seed.seed_events = saved.events;
   await page.reload();
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.size > 0);
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return state.deals.size > 0;
+  });
   assert.equal(await page.locator('[data-id="d14"] [data-undo]').count(), 0, "the moved card has no Undo after reload");
   await showArchive(page, "Closed deals");
   await page.locator('[data-id="d20"]').waitFor();
@@ -1393,7 +1590,12 @@ test("move Undo uses the same five-second success life, without permanent notifi
   await page.locator('.deal-path button[data-path-phase="legal"]').click();
   await freezeClock(page);
   await page.locator('.deal-path-ask button[type="submit"]').click();
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Legal");
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const deal = state.deals.get("d14");
+    if (!deal) throw Error("Expected deal d14");
+    return deal.phase === "Legal";
+  });
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   await page.clock.runFor(4900);
   assert.equal(await page.locator(".toast [data-undo]").count(), 1, "Undo remains available during the success hold");
@@ -1409,7 +1611,7 @@ test("move Undo uses the same five-second success life, without permanent notifi
 });
 
 test("successful deal updates disappear from the DOM after five seconds in both motion modes", async (t) => {
-  for (const reducedMotion of ["no-preference", "reduce"])
+  for (const reducedMotion of ["no-preference", "reduce"] as const)
     await t.test(reducedMotion, async (t) => {
       const { page, errors } = await open(t, { reducedMotion });
       await page.locator('.kanban-column [data-id="d14"] .card-open').click();
@@ -1417,10 +1619,12 @@ test("successful deal updates disappear from the DOM after five seconds in both 
       await page.locator("#detailParkForm input").fill("Demo review later");
       await freezeClock(page);
       await page.locator("#detailParkForm button[type=submit]").click();
-      await waitForAsync(
-        page,
-        async () => (await import("/js/pipeline.js")).state.deals.get("d14").operating_state === "parked",
-      );
+      await waitForAsync(page, async () => {
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const deal = state.deals.get("d14");
+        if (!deal) throw Error("Expected deal d14");
+        return deal.operating_state === "parked";
+      });
       assert.equal(await page.locator(".toast").textContent(), "Deal parked");
       assert.equal(await page.locator(".toast button").count(), 0, "a save with no reverse route offers no Undo");
       await page.clock.runFor(4900);
@@ -1440,7 +1644,7 @@ for (const width of [390, 1280])
       await page.locator('.deal-path button[data-path-phase="legal"]').click();
       await page.locator('.deal-path-ask button[type="submit"]').click();
       await page.locator(".deal-path-ask").waitFor({ state: "detached" });
-      assert.equal(await page.locator("#recordPanel").evaluate((n) => !n.hidden), true);
+      assert.equal(await page.locator("#recordPanel").evaluate((n: HTMLElement) => !n.hidden), true);
       const undo = page.locator(".toast [data-undo]");
       if (input === "pointer") await undo.click({ timeout: 1500 });
       else {
@@ -1448,11 +1652,13 @@ for (const width of [390, 1280])
         assert.equal(await undo.evaluate((n) => n === document.activeElement), true, "Undo accepts keyboard focus");
         await page.keyboard.press("Enter");
       }
-      await waitForAsync(
-        page,
-        async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Negotiation",
-      );
-      assert.equal(await page.locator("#recordPanel").evaluate((n) => !n.hidden), true);
+      await waitForAsync(page, async () => {
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const deal = state.deals.get("d14");
+        if (!deal) throw Error("Expected deal d14");
+        return deal.phase === "Negotiation";
+      });
+      assert.equal(await page.locator("#recordPanel").evaluate((n: HTMLElement) => !n.hidden), true);
       assert.equal(await page.locator(".toast [data-undo]").count(), 0);
       assert.deepEqual(errors, []);
     });
@@ -1520,10 +1726,12 @@ for (const width of [390, 1280])
     const undo = page.locator(".toast [data-undo]");
     assert.equal(await undo.isEnabled(), true);
     await undo.click({ timeout: 500 });
-    await waitForAsync(
-      page,
-      async () => (await import("/js/pipeline.js")).state.deals.get("d14").phase === "Negotiation",
-    );
+    await waitForAsync(page, async () => {
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const deal = state.deals.get("d14");
+      if (!deal) throw Error("Expected deal d14");
+      return deal.phase === "Negotiation";
+    });
     await page.clock.runFor(5001);
     assert.equal(await page.locator(".toast").count(), 0);
     assert.deepEqual(errors, []);
@@ -1534,7 +1742,7 @@ test("legacy next-step writes do not replace structured checklist items", async 
   const card = page.locator('.kanban-column [data-id="d14"]');
   const titles = await card.locator("ol button").allTextContents();
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     await state.client.setNextStep({
       deal: "d14",
       text: "Counsel replied",
@@ -1557,14 +1765,24 @@ for (const width of [390, 1440])
     const openDeal = () =>
       page.locator(phone ? '.kanban-column [data-id="d14"] .card-open' : '.deal-row[data-id="d14"]').click();
     await page.evaluate(async () => {
-      const { state } = await import("/js/pipeline.js");
-      const { createFixtureClient, createFixtureDealStore } = await import("/js/fixture-client.js");
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const {
+        createFixtureClient,
+        createFixtureDealStore,
+      }: {
+        createFixtureDealStore(board: Board): { deals: Map<string, Deal> };
+        createFixtureClient(options: { dealStore: unknown; docContext: boolean }): Promise<{
+          getBoard(...args: unknown[]): Promise<Board>;
+          getDeal(id: unknown): Promise<DealDetail>;
+        }>;
+      } = await import(String("/js/fixture-client.js"));
       const store = createFixtureDealStore(await state.client.getBoard());
       const fixture = await createFixtureClient({ dealStore: store, docContext: false });
       window.demoNextStep = null;
       window.demoItems = [];
       const applyFixture = () => {
         const deal = store.deals.get("d14");
+        if (!deal) throw Error("Expected deal d14");
         Object.assign(deal, {
           next_step: window.demoNextStep,
           last_touch: null,
@@ -1631,10 +1849,9 @@ for (const width of [390, 1440])
       if (!phone) await showView(page, "board");
     }
     await page.evaluate(() => {
-      window.demoNextStep = { text: "Confirm the demo appointment" };
-      window.demoItems = [
-        { id: "demo-gap-item", title: window.demoNextStep.text, status: "open", due_on: null, bullets: [] },
-      ];
+      const step = { text: "Confirm the demo appointment" };
+      window.demoNextStep = step;
+      window.demoItems = [{ id: "demo-gap-item", title: step.text, status: "open", due_on: null, bullets: [] }];
     });
     await refresh(page);
     assert.equal(
@@ -1669,10 +1886,10 @@ for (const failure of ["network", "json", "http"])
   test(`inactive ${failure} retry keeps its original request key`, async (t) => {
     const { page } = await open(t);
     await page.evaluate(async (failure) => {
-      const { state } = await import("/js/pipeline.js");
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
       const get = state.client.getBoard;
       const detail = state.client.getDeal;
-      const { createLiveClient } = await import("/js/live-client.js");
+      const { createLiveClient }: LiveClientModule = await import(String("/js/live-client.js"));
       window.engagementWrites = [];
       let inactive = false;
       state.client.getBoard = async () => {
@@ -1709,7 +1926,7 @@ for (const failure of ["network", "json", "http"])
       const live = createLiveClient({
         docContext: false,
         fetchImpl: async (_url, init) => {
-          window.engagementWrites.push(JSON.parse(init.body).params.arguments);
+          window.engagementWrites.push(JSON.parse(String(init.body)).params.arguments);
           if (window.engagementWrites.length === 1) {
             if (failure === "network") throw new TypeError("Synthetic network failure");
             return new Response(failure === "json" ? "invalid JSON" : "Unavailable", {
@@ -1728,7 +1945,10 @@ for (const failure of ["network", "json", "http"])
     await page.locator("#detailInactiveForm button").click();
     await page.getByRole("button", { name: "Check outcome", exact: true }).waitFor();
     await page.getByRole("button", { name: "Check outcome", exact: true }).click();
-    await waitForAsync(page, async () => !(await import("/js/pipeline.js")).state.deals.has("d14"));
+    await waitForAsync(page, async () => {
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      return !state.deals.has("d14");
+    });
     const writes = await page.evaluate(() => window.engagementWrites);
     assert.equal(writes.length, 2);
     assert.deepEqual(writes[1], writes[0]);
@@ -1738,7 +1958,7 @@ for (const width of [390, 1280])
   test(`uncertain committed engagement resolves by read-back and permits another prospect at ${width}`, async (t) => {
     const { page, errors } = await open(t, { width });
     await page.evaluate(async () => {
-      const { state } = await import("/js/pipeline.js");
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
       const get = state.client.getBoard;
       const detail = state.client.getDeal;
       window.engagementWrites = [];
@@ -1755,7 +1975,7 @@ for (const width of [390, 1280])
                 ? {
                     ...d,
                     client_status: "prospect",
-                    client_id: "demo-client-" + d.id,
+                    client_id: `demo-client-${d.id}`,
                     client_version: 7,
                     prospect_engagement_status: "active",
                     phase: "Research",
@@ -1777,7 +1997,7 @@ for (const width of [390, 1280])
             phase: "Research",
             outcome: null,
             closed_on: null,
-            client_id: "demo-client-" + id,
+            client_id: `demo-client-${id}`,
             client_version: inactive.has(id) ? 8 : 7,
             prospect_engagement_status: inactive.has(id) ? "inactive" : "active",
           },
@@ -1785,7 +2005,7 @@ for (const width of [390, 1280])
       };
       state.client.setProspectEngagementStatus = async (args) => {
         window.engagementWrites.push(args);
-        inactive.add(args.client_id.replace("demo-client-", ""));
+        inactive.add(String(args.client_id).replace("demo-client-", ""));
         if (window.engagementWrites.length === 1)
           throw Object.assign(new Error("Synthetic lost confirmation"), { code: "unknown_outcome" });
         return { ok: true };
@@ -1795,14 +2015,21 @@ for (const width of [390, 1280])
     await page.locator('.kanban-column [data-id="d14"] .card-open').click();
     await page.locator("#detailInactiveForm input").fill("Synthetic deferred project");
     await page.locator("#detailInactiveForm button").click();
-    await waitForAsync(page, () => document.querySelector("#recordPanel").hidden);
+    await waitForAsync(page, () => {
+      const panel = document.querySelector<HTMLElement>("#recordPanel");
+      if (!panel) throw Error("Expected #recordPanel");
+      return panel.hidden;
+    });
     await page.locator('.kanban-column [data-id="d20"] .card-open').click();
     await page.locator("#detailInactiveForm input").fill("Synthetic second deferral");
     await page.locator("#detailInactiveForm button").click();
-    await waitForAsync(page, async () => !(await import("/js/pipeline.js")).state.deals.has("d20"));
+    await waitForAsync(page, async () => {
+      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      return !state.deals.has("d20");
+    });
     const observed = await page.evaluate(() => ({ writes: window.engagementWrites, reads: window.engagementReads }));
     assert.equal(observed.writes.length, 2);
-    assert.notEqual(observed.writes[0].idempotency_key, observed.writes[1].idempotency_key);
+    assert.notEqual(required(observed.writes[0]).idempotency_key, required(observed.writes[1]).idempotency_key);
     assert.ok(observed.reads.filter((id) => id === "d14").length >= 2);
     assert.deepEqual(errors, []);
   });
@@ -1810,7 +2037,7 @@ for (const width of [390, 1280])
 test("an unresolved prospect permits another prospect while keeping its own same-key retry", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const get = state.client.getBoard;
     const detail = state.client.getDeal;
     window.engagementWrites = [];
@@ -1826,7 +2053,7 @@ test("an unresolved prospect permits another prospect while keeping its own same
               ? {
                   ...d,
                   client_status: "prospect",
-                  client_id: "demo-client-" + d.id,
+                  client_id: `demo-client-${d.id}`,
                   client_version: 7,
                   prospect_engagement_status: "active",
                   phase: "Research",
@@ -1847,7 +2074,7 @@ test("an unresolved prospect permits another prospect while keeping its own same
           phase: "Research",
           outcome: null,
           closed_on: null,
-          client_id: "demo-client-" + id,
+          client_id: `demo-client-${id}`,
           client_version: 7,
           prospect_engagement_status: "active",
         },
@@ -1857,7 +2084,7 @@ test("an unresolved prospect permits another prospect while keeping its own same
       window.engagementWrites.push(args);
       if (window.engagementWrites.length === 1)
         throw Object.assign(new Error("Synthetic lost confirmation"), { code: "unknown_outcome" });
-      inactive.add(args.client_id.replace("demo-client-", ""));
+      inactive.add(String(args.client_id).replace("demo-client-", ""));
       return { ok: true };
     };
   });
@@ -1870,25 +2097,33 @@ test("an unresolved prospect permits another prospect while keeping its own same
   await page.locator('.kanban-column [data-id="d20"] .card-open').click();
   await page.locator("#detailInactiveForm input").fill("Synthetic second deferral");
   await page.locator("#detailInactiveForm button").click();
-  await waitForAsync(page, () => document.querySelector("#recordPanel").hidden);
+  await waitForAsync(page, () => {
+    const panel = document.querySelector<HTMLElement>("#recordPanel");
+    if (!panel) throw Error("Expected #recordPanel");
+    return panel.hidden;
+  });
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   assert.equal(await page.locator("#detailInactiveForm input").inputValue(), "Synthetic first deferral");
   await page.getByRole("button", { name: "Check outcome", exact: true }).click();
-  await waitForAsync(page, () => document.querySelector("#recordPanel").hidden);
+  await waitForAsync(page, () => {
+    const panel = document.querySelector<HTMLElement>("#recordPanel");
+    if (!panel) throw Error("Expected #recordPanel");
+    return panel.hidden;
+  });
   const writes = await page.evaluate(() => window.engagementWrites);
   assert.equal(writes.length, 3);
   assert.deepEqual(writes[2], writes[0]);
-  assert.notEqual(writes[1].idempotency_key, writes[0].idempotency_key);
+  assert.notEqual(required(writes[1]).idempotency_key, required(writes[0]).idempotency_key);
   assert.deepEqual(errors, []);
 });
 
 test("round 3: offline retry preserves the uncertain inactive request through reconnect", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const get = state.client.getBoard,
       detail = state.client.getDeal;
-    const { createLiveClient } = await import("/js/live-client.js");
+    const { createLiveClient }: LiveClientModule = await import(String("/js/live-client.js"));
     window.engagementWrites = [];
     state.client.getBoard = async () => {
       const b = await get();
@@ -1918,7 +2153,7 @@ test("round 3: offline retry preserves the uncertain inactive request through re
     const live = createLiveClient({
       docContext: false,
       fetchImpl: async (_url, init) => {
-        window.engagementWrites.push(JSON.parse(init.body).params.arguments);
+        window.engagementWrites.push(JSON.parse(String(init.body)).params.arguments);
         throw new TypeError("Synthetic lost response");
       },
     });
@@ -1928,13 +2163,19 @@ test("round 3: offline retry preserves the uncertain inactive request through re
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator("#detailInactiveForm input").fill("Synthetic deferred project");
   await page.locator("#detailInactiveForm button").click();
-  await waitForAsync(
-    page,
-    () => window.engagementWrites.length === 1 && !document.querySelector("#detailInactiveForm button").disabled,
-  );
+  await waitForAsync(page, () => {
+    if (window.engagementWrites.length !== 1) return false;
+    const button = document.querySelector<HTMLButtonElement>("#detailInactiveForm button");
+    if (!button) throw Error("Expected #detailInactiveForm button");
+    return !button.disabled;
+  });
   await page.context().setOffline(true);
   await page.locator("#detailInactiveForm button").click();
-  await waitForAsync(page, () => !document.querySelector("#detailInactiveForm button").disabled);
+  await waitForAsync(page, () => {
+    const button = document.querySelector<HTMLButtonElement>("#detailInactiveForm button");
+    if (!button) throw Error("Expected #detailInactiveForm button");
+    return !button.disabled;
+  });
   await page.context().setOffline(false);
   await page.locator("#detailInactiveForm button").click();
   await waitForAsync(page, () => window.engagementWrites.length === 2);
@@ -1946,7 +2187,7 @@ test("round 3: offline retry preserves the uncertain inactive request through re
 test("rendered pipeline restores its pending request after page refresh", async (t) => {
   const { page, errors } = await open(t);
   const install = async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const get = state.client.getBoard,
       detail = state.client.getDeal;
     window.engagementWrites = [];
@@ -1992,17 +2233,22 @@ test("rendered pipeline restores its pending request after page refresh", async 
   await page.getByRole("button", { name: "Check outcome", exact: true }).waitFor();
   const original = await page.evaluate(() => window.engagementWrites[0]);
   await page.reload();
-  await waitForAsync(page, async () => (await import("/js/pipeline.js")).state.deals.size > 0);
+  await waitForAsync(page, async () => {
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    return state.deals.size > 0;
+  });
   await page.evaluate(install);
   await refresh(page);
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   assert.equal(await page.locator("#detailInactiveForm input").inputValue(), "Synthetic original reason");
   await page.getByRole("button", { name: "Check outcome", exact: true }).click();
-  await waitForAsync(
-    page,
-    () => window.engagementWrites.length === 1 && !document.querySelector("#detailInactiveForm button").disabled,
-  );
+  await waitForAsync(page, () => {
+    if (window.engagementWrites.length !== 1) return false;
+    const button = document.querySelector<HTMLButtonElement>("#detailInactiveForm button");
+    if (!button) throw Error("Expected #detailInactiveForm button");
+    return !button.disabled;
+  });
   assert.deepEqual(await page.evaluate(() => window.engagementWrites[0]), original);
   assert.deepEqual(errors, []);
 });
@@ -2010,8 +2256,11 @@ test("rendered pipeline restores its pending request after page refresh", async 
 test("pipeline recovery reports the original activation target from Leads", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js"),
-      { engagementWriterFor } = await import("/js/prospect-engagement.mjs");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js")),
+      {
+        engagementWriterFor,
+      }: { engagementWriterFor(client: unknown): (request: Record<string, unknown>) => Promise<unknown> } =
+        await import(String("/js/prospect-engagement.mjs"));
     const get = state.client.getBoard,
       detail = state.client.getDeal;
     window.engagementWrites = [];
@@ -2069,7 +2318,7 @@ test("parked deals stay hidden until Display shows the Parked lane, the headline
     await t.test(String(width), async (t) => {
       const { page, errors } = await open(t, { width, height: 844 });
       await page.evaluate(async () => {
-        const { state } = await import("/js/pipeline.js");
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
         const get = state.client.getBoard;
         state.client.getBoard = async (...args) => {
           const result = await get(...args);
@@ -2127,19 +2376,20 @@ test("parked deals stay hidden until Display shows the Parked lane, the headline
 test("the status line refresh updates its timestamp and the Deals header shows no clock", async (t) => {
   const { page, errors } = await open(t, { width: 1440 });
   const band = await page.evaluate(() => {
-    const visible = (selector) =>
+    const visible = (selector: string) =>
       [...document.querySelectorAll(selector)].filter(
         (n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden",
       );
     return {
       refresh: visible("#appStatusLine [data-layout-refresh]").filter((n) => n.querySelector("svg.app-refresh-icon"))
         .length,
-      clocks: visible(".deals-header :is(button, time, .as-of)").filter((n) => /\d:\d\d/.test(n.textContent)).length,
+      clocks: visible(".deals-header :is(button, time, .as-of)").filter((n) => /\d:\d\d/.test(String(n.textContent)))
+        .length,
     };
   });
   assert.deepEqual(band, { refresh: 1, clocks: 0 });
   const stamp = page.locator("#appStatusLine #boardAsOf");
-  const before = await stamp.textContent();
+  const before = required(await stamp.textContent());
   assert.match(before, /^Updated /);
   await page.clock.fastForward(61_000);
   await page.locator("#retryRead").click();
@@ -2153,10 +2403,10 @@ test("Park and Revive keep the reason, note, date and original phase on the new 
       const { page, errors } = await open(t, { width, timezoneId: "Asia/Tokyo" });
       await page.clock.setFixedTime(new Date("2026-10-05T02:00:00Z"));
       await page.evaluate(async () => {
-        const { state } = await import("/js/pipeline.js");
+        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
         const getBoard = state.client.getBoard.bind(state.client);
         const getDeal = state.client.getDeal.bind(state.client);
-        const engineFields = (deal) => {
+        const engineFields = (deal: Deal) => {
           if (deal.id === "d14") return { ...deal, client_portal_url: "https://example.com/synthetic-site" };
           if (deal.id === "d06")
             return {
@@ -2180,7 +2430,7 @@ test("Park and Revive keep the reason, note, date and original phase on the new 
       await refresh(page);
       const originalColumn = page.locator('[data-column="negotiation"]');
       const openDeal = originalColumn.locator('[data-id="d14"] .card-open');
-      const dealName = await openDeal.textContent();
+      const dealName = required(await openDeal.textContent());
       await openDeal.click();
       const header = page.locator("#recordPanel header.workspace-header");
       const parkedStatus = header.getByText(/ · Parked$/);
@@ -2208,7 +2458,7 @@ test("Park and Revive keep the reason, note, date and original phase on the new 
       await showParked(page);
       const parked = page.locator('[data-column="parked"] [data-id="d14"]');
       await parked.getByText("Parked", { exact: true }).waitFor();
-      assert.equal((await parked.innerText()).replace(/\s+/g, " "), `${dealName} J Owner: Joe Parked`);
+      assert.equal((await parked[renderedText]()).replace(/\s+/g, " "), `${dealName} J Owner: Joe Parked`);
       assert.equal(await originalColumn.locator('[data-id="d14"]').count(), 0);
       await parked.screenshot({ path: new URL(`${width}-card.png`, artifacts).pathname });
       await parked.getByRole("button", { name: dealName, exact: true }).press("Enter");
@@ -2259,7 +2509,7 @@ test("Park and Revive keep the reason, note, date and original phase on the new 
 test("parked import note uses plain words on the deal page", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js");
+    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const read = state.client.getDeal.bind(state.client);
     const board = state.client.getBoard.bind(state.client);
     const parking = {
@@ -2268,10 +2518,9 @@ test("parked import note uses plain words on the deal page", async (t) => {
     };
     state.client.getBoard = async (...args) => {
       const result = await board(...args);
-      Object.assign(
-        result.deals.find((deal) => deal.id === "d14"),
-        parking,
-      );
+      const deal = result.deals.find((deal) => deal.id === "d14");
+      if (!deal) throw Error("Expected deal d14");
+      Object.assign(deal, parking);
       return result;
     };
     state.client.getDeal = async (id) => {
@@ -2295,7 +2544,7 @@ test("deal email threads show latest message dates and escape subjects", async (
           document.documentElement.dataset.theme = theme;
         }, theme);
         await page.evaluate(async () => {
-          const { state } = await import("/js/pipeline.js");
+          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
           const getDeal = state.client.getDeal.bind(state.client);
           state.client.getDeal = async (...args) => ({
             ...(await getDeal(...args)),
@@ -2316,7 +2565,7 @@ test("deal email threads show latest message dates and escape subjects", async (
         assert.equal(await rows.count(), 2);
         assert.deepEqual(await rows.locator("summary span").allTextContents(), ["Demo <b>newest</b>", "Demo older"]);
         assert.equal(await rows.locator("b").count(), 0);
-        assert.match(await rows.first().locator("time").textContent(), /Oct 1, 7:00 AM/);
+        assert.match(required(await rows.first().locator("time").textContent()), /Oct 1, 7:00 AM/);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         assert.deepEqual(errors, []);
       });

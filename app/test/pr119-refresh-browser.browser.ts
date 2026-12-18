@@ -48,7 +48,7 @@ test("PR119 finding 8: loaded Doc Chats traversal expires as a whole and can rec
   return p;
  };`;
   const { page, errors } = await open(t, { clientHooks: hooks });
-  await page.goto(origin + "/conversations.html", { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/conversations.html`, { waitUntil: "domcontentloaded" });
   for (let count = 2; count <= 4; count++) {
     await page.locator("#showMoreConversations").click();
     await page.waitForFunction(
@@ -92,7 +92,7 @@ test("PR119 finding 8: loaded Doc Chats traversal expires as a whole and can rec
 
 test("all legacy deal links open the shared addressable snapshot", async (t) => {
   const { page, errors } = await open(t);
-  await page.goto(origin + "/deals?view=national", { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/deals?view=national`, { waitUntil: "domcontentloaded" });
   await page.locator(".account-card").first().click();
   await page.locator("#accountKanban .card-open").first().click();
   await page.waitForURL("**/deals?deal=*");
@@ -104,7 +104,7 @@ test("all legacy deal links open the shared addressable snapshot", async (t) => 
 
 test("PR119 finding 5: Doc Chats refresh keeps loaded conversations and turns", async (t) => {
   const { page, errors } = await open(t, { smallChats: true });
-  await page.goto(origin + "/conversations.html", { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/conversations.html`, { waitUntil: "domcontentloaded" });
   await page.locator("#showMoreConversations").click();
   await page.waitForFunction(() => document.querySelectorAll("#conversationList [data-conversation]").length === 2);
   await online(page);
