@@ -302,7 +302,7 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
   };
   for (const screen of [
     { name: "Deals", path: "/deals?view=list", entry: "/js/pipeline.js" },
-    { name: "Clients", path: "/clients", entry: "/js/workspace-business.js" },
+    { name: "Clients", path: "/clients", entry: "/js/ui-workspace-business.generated.js" },
   ]) {
     for (const [failure, fail] of Object.entries(failures)) {
       await t.test(`${screen.name}, ${failure}`, async (t) => {

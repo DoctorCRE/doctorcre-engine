@@ -11,7 +11,7 @@ const {
   mountLeadsWorkspace,
 }: {
   mountLeadsWorkspace(doc: Document, client: object, options: object): { refresh(): Promise<void>; dispose(): void };
-} = await import(import.meta.resolve("../js/leads-workspace-app.js"));
+} = await import(import.meta.resolve("../js/ui-leads-workspace-app.generated.js"));
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 

@@ -37,7 +37,7 @@ const {
     clearInterval(): void;
   }): CallMode;
   CALL_MODE_URL: string;
-} = await import(new URL("../js/call-mode.js", import.meta.url).href);
+} = await import(new URL("../src/ui/js/call-mode.ts", import.meta.url).href);
 
 const {
   handleDoctorcreRequest,

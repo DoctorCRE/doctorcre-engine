@@ -88,10 +88,13 @@ for (const width of [390, 1440])
       });
       await page.route("**/leads", async (route) => {
         const html = await readFile(new URL("../leads.html", import.meta.url), "utf8");
-        const bootstrap = `<script type="module">const board=document.getElementById('leadBoard');board.id='fixtureBoard';const {mountLeadsWorkspace}=await import('/js/leads-workspace-app.js');board.id='leadBoard';window.researchApp=mountLeadsWorkspace();</script>`;
+        const bootstrap = `<script type="module">const board=document.getElementById('leadBoard');board.id='fixtureBoard';const {mountLeadsWorkspace}=await import('/js/ui-leads-workspace-app.generated.js');board.id='leadBoard';window.researchApp=mountLeadsWorkspace();</script>`;
         await route.fulfill({
           contentType: "text/html",
-          body: html.replace('<script type="module" src="/js/leads-workspace-app.js"></script>', bootstrap),
+          body: html.replace(
+            '<script type="module" src="/js/ui-leads-workspace-app.generated.js"></script>',
+            bootstrap,
+          ),
         });
       });
       await page.goto("http://localhost/leads");
@@ -260,7 +263,7 @@ async function openLead(t: TestContext, client: object) {
     mountLeadsWorkspace,
   }: {
     mountLeadsWorkspace(doc: Document, client: object, options: object): LeadsApp;
-  } = await import(import.meta.resolve("../js/leads-workspace-app.js"));
+  } = await import(import.meta.resolve("../js/ui-leads-workspace-app.generated.js"));
   const dom = new JSDOM(await readFile(new URL("../leads.html", import.meta.url), "utf8"), {
     url: "https://example.test/leads",
     pretendToBeVisual: true,

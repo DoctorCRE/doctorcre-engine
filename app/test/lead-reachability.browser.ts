@@ -283,7 +283,7 @@ test("natural production proof observer checks real fixture UI and refuses a cha
   for (const change of [false, true]) {
     const assets = new Map(original);
     if (change) {
-      const path = "/js/leads-workspace-app.js";
+      const path = "/js/ui-leads-workspace-app.generated.js";
       const asset = assets.get(path);
       assert.ok(asset);
       const source = asset.body.toString();

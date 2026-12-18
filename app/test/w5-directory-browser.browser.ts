@@ -88,7 +88,7 @@ async function open(t: TestContext, width = 1440) {
 }
 test("V01 shared directory has neutral loading identity before its module starts", async (t) => {
   const { page } = await open(t);
-  await page.route("**/js/workspace-business.js{,?v=*}", (route) => route.abort());
+  await page.route("**/js/ui-workspace-business.generated.js{,?v=*}", (route) => route.abort());
   await page.goto(`${origin}/vendors`);
   assert.equal(await page.title(), "Records · DoctorCRE");
   assert.equal(await page.locator("#resultsTitle").textContent(), "Records");
@@ -942,13 +942,15 @@ test("A late activity retry cannot paint another client", async (t) => {
   const pending = Promise.withResolvers<void>(),
     started = Promise.withResolvers<void>();
   t.after(() => pending.resolve());
-  await page.route(/workspace-business\.js/, async (route) => {
+  await page.route(/ui-workspace-business\.generated\.js/, async (route) => {
     const response = await route.fetch();
-    const original = await readFile(new URL("../js/workspace-business.js", import.meta.url), "utf8");
+    const original = await readFile(new URL("../js/ui-workspace-business.generated.js", import.meta.url), "utf8");
+    // The activity read's settle follows its businessActivity doc ticket in the built module.
     const source = original.replace(
-      "const settle = (result) => {",
-      "const settle = (result) => { window.activitySettles = (window.activitySettles || 0) + 1;",
+      /("businessActivity",\[\{dataset:\w+\.dataset,id:\w+\}\]\):null,\w+=\w+=>\{)/,
+      "$1window.activitySettles=(window.activitySettles||0)+1;",
     );
+    assert.notEqual(source, original, "the activity settle is instrumented");
     await route.fulfill({ response, body: source });
   });
   let reads = 0;

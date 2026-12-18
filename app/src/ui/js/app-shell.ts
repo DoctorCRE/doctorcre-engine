@@ -636,9 +636,9 @@ const PAGE_MODULES = new Map<string, string>([
   ["/", "/js/ui-inbox.generated.js"],
   ["/deals", "/js/pipeline.js"],
   ["/calendar", "/js/ui-calendar.generated.js"],
-  ["/clients", "/js/workspace-business.js"],
+  ["/clients", "/js/ui-workspace-business.generated.js"],
   ["/leads", "/js/ui-lead-management.generated.js"],
-  ["/vendors", "/js/workspace-business.js"],
+  ["/vendors", "/js/ui-workspace-business.generated.js"],
 ]);
 // Chrome keeps a prefetched file for five minutes, so a module is fetched again only after that.
 const PREFETCH_REUSE_MS = 5 * 60_000;

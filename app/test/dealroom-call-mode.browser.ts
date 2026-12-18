@@ -9,7 +9,7 @@
  * vendors.
  *
  * The claims pinned here are about BEHAVIOUR, so most of this file drives the
- * real controller (js/call-mode.js) against a small DOM and fake transports:
+ * real controller (src/ui/js/call-mode.ts) against a small DOM and fake transports:
  *
  *   1. nothing reaches the recorder before a partner presses a control, and
  *      building the controller starts no request and no timer;
@@ -110,7 +110,7 @@ const {
   CALL_CONTEXT_BATCH,
   CALL_MODE_URL,
   CALL_MODE_HEADER,
-}: CallModule = await import(new URL("../js/call-mode.js", import.meta.url).href);
+}: CallModule = await import(new URL("../src/ui/js/call-mode.ts", import.meta.url).href);
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const file = (path: string) => readFile(ROOT + path, "utf8");
@@ -1401,7 +1401,7 @@ for (const width of [390, 1280])
     );
     await page.goto(`${server.origin}/next-step-review`);
     await page.evaluate(async () => {
-      const { createCallMode }: CallModule = await import(String("/js/call-mode.js"));
+      const { createCallMode }: CallModule = await import(String("/js/ui-call-mode.generated.js"));
       const update = {
         deal_name: "Demo Surgical Practice",
         summary: "Landlord follow-up agreed.",

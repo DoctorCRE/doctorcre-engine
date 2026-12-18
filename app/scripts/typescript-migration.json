@@ -6,11 +6,8 @@
   ],
   "legacyJavaScript": [
     "js/app.js",
-    "js/call-mode.js",
     "js/fixture-client.js",
-    "js/leads-workspace-app.js",
     "js/pipeline.js",
-    "js/workspace-business.js",
     "scripts/build-artifact.mjs",
     "scripts/check-docs.mjs",
     "scripts/check-fixture-servers.mjs",

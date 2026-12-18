@@ -262,7 +262,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `engine/activity/next-record.ts`, `engine/activity/next-record.test.ts`, `engine/next-steps.ts`, `engine/next-steps.test.ts`, `engine/home-inbox-reviews-updates.ts`, `engine/home-inbox-reviews-updates.test.ts`, `engine/home-marks.ts`, `engine/home-inbox.ts`, `schema/next.sql`, proposed `schema/add-partner-asks.sql`, `docs/new-database.md`. A `js/pipeline.js`, `js/leads-workspace-app.js`, `js/workspace-business.js`, `src/ui/home/inbox.tsx`, `test/deal-activity.browser.ts`, `test/home-columns.browser.ts`, proposed `test/partner-asks.browser.ts`. G13 consumes the completed G04 notice projection and actions. G04 owns the shared eligibility and signed-in writes. G13 owns the Updates read, marks endpoint and app controls.
+- E Foreman `engine/activity/next-record.ts`, `engine/activity/next-record.test.ts`, `engine/next-steps.ts`, `engine/next-steps.test.ts`, `engine/home-inbox-reviews-updates.ts`, `engine/home-inbox-reviews-updates.test.ts`, `engine/home-marks.ts`, `engine/home-inbox.ts`, `schema/next.sql`, proposed `schema/add-partner-asks.sql`, `docs/new-database.md`. A `js/pipeline.js`, `src/ui/js/leads-workspace-app.ts`, `src/ui/js/workspace-business.ts`, `src/ui/home/inbox.tsx`, `test/deal-activity.browser.ts`, `test/home-columns.browser.ts`, proposed `test/partner-asks.browser.ts`. G13 consumes the completed G04 notice projection and actions. G04 owns the shared eligibility and signed-in writes. G13 owns the Updates read, marks endpoint and app controls.
 
 ### depends_on
 
@@ -322,7 +322,7 @@ G07 also proves the Your partner history read. Seed native and imported history 
 
 ### Files
 
-- E Foreman `engine/next-steps.ts`, `engine/next-steps.test.ts`, `engine/held-steps.ts`, `engine/held-steps.test.ts`, `engine/proposals.ts`, `engine/proposals.test.ts`, `engine/home-steps.ts`, `engine/home-steps.test.ts`, `engine/deals/next-detail.ts`, `engine/who-did-what.ts`, `engine/who-did-what.test.ts`, `schema/next.sql`, proposed `schema/add-next-step-repeat.sql`, `docs/new-database.md`. A `js/pipeline.js`, `js/leads-workspace-app.js`, `js/workspace-business.js`, `src/ui/home/sections.tsx`, `src/ui/home/home.tsx`, `src/ui/home/inbox.tsx`, `test/deal-next-steps.browser.ts`, `test/home-columns.browser.ts`, proposed `test/step-repeat.browser.ts`. Update E `docs/screens/home-inbox.md` with the automatic Undo eligibility. Update E `docs/screens/deals.md`, `docs/screens/leads.md`, `docs/screens/clients.md` and `docs/screens/vendors.md` with the editor changes.
+- E Foreman `engine/next-steps.ts`, `engine/next-steps.test.ts`, `engine/held-steps.ts`, `engine/held-steps.test.ts`, `engine/proposals.ts`, `engine/proposals.test.ts`, `engine/home-steps.ts`, `engine/home-steps.test.ts`, `engine/deals/next-detail.ts`, `engine/who-did-what.ts`, `engine/who-did-what.test.ts`, `schema/next.sql`, proposed `schema/add-next-step-repeat.sql`, `docs/new-database.md`. A `js/pipeline.js`, `src/ui/js/leads-workspace-app.ts`, `src/ui/js/workspace-business.ts`, `src/ui/home/sections.tsx`, `src/ui/home/home.tsx`, `src/ui/home/inbox.tsx`, `test/deal-next-steps.browser.ts`, `test/home-columns.browser.ts`, proposed `test/step-repeat.browser.ts`. Update E `docs/screens/home-inbox.md` with the automatic Undo eligibility. Update E `docs/screens/deals.md`, `docs/screens/leads.md`, `docs/screens/clients.md` and `docs/screens/vendors.md` with the editor changes.
 
 ### depends_on
 

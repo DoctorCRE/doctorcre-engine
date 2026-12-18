@@ -94,7 +94,7 @@ function loadDealAsk() {
 const loadDealPaneModules = async () => {
   await loadDealAsk();
   return Promise.all([
-    import('./ui-step-repeat.generated.js'), import('./leads-workspace-app.js'), import('./ui-deal-plan.generated.js'),
+    import('./ui-step-repeat.generated.js'), import('./ui-leads-workspace-app.generated.js'), import('./ui-deal-plan.generated.js'),
     import('./ui-commission-installment.generated.js'), import('./ui-invoice-tracker-model.generated.js'),
     import('./ui-deal-suggestion-email.generated.js'), import('./ui-deal-client-portal.generated.js'),
     import('./ui-deal-item-sheet.generated.js'), import('./ui-email-fold.generated.js'), import('./ui-send-outcome.generated.js'),

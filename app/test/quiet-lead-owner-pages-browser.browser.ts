@@ -49,7 +49,7 @@ test("quiet reads keep the latest cohort and clear on session refusal", async (t
     mountLeadsWorkspace,
   }: {
     mountLeadsWorkspace(doc: Document, client: object): LeadsApp;
-  } = await import(import.meta.resolve("../js/leads-workspace-app.js"));
+  } = await import(import.meta.resolve("../js/ui-leads-workspace-app.generated.js"));
   const { workspace, id } = await import("./leads-workspace-fixture.ts");
   const dom = new JSDOM(await readFile(new URL("../leads.html", import.meta.url), "utf8"), {
     url: "http://localhost/leads",
@@ -154,7 +154,7 @@ test("quiet badges and research clear on hidden, reject delayed reads, resume an
     const bootstrap = `<script type="module">
       const board = document.getElementById('leadBoard');
       board.id = 'fixtureBoard';
-      const { mountLeadsWorkspace } = await import('/js/leads-workspace-app.js');
+      const { mountLeadsWorkspace } = await import('/js/ui-leads-workspace-app.generated.js');
       board.id = 'leadBoard';
       window.fixture = { research: ${JSON.stringify(research)}, quiet: ${JSON.stringify(quiet)}, held: false, pending: [], reads: { board: 0, detail: 0, quiet: 0 } };
       const read = kind => {
@@ -171,7 +171,7 @@ test("quiet badges and research clear on hidden, reject delayed reads, resume an
     </script>`;
     await route.fulfill({
       contentType: "text/html",
-      body: html.replace('<script type="module" src="/js/leads-workspace-app.js"></script>', bootstrap),
+      body: html.replace('<script type="module" src="/js/ui-leads-workspace-app.generated.js"></script>', bootstrap),
     });
   });
   await page.goto("http://localhost/leads");

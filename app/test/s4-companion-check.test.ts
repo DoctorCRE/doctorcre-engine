@@ -87,8 +87,8 @@ function isCallModeModule(value: unknown): value is CallModeModule {
     typeof value.createCallMode === "function"
   );
 }
-const callModeModule: unknown = await import(import.meta.resolve("../js/call-mode.js"));
-if (!isCallModeModule(callModeModule)) throw new Error("Missing expected exports from ../js/call-mode.js");
+const callModeModule: unknown = await import(import.meta.resolve("../src/ui/js/call-mode.ts"));
+if (!isCallModeModule(callModeModule)) throw new Error("Missing expected exports from ../src/ui/js/call-mode.ts");
 const { createCallMode } = callModeModule;
 
 type PostCallReviewClientModule = {

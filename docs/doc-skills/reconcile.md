@@ -61,11 +61,11 @@ These rows are fixed-string probes over the two pinned Git trees. A result of Pr
 | S10    | Engine | `src/attachments.ts`                  | `"/deals/:id/documents"`                                            | Present  |
 | S11    | Engine | `src/deals/routes.ts`                 | `"/deals/:deal/documents/:document/text"`                           | Present  |
 | S12    | Engine | `src/leads/routes.ts`                 | `/documents`                                                        | Absent   |
-| S13    | App    | `js/leads-workspace-app.js`           | `mountContactReasons`                                               | Present  |
+| S13    | App    | `src/ui/js/leads-workspace-app.ts`    | `mountContactReasons`                                               | Present  |
 | S14    | App    | `src/ui/contact-reasons.tsx`          | `All reasons`                                                       | Present  |
 | S15    | Engine | `src/doc-reads.ts`                    | `readNextLeadDetail`                                                | Present  |
 | S16    | Engine | `src/vendors/read.ts`                 | `active_do_not_contact`                                             | Present  |
-| S17    | App    | `js/workspace-business.js`            | `Draft email`                                                       | Absent   |
+| S17    | App    | `src/ui/js/workspace-business.ts`     | `Draft email`                                                       | Absent   |
 | S18    | Engine | `src/doc.ts`                          | `vendor_outreach`                                                   | Absent   |
 | S19    | Engine | `schema/next.sql`                     | `state in ('queued', 'failed', 'answered')`                         | Present  |
 | S20    | Engine | `src/doc.ts`                          | `/turns/:id/cancel`                                                 | Absent   |

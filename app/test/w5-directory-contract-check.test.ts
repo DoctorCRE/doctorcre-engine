@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { clientTileGroupOf } from "../../shared/directory.ts";
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
@@ -469,7 +470,9 @@ test("directory reads become stale at the supplied clock boundary", () => {
   assert.equal(model.freshnessSignature(payload, dataset, now), `vendors|${payload.page}|expired`);
 });
 
-const source = readFileSync(new URL("../js/workspace-business.js", import.meta.url), "utf8");
+const source = stripTypeScriptTypes(
+  readFileSync(new URL("../src/ui/js/workspace-business.ts", import.meta.url), "utf8"),
+);
 const page = readFileSync(new URL("../business.html", import.meta.url), "utf8");
 
 function setup(dataset: Dataset, locale = "en-US") {

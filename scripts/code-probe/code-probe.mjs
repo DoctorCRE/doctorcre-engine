@@ -1598,7 +1598,7 @@ function combineClassParts(parts, separator) {
 
 function domSelectorProps(file, call) {
   const { path, args } = call;
-  if (file.path === "app/js/call-mode.js" && path === "paragraph") return args[1];
+  if (file.path === "app/src/ui/js/call-mode.ts" && path === "paragraph") return args[1];
   if (file.path === "app/src/ui/js/invoice-tracker.ts" && path === "fact") return args[2];
   if (/^(?:el|svg|element)$/.test(path) && /^[a-z][\w:-]*$/i.test(plain(args[0]?.text) ?? "")) return args[1];
 }
@@ -1627,7 +1627,7 @@ function selectorProducers(file) {
   }
   for (const call of file.calls ?? []) {
     const { args, tokens } = call;
-    const callModeButton = file.path === "app/js/call-mode.js" && call.path === "button";
+    const callModeButton = file.path === "app/src/ui/js/call-mode.ts" && call.path === "button";
     const props = callModeButton ? args[2] : domSelectorProps(file, call);
     if (props && tokens[props.first].value === "{" && tokens[props.first].pair === props.last) {
       for (const { first, last } of argumentRanges(tokens, props.first, props.last)) {
@@ -3712,7 +3712,7 @@ function regressionFixtures() {
           'button("Save", "orphan-only");',
           'fact("Label", "Value", { class: "orphan-only" });',
         ].join("\n"),
-        "app/js/call-mode.js": [
+        "app/src/ui/js/call-mode.ts": [
           'element("p", { class: "call-card" });',
           'paragraph(summary, { class: "call-summary" });',
           'button(approval, "call-approve", { id: "call-confirm" });',

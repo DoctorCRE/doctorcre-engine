@@ -213,7 +213,7 @@ Implement [T3-02 and DW-01, DW-04](flows.md#history-and-shared-record-controls).
 
 ### Files
 
-- App, Records. `src/ui/record-panel.ts`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `src/worker.ts`, `test/worker-check.test.ts`, `test/page-panels-line-up.browser.ts`.
+- App, Records. `src/ui/record-panel.ts`, `src/ui/js/workspace-business.ts`, `src/ui/js/leads-workspace-app.ts`, `src/worker.ts`, `test/worker-check.test.ts`, `test/page-panels-line-up.browser.ts`.
 - App, Deals. `src/ui/deal-overview-side.ts` and `js/pipeline.js` mount the same summary contract.
 - Engine, Foreman. `engine/who-did-what.ts`, `engine/deals/routes.ts`, `engine/worker.ts`, `schema/next.sql`, `schema/add-record-seen.sql`, `engine/who-did-what.test.ts`, `docs/new-database.md`. Storage paths depend on Q08.
 
@@ -323,7 +323,7 @@ Implement [T3-13 and DW-01](flows.md#history-and-shared-record-controls).
 
 ### Files
 
-- App. `src/ui/record-links.ts`, `js/pipeline.js`, `js/workspace-business.js`, `test/record-links.test.ts`, `test/note-record-links.browser.ts`.
+- App. `src/ui/record-links.ts`, `js/pipeline.js`, `src/ui/js/workspace-business.ts`, `test/record-links.test.ts`, `test/note-record-links.browser.ts`.
 - Engine, Foreman. `engine/deals/routes.ts`, `engine/deals/routes.test.ts` only if the first exact record read cannot supply the agreed facts.
 
 ### Depends on
@@ -406,7 +406,7 @@ Implement [T3-24 and DW-01](flows.md#history-and-shared-record-controls).
 
 ### Files
 
-- App. `js/pipeline.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `test/deals-list.browser.ts`, `test/leads-first-screen.browser.ts`, `test/client-tiles.browser.ts`, `test/vendor-tiles.browser.ts`. Read `src/ui/js/search-model.ts`.
+- App. `js/pipeline.js`, `src/ui/js/workspace-business.ts`, `src/ui/js/leads-workspace-app.ts`, `test/deals-list.browser.ts`, `test/leads-first-screen.browser.ts`, `test/client-tiles.browser.ts`, `test/vendor-tiles.browser.ts`. Read `src/ui/js/search-model.ts`.
 
 ### Depends on
 
@@ -434,7 +434,7 @@ Implement [T3-27 and DW-06, DW-08](flows.md#workflow-dates-and-notifications).
 
 - App, Dates. `settings.html`, `src/ui/workflow-trigger-settings.tsx`, `test/workflow-triggers.browser.ts`.
 - App, Deals. `js/pipeline.js`, `test/deal-overview.browser.ts`.
-- App, Records. `js/leads-workspace-app.js`, `test/leads-first-screen.browser.ts`, `src/worker.ts`, `test/worker-check.test.ts`, `scripts/ui-bundle.mjs` for lead run, proxy and bundle.
+- App, Records. `src/ui/js/leads-workspace-app.ts`, `test/leads-first-screen.browser.ts`, `src/worker.ts`, `test/worker-check.test.ts`, `scripts/ui-bundle.mjs` for lead run, proxy and bundle.
 - Engine, Foreman. `engine/deals/workflow-suggestions.ts`, `engine/deals/next-change.ts`, `engine/leads/email-intake.ts`, `engine/doc-workflow-triggers.ts`, `engine/doc-workflow-triggers.test.ts`, `engine/worker.ts`, `schema/next.sql`, `schema/add-workflow-triggers.sql`, `docs/new-database.md`. Job and storage paths depend on Q20.
 
 ### Depends on
@@ -541,7 +541,7 @@ Implement [T3-35 and DW-02](flows.md#history-and-shared-record-controls).
 
 ### Files
 
-- App. `src/ui/note-bullets.ts`, `js/pipeline.js`, `js/workspace-business.js`, `js/leads-workspace-app.js` where it has the editor, `test/pipeline-note-text-check.test.ts`, `test/note-record-links.browser.ts`.
+- App. `src/ui/note-bullets.ts`, `js/pipeline.js`, `src/ui/js/workspace-business.ts`, `src/ui/js/leads-workspace-app.ts` where it has the editor, `test/pipeline-note-text-check.test.ts`, `test/note-record-links.browser.ts`.
 
 ### Depends on
 
@@ -595,7 +595,7 @@ Implement [G05 and DW-05](flows.md#workflow-dates-and-notifications).
 
 ### Files
 
-- App. `js/business-date.js`, `js/business-date.d.ts`, `src/ui/date-input.ts`, `js/pipeline.js`, `src/ui/deal-room-forms.tsx`, `js/calendar.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `src/ui/home/snooze-menu.tsx`, `test/business-date-check.test.ts`, `test/snooze-times.test.ts`, `test/deal-next-steps.browser.ts`.
+- App. `js/business-date.js`, `js/business-date.d.ts`, `src/ui/date-input.ts`, `js/pipeline.js`, `src/ui/deal-room-forms.tsx`, `js/calendar.js`, `src/ui/js/workspace-business.ts`, `src/ui/js/leads-workspace-app.ts`, `src/ui/home/snooze-menu.tsx`, `test/business-date-check.test.ts`, `test/snooze-times.test.ts`, `test/deal-next-steps.browser.ts`.
 
 ### Depends on
 
@@ -621,7 +621,7 @@ Implement [G09 and DW-01, DW-02, DW-04](flows.md#history-and-shared-record-contr
 
 ### Files
 
-- App. `src/ui/card-quick-menu.ts`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `test/card-quick-menu.browser.ts`.
+- App. `src/ui/card-quick-menu.ts`, `src/ui/js/workspace-business.ts`, `src/ui/js/leads-workspace-app.ts`, `test/card-quick-menu.browser.ts`.
 
 ### Depends on
 
@@ -707,7 +707,7 @@ Implement [G18 and DW-01, DW-02, DW-04](flows.md#history-and-shared-record-contr
 
 ### Files
 
-- App, Records. `src/ui/record-panel.ts`, `js/app-shell.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `scripts/ui-bundle.mjs`, `test/page-panels-line-up.browser.ts`.
+- App, Records. `src/ui/record-panel.ts`, `js/app-shell.js`, `src/ui/js/workspace-business.ts`, `src/ui/js/leads-workspace-app.ts`, `scripts/ui-bundle.mjs`, `test/page-panels-line-up.browser.ts`.
 - App, Deals. `js/pipeline.js` and `test/deal-overview.browser.ts` take the shared panel head and mount Deals.
 
 ### Depends on

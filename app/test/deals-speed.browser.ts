@@ -22,7 +22,7 @@ const dealPaneScripts = [
   "/js/ui-deal-suggestion-email.generated.js",
   "/js/ui-commission-installment.generated.js",
   "/js/ui-step-repeat.generated.js",
-  "/js/leads-workspace-app.js",
+  "/js/ui-leads-workspace-app.generated.js",
   "/js/ui-deal-item-sheet.generated.js",
   "/js/ui-tour-day-store.generated.js",
 ];
@@ -589,7 +589,7 @@ test("hovering or focusing a nav link prefetches that page's module once, never 
   const [calendar, leads, business, home] = [
     "/js/ui-calendar.generated.js",
     "/js/ui-lead-management.generated.js",
-    "/js/workspace-business.js",
+    "/js/ui-workspace-business.generated.js",
     "/js/ui-inbox.generated.js",
   ] as const;
   const modules = [calendar, leads, business, home];
