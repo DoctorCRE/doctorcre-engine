@@ -189,7 +189,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
       const pages = [...navigationItems, ...switcherUtilityPages];
       openQuickSwitcher({ opener, pages, newDeal: () => picker.newDeal(opener), read: async (publish) => {
         const client = await createClient(boot.mode, boot.options);
-        return readQuickSwitcherSources(() => client.getBoard(), () => client.getRelationshipNetwork(), switcherInboxReader(createMcpRequests(), boot.mode === "fixture"), publish);
+        return readQuickSwitcherSources(() => client.getBoard({ include: 'all' }), () => client.getRelationshipNetwork(), switcherInboxReader(createMcpRequests(), boot.mode === "fixture"), publish);
       } });
     } catch {
       if (!retired) location.assign('/search');

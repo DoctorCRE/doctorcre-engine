@@ -39,14 +39,28 @@ function boardRows(value: unknown): value is Partial<BoardRow>[] {
   );
 }
 
+function closedCounts(value: unknown): value is NonNullable<DealBoard["closed_counts"]> {
+  return (
+    record(value) &&
+    typeof value.all === "number" &&
+    Number.isSafeInteger(value.all) &&
+    value.all >= 0 &&
+    record(value.by_owner) &&
+    Object.values(value.by_owner).every(
+      (count) => typeof count === "number" && Number.isSafeInteger(count) && count >= 0,
+    )
+  );
+}
+
 export function readEngineBoard(value: unknown) {
   if (!record(value) || value.schema_version !== DEAL_BOARD_VERSION) return undefined;
-  const { schema_version, actor, deals, closed_deals, lost_deals } = value;
+  const { schema_version, actor, deals, closed_deals, lost_deals, closed_counts } = value;
   if (
     !boardRows(deals) ||
     (actor !== undefined && typeof actor !== "string") ||
     (closed_deals !== undefined && !boardRows(closed_deals)) ||
-    (lost_deals !== undefined && !boardRows(lost_deals))
+    (lost_deals !== undefined && !boardRows(lost_deals)) ||
+    (closed_counts !== undefined && !closedCounts(closed_counts))
   )
     return null;
   return {
@@ -56,10 +70,12 @@ export function readEngineBoard(value: unknown) {
     ...(actor !== undefined && { actor }),
     ...(closed_deals !== undefined && { closed_deals }),
     ...(lost_deals !== undefined && { lost_deals }),
+    ...(closed_counts !== undefined && { closed_counts }),
   } satisfies Pick<DealBoard, "schema_version"> & {
     deals: Partial<DealBoard["deals"][number]>[];
-    closed_deals?: Partial<DealBoard["closed_deals"][number]>[];
-    lost_deals?: Partial<DealBoard["lost_deals"][number]>[];
+    closed_deals?: Partial<NonNullable<DealBoard["closed_deals"]>[number]>[];
+    lost_deals?: Partial<NonNullable<DealBoard["lost_deals"]>[number]>[];
+    closed_counts?: DealBoard["closed_counts"];
   } & Partial<Pick<DealBoard, "actor">>;
 }
 

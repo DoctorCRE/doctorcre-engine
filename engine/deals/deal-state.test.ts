@@ -146,19 +146,20 @@ test("board detail and Ontology agree on the current state and count only active
 		const { board, headline } = await readNextBoardWithHeadline(tx, {
 			partner: "joe",
 			workspace: "team",
+			include: "all",
 		});
 		assert.equal(headline.count, 1);
 		assert.deepEqual(board.deals.map(({ id }) => id).sort(), [open, parked]);
 		assert.deepEqual(
-			board.closed_deals.map(({ id }) => id),
+			board.closed_deals?.map(({ id }) => id),
 			[won],
 		);
-		assert.deepEqual(board.lost_deals.map(({ id }) => id).sort(), [
+		assert.deepEqual(board.lost_deals?.map(({ id }) => id).sort(), [
 			lost,
 			overlay,
 		]);
 		assert.equal(board.deals.find(({ id }) => id === parked)?.attention, null);
-		const card = board.lost_deals.find(({ id }) => id === overlay);
+		const card = board.lost_deals?.find(({ id }) => id === overlay);
 		assert.ok(card);
 		const detail = await readNextDealDetail(tx, overlay);
 		assert.ok(!("error" in detail));

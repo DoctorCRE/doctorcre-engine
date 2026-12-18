@@ -213,7 +213,7 @@ async function assertActive(read: Awaited<ReturnType<typeof fixture>>["read"]) {
 	assert.partialDeepStrictEqual(await read(`deals/${deal}`), {
 		phase: "closing",
 	});
-	const board = await read("deals");
+	const board = await read("deals?include=all");
 	assert.ok(
 		Array.isArray(board.deals) &&
 			board.deals.some((row) => isArguments(row) && row.id === deal),
@@ -229,7 +229,7 @@ async function assertClosed(read: Awaited<ReturnType<typeof fixture>>["read"]) {
 		phase: "closed",
 		phase_change: null,
 	});
-	const board = await read("deals");
+	const board = await read("deals?include=all");
 	assert.ok(
 		Array.isArray(board.closed_deals) &&
 			board.closed_deals.some((row) => isArguments(row) && row.id === deal),

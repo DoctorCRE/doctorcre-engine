@@ -403,6 +403,7 @@ export function createLiveClient(opts = {}) {
       const board = await rpc('deal-room-board', {
         workspace: options.workspace || 'all',
         ...(options.account_client_id ? { account_client_id: options.account_client_id } : {}),
+        ...(options.include ? { include: options.include } : {}),
       }, options.signal);
       if (board.board_from_engine === true) disableChangeFeed();
       selfActor = board.actor || selfActor;

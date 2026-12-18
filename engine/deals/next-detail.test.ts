@@ -518,8 +518,9 @@ for (const schema of [undefined, "next"]) {
 					},
 				},
 			],
-			closed_deals: [],
-			lost_deals: [],
+			...(schema
+				? { closed_counts: { all: 0, by_owner: {} } }
+				: { closed_deals: [], lost_deals: [] }),
 			accounts: [
 				{
 					account_name: "Example Engaged Account",

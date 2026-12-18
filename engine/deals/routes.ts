@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { sql } from "kysely";
-import { WORKSPACES } from "../../shared/deals.ts";
+import { BOARD_INCLUDES, WORKSPACES } from "../../shared/deals.ts";
 import {
 	answer,
 	answerNextRead,
@@ -177,21 +177,36 @@ export const deals = new Hono<
 
 deals.get("/deals", async (c): Promise<Response> => {
 	const params = new URL(c.req.url).searchParams;
-	const refused = checkFields(params, ["workspace", "account_client_id"], {
-		vocabularies: { workspace: WORKSPACES },
-	});
+	const refused = checkFields(
+		params,
+		["workspace", "account_client_id", "include"],
+		{
+			vocabularies: { workspace: WORKSPACES, include: BOARD_INCLUDES },
+		},
+	);
 	if (refused) return refuse(c, refused);
 	const given = params.get("workspace");
+	const givenInclude = params.get("include");
+	const include =
+		BOARD_INCLUDES.find((value) => value === givenInclude) ?? "open";
 	const input: BoardInputs = {
 		partner: c.get("partner").slug,
 		workspace: WORKSPACES.find((workspace) => workspace === given) ?? "all",
 		account_client_id: params.get("account_client_id"),
+		include,
 	};
 	if (c.env.DEALS_READ_SCHEMA !== "next")
-		return answer(c, "deal-room-board", (db) => readBoard(db, input));
+		return answer(c, "deal-room-board", (db) =>
+			readBoard(db, { ...input, include: givenInclude ? include : "all" }),
+		);
 	return answerNextRead(c, "deal-room-board", async (db) => {
 		const { board, headline } = await readNextBoardWithHeadline(db, input);
-		if (input.workspace !== "team") return board;
+		if (
+			input.workspace !== "team" ||
+			include === "closed" ||
+			include === "lost"
+		)
+			return board;
 
 		return { ...board, open_deals: await readLocalOpenDeals(db, headline) };
 	});

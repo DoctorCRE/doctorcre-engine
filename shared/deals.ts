@@ -6,12 +6,20 @@ export const DEAL_TIMELINE_VERSION = "deal-timeline.v1";
 export const DEAL_ITEMS_VERSION = "deal-items.v1";
 export const WORKSPACES = ["team", "national_account", "all"] as const;
 export type Workspace = (typeof WORKSPACES)[number];
+export const BOARD_INCLUDES = ["open", "closed", "lost", "all"] as const;
+export type BoardInclude = (typeof BOARD_INCLUDES)[number];
 
 type NullableText = string | null;
 
 export type DealBoardRequest = {
 	workspace?: Workspace | null;
 	account_client_id?: NullableText;
+	include?: BoardInclude | null;
+};
+
+export type BoardCohortCounts = {
+	all: number;
+	by_owner: Record<string, number>;
 };
 
 type DealSummary = {
@@ -37,8 +45,9 @@ export type DealBoard = {
 	schema_version: typeof DEAL_BOARD_VERSION;
 	actor: string;
 	deals: DealSummary[];
-	closed_deals: (DealSummary & { outcome: NullableText })[];
-	lost_deals: (DealSummary & { outcome: NullableText })[];
+	closed_deals?: (DealSummary & { outcome: NullableText })[];
+	lost_deals?: (DealSummary & { outcome: NullableText })[];
+	closed_counts?: BoardCohortCounts;
 	accounts: BoardAccount[];
 	open_session: {
 		session_id: NullableText;
@@ -101,8 +110,9 @@ export type NextDealBoard = DealBoard & {
 			client_step?: true;
 		}[];
 	})[];
-	closed_deals: (NextDealSummary & { outcome: NullableText })[];
-	lost_deals: (NextDealSummary & { outcome: NullableText })[];
+	closed_deals?: (NextDealSummary & { outcome: NullableText })[];
+	lost_deals?: (NextDealSummary & { outcome: NullableText })[];
+	closed_counts?: BoardCohortCounts;
 	open_session: null;
 };
 

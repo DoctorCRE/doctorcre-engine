@@ -1590,17 +1590,44 @@ export async function createFixtureClient(opts = {}) {
       return { deals: boardDeals().map(({ id, name }) => ({ id, name })) };
     },
 
-    async getBoard() {
+    async getBoard(options = {}) {
       const today = (opts.today || localToday)();
+      const include = options.include ?? 'all';
+      const inWorkspace = (deal) => {
+        if (options.workspace === 'team') return !deal.account_client_id;
+        if (options.workspace === 'national_account') return Boolean(deal.account_client_id);
+        return true;
+      };
+      const inAccount = (deal) => !options.account_client_id || deal.account_client_id === options.account_client_id;
+      const matchesScope = (deal) => inWorkspace(deal) && inAccount(deal);
+      const lostRows = [...deals.values()].filter(d => d.outcome === 'lost' && matchesScope(d)).map(d => ({ ...d }));
+      const closedRows = [...deals.values()].filter(d => (d.outcome === 'won' || !d.outcome && (d.closed_on || d.invoiced_on)) && matchesScope(d)).map(d => ({ ...d }));
+      if (include === 'closed' || include === 'lost') {
+        return {
+          schema_version: 'local-deals-board.v2',
+          actor: selfActor,
+          deals: [],
+          ...(include === 'closed' ? { closed_deals: closedRows } : { lost_deals: lostRows }),
+          accounts: [],
+          open_session: null,
+          as_of: asOf,
+          last_call_at: lastCallAt,
+        };
+      }
       const eligible = boardDeals();
       const national = eligible.filter((d) => d.account_client_id === fixtureAccountId);
       const activeNational = national.filter((d) => d.operating_state === 'active');
+      const byOwner = {};
+      for (const row of closedRows) {
+        if (row.owner) byOwner[row.owner] = (byOwner[row.owner] ?? 0) + 1;
+      }
       return {
         schema_version: 'local-deals-board.v2',
         actor: selfActor,
         deals: eligible.map((d) => ({ ...d, ...boardSteps(d), phase_change: phaseChangeFor(d.id), field_base: fieldBaseFor(d.id) })),
-        lost_deals: [...deals.values()].filter(d => d.outcome === 'lost').map(d => ({...d})),
-        closed_deals: [...deals.values()].filter(d => (d.outcome === 'won' || !d.outcome && (d.closed_on || d.invoiced_on))).map(d => ({...d})),
+        ...(include === 'open'
+          ? { closed_counts: { all: closedRows.length, by_owner: byOwner } }
+          : { lost_deals: lostRows, closed_deals: closedRows }),
         accounts: [{ account_client_id: fixtureAccountId, account_client_ref: 'DEMO-ACCOUNT-001',
           account_name: 'Demo National Practice', account_owner: fixtureAccountOwner, base_version: fixtureAccountVersion, client_version: fixtureAccountVersion, open_deals: activeNational.length,
           attention_deals: activeNational.filter((d) => d.attention).length,

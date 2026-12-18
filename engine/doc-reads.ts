@@ -445,11 +445,11 @@ export async function readDocDealBoard(
 	partner: string,
 	workspace: Workspace = "all",
 ) {
-	const board = await readNextBoard(db, { partner, workspace });
+	const board = await readNextBoard(db, { partner, workspace, include: "all" });
 	const groups = [
 		["open", board.deals],
-		["closed", board.closed_deals],
-		["lost", board.lost_deals],
+		["closed", board.closed_deals ?? []],
+		["lost", board.lost_deals ?? []],
 	] as const;
 	return {
 		items: groups.flatMap(([cohort, rows]) =>

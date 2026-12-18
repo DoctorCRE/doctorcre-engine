@@ -103,6 +103,7 @@
     "test/deals-closed-lane.browser.ts": 27214,
     "test/deals-list.browser.ts": 58846,
     "test/deals-live-refresh.browser.ts": 24197,
+    "test/deals-open-default.browser.ts": 4500,
     "test/deals-open-definition.browser.ts": 4142,
     "test/deals-speed.browser.ts": 39616,
     "test/dialog-lifecycle.browser.ts": 8399,
