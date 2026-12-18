@@ -1341,7 +1341,7 @@ test("Doc reads live approved Knowledge presentation guidance without stubbing, 
 					text: "Lead medical office notes with parking availability and suite access.",
 				},
 			});
-			await sql`select decide_knowledge_revision(${staged.itemId}::uuid, ${staged.version}, 'proposed', 'approved', current_date, current_date)`.execute(
+			await sql`select decide_knowledge_revision(${staged.itemId}::uuid, ${staged.version}, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())`.execute(
 				tx,
 			);
 			return staged;
@@ -1504,7 +1504,7 @@ test("Doc reads live approved Knowledge presentation guidance without stubbing, 
 		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'draft', 'proposed')`.execute(
 			tx,
 		);
-		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'proposed', 'retired', current_date, current_date)`.execute(
+		await sql`select decide_knowledge_revision(${guidance.itemId}::uuid, ${nextRev.version}, 'proposed', 'retired', knowledge_business_day(), knowledge_business_day())`.execute(
 			tx,
 		);
 	});
