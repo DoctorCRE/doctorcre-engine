@@ -57,7 +57,7 @@ type EmailSourceLineModule = {
 function isEmailSourceLineModule(value: unknown): value is EmailSourceLineModule {
   return typeof value === "object" && value !== null && "sourceTime" in value && typeof value.sourceTime === "function";
 }
-const emailSourceLineModule: unknown = await import(import.meta.resolve("../js/email-source-line.js"));
+const emailSourceLineModule: unknown = await import(import.meta.resolve("../src/ui/js/email-source-line.ts"));
 if (!isEmailSourceLineModule(emailSourceLineModule))
   throw new Error("Missing expected exports from ../js/email-source-line.js");
 const { sourceTime } = emailSourceLineModule;

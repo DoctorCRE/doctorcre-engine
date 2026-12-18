@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import type { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startFixture, startWorkerFixture } from "../scripts/fixture-http.ts";
 import { observeIntroduction, prove as proveIntroduction } from "../scripts/prove-introduction-review.ts";
 import type { mountIntroductionRequest as MountIntroductionRequest } from "../src/ui/introduction-request.ts";
+import type { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { chromium, componentDocument } from "./browser-harness.ts";
 import introRecording from "./fixtures/introduction-request.json" with { type: "json" };
 
@@ -233,7 +233,7 @@ test("V03 retiring the review clears private notes and prevents reopening their 
   });
   const handle = await page.evaluateHandle(async (recording) => {
     const { mountIntroductionRequest } = await import(String("/js/ui-relationship-kind-filter.generated.js"));
-    const { validNetwork } = await import(String("/js/relationship-network-model.js"));
+    const { validNetwork } = await import(String("/js/ui-relationship-network-model.generated.js"));
     recording.snapshot.observed_at = new Date().toISOString();
     recording.snapshot.valid_until = new Date(Date.now() + 120000).toISOString();
     const model: ReturnType<typeof MountIntroductionRequest> = mountIntroductionRequest({

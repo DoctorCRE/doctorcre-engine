@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { validateLeadWorkspace } from "../js/leads-client.js";
-import { leadTitle, marketCounts, visibleLeads } from "../js/leads-model.js";
+import { leadTitle, marketCounts, visibleLeads } from "../src/ui/js/leads-model.ts";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
 
@@ -146,7 +146,7 @@ function isLeadsModelModule(value: unknown): value is LeadsModelModule {
     typeof value.undoReview === "function"
   );
 }
-const leadsModelModule: unknown = await import(import.meta.resolve("../js/leads-model.js"));
+const leadsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/leads-model.ts"));
 if (!isLeadsModelModule(leadsModelModule)) throw new Error("Missing expected exports from ../js/leads-model.js");
 const { BOARD_STAGES, FILTER_STAGES, eligibleLead, ownerOrder, stageReview, undoReview } = leadsModelModule;
 

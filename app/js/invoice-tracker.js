@@ -11,7 +11,7 @@ import { readInvoicePayment, renderBillingReview } from './ui-record-contracts.g
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
-import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, daysPastDue } from './invoice-tracker-model.js';
+import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, daysPastDue } from './ui-invoice-tracker-model.generated.js';
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';

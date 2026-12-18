@@ -30,50 +30,37 @@
 //   6. NOTHING HERE WRITES A TURN. `add-doc-conversation-turn` is authorityOnly
 //      and the app holds no authority binding, so this page shows a sentence
 //      where a composer would be rather than a box that could not send.
-import { docRequestTarget } from "./routes.js";
-import { formatClock } from "./visual-system.js";
-import { REFUSAL_SENTENCE } from "./status-model.js";
-
-
+import { docRequestTarget } from "../../../js/routes.js";
+import { REFUSAL_SENTENCE } from "../../../js/status-model.js";
+import { formatClock } from "../../../js/visual-system.js";
 
 /* --------------------------------------------------------------- the sentences */
 
 /** Where a composer would be. Not a disabled input: there is no door behind one. */
-export const COMPOSER_ABSENT =
-  "Conversation history";
-export const DOC_REPLY_PENDING =
-  "";
+export const COMPOSER_ABSENT = "Conversation history";
+export const DOC_REPLY_PENDING = "";
 
 /** What the list IS, said before anybody mistakes it for a feed. */
-export const LIST_SCOPE =
-  "";
-export const LIST_EMPTY =
-  "You have no conversation yet. Create one below.";
+export const LIST_SCOPE = "";
+export const LIST_EMPTY = "You have no conversation yet. Create one below.";
 
 /** The standing caveat the share control carries, in the slice's own words. */
-export const SHARING_CAVEAT =
-  "Turning sharing off ends future access. It cannot unsee what a partner already read.";
+export const SHARING_CAVEAT = "Turning sharing off ends future access. It cannot unsee what a partner already read.";
 
 /** §10 item 3: the title history exists, and no door reads it back. */
-export const TITLE_HISTORY_UNREADABLE =
-  "Previous titles unavailable";
+export const TITLE_HISTORY_UNREADABLE = "Previous titles unavailable";
 
 /** The candid mobile-exposure statement rule f0f9156e asks a page to make. */
-export const EXPOSURE_STATEMENT =
-  "";
+export const EXPOSURE_STATEMENT = "";
 
 /** The refusals this page raises before anything is sent. */
-const VERSION_REFUSAL =
-  "Conversation updating. Changes are not ready yet.";
-const NO_CHANGE_REFUSAL =
-  "A rename has to change the title, the pin or the archive state. Nothing was sent.";
-const ID_REFUSAL =
-  "Conversation unavailable. Nothing changed.";
-const TITLE_REFUSAL =
-  "A conversation needs a title of 1 to 200 characters. Nothing was sent.";
+const VERSION_REFUSAL = "Conversation updating. Changes are not ready yet.";
+const NO_CHANGE_REFUSAL = "A rename has to change the title, the pin or the archive state. Nothing was sent.";
+const ID_REFUSAL = "Conversation unavailable. Nothing changed.";
+const TITLE_REFUSAL = "A conversation needs a title of 1 to 200 characters. Nothing was sent.";
 
 /** The two partner slugs this workspace has. The page invents no third. */
-export const PARTNER_SLUGS = Object.freeze(["joe", "dell"]);
+export const PARTNER_SLUGS: readonly string[] = Object.freeze(["joe", "dell"]);
 
 /** The page of conversations this page asks the list door for. */
 export const LIST_PAGE_SIZE = 25;
@@ -84,23 +71,33 @@ export const LIST_PAGE_SIZE = 25;
  * record layer would answer that with the same not-found the page must not
  * conflate with a refusal it caused itself.
  */
-export const CONVERSATION_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const isText = (value) => typeof value === "string" && value.length > 0;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
 /* ------------------------------------------------------------------- the route */
 
-export function conversationRoute(location) {
-  const target = docRequestTarget(location?.pathname || '');
-  if (target) return { state: 'ok', ...target, given: target.id };
-  if ((location?.pathname || '').startsWith('/doc/conversations/')) {
-    return { state: 'malformed', id: null, given: location.pathname };
+export type ConversationRoute =
+  | { state: "ok"; id: string; given: string; targetMsgId?: string | undefined }
+  | { state: "missing"; id: null; given: null }
+  | { state: "malformed"; id: null; given: string };
+
+export function conversationRoute(
+  location: { pathname?: string | undefined; search?: string | undefined } | null | undefined,
+): ConversationRoute {
+  const pathname = location?.pathname || "";
+  const target = docRequestTarget(pathname);
+  if (target) return { state: "ok", ...target, given: target.id };
+  if (pathname.startsWith("/doc/conversations/")) {
+    return { state: "malformed", id: null, given: pathname };
   }
-  return idFromSearch(location?.search || '');
+  return idFromSearch(location?.search || "");
 }
 
-export function idFromSearch(search) {
+export function idFromSearch(search: unknown): ConversationRoute {
   const params = new URLSearchParams(typeof search === "string" ? search : "");
   const raw = params.get("id");
   if (raw === null || raw.trim() === "") return { state: "missing", id: null, given: null };
@@ -111,25 +108,59 @@ export function idFromSearch(search) {
 
 /* ----------------------------------------------------------------- the payload */
 
+export type DocConversationIdentity = {
+  id: string;
+  title: string;
+  version: number;
+  visibility?: string | null | undefined;
+  created_by?: string | null | undefined;
+  pinned_at?: string | null | undefined;
+  archived_at?: string | null | undefined;
+  [key: string]: unknown;
+};
+
+export type DocConversationPayload = {
+  identity: DocConversationIdentity;
+  turns: unknown[];
+  effective_grants: unknown[];
+  visible_conversation_count: number;
+  more?: boolean | undefined;
+  latest_sequence?: number | undefined;
+  [key: string]: unknown;
+};
+
 /** `read-doc-conversation`'s own shape: the identity, the turns, the grants. */
-export function validDocConversationPayload(payload) {
-  if (!payload || typeof payload !== "object") return false;
+export function validDocConversationPayload(payload: unknown): payload is DocConversationPayload {
+  if (!isRecord(payload)) return false;
   const identity = payload.identity;
-  if (!identity || typeof identity !== "object") return false;
+  if (!isRecord(identity)) return false;
   if (!CONVERSATION_ID.test(String(identity.id)) || !isText(identity.title)) return false;
-  if (!Number.isInteger(identity.version) || identity.version < 1) return false;
+  if (typeof identity.version !== "number" || !Number.isInteger(identity.version) || identity.version < 1) return false;
   if (!Array.isArray(payload.turns) || !Array.isArray(payload.effective_grants)) return false;
-  return Number.isInteger(payload.visible_conversation_count);
+  return typeof payload.visible_conversation_count === "number" && Number.isInteger(payload.visible_conversation_count);
 }
 
 /* ------------------------------------------------------------------ the header */
+
+export type ConversationIdentityHeader = {
+  id: string;
+  title: string;
+  visibility: "shared" | "private";
+  word: string;
+  version: number;
+  createdBy: string;
+  pinned: boolean;
+  pinnedClock: string | null;
+  archived: boolean;
+  archivedClock: string | null;
+};
 
 /**
  * The identity strip. Private versus shared is this slice's central
  * distinction, so each state carries its own word as well as its own accent;
  * colour is never the only carrier of "only you" versus "your partner can read this".
  */
-export function identityHeader(payload) {
+export function identityHeader(payload: unknown): ConversationIdentityHeader | null {
   if (!validDocConversationPayload(payload)) return null;
   const identity = payload.identity;
   const grantees = accessRows(payload).map((row) => row.grantee);
@@ -138,9 +169,7 @@ export function identityHeader(payload) {
     id: identity.id,
     title: identity.title,
     visibility: shared ? "shared" : "private",
-    word: shared
-      ? `Shared — ${grantees.length ? grantees.join(", ") : "no one right now"}`
-      : "Private — only you",
+    word: shared ? `Shared — ${grantees.length ? grantees.join(", ") : "no one right now"}` : "Private — only you",
     version: identity.version,
     createdBy: isText(identity.created_by) ? identity.created_by : "unattributed",
     pinned: isText(identity.pinned_at),
@@ -156,24 +185,38 @@ export function identityHeader(payload) {
  * be holding: the scalar is computed inside the definer over everything the
  * ACTING actor may see, and a first page of 25 is not that number.
  */
-export function visibleCountLine(listPayload) {
+export function visibleCountLine(listPayload: unknown): string {
   if (!validDocConversationListPayload(listPayload)) return "unknown";
   const visible = listPayload.visible_conversation_count;
-  if (!Number.isInteger(visible)) return "unknown";
+  if (typeof visible !== "number" || !Number.isInteger(visible)) return "unknown";
   return `You can see ${visible} ${visible === 1 ? "conversation" : "conversations"}.`;
 }
 
 /* ------------------------------------------------------------------- the turns */
+
+export type ConversationTurnRow = {
+  sequence: number;
+  role: string;
+  body: string;
+  msgId: string | null;
+  answerBlocks: unknown;
+  channel: string | null;
+  actor: string | null;
+  clock: string;
+};
 
 /**
  * One row per turn, in the SERVER'S order. `sequence` is the record layer's own
  * ordering and is never re-sorted here: a page that re-ordered a transcript
  * would be inventing a conversation that did not happen.
  */
-export function turnRows(payload) {
+export function turnRows(payload: unknown): ConversationTurnRow[] {
   if (!validDocConversationPayload(payload)) return [];
   return payload.turns
-    .filter((row) => row && typeof row === "object" && Number.isInteger(row.sequence))
+    .filter(
+      (row): row is Record<string, unknown> & { sequence: number } =>
+        isRecord(row) && typeof row.sequence === "number" && Number.isInteger(row.sequence),
+    )
     .map((row) => ({
       sequence: row.sequence,
       role: isText(row.role) ? row.role : "unattributed",
@@ -182,7 +225,7 @@ export function turnRows(payload) {
       answerBlocks: row.answer_blocks,
       channel: isText(row.origin_channel) ? row.origin_channel : null,
       actor: isText(row.origin_actor) ? row.origin_actor : null,
-      clock: formatClock(row.at) || "unknown",
+      clock: formatClock(isText(row.at) ? row.at : null) || "unknown",
     }));
 }
 
@@ -203,23 +246,32 @@ export function turnRows(payload) {
  * over the wire, and hides a wrong request behind a correction layer that every
  * future caller of this model would have to remember to apply.
  */
-export function pagingState(payload) {
+export function pagingState(payload: unknown): { more: boolean; after: number | null } {
   if (!validDocConversationPayload(payload)) return { more: false, after: null };
   const rows = turnRows(payload);
-  if (payload.more !== true || rows.length === 0) return { more: false, after: null };
-  return { more: true, after: rows[rows.length - 1].sequence + 1 };
+  const last = rows.at(-1);
+  if (payload.more !== true || !last) return { more: false, after: null };
+  return { more: true, after: last.sequence + 1 };
 }
 
 /* ------------------------------------------------------------------ the access */
 
+export type ConversationAccessRow = {
+  grantee: string;
+  clock: string;
+  grantedBy: string;
+};
+
 /** The effective access list: the unrevoked grants the read returned, as rows. */
-export function accessRows(payload) {
+export function accessRows(payload: unknown): ConversationAccessRow[] {
   if (!validDocConversationPayload(payload)) return [];
   return payload.effective_grants
-    .filter((row) => row && typeof row === "object" && isText(row.grantee_actor))
+    .filter(
+      (row): row is Record<string, unknown> & { grantee_actor: string } => isRecord(row) && isText(row.grantee_actor),
+    )
     .map((row) => ({
       grantee: row.grantee_actor,
-      clock: formatClock(row.granted_at) || "unknown",
+      clock: formatClock(isText(row.granted_at) ? row.granted_at : null) || "unknown",
       grantedBy: isText(row.granted_by_actor) ? row.granted_by_actor : "unattributed",
     }));
 }
@@ -230,22 +282,37 @@ export function accessRows(payload) {
  * `doc_conversation_grantee_is_creator` — and no free-text actor field exists,
  * because the verb resolves the slug itself and refuses anything else.
  */
-export function shareCandidates(payload, slugs = PARTNER_SLUGS) {
+export function shareCandidates(
+  payload: unknown,
+  slugs: readonly unknown[] = PARTNER_SLUGS,
+): { slug: string; granted: boolean }[] {
   if (!validDocConversationPayload(payload)) return [];
   const creator = String(payload.identity.created_by || "");
   const granted = new Set(accessRows(payload).map((row) => row.grantee));
   return (Array.isArray(slugs) ? slugs : [])
-    .filter((slug) => isText(slug) && slug !== creator)
+    .filter((slug): slug is string => isText(slug) && slug !== creator)
     .map((slug) => ({ slug, granted: granted.has(slug) }));
 }
 
 /* -------------------------------------------------------------------- the list */
 
+type DocConversationListPayload = {
+  conversations: unknown[];
+  visible_conversation_count?: unknown;
+  more?: unknown;
+  next_cursor?: unknown;
+};
+
 /** `list-doc-conversations`' own shape: the rows, the paging, the scalar. */
-function validDocConversationListPayload(payload) {
-  if (!payload || typeof payload !== "object") return false;
-  return Array.isArray(payload.conversations);
+function validDocConversationListPayload(payload: unknown): payload is DocConversationListPayload {
+  return isRecord(payload) && Array.isArray(payload.conversations);
 }
+
+export type ConversationListArgs = {
+  limit: number;
+  cursor?: string;
+  include_archived?: true;
+};
 
 /**
  * What this page sends to `list-doc-conversations`, and it is the WHOLE request.
@@ -255,12 +322,29 @@ function validDocConversationListPayload(payload) {
  * refusal the page could explain. `cursor` is opaque: it is the `next_cursor`
  * the previous page returned, passed back unread and never constructed here.
  */
-export function listArgs({ cursor = null, includeArchived = false } = {}) {
-  const args = { limit: LIST_PAGE_SIZE };
+export function listArgs({
+  cursor = null,
+  includeArchived = false,
+}: {
+  cursor?: unknown;
+  includeArchived?: boolean | undefined;
+} = {}): ConversationListArgs {
+  const args: ConversationListArgs = { limit: LIST_PAGE_SIZE };
   if (isText(cursor)) args.cursor = cursor;
   if (includeArchived === true) args.include_archived = true;
   return args;
 }
+
+export type ConversationListRow = {
+  id: string;
+  title: string;
+  visibility: "shared" | "private";
+  pinned: boolean;
+  archived: boolean;
+  version: number | null;
+  latestSequence: number | null;
+  latestClock: string | null;
+};
 
 /**
  * The rows, IN THE ORDER THE VERB RETURNED THEM. Pinned first then most
@@ -269,19 +353,23 @@ export function listArgs({ cursor = null, includeArchived = false } = {}) {
  * be asserting a precedence the record layer never stated, and the two would
  * disagree the moment the store's rule changed.
  */
-export function listRows(payload) {
+export function listRows(payload: unknown): ConversationListRow[] {
   if (!validDocConversationListPayload(payload)) return [];
   return payload.conversations
-    .filter((row) => row && typeof row === "object" && CONVERSATION_ID.test(String(row.id)))
+    .filter(
+      (row): row is Record<string, unknown> & { id: string } =>
+        isRecord(row) && typeof row.id === "string" && CONVERSATION_ID.test(row.id),
+    )
     .map((row) => ({
       id: row.id,
       title: isText(row.title) ? row.title : "untitled",
       visibility: row.visibility === "shared" ? "shared" : "private",
       pinned: isText(row.pinned_at),
       archived: isText(row.archived_at),
-      version: Number.isInteger(row.version) ? row.version : null,
-      latestSequence: Number.isInteger(row.latest_sequence) ? row.latest_sequence : null,
-      latestClock: formatClock(row.latest_turn_at) || null,
+      version: typeof row.version === "number" && Number.isInteger(row.version) ? row.version : null,
+      latestSequence:
+        typeof row.latest_sequence === "number" && Number.isInteger(row.latest_sequence) ? row.latest_sequence : null,
+      latestClock: formatClock(isText(row.latest_turn_at) ? row.latest_turn_at : null) || null,
     }));
 }
 
@@ -293,7 +381,7 @@ export function listRows(payload) {
  * the only thing that names where the next page starts, so a `more` with no
  * cursor is not a page this client can ask for.
  */
-export function listPagingState(payload) {
+export function listPagingState(payload: unknown): { more: boolean; cursor: string | null } {
   if (!validDocConversationListPayload(payload)) return { more: false, cursor: null };
   if (payload.more !== true || !isText(payload.next_cursor)) return { more: false, cursor: null };
   return { more: true, cursor: payload.next_cursor };
@@ -323,9 +411,13 @@ export const CONVERSATION_STATES = Object.freeze({
  *  - any other HTTP status is the path failing around a request that may well
  *    have been served.
  */
-export function classifyReadFailure(error) {
-  const code = error?.payload?.error || null;
-  const status = Number(error?.status ?? 0) || null;
+export function classifyReadFailure(error: unknown): {
+  state: "not_found" | "refused" | "unavailable";
+  sentence: string;
+} {
+  const payload = isRecord(error) && isRecord(error.payload) ? error.payload : null;
+  const code = typeof payload?.error === "string" ? payload.error : null;
+  const status = Number(isRecord(error) ? (error.status ?? 0) : 0) || null;
   if (code === "doc_conversation_not_found") {
     return { state: "not_found", sentence: CONVERSATION_STATES.not_found };
   }
@@ -334,21 +426,33 @@ export function classifyReadFailure(error) {
   return { state: "unavailable", sentence: REFUSAL_SENTENCE };
 }
 
+export type ConversationReadState = {
+  state?: string | undefined;
+  sentence?: string | null | undefined;
+  payload?: unknown;
+  refreshing?: boolean | undefined;
+};
+
 /**
  * Which of the eight states this page is in. Order is the whole design: a
  * refusal outranks an empty transcript, because an empty transcript drawn over
  * a refusal reads as "nothing was said" when the truth is "we were not told".
  */
-export function conversationState(read = {}, route = { state: "ok" }) {
+export function conversationState(
+  read: ConversationReadState = {},
+  route: { state?: string | undefined } | null | undefined = { state: "ok" },
+): { state: string; sentence: string | null } {
   if (route?.state === "missing") return { state: "idle", sentence: "Select a conversation to read its messages." };
   if (route?.state === "malformed") return { state: "malformed", sentence: CONVERSATION_STATES.malformed };
   if (read.state === "refused") return { state: "refused", sentence: CONVERSATION_STATES.refused };
   if (read.state === "not_found") return { state: "not_found", sentence: CONVERSATION_STATES.not_found };
-  if (read.state === "unavailable") return { state: "unavailable", sentence: read.sentence || CONVERSATION_STATES.unavailable };
-  const has = read.state === "read" && validDocConversationPayload(read.payload);
-  if (read.refreshing === true && has) return { state: "stale", sentence: CONVERSATION_STATES.stale };
-  if (!has) return { state: "loading", sentence: CONVERSATION_STATES.loading };
-  if (read.payload.turns.length === 0 && read.payload.latest_sequence === -1) {
+  if (read.state === "unavailable") {
+    return { state: "unavailable", sentence: read.sentence || CONVERSATION_STATES.unavailable };
+  }
+  const payload = read.state === "read" && validDocConversationPayload(read.payload) ? read.payload : null;
+  if (read.refreshing === true && payload) return { state: "stale", sentence: CONVERSATION_STATES.stale };
+  if (!payload) return { state: "loading", sentence: CONVERSATION_STATES.loading };
+  if (payload.turns.length === 0 && payload.latest_sequence === -1) {
     return { state: "empty", sentence: CONVERSATION_STATES.empty };
   }
   return { state: "ready", sentence: null };
@@ -360,15 +464,15 @@ export function conversationState(read = {}, route = { state: "ok" }) {
  * One operation per intent PER SUBJECT, so two controls never share a key and a
  * retry of one never replays another.
  */
-export const createOperationKey = () => "conversations:create";
-export const renameOperationKey = (id) => `conversations:rename:${id}`;
-export const pinOperationKey = (id) => `conversations:pin:${id}`;
-export const archiveOperationKey = (id) => `conversations:archive:${id}`;
-export const shareOperationKey = (id, slug) => `conversations:share:${id}:${slug}`;
+export const createOperationKey = (): string => "conversations:create";
+export const renameOperationKey = (id: string): string => `conversations:rename:${id}`;
+export const pinOperationKey = (id: string): string => `conversations:pin:${id}`;
+export const archiveOperationKey = (id: string): string => `conversations:archive:${id}`;
+export const shareOperationKey = (id: string, slug: string): string => `conversations:share:${id}:${slug}`;
 
 /* ------------------------------------------------------------- the three writes */
 
-const validTitle = (value) => {
+const validTitle = (value: unknown): string | null => {
   const title = String(value ?? "").trim();
   return title.length >= 1 && title.length <= 200 ? title : null;
 };
@@ -378,11 +482,25 @@ const validTitle = (value) => {
  * conversation id, so nothing here adds, defaults or trims one into shape — a
  * second key would be a second conversation.
  */
-export function createArgs({ title, visibility = "private" } = {}) {
+export function createArgs({
+  title,
+  visibility = "private",
+}: {
+  title?: unknown;
+  visibility?: unknown;
+} = {}): { ok: false; message: string } | { ok: true; args: { title: string; visibility: "shared" | "private" } } {
   const clean = validTitle(title);
   if (!clean) return { ok: false, message: TITLE_REFUSAL };
   return { ok: true, args: { title: clean, visibility: visibility === "shared" ? "shared" : "private" } };
 }
+
+export type RenameConversationArgs = {
+  conversation_id: string;
+  base_version: number;
+  title?: string;
+  pinned?: boolean;
+  archived?: boolean;
+};
 
 /**
  * `rename-doc-conversation`, which rename, pin and archive all ride.
@@ -392,11 +510,14 @@ export function createArgs({ title, visibility = "private" } = {}) {
  * `current_version` is never used as the next `base_version`: it is evidence
  * that something moved, not a licence to overwrite whatever moved it.
  */
-export function renameArgs(payload, { title, pinned, archived } = {}) {
+export function renameArgs(
+  payload: unknown,
+  { title, pinned, archived }: { title?: unknown; pinned?: unknown; archived?: unknown } = {},
+): { ok: false; message: string } | { ok: true; args: RenameConversationArgs } {
   if (!validDocConversationPayload(payload)) return { ok: false, message: VERSION_REFUSAL };
   const { id, version } = payload.identity;
   if (!Number.isInteger(version) || version < 1) return { ok: false, message: VERSION_REFUSAL };
-  const args = { conversation_id: id, base_version: version };
+  const args: RenameConversationArgs = { conversation_id: id, base_version: version };
   if (title !== undefined) {
     const clean = validTitle(title);
     if (!clean) return { ok: false, message: TITLE_REFUSAL };
@@ -415,7 +536,13 @@ export function renameArgs(payload, { title, pinned, archived } = {}) {
  * the conversation's version, and `additionalProperties:false` would turn one
  * into a schema error — and all four of its fields are required.
  */
-export function shareArgs(id, slug, granted) {
+export function shareArgs(
+  id: unknown,
+  slug: unknown,
+  granted: unknown,
+):
+  | { ok: false; message: string }
+  | { ok: true; args: { conversation_id: string; grantee_slug: string; granted: boolean } } {
   const conversation = String(id || "").trim();
   if (!CONVERSATION_ID.test(conversation)) return { ok: false, message: ID_REFUSAL };
   const grantee = String(slug || "").trim();

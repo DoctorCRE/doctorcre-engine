@@ -38,7 +38,7 @@ function isActivityModule(value: unknown): value is ActivityModule {
     typeof value.activityState === "function"
   );
 }
-const activity: unknown = await import(import.meta.resolve("../js/record-activity-model.js"));
+const activity: unknown = await import(import.meta.resolve("../src/ui/js/record-activity-model.ts"));
 if (!isActivityModule(activity)) throw new Error("Expected record activity exports");
 const { ACTIVITY_LIMIT, activityCopy, activityRequest, activityState } = activity;
 function required<T>(value: T | null | undefined): T {

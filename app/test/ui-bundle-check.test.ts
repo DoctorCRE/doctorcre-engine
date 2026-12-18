@@ -117,7 +117,7 @@ test("Home critical imports keep other panels behind the lazy boundary", async (
   await visit("js/app-shell.js");
   await visit("js/ui-inbox.generated.js");
   for (const path of [
-    "js/home-dashboard-model.js",
+    "js/ui-home-dashboard-model.generated.js",
     "js/home-call-tasks.js",
     "js/ui-presentation-builder.generated.js",
     "js/ui-presentation-pdf-worker.generated.js",

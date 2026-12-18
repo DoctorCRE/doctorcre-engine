@@ -31,7 +31,7 @@ function isLocalDealsModelModule(value: unknown): value is LocalDealsModelModule
     Object.values(value.PHASE_TRIGGERS).every((value: unknown) => typeof value === "string")
   );
 }
-const localDealsModelModule: unknown = await import(import.meta.resolve("../js/local-deals-model.js"));
+const localDealsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/local-deals-model.ts"));
 if (!isLocalDealsModelModule(localDealsModelModule))
   throw new Error("Missing expected exports from ../js/local-deals-model.js");
 const { dealsNeedingAttention, urgencyOrder, automaticMove, dealNoteArgs, noteEntries, PHASE_TRIGGERS } =
@@ -74,7 +74,7 @@ type DealReviewModelModule = {
 function isDealReviewModelModule(value: unknown): value is DealReviewModelModule {
   return typeof value === "object" && value !== null && "localDeals" in value && typeof value.localDeals === "function";
 }
-const dealReviewModelModule: unknown = await import(import.meta.resolve("../js/deal-review-model.js"));
+const dealReviewModelModule: unknown = await import(import.meta.resolve("../src/ui/js/deal-review-model.ts"));
 if (!isDealReviewModelModule(dealReviewModelModule))
   throw new Error("Missing expected exports from ../js/deal-review-model.js");
 const { localDeals } = dealReviewModelModule;

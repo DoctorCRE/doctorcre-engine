@@ -8,14 +8,18 @@ import test, { type TestContext } from "node:test";
 import { z } from "zod";
 import { readAppRelease } from "../scripts/app-release-reader.ts";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import worker from "../src/worker.ts";
 
 const root = resolve(".");
-const source = await readFile("js/email-source-line.js");
+const generated = await uiAssets((path) => readFile(resolve(root, path)));
+const builtSource = generated.get("js/ui-email-source-line.generated.js");
+if (!builtSource) throw new Error("Missing built js/ui-email-source-line.generated.js");
+const source: Buffer = builtSource;
 const business = await readFile("js/business-date.js");
 async function fixture(t: TestContext, mode?: string) {
   const assets = new Map([
-    [resolve(root, "js/email-source-line.js"), source],
+    [resolve(root, "js/ui-email-source-line.generated.js"), source],
     [resolve(root, "js/business-date.js"), business],
   ]);
   if (mode === "contradiction")
@@ -24,10 +28,13 @@ async function fixture(t: TestContext, mode?: string) {
       Buffer.from(business.toString().replace("America/Chicago", "UTC")),
     );
   if (mode === "foreign")
-    assets.set(resolve(root, "js/email-source-line.js"), Buffer.from('import "https://foreign.invalid/module.js";'));
+    assets.set(
+      resolve(root, "js/ui-email-source-line.generated.js"),
+      Buffer.from('import "https://foreign.invalid/module.js";'),
+    );
   if (mode === "cap")
     assets.set(
-      resolve(root, "js/email-source-line.js"),
+      resolve(root, "js/ui-email-source-line.generated.js"),
       Buffer.from(Array.from({ length: 20 }, (_, i) => `import "./extra-${i}.js";`).join("\n")),
     );
   let releaseReads = 0;
@@ -115,7 +122,8 @@ test("CLI executes exact deployed graph and emits identity hashes and named asse
   assert.ok(
     f.seen.every(
       ([method, path]) =>
-        method === "GET" && ["/app-release", "/js/email-source-line.js", "/js/business-date.js"].includes(path),
+        method === "GET" &&
+        ["/app-release", "/js/ui-email-source-line.generated.js", "/js/business-date.js"].includes(path),
     ),
   );
   console.log(JSON.stringify({ mode: "pass", code, assertions: receipt.assertions.length, assets: receipt.assets }));

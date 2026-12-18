@@ -1,9 +1,9 @@
 import { compareInstants } from './ui-change-receipts.generated.js';
 import { businessDay } from './business-date.js';
-import { isClosedDeal } from './deal-review-model.js';
+import { isClosedDeal } from './ui-deal-review-model.generated.js';
 import { addDays, centralMinutes, localToday } from './calendar-model.js';
-import { relationshipNetworkFixture } from './relationship-network-fixture.js';
-import { createInvoiceFixture } from './invoice-tracker-fixture.js';
+import { relationshipNetworkFixture } from './ui-relationship-network-fixture.generated.js';
+import { createInvoiceFixture } from './ui-invoice-tracker-fixture.generated.js';
 /**
  * Fixture client: full WO-1 contract against in-memory state seeded from
  * data/board-seed.json. Zero network. Live and fixture share one interface.
@@ -1708,7 +1708,7 @@ export async function createFixtureClient(opts = {}) {
     },
 
     async readAssuranceHealth(args) {
-      const { assuranceHealthRequest, ASSURANCE_LAYERS } = await import('./assurance-health-model.js');
+      const { assuranceHealthRequest, ASSURANCE_LAYERS } = await import('./ui-assurance-health-model.generated.js');
       const { scope } = assuranceHealthRequest(args);
       refuseIfOutage('assurance', 'read-assurance-health');
       const evidence = Object.fromEntries(ASSURANCE_LAYERS.map(layer => [layer, {
@@ -3409,7 +3409,7 @@ export async function createFixtureClient(opts = {}) {
   client.reviewDealUpdate = async () => { throw Object.assign(new Error('Assessment not found'), { payload: { error: 'assessment_not_found' } }); };
 
   let emailFixture;
-  const emails = () => emailFixture ||= import('./email-proposals-fixture.js').then(({ createEmailProposalsFixture }) => createEmailProposalsFixture({ deals, seedDeals: emailSeedDeals, actor: selfActor, client, pushEvent, replyDrafts: opts.emailReplyDrafts === true, filingProposals: opts.emailFilingProposals === true, nonDealProposals: opts.emailNonDealProposals === true }));
+  const emails = () => emailFixture ||= import('./ui-email-proposals-fixture.generated.js').then(({ createEmailProposalsFixture }) => createEmailProposalsFixture({ deals, seedDeals: emailSeedDeals, actor: selfActor, client, pushEvent, replyDrafts: opts.emailReplyDrafts === true, filingProposals: opts.emailFilingProposals === true, nonDealProposals: opts.emailNonDealProposals === true }));
   Object.assign(client, Object.fromEntries([
     'listEmailProposals', 'previewEmailNextStep', 'previewEmailDealProgress',
     'previewEmailFiling', 'snoozeEmailProposal', 'handleEmailProposal',

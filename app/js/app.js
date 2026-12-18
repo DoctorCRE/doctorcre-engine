@@ -5,13 +5,13 @@ import { bindNoteBullets } from './ui-note-bullets.generated.js';
 import { nameMatchDetails } from './ui-name-match.generated.js';
 import { mountDealRoomBoard } from './ui-board.generated.js';
 import { mountDealRoomAgenda } from './ui-agenda.generated.js';
-import { dealStepVersion, nationalMarketLabel, partnerDealStep } from './local-deals-model.js';
+import { dealStepVersion, nationalMarketLabel, partnerDealStep } from './ui-local-deals-model.generated.js';
 import { businessDay } from './business-date.js';
 import { daysBetween, toDay } from './calendar-model.js';
 import { formatCalendarDate } from './visual-system.js';
 import { dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './deal-items.js';
 import { dealTypeLabel, fetchRead } from './live-client.js';
-import { attentionReason, requireReviewReceipt } from './deal-review-model.js';
+import { attentionReason, requireReviewReceipt } from './ui-deal-review-model.generated.js';
 import { showToast } from './toast.js';
 import {onDialogClosed} from './dialog-lifecycle.js';
 import { CLOSED_SLUG, boardColumnLabel, columnByValue, groupByColumn } from './pipeline-model.js';
@@ -36,7 +36,7 @@ import {
 import { beginCommand, settleCommand, classifyCommandOutcome, commandMessage, pendingCommand, performCommand } from './ui-command-feedback.generated.js';
 import { todayMove } from "./ui-today-moves.generated.js";
 import { updatedLabel } from './ui-auto-refresh.generated.js';
-import { workCardNode } from './work-card.js';
+import { workCardNode } from './ui-work-card.generated.js';
 import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
 import { createRetainedCommands } from './ui-retained-commands.generated.js';
 

@@ -4,7 +4,7 @@ import { openPhoneCallAudio, PHONE_CALL_AUDIO_TOUR as tour_id } from './ui-tour-
 import { createDayRecorder } from './ui-tour-day-recorder.generated.js';
 import { createPhoneCallClient, sessionId } from './phone-call-client.js';
 import { createLiveClient } from './live-client.js';
-import { callChangeText, dayLabel, undoRefusal } from './call-outcomes.js';
+import { callChangeText, dayLabel, undoRefusal } from './ui-call-outcomes.generated.js';
 import { dealsSaveToEngine, resolveDealroomBoot } from './boot-mode.js';
 
 const { el } = domElements();

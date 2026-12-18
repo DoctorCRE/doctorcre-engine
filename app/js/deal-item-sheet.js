@@ -1,6 +1,6 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { renderDealItemDetail } from './deal-items.js';
-import { isClosedDeal } from './deal-review-model.js';
+import { isClosedDeal } from './ui-deal-review-model.generated.js';
 import { privateSession } from './private-session.js';
 
 export function mountDealItemSheet({ document, read, send, refresh, pending = () => null, today = () => '',

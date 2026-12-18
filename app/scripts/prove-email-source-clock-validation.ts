@@ -108,7 +108,7 @@ export async function prove({ origin, timeoutMs }: { origin: string; timeoutMs: 
           source_commit: release.source_commit,
         });
         const assets = new Map<string, Buffer>(),
-          pending = [`${origin}/js/email-source-line.js`];
+          pending = [`${origin}/js/ui-email-source-line.generated.js`];
         function queueDependencies(url: string, body: Buffer) {
           for (const dependency of parse(body.toString())[0]) {
             if (dependency.d === -2) continue;
@@ -153,7 +153,7 @@ export async function prove({ origin, timeoutMs }: { origin: string; timeoutMs: 
         });
         const page = await context.newPage();
         await page.goto(`${origin}/__email-clock-proof`);
-        receipt.assertions = await page.evaluate(observeSourceClock, `${origin}/js/email-source-line.js`);
+        receipt.assertions = await page.evaluate(observeSourceClock, `${origin}/js/ui-email-source-line.generated.js`);
         if (unexpected) throw Error("Unexpected network request");
         const after = await readAppRelease(origin, read);
         if (JSON.stringify(after) !== JSON.stringify(release)) throw Error("Release changed during proof");

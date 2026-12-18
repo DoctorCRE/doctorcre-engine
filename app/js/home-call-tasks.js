@@ -1,7 +1,7 @@
 import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { toDay } from './calendar-model.js';
-import { relativeAge, sourceTime } from './email-source-line.js';
+import { relativeAge, sourceTime } from './ui-email-source-line.generated.js';
 
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const record = value => value && typeof value === 'object' && !Array.isArray(value);

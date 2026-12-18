@@ -13,7 +13,7 @@ const { homeWeek } = moduleExports<{
     today: string;
     timeZone?: string;
   }): WeekDay[];
-}>(await import(import.meta.resolve("../js/home-week.js")), { homeWeek: "function" });
+}>(await import(import.meta.resolve("../src/ui/js/home-week.ts")), { homeWeek: "function" });
 
 const agenda = {
   entries: [

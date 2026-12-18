@@ -1,7 +1,7 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { mountMarketMap } from "./market-map-shell.js";
 import { BIVARIATE_GRID, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
-import { leadMarket } from "./leads-model.js";
+import { leadMarket } from "./ui-leads-model.generated.js";
 
 // The partners' 19 markets by their Census places: Daphne and Fairhope stand for the
 // Eastern Shore; 30A / Santa Rosa Beach has no place and lies inside this frame.

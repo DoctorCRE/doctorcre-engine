@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type { JSDOM } from "jsdom";
-import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
+import { invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
 import { openDom } from "./jsdom-harness.ts";
 
 type Payment = { base_version: number | null; commission_id: string; received_on: string; idempotency_key: string };

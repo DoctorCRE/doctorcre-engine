@@ -60,7 +60,7 @@ export async function prove({
       throw unavailable("Expected merge commit required");
     await requireContainingRelease(expectedCommit, release.source_commit, { signal: controller.signal });
     await init;
-    const queue = ["/js/invoice-tracker-model.js", "/js/invoice-tracker-fixture.js"];
+    const queue = ["/js/ui-invoice-tracker-model.generated.js", "/js/ui-invoice-tracker-fixture.generated.js"];
     for (const path of queue) {
       const response = await read(new URL(path, base));
       if (!/javascript/.test(response.type)) throw unavailable("Module content type unavailable");
@@ -103,9 +103,9 @@ export async function prove({
     });
     await page.goto(new URL("/__invoice_chronology_proof__", base).href, { timeout: timeoutMs });
     const results = await page.evaluate(async () => {
-      const { invoiceTrackerFixture } = await import("/js/invoice-tracker-fixture.js");
+      const { invoiceTrackerFixture } = await import("/js/ui-invoice-tracker-fixture.generated.js");
       const fixture = invoiceTrackerFixture("2026-10-02");
-      const { projectInvoices, validInvoiceTracker } = await import("/js/invoice-tracker-model.js");
+      const { projectInvoices, validInvoiceTracker } = await import("/js/ui-invoice-tracker-model.generated.js");
       const results: { name: string; passed: boolean }[] = [];
       const check = (name: string, passed: unknown) => {
         results.push({ name, passed: Boolean(passed) });

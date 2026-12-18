@@ -19,7 +19,7 @@ type WorkCardModule = {
 function isWorkCardModule(value: unknown): value is WorkCardModule {
   return typeof value === "object" && value !== null && "workCard" in value && typeof value.workCard === "function";
 }
-const workCardModule: unknown = await import(import.meta.resolve("../js/work-card.js"));
+const workCardModule: unknown = await import(import.meta.resolve("../src/ui/js/work-card.ts"));
 if (!isWorkCardModule(workCardModule)) throw new Error("Missing expected exports from ../js/work-card.js");
 const { workCard } = workCardModule;
 

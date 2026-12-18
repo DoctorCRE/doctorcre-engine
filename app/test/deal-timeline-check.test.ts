@@ -26,7 +26,7 @@ type LocalDealsModelModule = {
     entries: { id: string }[];
   };
 };
-const localDealsModelModule: unknown = await import(import.meta.resolve("../js/local-deals-model.js"));
+const localDealsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/local-deals-model.ts"));
 // The legacy local-deals-model.js module has no types for these exports.
 const { prepareDealDetail } = localDealsModelModule as LocalDealsModelModule;
 
@@ -38,7 +38,7 @@ const { activityRows } = notificationsModelModule as NotificationsModelModule;
 type RecordActivityModelModule = {
   activityState: (record: { ref: string }, answer: unknown) => { rows: { actor: unknown }[] };
 };
-const recordActivityModelModule: unknown = await import(import.meta.resolve("../js/record-activity-model.js"));
+const recordActivityModelModule: unknown = await import(import.meta.resolve("../src/ui/js/record-activity-model.ts"));
 // The legacy record-activity-model.js module has no types for these exports.
 const { activityState } = recordActivityModelModule as RecordActivityModelModule;
 
@@ -48,7 +48,7 @@ const pipelineModelModule: unknown = await import(import.meta.resolve("../js/pip
 const { noteText } = pipelineModelModule as PipelineModelModule;
 
 type EmailSourceLineModule = { sourceTime: (when: string | null, now?: Date) => string };
-const emailSourceLineModule: unknown = await import(import.meta.resolve("../js/email-source-line.js"));
+const emailSourceLineModule: unknown = await import(import.meta.resolve("../src/ui/js/email-source-line.ts"));
 // The legacy email-source-line.js module has no types for these exports.
 const { sourceTime } = emailSourceLineModule as EmailSourceLineModule;
 

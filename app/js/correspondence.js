@@ -1,6 +1,6 @@
 import { newestFirst } from './ui-change-receipts.generated.js';
-import { sourceTime } from './email-source-line.js';
-import { meetingEvidence, unavailableEvidence } from './correspondence-model.js';
+import { sourceTime } from './ui-email-source-line.generated.js';
+import { meetingEvidence, unavailableEvidence } from './ui-correspondence-model.generated.js';
 export const emailSubject = value => {
   const subject = value?.trim();
   return !subject || /^(?:\(no subject\)|no subject)$/i.test(subject) ? '(No subject)' : subject;

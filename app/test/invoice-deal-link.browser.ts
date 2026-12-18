@@ -4,10 +4,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { expect as baseExpect } from "@playwright/test";
-import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { buildArtifact } from "../scripts/artifact.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
 import { chromium, WAIT_MS } from "./browser-harness.ts";
 import { controlFloor } from "./control-floor.ts";
 

@@ -20,7 +20,7 @@ const accounts = [
   { account_client_id: "demo-dormant", account_name: "Demo Dormant", open_deals: 0 },
 ];
 
-const accountCards: unknown = await import(new URL("../../js/account-cards.js", import.meta.url).href);
+const accountCards: unknown = await import(new URL("../../src/ui/js/account-cards.ts", import.meta.url).href);
 assert.ok(
   typeof accountCards === "object" &&
     accountCards !== null &&

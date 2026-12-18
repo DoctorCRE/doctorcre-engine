@@ -28,7 +28,7 @@ const {
     value: Recording,
     filters: { kind: Kind; q?: string; territory?: string; vertical?: string },
   ): Recording;
-} = await import(new URL("../js/relationship-network-model.js", import.meta.url).href);
+} = await import(new URL("../src/ui/js/relationship-network-model.ts", import.meta.url).href);
 
 declare const window: Window &
   typeof globalThis & {

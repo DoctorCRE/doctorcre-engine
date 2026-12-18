@@ -17,7 +17,7 @@ function isAccountCardsModule(value: unknown): value is AccountCardsModule {
     typeof value.renderAccountCards === "function"
   );
 }
-const accountCardsModule: unknown = await import(import.meta.resolve("../js/account-cards.js"));
+const accountCardsModule: unknown = await import(import.meta.resolve("../src/ui/js/account-cards.ts"));
 if (!isAccountCardsModule(accountCardsModule)) throw new Error("Missing expected exports from ../js/account-cards.js");
 const { renderAccountCards } = accountCardsModule;
 

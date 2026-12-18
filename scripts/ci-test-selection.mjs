@@ -86,9 +86,7 @@ const sharedSource =
 const crossScreenSource = new Set([
 	"app/css/deal-items.css",
 	"app/js/calendar-model.js",
-	"app/js/leads-model.js",
 	"app/js/pipeline-model.js",
-	"app/js/relationship-network-model.js",
 	"app/js/home-call-tasks.js",
 	"app/js/workspace-business-model.js",
 	"app/src/ui/deal-cutover.ts",
@@ -161,8 +159,6 @@ const engineAppDependencies = new Set([
 	"app/js/business-date.js",
 	"app/js/calendar-model.js",
 	"app/js/client.js",
-	"app/js/deal-review-model.js",
-	"app/js/local-deals-model.js",
 	"app/js/navigation.js",
 	"app/js/pipeline-model.js",
 	"app/js/routes.js",

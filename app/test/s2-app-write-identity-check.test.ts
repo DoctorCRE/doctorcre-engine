@@ -248,7 +248,7 @@ for (const [method, values, currentText] of drafts)
 for (const live of [true, false])
   test(`agenda start retains its exact request until a complete receipt arrives (${live ? "live MCP" : "injected client"})`, async () => {
     const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-    const reviewModel: unknown = await import(import.meta.resolve("../js/deal-review-model.js"));
+    const reviewModel: unknown = await import(import.meta.resolve("../src/ui/js/deal-review-model.ts"));
     if (!isRecord(reviewModel)) throw new Error("Expected deal review model exports");
     const requests: Record<string, unknown>[] = [];
     let renders = 0;

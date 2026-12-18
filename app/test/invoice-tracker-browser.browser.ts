@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { WebSocketRoute } from "playwright";
-import { createInvoiceFixture, type InvoiceSnapshot, invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
+import {
+  createInvoiceFixture,
+  type InvoiceSnapshot,
+  invoiceTrackerFixture,
+} from "../src/ui/js/invoice-tracker-fixture.ts";
 import { chromium } from "./browser-harness.ts";
 import { moduleExports, required } from "./test-values.ts";
 

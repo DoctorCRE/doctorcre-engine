@@ -115,7 +115,7 @@ type HomeDashboard = {
   ): { id: string; score: number }[];
 };
 export async function loadHomeDashboard() {
-  return moduleExports<HomeDashboard>(await import(import.meta.resolve("../js/home-dashboard-model.js")), {
+  return moduleExports<HomeDashboard>(await import(import.meta.resolve("../src/ui/js/home-dashboard-model.ts")), {
     agendaSnapshot: "function",
     dealHref: "function",
     dealSnapshot: "function",
@@ -173,10 +173,12 @@ export function rpcRequest(init: RequestInit): { id: unknown; params: { name: st
 export async function loadIntroductionSuggestions() {
   return moduleExports<{
     introductionSuggestions(
-      network: ReturnType<typeof import("../js/relationship-network-fixture.js").relationshipNetworkFixture>,
+      network: ReturnType<typeof import("../src/ui/js/relationship-network-fixture.ts").relationshipNetworkFixture>,
       options?: { scope?: Scope; actor?: string; now?: number },
     ): { reason: string; path: { kind: string; name: string }[] }[];
-  }>(await import(import.meta.resolve("../js/relationship-network-model.js")), { introductionSuggestions: "function" });
+  }>(await import(import.meta.resolve("../src/ui/js/relationship-network-model.ts")), {
+    introductionSuggestions: "function",
+  });
 }
 
 export function rpcArgs(value: unknown): Record<string, unknown> {

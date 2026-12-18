@@ -109,7 +109,7 @@ type DealReviewModelModule = {
 function isDealReviewModelModule(value: unknown): value is DealReviewModelModule {
   return typeof value === "object" && value !== null && "localDeals" in value && typeof value.localDeals === "function";
 }
-const dealReviewModel: unknown = await import(import.meta.resolve("../js/deal-review-model.js"));
+const dealReviewModel: unknown = await import(import.meta.resolve("../src/ui/js/deal-review-model.ts"));
 if (!isDealReviewModelModule(dealReviewModel))
   throw new Error("Missing expected exports from ../js/deal-review-model.js");
 const { localDeals } = dealReviewModel;

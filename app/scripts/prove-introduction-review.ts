@@ -17,7 +17,7 @@ export async function observeIntroduction(page: ProofPage) {
   );
   const expected: unknown = await page.evaluate(async () => {
     const { createLiveClient } = await import(String("/js/live-client.js"));
-    const { validNetwork } = await import(String("/js/relationship-network-model.js"));
+    const { validNetwork } = await import(String("/js/ui-relationship-network-model.generated.js"));
     const snapshot = await createLiveClient().getRelationshipNetwork();
     if (!validNetwork(snapshot) || Date.parse(snapshot.valid_until) <= Date.now()) return null;
     const offer = snapshot.suggestions[0];

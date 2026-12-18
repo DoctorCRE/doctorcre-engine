@@ -59,7 +59,7 @@ type ConversationsModelModule = {
   validDocConversationPayload: (payload: unknown) => boolean;
   visibleCountLine: (payload: unknown) => string;
 };
-const conversationsModelModule: unknown = await import(import.meta.resolve("../js/conversations-model.js"));
+const conversationsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/conversations-model.ts"));
 // The legacy conversations-model.js module has no types for these exports.
 const conversationsModelExports = conversationsModelModule as ConversationsModelModule;
 const {

@@ -4,7 +4,7 @@ import { privateSession } from './private-session.js';
 import { createPageBudget } from './ui-read-budget.generated.js';
 import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { createRetainedCommands } from './ui-retained-commands.generated.js';
-import { callChangeText, dayLabel } from './call-change-words.js';
+import { callChangeText, dayLabel } from './ui-call-change-words.generated.js';
 import { requestCompanion, CALL_MODE_URL, CALL_MODE_HEADER, CALL_MODE_STATES } from './post-call-client.js';
 import { compareInstants } from './ui-change-receipts.generated.js';
 import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
@@ -617,7 +617,7 @@ export function createCallMode(deps) {
     if (!node || !deps.client()?.readCallOutcomes) return null;
     if (outcomes) return outcomes;
     const generation = state.callGeneration || 0, session = state.postCall.session;
-    outcomesLoading ||= Promise.all([import(CALL_REVIEW_MODULE), import('./call-outcomes.js')]);
+    outcomesLoading ||= Promise.all([import(CALL_REVIEW_MODULE), import('./ui-call-outcomes.generated.js')]);
     const [{ mountCallReview }, { undoRefusal }] = await outcomesLoading;
     if (state.postCall.session !== session || (state.callGeneration || 0) !== generation) return null;
     outcomes ||= mountCallReview(node, { client: deps.client, filter: reportCandidateIds,

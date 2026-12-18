@@ -49,7 +49,7 @@ function isDocContextModelModule(value: unknown): value is DocContextModelModule
     typeof value.docAnswer === "function"
   );
 }
-const docContextModelModule: unknown = await import(import.meta.resolve("../js/doc-context-model.js"));
+const docContextModelModule: unknown = await import(import.meta.resolve("../src/ui/js/doc-context-model.ts"));
 if (!isDocContextModelModule(docContextModelModule))
   throw new Error("Missing expected exports from ../js/doc-context-model.js");
 const { createDocContext, normalizeDocRead, docAnswer } = docContextModelModule;

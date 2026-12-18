@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
-import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
+import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 

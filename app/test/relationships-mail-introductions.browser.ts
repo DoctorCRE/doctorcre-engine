@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
-import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
+import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 

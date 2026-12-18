@@ -27,7 +27,7 @@ export async function observeLeadClock({
   board: ReturnType<typeof workspace>;
   detail: Detail;
 }) {
-  const { stageReview } = await import(origin + "/js/leads-model.js");
+  const { stageReview } = await import(`${origin}/js/ui-leads-model.generated.js`);
   const { validateLeadWorkspace, validateLeadDetail } = await import(origin + "/js/leads-client.js");
   const assertions: string[] = [];
   const check = (ok: boolean, name: string) => {
@@ -257,7 +257,7 @@ export async function prove({ origin, timeoutMs }: { origin: string; timeoutMs: 
         const { rows, releaseBytes } = await readManifest();
         const loadAssets = async () => {
           const assets = new Map<string, Buffer>(),
-            pending = ["/js/leads-model.js", "/js/leads-client.js"];
+            pending = ["/js/ui-leads-model.generated.js", "/js/leads-client.js"];
           const enqueueDependencies = (path: string, bytes: Buffer) => {
             for (const dependency of parse(bytes.toString())[0]) {
               if (dependency.d !== -1) continue;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { relationshipNetworkFixture } from "../../js/relationship-network-fixture.js";
+import { relationshipNetworkFixture } from "../../src/ui/js/relationship-network-fixture.ts";
 import { targetFloor } from "./target-floor.ts";
 
 const root = new URL("../../", import.meta.url);

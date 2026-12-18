@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readableNetwork } from "../js/relationship-network-model.js";
+import { readableNetwork } from "../src/ui/js/relationship-network-model.ts";
 
 const node = (name: string, kind = "contact", ref?: string) => ({
   id: `party:${name}`,

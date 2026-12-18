@@ -544,7 +544,7 @@ test("R13/R18 incomplete conversation reports unknown recent activity in the ret
         state: string;
         value: unknown;
       };
-    } = await import(String("/js/doc-context-model.js"));
+    } = await import(String("/js/ui-doc-context-model.generated.js"));
     return docAnswer(c.snapshot(), {
       kind: "conversation",
       recordId: id,

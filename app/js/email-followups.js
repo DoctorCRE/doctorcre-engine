@@ -4,11 +4,11 @@ import { createPageBudget } from './ui-read-budget.generated.js';
 import { homeListLimit } from './ui-limit.generated.js';
 import { emailSubject, emailPlaceholderText } from './correspondence.js';
 import { homeWorkCard } from "./home-call-tasks.js";
-import { validEmailDraftAddresses } from './email-draft.js';
+import { validEmailDraftAddresses } from './ui-email-draft.generated.js';
 import { PHASE_BY_SLUG } from './client.js';
 import { uuidv4 } from './uuid.js';
 import { readWithDeadline } from './ui-current-read.generated.js';
-import { sourceTime, waitingDays } from './email-source-line.js';
+import { sourceTime, waitingDays } from './ui-email-source-line.generated.js';
 import { privateSession } from './private-session.js';
 
 const emailSource = source => `${String(source.sender || '').split('<', 1)[0].replace(/^[\"'\s]+|[\"'\s]+$/g, '') || 'Sender unavailable'} · ${sourceTime(source.occurred_at)} · ${waitingDays(source.occurred_at)}`;
@@ -400,7 +400,7 @@ export function mountEmailFollowups({ container, client, deal, linkedEmailId, on
   async function submit(row, state, grace) {
     decisions.set(row.id, { ...state, status: 'submitting' }); render();
     try {
-      const { submitEmailProposal } = await import('./email-proposal-command.js');
+      const { submitEmailProposal } = await import('./ui-email-proposal-command.generated.js');
       if (disposed || loadState === 'denied' || grace?.cancelled) return;
       if (grace) graces.delete(row.id);
       const decision = await submitEmailProposal(client, state);
