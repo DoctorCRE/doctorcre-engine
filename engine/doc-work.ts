@@ -746,7 +746,7 @@ export async function finishDocWork(
 	);
 }
 
-async function listWork(tx: Tx, includeWeekly = false) {
+export async function listWork(tx: Tx, includeWeekly = false) {
 	const { rows } = await sql<DocWorkItem & { mac_recent: boolean }>`
 		with mine as (
 			select w.id, w.event_id, w.owner_user_id, w.created_at, w.claim_id,w.attempts, w.title, w.why_now, w.failure, w.finished_at,

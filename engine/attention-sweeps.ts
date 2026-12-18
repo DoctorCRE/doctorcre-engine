@@ -364,46 +364,57 @@ export function readActionableDocAttention(
 ) {
 	return nextTransaction(writer, "job", async (tx) => {
 		await setNextReadViewer(tx, partner);
-		const { rows } = await sql<ReleasedAttentionItem>`
-			select 'home_update' as source_kind, u.id as source_id, 'notification:' || u.id as item_id,
-				1::smallint as tier, null as release_at, u.read_at is null as unseen,
-				null as open_url, null as proposal_id, null as routing_revision,
-				to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at
-			from home_update u join app_user actor on actor.id = u.user_id and actor.is_account_partner
-			where u.user_id = ${partner}::uuid and u.kind = 'doc_skill_question' and u.created_at <= ${at}::timestamptz
-				and ${currentDocPushSource(tx, at)}
-			union all
-			${actionableDocFailures(partner, at)}
-		`.execute(tx);
-		const { homeNotes, objective } = await import("./home-doc-notes.ts");
-		const { notes, notices } = await homeNotes(tx, at);
-		for (const {
-			doc_note: { conversation_id, turn_id },
-			created_at,
-		} of notices) {
-			rows.push({
-				item_id: `doc_note:${turn_id}`,
-				source_id: turn_id,
-				created_at,
-				source_kind: "doc_note",
-				tier: 1,
-				open_url: `/doc-chats?chat=${conversation_id}&turn=${turn_id}`,
-				release_at: null,
-				unseen: true,
-				proposal_id: null,
-				routing_revision: null,
-			});
-		}
-		const cleared = new Set(notes.cleared.map(objective));
-		return {
-			rows: visibleAttention(rows, cleared),
-			notes,
-			cleared,
-			notices: new Map(
-				notices.map(({ doc_note }) => [doc_note.turn_id, doc_note]),
-			),
-		};
+		return actionableDocAttention(tx, partner, at);
 	});
+}
+
+export type DocAttention = Awaited<ReturnType<typeof actionableDocAttention>>;
+
+// Runs under the partner's owner session, which Doc work and notes require.
+export async function actionableDocAttention(
+	tx: Transaction<DB>,
+	partner: string,
+	at: string,
+) {
+	const { rows } = await sql<ReleasedAttentionItem>`
+		select 'home_update' as source_kind, u.id as source_id, 'notification:' || u.id as item_id,
+			1::smallint as tier, null as release_at, u.read_at is null as unseen,
+			null as open_url, null as proposal_id, null as routing_revision,
+			to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at
+		from home_update u join app_user actor on actor.id = u.user_id and actor.is_account_partner
+		where u.user_id = ${partner}::uuid and u.kind = 'doc_skill_question' and u.created_at <= ${at}::timestamptz
+			and ${currentDocPushSource(tx, at)}
+		union all
+		${actionableDocFailures(partner, at)}
+	`.execute(tx);
+	const { homeNotes, objective } = await import("./home-doc-notes.ts");
+	const { notes, notices } = await homeNotes(tx, at);
+	for (const {
+		doc_note: { conversation_id, turn_id },
+		created_at,
+	} of notices) {
+		rows.push({
+			item_id: `doc_note:${turn_id}`,
+			source_id: turn_id,
+			created_at,
+			source_kind: "doc_note",
+			tier: 1,
+			open_url: `/doc-chats?chat=${conversation_id}&turn=${turn_id}`,
+			release_at: null,
+			unseen: true,
+			proposal_id: null,
+			routing_revision: null,
+		});
+	}
+	const cleared = new Set(notes.cleared.map(objective));
+	return {
+		rows: visibleAttention(rows, cleared),
+		notes,
+		cleared,
+		notices: new Map(
+			notices.map(({ doc_note }) => [doc_note.turn_id, doc_note]),
+		),
+	};
 }
 
 export function attentionSweepCard(items: readonly ReleasedAttentionItem[]) {

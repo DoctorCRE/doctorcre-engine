@@ -70,7 +70,7 @@ const state = sql<HandledMail["state"]>`case
 		and later.changes = 0 then 'applied'
 	else 'changed' end`;
 
-async function handled(
+export async function handled(
 	tx: Transaction<DB>,
 	requested: string | undefined,
 	includeUpdates: boolean,

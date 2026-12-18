@@ -7,7 +7,7 @@ import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
-import { readHomeAttentionInbox } from "./home-inbox.ts";
+import { readHomeAttentionInbox, type SnapshotBundle } from "./home-inbox.ts";
 import {
 	authorizedProposalRoutes,
 	readApprovedReplyWork,
@@ -598,6 +598,7 @@ export async function readRankedHome(
 		approvedWork?: readonly string[] | (() => Promise<readonly string[]>);
 		readyWork?: ReadyWorkRow[] | (() => Promise<ReadyWorkRow[]>);
 		releaseSavepoints?: boolean;
+		snapshot?: SnapshotBundle | undefined;
 	} = {},
 ) {
 	const unavailable_sources: string[] = [];
@@ -637,7 +638,14 @@ export async function readRankedHome(
 		return homeMoves(
 			db,
 			partnerId,
-			await readHomeAttentionInbox(db, partnerId, at, cleared, approvedWork),
+			await readHomeAttentionInbox(
+				db,
+				partnerId,
+				at,
+				cleared,
+				approvedWork,
+				options.snapshot,
+			),
 			at,
 		);
 	});

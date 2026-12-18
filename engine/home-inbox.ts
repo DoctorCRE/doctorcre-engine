@@ -21,6 +21,7 @@ import {
 import {
 	attentionReleaseAllows,
 	attentionSweepCard,
+	type DocAttention,
 	type ReleasedAttentionItem,
 	readActionableDocAttention,
 	releasedAttentionRows,
@@ -1011,16 +1012,15 @@ const warmRepliesColumn = (view: HomeView, userId: string, now: string) =>
 		: sql`'[]'::jsonb`;
 
 async function inboxDraftApprovals(
-	userId: string,
 	deliveries: (DraftDelivery & { doc_work_id: string | null })[],
-	writer: string | undefined,
-	approvedWork: readonly string[] | Promise<readonly string[]> | undefined,
+	approvedWork: SnapshotOptions["approvedWork"],
+	loadApprovedWork: SnapshotOptions["loadApprovedWork"],
 ) {
 	const approvals =
 		approvedWork !== undefined
 			? await approvedWork
-			: deliveries.some((draft) => draft.doc_work_id)
-				? await approvedReplyWork(writer, userId)
+			: loadApprovedWork && deliveries.some((draft) => draft.doc_work_id)
+				? await loadApprovedWork()
 				: [];
 	const held = new Set(
 		deliveries.flatMap(({ id, doc_work_id }) =>
@@ -1030,7 +1030,7 @@ async function inboxDraftApprovals(
 	return { approvals, held };
 }
 
-type SnapshotBundle = {
+export type SnapshotBundle = {
 	today: string;
 	steps: Step[];
 	deal_stakes: Record<string, HomeDealStakes>;
@@ -1168,43 +1168,76 @@ function snapshotBundleQuery(
 	`;
 }
 
+type SnapshotOptions = {
+	requireMailbox?: boolean;
+	hidden?:
+		| ReadonlySet<string>
+		| (() => Promise<ReadonlySet<string>>)
+		| undefined;
+	approvedWork?: readonly string[] | Promise<readonly string[]> | undefined;
+	// Read only when a delivery waits on Doc work.
+	loadApprovedWork?: () => Promise<readonly string[]>;
+	attentionOnly?: boolean;
+	doc?: Promise<DocAttention> | undefined;
+	bundle?: SnapshotBundle | undefined;
+};
+
+// One dashboard snapshot serves both the Home dashboard and the ranked desk.
+export async function readSnapshotBundle(
+	db: Transaction<DB>,
+	userId: string,
+	now: string,
+) {
+	const at = sql`${now}::timestamptz`;
+	const {
+		rows: [bundle],
+	} = await snapshotBundleQuery(
+		db,
+		userId,
+		"home-inbox.v6",
+		now,
+		homeDayAt(at),
+		at,
+		true,
+		null,
+	).execute(db);
+	return bundle;
+}
+
 async function readInboxSnapshot(
 	db: Transaction<DB>,
 	userId: string,
 	view: HomeView,
 	now: string,
-	writer?: string,
-	requireMailbox = false,
-	hidden?: ReadonlySet<string> | (() => Promise<ReadonlySet<string>>),
-	approvedWork?: readonly string[] | Promise<readonly string[]>,
-	attentionOnly = false,
+	{
+		requireMailbox = false,
+		hidden,
+		approvedWork,
+		loadApprovedWork,
+		attentionOnly = false,
+		doc: docPromise,
+		bundle: preread,
+	}: SnapshotOptions = {},
 ) {
 	const dashboard = view !== "list";
 	const limit = dashboard ? null : LIMIT + 1;
 	const at = sql`${now}::timestamptz`;
 	const day = homeDayAt(at);
-	// Run the independent writer-pool Doc attention read concurrently with the main reader snapshot.
-	const docPromise =
-		view === "home-inbox.v6" && !attentionOnly && writer
-			? readActionableDocAttention(writer, userId, now)
-			: undefined;
-	const [
-		{
-			rows: [bundle],
-		},
-		doc,
-	] = await Promise.all([
-		snapshotBundleQuery(
-			db,
-			userId,
-			view,
-			now,
-			day,
-			at,
-			dashboard,
-			limit,
-			attentionOnly,
-		).execute(db),
+	const [bundle, doc] = await Promise.all([
+		preread ??
+			snapshotBundleQuery(
+				db,
+				userId,
+				view,
+				now,
+				day,
+				at,
+				dashboard,
+				limit,
+				attentionOnly,
+			)
+				.execute(db)
+				.then(({ rows: [row] }) => row),
 		docPromise,
 	]);
 	const {
@@ -1222,7 +1255,7 @@ async function readInboxSnapshot(
 		knowledge: knowledgeRows = [],
 	} = bundle ?? {};
 	const [{ approvals, held }, resolvedHidden] = await Promise.all([
-		inboxDraftApprovals(userId, draft_deliveries, writer, approvedWork),
+		inboxDraftApprovals(draft_deliveries, approvedWork, loadApprovedWork),
 		typeof hidden === "function" ? hidden() : hidden,
 	]);
 	const preps =
@@ -1337,7 +1370,9 @@ async function readInboxSnapshot(
 	const mailProposals = new Set(mail.flatMap((card) => card.merged_source_ids));
 	const asks = formatPartnerAsks(askRows);
 	const knowledge =
-		view === "home-inbox.v6" ? formatHomeKnowledge(knowledgeRows) : [];
+		view === "home-inbox.v6" && !attentionOnly
+			? formatHomeKnowledge(knowledgeRows)
+			: [];
 	const items = [
 		...steps,
 		...updates.filter((item) => !cleared.has(item.item_id)),
@@ -1534,19 +1569,22 @@ export async function readHomeAttentionInbox(
 	db: Transaction<DB>,
 	userId: string,
 	at: string,
-	cleared?: ReadonlySet<string> | (() => Promise<ReadonlySet<string>>),
-	approvedWork?: readonly string[] | Promise<readonly string[]>,
+	cleared?: SnapshotOptions["hidden"],
+	approvedWork?: SnapshotOptions["approvedWork"],
+	bundle?: SnapshotBundle,
 ) {
 	const { items, attention, today, stepRows } = await readInboxSnapshot(
 		db,
 		userId,
 		"home-inbox.v6",
 		at,
-		undefined,
-		true,
-		cleared,
-		approvedWork,
-		true,
+		{
+			requireMailbox: true,
+			hidden: cleared,
+			approvedWork,
+			attentionOnly: true,
+			bundle,
+		},
 	);
 	const buildingSteps = new Set(
 		stepRows.filter((step) => step.property_id !== null).map((step) => step.id),
@@ -1606,17 +1644,18 @@ homeInbox.get("/home/inbox", (c) => {
 	}
 	return answerNextRead(c, view.verb, async (db, userId) => {
 		const writer = c.env.DATABASE_WRITER?.connectionString;
-		const readOnly = c.get("partnerSession")?.readOnly;
-		return readHomeInbox(
-			db,
-			userId,
-			view.view,
-			now,
-			readOnly ? undefined : writer,
-			false,
-			undefined,
-			readOnly ? approvedReplyWork(writer, userId) : undefined,
-		);
+		if (c.get("partnerSession")?.readOnly)
+			return readHomeInbox(db, userId, view.view, now, {
+				approvedWork: approvedReplyWork(writer, userId),
+			});
+		return readHomeInbox(db, userId, view.view, now, {
+			// The writer-pool Doc attention read runs beside the reader snapshot.
+			doc:
+				writer && view.view === "home-inbox.v6"
+					? readActionableDocAttention(writer, userId, now)
+					: undefined,
+			loadApprovedWork: () => approvedReplyWork(writer, userId),
+		});
 	});
 });
 
@@ -1697,6 +1736,13 @@ homeInbox.get("/home/mail-priorities", (c) => {
 	);
 });
 
+export async function actingOwner(tx: Transaction<DB>) {
+	const { owner } = await tx
+		.selectNoFrom(ACTING_USER.as("owner"))
+		.executeTakeFirstOrThrow();
+	return owner;
+}
+
 export async function homeDealDecisions(c: Context<NextSaveEnv>) {
 	const invalid = checkFields(new URL(c.req.url).searchParams, []);
 	if (invalid) return refuse(c, invalid);
@@ -1708,10 +1754,11 @@ export async function homeDealDecisions(c: Context<NextSaveEnv>) {
 			"job",
 			async (tx) => {
 				await stampNextSave(tx, c.get("stamp"));
-				const { owner } = await tx
-					.selectNoFrom(ACTING_USER.as("owner"))
-					.executeTakeFirstOrThrow();
-				return readHomeDealDecisions(tx, owner, new Date().toISOString());
+				return readHomeDealDecisions(
+					tx,
+					await actingOwner(tx),
+					new Date().toISOString(),
+				);
 			},
 		);
 		return c.json(result, 200, { "Cache-Control": "private, no-store" });

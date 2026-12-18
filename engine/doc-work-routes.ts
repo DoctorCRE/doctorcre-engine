@@ -1,5 +1,5 @@
 import { type Context, Hono } from "hono";
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	docWorkApproveRequest,
@@ -27,8 +27,10 @@ import {
 	type HomeNoteAttempt,
 	homeNoteAttemptsSql,
 } from "./home-doc-notes.ts";
+import type { SnapshotBundle } from "./home-inbox.ts";
 import { approvedReplyWorkSql } from "./home-inbox-review.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { markSentVerb } from "./opportunities/doc-weekly.ts";
@@ -58,40 +60,81 @@ async function readWork<T>(
 	}
 }
 
-async function readRankedOwnerBundle(
-	writer: string,
-	stamp: NextSaveEnv["Variables"]["stamp"],
+export async function readRankedOwnerReads(
+	ownerDb: Transaction<DB>,
 	at: string,
 	includeWeekly: boolean,
 ) {
-	return nextTransaction(writer, "job", async (ownerDb) => {
-		await stampNextSave(ownerDb, stamp);
-		const {
-			rows: [bundle],
-		} = await sql<{
-			attempts: HomeNoteAttempt[];
-			approved_work: string[];
-			ready_work: ReadyWorkRow[];
-			pending_letters: PendingLetter[];
-		}>`
-			select
-				coalesce((select jsonb_agg(to_jsonb(a)) from (${homeNoteAttemptsSql(at)}) a), '[]'::jsonb) as attempts,
-				coalesce((select array_agg(id) from (${approvedReplyWorkSql(ACTING_USER)}) w), '{}'::uuid[]) as approved_work,
-				coalesce((select jsonb_agg(to_jsonb(r)) from (${readyWorkSql(ACTING_USER, includeWeekly)}) r), '[]'::jsonb) as ready_work,
-				coalesce((select jsonb_agg(to_jsonb(l)) from (${pendingLettersSql()}) l), '[]'::jsonb) as pending_letters
-		`.execute(ownerDb);
-		const cleared = await clearedHomeNoteObjectives(
-			ownerDb,
-			bundle?.attempts ?? [],
-			at,
-		);
-		return {
-			cleared,
-			approvedWork: bundle?.approved_work ?? [],
-			readyWork: bundle?.ready_work ?? [],
-			pendingLetters: bundle?.pending_letters ?? [],
-		};
-	});
+	const {
+		rows: [bundle],
+	} = await sql<{
+		attempts: HomeNoteAttempt[];
+		approved_work: string[];
+		ready_work: ReadyWorkRow[];
+		pending_letters: PendingLetter[];
+	}>`
+		select
+			coalesce((select jsonb_agg(to_jsonb(a)) from (${homeNoteAttemptsSql(at)}) a), '[]'::jsonb) as attempts,
+			coalesce((select array_agg(id) from (${approvedReplyWorkSql(ACTING_USER)}) w), '{}'::uuid[]) as approved_work,
+			coalesce((select jsonb_agg(to_jsonb(r)) from (${readyWorkSql(ACTING_USER, includeWeekly)}) r), '[]'::jsonb) as ready_work,
+			coalesce((select jsonb_agg(to_jsonb(l)) from (${pendingLettersSql()}) l), '[]'::jsonb) as pending_letters
+	`.execute(ownerDb);
+	const cleared = await clearedHomeNoteObjectives(
+		ownerDb,
+		bundle?.attempts ?? [],
+		at,
+	);
+	return {
+		cleared,
+		approvedWork: bundle?.approved_work ?? [],
+		readyWork: bundle?.ready_work ?? [],
+		pendingLetters: bundle?.pending_letters ?? [],
+	};
+}
+
+type RankedOwnerReads = Awaited<ReturnType<typeof readRankedOwnerReads>>;
+
+// The ranked desk reads the partner's snapshot while Doc work loads under the owner's session.
+export async function readRankedDesk(
+	db: Transaction<DB>,
+	id: string,
+	partner: string,
+	at: string,
+	owner: Promise<RankedOwnerReads>,
+	includeWeekly: boolean,
+	snapshot?: SnapshotBundle,
+) {
+	const home = await readRankedHome(
+		db,
+		id,
+		partner,
+		at,
+		() => owner.then(({ cleared }) => cleared),
+		db,
+		{
+			includeWeekly,
+			approvedWork: () => owner.then(({ approvedWork }) => approvedWork),
+			readyWork: () => owner.then(({ readyWork }) => readyWork),
+			releaseSavepoints: false,
+			snapshot,
+		},
+	);
+	for (const letter of (await owner).pendingLetters)
+		home.items.push({
+			kind: "doc_work",
+			record: {
+				ref: { kind: "attention_item", id: letter.id },
+				label: letter.title,
+				href: "/",
+			},
+			rank_reason: "Approved. Mark sent after mailing.",
+			ball_user_id: id,
+			ball_display_name: null,
+			tier: null,
+			due_on: null,
+			days_late: null,
+		});
+	return home;
 }
 
 const workId = z.uuid().toLowerCase();
@@ -110,52 +153,18 @@ export const docWorkDecisionRoutes = new Hono<NextSaveEnv>()
 		try {
 			const at = new Date().toISOString();
 			// Run owner-RLS Doc queries concurrently with the partner-reader snapshot.
-			const ownerPromise = readRankedOwnerBundle(
-				writer,
-				c.get("stamp"),
-				at,
-				includeWeekly,
-			);
-			const [ownerData, ranked] = await Promise.all([
-				ownerPromise,
-				nextPartnerRead(reader, partner, async (db, id) => {
+			const owner = nextTransaction(writer, "job", async (ownerDb) => {
+				await stampNextSave(ownerDb, c.get("stamp"));
+				return readRankedOwnerReads(ownerDb, at, includeWeekly);
+			});
+			const [home] = await Promise.all([
+				nextPartnerRead(reader, partner, (db, id) => {
 					if (!id)
 						throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
-					const rankedHome = await readRankedHome(
-						db,
-						id,
-						partner,
-						at,
-						() => ownerPromise.then((owner) => owner.cleared),
-						db,
-						{
-							includeWeekly,
-							approvedWork: () =>
-								ownerPromise.then((owner) => owner.approvedWork),
-							readyWork: () => ownerPromise.then((owner) => owner.readyWork),
-							releaseSavepoints: false,
-						},
-					);
-					return { id, home: rankedHome };
+					return readRankedDesk(db, id, partner, at, owner, includeWeekly);
 				}),
+				owner,
 			]);
-			const home = ranked.home;
-			for (const letter of ownerData.pendingLetters) {
-				home.items.push({
-					kind: "doc_work",
-					record: {
-						ref: { kind: "attention_item", id: letter.id },
-						label: letter.title,
-						href: "/",
-					},
-					rank_reason: "Approved. Mark sent after mailing.",
-					ball_user_id: ranked.id,
-					ball_display_name: null,
-					tier: null,
-					due_on: null,
-					days_late: null,
-				});
-			}
 			return c.json(
 				home,
 				200,

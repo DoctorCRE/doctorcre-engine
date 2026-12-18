@@ -79,6 +79,7 @@ import { docVoiceRoutes } from "./doc-voice.ts";
 import { docWorkLinkRoutes, docWorkRoutes } from "./doc-work.ts";
 import { docWorkDecisionRoutes } from "./doc-work-routes.ts";
 import { heldStepReviews } from "./held-steps.ts";
+import { homeBoot } from "./home-boot.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeDealDecisions, homeInbox } from "./home-inbox.ts";
 import { homeMarks } from "./home-marks.ts";
@@ -304,6 +305,7 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", dealField)
 	.route("/", dealClosing)
 	.route("/", dealUpdate)
+	.route("/", homeBoot)
 	.route("/", homeDropReasons)
 	.route("/", homeInbox)
 	.route("/", homeToday)

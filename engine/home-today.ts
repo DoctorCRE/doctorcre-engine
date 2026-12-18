@@ -83,14 +83,14 @@ export async function isolate<T, F>(
 	db: Transaction<DB>,
 	read: () => Promise<T>,
 	fallback: F,
-	section: "calendar" | "meetings" | "reminders" = "calendar",
+	section = "calendar",
 ): Promise<T | F> {
 	await sql`savepoint today_section`.execute(db);
 	let result: T | F;
 	try {
 		result = await read();
 	} catch (error) {
-		console.warn("Calendar section unavailable", {
+		console.warn("Home section unavailable", {
 			section,
 			failure: failureKind(error),
 		});
