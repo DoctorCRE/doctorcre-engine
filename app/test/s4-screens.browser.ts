@@ -77,7 +77,7 @@ async function national(t: TestContext) {
   t.after(() => browser.close());
   const page = await browser.newPage();
   const source = await read("js/app.js");
-  await page.route("**/js/app.js", (route) =>
+  await page.route("**/js/app.js{,?v=*}", (route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: source + "\nglobalThis.s4App={state,startAgenda,advanceAgenda,finishAgenda};",
@@ -144,7 +144,7 @@ test("F06 Search works without a catch-up read", async (t) => {
   t.after(() => browser.close());
   const page = await browser.newPage();
   const source = await read("js/fixture-client.js");
-  await page.route("**/js/fixture-client.js", (route) =>
+  await page.route("**/js/fixture-client.js{,?v=*}", (route) =>
     route.fulfill({
       contentType: "text/javascript",
       body:

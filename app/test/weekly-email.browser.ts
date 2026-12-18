@@ -226,7 +226,7 @@ async function mountHarness(t: TestContext, width = 1280, height = 800) {
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
 
-  await page.route("**/js/weekly-slot.js", (route) =>
+  await page.route("**/js/weekly-slot.js{,?v=*}", (route) =>
     route.fulfill({ contentType: "application/javascript", body: bundle }),
   );
   const copies = makeFixtureCopies();

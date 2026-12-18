@@ -47,7 +47,7 @@ for (const width of [390, 1440])
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-      await page.route("**/js/app.js", (route) =>
+      await page.route("**/js/app.js{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
           body:

@@ -140,7 +140,7 @@ export async function runTaskScenario({ page, context, origin, task }) {
     }).observe({ type: 'largest-contentful-paint', buffered: true });
   });
   await page.exposeFunction('__recordTaskCall', name => reads.push(name));
-  await page.route('**/js/fixture-client.js', async route => {
+  await page.route('**/js/fixture-client.js{,?v=*}', async route => {
     const response = await route.fetch();
     let source = (await response.text()).replace('export async function createFixtureClient', 'async function originalFixtureClient');
     source += `\nexport async function createFixtureClient(options) {

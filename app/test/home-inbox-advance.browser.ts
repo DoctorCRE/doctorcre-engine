@@ -555,7 +555,7 @@ test("Checking a late receipt leaves the newer selection open even if Ask Doc ca
       return { status: 202, json: { conversation_id: id(323), turn_id: id(324) } };
     },
   });
-  await page.route("**/css/doc-chats.css", (route) => route.abort());
+  await page.route("**/css/doc-chats.css{,?v=*}", (route) => route.abort());
   const earlier = pane(page, "Confirm the earlier plan").getByRole("textbox", { name: "Ask Doc" });
   await earlier.fill("Wait for revised plans on Friday.");
   await page.getByRole("button", { name: "Leave note & clear" }).click();

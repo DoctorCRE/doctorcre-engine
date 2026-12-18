@@ -48,7 +48,7 @@ async function open(
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   if (!mapAvailable)
-    await page.route("**/tours/vendor/maplibre-gl-6.4.1/maplibre-gl.mjs", async (route) => {
+    await page.route("**/tours/vendor/maplibre-gl-6.4.1/maplibre-gl.mjs{,?v=*}", async (route) => {
       await holdMap;
       await route.abort();
     });

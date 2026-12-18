@@ -1413,7 +1413,7 @@ test("Doc link settings use engine sign-in", async (t) => {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     if (signIn === "carr") {
-      await page.route("**/js/notifications.js", async (route) => {
+      await page.route("**/js/notifications.js{,?v=*}", async (route) => {
         const response = await route.fetch();
         const source = await response.text();
         const end = /\.catch\(\(\)=>\{[^{}]*"Couldn't load Doc link settings\."\)\}\)/;

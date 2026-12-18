@@ -98,7 +98,7 @@ async function openBoard(page: Page, theme: "light" | "dark") {
     localStorage.setItem("dealroom-theme", mode);
   }, theme);
   await page.route("https://fonts.googleapis.com/**", (route) => route.fulfill({ status: 200, body: "" }));
-  await page.route("**/__test-axe.js", async (route) => {
+  await page.route("**/__test-axe.js{,?v=*}", async (route) => {
     await route.fulfill({ contentType: "application/javascript; charset=utf-8", body: await axeSource() });
   });
   await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {

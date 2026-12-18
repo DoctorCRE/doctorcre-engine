@@ -681,14 +681,14 @@ test('session revocation during the lazy walkthrough load does not expose or rem
   let release, loading;
   const held = new Promise(resolve => { release = resolve; });
   const requested = new Promise(resolve => { loading = resolve; });
-  await page.route('**/js/app-walkthrough.js', async route => { loading(); await held; await route.fallback(); });
+  await page.route('**/js/app-walkthrough.js{,?v=*}', async route => { loading(); await held; await route.fallback(); });
   await page.goto('http://localhost/?mode=live');
   await requested;
   await page.evaluate(async () => (await import('/js/private-session.js')).privateSession().revoke());
   release();
   await page.getByRole('heading', { name: 'Session ended', exact: true }).waitFor();
   assert.equal(await page.getByRole('dialog', { name: 'How DoctorCRE works', exact: true }).count(), 0);
-  await page.unroute('**/js/app-walkthrough.js');
+  await page.unroute('**/js/app-walkthrough.js{,?v=*}');
   await page.goto('http://localhost/?mode=live');
   await page.getByRole('dialog', { name: 'How DoctorCRE works', exact: true }).waitFor();
   assert.deepEqual(errors, []);

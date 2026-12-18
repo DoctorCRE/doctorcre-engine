@@ -20,7 +20,7 @@ for (const width of [390, 1440])
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
       // Keep board reads synthetic; exercise the real live writer at the form seam.
       const source = await readFile(new URL("../js/client.js", import.meta.url), "utf8");
-      await page.route("**/js/client.js", (route: Route) =>
+      await page.route("**/js/client.js{,?v=*}", (route: Route) =>
         route.fulfill({
           contentType: "text/javascript",
           body: `${source}

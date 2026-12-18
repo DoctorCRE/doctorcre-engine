@@ -30,7 +30,7 @@ async function open(t,width=1440){
 }
 test('V01 shared directory has neutral loading identity before its module starts', async t => {
   const { page } = await open(t);
-  await page.route('**/js/workspace-business.js', route => route.abort());
+  await page.route('**/js/workspace-business.js{,?v=*}', route => route.abort());
   await page.goto(`${origin}/vendors`);
   assert.equal(await page.title(), 'Records · DoctorCRE');
   assert.equal(await page.locator('#resultsTitle').textContent(), 'Records');

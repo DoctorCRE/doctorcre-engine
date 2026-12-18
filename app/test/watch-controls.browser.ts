@@ -48,12 +48,12 @@ async function mountedWatch(
           control.dispose();
       }),
   });
-  await page.route("**/*.js", async (route) => {
+  await page.route("**/*.js{,?v=*}", async (route) => {
     const path = new URL(route.request().url()).pathname.slice(1);
     const body = assets.get(path) ?? (await readFile(new URL(`../${path}`, import.meta.url)));
     await route.fulfill({ body, contentType: "text/javascript" });
   });
-  await page.route("**/*.mjs", async (route) =>
+  await page.route("**/*.mjs{,?v=*}", async (route) =>
     route.fulfill({
       body: await readFile(new URL(`../${new URL(route.request().url()).pathname.slice(1)}`, import.meta.url)),
       contentType: "text/javascript",

@@ -194,11 +194,11 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             localStorage.setItem(`doctorcre:today:${location.pathname}`, today);
             localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } }));
           }, today);
-          await page.route("**/js/app-shell.js", async (route) => {
+          await page.route("**/js/app-shell.js{,?v=*}", async (route) => {
             await shellModule.promise;
             await route.continue();
           });
-          await page.route(/\/js\/(pipeline|workspace-business)\.js$/, async (route) => {
+          await page.route(/\/js\/(pipeline|workspace-business)\.js(?:\?|$)/, async (route) => {
             await pageModule.promise;
             await route.continue();
           });
@@ -308,11 +308,14 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
       await t.test(`${screen.name}, ${failure}`, async (t) => {
         const page = await browser.newPage();
         t.after(() => page.close());
-        await page.route(`**${screen.entry}`, fail, { times: 1 });
+        await page.route(`**${screen.entry}{,?v=*}`, fail, { times: 1 });
 
         const destination = server.origin + screen.path;
         const response = await page.goto(destination);
-        assert.match((await response?.headerValue("content-security-policy")) ?? "", /; script-src 'self';/);
+        assert.match(
+          (await response?.headerValue("content-security-policy")) ?? "",
+          /; script-src 'self'(?: 'nonce-[A-Za-z0-9+/=]+')?;/,
+        );
         const reload = page.getByRole("button", { name: "Reload", exact: true });
         const message = page.getByRole("status").filter({ hasText: "This page couldn’t load." });
         const loading = page.getByRole("status").filter({ hasText: /^Loading…$/ });
@@ -360,7 +363,10 @@ test("A startup error offers Reload until the page mounts", async (t) => {
       );
 
       const [response, error] = await Promise.all([page.goto(destination), page.waitForEvent("pageerror")]);
-      assert.match((await response?.headerValue("content-security-policy")) ?? "", /; script-src 'self';/);
+      assert.match(
+        (await response?.headerValue("content-security-policy")) ?? "",
+        /; script-src 'self'(?: 'nonce-[A-Za-z0-9+/=]+')?;/,
+      );
       assert.equal(error.name, "TypeError");
       const message = page.getByRole("status").filter({ hasText: "This page couldn’t load." });
       const loading = page.getByRole("status").filter({ hasText: /^Loading…$/ });
@@ -398,7 +404,7 @@ test("A startup error offers Reload until the page mounts", async (t) => {
   await t.test("Clients mounts even if its editor import rejects", async (t) => {
     const page = await browser.newPage();
     t.after(() => page.close());
-    await page.route("**/js/ui-party-editor.generated.js", (route) => route.abort());
+    await page.route("**/js/ui-party-editor.generated.js{,?v=*}", (route) => route.abort());
     await Promise.all([
       page.goto(`${server.origin}/clients?mode=live&all=true`),
       page.waitForEvent("pageerror", (error) => error.message.includes("ui-party-editor.generated.js")),
@@ -431,7 +437,7 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
         details.resolve();
         await page.close();
       });
-      await page.route(/\/js\/(app-shell|pipeline)\.js$/, async (route) => {
+      await page.route(/\/js\/(app-shell|pipeline)\.js(?:\?|$)/, async (route) => {
         await modules.promise;
         await route.continue();
       });

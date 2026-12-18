@@ -1693,7 +1693,7 @@ for (const [name, query, message] of [
       if (new URL(request.url()).pathname === "/js/pipeline.js") boardScripts.push(request.url());
     });
     const scriptFailure = name === "offers Reload on script failure";
-    if (scriptFailure) await page.route("**/js/ui-monday-review-page.generated.js", (route) => route.abort());
+    if (scriptFailure) await page.route("**/js/ui-monday-review-page.generated.js{,?v=*}", (route) => route.abort());
 
     const response = await page.goto(`${origin}/deals?${query}`);
     assert.equal(required(response).status(), 200);

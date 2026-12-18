@@ -98,7 +98,7 @@ test("Lead opening and actions are separate accessible keyboard controls", async
   await page.getByRole("button", { name: "Show territory", exact: true }).click();
   await page.locator(".market-marker").first().waitFor();
   await page.locator('[data-expand-stage="new"]').click();
-  await page.route("**/__axe.js", (route) =>
+  await page.route("**/__axe.js{,?v=*}", (route) =>
     route.fulfill({ path: require.resolve("axe-core/axe.min.js"), contentType: "text/javascript" }),
   );
   await page.addScriptTag({ url: "http://localhost/__axe.js" });

@@ -16,7 +16,7 @@ for (const width of [1440, 390])
     const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
     const board = { ...workspace(), leads: [lead(1), lead(2), lead(3)] };
     await routeLeads(page, { getBoard: () => board });
-    await page.route("**/maplibre-gl.mjs", (route) =>
+    await page.route("**/maplibre-gl.mjs{,?v=*}", (route) =>
       route.fulfill({
         contentType: "text/javascript",
         body: `

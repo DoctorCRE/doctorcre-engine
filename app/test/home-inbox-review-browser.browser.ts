@@ -3266,7 +3266,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     await page.route("**/mcp", (route) =>
       route.fulfill({ json: { result: { content: [{ type: "text", text: "{}" }] } } }),
     );
-    const gate = await run.hold("**/js/app-walkthrough.js");
+    const gate = await run.hold("**/js/app-walkthrough.js{,?v=*}");
     await run.open(`/?mode=live`, { waitUntil: "domcontentloaded" });
     const account = page.getByRole("button", { name: "Joe: account and settings", exact: true });
     await account.click();
@@ -3947,7 +3947,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
           return route.fallback();
         });
       }
-      const style = "**/css/doc-chats.css";
+      const style = "**/css/doc-chats.css{,?v=*}";
       if (failDock) {
         await page.route(style, (route) => route.abort());
         await open("/deals?mode=live");

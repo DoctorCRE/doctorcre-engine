@@ -504,7 +504,7 @@ test('Search keeps typing entered while the page loads', async t => {
   t.after(() => releaseLayout());
   let layoutRequested;
   const layoutRequest = new Promise(resolve => { layoutRequested = resolve; });
-  await page.route('**/js/app-layout.js', async route => {
+  await page.route('**/js/app-layout.js{,?v=*}', async route => {
     layoutRequested();
     await layoutReady;
     await route.continue();
@@ -514,7 +514,7 @@ test('Search keeps typing entered while the page loads', async t => {
   t.after(() => releaseModule());
   let moduleRequested;
   const requested = new Promise(resolve => { moduleRequested = resolve; });
-  await page.route('**/js/search.js', async route => {
+  await page.route('**/js/search.js{,?v=*}', async route => {
     moduleRequested();
     await moduleReady;
     await route.continue();
@@ -560,8 +560,8 @@ for (const nativeMove of [true, false]) {
     const layoutRequest = new Promise(resolve => { layoutRequested = resolve; });
     const searchRequest = new Promise(resolve => { searchRequested = resolve; });
     t.after(() => { releaseLayout(); releaseSearch(); });
-    await page.route('**/js/app-layout.js', async route => { layoutRequested(); await layoutGate; await route.continue(); });
-    await page.route('**/js/search.js', async route => { searchRequested(); await searchGate; await route.continue(); });
+    await page.route('**/js/app-layout.js{,?v=*}', async route => { layoutRequested(); await layoutGate; await route.continue(); });
+    await page.route('**/js/search.js{,?v=*}', async route => { searchRequested(); await searchGate; await route.continue(); });
     await page.route('**/mcp', route => {
       const { id } = route.request().postDataJSON();
       return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify({ schema_version: 'search.v1', parties: [], deals: [] }) }] } } });
@@ -607,7 +607,7 @@ test('Fallback waits for composition to end after focus leaves', async t => {
   const gate = new Promise(resolve => { releaseLayout = resolve; });
   const requested = new Promise(resolve => { layoutRequested = resolve; });
   t.after(() => releaseLayout());
-  await page.route('**/js/app-layout.js', async route => { layoutRequested(); await gate; await route.continue(); });
+  await page.route('**/js/app-layout.js{,?v=*}', async route => { layoutRequested(); await gate; await route.continue(); });
   const navigation = page.goto(`${server.origin}/search?mode=fixture`);
   await requested;
   const input = page.locator('#searchQuery');

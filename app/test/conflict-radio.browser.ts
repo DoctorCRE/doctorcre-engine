@@ -28,7 +28,7 @@ for (const width of [1280, 390])
       t.after(() => browser.close());
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
       const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-      await page.route("**/js/app.js", (route) =>
+      await page.route("**/js/app.js{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
           body: source + "\nglobalThis.radioTest={showConflict,nextStepForm,state};",

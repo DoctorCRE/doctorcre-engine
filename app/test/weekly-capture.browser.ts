@@ -88,7 +88,7 @@ async function openRecorderPage(t: TestContext, options: { failParts?: boolean }
 
   const inputId = "00000000-0000-4000-8000-000000000101";
 
-  await page.route("**/harness.js", (route) =>
+  await page.route("**/harness.js{,?v=*}", (route) =>
     route.fulfill({
       body: bundle,
       contentType: "text/javascript; charset=utf-8",

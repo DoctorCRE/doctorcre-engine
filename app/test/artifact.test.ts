@@ -49,6 +49,11 @@ function flipByte(bytes: Buffer, index: number) {
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const COMMIT = "1".repeat(40);
+const sourcePage = (deployed: string) =>
+  deployed
+    .replace(/<script type="importmap">.*?<\/script>/, "")
+    .replace(/<link rel="modulepreload"[^>]+>\n/g, "")
+    .replace(/\?v=[0-9a-f]{16}"/g, '"');
 
 test("Deal Room forms ship separately from the shared UI with one React runtime", async (t) => {
   const outDir = await temporaryDirectory("doctorcre-form-bundle-", t);
@@ -91,17 +96,14 @@ test("the static artifact rebuild is byte-for-byte reproducible", async (t) => {
   );
   const home = await readFile(join(first, "site", "workspace.html"), "utf8");
   assert.match(home, /<link rel="modulepreload" href="\/js\/ui-shared-/);
-  for (const [, module] of home.matchAll(/<link rel="modulepreload" href="\/([^" ]+)"/g))
+  for (const [, module] of home.matchAll(/<link rel="modulepreload" href="\/([^"? ]+)(?:\?v=[0-9a-f]{16})?"/g))
     assert.ok(a.manifest.files.some((file) => file.path === module));
-  assert.equal(
-    home.replace(/<link rel="modulepreload"[^>]+>\n/g, ""),
-    await readFile(join(ROOT, "workspace.html"), "utf8"),
-  );
+  assert.equal(sourcePage(home), await readFile(join(ROOT, "workspace.html"), "utf8"));
   const leads = await readFile(join(first, "site", "leads.html"), "utf8");
   for (const deep of ["js/visibility-poll.mjs", "js/leads-client.js", "js/app-layout.js"])
     assert.match(
       leads,
-      new RegExp(`<link rel="modulepreload" href="/${deep}">`),
+      new RegExp(`<link rel="modulepreload" href="/${deep}\\?v=[0-9a-f]{16}">`),
       `Leads fetches ${deep} in the first wave`,
     );
   const shellCss = await readFile(join(first, "site", "css", "app-shell.css"), "utf8");
@@ -155,12 +157,7 @@ test("every contracted page is present in the deployment and archive", async (t)
     );
     const source = await readFile(join(ROOT, path));
     const deployed = await readFile(join(outDir, "site", path), "utf8");
-    assert.equal(
-      ["workspace.html", "leads.html"].includes(path)
-        ? deployed.replace(/<link rel="modulepreload"[^>]+>\n/g, "")
-        : deployed,
-      source.toString(),
-    );
+    assert.equal(sourcePage(deployed), source.toString());
   }
 });
 
@@ -334,7 +331,7 @@ test("verification refuses stale deployment output and provider preparation rest
   );
   await assert.rejects(readFile(join(outDir, "site", "marker.sh")), /ENOENT/);
   assert.equal(
-    (await readFile(join(outDir, "site", "workspace.html"), "utf8")).replace(/<link rel="modulepreload"[^>]+>\n/g, ""),
+    sourcePage(await readFile(join(outDir, "site", "workspace.html"), "utf8")),
     await readFile(join(root, "workspace.html"), "utf8"),
   );
 });

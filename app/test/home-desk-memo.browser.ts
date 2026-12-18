@@ -309,7 +309,7 @@ const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 async function installAxe(page: Page) {
   const app = new URL(page.url()).origin;
-  await page.route("**/__axe.js", (route) => route.fulfill({ path: axePath, contentType: "text/javascript" }));
+  await page.route("**/__axe.js{,?v=*}", (route) => route.fulfill({ path: axePath, contentType: "text/javascript" }));
   await page.addScriptTag({ url: `${app}/__axe.js` });
 }
 

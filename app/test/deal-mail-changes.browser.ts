@@ -95,7 +95,7 @@ test("email and attached file terms stay side by side until the partner chooses 
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       try {
-        await page.route("**/mail-changes.js", (route) =>
+        await page.route("**/mail-changes.js{,?v=*}", (route) =>
           route.fulfill({ contentType: "application/javascript", body: bundle }),
         );
         await componentDocument(page, server.url, {

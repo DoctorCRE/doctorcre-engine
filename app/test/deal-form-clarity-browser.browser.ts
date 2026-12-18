@@ -35,7 +35,7 @@ for (const width of [390, 1280])
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-      await page.route("**/js/app.js", (route) =>
+      await page.route("**/js/app.js{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
           body: `${source}\nglobalThis.clarityApp={state,loadHome,addAccountForm,addMarketDealForm,showConflict};`,
@@ -243,7 +243,7 @@ for (const width of [390, 1280])
       assert.equal(await page.locator("#formDialog").isVisible(), false);
       assert.equal(await page.locator('[name="confirm_separate"]').count(), 0);
       const clientSource = await readFile(new URL("../js/client.js", import.meta.url), "utf8");
-      await page.route("**/js/client.js", (route) =>
+      await page.route("**/js/client.js{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
           body:
