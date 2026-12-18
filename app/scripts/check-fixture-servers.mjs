@@ -331,7 +331,7 @@ export async function checkFixtureServers(root = fileURLToPath(new URL('../', im
     }
   }
   for (const [file, result] of results) {
-    if (file === transport || result.imports.some(path => /(?:fixture-http)\.mjs$/.test(path))
+    if (file === transport || result.imports.some(path => /(?:fixture-http)\.ts$/.test(path))
       || result.errors.some(error => /Server construction|raw server|Bun server/.test(error))) checkGraph(file);
   }
   return [...new Set(errors)];

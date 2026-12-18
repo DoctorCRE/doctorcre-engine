@@ -429,8 +429,8 @@ async function verifyCommittedSource(
         (ROOT_FILES.includes(path) ||
           UI_SOURCE_EXTRAS.has(path) ||
           isSharedSource(path) ||
-          path.startsWith(UI_SOURCE + "/") ||
-          ROOT_DIRECTORIES.some((directory) => path.startsWith(directory + "/")) ||
+          path.startsWith(`${UI_SOURCE}/`) ||
+          ROOT_DIRECTORIES.some((directory) => path.startsWith(`${directory}/`)) ||
           (!path.includes("/") && path.endsWith(".html"))),
     )
     .sort();
