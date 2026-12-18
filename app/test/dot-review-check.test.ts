@@ -116,7 +116,8 @@ function isSearchModelModule(value: unknown): value is SearchModelModule {
   );
 }
 const searchModelModule: unknown = await import(import.meta.resolve("../src/ui/js/search-model.ts"));
-if (!isSearchModelModule(searchModelModule)) throw new Error("Missing expected exports from ../src/ui/js/search-model.ts");
+if (!isSearchModelModule(searchModelModule))
+  throw new Error("Missing expected exports from ../src/ui/js/search-model.ts");
 const { usesLegacyRelationScope, validSearchRecords } = searchModelModule;
 
 type LiveClientModule = {

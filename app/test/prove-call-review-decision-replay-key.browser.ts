@@ -57,7 +57,10 @@ test("exact proof CLI executes manifest-selected bytes and rejects invalid evide
     >();
     for (const [path, bytes] of selected)
       routes.set("/" + path, {
-        body: mode === "hash" || (mode === "adapter-hash" && path === "js/ui-live-client.generated.js") ? "wrong asset" : bytes,
+        body:
+          mode === "hash" || (mode === "adapter-hash" && path === "js/ui-live-client.generated.js")
+            ? "wrong asset"
+            : bytes,
         contentType: "text/javascript",
         status: mode === "missing" ? 404 : 200,
       });

@@ -1,9 +1,9 @@
 import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "./js/live-client.ts";
 import { dom } from "./dom.ts";
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
+import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "./js/live-client.ts";
 import { pageScroller } from "./js/touch-layout.ts";
 import { parseReviewFacts, type ReviewFacts, reviewFactLines } from "./monday-review-facts.ts";
 import { mondayStepDraft } from "./monday-step-draft";

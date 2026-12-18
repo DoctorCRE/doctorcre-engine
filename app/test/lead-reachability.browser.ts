@@ -67,7 +67,7 @@ test("views, keyboard selection, refresh, source change and retirement at both w
     )
   ).get(mapPath.slice(1));
   assert.ok(built);
-  assets.set(mapPath, { ...mapScript, body: built });
+  assets.set(mapPath, { ...mapScript, body: Buffer.from(built) });
   const server = await startWorkerFixture({
     assets,
     env: {

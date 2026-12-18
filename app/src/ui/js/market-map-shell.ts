@@ -33,7 +33,9 @@ const distribution = new URL("../tours/vendor/maplibre-gl-6.4.1/", import.meta.u
 // A variable specifier keeps the vendored engine out of every bundle that imports this shell.
 const engine = "../tours/vendor/maplibre-gl-6.4.1/maplibre-gl.mjs";
 // Each caller declares the part of the vendored MapLibre API it uses.
-const loadVendoredMapLibre = <G>(): Promise<G> => import(new URL(engine, import.meta.url).href);
+function loadVendoredMapLibre<G>(): Promise<G> {
+  return import(new URL(engine, import.meta.url).href);
+}
 
 function addStylesheet(doc: Document) {
   const stylesheet = new URL("maplibre-gl.css", distribution).pathname;

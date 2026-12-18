@@ -165,7 +165,10 @@ test("shared UI js helpers emit 1-to-1 without pulling split chunks into lightwe
   }
 
   const deadlineGraph = await staticDependencies("js/ui-deal-timeline.generated.js");
-  assert.ok(deadlineGraph.size < 20, `ui-deal-timeline.generated.js static graph (${deadlineGraph.size}) stays under 20 assets`);
+  assert.ok(
+    deadlineGraph.size < 20,
+    `ui-deal-timeline.generated.js static graph (${deadlineGraph.size}) stays under 20 assets`,
+  );
   assert.deepEqual(
     [...deadlineGraph].filter((path) => /^js\/ui-shared-.*\.generated\.js$/.test(path)),
     [],
