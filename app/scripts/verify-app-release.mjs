@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -264,16 +265,39 @@ function resolveModuleSpecifier(specifier, importerUrl, origin, importMap) {
   return mapped.origin === origin ? mapped : null;
 }
 
-async function readAssetAttempt(url, get, readBody) {
+function contentToken(url) {
+  const token = url.searchParams.get('v');
+  return token && /^[0-9a-f]{16}$/.test(token) ? token : undefined;
+}
+
+async function readScript(response, url, readBody, providerVersion) {
+  const versions = serverTimingVersions(response.headers.get('server-timing'));
+  if (providerVersion !== undefined && versions.length > 0 && !versions.includes(providerVersion)) {
+    await response.body?.cancel();
+    return { stale: `expected provider version ${providerVersion}, observed ${versions.at(-1)}` };
+  }
+  const expected = contentToken(url);
+  if (!expected && !readBody) {
+    await response.body?.cancel();
+    return { body: '' };
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (expected) {
+    const observed = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+    if (observed !== expected) return { stale: `expected content token ${expected}, observed ${observed}` };
+  }
+  return { body: readBody ? new TextDecoder().decode(bytes) : '' };
+}
+
+async function readAssetAttempt(url, get, readBody, providerVersion) {
   try {
     const response = await get(url);
     const status = response.status;
     const retryAfter = retryAfterMs(response.headers.get('retry-after'));
     const contentType = response.headers.get('content-type') || '';
     if (status === 200 && /javascript/i.test(contentType)) {
-      const body = readBody ? await response.text() : '';
-      if (!readBody) await response.body?.cancel();
-      return { ok: true, body };
+      const { body, stale } = await readScript(response, url, readBody, providerVersion);
+      return stale ? { ok: false, status, stale, retryAfter } : { ok: true, body };
     }
     await response.body?.cancel();
     return { ok: false, status, contentType, retryAfter };
@@ -282,18 +306,19 @@ async function readAssetAttempt(url, get, readBody) {
   }
 }
 
-async function fetchScriptAsset(url, { get, staging, pause, random, readBody }) {
+async function fetchScriptAsset(url, { get, staging, pause, random, readBody, providerVersion }) {
   const path = assetKey(url);
   const label = `App /status asset ${path}`;
   let last = {};
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const result = await readAssetAttempt(url, get, readBody);
+    const result = await readAssetAttempt(url, get, readBody, providerVersion);
     if (result.ok) return result.body;
     last = result;
     checkRefusal(result.status, staging, label);
     if (attempt === MAX_ATTEMPTS - 1) break;
     await pause(retryDelay(attempt, result.retryAfter, random, label));
   }
+  if (last.stale) throw new Error(`${label} stayed stale after ${MAX_ATTEMPTS} reads (${last.stale})`);
   if (last.status === 200) {
     throw new Error(`${label} did not serve JavaScript (HTTP 200, content-type ${last.contentType || 'missing'})`);
   }
@@ -353,7 +378,7 @@ export async function verifyAppPages(base, {
   const staging = environment === 'staging';
   const statusUrl = new URL('/status', base);
   const statusHtml = await fetchStatusHtml(statusUrl, { get, staging, providerVersion, pause, random });
-  await verifyStatusAssets(statusHtml, statusUrl, { get, staging, pause, random });
+  await verifyStatusAssets(statusHtml, statusUrl, { get, staging, pause, random, providerVersion });
   const pages = environment === 'production' ? ['/deals', '/leads', '/invoices', '/relationships', '/doc-chats'] : ['/deals'];
   for (const page of pages) {
     let target = new URL(page, base);
