@@ -10,7 +10,7 @@ type MaybePromise<T> = T | Promise<T>;
 
 const { handleDoctorcreRequest } = moduleExports<{
   handleDoctorcreRequest(request: Request, env: Record<string, unknown>): Promise<Response>;
-}>(await import("../src/worker.js"), { handleDoctorcreRequest: "function" });
+}>(await import("../src/worker.ts"), { handleDoctorcreRequest: "function" });
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 

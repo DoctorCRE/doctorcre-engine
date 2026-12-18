@@ -36,7 +36,7 @@ function isWorkerModule(value: unknown): value is WorkerModule {
     typeof value.handleDoctorcreRequest === "function"
   );
 }
-const workerModule: unknown = await import(import.meta.resolve("../src/worker.js"));
+const workerModule: unknown = await import(import.meta.resolve("../src/worker.ts"));
 if (!isWorkerModule(workerModule)) throw new Error("Missing handleDoctorcreRequest");
 const { handleDoctorcreRequest } = workerModule;
 

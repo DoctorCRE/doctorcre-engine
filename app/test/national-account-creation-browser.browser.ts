@@ -8,7 +8,7 @@ import { moduleExports, required } from "./test-values.ts";
 
 const { handleDoctorcreRequest } = moduleExports<{
   handleDoctorcreRequest(request: Request, env: Record<string, unknown>): Promise<Response>;
-}>(await import("../src/worker.js"), { handleDoctorcreRequest: "function" });
+}>(await import("../src/worker.ts"), { handleDoctorcreRequest: "function" });
 
 for (const width of [390, 1440])
   for (const theme of ["light", "dark"] as const)

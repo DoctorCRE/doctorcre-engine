@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 
 const origin = "https://app.example.test";
 const link = "/auth/agent-verify?code=example-code";

@@ -33,7 +33,7 @@ const {
       },
     ): Promise<Response>;
   };
-} = await import(new URL("../src/worker.js", import.meta.url).href);
+} = await import(new URL("../src/worker.ts", import.meta.url).href);
 const {
   openEngineClientWebsite,
   renderClientPortalLink,

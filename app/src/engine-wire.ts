@@ -27,7 +27,7 @@ const boardVersions = ["version", "base_version"] as const satisfies (keyof Boar
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-export const isEngineDealDetail = (detail: unknown): boolean =>
+export const isEngineDealDetail = (detail: unknown): detail is Record<string, unknown> =>
   record(detail) && Array.isArray(detail.email_follow_ups);
 
 function boardRows(value: unknown): value is Partial<BoardRow>[] {

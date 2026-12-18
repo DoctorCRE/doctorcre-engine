@@ -46,7 +46,7 @@ const {
     request: Request,
     env: { WORKSPACE_COMMAND_CENTER_READ_ENABLED: string; PARTNER_APP: Binding; ASSETS: Binding },
   ): Promise<Response>;
-} = await import(new URL("../src/worker.js", import.meta.url).href);
+} = await import(new URL("../src/worker.ts", import.meta.url).href);
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 const { appShellMarkup }: { appShellMarkup(path: string): string } = await import(

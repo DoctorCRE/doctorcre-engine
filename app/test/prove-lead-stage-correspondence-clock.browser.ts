@@ -10,7 +10,7 @@ import { init, parse } from "es-module-lexer";
 import type { Page } from "playwright";
 import type { Descriptor } from "../scripts/fixture-http.ts";
 import { startFixture } from "../scripts/fixture-http.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 import type { routeLeads as routeLeadsFixture } from "./leads-browser-fixture.ts";
 import { moduleExports, required } from "./test-values.ts";

@@ -6,7 +6,7 @@ import type { Page } from "playwright";
 import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 

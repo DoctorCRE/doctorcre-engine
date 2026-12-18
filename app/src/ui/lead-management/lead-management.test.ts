@@ -18,7 +18,7 @@ import type {
   LeadSops,
 } from "../../../../shared/lead-management-wire.ts";
 import { FixtureHtmlRewriter } from "../../../test/fixtures/worker-html.ts";
-import worker from "../../worker.js";
+import worker from "../../worker.ts";
 import { createLeadClient, createOpportunityClient } from "./client.ts";
 import type { mountLeadHub } from "./hub.tsx";
 import type { OutcomesView } from "./outcomes-view.tsx";

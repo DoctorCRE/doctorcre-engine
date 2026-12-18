@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import worker from "../../src/worker.js";
+import worker from "../../src/worker.ts";
 
 // The worker declaration omits binding-only environments used by its runtime.
 const fetchWorker = worker.fetch as typeof worker.fetch &

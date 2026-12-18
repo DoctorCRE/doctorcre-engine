@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
 import { init, parse } from "es-module-lexer";
 import { ClientLint } from "../scripts/client-lint-rules.ts";
 import { isUiAsset, uiAssets, uiBundle } from "../scripts/ui-bundle.ts";
@@ -50,6 +51,17 @@ test("lead guidance loads without unrelated page UI and shares the React runtime
   assert.ok(!source.includes("Inbox unavailable."));
   const shared = [...leads].filter((path) => forms.has(path));
   assert.ok(shared.length > 0, "one shared React runtime");
+});
+
+test("the public shell bootstrap registers the app service worker as a classic script", async () => {
+  const source = required((await uiAssets(readSource)).get("public-shell/bootstrap.js")).toString();
+  assert.ok(isUiAsset("public-shell/bootstrap.js"));
+  const registered: string[] = [];
+  vm.runInNewContext(source, {
+    navigator: { serviceWorker: { register: async (url: string) => registered.push(url) } },
+  });
+  assert.deepEqual(registered, ["/sw.js"]);
+  assert.doesNotThrow(() => vm.runInNewContext(source, { navigator: {} }));
 });
 
 test("generated UI files bypass source checks even after their entry is retired", async () => {

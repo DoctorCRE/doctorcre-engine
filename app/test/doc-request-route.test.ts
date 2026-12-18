@@ -45,7 +45,7 @@ function isWorker(value: unknown): value is Worker {
     typeof value.handleDoctorcreRequest === "function"
   );
 }
-const worker: unknown = await import("../src/worker.js");
+const worker: unknown = await import("../src/worker.ts");
 if (!isWorker(worker) || !isNavigation(navigation) || !isDeepLinkModule(deepLinkModule) || !isRoutes(routeModule)) {
   throw new Error("Missing Doc route test exports");
 }

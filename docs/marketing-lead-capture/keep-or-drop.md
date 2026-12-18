@@ -21,7 +21,7 @@ At the pin, a tracked link records a click and redirects to any `https` address.
 | `verifyTurnstile`                | Checks `success`, `hostname`, `cdata` and the fixed action `portal_magic_link` with a 5-second timeout (`engine/client-portal/turnstile.ts`).                      | Keep. The action becomes a parameter; the portal passes its current constant.                                                   |
 | Portal sign-in gates             | Origin check, keyed IP digest, `PORTAL_SIGN_IN_LIMIT` (10 per 60 s), sealed form cookie nonce, Turnstile, then fields (`engine/client-portal/sign-in.ts:74`).      | Keep unchanged. The inquiry submit copies the gate order with its own binding, widget and secret (D-4, Q4).                     |
 | `ClientPortal` entrypoint        | A `WorkerEntrypoint` the App reaches by service binding (`engine/client-portal/entrypoint.ts`, `engine/worker-entry.ts:45`).                                       | Keep. Adds a sibling `MarketingInquiry` entrypoint (D-3).                                                                       |
-| Share host                       | `handleShareHost` treats the first path segment as a website slug, else falls back to the legacy share Worker (`app/src/share-host.js`).                           | Keep. `/inquire/*` is checked first and forwarded to `MARKETING_INQUIRY` (MI-3).                                                |
+| Share host                       | `handleShareHost` treats the first path segment as a website slug, else falls back to the legacy share Worker (`app/src/share-host.ts`).                           | Keep. `/inquire/*` is checked first and forwarded to `MARKETING_INQUIRY` (MI-3).                                                |
 | Leads board                      | Unclaimed is `owner_user_id is null`; `new_from_email` flags email leads (`engine/leads/board.ts:228`).                                                            | Keep. Adds `inquiry` and `new_inquiry` to each row (MI-8).                                                                      |
 | Paid ads month read              | Counts leads per ad from `marketing_attribution` joined to `tracked_link.ad_id` (`engine/marketing/ads/routes.ts:645`).                                            | Keep unchanged. New inquiry leads count with no query change.                                                                   |
 | `marketing_week` demand          | Returns `links` with human clicks and every `attributions` row (`schema/next.sql:8662`).                                                                           | Keep. Adds `inquiries` counts without contact details (MI-9).                                                                   |
@@ -64,7 +64,7 @@ K-portal-entrypoint|engine|present|engine/worker-entry.ts|export \{ ClientPortal
 K-rate-limit-binding|engine|present|wrangler.jsonc|"name": "PORTAL_SIGN_IN_LIMIT"
 K-turnstile-secret|engine|present|wrangler.jsonc|"PORTAL_TURNSTILE_SECRET"
 K-share-origin-var|engine|present|wrangler.jsonc|"CLIENT_WEBSITE_ORIGIN"
-K-share-host|engine|present|app/src/share-host.js|export async function handleShareHost
+K-share-host|engine|present|app/src/share-host.ts|export async function handleShareHost
 K-portal-service|engine|present|app/wrangler.jsonc|"entrypoint": "ClientPortal"
 K-board-email-flag|engine|present|engine/leads/board.ts|as new_from_email
 K-screen-leads-email|engine|present|docs/screens/leads.md|^## Leads from email
@@ -78,7 +78,7 @@ N-slug-reserved|engine|absent|schema/next.sql|deal_client_website_slug_not_inqui
 N-inquiry-entrypoint|engine|absent|engine/worker-entry.ts|MarketingInquiry
 N-inquiry-limit|engine|absent|wrangler.jsonc|INQUIRY_SUBMIT_LIMIT
 N-inquiry-widget|engine|absent|wrangler.jsonc|INQUIRY_TURNSTILE
-N-share-inquire|engine|absent|app/src/share-host.js|inquire
+N-share-inquire|engine|absent|app/src/share-host.ts|inquire
 N-app-binding|engine|absent|app/wrangler.jsonc|MARKETING_INQUIRY
 N-board-inquiry-flag|engine|absent|engine/leads/board.ts|new_inquiry
 N-partner-routes|engine|absent|engine/worker.ts|marketingInquiries

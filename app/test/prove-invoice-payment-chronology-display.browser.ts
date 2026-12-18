@@ -12,7 +12,7 @@ import { validInvoiceTracker } from "../js/invoice-tracker-model.js";
 import { routeContract } from "../js/routes.js";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { uiAssets } from "../scripts/ui-bundle.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 import { assertProofDeadlineCleanup } from "./proof-browser-harness.ts";
 

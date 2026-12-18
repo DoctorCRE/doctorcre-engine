@@ -6,7 +6,7 @@ import test, { describe } from "node:test";
 import { expect } from "@playwright/test";
 import axe from "axe-core";
 import type { Locator, Page, Response, Route } from "playwright";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { animationsSettled } from "./browser-harness.ts";
 import { scenario } from "./browser-scenario.ts";
 import { controlFloor } from "./control-floor.ts";

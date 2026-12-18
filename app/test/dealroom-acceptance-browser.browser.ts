@@ -24,7 +24,7 @@ const {
     env: Record<string, unknown>,
     context?: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<Response>;
-} = await import(import.meta.resolve("../src/worker.js"));
+} = await import(import.meta.resolve("../src/worker.ts"));
 
 import type { Locator, Page, Route } from "playwright";
 import {

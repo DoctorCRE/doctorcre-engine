@@ -21,6 +21,7 @@ mobile-a11y-evidence/
 /.e2e/
 /playwright/.auth/
 
+/public-shell/bootstrap.js
 /public-shell/sw.js
 /tours/day-sw.js
 

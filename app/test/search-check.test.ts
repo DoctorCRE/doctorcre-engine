@@ -80,8 +80,8 @@ type WorkerModule = {
 function isWorkerModule(value: unknown): value is WorkerModule {
   return typeof value === "object" && value !== null && "default" in value && isSearchWorker(value.default);
 }
-const workerModule: unknown = await import("../src/worker.js");
-if (!isWorkerModule(workerModule)) throw new Error("Missing expected exports from ../src/worker.js");
+const workerModule: unknown = await import("../src/worker.ts");
+if (!isWorkerModule(workerModule)) throw new Error("Missing expected exports from ../src/worker.ts");
 const { default: worker } = workerModule;
 
 type SearchPageModule = {

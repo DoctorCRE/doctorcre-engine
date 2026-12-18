@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { after, before, mock, type TestContext, test } from "node:test";
-import appWorker from "../app/src/worker.js";
 import { docWorkWeeklyMediaType } from "../shared/doc-work.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
+import { loadAppWorker } from "./test-app-worker.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
+
+const appWorker = await loadAppWorker();
 
 const origin = "https://app.example.test";
 const secret = randomBytes(32).toString("hex");

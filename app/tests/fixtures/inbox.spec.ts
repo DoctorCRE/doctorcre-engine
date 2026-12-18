@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildArtifact } from "../../scripts/artifact.ts";
 import { temporaryDirectory } from "../../scripts/temp-directory.ts";
-import worker from "../../src/worker.js";
+import worker from "../../src/worker.ts";
 import { ownedServer as startFixtureServer } from "../../test/fixture-probe.ts";
 import { homeReminder, homeReminderDashboard } from "../../test/fixtures/home-reminder.ts";
 

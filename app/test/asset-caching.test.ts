@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { buildArtifact } from "../scripts/artifact.ts";
 import { versionAssets } from "../scripts/asset-versions.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 

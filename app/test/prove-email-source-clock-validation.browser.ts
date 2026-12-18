@@ -8,7 +8,7 @@ import test, { type TestContext } from "node:test";
 import { z } from "zod";
 import { readAppRelease } from "../scripts/app-release-reader.ts";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
-import worker from "../src/worker.js";
+import worker from "../src/worker.ts";
 
 const root = resolve(".");
 const source = await readFile("js/email-source-line.js");

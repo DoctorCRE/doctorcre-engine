@@ -592,7 +592,7 @@ async function main() {
 	command("npm", "--prefix", "app", "run", "build");
 	command(
 		"app/node_modules/.bin/esbuild",
-		"app/src/worker.js",
+		"app/src/worker.ts",
 		"--bundle",
 		"--format=esm",
 		`--outfile=${join(work, "app.js")}`,

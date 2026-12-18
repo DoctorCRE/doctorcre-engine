@@ -176,9 +176,15 @@ export const UI_ENTRIES: Record<string, string> = {
 };
 const LIVE_CHANNEL_ENTRY = "ui-live-channel";
 const LIVE_CHANNEL = `${UI_SOURCE}/${UI_ENTRIES[LIVE_CHANNEL_ENTRY]}`;
-const WORKERS = { "public-shell/sw.js": "service-worker", "tours/day-sw.js": "tour-day-sw" } as const;
-export const UI_WORKER_ASSETS = Object.keys(WORKERS);
-export const isUiAsset = (path: string) => Object.hasOwn(WORKERS, path) || /^js\/ui-[^/]*\.generated\.js$/.test(path);
+// Service workers and the public shell load these by a fixed URL as classic scripts.
+const CLASSIC_SCRIPTS = {
+  "public-shell/sw.js": "worker/service-worker",
+  "tours/day-sw.js": "worker/tour-day-sw",
+  "public-shell/bootstrap.js": "public-shell-bootstrap",
+} as const;
+export const UI_SCRIPT_ASSETS = Object.keys(CLASSIC_SCRIPTS);
+export const isUiAsset = (path: string) =>
+  Object.hasOwn(CLASSIC_SCRIPTS, path) || /^js\/ui-[^/]*\.generated\.js$/.test(path);
 const TOURS = `${UI_SOURCE}/tours/`;
 const SHARED_JS = `${UI_SOURCE}/js/`;
 const isSharedJsEntry = (path: string) => path.startsWith("js/");
@@ -200,7 +206,7 @@ export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buff
   const sharedJsEntries = entryList.filter(([, path]) => isSharedJsEntry(path));
   const splitEntries = entryList.filter(([name, path]) => !STANDALONE_UI_ENTRIES.has(name) && !isSharedJsEntry(path));
   // Run independent esbuild passes concurrently; shared src/ui/js helpers emit 1-to-1 outside the splitting graph so lightweight pages stay within their asset budgets, and the PDF worker skips full minify on pre-minified pdfjs-dist.
-  const [result, sharedJsResult, standaloneResults, portalDeal, ...workers] = await Promise.all([
+  const [result, sharedJsResult, standaloneResults, portalDeal, ...scripts] = await Promise.all([
     buildUi(
       readSource,
       {
@@ -231,8 +237,8 @@ export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buff
       ),
     ),
     uiBundle(readSource, PORTAL_DEAL),
-    ...Object.values(WORKERS).map((name) =>
-      buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/${name}.ts`], format: "iife" }),
+    ...Object.values(CLASSIC_SCRIPTS).map((source) =>
+      buildUi(readSource, { entryPoints: [`${UI_SOURCE}/${source}.ts`], format: "iife" }),
     ),
   ]);
   const assets = new Map(
@@ -247,9 +253,9 @@ export async function uiAssets(readSource: ReadSource): Promise<Map<string, Buff
     if (bundle) assets.set(`js/${name}.generated.js`, bundle);
   });
   assets.set(PORTAL_DEAL_ASSET, portalDeal);
-  UI_WORKER_ASSETS.forEach((path, index) => {
-    const worker = workers[index];
-    if (worker) assets.set(path, onlyOutput(worker));
+  UI_SCRIPT_ASSETS.forEach((path, index) => {
+    const script = scripts[index];
+    if (script) assets.set(path, onlyOutput(script));
   });
   return assets;
 }
