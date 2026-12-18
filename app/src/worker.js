@@ -274,6 +274,9 @@ async function pageGate(request, env, gateRequest) {
   return partnerLoginRedirect(url);
 }
 
+// JSON escaped this way cannot end the script element that carries it.
+const scriptJson = text => text.replace(/[<>&\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 // The page carries the session the gate verified, so its boot skips another /auth/session read.
 async function pageSession(response) {
   if (!response.headers.get('content-type')?.startsWith('application/json')) {
@@ -281,11 +284,39 @@ async function pageSession(response) {
     return null;
   }
   try {
-    return JSON.stringify(await response.json())
-      .replace(/[<>&\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    return scriptJson(JSON.stringify(await response.json()));
   } catch {
     console.warn('Could not embed the verified session in the page.');
     return null;
+  }
+}
+
+const HOME_BOOT_MS = 8_000;
+
+// Home's first reads start beside the gate; cover, fixture and chart views read for themselves.
+function homeBootRead(request, env, url, path) {
+  if (path !== '/workspace.html' || url.pathname !== '/' || request.method !== 'GET' ||
+      url.searchParams.has('cover') || url.searchParams.has('mode')) return null;
+  return engineFetch(new Request(new URL('/api/engine/home/boot', url), {
+    headers: request.headers, signal: AbortSignal.timeout(HOME_BOOT_MS),
+  }), env).catch(() => {
+    console.warn('Could not read Home boot reads.');
+    return null;
+  });
+}
+
+// Any failure leaves the script out, and Home asks each route itself.
+async function homeBootScript(boot) {
+  try {
+    const response = await boot;
+    if (response?.status !== 200 || !response.headers.get('content-type')?.startsWith('application/json')) {
+      cancelUnusedStream(response?.body);
+      return '';
+    }
+    return `<script type="application/json" id="doctorcre-home-boot">${scriptJson(await response.text())}</script>`;
+  } catch {
+    console.warn('Could not embed Home boot reads in the page.');
+    return '';
   }
 }
 
@@ -293,16 +324,21 @@ function gatedResponse(gate, response) {
   return noStore(copySessionCookies(gate, response));
 }
 
-async function gatedPage(request, env, gate, path, switches) {
-  return gatedResponse(gate, await assetResponse(request, env, path, switches, await gate.text()));
+async function gatedPage(request, env, gate, path, switches, bodyEnd) {
+  return gatedResponse(gate, await assetResponse(request, env, path, switches, await gate.text(), bodyEnd));
 }
 
-// The routing reads start with the gate and are dropped if it refuses; the page is fetched only after it passes.
+// The routing and Home reads start with the gate and are dropped if it refuses; the page is fetched only after it passes.
 async function gatedAsset(request, env, gateRequest, path) {
-  const switches = pageSwitches(env, path, new URL(request.url).pathname);
+  const url = new URL(request.url);
+  const switches = pageSwitches(env, path, url.pathname);
+  const boot = homeBootRead(request, env, url, path);
   const gate = await pageGate(request, env, gateRequest);
-  if (gate.status !== 200) return gate;
-  return gatedPage(request, env, gate, path, switches);
+  if (gate.status !== 200) {
+    void boot?.then(response => cancelUnusedStream(response?.body));
+    return gate;
+  }
+  return gatedPage(request, env, gate, path, switches, boot && homeBootScript(boot));
 }
 
 function secure(response, path, portalOrigin = null, view = null, nonce = null) {
@@ -398,7 +434,7 @@ function pageSwitches(env, path, pathname) {
   ]);
 }
 
-async function assetResponse(request, env, path, switches, session = '') {
+async function assetResponse(request, env, path, switches, session = '', bodyEnd = null) {
   if (!env?.ASSETS?.fetch) return json({ error: "app_assets_unavailable" }, 503);
   const url = new URL(request.url);
   const { pathname, search } = url;
@@ -455,6 +491,10 @@ ${await response.text()}`;
   rewriter.on('script[type="importmap"]', { element(node) { node.setAttribute('nonce', nonce); } });
   if (session) rewriter.on('head', { element(node) {
     node.append(`<script type="application/json" id="doctorcre-session">${session}</script>`, { html: true });
+  } });
+  // The head and shell stream first; the body closes once the Engine answers.
+  if (bodyEnd) rewriter.on('body', { element(node) {
+    node.onEndTag(async end => { end.before(await bodyEnd, { html: true }); });
   } });
   if (workPage) paintWorkPage(rewriter, pathname, search);
   return rewriter.transform(asset);

@@ -3,6 +3,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { after, before, mock, type TestContext, test } from "node:test";
 import appWorker from "../app/src/worker.js";
+import { docWorkWeeklyMediaType } from "../shared/doc-work.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
 import { readSchema } from "./test-copy.ts";
@@ -325,7 +326,12 @@ const files = new Map([
 	["example/v2", "Example version 2"],
 ]);
 
-type Command = { path: string; body?: object; partner?: Partner };
+type Command = {
+	path: string;
+	body?: object;
+	partner?: Partner;
+	accept?: string;
+};
 
 function screen(t: TestContext) {
 	const { calls, bindings } = carrSpy();
@@ -348,11 +354,12 @@ function screen(t: TestContext) {
 		},
 	});
 	const send = async (
-		{ path, body, partner = "joe" }: Command,
+		{ path, body, partner = "joe", accept }: Command,
 		outage = false,
 	) => {
 		const headers = new Headers(sessions.get(partner));
 		if (body) headers.set("content-type", "application/json");
+		if (accept) headers.set("accept", accept);
 		const request = new Request(
 			origin + path,
 			body
@@ -760,6 +767,50 @@ test("Home, Calendar and mail read the partner's Today and inbox and persist dec
 		},
 	});
 	assert.partialDeepStrictEqual(ended, { status: "done" });
+});
+
+test("Home boot answers each first Home read as that read's own route does, for each partner", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: calendarNow });
+	const send = screen(t);
+	const firstReads = [
+		"home/inbox?view=dashboard&contract=home-inbox.v6",
+		"doc/work/ranked",
+		"doc/work/ready",
+		"doc/work",
+		"doc/work/pause-offers",
+		"home/held-steps",
+		"doc/deal-decisions",
+		"home/today",
+		`calendar/meetings?from=${calendarDay}&to=${calendarDay}`,
+		"deals/home-context",
+		"calendar/critical-dates",
+		"doc/handled?view=updates",
+		"lead-management/outreach/daily-batch",
+	].map(api);
+	const boots = new Map<Partner, Record<string, unknown>>();
+	for (const partner of ["joe", "dell"] as const) {
+		const boot = record(
+			await result(send, { path: api("home/boot"), partner }),
+		);
+		assert.deepEqual(Object.keys(boot).sort(), [...firstReads].sort());
+		for (const path of firstReads)
+			assert.deepEqual(
+				boot[path],
+				await result(send, {
+					path,
+					partner,
+					...(path.startsWith(api("doc/work")) && {
+						accept: docWorkWeeklyMediaType,
+					}),
+				}),
+				`${partner} ${path}`,
+			);
+		boots.set(partner, boot);
+	}
+	const dashboard = (partner: Partner) =>
+		JSON.stringify(boots.get(partner)?.[firstReads[0] ?? ""]);
+	assert.ok(dashboard("joe").includes(`reply_draft:${draft}`));
+	assert.ok(!dashboard("dell").includes(`reply_draft:${draft}`));
 });
 
 test("Invoices keeps the chronology and shows one paid receipt after replay", async (t) => {

@@ -1152,7 +1152,8 @@ function Inbox({
   const agenda = meetings.data?.agenda;
   const scheduleDay = agenda?.day === "tomorrow" ? agenda.date : meetingDay;
   const scheduleTomorrow = scheduleDay !== meetingDay;
-  const todayTours = useTodayTours(redesigned, scheduleDay);
+  // Tours wait for the agenda day, so an evening rollover reads one day, not today then tomorrow.
+  const todayTours = useTodayTours(redesigned && !(meetings.isPending && meetings.isFetching), scheduleDay);
   const [handledMeetings, setHandledMeetings] = useState<ReadonlySet<string>>(() => new Set());
   const finishMeeting = useCallback((key: string, message: string) => {
     setHandledMeetings((handled) => new Set([...handled, key]));

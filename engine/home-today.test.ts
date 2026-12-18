@@ -526,7 +526,7 @@ test("today keeps each Outlook occurrence independently of its review", async (t
 				});
 				assert.deepEqual(rail(body)[good], rail(healthy)[good]);
 				assert.deepEqual(warnings.mock.calls.at(-1)?.arguments, [
-					"Calendar section unavailable",
+					"Home section unavailable",
 					{ section: bad, failure: "42501" },
 				]);
 			} finally {

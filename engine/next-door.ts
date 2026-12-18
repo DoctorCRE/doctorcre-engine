@@ -7,7 +7,12 @@ import type { JsonObject } from "./database.d.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
-import { type NextSave, runNextSave, type Stamp } from "./next-save.ts";
+import {
+	type NextSave,
+	runNextSave,
+	type Stamp,
+	stampNextSave,
+} from "./next-save.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 
@@ -40,6 +45,34 @@ export const jobStamp = createMiddleware<NextSaveEnv>(async (c, next) => {
 	c.set("stamp", for_user ? { job, for_user } : { job });
 	await next();
 });
+
+// A stamped read answers its own refusal; any other failure reads as a database outage.
+export async function answerStampedRead(
+	c: Context<NextSaveEnv>,
+	read: (tx: Transaction<DB>) => Promise<unknown>,
+	{
+		mode = "job",
+		headers,
+	}: {
+		mode?: "job" | "read";
+		headers?: Record<string, string> | undefined;
+	} = {},
+) {
+	const connection = (mode === "job" ? c.env.DATABASE_WRITER : c.env.DATABASE)
+		?.connectionString;
+	if (!connection) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		const result = await nextTransaction(connection, mode, async (tx) => {
+			await stampNextSave(tx, c.get("stamp"));
+			return read(tx);
+		});
+		return c.json(result, 200, headers);
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		console.warn("Stamped read failed:", failureKind(error));
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	}
+}
 
 // A save parses its request once and can leave credentials out of its receipt.
 export async function answerNextSave<Request extends JsonObject>(

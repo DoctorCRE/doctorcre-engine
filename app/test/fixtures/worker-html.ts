@@ -1,9 +1,11 @@
 import { JSDOM } from "jsdom";
 
 type ContentOptions = { html?: boolean };
+type EndTag = { before(content: string, options?: ContentOptions): void };
 type HtmlElement = Omit<Element, "append"> & {
   setInnerContent(content: string, options?: ContentOptions): void;
   append(content: string, options?: ContentOptions): void;
+  onEndTag(handler: (end: EndTag) => void | Promise<void>): void;
 };
 
 const escapeHtml = (text: string) => text.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -26,6 +28,7 @@ export class FixtureHtmlRewriter {
             return;
           }
           const dom = new JSDOM(html);
+          const ends: (() => void | Promise<void>)[] = [];
           try {
             for (const [selector, handler] of handlers) {
               dom.window.document.querySelectorAll(selector).forEach((element) => {
@@ -38,10 +41,20 @@ export class FixtureHtmlRewriter {
                     append(content: string, options?: ContentOptions) {
                       element.insertAdjacentHTML("beforeend", options?.html ? content : escapeHtml(content));
                     },
+                    onEndTag(end: (tag: EndTag) => void | Promise<void>) {
+                      ends.push(() =>
+                        end({
+                          before(content: string, options?: ContentOptions) {
+                            element.insertAdjacentHTML("beforeend", options?.html ? content : escapeHtml(content));
+                          },
+                        }),
+                      );
+                    },
                   }),
                 );
               });
             }
+            for (const end of ends) await end();
             stream.enqueue(new TextEncoder().encode(dom.serialize()));
             stream.close();
           } finally {

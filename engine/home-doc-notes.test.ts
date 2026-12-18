@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { HomeDocNoteTarget } from "../shared/home-doc-note.ts";
 import { vendorFocusTarget } from "../shared/vendor-focus.ts";
+import { readActionableDocAttention } from "./attention-sweeps.ts";
 import { docRoutes } from "./doc.ts";
 import { docHandledRoutes } from "./doc-handled.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
@@ -761,7 +762,9 @@ test("private direction clears through Central midnight and accompanies a new cl
 	);
 	const at = (time: string) =>
 		nextPartnerRead(connectionString, "joe", (tx) =>
-			readHomeInbox(tx, owner, "home-inbox.v6", time, connectionString),
+			readHomeInbox(tx, owner, "home-inbox.v6", time, {
+				doc: readActionableDocAttention(connectionString, owner, time),
+			}),
 		);
 	const before = await at("2026-12-15T05:59:59.900Z");
 	const after = await at("2026-12-15T06:00:00Z");
